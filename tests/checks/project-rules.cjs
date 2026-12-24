@@ -213,4 +213,117 @@ for (const design of [nativeCAD("sample-sensor"),nativeCAD("signal-board"),nativ
   declared(a.p, () => widen(a.p, a.b1), {hint: [{fields: ["rules"]}], label: "the first rule edit"});
   assert.notEqual(a.b2.drcWaivers[0].ruleId, a.rule.id, "the other board's waiver follows the rule's new id");
 }
+// Two rules saved with the same priority change places like any others.
+{
+  const p = A.project("Ties"), d = boards(p)[0], add = name => ({...R.make("clearance", name, {id: A.id()}), priority: 1});
+  P.edit(p, b => { b.list = b.list.filter(r => r.type !== "clearance").concat(add("One"), add("Two")); });
+  const names = () => P.forBoard(p, d).list.filter(r => r.type === "clearance").map(r => r.name), set = clone(P.forBoard(p, d));
+  assert.deepEqual(names(), ["One", "Two"]);
+  R.placeRule(set.list, set.list.find(r => r.name === "Two"), 1); R.store(d, p, set);
+  assert.deepEqual(names(), ["Two", "One"]);
+}
+// ---------------------------------------------------------------- one to four boards, edited at random
+// The reference is each board's own view before the step: what is one board's choice (a fab preset or profile, a
+// rule set, a class name, a board rule set) leaves every other view as it was, to the byte; an edit of a shared rule
+// changes that rule there and nothing else.
+{
+  for (const f of ["board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups", "legacy-command-contract", "commands-headless", "panel", "drawing"])
+    require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const FP = WaffleFabPresets, FF = WaffleFabProfiles, H = WaffleCommandsHeadless, Q = WaffleDesignQueryRecord, {declared} = require("../support/declared-edit.cjs");
+  const J = JSON.stringify, body = list => list.map(({id, ...r}) => r);
+  let seed = 20261224;
+  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff, pick = a => a[Math.floor(rnd() * a.length)];
+  const presets = FP.list().map(p => p.id), profiles = FF.list().map(p => p.id), done = {};
+  const NETS = ["VBUS", "GND", ""];
+  // A refusal says so: the editor shows its reason, not an internal error.
+  const refusal = p => { const d = boards(p)[0], set = clone(P.forBoard(p, d)); set.list[0].gap = -1; return () => R.store(d, p, set); };
+  assert.throws(refusal(A.project("Refused")), e => e.quiet === true && /Clearance/.test(e.message));
+  assert.throws(() => FP.apply(A.project("Refused"), null, "none"), e => e.quiet === true);
+  for (let run = 0; run < 40; run++) {
+    let p = A.project("Random"), names = 0;
+    const add = () => { const d = A.sheet("pcb", "Board " + ++names); d.outline = [[0, 0], [60, 0], [60, 30], [0, 30]]; d.componentClasses = {Power: []}; p.documents.push(d); return d; };
+    p.documents = p.documents.filter(d => d.kind !== "pcb");
+    for (let n = 1 + Math.floor(rnd() * 4); n; n--) add();
+    P.edit(p, () => {}); // the default rules have their own ids from the first edit
+    const log = [], say = m => m + "\n  " + log.join("\n  ");
+    for (let step = 0; step < 14; step++) {
+      const all = boards(p), d = pick(all), others = all.filter(x => x !== d), op = pick(["preset", "preset", "profile", "edit", "own", "add", "move", "remove", "scope", "class", "set", "group", "import", "board", "delete", "reload"]);
+      const before = new Map(all.map(x => [x, clone(P.forBoard(p, x))])), set = clone(P.forBoard(p, d)), rule = pick(set.list.filter(r => ["clearance", "width"].includes(r.type)));
+      const gaps = x => J(NETS.map(net => R.query(x, "clearance", {net}, {project: p}))), was = new Map(all.map(x => [x, gaps(x)]));
+      const net = (name, gap) => ({...R.make("clearance", name, {id: A.id(), scope: Q.selector("net", "VBUS")}), gap});
+      const wanted = (list, note) => assert.deepEqual(body(P.forBoard(p, d).list), body(list), say(note + ": the board reads what it was given"));
+      const again = fn => { const saved = J(p); fn(); assert.equal(J(p), saved, say("a second time changes nothing")); };
+      // The types a board added now would read.
+      const later = () => [...new Set(P.book(p).list.filter(P.layoutRule({id: "later"})).map(r => r.type))].sort(), types = later();
+      let alone = true, expect = null;
+      log.push(op + " " + d.name + (rule ? " " + rule.name : ""));
+      if (op === "preset") { const id = pick(presets); log.push(id); const plan = FP.plan(p, d, id); FP.apply(p, d, plan); wanted(plan.rules.rules.list, id); again(() => FP.apply(p, d, id)); assert.ok(FP.plan(p, d, id).noop, say("no-op")); }
+      else if (op === "profile") {
+        const id = pick(profiles), o = {project: p, mode: pick(["merge", "replace"]), priority: pick(["lowest", "highest"])}, r = FF.applyProfile(d, id, o);
+        log.push(id + J(o.mode + o.priority)); FF.install(d, r, p); wanted(r.rules.list, id);
+        if (o.mode === "replace") again(() => FF.install(d, FF.applyProfile(d, id, o), p));
+      } else if (op === "set") { const name = pick(WaffleRuleSets.starters()).name; WaffleRuleSets.activate(p, d, name); assert.equal(WaffleRuleSets.active(p, d).modified, false, say(name)); }
+      else if (op === "import") {
+        const from = clone(P.forBoard(A.project("Source"), null)).list.filter(r => ["clearance", "width", "holeSize"].includes(r.type)).map(r => ({...r, id: A.id(), name: r.name + " in"}));
+        const kept = set.list.filter(r => !from.some(q => q.type === r.type)), extras = new Map(from.map(r => [r.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id}}]));
+        R.store(d, p, {...set, list: [...kept, ...from]}, extras); wanted(R.normalize({...set, list: [...kept, ...from]}).list, op);
+      } else if (op === "group") { const name = "Group " + step; WaffleRuleGroups.edit(d, p, r => { WaffleRuleGroups.create(r, name); if (rule) WaffleRuleGroups.assign(r, [rule.id], name);
+        const old = r.ruleSets.find(x => x.name !== name && x.name !== "Default"); if (old && rnd() < .3) WaffleRuleGroups.remove(r, old.name, {keepRules: rnd() < .5}); }); }
+      else if (op === "own") { set.list.push({...net("VBUS " + run + "." + step, 1 + step / 10), priority: 1}); for (const r of set.list.slice(0, -1)) if (r.type === "clearance") r.priority++; R.store(d, p, set, undefined, {alone: true}); wanted(R.normalize(set).list, op); again(() => R.store(d, p, clone(P.forBoard(p, d)), undefined, {alone: true})); }
+      else if (op === "class") {
+        if (!d.componentClasses.Power) continue;
+        set.list.push({...net("Class " + run + "." + step, .7), scope: Q.selector("componentclass", "Power")}); R.store(d, p, set);
+        for (const x of others) before.set(x, clone(P.forBoard(p, x))), was.set(x, gaps(x));
+        WaffleComponentClasses.rename(d, "Power", "Supply", p); assert.ok(P.forBoard(p, d).list.every(r => !/Power/.test(J(r.scope))), say("renamed"));
+        WaffleComponentClasses.rename(d, "Supply", "Power", p);
+      } else if (op === "board") add();
+      else if (op === "reload") { p = clone(p); A.validate(p); for (const x of boards(p)) assert.equal(J(P.forBoard(p, x)), J(before.get(all.find(y => y.id === x.id))), say("reload")); continue; }
+      else if (op === "delete") {
+        if (!p.documents.some(x => x !== d)) continue;
+        const kept = J(p);
+        declared(p, () => H.run(p, "delete_document", {document_id: d.id}), {hint: [{fields: ["documents", "rules"]}], label: say("delete")});
+        const lists = (p.rules?.list || []).flatMap(r => [r.boards, r.exceptBoards]).flat();
+        assert.ok(!lists.includes(d.id) && !p.rules?.boardKeys?.[d.id], say("the book names the board no more"));
+        assert.deepEqual(later(), types, say("the project keeps its rules"));
+        if (!others.length) add();
+        else if (rnd() < .3) { p = JSON.parse(kept); continue; }
+      } else {
+        alone = false;
+        if (!rule) continue;
+        if (op === "edit") { const key = rule.type === "width" ? "max" : "gap", v = 2 + step / 10; rule[key] = v; R.store(d, p, set); wanted(set.list, op); expect = list => list.map(r => r.id === rule.id ? {...r, [key]: v} : r); }
+        else if (op === "add") { const fresh = net("Shared " + run + "." + step, .4); R.placeRule(set.list, fresh, 1 + Math.floor(rnd() * 3)); R.store(d, p, set); wanted(R.normalize(set).list, op); expect = list => list; }
+        else if (op === "remove") { set.list = set.list.filter(r => r !== rule); R.store(d, p, set); wanted(R.normalize(set).list, op); expect = list => list.filter(r => r.id !== rule.id); }
+        else if (op === "move") {
+          R.placeRule(set.list, rule, 1 + Math.floor(rnd() * 3)); R.store(d, p, set); wanted(R.normalize(set).list, op);
+          // A board that reads at most one of the rules that changed places keeps its order.
+          const order = l => l.filter(r => r.type === rule.type).map(r => r.id), mine = order(before.get(d).list);
+          for (const x of others) if (order(before.get(x).list).filter(id => mine.includes(id)).length < 2) assert.equal(J(P.forBoard(p, x)), J(before.get(x)), say(x.name));
+          expect = list => list.slice().sort((a, b) => a.id < b.id ? -1 : 1);
+        } else {
+          const some = all.filter(x => x === d || rnd() < .5).map(x => x.id); log.push(rule.name + " on " + some.length);
+          R.store(d, p, set, new Map([[rule.id, {boards: some, exceptBoards: null}]])); wanted(set.list, op);
+          for (const x of others) {
+            assert.equal(P.forBoard(p, x).list.some(r => r.name === rule.name && r.type === rule.type), some.includes(x.id) || P.forBoard(p, x).list.some(r => r.name === rule.name && r.id !== rule.id), say("shared with " + x.name));
+            // It comes after what that board reads, unless it comes before one of those rules here.
+            const reads = new Set(before.get(x).list.map(r => r.id)), had = JSON.parse(was.get(x)), now = JSON.parse(gaps(x));
+            if (some.includes(x.id) && !set.list.some(r => r.type === rule.type && r.priority > rule.priority && reads.has(r.id)))
+              had.forEach((h, i) => { if (h) assert.equal(now[i]?.gap, h.gap, say("sharing a rule leaves what " + x.name + " answers")); });
+          }
+          expect = null;
+        }
+        if (expect) for (const x of others) {
+          const known = new Set(before.get(x).list.map(r => r.id)), sort = op === "move" ? expect : l => l, strip = l => sort(l).map(({priority, ...r}) => r);
+          assert.equal(J(strip(P.forBoard(p, x).list.filter(r => known.has(r.id)))), J(strip(op === "move" ? before.get(x).list : expect(before.get(x).list))), say("the others follow a shared edit: " + x.name));
+        }
+      }
+      done[op] = (done[op] || 0) + 1;
+      const reads = new Set(P.forBoard(p, d).list.map(r => r.type)), now = later();
+      if (alone) assert.deepEqual(types.filter(t => reads.has(t) && !now.includes(t)), [], say("a board added later still has a rule of each type"));
+      if (alone) for (const x of others) { assert.equal(J(P.forBoard(p, x)), J(before.get(x)), say(x.name + " is as it was")); assert.equal(gaps(x), was.get(x)); }
+      if (p.rules) { P.validate(p.rules); const ids = p.rules.list.map(r => r.id); assert.equal(new Set(ids).size, ids.length, say("a rule id is one rule's")); }
+      for (const x of boards(p)) R.validate(clone(P.forBoard(p, x)));
+    }
+  }
+  assert.ok(Object.values(done).every(n => n >= 4) && Object.keys(done).length === 14, J(done));
+}
 console.log("Project rules pass on ten native design states.");

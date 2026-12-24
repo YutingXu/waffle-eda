@@ -39,7 +39,7 @@ globalThis.WaffleFabPresets = (() => {
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = o => JSON.parse(JSON.stringify(o));
   const data = new Map();
-  const fail = m => { throw Error(m); };
+  const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
 
   // ---------------------------------------------------------------- data files
   function readData(raw) {
@@ -268,7 +268,9 @@ globalThis.WaffleFabPresets = (() => {
       const [static1, static2, staticMulti] = L.bendStatic, [dynamic1, dynamic2, dynamicMulti] = L.bendDynamic;
       out.push(base("flexvias", "flexVias", "Flex Via Keepout", {allowInFlex: true, bendKeepout: L.viaToBend}),
         base("bend", "bendRadius", "Minimum Bend Radius", {static1, static2, staticMulti, dynamic1, dynamic2, dynamicMulti}),
-        base("coverlay", "flexBuild", "Flex Construction", {coverlayExpansion: L.maskExpansion, minWeb: L.maskWeb}));
+        base("bendparts", "bendKeepout", "Bend Zone Components", {keepout: L.partToBend, padKeepout: L.padToBend}),
+        base("stiffeners", "stiffener", "Stiffener Placement", {padMargin: L.stiffenerBeyondPad}),
+        base("coverlay", "flexBuild", "Flex Construction", {coverlayExpansion: L.maskExpansion, minWeb: L.maskWeb, stiffenerGap: L.stiffenerToBend}));
     }
     // Plated component holes have their own (larger) ring: a query-scoped rule ahead of the via ring.
     out.splice(5, 0, {...base("pthring", "annularRing", "Annular Ring (PTH)", {min: L.pthRing}, scopes.create("pad")), priority: 0});
@@ -507,7 +509,8 @@ globalThis.WaffleFabPresets = (() => {
     ["minHole", "Min hole"], ["npthMin", "Min NPTH"], ["npthSlotMin", "Min unplated slot"], ["pthSlotMin", "Min plated slot"], ["holeToHolePad", "Pad hole to hole"],
     ["edgeClearance", "Copper to routed edge"], ["vScoreClearance", "Copper to V-score"], ["maskWeb", "Min solder mask web"], ["silkWidth", "Min silkscreen line"],
     ["silkHeight", "Min text height"], ["silkToPad", "Silkscreen to pad"], ["drillTolPlus", "Drill tolerance (+)"], ["acidTrapAngle", "Acid-trap angle", v => v + "°"],
-    ["bendStatic", "Static bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["bendDynamic", "Dynamic bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["viaToBend", "Via to bend zone"]];
+    ["bendStatic", "Static bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["bendDynamic", "Dynamic bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["viaToBend", "Via to bend zone"],
+    ["partToBend", "Component to bend zone"], ["padToBend", "Pad to bend zone"], ["stiffenerToBend", "Stiffener to bend zone"], ["stiffenerBeyondPad", "Stiffener edge beyond pads"]];
   // A library table: header cells, then rows of cells (text or nodes). Number columns are end-aligned.
   function table(head, rows, numbers = []) {
     const t = el("table", null, "ui-table fps-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");

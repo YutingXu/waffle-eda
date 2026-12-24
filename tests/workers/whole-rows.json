@@ -49,7 +49,7 @@
    "why": "A binding of a note, not a row."
   },
   "kernel/records/project-rules.js": {
-   "count": 11,
+   "count": 9,
    "why": "Rule and book records, not rows."
   },
   "kernel/records/revision-record.js": {
@@ -181,7 +181,7 @@
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/pcb-editing/component-classes.js": {
-   "count": 3,
+   "count": 2,
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
@@ -301,7 +301,7 @@
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/view3d/flex-fold.js": {
-   "count": 3,
+   "count": 2,
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "shared/geometry-graphics/vectorize.js": {

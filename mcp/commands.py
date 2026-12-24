@@ -269,7 +269,7 @@ COMMANDS = {
     "add_document": cmd("Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape). Returns the new document's ID as document_id.",
                         "edit", ("sch-appearance",), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1), **SHEET), ["kind", "name"], group="documents, rules and panels"),
     "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"], group="documents, rules and panels"),
-    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", ("panel", "drawing"), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
+    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", ("panel", "drawing", "rules"), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
     "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"], group="documents, rules and panels"),
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),

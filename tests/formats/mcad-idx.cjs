@@ -21,6 +21,53 @@ const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m ? m + ": " : "")
   near(MC.exportSnapshot(p, d, {}).bends[0].width, (2 + t / 2) * Math.PI / 2, 1e-4, "bend zone width");
 }
 
+// ---- a rigid-flex board: regions, bends, stiffeners and seat heights go out, and what MCAD did to them is told ----
+{
+  const S = WaffleStackup, RF = WaffleRigidFlex, d = A.sheet("pcb", "Flex"), st = S.preset(4); delete st.derived;
+  d.outline = [[0, 0], [90, 0], [90, 20], [0, 20]];
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: [...S.flexLayers(["Top", "Bottom"], st.layers.filter(S.isCopper))]}];
+  st.regions = [["L", "main", 0, 30], ["X", "flex", 30, 90]].map(([id, stack, x, X]) => ({id, name: id, stack, points: [[x, 0], [X, 0], [X, 20], [x, 20]]}));
+  d.stackup = S.normalize(JSON.parse(JSON.stringify(st)));
+  RF.addBend(d, {name: "B1", a: [50, 0], b: [50, 20], angle: 90, radius: 2});
+  RF.addStiffener(d, {name: "Tail", side: "Bottom", thickness: 0.3, material: "FR-4", points: [[75, 1], [89, 1], [89, 19], [75, 19]]});
+  const def = {id: "r", name: "R", prefix: "R", footprint: {name: "R", height: 1, pads: [{number: "1", x: -1, y: 0, w: 1, h: 1}], shapes: []}}, p = {name: "Flex", documents: [d], library: [def]};
+  const at = {RT: [10, "Top"], RB: [15, "Bottom"], XT: [40, "Top"], XB: [65, "Bottom"], SB: [82, "Bottom"]};
+  for (const [ref, [x, layer]] of Object.entries(at)) d.items.push({id: "p" + ref, kind: "part", def: "r", ref, x, y: 10, angle: 0, layer});
+  const out = I.baseline(p, d, {date: DATE}), R = RF.regionsResolved(d, new Map()), flex = R.regions[1], t = R.regions[0].thickness;
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(I.validate(out.text), []);
+  // The heights as the file states them, by component.
+  const tree = X.parse(out.text, {prefixes: I.NS}), items = X.children(X.child(tree, "Body"), "Item");
+  const seat = ref => X.num(X.child(X.child(items.find(i => i.attrs.geometryType === "COMPONENT" && X.text(X.child(i, "Name")) === ref), "ItemInstance"), "zOffset"));
+  near(seat("RT"), t, 1e-4, "rigid top"); near(seat("RB"), 0, 1e-4, "rigid bottom");
+  near(seat("XT"), t - flex.zTop, 1e-4, "flex top"); near(seat("XB"), t - flex.zBottom, 1e-4, "flex bottom"); near(seat("SB"), t - flex.zBottom - 0.3, 1e-4, "under the stiffener");
+  const read = () => I.read(out.text), design = read(), of = kind => design.flex.filter(f => f.kind === kind);
+  assert.deepEqual(design.notes, [], "nothing is skipped");
+  assert.deepEqual([of("region").map(f => f.flex), of("bend").map(f => [f.angle, f.radius]), of("stiffener").length], [[false, true], [[90, 2]], 1]);
+  near(of("region")[1].z[0], t - flex.zBottom, 1e-4); near(of("region")[1].z[1], t - flex.zTop, 1e-4); near(of("stiffener")[0].z[0], t - flex.zBottom - 0.3, 1e-4);
+  near(of("bend")[0].z[1], t - flex.zTop, 1e-4, "the bend is as thick as the flex");
+  assert.deepEqual(MC.compare(p, d, design), [], "our own file proposes nothing");
+  // Edits on the mechanical side are named one by one; none is applied and none is lost.
+  const edited = read(), before = JSON.stringify(d.stackup), [bend] = edited.flex.filter(f => f.kind === "bend"), region = edited.flex.find(f => f.flex);
+  bend.angle = 60; region.area = region.area.map(([x, y]) => [x === 90 ? 95 : x, y]); edited.flex = edited.flex.filter(f => f.kind !== "stiffener");
+  edited.flex.push({...bend, ident: {scope: "MCAD", number: "7"}, name: "B9"});
+  const said = MC.receive(p, d, edited).proposals;
+  assert.ok(said.every(q => q.kind === "info" && q.status === "info"));
+  for (const words of [/bend B1: angle 90° → 60°/, /region X: shape/, /removed stiffener Tail/, /bend B9 that is not on the board/]) assert.equal(said.filter(q => words.test(q.label)).length, 1, String(words));
+  assert.equal(said.length, 4); assert.equal(JSON.stringify(d.stackup), before);
+  // A file without any flex data says nothing about it.
+  const plain = read(); plain.flex = []; assert.deepEqual(MC.compare(p, d, plain), []);
+  // Later edits here go out as changes: the bend, and the part that now sits on the stiffener.
+  d.stackup = S.normalize({...JSON.parse(before), bends: JSON.parse(before).bends.map(b => ({...b, angle: 45}))}); d.items.find(i => i.ref === "XB").x = 80;
+  const delta = I.changes(p, d, {date: DATE}), sent = I.read(delta.text);
+  assert.deepEqual(delta.problems, []); assert.equal(delta.stats.changed, 2);
+  assert.deepEqual([sent.flex.map(f => f.angle), sent.parts.map(q => q.ref)], [[45], ["XB"]]);
+  // A stack this build cannot read: the baseline says so, and no change set is made of the difference.
+  d.stackup = {...JSON.parse(before), version: 99};
+  assert.match(I.baseline(p, d, {date: DATE, record: false}).problems[0].message, /newer version of Waffle.*derived from the board/);
+  assert.throws(() => I.changes(p, d, {date: DATE}), /newer version of Waffle.*can't be sent/);
+}
+
 // ---- the baseline: golden, structure, determinism -------------------------------------------
 {
   const p = mcadBoard(), d = p.documents[0];

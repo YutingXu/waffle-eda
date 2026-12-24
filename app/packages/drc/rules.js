@@ -32,7 +32,7 @@ globalThis.WaffleRules = (() => {
   const plain=o=>o!==null && typeof o==="object" && !Array.isArray(o);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
-  const fail=message=>{throw Error(message);};
+  const fail=message=>{throw Object.assign(Error(message),{quiet:true});}; // a refusal: the caller shows the reason
   const now=()=>globalThis.performance?.now?performance.now():Date.now();
   function setOwn(o,k,v){Object.defineProperty(o,k,{value:v,enumerable:true,writable:true,configurable:true});return v;}
   const newId=()=>globalThis.Waffle.id();
@@ -285,21 +285,21 @@ globalThis.WaffleRules = (() => {
     componentClearance:{reads:["*"],category:"Placement",title:"Component Clearance",altium:"ComponentClearance",two:true,help:"Gap between component 3D bodies: generated bodies (body or courtyard outline at the part height) and embedded STEP models (their triangulated STEP geometry). Two bodies violate when they are closer than the horizontal clearance and closer than the vertical clearance. On rigid-flex boards the check also runs fully folded, including bodies against the folded board and any attached or embedded MCAD enclosure. The 3D view shows collisions (View › Collisions).",
       fields:[L("gap","Minimum horizontal clearance",.254),L("vertical","Vertical clearance",.254,{upper:MAX_ALTIUM_LENGTH}),C("mode","Check mode",[["bodies","3D bodies"],["boxes","Bounding boxes"],["authored","Authored Altium body geometry"]],"bodies"),{...B("skipMissingBody","Exclude components without a 3D body",false),optional:true,omitNull:true,def:null},C("fold","Rigid-flex fold state",[["both","Flat and folded"],["flat","Flat"],["folded","Folded"]],"both"),B("board","Bodies against the folded board",true),{...B("enclosure","Check against enclosure",true),optional:true,omitNull:true,def:null},{...L("enclosureGap","Enclosure clearance",null,{optional:true,omitNull:true})}]},
     // Rigid-flex (rigid-flex.js). Checked only on boards with a flex stack, regions, substacks, bend lines or stiffeners.
-    flexLayers:{reads:["*"],category:"Rigid-Flex",title:"Region Layer Availability",altium:"RegionLayers",help:"Copper, vias and pads on a copper layer that the board region's substack does not have.",fields:[]},
-    flexVias:{reads:["*"],category:"Rigid-Flex",title:"Flex Via Keepout",altium:"FlexViaKeepout",help:"Vias and plated holes inside flex regions, and closer than the keepout to a bend zone. On a board without a rigid region only the bend keepout applies.",
+    flexLayers:{reads:["*"],category:"Rigid-Flex",title:"Region Layer Availability",altium:"RegionLayers",help:"Copper, vias and pads on a copper layer that the board region's substack does not have: tracks, lines, arcs, fills, regions, text, pads and polygon pours.",fields:[]},
+    flexVias:{reads:["*"],category:"Rigid-Flex",title:"Flex Via Keepout",altium:"FlexViaKeepout",help:"Vias and plated holes inside flex regions, and closer than the keepout to a bend zone. Holes without plating are not checked: they have no barrel to crack. On a board without a rigid region only the bend keepout applies.",
       fields:[B("allowInFlex","Allow vias in flex regions",false),L("bendKeepout","Keepout from bend zones",1)]},
-    bendKeepout:{reads:["*"],category:"Rigid-Flex",title:"Bend Zone Components",altium:"BendZoneKeepout",help:"Pads and components inside a bend zone or within the keepout of it.",fields:[L("keepout","Keepout",.5)]},
-    bendCrossing:{reads:["*"],category:"Rigid-Flex",title:"Bend Line Crossing",altium:"BendLineCrossing",help:"Tracks must cross bend lines perpendicular within the tolerance. Corners at or above the corner angle in flex regions are reported as warnings: prefer curved routing.",
+    bendKeepout:{reads:["*"],category:"Rigid-Flex",title:"Bend Zone Components",altium:"BendZoneKeepout",help:"Pads and components inside a bend zone or within the keepout of it. Pads can have a keepout of their own.",fields:[L("keepout","Keepout",.5),L("padKeepout","Keepout for pads",null,{optional:true,omitNull:true})]},
+    bendCrossing:{reads:["*"],category:"Rigid-Flex",title:"Bend Line Crossing",altium:"BendLineCrossing",help:"Tracks, lines and arcs must run perpendicular to the bend line, within the tolerance, all through the bend zone. Corners at or above the corner angle in flex regions are reported as warnings: prefer curved routing.",
       fields:[I("tolerance","Perpendicular tolerance (°)",10,0,89),I("cornerAngle","Warn on corners from (°, 0 = off)",30,0,180)]},
-    bendRadius:{reads:["*"],category:"Rigid-Flex",title:"Minimum Bend Radius",altium:"MinimumBendRadius",help:"IPC-2223 (Rev. C/D guideline table) bend ratio: inside bend radius at least N times the finished flex thickness, by copper layer count and static or dynamic flexing. Dynamic defaults 100x/150x/200x; dynamic multilayer flex is not recommended.",
+    bendRadius:{reads:["*"],category:"Rigid-Flex",title:"Minimum Bend Radius",altium:"MinimumBendRadius",help:"IPC-2223 (Rev. C/D guideline table) bend ratio: inside bend radius at least N times the finished flex thickness, by copper layer count and static or dynamic flexing, in every flex region the bend zone reaches. Dynamic defaults 100x/150x/200x; dynamic multilayer flex is not recommended.",
       fields:[I("static1","Static, 1 layer (×)",6),I("static2","Static, 2 layers (×)",10),I("staticMulti","Static, 3+ layers (×)",15),I("dynamic1","Dynamic, 1 layer (×)",100),I("dynamic2","Dynamic, 2 layers (×)",150),I("dynamicMulti","Dynamic, 3+ layers (×)",200)]},
-    flexCopper:{reads:["*"],category:"Rigid-Flex",title:"Flex Copper Hatching",altium:"FlexCopperHatching",help:"Warns about solid polygon pours and plane layers in flex regions. Use the Hatched pour style there.",fields:[B("requireHatch","Require hatched copper in flex",true)]},
-    stiffener:{reads:["*"],category:"Rigid-Flex",title:"Stiffener Placement",altium:"StiffenerPlacement",help:"Components on the same side as a stiffener, straddling a stiffener edge, or connectors and larger parts in flex without a stiffener behind them.",
-      fields:[B("requireBacking","Require a stiffener behind connectors",true),I("minPads","…and parts with at least this many pads",6,1,10000)]},
+    flexCopper:{reads:["*"],category:"Rigid-Flex",title:"Flex Copper Hatching",altium:"FlexCopperHatching",help:"Warns about solid polygon pours, copper regions and fills, and plane layers in flex regions. Use the Hatched pour style there.",fields:[B("requireHatch","Require hatched copper in flex",true)]},
+    stiffener:{reads:["*"],category:"Rigid-Flex",title:"Stiffener Placement",altium:"StiffenerPlacement",help:"Surface-mount components and pads need the stiffener behind them, on the other side of the board. Through-hole components need it under them, on the component side, so that the solder side stays free. Also components straddling a stiffener edge, and connectors and larger parts in flex without a stiffener.",
+      fields:[B("requireBacking","Require a stiffener behind connectors",true),I("minPads","…and parts with at least this many pads",6,1,10000),L("padMargin","Stiffener edge beyond pads",null,{optional:true,omitNull:true})]},
     // Flex routing and construction (flex-drc.js).
-    flexRouting:{reads:["*"],category:"Rigid-Flex",title:"Flex Routing",altium:"FlexRouting",help:"Teardrops where tracks meet pads and vias in flex regions; tracks on different flex copper layers staggered rather than stacked (I-beam); no track ends or width changes inside bend zones.",
+    flexRouting:{reads:["*"],category:"Rigid-Flex",title:"Flex Routing",altium:"FlexRouting",help:"Teardrops where tracks meet pads and vias in flex regions; tracks on different flex copper layers staggered rather than stacked (I-beam), adding up stacked stretches that follow one another; no track ends or width changes inside bend zones.",
       fields:[B("requireTeardrops","Require teardrops in flex",true),B("staggerLayers","Warn on stacked traces (I-beam)",true),L("minStackRun","Stacked length allowed",.5),B("bendTermination","Warn on track ends in bend zones",true)]},
-    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and cut across their flex region; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes drawn on a solder mask layer add custom openings.",
+    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes drawn on a solder mask layer add custom openings.",
       fields:[L("transition","Bend zone to rigid region",1.5),L("stiffenerGap","Bend zone to stiffener",1),L("coverlayExpansion","Coverlay opening expansion",.1),L("minWeb","Minimum coverlay web",.25)]}
   };
   const RIGID_FLEX=new Set(["flexLayers","flexVias","bendKeepout","bendCrossing","bendRadius","flexCopper","stiffener","flexRouting","flexBuild"]);
@@ -532,7 +532,7 @@ globalThis.WaffleRules = (() => {
     const lowered=globalThis.WaffleQueryExchange?.fromClassic(scope.value);
     if(lowered?.ok)return lowered.scope;
     const diagnostic=lowered?.diagnostics?.[0];
-    const error=Error(diagnostic?.message||"This filter expression could not be translated into a native rule scope.");
+    const error=Object.assign(Error(diagnostic?.message||"This filter expression could not be translated into a native rule scope."),{quiet:true});
     if(diagnostic)Object.assign(error,{code:diagnostic.code,span:diagnostic.span});
     throw error;
   }
@@ -2737,17 +2737,18 @@ globalThis.WaffleRules = (() => {
     if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet);
     if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
-    let flexModel=null;
-    try{flexModel=globalThis.WaffleRigidFlex?.regionsResolved(doc,defs);}catch(e){notes.push("Rigid-flex checks skipped: "+e.message);}
+    const flexModel=boardRegions(scopeDoc,defs,notes);
     if(flexModel?.unreadable)notes.push(flexModel.unreadable+" The board was checked with a stack derived from its objects.");
+    if(flexModel?.unplaced.length)notes.push("Checked with the main stack, because the substack they name is not on the board: board region"+(flexModel.unplaced.length===1?" ":"s ")+flexModel.unplaced.join(", ")+".");
     const flexBoard=!!flexModel?.flexBoard,flexTitles=types=>types.filter(active).map(t=>TYPES[t].title).join(", ");
     if(flexModel&&[...RIGID_FLEX].some(active)){
-      const loose=flexBoard?[]:WaffleRigidFlex.unmarkedFlex(doc,defs),bendRules=flexTitles(["bendKeepout","bendCrossing","bendRadius"]);
+      const loose=flexBoard?[]:WaffleRigidFlex.unmarkedFlex(scopeDoc,defs),bendRules=flexTitles(["bendKeepout","bendCrossing","bendRadius"]);
       if(loose.length)notes.push("Rigid-flex rules were not evaluated: the layer stack has flex materials ("+loose.join(", ")+") but no part of it is marked as flex. Turn on Flex for the stack in the Layer Stack Manager. Not evaluated: "+flexTitles([...RIGID_FLEX])+".");
       else if(flexBoard&&bendRules){if(flexModel.flex&&!flexModel.bends.length)notes.push("The board has flex but no bend lines, so these rules had no bend to check: "+bendRules+". Draw the bend lines in Board planning.");}
     }
-    if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
-    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
+    const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
+    if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
+    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&(doc.pcbDrawing?.pours||[]).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
@@ -2828,6 +2829,12 @@ globalThis.WaffleRules = (() => {
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,emptyScopes:empty,
       ...(netSet?{checkedNets:[...netSet]}:null),
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};
+  }
+  // The board's regions, bends and stiffeners for the rigid-flex rules (rigid-flex.js), or null: a board without a
+  // stored layer stack has none. Ask with the whole board, which keeps them from check to check.
+  function boardRegions(doc,defs,notes){
+    if(doc.stackup==null)return null;
+    try{return globalThis.WaffleRigidFlex?.regionsResolved(doc,defs)??null;}catch(e){notes?.push("Rigid-flex checks skipped: "+e.message);return null;}
   }
   // Board Outline Clearance: copper and opted-in overlay ink against the outer
   // outline and cutouts. Ink entirely outside the board is also a violation.
@@ -3449,7 +3456,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},

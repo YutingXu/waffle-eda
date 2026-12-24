@@ -275,13 +275,15 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return {boardArea, regionArea, overlaps, outside:out, ok:!overlaps && !out && (!o || Math.abs(regionArea - boardArea) <= 1e-6 * Math.max(1, regionArea))};
   }
+  // The rows that name a substack the board does not have.
+  const unplaced = (rows, ids) => rows.filter(r => r?.stack && !ids.has(r.stack));
   // Why a board's stack and regions do not fit together, as a sentence, or "". Edits keep them fitting; a merge of two
   // edited stacks may not (merge3.js, format-2-git.js).
   function misfit(doc) {
     let stack;
     try {stack = S().normalize(doc.stackup);} catch (error) {return error.message;} // silent: probe (the message is the answer)
     const ids = new Set(S().substacks(stack).map(s => s.id)), regs = [doc.stackup.regions ?? []].flat();
-    const lost = [...regs, ...doc.stackup.impedanceProfiles || []].find(r => r?.stack && !ids.has(r.stack));
+    const [lost] = unplaced([...regs, ...doc.stackup.impedanceProfiles || []], ids);
     if (lost) return (lost.name || lost.id) + " uses a substack the board does not have.";
     if (regs.filter(r => r?.fixed).length > 1) return "More than one region is set to stay flat.";
     const {ok, overlaps} = tiling(doc).cover;
@@ -598,6 +600,8 @@ globalThis.WaffleRigidFlex = (() => {
       return n && n + " " + noun + (n === 1 ? "" : "s");
     }).filter(Boolean).join(", ");
     const value = {regions:regs, bends:bl, stiffeners, regionAt, stacks:subs.map(s => s.id), unreadable:lost ? S().unreadable(doc) : "", skipped,
+      // unplaced: the regions resolved with the main stack because theirs is not on the board.
+      unplaced:lost ? [] : unplaced([st?.regions ?? []].flat(), facts).map(r => r.name || r.id),
       coverage:{outlineArea:o ? cover.boardArea - holes(doc).reduce((s, h) => s + Math.abs(area(h)), 0) : 0, ...cover, gone:kept.filter(r => !list.some(g => g.id === r.id)).map(r => r.name || r.id)},
       // split: the stack can differ from place to place. flexBoard: the flex rules, notes and fabrication layers apply.
       flex, split, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
@@ -622,8 +626,9 @@ globalThis.WaffleRigidFlex = (() => {
   const bansVias = (R, rule) => !rule.allowInFlex && R.regions.some(g => !g.flex);
   // Flex materials on a board nobody marked as flex: [layer names], empty when it is marked or has none.
   function unmarkedFlex(doc, defs) {
-    if (regionsResolved(doc, defs).flexBoard) return [];
-    return S().flexMaterials(S().get(doc, defs));
+    const R = regionsResolved(doc, defs);
+    if (R.flexBoard) return [];
+    return S().flexMaterials({layers:R.regions[0]?.layers ?? S().get(doc, defs).layers});
   }
   function regionAt(doc, p, defs) {return regionsResolved(doc, defs).regionAt(p);}
   // Substacks a path runs through: [{stack, region, regionName, at, length}],
@@ -683,12 +688,81 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   // ---------------------------------------------------------------- design rule checks
-  // Called by WaffleRules.drc with api = {geo, active(type), first(type, o), flag(rule, v), notes}.
+  // The checks cut copper by board region and by bend zone; none of them goes by a midpoint or a bounding box.
+  // A shape is an extracted feature's core (a point, a segment or a polygon) grown by a radius.
+  const sides = P => P.length < 3 ? [[P[0], P[P.length - 1]]] : P.map((p, i) => [P[(i || P.length) - 1], p]);
+  // Distance between two cores, 0 where they overlap.
+  function gap(P, Q) {
+    if (Q.length > 2 && inside(P[0], Q) || P.length > 2 && inside(Q[0], P)) return 0;
+    let d = Infinity;
+    const qs = sides(Q);
+    for (const [a, b] of sides(P)) for (const [c, e] of qs) if (!(d = Math.min(d, segSegDist(a, b, c, e)))) return 0;
+    return d;
+  }
+  // Does a shape reach into P (a polygon or a segment), more than touching it or following its edge?
+  function meets(core, rad, P) {
+    if (rad > TOUCH) return P.length > 2 && inside(core[0], P) || core.length > 2 && inside(P[0], core) ||
+      near(P, box(core), rad, (j, i) => sides(core).some(([a, b]) => segSegDist(a, b, P[j], P[i]) < rad - TOUCH));
+    if (P.length < 3) return core.length > 2 && !!segInside(P[0], P[1], core);
+    return core.length === 1 ? strictlyInside(core[0], P) : core.length === 2 ? !!segInside(core[0], core[1], P) : areaOverlap(core, P);
+  }
+  const pieces = f => f.pieces || [f];
+  // Every stroke of copper as {of (its first feature), points, width, box}: tracks, and lines and arcs drawn on the
+  // board or in a footprint.
+  function copperPaths(geo) {
+    const out = [];
+    let last = null;
+    for (const f of geo.copper) {
+      if (f.kind !== "track" && f.kind !== "arc" || f.core.length !== 2) continue;
+      if (last?.of.obj !== f.obj) {out.push(last = {of:f, points:[f.core[0], f.core[1]], width:2 * f.radius, box:f.box}); continue;}
+      last.points.push(f.core[1]);
+      const a = last.box, b = f.box;
+      last.box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+    }
+    return out;
+  }
+  // The stretch of segment pq in a bend zone, as parameters along pq, or null (Liang-Barsky in the bend's frame).
+  function zoneSpan(p, q, b) {
+    const {direction:d, normal:n, length} = b.axis, hw = b.width / 2, x = p[0] - b.a[0], y = p[1] - b.a[1], ex = q[0] - p[0], ey = q[1] - p[1];
+    const clip = (at, by, min, max, span) => {
+      if (Math.abs(by) < EPS) return at < min || at > max ? null : span;
+      const s = (min - at) / by, t = (max - at) / by, lo = Math.max(span[0], Math.min(s, t)), hi = Math.min(span[1], Math.max(s, t));
+      return hi > lo ? [lo, hi] : null;
+    };
+    const across = clip(x * n[0] + y * n[1], ex * n[0] + ey * n[1], -hw, hw, [0, 1]);
+    return across && clip(x * d[0] + y * d[1], ex * d[0] + ey * d[1], 0, length, across);
+  }
+  // Pads as one body: the pads themselves and the straight outline around them.
+  function bodyOf(pads) {
+    const all = pads.flatMap(pieces), hull = globalThis.WaffleGeometry.convexHull(all.flatMap(q => q.core)), rad = Math.min(...all.map(q => q.radius));
+    const padGap = P => Math.max(0, all.reduce((d, q) => Math.min(d, gap(q.core, P) - q.radius), Infinity));
+    return {padGap, gap:P => Math.max(0, Math.min(padGap(P), gap(hull, P) - rad)), meets:P => meets(hull, rad, P) || all.some(q => meets(q.core, q.radius, P))};
+  }
+  // The stretches of a stiffener's outline with bare flex beyond them: where it ends at the board's edge, at a
+  // cutout, at a rigid region or at another stiffener of its side, the board does not bend there.
+  function freeEdges(R, s, cutouts) {
+    const out = [], turn = Math.sign(area(s.points)) || 1;
+    for (const [a, b] of sides(s.points)) {
+      const len = dist(a, b), sb = box([a, b]), ts = [0, 1];
+      if (len < TOUCH) continue;
+      for (const g of R.regions) if (boxesMeet(sb, g.box)) cuts(a, b, g.points, ts);
+      for (const h of cutouts) cuts(a, b, h, ts);
+      ts.sort((x, y) => x - y);
+      const at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], away = [turn * (b[1] - a[1]) / len * 1e-3, -turn * (b[0] - a[0]) / len * 1e-3];
+      for (let k = 1; k < ts.length; k++) {
+        if ((ts[k] - ts[k - 1]) * len < TOUCH) continue;
+        const m = at((ts[k] + ts[k - 1]) / 2), q = [m[0] + away[0], m[1] + away[1]];
+        if (R.regionAt(q)?.flex && !cutouts.some(h => inside(q, h)) && !R.stiffeners.some(o => o !== s && o.side === s.side && inside(q, o.points))) out.push([at(ts[k - 1]), at(ts[k])]);
+      }
+    }
+    return out;
+  }
+  // Called by WaffleRules.drc with api = {model (the resolved regions), geo, paths (copperPaths), active(type), first(type, o), flag(rule, v), notes}.
   const CONNECTOR = /^(J|P|CN|CON|X|FPC)\d/i;
-  function check(doc, defs, api) {
-    const R = regionsResolved(doc, defs);
+  const check = (doc, defs, api) => indexed(() => {
+    const R = api.model ?? regionsResolved(doc, defs);
     if (!R.flexBoard) return;
-    const {geo, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
+    const {geo, paths, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
     const key = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
     const label = i => globalThis.WaffleRules?.layerLabel?.(key(i)) || key(i);
     if (!R.coverage.ok) notes.push(coverageProblem(R));
@@ -696,23 +770,28 @@ globalThis.WaffleRigidFlex = (() => {
     if (R.skipped) notes.push("Saved without a usable shape and not checked: " + R.skipped + ".");
     for (const s of R.stiffeners) {const why = s.region == null && misplaced(s, outline(doc)); if (why) notes.push("Stiffener " + s.name + ": " + why + ".");}
     const masterCu = S().copperLayers(doc, defs), masterTop = S().copperIndex(masterCu[0]), masterBottom = S().copperIndex(masterCu.at(-1));
+    // The pour polygons with an outline; every other copper object is in geo.copper.
+    const polygons = () => doc.items.filter(p => p.kind === "polygon" && !p.cutout && Array.isArray(p.points) && p.points.length >= 3 && Math.abs(area(p.points)) > EPS);
     // Region layer availability.
     if (active("flexLayers")) {
       const missing = regs.filter(r => r.copperIndex.size < masterCu.length);
       if (missing.length) {
-        for (const t of geo.tracks) {
-          const li = t.span?.[0];
-          if (li == null || t.points.length < 2) continue;
-          const r = first("flexLayers", t);
-          if (!r) continue;
-          const tb = box(t.points);
+        const gone = new Set(masterCu.map(k => S().copperIndex(k)).filter(i => missing.some(g => !g.copperIndex.has(i))));
+        // All copper that is on one layer: tracks, lines, arcs, fills, regions, text and surface pads. A stroke
+        // counts by its centre line, so one that ends at a region's edge or runs along it is fine.
+        let done = null;
+        for (const f of geo.copper) {
+          const li = f.span[0];
+          if (f.obj === done || li !== f.span[1] || !gone.has(li) || f.kind === "via" || f.kind === "pad" && f.drill > 0) continue;
+          const stroke = f.kind === "track" || f.kind === "arc" || f.kind === "text";
           for (const g of missing) {
-            if (g.copperIndex.has(li) || !boxesMeet(tb, g.box)) continue;
-            // A stretch of centre line inside the region; ending on or
-            // running along its edge is fine.
-            let hit = null;
-            for (let n = 1; n < t.points.length && !hit; n++) hit = segInside(t.points[n - 1], t.points[n], g.points);
-            if (hit) {flag(r, {id:t.id, title:t.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:hit}); break;}
+            if (g.copperIndex.has(li) || !boxesMeet(f.box, g.box)) continue;
+            const hit = pieces(f).find(q => meets(q.core, stroke && q.core.length < 3 ? 0 : q.radius, g.points));
+            if (!hit) continue;
+            const r = first("flexLayers", f);
+            if (r) flag(r, {id:f.id, title:f.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:f.kind === "pad" ? f.at : hit.core.length === 2 && segInside(...hit.core, g.points) || hit.core[0]});
+            done = f.obj;
+            break;
           }
         }
         for (const v of geo.vias) {
@@ -737,27 +816,22 @@ globalThis.WaffleRigidFlex = (() => {
             if (absent.length) {flag(r, {id:v.id, title:v.label + " in " + g.name, detail:"Via ends on " + absent.map(label).join(", ") + ", absent from region " + g.name, at:v.at}); break;}
           }
         }
-        for (const p of geo.pads) {
-          if (p.span[0] !== p.span[1]) continue;
-          const g = R.regionAt(p.at);
-          if (!g || g.copperIndex.has(p.span[0])) continue;
-          const r = first("flexLayers", p);
-          if (r) flag(r, {id:p.id, title:p.label + " in " + g.name, detail:"Pad layer " + label(p.span[0]) + " does not exist in region " + g.name, at:p.at});
-        }
-        for (const poly of doc.items) {
-          if (poly.kind !== "polygon" || poly.cutout || !Array.isArray(poly.points) || poly.points.length < 3 || !(Math.abs(area(poly.points)) > EPS)) continue;
-          const li = S().copperIndex(poly.layer), pb = box(poly.points);
+        for (const poly of polygons()) {
+          const li = S().copperIndex(poly.layer);
+          if (!gone.has(li)) continue;
+          const pb = box(poly.points);
           for (const g of missing) {
-            if (li < 0 || g.copperIndex.has(li) || !boxesMeet(pb, g.box) || !areaOverlap(poly.points, g.points)) continue;
+            if (g.copperIndex.has(li) || !boxesMeet(pb, g.box) || !areaOverlap(poly.points, g.points)) continue;
             const r = first("flexLayers", {net:poly.net || "", layer:poly.layer, span:[li, li]});
             if (r) flag(r, {id:poly.id, title:"Polygon " + (poly.name || poly.id) + " in " + g.name, detail:"Pour layer " + label(li) + " does not exist in region " + g.name, at:poly.points[0]});
           }
         }
       }
     }
-    // Vias and plated holes in flex or near bends.
+    // Vias and plated holes in flex or near bends. A hole without plating has no barrel to crack: fabricators ask
+    // for none of their own and use such holes to relieve tears.
     if (active("flexVias")) for (const h of geo.holes) {
-      if (h.what === "Pad" && h.ring == null) continue;
+      if (h.what === "Pad" && !h.plated) continue;
       const r = first("flexVias", h);
       if (!r) continue;
       let maxBdDia = 0;
@@ -777,90 +851,107 @@ globalThis.WaffleRigidFlex = (() => {
       }
       const holeR = Math.max(h.radius || 0, maxBdDia / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
-      const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
+      const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => boxesMeet(h.box, f.box, rad) && meets(h.core, rad, f.points));
       if (g?.flex && bansVias(R, r)) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}
       for (const b of R.bends) {
-        const d = segDist(h.at, b.a, b.b) - holeR - b.width / 2;
+        const d = gap(h.core, b.zone) - holeR;
         if (d < r.bendKeepout - EPS) {flag(r, {id:h.id, title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at}); break;}
       }
     }
-    // Components and pads in bend zones.
-    const parts = new Map();
-    for (const p of geo.pads) {
-      const owner = p.parent?.id || p.id, b = p.box;
-      let e = parts.get(owner);
-      if (!e) parts.set(owner, e = {id:owner, part:p.parent || null, box:[...b], pads:0, label:p.parent ? "Component " + p.parent.ref : p.label, side:p.span[0] === 127 ? "Bottom" : p.parent?.layer === "Bottom" ? "Bottom" : "Top"});
+    // The pads of each component, and each loose pad.
+    const flip = side => side === "Top" ? "Bottom" : "Top", parts = new Map();
+    if (active("stiffener") || active("bendKeepout") && R.bends.length) for (const p of geo.pads) {
+      const owner = p.parent?.id || p.id, b = p.box, e = parts.get(owner);
+      if (!e) {parts.set(owner, {id:owner, part:p.parent || null, box:b, pads:[p], label:p.parent ? "Component " + p.parent.ref : p.label}); continue;}
       e.box = [Math.min(e.box[0], b[0]), Math.min(e.box[1], b[1]), Math.max(e.box[2], b[2]), Math.max(e.box[3], b[3])];
-      e.pads++;
+      e.pads.push(p);
     }
-    const rect = b => [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
     const center = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-    if (active("bendKeepout") && R.bends.length) for (const e of parts.values()) {
-      const r = first("bendKeepout", {net:"", component:e.part?.ref, span:[0, 127]});
-      if (!r) continue;
-      for (const b of R.bends) {
-        const k = r.keepout, n = b.axis.normal, d = b.axis.direction, hw = b.width / 2 + k;
-        const zone = [[b.a[0] + n[0] * hw - d[0] * k, b.a[1] + n[1] * hw - d[1] * k], [b.b[0] + n[0] * hw + d[0] * k, b.b[1] + n[1] * hw + d[1] * k],
-          [b.b[0] - n[0] * hw + d[0] * k, b.b[1] - n[1] * hw + d[1] * k], [b.a[0] - n[0] * hw - d[0] * k, b.a[1] - n[1] * hw - d[1] * k]];
-        if (convexOverlap(rect(e.box), zone)) {flag(r, {id:e.id, title:e.label + " in bend zone " + b.name, detail:(e.part ? "Component" : "Pad") + " within " + k + " mm of the " + b.width.toFixed(2) + " mm bend zone", at:center(e.box)}); break;}
+    const zones = R.bends.map(b => box(b.zone));
+    // Components and pads in bend zones.
+    if (active("bendKeepout") && R.bends.length) {
+      for (const e of parts.values()) {
+        const r = first("bendKeepout", {net:"", component:e.part?.ref, span:[0, 127]});
+        if (!r) continue;
+        const pad = r.padKeepout ?? r.keepout, k = e.part ? r.keepout : pad;
+        for (let i = 0; i < zones.length; i++) {
+          if (!boxesMeet(e.box, zones[i], Math.max(k, pad))) continue;
+          const b = R.bends[i], body = e.body ??= bodyOf(e.pads), whole = body.meets(b.zone) || body.gap(b.zone) < k - EPS;
+          if (whole || body.padGap(b.zone) < pad - EPS) {flag(r, {id:e.id, title:e.label + " in bend zone " + b.name, detail:(e.part && whole ? "Component" : "Pad") + " within " + (whole ? k : pad) + " mm of the " + b.width.toFixed(2) + " mm bend zone", at:center(e.box)}); break;}
+        }
       }
     }
-    // Tracks crossing bends at an angle, and sharp corners in flex.
-    if (active("bendCrossing")) for (const t of geo.tracks) {
-      if (t.points.length < 2) continue;
-      const r = first("bendCrossing", t);
+    // Copper crossing or following a bend at an angle, and sharp corners in flex.
+    if (active("bendCrossing")) for (const t of paths) {
+      if (t.points.length < 3 && !zones.some(z => boxesMeet(t.box, z))) continue;
+      const {id, label} = t.of, r = first("bendCrossing", t.of);
       if (!r) continue;
-      let crossed = false;
-      for (const b of R.bends) {
-        for (let n = 1; n < t.points.length && !crossed; n++) {
-          const p = t.points[n - 1], q = t.points[n], c = cross(p, q, b.a, b.b);
-          if (!c) continue;
-          const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-          const along = Math.abs(((q[0] - p[0]) * b.axis.direction[0] + (q[1] - p[1]) * b.axis.direction[1]) / len);
-          const off = Math.asin(Math.min(1, along)) / DEG;
-          if (off > r.tolerance + 1e-6) {crossed = true; flag(r, {id:t.id, title:t.label + " across " + b.name, detail:"Crosses the bend line " + off.toFixed(1) + "° from perpendicular (limit " + r.tolerance + "°)", at:[p[0] + (q[0] - p[0]) * c.t, p[1] + (q[1] - p[1]) * c.t]});}
+      for (const [k, b] of R.bends.entries()) {
+        if (!boxesMeet(t.box, zones[k])) continue;
+        let worst = null;
+        for (let n = 1; n < t.points.length; n++) {
+          const p = t.points[n - 1], q = t.points[n], len = dist(p, q);
+          if (!(len > EPS)) continue;
+          const off = Math.asin(Math.min(1, Math.abs((q[0] - p[0]) * b.axis.direction[0] + (q[1] - p[1]) * b.axis.direction[1]) / len)) / DEG;
+          if (off <= r.tolerance + 1e-6 || worst && off <= worst.off) continue;
+          const span = zoneSpan(p, q, b);
+          if (!span || (span[1] - span[0]) * len < 1e-3) continue;
+          const c = cross(p, q, b.a, b.b), m = c ? c.t : (span[0] + span[1]) / 2;
+          worst = {off, crosses:!!c, at:[p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m]};
         }
-        if (crossed) break;
+        if (worst) {flag(r, {id, title:label + (worst.crosses ? " across " : " along ") + b.name, detail:(worst.crosses ? "Crosses the bend line " : "Runs in the bend zone ") + worst.off.toFixed(1) + "° from perpendicular (limit " + r.tolerance + "°)", at:worst.at}); break;}
       }
       if (r.cornerAngle > 0 && flexRegs.length) for (let n = 1; n + 1 < t.points.length; n++) {
         const a = t.points[n - 1], m = t.points[n], c = t.points[n + 1];
-        const g = R.regionAt(m);
-        if (!g?.flex) continue;
         const u = [m[0] - a[0], m[1] - a[1]], v = [c[0] - m[0], c[1] - m[1]], lu = Math.hypot(...u), lv = Math.hypot(...v);
         if (!(lu > EPS && lv > EPS)) continue;
         const turn = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) / DEG;
-        if (turn >= r.cornerAngle - 1e-6) {flag(r, {id:t.id, title:t.label + " corner in " + g.name, detail:"Warning: " + turn.toFixed(0) + "° corner in a flex region; prefer curved (arc) routing", at:m, severity:"warning", warning:true}); break;}
+        if (turn < r.cornerAngle - 1e-6) continue;
+        const g = R.regionAt(m);
+        if (g?.flex) {flag(r, {id, title:label + " corner in " + g.name, detail:"Warning: " + turn.toFixed(0) + "° corner in a flex region; prefer curved (arc) routing", at:m, severity:"warning", warning:true}); break;}
       }
     }
-    // Minimum bend radius (IPC-2223).
+    // Minimum bend radius (IPC-2223), in every flex region the bend zone reaches.
     if (active("bendRadius")) for (const b of R.bends) {
       const r = first("bendRadius", {net:"", span:[0, 127]});
       if (!r) break;
-      if (!b.region) {notes.push("Bend line " + b.name + " is outside every board region."); continue;}
-      const reg = regs.find(x => x.id === b.region);
-      if (!reg.flex) {flag(r, {id:b.id, title:"Bend " + b.name, detail:"Bend line in rigid region " + reg.name + " (" + reg.stackName + ")", at:b.a}); continue;}
+      const zb = zones[R.bends.indexOf(b)], reg = regs.find(x => x.id === b.region), bent = flexRegs.filter(g => g === reg || boxesMeet(zb, g.box) && areaOverlap(b.zone, g.points));
+      if (reg && !reg.flex) {flag(r, {id:b.id, title:"Bend " + b.name, detail:"Bend line in rigid region " + reg.name + " (" + reg.stackName + ")", at:b.a}); continue;}
       const rigidHit = regs.find(g => !g.flex && boxesMeet(box([b.a, b.b]), g.box) && segInside(b.a, b.b, g.points));
       if (rigidHit) flag(r, {id:b.id, title:"Bend " + b.name, detail:"Bend line runs into rigid region " + rigidHit.name + " (" + rigidHit.stackName + ")", at:segInside(b.a, b.b, rigidHit.points)});
-      const need = minBendRadius(reg.thickness, reg.copper.length, b.dynamic, r);
-      // A bend zone narrower than the radius needs bends the board tighter than the radius entered.
-      const tight = b.zoneRadius + 1e-6 < b.radius;
-      if (Math.min(b.radius, b.zoneRadius) + 1e-6 < need.radius) flag(r, {id:b.id, title:"Bend " + b.name + (tight ? " (" + b.width.toFixed(2) + " mm zone)" : "") + " in " + reg.name + " (" + (b.dynamic ? "dynamic" : "static") + ", " + reg.copper.length + " layer" + (reg.copper.length === 1 ? "" : "s") + ", " + need.ratio + "x " + reg.thickness.toFixed(3) + " mm)", what:"Inside bend radius", actual:Math.min(b.radius, b.zoneRadius), required:need.radius, limit:"min", at:b.a});
-      if (b.dynamic && reg.copper.length > 2) flag(r, {id:b.id, title:"Bend " + b.name, detail:"Warning: dynamic flexing of " + reg.copper.length + " copper layers is not recommended (IPC-2223)", at:b.a, severity:"warning", warning:true});
+      if (!bent.length && !rigidHit) notes.push("Bend line " + b.name + " is outside every board region.");
+      for (const g of bent) {
+        const n = g.copper.length, need = minBendRadius(g.thickness, n, b.dynamic, r), turn = Math.abs(b.angle) * DEG;
+        // A bend zone narrower than the radius needs bends the board tighter than the radius entered.
+        const held = turn ? Math.max(0, b.width / turn - g.thickness / 2) : Infinity, tight = g === reg && held + 1e-6 < b.radius, actual = g === reg ? Math.min(b.radius, held) : b.radius;
+        if (actual + 1e-6 < need.radius) flag(r, {id:b.id, title:"Bend " + b.name + (tight ? " (" + b.width.toFixed(2) + " mm zone)" : "") + " in " + g.name + " (" + (b.dynamic ? "dynamic" : "static") + ", " + n + " layer" + (n === 1 ? "" : "s") + ", " + need.ratio + "x " + g.thickness.toFixed(3) + " mm)", what:"Inside bend radius", actual, required:need.radius, limit:"min", at:b.a});
+        if (b.dynamic && n > 2) flag(r, {id:b.id, title:"Bend " + b.name + " in " + g.name, detail:"Warning: dynamic flexing of " + n + " copper layers is not recommended (IPC-2223)", at:b.a, severity:"warning", warning:true});
+      }
     }
     // Solid copper in flex.
     if (active("flexCopper") && flexRegs.length) {
+      const solid = "solid copper in a flex region; ", advice = "use a hatched pour for flexibility";
+      const report = (r, id, title, why, at) => flag(r, {id, title, detail:"Warning: " + why + advice, at, severity:"warning", warning:true});
       // A hatched pour that was poured solid (too many hatch openings) is
       // solid copper: check the poured regions, not only the setting.
       const pours = Array.isArray(doc.pcbDrawing?.pours) ? doc.pcbDrawing.pours : [];
       const fellBack = new Set(pours.filter(p => p?.hatchSkipped && p.polygon != null).map(p => p.polygon));
-      for (const poly of doc.items) {
-        if (poly.kind !== "polygon" || poly.cutout || !Array.isArray(poly.points) || poly.points.length < 3 || !(Math.abs(area(poly.points)) > EPS)) continue;
-        const solidFill = poly.fillMode !== "hatched" || fellBack.has(poly.id);
-        if (!solidFill) continue;
+      for (const poly of polygons()) {
+        if (poly.fillMode === "hatched" && !fellBack.has(poly.id)) continue;
         const li = S().copperIndex(poly.layer), r = first("flexCopper", {net:poly.net || "", layer:poly.layer, span:[li, li]});
         if (!r || !r.requireHatch) continue;
-        const g = flexRegs.find(g => g.copperIndex.has(li) && boxesMeet(box(poly.points), g.box) && areaOverlap(poly.points, g.points));
-        if (g) flag(r, {id:poly.id, title:"Polygon " + (poly.name || poly.id) + " in " + g.name, detail:"Warning: " + (poly.fillMode === "hatched" ? "hatched pour was poured solid (too many hatch openings); " : "solid copper pour in a flex region; ") + "use a hatched pour for flexibility", at:poly.points[0], severity:"warning", warning:true});
+        const pb = box(poly.points), g = flexRegs.find(g => g.copperIndex.has(li) && boxesMeet(pb, g.box) && areaOverlap(poly.points, g.points));
+        if (g) report(r, poly.id, "Polygon " + (poly.name || poly.id) + " in " + g.name, poly.fillMode === "hatched" ? "hatched pour was poured solid (too many hatch openings); " : solid, poly.points[0]);
+      }
+      // Regions and fills drawn on the board. A teardrop belongs to its pad, and a footprint's copper is its pads'.
+      let done = null;
+      for (const f of geo.copper) {
+        if (f.obj === done || f.kind !== "region" && f.kind !== "fill" || f.parent || f.teardrop) continue;
+        const g = flexRegs.find(g => boxesMeet(f.box, g.box) && g.copper.some(k => (i => i >= f.span[0] && i <= f.span[1])(S().copperIndex(k))) && pieces(f).some(q => meets(q.core, q.radius, g.points)));
+        const r = g && first("flexCopper", f);
+        if (!r?.requireHatch) continue;
+        report(r, f.id, f.label + " in " + g.name, solid, f.at ?? f.core[0]);
+        done = f.obj;
       }
       for (const g of flexRegs) {
         const r = first("flexCopper", {net:"", span:[0, 127]});
@@ -868,29 +959,40 @@ globalThis.WaffleRigidFlex = (() => {
         for (const l of g.layers) if (l.type === "Plane") flag(r, {id:g.id, title:"Region " + g.name, detail:"Warning: plane layer " + l.name + " is solid copper in flex region " + g.name + "; make it a hatched signal layer", at:g.points[0], severity:"warning", warning:true});
       }
     }
-    // Stiffeners and components.
+    // Stiffeners and components. A surface pad needs its own side free and its stiffener behind it. A through-hole
+    // part is soldered from the far side, so its stiffener lies under the part and must leave the far side free.
     if (active("stiffener")) {
+      const cutouts = R.stiffeners.length ? holes(doc) : [], edges = new Map(), edgesOf = s => edges.get(s) || edges.set(s, freeEdges(R, s, cutouts)).get(s);
       for (const e of parts.values()) {
-        if (!e.part) continue;
-        const r = first("stiffener", {net:"", component:e.part.ref, span:[0, 127]});
+        const near = R.stiffeners.filter(s => boxesMeet(e.box, s.box));
+        if (!near.length && !(e.part && flexRegs.some(g => boxesMeet(e.box, g.box)))) continue;
+        const r = first("stiffener", {net:"", component:e.part?.ref, span:[0, 127]});
         if (!r) continue;
-        const corners = rect(e.box), c = center(e.box);
-        let reported = false;
-        for (const s of R.stiffeners) {
-          if (!boxesMeet(e.box, s.box) || !polyOverlap(corners, s.points)) continue;
-          if (s.side === e.side) {flag(r, {id:e.id, title:e.label + " on " + s.name, detail:"Component on the same side as the " + e.side.toLowerCase() + " stiffener of " + s.name, at:c}); reported = true; break;}
-          if (!corners.every(p => inside(p, s.points))) {flag(r, {id:e.id, title:e.label + " at " + s.name, detail:"Warning: component straddles the stiffener edge; solder joints see the bend stress", at:c, severity:"warning", warning:true}); reported = true; break;}
+        const own = e.part?.layer === "Bottom" ? "Bottom" : "Top", sideOf = p => p.span[0] === 127 ? "Bottom" : p.span[1] === 0 ? "Top" : own;
+        const smd = e.pads.filter(p => !(p.drill > 0)), through = !smd.length && e.pads.some(p => p.plated);
+        // The side the part sits on: its surface pads', or the part's own.
+        const side = smd.length && smd.every(p => sideOf(p) === sideOf(smd[0])) ? sideOf(smd[0]) : own, back = smd.length ? flip(side) : e.part ? side : null;
+        const c = center(e.box), body = e.body ??= bodyOf(e.pads);
+        let reported = false, backed = false;
+        for (const s of near) {
+          const on = " " + s.side.toLowerCase() + " stiffener " + s.name, facing = smd.filter(p => sideOf(p) === s.side);
+          if (facing.length ? bodyOf(facing).meets(s.points) : through && s.side !== back && back && body.meets(s.points)) {
+            flag(r, {id:e.id, title:e.label + " on " + s.name, detail:facing.length ? (e.part ? "Component" : "Pad") + " on the same side as the" + on : "The" + on + " covers the solder side of a through-hole part; put it on the component side", at:c});
+            reported = true; break;
+          }
+          if (back && s.side !== back || !body.meets(s.points)) continue;
+          backed = true;
+          const over = edgesOf(s).some(q => body.meets(q));
+          if (over && e.part) {flag(r, {id:e.id, title:e.label + " at " + s.name, detail:"Warning: component straddles the stiffener edge; solder joints see the bend stress", at:c, severity:"warning", warning:true}); reported = true; break;}
+          const beyond = r.padMargin > 0 ? over ? 0 : edgesOf(s).reduce((d, q) => Math.min(d, body.padGap(q)), Infinity) : Infinity;
+          if (beyond < r.padMargin - EPS) {flag(r, {id:e.id, title:e.label + " at " + s.name, what:"Stiffener beyond the pads", actual:beyond, required:r.padMargin, limit:"min", at:c}); reported = true; break;}
         }
-        if (reported || !r.requireBacking) continue;
-        const g = R.regionAt(c);
-        if (!g?.flex) continue;
-        if (!(CONNECTOR.test(e.part.ref || "") || e.pads >= r.minPads)) continue;
-        const opposite = e.side === "Top" ? "Bottom" : "Top";
-        const backed = R.stiffeners.some(s => s.side === opposite && corners.every(p => inside(p, s.points)));
-        if (!backed) flag(r, {id:e.id, title:e.label + " in " + g.name, detail:"Warning: " + (CONNECTOR.test(e.part.ref || "") ? "connector" : e.pads + "-pad component") + " in flex without a " + opposite.toLowerCase() + " stiffener behind it", at:c, severity:"warning", warning:true});
+        if (reported || backed || !r.requireBacking || !e.part) continue;
+        const connector = CONNECTOR.test(e.part.ref || ""), g = (connector || e.pads.length >= r.minPads) && flexRegs.find(g => boxesMeet(e.box, g.box) && body.meets(g.points));
+        if (g) flag(r, {id:e.id, title:e.label + " in " + g.name, detail:"Warning: " + (connector ? "connector" : e.pads.length + "-pad component") + " in flex without a " + back.toLowerCase() + " stiffener " + (through ? "under" : "behind") + " it", at:c, severity:"warning", warning:true});
       }
     }
-  }
+  });
 
   // ---------------------------------------------------------------- fabrication layers
   const flat = pts => pts.flatMap(p => [p[0], p[1]]);
@@ -1166,5 +1268,6 @@ globalThis.WaffleRigidFlex = (() => {
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
-    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
+    cutouts:holes, copperPaths, indexed,
+    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();

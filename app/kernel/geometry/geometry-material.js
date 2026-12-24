@@ -41,8 +41,60 @@ globalThis.WaffleGeometryMaterial = (() => {
     const physical = layers.filter(row => row.z), dielectric = physical.filter(row => row.kind === "dielectric");
     const copper = new Map(layers.filter(row => row.kind === "copper").map(row => [row.name, row.z]));
     const substrate = dielectric.length ? [0, Math.max(...dielectric.map(row => row.z[1]))] : null;
-    nominal ??= physical.length ? Math.max(...physical.map(row => row.z[1])) - Math.min(...physical.map(row => row.z[0])) : 0;
-    return {layers, copper, nominal, substrate};
+    const top = physical.length ? Math.max(...physical.map(row => row.z[1])) : 0;
+    nominal ??= physical.length ? top - Math.min(...physical.map(row => row.z[0])) : 0;
+    return {layers, copper, nominal, substrate, top};
+  }
+  // Where the heights of a flex board differ from place to place, in the frame of datum(): z = 0 is the bottom of the
+  // main stack's lowest dielectric, top is the top of the main stack, so a resolved depth d (rigid-flex.js) is at top - d.
+  // R is the board's resolved regions (WaffleRigidFlex.regionsResolved). Null on a board without flex. A stack: {id, flex, copper (key -> z), body (its dielectrics' z), foil {Top, Bottom}
+  // (the key of the copper on each face of the body), z (body and copper), regions}.
+  function places(R, {top, copper, substrate}) {
+    if (!substrate || !R?.flexBoard) return null;
+    const W = G.WaffleGeometry, up = (z0, z1) => [round(top - z1), round(top - z0)], stacks = new Map(), stackOf = new Map();
+    for (const r of R.regions) {
+      let s = stacks.get(r.stack);
+      if (!s) {
+        const main = r.stack === "main", d = r.layers.filter(l => l.type === "Dielectric");
+        const keys = main ? copper : new Map(r.layers.filter(l => r.copper.includes(l.key)).map(l => [l.key, up(l.z0, l.z1)]));
+        const body = main ? substrate : d.length ? up(d[0].z0, d.at(-1).z1) : up(r.zTop, r.zBottom), all = [body, ...keys.values()].filter(Boolean);
+        const order = [...keys.keys()], first = order[0], last = order.at(-1);
+        const foil = {Top: keys.get(first)?.[1] > body[1] ? first : null, Bottom: keys.get(last)?.[0] < body[0] ? last : null};
+        stacks.set(r.stack, s = {id: r.stack, flex: r.flex, copper: keys, body, foil,
+          z: [Math.min(...all.map(z => z[0])), Math.max(...all.map(z => z[1]))], regions: []});
+      }
+      s.regions.push(r); stackOf.set(r, s);
+    }
+    const list = [...stacks.values()];
+    // A point off the board belongs to the nearest region.
+    const away = (p, r) => r.points.reduce((d, a, i) => Math.min(d, W.pointSegmentDistance(p, a, r.points[(i + 1) % r.points.length])), Infinity);
+    const regionAt = p => R.regionAt(p) || R.regions.reduce(([best, d], r) => { const e = away(p, r); return e < d ? [r, e] : [best, d]; }, [R.regions[0], Infinity])[0];
+    const at = p => list.length === 1 ? list[0] : stackOf.get(regionAt(p));
+    const stiffeners = R.stiffeners.map(s => ({side: s.side, points: s.points, box: s.box, z: up(s.z0, s.z1)}));
+    // The outer face of the stiffeners over a point, or null.
+    function stiffened(side, [x, y]) {
+      const faces = stiffeners.filter(s => s.side === side && x >= s.box[0] && x <= s.box[2] && y >= s.box[1] && y <= s.box[3] && W.inRingAt(x, y, s.points)).map(s => s.z);
+      return !faces.length ? null : side === "Top" ? Math.max(...faces.map(z => z[1])) : Math.min(...faces.map(z => z[0]));
+    }
+    let edges = null;
+    // An area cut where a layer changes height: [{area, z}] with z = heightOf(stack), null where that stack has no such layer.
+    function cut(area, heightOf) {
+      const height = new Map(list.map(s => [s, heightOf(s) || null])), same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1];
+      if (list.every(s => same(height.get(s), height.get(list[0])))) return [{area, z: height.get(list[0])}];
+      edges ??= G.WaffleSpatial.create(R.regions.flatMap(r => r.points.map((a, i) => ({stack: stackOf.get(r), box: bounds([a, r.points[(i + 1) % r.points.length]])}))), e => e.box);
+      const out = new Map(), add = (s, islands) => { if (islands.length) out.set(s, [...(out.get(s) || []), ...islands]); };
+      for (const island of area) {
+        const near = [...new Set(edges.query(extend(edgeBox(island.outer), TOL)).map(e => e.stack))];
+        let rest = [island];
+        if (near.some(s => !same(height.get(s), height.get(near[0])))) for (const s of near) {
+          const [inside, outside] = split(rest, s.regions.map(r => r.points));
+          add(s, inside); rest = outside;
+        }
+        for (const piece of rest) add(at(polygon(piece.outer)[0]), [piece]);
+      }
+      return [...out].map(([s, islands]) => ({area: islands, z: height.get(s)}));
+    }
+    return {split: R.split, list, at, stiffened, cut};
   }
   function layers(doc, project) {
     const PCB = pcb(), defs = defsOf(project), result = datum(doc, defs).layers;
@@ -174,6 +226,47 @@ globalThis.WaffleGeometryMaterial = (() => {
     return G.WafflePolygonPour.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
       .sort((a, b) => size(b) - size(a)).map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
   }
+  // Not a sliver of the boolean's rounding: over 1e-6 mm2 and wider than half a micrometre.
+  function solid({outer, holes}) {
+    const rings = [outer, ...holes].map(polygon), size = rings.map(p => Math.abs(G.WaffleBoardShape.polyArea(p)));
+    const a = size[0] - size.slice(1).reduce((s, v) => s + v, 0);
+    return a > 1e-6 && 2 * a > 5e-4 * rings.reduce((s, p) => s + p.reduce((l, q, i) => l + Math.hypot(q[0] - p[(i || p.length) - 1][0], q[1] - p[(i || p.length) - 1][1]), 0), 0);
+  }
+  // An area cut by closed point rings: [the part inside them, the part outside]. Contours the cut does not touch stay exact.
+  function split(area, rings) {
+    const W = G.WaffleGeometry, closed = p => [...p, p[0]], cuts = rings.map(closed), box = bounds(rings.flat()), inside = [], outside = [];
+    const within = (p, list) => list.some(r => W.inRingAt(p[0], p[1], r));
+    const meets = p => { const c = closed(p); return cuts.some(r => W.polylineDistance(c, r) <= TOL); };
+    const clip = rings.map(r => ({outer: ring(r), holes: []}));
+    for (const island of area) {
+      const P = polygon(island.outer);
+      if (!overlaps(bounds(P), box)) { outside.push(island); continue; }
+      const cutHoles = [], kept = [];
+      for (const h of island.holes) { const p = polygon(h); (meets(p) || rings.some(r => W.inRingAt(r[0][0], r[0][1], p)) ? cutHoles : kept).push(h); }
+      if (!cutHoles.length && !rings.some(r => W.inRingAt(r[0][0], r[0][1], P)) && !meets(P)) { (within(P[0], rings) ? inside : outside).push(island); continue; }
+      const subject = [{outer: island.outer, holes: cutHoles}];
+      const a = boolean([subject, clip], w => w[0] !== 0 && w[1] !== 0).filter(solid), b = boolean([subject, clip], w => w[0] !== 0 && w[1] === 0).filter(solid);
+      if (!a.length || !b.length) { (a.length ? inside : outside).push(island); continue; }
+      for (const h of kept) {
+        const p = polygon(h)[0];
+        (within(p, rings) ? a : b).find(i => W.inRingAt(p[0], p[1], polygon(i.outer)))?.holes.push(h);
+      }
+      inside.push(...a); outside.push(...b);
+    }
+    return [inside, outside];
+  }
+  // An area less closed contours that lie apart from each other. One clear of the area's own boundary stays an exact hole.
+  function carve(area, contours) {
+    const W = G.WaffleGeometry, edges = G.WaffleSpatial.create(area.flatMap(({outer, holes}) => [outer, ...holes].flatMap(l => polygon(l).map((p, i, all) => bounds([p, all[(i + 1) % all.length]])))), b => b);
+    const clear = [];
+    for (const c of contours) {
+      const p = polygon(c);
+      if (edges.query(extend(bounds(p), TOL)).length) area = split(area, [p])[1]; else clear.push([c, p[0]]);
+    }
+    const out = area.map(i => ({outer: i.outer, holes: [...i.holes]}));
+    for (const [c, p] of clear) out.find(i => W.inRingAt(p[0], p[1], polygon(i.outer)) && !i.holes.some(h => W.inRingAt(p[0], p[1], polygon(h))))?.holes.push(c);
+    return out;
+  }
   function containsCutter(loop, entry) {
     const {box, bore} = entry, {cutter} = bore;
     const [a, b] = loop;
@@ -275,5 +368,5 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
 
   return Object.freeze({datum, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
-    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, filmPieces: feature => filmArea(feature, true)});
+    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, places, split, carve, filmPieces: feature => filmArea(feature, true)});
 })();

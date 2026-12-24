@@ -250,6 +250,13 @@ globalThis.WaffleMergeUI = (() => {
       const open_ = result.conflicts.filter(c => !choices[c.id]).length;
       if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
       const project = resolved();
+      // A board one side deleted leaves the other side's rules for it in the merged book.
+      const gone = [o.base, o.ours, o.theirs].flatMap(p => p?.documents || []).filter(d => d?.kind === "pcb" && !project.documents.some(x => x.id === d.id)).map(d => d.id);
+      if (gone.length && project.rules) {
+        await G.WaffleLazy.need("WaffleRules");
+        if (!ready()) return;
+        G.WaffleProjectRules.dropBoards(project, [...new Set(gone)]);
+      }
       // A merge that brings in a released revision seals Undo when it applies: said before, in its own confirmation.
       const revisions = G.WaffleRevisions || (project.revisions?.length && await G.WaffleLazy.need("WaffleRevisions"));
       if (!ready()) return;

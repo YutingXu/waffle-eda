@@ -13,6 +13,7 @@ for (const m of ["model", "altium-rules", "query", "rules", "connectivity", "drc
 const FP = WaffleFabPresets, ST = WaffleStackup, I = WaffleImpedance, J = WaffleOutputJobs, MIL = .0254;
 const APP = path.join(__dirname, "../../app"), GOLD = path.join(__dirname, "../goldens/fab-presets");
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
+const clone = v => JSON.parse(JSON.stringify(v));
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const json = JSON.parse(fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.json"), "utf8"));
 
@@ -205,7 +206,7 @@ for (const p of FPC) {
 assert.equal(two.dataVersion, json.dataVersion, "the rigid presets keep their own data version");
 assert.equal(FP.get("jlcpcb-4l-fpc").retrieved, "2026-12-23");
 assert.match(FP.sourceOf(FPC[0], FPC[0].limits.edgeClearance).note, /stricter/);
-const flexRules = (p, doc) => Object.fromEntries(WaffleRules.stored(doc, p).list.filter(r => ["flexVias", "bendRadius", "flexBuild"].includes(r.type)).map(r => [r.type, r]));
+const flexRules = (p, doc) => Object.fromEntries(WaffleRules.stored(doc, p).list.filter(r => ["flexVias", "bendRadius", "bendKeepout", "stiffener", "flexBuild"].includes(r.type)).map(r => [r.type, r]));
 const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90, radius: 2, dynamic: false};
 {
   // A flexible board with a bend line, one region, a material and a stiffener takes the stack and keeps them.
@@ -224,6 +225,9 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   assert.ok(doc.stackup.layers.some(l => l.type === "Coverlay"));
   const r = flexRules(p, doc);
   assert.deepEqual([r.flexBuild.coverlayExpansion, r.flexBuild.minWeb, r.flexVias.bendKeepout, r.bendRadius.static1, r.bendRadius.static2, r.bendRadius.staticMulti], [.1, .5, 1, 6, 12, 15]);
+  // Distances to the bend, and the stiffener beyond the pads, each with the page it came from.
+  assert.deepEqual([r.bendKeepout.keepout, r.bendKeepout.padKeepout, r.flexBuild.stiffenerGap, r.stiffener.padMargin], [2.5, 1.5, 2.5, 1]);
+  for (const k of ["partToBend", "padToBend", "stiffenerToBend", "stiffenerBeyondPad"]) { const l = FP.get("jlcpcb-2l-fpc").limits[k]; assert.ok(l.q && FP.get("jlcpcb-2l-fpc").sources[l.src], k); }
   assert.equal(FP.plan(p, doc, "jlcpcb-2l-fpc", {defs}).noop, true, "re-applying changes nothing");
   Waffle.validate(JSON.parse(JSON.stringify(p)));
   // The rules reach the check: a 0.8 mm bend is under 12 x 0.104 mm.
@@ -252,7 +256,7 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   FP.apply(p, doc, back, {defs});
   assert.ok(!doc.stackup.main?.flex); assert.equal(doc.stackup.bends.length, 1);
   const r = flexRules(p, doc), std = Object.fromEntries(WaffleRules.create().list.map(x => [x.type, x]));
-  assert.equal(r.flexBuild.minWeb, std.flexBuild.minWeb); assert.equal(r.flexVias.allowInFlex, false); assert.ok(!/JLCPCB/.test(r.flexBuild.name));
+  assert.equal(r.flexBuild.minWeb, std.flexBuild.minWeb); assert.equal(r.bendKeepout.keepout, std.bendKeepout.keepout); assert.equal(r.bendKeepout.padKeepout, undefined); assert.equal(r.stiffener.padMargin, undefined); assert.equal(r.flexVias.allowInFlex, false); assert.ok(!/JLCPCB/.test(r.flexBuild.name));
   assert.equal(FP.plan(p, doc, "jlcpcb-2l", {defs}).noop, true);
   // The user's own name for the stack stays through both turns.
   FP.apply(p, doc, "jlcpcb-2l-fpc", {defs}); doc.stackup = {...doc.stackup, main: {name: "Tail", flex: true}};
@@ -426,6 +430,22 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
   FP.apply(saved, again, "jlcpcb-2l", {defs: defsOf(saved)});
   assert.equal(JSON.stringify(WaffleRules.stored(other, saved).list.map(({id, ...r}) => r)), rigid); assert.equal(WaffleRules.stored(again, saved).list.filter(r => /FPC/.test(r.comment || "")).length, 0);
   A.validate(JSON.parse(JSON.stringify(saved)));
+  // Every board takes a preset in turn: the last one too, and what it changes is still what a board added later starts from.
+  const line = A.project("Family"), all = [boardOf(line), ...["B", "C", "D"].map(n => A.sheet("pcb", n))], ids = ["jlcpcb-2l-fpc", "jlcpcb-2l", "jlcpcb-4l", "jlcpcb-2l-fpc"];
+  line.documents.push(...all.slice(1)); for (const d of all) d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
+  const list = d => JSON.stringify(WaffleRules.stored(d, line).list.map(({id, ...r}) => r));
+  all.forEach((d, i) => {
+    const rest = all.filter(x => x !== d), before = rest.map(list), plan = FP.plan(line, d, ids[i], {defs});
+    FP.apply(line, d, plan, {defs});
+    assert.deepEqual(rest.map(list), before, d.name + " takes its preset alone");
+    assert.equal(list(d), JSON.stringify(plan.rules.rules.list.map(({id, ...r}) => r)), d.name + " reads what the preview showed");
+  });
+  for (const [i, d] of all.entries()) assert.equal(FP.plan(line, d, ids[i], {defs}).noop, true, d.name + " is on its preset");
+  // A rule of one board's preset, given to another that has its own of that name: both stay editable.
+  const two = clone(WaffleRules.stored(all[1], line)), mine = two.list.find(r => r.type === "clearance" && /^JLCPCB/.test(r.name));
+  WaffleRules.store(all[1], line, two, new Map([[mine.id, {boards: [all[1].id, all[3].id], exceptBoards: null}]]));
+  for (const d of [all[1], all[3]]) { const set = clone(WaffleRules.stored(d, line)); set.list.find(r => r.type === "clearance").gap = .33; WaffleRules.store(d, line, set); }
+  FP.apply(line, all[3], ids[3], {defs}); A.validate(JSON.parse(JSON.stringify(line)));
   // A profile is one board's choice too.
   const flexRules = read(tail), profile = WaffleFabProfiles.list().find(x => !/jlc/i.test(x.id));
   WaffleFabProfiles.install(host, WaffleFabProfiles.applyProfile(host, profile.id, {project: p}), p);
