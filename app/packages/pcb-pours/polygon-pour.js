@@ -3756,7 +3756,7 @@ globalThis.WafflePolygonPour=(()=>{
   // ------------------------------------------------- smart connect styles
   // Per pad and via of the polygon's own net, decide relief, direct or no
   // connect and explain why. Order: a per-pad override stored on the polygon
-  // (connectOverrides {"partId:pad"|"itemId": style}), then the highest
+  // (connectOverrides, by connectKey), then the highest
   // priority Polygon Connect Style rule (WaffleRules.query "polygonConnect"),
   // then the polygon's Connect Style. "auto" runs the smart classifier.
   // net-intent.js rails when loaded (isRail), plus the output and generic supply names this hint always took
@@ -3899,6 +3899,13 @@ globalThis.WafflePolygonPour=(()=>{
     if(held&&held.compiled===compiled&&held.defs===defs)held.connect=context;
     return context;
   }
+  // The key of a pad's or via's override on polygon P: "partId:number", "partId:#index" for a pad without
+  // a number, or the item's id. An override by index is for that one pad among several of its number.
+  function connectKey(P,p,parent,id,index){
+    if(!parent)return id;
+    const place=parent.id+":#"+index;
+    return p.number==null||p.number===""||P.connectOverrides&&own(P.connectOverrides,place)?place:parent.id+":"+p.number;
+  }
   // A same-net pad or via of a polygon on its layer as a decide() input, or null. With `reached`
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
   function connectTarget(P,p,parent,id,slot,index,fp,def,reached,memo){
@@ -3913,7 +3920,7 @@ globalThis.WafflePolygonPour=(()=>{
       const r=Math.max(pc.w,pc.h)/2,[x,y]=pc.center;
       if(!(ringHas(reached,x,y)||ringHas(reached,x-r,y-r)||ringHas(reached,x+r,y-r)||ringHas(reached,x+r,y+r)||ringHas(reached,x-r,y+r)))return null;
     }
-    const key=parent?parent.id+":"+(p.number!=null&&p.number!==""?p.number:"#"+index):id;
+    const key=connectKey(P,p,parent,id,index);
     const label=parent?parent.ref+"-"+(p.number||"#"+index):kind==="via"?"Via":"Pad "+(p.number||"");
     return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot};
   }
@@ -4550,7 +4557,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const isVia=p.kind==="via";
       if(samePolygonNet(itemNet)){
-        const key=parent?parent.id+":"+(p.number!=null&&p.number!==""?p.number:"#"+index):link[0];
+        const key=connectKey(P,p,parent,link[0],index);
         // A same-net land the outline does not reach (its centre and corners lie outside) can still
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);

@@ -7,6 +7,8 @@ if (!globalThis.WaffleFlexTransfer) { if (typeof importScripts === "function" &&
 // Coordinates are millimetres with Y down in both programs, so points carry over
 // unchanged. KiCad angles turn counter-clockwise on screen; Waffle's turn the other
 // way, so every angle is negated (the inverse of kicad-export.js).
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
+
 globalThis.WaffleKiCadImport = (() => {
   const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr, KR = globalThis.WaffleKiCadRecords;
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
@@ -130,20 +132,22 @@ globalThis.WaffleKiCadImport = (() => {
   const malformed = "The source record has missing or invalid geometry.";
   const unsupported = "The KiCad reader does not translate this record.";
   const tessellated = "The curve is represented by straight segments.";
+  const roughOpening = "The mask opening is larger than its negative margin makes it.";
   const curved = n => /(?:^|_)(?:bezier|curve|arc)$/.test(n[0]) || !!one(one(n, "pts"), "arc");
   const PAD_FIELDS = new Set(["at", "size", "drill", "layers", "net", "uuid", "tstamp", "roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta", "options", "primitives",
-    "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio", "padstack", "backdrill", "tertiary_drill",
+    "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio", "zone_connect", "padstack", "backdrill", "tertiary_drill",
     // The symbol's pin name and type, which KiCad copies to the pad, and the settings of pads that keep every land.
     "pinfunction", "pintype"]);
   const UNUSED_LANDS = new Set(["remove_unused_layers", "keep_end_layers", "zone_layer_connections"]);
-  const unreadFields = k => k.filter(n => isL(n) && !PAD_FIELDS.has(n[0]) && !(UNUSED_LANDS.has(n[0]) && !flag(k, "remove_unused_layers")));
-  function padReason(k, pad, issues) {
+  // (A library footprint has no zones to hold a pad's zone_connect.)
+  const unreadFields = (k, library) => k.filter(n => isL(n) && (!PAD_FIELDS.has(n[0]) || library && n[0] === "zone_connect") && !(UNUSED_LANDS.has(n[0]) && !flag(k, "remove_unused_layers")));
+  function padReason(k, pad, issues, library) {
     if (issues?.length) return issues.join(". ");
     if (!Object.hasOwn(PAD_SHAPES, k[3])) return "The unknown pad shape uses a rectangle.";
     if ((k[3] === "roundrect" || k[3] === "chamfered_rect") && num(val(k, "roundrect_rratio"), 0) > 0 && pad.shape === "custom")
       return "The rounded corners use sampled geometry.";
     if (!["smd", "thru_hole", "np_thru_hole"].includes(k[2])) return "The pad type maps to a native surface pad.";
-    if (unreadFields(k).length) return "Some pad fields have no native property: " + unreadFields(k).map(n => n[0]).join(", ") + ".";
+    if (unreadFields(k, library).length) return "Some pad fields have no native property: " + unreadFields(k, library).map(n => n[0]).join(", ") + ".";
     if (k[3] === "custom" && pad.shape !== "custom") return "The source copper primitives were reduced to the pad anchor.";
     if ((k[2] === "thru_hole" || k[2] === "np_thru_hole") && !one(k, "drill")) return "A through-hole pad without a size uses a generated drill.";
   }
@@ -299,9 +303,11 @@ globalThis.WaffleKiCadImport = (() => {
     }
     // The zone fills kept as artwork on each layer.
     const artwork = new Map();
+    // The pours, and whether each has reliefs on through-hole pads only (joinPads).
+    const pours = new Map();
     // Text on a layer, which may show the layer's own name.
     const text = (written, on) => written.replaceAll("${LAYER}", () => (one(t, "layers") || []).find(l => isL(l) && l[1] === on && l[3] !== "hide")?.[3] || on);
-    return {key, layer, text, used, artwork, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    return {key, layer, text, used, artwork, pours, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   // The stackup KiCad gives a board without a saved one: copper and mask at their default thickness, and the
@@ -513,13 +519,30 @@ globalThis.WaffleKiCadImport = (() => {
     return {name, layer: layers.layer(name), ...(film ? {opening: {layer: layers.layer(film), margin: num(val(k, "solder_mask_margin"), boardMargins.mask ?? 0)}} : {})};
   }
   // A stroked copper object holds its opening (pcb-appearance.js traceOpenings). A filled one, or a footprint's
-  // circle, has it as the same shape on the mask layer.
-  function openMask(item, opening) {
+  // circle, has it as the same shape on the mask layer, inset where the margin takes more than its stroke.
+  // rough is told where offsetPoly has no exact inset: a very sharp corner, or a shape with a part too thin to
+  // inset, which opens as a whole.
+  function openMask(item, opening, rough) {
     if (!opening) return [item];
     if (!item.fill && item.points && item.width > 0) return [{...item, maskExpansion: opening.margin}];
-    const {net, id, ...shape} = item;
-    return [item, {...(id ? {id: A.id()} : {}), ...shape, layer: opening.layer, width: Math.max(0, r4((item.width || 0) + 2 * opening.margin)),
-      ...(item.fill && item.points && opening.margin > 0 ? {strokeOutline: true} : {})}];
+    const {net, id, strokeOutline, ...shape} = item, width = r4((item.width || 0) + 2 * opening.margin);
+    const opened = more => [item, {...(id ? {id: A.id()} : {}), ...shape, layer: opening.layer, width: Math.max(0, width), ...more}];
+    if (width >= 0) return opened(item.fill && item.points && width > 0 ? {strokeOutline: true} : {});
+    if (!item.fill) return [item];
+    if (!item.points) return item.r + width / 2 > 0 ? opened({r: r4(item.r + width / 2)}) : [item];
+    const ends = A.same(item.points[0], item.points.at(-1)), ring = ends ? item.points.slice(0, -1) : item.points;
+    const inner = WaffleLandContours.offsetPoly(ring, width / 2);
+    if (!inner) return [item];
+    let turned = false, off = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const j = (i + 1) % ring.length, [x, y] = ring[i], dx = ring[j][0] - x, dy = ring[j][1] - y, length = Math.hypot(dx, dy);
+      if (!length) continue;
+      // An edge that turned round has gone from the inset, and its neighbours meet elsewhere.
+      if ((inner[j][0] - inner[i][0]) * dx + (inner[j][1] - inner[i][1]) * dy < 0) turned = true;
+      for (const p of [inner[i], inner[j]]) off = Math.max(off, Math.abs(Math.abs((p[0] - x) * dy - (p[1] - y) * dx) / length + width / 2));
+    }
+    if (turned || off > 1e-3) rough();
+    return opened(turned ? {} : {points: (ends ? [...inner, inner[0]] : inner).map(P)});
   }
   // A per-side via setting as {top, bottom}: KiCad 10 writes (tenting (front yes) (back no)), KiCad 9 the
   // sides that have it, (tenting front) or (tenting none). A side it leaves out follows the board's.
@@ -589,6 +612,8 @@ globalThis.WaffleKiCadImport = (() => {
     const version = num(val(t, "version"), 0), notes = F().notebook(), defs = F().definitions();
     if (version && version < 20211014) notes.add("This board predates KiCad 6 (format " + version + "). It was read with the KiCad 6 rules; check the result.");
     noteUnknown(t, head => BOARD_META.has(head) || BOARD_KINDS.has(head) || BOARD_GRAPHIC.test(head), version, notes);
+    // The drawings whose mask opening is not exactly their shape inset by their margin.
+    const roughOpenings = new Set();
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name;
     const L = layerTable(t), netOf = netTable(t), edges = [];
@@ -603,6 +628,8 @@ globalThis.WaffleKiCadImport = (() => {
     if (stack) doc.stackup = stack;
     if (!saved && doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer Stack Manager");
     const nets = new Set(), {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);
+    // The pads of each net, as joinPads reads them.
+    const padsOf = new Map(), zoneConnect = node => { const v = val(node, "zone_connect"); return v == null ? undefined : num(v); };
     function edge(prim, map = p => p) {
       if (!prim) return;
       if (prim.circle) edges.push({kind: "circle", c: map(prim.circle.c), r: prim.circle.r});
@@ -628,7 +655,7 @@ globalThis.WaffleKiCadImport = (() => {
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
       if (lockedOf(fp, 2)) item.locked = true;
-      const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version);
+      const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp);
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       const pathV = val(fp, "path");
       const identity = sourceIdentity(fp, pathV);
@@ -668,6 +695,10 @@ globalThis.WaffleKiCadImport = (() => {
         const head = k[0];
         if (head === "pad") {
           const read = readPad(k, ka, padNotes, netOf, fpMargins, margins, version, L), [{number, net} = {}] = read;
+          for (const [i, pad] of read.entries()) if (pad.net) {
+            if (!padsOf.has(pad.net)) padsOf.set(pad.net, []);
+            padsOf.get(pad.net).push({part: item, index: pads.length + i, number: pad.number, layer: pad.layer, drilled: k[2] === "thru_hole", own: zoneConnect(k) !== undefined, connect: zoneConnect(k) ?? fpConnect});
+          }
           pads.push(...read);
           if (net) nets.add(net);
           // A placed pad's net is its number's.
@@ -682,7 +713,7 @@ globalThis.WaffleKiCadImport = (() => {
           const layer = style === "package" ? {} : {layer: l};
           shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
             {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
-            ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})}, opening));
+            ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})}, opening, () => roughOpenings.add(k)));
         } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1]) && !hidden(k) && one(k, "at") && k[2]) {
           const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
           if (!l || !p || hidden(k)) return;
@@ -737,7 +768,7 @@ globalThis.WaffleKiCadImport = (() => {
               audit.record("component-field", why ? "approximated" : "kept", k, null, why);
             }
             else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
-          } else if (Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "")) audit.record("footprint-setting", "kept", k, null);
+          } else if (Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "") || k[0] === "zone_connect" && !libraryFootprint) audit.record("footprint-setting", "kept", k, null);
           else if (!FP_META.has(k[0])) audit.record("footprint-setting", "dropped", k, null, unsupported);
         }
       }
@@ -774,10 +805,10 @@ globalThis.WaffleKiCadImport = (() => {
           const {k} = child;
           if (k[0] === "pad") {
             const pad = shared.footprint.pads[child.padIndex];
-            const reason = pad ? [padReason(k, pad, child.padIssues), lockedOf(k, 2) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
+            const reason = pad ? [padReason(k, pad, child.padIssues, libraryFootprint), lockedOf(k, 2) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
             audit.record("pad", !pad ? "dropped" : reason ? "approximated" : "kept", k, pad, reason);
             if (pad) {
-              const extra = unreadFields(k);
+              const extra = unreadFields(k, libraryFootprint);
               if (extra.length) {
                 audit.children(k, audit.address(k));
                 for (const field of extra) audit.record("pad-field", "dropped", field, null, "This source field has no native pad property.");
@@ -785,7 +816,7 @@ globalThis.WaffleKiCadImport = (() => {
             }
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
-            const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
+            const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), roughOpenings.has(k) ? roughOpening : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
             const kind = target.kind === "text" ? "label" : "graphic";
             if (reason) audit.record(kind, "approximated", k, target, reason);
             else kept[kind].push(target);
@@ -838,7 +869,7 @@ globalThis.WaffleKiCadImport = (() => {
         const closed = !!prim.closed || !!prim.circle;
         doc.items.push(...openMask(isCopper(l) && !prim.fill && !closed ? {id: A.id(), ...sourceIdentity(k), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)} :
           {id: A.id(), ...sourceIdentity(k), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
-          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)}, opening));
+          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)}, opening, () => roughOpenings.add(k)));
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
@@ -860,7 +891,7 @@ globalThis.WaffleKiCadImport = (() => {
           let reason;
           if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
           else reason = reasons((curved(k) || head === "gr_circle") && !item.arc ? tessellated : "",
-            styleLoss(k), head === "via" ? viaReason(k) : "", loss || "");
+            styleLoss(k), roughOpenings.has(k) ? roughOpening : "", head === "via" ? viaReason(k) : "", loss || "");
           audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
           audit.produced("pcb", k, doc.items, first);
         }
@@ -900,6 +931,7 @@ globalThis.WaffleKiCadImport = (() => {
     const knownPads = doc.items.filter(i => i.kind === "part").length;
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
+    joinPads(L.pours, padsOf, notes);
     if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
     const layerNames = L.drawingNames();
     if (Object.keys(layerNames).length) doc.layerNames = layerNames;
@@ -971,7 +1003,6 @@ globalThis.WaffleKiCadImport = (() => {
         keepout && val(one(k, "keepout"), "footprints") === "not_allowed" ? "The rule area's footprint restriction is not kept." : "",
         keepout && val(k, "name") ? "The rule area's name is not kept." : "",
         !keepout && item.kind === "polygon" && one(fill, "hatch_orientation") && num(val(fill, "hatch_orientation")) !== item.hatchAngle ? "Hatch orientation is mapped to an available native angle." : "",
-        !keepout && one(k, "connect_pads")?.[1] === "thru_hole_only" ? "Thermal reliefs on through-hole pads only are not kept: SMD pads get reliefs too." : "",
         !keepout && num(val(fill, "island_removal_mode"), 0) === 2 ? "The island area limit is not kept (island_area_min " + (val(fill, "island_area_min") ?? "unset") +
           " mm²): KiCad keeps unconnected islands above it, and the pour removes every unconnected island." : "",
         !keepout && typeof smoothing === "string" && smoothing !== "none" ? "Corner smoothing (" + smoothing + ") is not applied when the pour is refilled." : "",
@@ -1163,15 +1194,27 @@ globalThis.WaffleKiCadImport = (() => {
         if (rest?.length) notes.add("Separate copper pieces of a custom pad stack layer were left out");
         return {...own, ...centre(l)};
       });
-      if (lands || placed.x !== x || placed.y !== y) {
+      // An unplated hole has copper on the layers its pad names alone. On the others its land is the hole.
+      const bare = unplated && Math.min(w, h) > hole.drill + 1e-6 && table.copperNames.some(name => !names.includes(name)) &&
+        {shape: "round", w: hole.slotLength || hole.drill, h: hole.drill, x, y, ...(hole.slotAngle ? {angle: norm(angle + hole.slotAngle)} : {})};
+      if (lands || bare || placed.x !== x || placed.y !== y) {
         const {sourceAnchor, ...row} = placed;
-        pad.stackMode = lands ? "full" : "tmb";
-        pad.padStack = lands ? Object.fromEntries([...lands].map(([name, own]) => [table.key(name), own])) : {Top: row, Mid: {...row}, Bottom: {...row}};
+        pad.stackMode = lands || bare ? "full" : "tmb";
+        pad.padStack = lands || bare ? Object.fromEntries(table.copperNames.map(name => [table.key(name), {...(bare && !names.includes(name) ? bare : lands?.get(name) || row)}])) :
+          {Top: row, Mid: {...row}, Bottom: {...row}};
       }
       if (pad.drill > Math.min(pad.w, pad.h)) { pad.w = Math.max(pad.w, pad.drill); pad.h = Math.max(pad.h, pad.drill); }
       const drilled = backdrillOf(k, table);
       if (drilled) pad.backdrill = drilled;
-      return [pad, ...rest.length ? table.copperNames.flatMap(name => pieces({...pad, ...placed, layer: table.key(name)})) : [],
+      const flat = pieces({...pad, ...placed}).map(p => ({...p, noPaste: true, pasteExpansion: G().r6(-Math.min(p.w, p.h) / 2)}));
+      // The pad's mask opening on a side where its copper is the hole alone.
+      const opened = film => {
+        const m = mask ?? 0, size = [w + 2 * m, h + 2 * m];
+        if (!bare || names.includes(film[0] + ".Cu") || !(Math.min(...size) > 0)) return [];
+        return aperture(film, placed.poly ? {...placed, w: size[0], h: size[1], poly: WaffleLandContours.offsetPoly(placed.poly, m) || placed.poly} : {...landOf(k, shape, ...size), ...centre(drill)});
+      };
+      return [pad, ...(unplated ? names : table.copperNames).flatMap(name => flat.map(p => ({...p, layer: table.key(name)}))),
+        ...films.filter(film => /Mask$/.test(film)).flatMap(opened),
         ...films.filter(film => /Paste$/.test(film)).flatMap(pasted)];
     }
     if (type === "connect") notes.add("Connector pads import as surface pads");
@@ -1257,6 +1300,7 @@ globalThis.WaffleKiCadImport = (() => {
         item.hatchAngle = [0, 45, 90].reduce((b, a) => Math.abs(n360(ho) % 180 - a) < Math.abs(n360(ho) % 180 - b) ? a : b, 45);
       }
       doc.items.push(item);
+      L.pours.set(item, connect?.[1] === "thru_hole_only");
       if (own.length && globalThis.WafflePCBPours?.region) {
         const drawing = doc.pcbDrawing ||= {annotations: {}};
         (drawing.pours ||= []).push(...own.map(f => {
@@ -1268,6 +1312,33 @@ globalThis.WaffleKiCadImport = (() => {
       }
     }
     if (layers.some(l => isCopper(L.layer(l)))) notes.add(fills.length ? "Zones import as polygon pours with their stored fill, which counts for connectivity until you repour" : "Zones import as unpoured polygon pours. Repour them before fabrication");
+  }
+
+  // How KiCad joins a pad to the zones of its net: by the pad's own zone_connect, else its footprint's, else
+  // the zone's setting. Each pour names the pads that join in another way than its own (connectOverrides).
+  const ZONE_CONNECT = ["none", "relief", "direct"], DRILLED_ONLY = 3;
+  function joinPads(pours, padsOf, notes) {
+    const without = [];
+    for (const [net, pads] of padsOf) for (const p of pads)
+      if (p.own && ![...pours.keys()].some(pour => pour.net === net && (p.layer === "Multi" || p.layer === pour.layer))) without.push((p.part.ref || "?") + " pad " + (p.number || "without a number"));
+    if (without.length) notes.add("Pad zone connections without a zone of the pad's net are not kept (" + without.slice(0, 8).join(", ") + (without.length > 8 ? " and " + (without.length - 8) + " more" : "") + ")");
+    for (const [pour, drilledOnly] of pours) {
+      const pads = (padsOf.get(pour.net) || []).filter(p => p.layer === "Multi" || p.layer === pour.layer);
+      if (!drilledOnly && pads.every(p => p.connect === undefined)) continue;
+      const byKey = new Map(), overrides = {};
+      for (const p of pads) {
+        const connect = p.connect ?? (drilledOnly ? DRILLED_ONLY : undefined), key = p.part.id + ":" + (p.number || "#" + p.index);
+        const style = connect === DRILLED_ONLY ? p.drilled ? "relief" : "direct" : ZONE_CONNECT[connect] ?? pour.connectStyle;
+        if (!byKey.has(key)) byKey.set(key, []);
+        byKey.get(key).push({place: p.part.id + ":#" + p.index, style});
+      }
+      for (const [key, joins] of byKey) {
+        // Pads of one number that join in different ways are named by their place in the footprint.
+        const alike = joins.every(j => j.style === joins[0].style);
+        for (const {place, style} of alike ? joins.slice(0, 1) : joins) if (style !== pour.connectStyle) overrides[alike ? key : place] = style;
+      }
+      if (Object.keys(overrides).length) pour.connectOverrides = overrides;
+    }
   }
 
   // ------------------------------------------------------------ schematics
