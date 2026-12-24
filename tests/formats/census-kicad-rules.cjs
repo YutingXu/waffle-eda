@@ -93,7 +93,6 @@ const CASES = [
   ["kicad-census", "zone.keepout.tracks", m => { for (const i of pcb(m).items) if (i.kind === "graphic" && i.keepout) i.keepoutRestrictions = 0; }],
   ["kicad-census", "gr_text", m => { for (const i of pcb(m).items) if (i.kind === "label") i.text = "WRONG"; }],
   ["kicad-census", "gr_text.at", m => { for (const i of pcb(m).items) if (i.kind === "label") i.angle = (i.angle || 0) + 15; }],
-  ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical") i.layer = "Mechanical 10"; }],
   ["kicad-census", "gr_rect.locked", m => { for (const i of pcb(m).items) if (i.kind === "graphic") delete i.locked; }],
   ["kicad-census", "gr_text.layer.knockout", m => { for (const i of pcb(m).items) if (i.kind === "label") { delete i.knockout; delete i.inverted; } }],
   ["kicad-demo", "kicad_pro/net_settings/classes.clearance", m => { for (const r of m.rules.list) if (r.type === "clearance") r.gap += 0.1; }],
@@ -104,6 +103,8 @@ const CASES = [
   ["kicad-demo", "kicad_pro/board/design_settings/rules.min_track_width", m => { for (const r of m.rules.list) if (r.type === "width") r.min += 0.1; }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_hole_clearance", m => { for (const r of m.rules.list) if (r.type === "clearance") delete r.objects; }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { for (const i of pcb(m).items) if (i.kind === "polygon") i.boardClearance += 0.1; }],
+  // User.1 keeps a layer of its own, beside the Dwgs.User objects on Mechanical 1.
+  ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical 32") i.layer = "Mechanical"; }],
   // reported: the row passes only while the Import Report names the property or note
   ["kicad-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i)],
   ["kicad-census", "footprint.attr.exclude_from_pos_files", (m, r) => rewriteReport(r, /exclusion from position files is not kept/i)],

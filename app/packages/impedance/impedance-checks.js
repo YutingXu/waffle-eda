@@ -273,6 +273,8 @@ globalThis.WaffleImpedanceChecks = (() => {
       if (!memo.has(k)) { let v = null; try { v = S.profileValues(doc, t.profile, t.layer, defs, t.stack); } catch { v = null; } memo.set(k, v); }
       return memo.get(k);
     };
+    const hatched = globalThis.WaffleImpedance?.hatchedReferenceNote(doc, tracks.flatMap(t => refsOf(values(t))));
+    if (hatched) notes?.push?.(hatched);
     const profiledNets = new Set(tracks.map(t => t.net));
     const ends = geo.pads.filter(p => profiledNets.has(p.net)).map(p => ({id: p.id, net: p.net, at: p.at, r: p.radius || 0, layer: p.layer, label: p.label}));
     const byId = new Map(tracks.map(t => [t.id, t]));

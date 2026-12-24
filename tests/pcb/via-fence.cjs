@@ -4,7 +4,7 @@
 // return-path vias, regeneration, staleness, removal and performance.
 // Legality is verified with an independent geometry check, not the engine's.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "connectivity", "stackup", "rules", "viastack", "router", "board-shape", "board-shape-editing", "via-fence"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "connectivity", "stackup", "rules", "rigid-flex", "viastack", "router", "board-shape", "board-shape-editing", "via-fence"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
 const F = globalThis.WaffleViaFence, PP = globalThis.WafflePolygonPour;
 const timer = typeof performance !== "undefined" ? () => performance.now() : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
@@ -367,16 +367,28 @@ test("Return Path Vias: a via answers to the highest-priority rule whose scopes 
 });
 
 // ---------------------------------------------------------------- rigid-flex
-test("flex regions (WaffleStackup.regionsResolved) are avoided", () => {
-  const S = WaffleStackup;
-  const b = board([track([[10, 20], [50, 20]], "RF")]);
-  const flex = rect(25, 0, 35, 40);
-  globalThis.WaffleStackup = {...S, regionsResolved:() => ({regions:[{id:"r", flex:false, points:rect(0, 0, 25, 40)}, {id:"f", flex:true, points:flex}], bends:[{zone:rect(44, 0, 46, 40)}]})};
-  try {
-    const p = F.plan(b, defs, {kind:"path", source:{net:"RF"}, params:{net:"GND", nudge:false}});
-    assert.ok(p.add.length > 20 && p.add.every(v => (v.x < 25 - .2 || v.x > 35 + .2) && (v.x < 44 - 1.2 || v.x > 46 + 1.2)));
-    assert.ok(p.stats.reasons.flex > 0);
-  } finally { globalThis.WaffleStackup = S; }
+test("fences keep out of flex regions and away from bends, by the Flex Via Keepout rule of the stitch net", () => {
+  const S = WaffleStackup, st = S.preset(4); delete st.derived;
+  st.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Top", "Bottom"], st.layers.filter(S.isCopper))}];
+  st.bends = [{id:"b", name:"Fold", a:[45, 0], b:[45, 40], angle:90, radius:1, width:2}];
+  const xs = (regions, params = {}, allowInFlex = false) => {
+    const b = board([track([[10, 20], [50, 20]], "RF")]);
+    b.stackup = {...JSON.parse(JSON.stringify(st)), regions:regions.map(([stack, points], i) => ({id:"r" + i, name:stack, stack, points}))};
+    b.rules = rules([{...WaffleRules.create().list.find(r => r.type === "flexVias"), allowInFlex}]);
+    const p = F.plan(b, defs, {kind:"path", source:{net:"RF"}, params:{net:"GND", nudge:false, ...params}});
+    assert.ok(p.add.length > 20);
+    return {flex:p.add.filter(v => v.x > 24.7 && v.x < 35.3).length, bend:p.add.filter(v => Math.abs(v.x - 45) < 2.1).length, refused:p.stats.reasons.flex || 0};
+  };
+  const mixed = [["main", rect(0, 0, 25, 40)], ["flex", rect(25, 0, 35, 40)], ["main", rect(35, 0, 60, 40)]];
+  const out = xs(mixed);
+  assert.deepEqual([out.flex, out.bend, out.refused > 0], [0, 0, true]);
+  // An all-flex board has nowhere else to put a via, so only its bends keep vias away.
+  const all = xs([["flex", rect(0, 0, 60, 40)]]);
+  assert.ok(all.flex > 0); assert.equal(all.bend, 0);
+  const free = xs(mixed, {avoidFlex:false});
+  assert.ok(free.flex > 0 && free.bend > 0);
+  const allowed = xs(mixed, {}, true);
+  assert.ok(allowed.flex > 0); assert.equal(allowed.bend, 0);
 });
 
 test("keep-outs stop fence and stitch vias only when they restrict vias (Waffle.keepoutBlocks)", () => {

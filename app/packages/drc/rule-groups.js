@@ -23,7 +23,7 @@
 //   WaffleRuleGroups.section(o)                        -> the "Sets on this board" part of Design › Rule sets…
 globalThis.WaffleRuleGroups = (() => {
   const DEFAULT = "Default", MAX = 200;
-  const fail = m => { throw Error(m); };
+  const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
   const R = () => globalThis.WaffleRules || fail("Design rules are unavailable in this build.");
   const lower = s => String(s || "").toLowerCase();
   const setOf = r => r?.set || DEFAULT;
@@ -162,7 +162,7 @@ globalThis.WaffleRuleGroups = (() => {
   function edit(doc, project, fn) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to edit its rule sets.");
     const rules = clone(R().effective(doc, project)), out = fn(rules);
-    R().store(doc, project, rules);
+    R().store(doc, project, rules, undefined, {alone:true}); // the sets of one board: the others keep the rules they share with it
     return out;
   }
 

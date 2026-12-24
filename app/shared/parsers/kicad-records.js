@@ -215,6 +215,7 @@ globalThis.WaffleKiCadRecords = (() => {
     "Eco1.User": "Mechanical 11", "Eco2.User": "Mechanical 12",
     "User.Eco1": "Mechanical 11", "User.Eco2": "Mechanical 12",
     "F.Fab": "Mechanical 13", "B.Fab": "Mechanical 14",
+    "F.Fabrication": "Mechanical 13", "B.Fabrication": "Mechanical 14",
     "F.CrtYd": "Mechanical 15", "B.CrtYd": "Mechanical 16",
     "F.Courtyard": "Mechanical 15", "B.Courtyard": "Mechanical 16",
     "F.Adhes": "Mechanical 17", "B.Adhes": "Mechanical 18",
@@ -237,6 +238,8 @@ globalThis.WaffleKiCadRecords = (() => {
     "Mechanical 19": "Margin",
     Fab: "F.Fab", Assembly: "F.Fab", Courtyard: "F.CrtYd", Board: "Edge.Cuts"
   });
+  // Mechanical 1 is the board outline's layer and is never plotted as artwork, so User.1 has this number.
+  const USER_1 = 32;
   const PAD_FILMS_FROM_KICAD = dict({
     "F.Paste": "Top paste", "B.Paste": "Bottom paste",
     "F.Mask": "Top mask", "B.Mask": "Bottom mask"
@@ -253,10 +256,9 @@ globalThis.WaffleKiCadRecords = (() => {
     if (edgeCuts && name === "Edge.Cuts") return "Edge.Cuts";
     const inner = /^In(\d+)\.Cu$/.exec(name);
     if (inner) return "Inner " + inner[1];
-    // User.2 to User.9 have the mechanical layer of their number. The others take the numbers no KiCad layer has:
-    // User.1 is Mechanical 10 (1 is Dwgs.User) and User.10 and on are Mechanical 20 to 32.
+    // User.2 to User.10 have the mechanical layer of their number. The next take the numbers no KiCad layer has.
     const user = +/^User\.(\d+)$/.exec(name)?.[1];
-    if (user) return "Mechanical " + (user === 1 ? 10 : user < 10 ? user : Math.min(32, user + 10));
+    if (user) return "Mechanical " + (user === 1 ? USER_1 : user <= 10 ? user : Math.min(USER_1 - 1, user + 9));
     return Object.hasOwn(TECH_FROM_KICAD, name) ? TECH_FROM_KICAD[name] : null;
   }
   function waffleLayerToKiCad(raw, {technical = true, wildcards = true} = {}) {
@@ -267,7 +269,8 @@ globalThis.WaffleKiCadRecords = (() => {
     const cu = /^(?:inner|mid(?:\s*layer)?)\s*(\d+)$/i.exec(raw);
     if (cu && +cu[1] > 0 && +cu[1] <= 30) return "In" + (+cu[1]) + ".Cu";
     const ml = +/^mechanical\s*(\d+)$/i.exec(raw)?.[1];
-    if (ml >= 2 && ml <= 10 || ml >= 20 && ml <= 32) return "User." + (ml === 10 ? 1 : ml < 10 ? ml : ml - 10);
+    if (ml === USER_1) return "User.1";
+    if (ml >= 2 && ml <= 10 || ml >= 20 && ml < USER_1) return "User." + (ml <= 10 ? ml : ml - 9);
     return null;
   }
   function expandLayerWildcard(name, copperNames = ["F.Cu", "B.Cu"]) {
