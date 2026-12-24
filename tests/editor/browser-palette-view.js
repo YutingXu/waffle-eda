@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {onDrawing} = require("../support/frame-keyboard.cjs");
 
 const app = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const axeScript = () => require.resolve("axe-core/axe.min.js", {paths:[__dirname, path.join(__dirname, "../../scripts/ci")]});
@@ -378,7 +379,7 @@ async function testTouch(browser, capture) {
     await cdp.send("Input.dispatchTouchEvent", {type:"touchMove", touchPoints:[{x, y:y + 94}]});
     await cdp.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
     await page.waitForFunction(() => !document.getElementById("palette").open);
-    assert.ok(await focused(plus), "swiping restores focus to the initiating touch button");
+    assert.ok(await page.evaluate(onDrawing), "opened with a tap, the palette gives the keyboard back to the drawing");
   } finally {release(); await page.close();}
 }
 
