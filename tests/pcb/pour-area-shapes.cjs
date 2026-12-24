@@ -1,7 +1,8 @@
 "use strict";
-// The area solver reads the shapes a live refill keeps where their words lie (polygon-pour.js KeptShape), and what it
-// remembers of a shape is held by the shape:
-// - a refill leaves no view of a ring or a tag list on a kept shape, but for the few compared by their ring;
+// A live refill keeps its shapes packed in pages of 16-bit numbers (polygon-pour.js KeptShape), and what the area
+// solver remembers of a shape is held by the shape:
+// - packed and read again a shape is the same words, whatever its steps and its runs of tags, in the numbers expected;
+// - a refill leaves no array of a ring on a kept shape, but for the outlines and long rings;
 // - a shape in a page gives what the same shape in arrays of its own gives, wherever in the page it lies;
 // - what is remembered goes with the shape, and is made again when the arcs its tags name have other values.
 const assert = require("node:assert/strict");
@@ -15,11 +16,61 @@ let seed = 5;
 const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const int = n => Math.floor(r() * n), stats = () => ({checkedPrimitives: 0});
 
+// A kept shape in a page of its own, `before` numbers from its start.
+const boxes = new Float64Array(4);
+const keep = (s, before = 3) => {
+  const packed = C.packKept(Int32Array.from(s.ring), s.tags && Int32Array.from(s.tags)), page = new Int16Array(before + packed.length + 3).fill(7);
+  page.set(packed, before);
+  return Object.assign(new C.KeptShape(page, before, s.ring.length, s.cls ?? 2, s.sign ?? 1, !!s.tags, boxes, 0), {size: packed.length});
+};
+
+// ---- the packed form
+{
+  const read = (label, ring, tags, size) => {
+    const s = keep({ring, tags}), n = ring.length;
+    assert.ok(s.ring.length === n && s.ring.every((v, i) => v === ring[i]), label + ": the ring");
+    assert.ok(tags ? s.tags.length === tags.length && s.tags.every((v, i) => v === tags[i]) : s.tags === null, label + ": the tags");
+    const words = C.shapeWords(s);
+    assert.ok(ring.every((v, i) => words[i] === v) && (tags || []).every((v, i) => words[n + i] === v), label + ": the words together");
+    if (size != null) assert.equal(s.size, size, label + ": the numbers it takes");
+    // To a solve worker, as it was kept there before: words of 32 bits.
+    const {task} = C.pack({shapes: [s, {cls: 1, sign: -1, ring: Int32Array.from(ring), tags: tags && Int32Array.from(tags)}], anchors: []}), half = task.data.length / 2;
+    assert.deepEqual([...task.head], [2, 1, n, tags ? n / 2 : -1, 1, -1, n, tags ? n / 2 : -1]);
+    assert.ok(task.data.subarray(0, half).every((v, i) => v === task.data[half + i]), label + ": the task of a solve worker");
+    const digest = C.shapeDigests([s, {cls: 2, sign: 1, ring: Int32Array.from(ring), tags: tags && Int32Array.from(tags)}]);
+    assert.ok(digest[0] === digest[2] && digest[1] === digest[3], label + ": its digest");
+  };
+  const far = 2 ** 24;
+  // A first vertex takes four numbers; a step one, or three where 16 bits do not hold it.
+  read("small steps", [5, -5, 9, -5, 9, 3], null, 8);
+  for (const [step, size] of [[32767, 8], [-32767, 8], [32768, 10], [-32768, 10], [-32769, 10], [65536, 10], [-65535, 10], [2 * far, 10], [-2 * far, 10]])
+    for (const axis of [0, 1]) {
+      const at = Math.sign(step) * -Math.min(far, Math.abs(step)), ring = [0, 0, 0, 0, 7, 8];
+      ring[axis] = at; ring[2 + axis] = at + step; ring[4 + axis] = at + step + 1;
+      read("a step of " + step, ring, null, size);
+    }
+  read("every step far", [far, far, -far, -far, far, far], null, 4 + 3 * 4);
+  { const ring = Array.from({length: 200}, (_, i) => 3 * i); read("near steps", ring, null, 202); for (let i = 100; i < 200; i += 2) ring[i] += 40000; read("one step out of range", ring, null, 204); }
+  // Tags: a run takes a number for its length and one for its arc, or three where the arc is far from the last one.
+  const line = n => Array.from({length: 2 * n}, (_, i) => i), of = (...runs) => runs.flatMap(([n, tag]) => Array(n).fill(tag));
+  for (const [label, runs, size] of [
+    ["one arc", [[5, 0]], 2], ["a run of one", [[1, 3], [4, -1]], 4], ["runs of one", [[1, 3], [1, 4], [1, 3], [1, -1], [1, 2], [1, 1], [1, 0]], 14],
+    ["no arc first", [[3, -1], [2, 7], [1, -1], [2, 7]], 8], ["the arc before", [[2, 9], [2, 8]], 4], ["a far arc", [[2, 32766], [3, 32767 * 2]], 6],
+    ["farther", [[2, 32767], [1, 0], [1, 32767]], 10], ["a very far arc", [[3, 5000000], [2, -1], [2, 5000001], [2, 1]], 12],
+    ["the longest run", [[32767, 4]], 2], ["longer than a run", [[32768, 4]], 4], ["two runs and one", [[65535, -1], [3, 4]], 8]]) {
+    const tags = of(...runs); read(label, line(tags.length), tags, 4 + 2 * tags.length - 2 + size);
+  }
+  // A ring is an array of its own at each reading; an outline's, and a long one's, is the same each time.
+  const s = keep({ring: line(256), tags: null}); assert.ok(s.ring !== s.ring && s.r === null);
+  for (const whole of [keep({ring: line(257), tags: null}), keep({ring: line(4), tags: null, cls: 0}), keep({ring: line(4), tags: null, cls: 1})]) assert.ok(whole.ring === whole.ring);
+}
+
 // ---- kept shapes against the same in arrays of their own
 {
-  const boxes = new Float64Array(4), arcs = Float64Array.from({length: 60}, () => r() * 9), list = [];
+  const arcs = Float64Array.from({length: 60}, () => r() * 9), list = [];
   for (let k = 0; k < 400; k++) {
-    const n = k % 40 ? 3 + int(30) : 300, x = int(4000) - 2000, y = int(4000) - 2000, R = 20 + int(900);
+    // (every fifth with edges of more than 16 bits)
+    const n = k % 40 ? 3 + int(30) : 300, x = int(4000) - 2000, y = int(4000) - 2000, R = (k % 5 ? 20 : 90000) + int(900);
     const ring = Array.from({length: 2 * n}, (_, i) => Math.round(i & 1 ? y + R * Math.sin(6.283 * (i >> 1) / n) : x + R * Math.cos(6.283 * (i >> 1) / n)));
     list.push({cls: 1 + int(5), sign: r() < .5 ? 1 : -1, ring, tags: k % 3 ? Array.from({length: n}, (_, i) => i && r() < .3 ? -1 : 3 + int(6)) : null});
     // Beside it on the page: the same input again, one with another coordinate, the same with a vertex more, and one
@@ -27,17 +78,17 @@ const int = n => Math.floor(r() * n), stats = () => ({checkedPrimitives: 0});
     const s = list[list.length - 1], first = Array(n).fill(-1).fill(4, 0, 2);
     if (k % 7 === 3) list.push({...s}, {...s, ring: s.ring.map((v, i) => v + (i === 1))});
     if (k % 7 === 5) { s.tags = null; list.push({...s, ring: [...s.ring, x, y]}); }
-    if (k % 7 === 6) { s.tags = first; list.push({...s, tags: [-1, ...first.slice(1), 4]}); }
+    if (k % 7 === 6) { s.tags = first; list.push({...s, tags: [-1, ...first.slice(0, -1)]}); }
   }
-  // One page, with words before, between and after the shapes that belong to none.
-  const page = new Int32Array(list.reduce((n, s) => n + s.ring.length + (s.tags?.length || 0) + 3, 3)).fill(7);
+  // One page, with numbers before, between and after the shapes that belong to none.
+  const page = new Int16Array(200000).fill(7);
   let at = 3;
   const kept = list.map(s => {
-    const o = at, e = o + s.ring.length;
-    page.set(s.ring, o); if (s.tags) page.set(s.tags, e);
-    at = e + (s.tags?.length || 0) + 3;
-    return new C.KeptShape(page, o, e, s.cls, s.sign, s.tags ? s.tags.length : -1, boxes, 0);
+    const o = at, packed = C.packKept(Int32Array.from(s.ring), s.tags && Int32Array.from(s.tags));
+    page.set(packed, o); at += packed.length + 3;
+    return new C.KeptShape(page, o, s.ring.length, s.cls, s.sign, !!s.tags, boxes, 0);
   });
+  assert.ok(at < page.length);
   const own = list.map(s => ({...s, ring: Int32Array.from(s.ring), tags: s.tags && Int32Array.from(s.tags)}));
   const plain = i => ({...i, arcs: null, groups: [...i.groups].map(([key, g]) => [key, g.map(x => x.k)]), records: i.records.map(({arcIds, box, k}) => ({arcIds, box, k}))});
   const a = I.areaInputs({shapes: kept}, arcs), b = I.areaInputs({shapes: own}, arcs);
@@ -54,7 +105,7 @@ const int = n => Math.floor(r() * n), stats = () => ({checkedPrimitives: 0});
     }
   }
   // Copies that differ in one coordinate, or one tag, anywhere in the ring.
-  const put = (s, ring, tags) => { const d = Int32Array.from([1, 2, 3, ...ring, ...tags || []]); return new C.KeptShape(d, 3, 3 + ring.length, s.cls, s.sign, tags ? tags.length : -1, boxes, 0); };
+  const put = (s, ring, tags) => keep({cls: s.cls, sign: s.sign, ring, tags});
   const one = shape => I.areaInputs({shapes: [shape]}, arcs).records[0];
   for (let k = 0; k < 60; k++) {
     const s = list[k], i = [0, s.ring.length - 1, int(s.ring.length)][k % 3];
@@ -72,8 +123,8 @@ const int = n => Math.floor(r() * n), stats = () => ({checkedPrimitives: 0});
   }
   const edges = of => Object.entries(C.edgeList(of)).map(([name, row]) => name + ":" + Array.from(row).join()).join("\n");
   assert.ok(edges(kept) === edges(own), "their edges");
-  // (a ring of over 256 vertices has a grid of its edges, found by its view)
-  kept.forEach((s, k) => { assert.equal(s.r !== null, s.e - s.o > 512, "a view is made for a long ring alone"); assert.ok(!s.t, "and none of the tags"); });
+  // (a ring of over 256 vertices has a grid of its edges, found by the ring)
+  kept.forEach(s => assert.equal(s.r !== null, s.n > 512, "a ring is held for a long one alone"));
   // The values of the arcs are part of an input's key: with others under the same numbers the key is made again, and
   // arcs added after them change nothing.
   const keys = i => [...i.groups.keys()], more = Float64Array.from([...arcs, 1, 2, 3, 4, 5, 6]), other = arcs.map(v => v + 1);
@@ -113,18 +164,25 @@ require("../support/async-suite.cjs")(async () => {
   const box = id => I.itemBox(doc.items.find(i => i.id === id), defs);
   const edit = async (label, id, next) => { const b = box(id), k = doc.items.findIndex(i => i.id === id); doc.items[k] = {...doc.items[k], ...next}; return refill(label, [id], [b, box(id)]); };
   const shapesOf = () => { const all = new Map(); for (const [id, s] of area.sessions) for (const [row, rec] of s.prepared.sources) for (const e of rec.shapes) if (e instanceof C.KeptShape) all.set(e, id + "/" + row); return all; };
-  // The kept shapes with a view, but for those a pour's spokes hold by their ring, and long ones.
-  const viewed = () => {
-    const held = new Set(); for (const s of area.sessions.values()) for (const x of s.prepared.kept.spokes?.env || []) held.add(x.ring);
-    return [...shapesOf()].filter(([e]) => (e.r || e.t) && !held.has(e.r)).map(([, name]) => name);
-  };
-  const words = e => [...e.d.subarray(e.o, e.e + Math.max(0, e.nt))].join();
+  // The kept shapes that hold an array of their ring (none is long, and the outlines are of no row).
+  const viewed = () => [...shapesOf()].filter(([e]) => e.r).map(([, name]) => name);
+  const words = e => [e.n, ...e.ring, ...e.tags || []].join();
+  // What can cut a spoke is held as the shapes the task has.
+  const around = () => { const {task, spokes} = area.sessions.get("q").prepared.kept; return spokes.env.every(e => task.shapes.includes(e)) && spokes.env.length; };
   await refill("first", null, null);
-  assert.ok(area.sessions.get("q").prepared.kept.spokes.env.length > 1, "obstacles over a spoke are held by their ring");
-  assert.ok(shapesOf().size > 600); assert.deepEqual(viewed(), [], "first: no view is left on a kept shape");
+  assert.ok(around() > 1, "obstacles over a spoke are held as they are");
+  assert.ok(shapesOf().size > 600); assert.deepEqual(viewed(), [], "first: no ring is left on a kept shape");
   assert.ok([...shapesOf().keys()].every(e => e.info), "what is remembered is on the shape");
+  // (words of 32 bits took one for each coordinate and each tag, in pages that had to be filled as these are)
+  // (functions of their own here, so that no variable of this one holds a shape)
+  const packed = id => {
+    const kept = [...shapesOf()].filter(([, name]) => name.startsWith(id + "/")).map(([e]) => e), pages = [...new Set(kept.map(e => e.d))];
+    const bytes = pages.reduce((n, d) => n + d.buffer.byteLength, 0), before = kept.reduce((n, e) => n + 4 * (e.n + (e.tagged ? e.n / 2 : 0)), 0);
+    assert.ok(bytes < .8 * before, "the pages of " + id + ": " + bytes + " bytes for " + before + " of words");
+    assert.ok(kept.length > 12 * pages.length, "shapes share pages");
+  };
+  packed("p"); packed("q");
   const first = new Map([...shapesOf().keys()].map(e => [e, words(e)])), gone = [];
-  // (a function of its own, so that no variable of this one holds a shape)
   const goes = id => { const n = gone.length; for (const [e, name] of shapesOf()) if (name.endsWith("/" + id)) { gone.push(new WeakRef(e)); first.delete(e); } assert.ok(gone.length > n); };
   let local = 0;
   for (let k = 0; k < 6; k++) {
@@ -133,14 +191,14 @@ require("../support/async-suite.cjs")(async () => {
     goes(id);
     const p = await edit("edit " + k, id, {x: doc.items.find(i => i.id === id).x + .07});
     for (const x of Object.values(p)) for (const s of [x.area?.stage1, x.area?.stage2]) if (s?.mode === "local") local++;
-    assert.deepEqual(viewed(), [], "edit " + k + ": no view is left on a kept shape");
+    assert.deepEqual(viewed(), [], "edit " + k + ": no ring is left on a kept shape"); assert.ok(around() > 1);
   }
   assert.ok(local > 6, "the refills were local solves");
-  // The shapes of rows that stay are the ones they were, and a page's words are not written again, by whatever the
+  // The shapes of rows that stay are the ones they were, and a page is not written again, by whatever the
   // edits prepared: what is remembered of a shape is what its words give now.
   const stays = () => {
     const now = shapesOf(); let n = 0;
-    for (const [e, text] of first) if (now.has(e)) { n++; assert.ok(words(e) === text, "the words of " + now.get(e)); assert.deepEqual(e.info.box, C.boxOf(e.d.slice(e.o, e.e))); }
+    for (const [e, text] of first) if (now.has(e)) { n++; assert.ok(words(e) === text, "the words of " + now.get(e)); assert.deepEqual(e.info.box, C.boxOf(e.ring)); }
     return n;
   };
   assert.ok(stays() > 600);
@@ -148,5 +206,5 @@ require("../support/async-suite.cjs")(async () => {
   first.clear();
   for (let k = 0; k < 4; k++) { await new Promise(done => setImmediate(done)); gc(); }
   assert.equal(gone.filter(w => w.deref()).length, 0, "nothing holds a shape an edit replaced");
-  console.log("PASS pour-area-shapes: kept shapes are read where they lie, and what is remembered of one goes with it");
+  console.log("PASS pour-area-shapes: kept shapes read as they were packed, and what is remembered of one goes with it");
 });
