@@ -171,8 +171,8 @@ globalThis.WaffleEasyEDAExport = (() => {
       if(d.schPage || d.page)add("Schematic page setup","approximated",d,null,"The destination uses its own schematic canvas settings.");
       const footprintDefs=new Set();
       const padFeatures=(p,i)=>{
-        // (Standard drills pads on Multi-Layer only.)
-        const oneLand=edition==="standard" && p.drill>0 && p.kind!=="via" && p.layer && p.layer!=="Multi";
+        // (EasyEDA drills a pad through every layer, with a land on each.)
+        const oneLand=p.drill>0 && p.kind!=="via" && p.layer && p.layer!=="Multi";
         if(oneLand || p.padStack && Object.keys(p.padStack).length)add("Layer-specific pad shape","approximated",d,i,"A single default land is written on the pad's layers.");
         if(p.tent && (p.tent.top!=null || p.tent.bottom!=null))add("Mask tenting","dropped",d,i,"Per-side tenting overrides are not written.");
         if(p.maskExpansion!=null || p.pasteExpansion!=null){
