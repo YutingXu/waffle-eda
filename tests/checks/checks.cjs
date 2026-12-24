@@ -485,6 +485,14 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     for (const f of powerFns) f({visible:true, efficient:false});
     panes.value = [sheet, board]; emit("panes"); drain();
 
+    // An import swaps the project with a "change" alone, and Compile can finish before the scheduler sees it.
+    const imported = A.clone(project.value);
+    project.value = imported; panes.value = [imported.documents[0], imported.documents[1]];
+    U.touch(imported); U.sync(imported);
+    WaffleERCLive.compiled(imported, E.run(imported));
+    emit("change"); drain();
+    assert.ok(K.violations({source: "erc"}).some(v => v.text.includes("R101")), "a swapped project is checked again after its findings were cleared");
+
     let closed = 0, completed = 0;
     K.scheduler.client({id:"owned-check", key:d => "owned:" + d.id, manual:true, docs:() => [], due:() => false,
       start:() => (function* () { try { yield K.scheduler.WAIT; } finally { closed++; } })(), done() {completed++;}});

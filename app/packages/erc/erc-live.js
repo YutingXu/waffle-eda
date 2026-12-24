@@ -107,10 +107,11 @@ globalThis.WaffleERCLive = (() => {
       },
       // Leaving a project releases what the live check kept for it. A blank project plans no pass of
       // its own, so nothing else would replace the plan and the pass state of the project just closed.
-      onDocument() {
+      // (A Compile may have published for the new project already: the store was cleared since, so that goes too.)
+      onDocument(replaced) {
         const p = h.project?.();
         if (planned && planned.project !== p) planned = null;
-        if (live.project && live.project !== p) Object.assign(live, blank());
+        if (replaced || live.project && live.project !== p) Object.assign(live, blank());
       },
       due(p) {
         // An unused blank project has no findings to publish. Once a pass has run,

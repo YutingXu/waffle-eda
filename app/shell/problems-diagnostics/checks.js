@@ -48,7 +48,6 @@ globalThis.WaffleChecks = (() => {
     "checks.pref.courtyard": "Report footprints without a courtyard",
     "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
   });
-  const pref = (k, d) => { try { const v = G.WafflePref?.get?.(k, d); return v ?? d; } catch { return d; } };
   const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
 
   // ---------------------------------------------------------------- the engines of DFM and Design Insights
@@ -590,7 +589,7 @@ globalThis.WaffleChecks = (() => {
         clearTimeout(replacementPlan); replacementPlan = 0;
         if (host === h) plan(null, {navigation});
       };
-      const notifyDocument = () => { for (const c of clients.values()) try { c.onDocument?.(); } catch (e) { G.console?.warn?.("Checks", c.id, e); } };
+      const notifyDocument = replaced => { for (const c of clients.values()) try { c.onDocument?.(replaced); } catch (e) { G.console?.warn?.("Checks", c.id, e); } };
       const bindProject = () => {
         const p = host.project?.();
         if (p === project) return false;
@@ -610,7 +609,7 @@ globalThis.WaffleChecks = (() => {
       const planEdits = () => {
         if (!owed) return;
         owed = false; sent = true;
-        try { if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }
+        try { if (bindProject()) notifyDocument(true); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }
         catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", () => {
@@ -628,11 +627,11 @@ globalThis.WaffleChecks = (() => {
         planEdits();
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { sent = false; }); else sent = false;
       }, {frame: true});
-      h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
+      h.on?.("document", () => { const replaced = bindProject(); notifyDocument(replaced); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;
         G.WaffleProblemMarks?.release();
-        notifyDocument();
+        notifyDocument(true);
         // Clients also reset their own replacement state before new work is queued.
         clearTimeout(replacementPlan);
         replacementPlan = setTimeout(planCurrent, 0);
@@ -709,7 +708,10 @@ globalThis.WaffleChecks = (() => {
     let target = start;
     const current = () => valid() && h.doc() === target;
     const report = e => { if (current()) h.info?.(e.message); };
-    const ctx = {...(h.messageContext?.() || {}), info: h.info};
+    const ctx = {...(h.messageContext?.() || {}), info: h.info}, L = G.WaffleLazy;
+    // The page side of every engine: one whose file failed to load is asked for again, not left out.
+    if (L) try { await L.need("WaffleChecks"); } catch (e) { report(e); return; }
+    if (!current()) return;
     for (const {id, domain, check} of engines.values()) {
       if (!check || !domains.includes(domain) || !p.documents.some(d => F.engine(id).reads.includes(d.kind))) continue;
       await check({...ctx, isCurrent: current});
