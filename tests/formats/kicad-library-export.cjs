@@ -772,7 +772,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   (symbol "NONE_1_1" (pin passive line (at -5.08 0 0) (length 2.54) (name "X" ${font}) (number "1" ${font})))))`, {file: "Orig.kicad_sym"}).symbols.map(s => s.def);
   const [mix, none] = original;
   assert.deepEqual(flags(mix), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad original's per-pin hide is read");
-  assert.deepEqual(mix.symbol.shapes.filter(s => s.kicadPinName).map(s => s.text), ["B", "C"], "only its shown names are drawn");
+  assert.deepEqual(Waffle.shownPinText(mix).map(t => [t.name, t.number]), [["", "1"], ["B", ""], ["C", "3"]], "only its shown names and numbers are drawn");
   assert.deepEqual(shown(mix), flags(mix), "and written back as the original");
   assert.equal(S.all(S.parse(LE.exportSymLib([mix]).content), "symbol").flatMap(s => S.all(s, "symbol")).flatMap(u => S.all(u, "text")).length, 0, "its drawn names are not written twice");
   assert.deepEqual(flags(none), [["1", false, false]], "pin_names hide and pin_numbers hide set every pin's flags");

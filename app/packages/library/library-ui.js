@@ -990,7 +990,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
       if (linked) return linked;
       let exact;
-      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY(() => [exact]));
+      run(() => { exact = api.addFromLibrary(lib, def, p); }, [def.name + " added to the project from " + lib.name, ...globalThis.WaffleLibrarySources?.notes(def) || []].join(". "), LIBRARY(() => [exact]));
       return exact;
     }
     function placeFromSource(lib, def, kind) {
