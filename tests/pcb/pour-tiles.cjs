@@ -159,6 +159,24 @@ for(const variant of [0,1,2,3]){
     assert.equal(key(E2),key(E),"v"+variant+" "+s.id+": incremental pieces equal a fresh tiling");
   }
 }
+// A cutout beside a pour's own box keeps the pour's board clearance in the tiles too, before and after an edit there.
+{
+  const doc=A.sheet("pcb","Cutout"),sides=ring=>ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]}));doc.outline=rect(0,0,30,20);
+  doc.boardShape={version:1,contour:sides(doc.outline),cutouts:[sides(rect(15.5,6,20,12))],sig:WaffleBoardShape.signature(doc.outline)};
+  const via={id:"v",kind:"via",x:13.2,y:9,net:"S1",drill:.3,diameter:.6,layer:"Multi"};
+  doc.items.push(PP.make(rect(2,2,15,18),{id:"beside",net:"GND",layer:"Top",boardClearance:1.1,removeDeadCopper:false}),via);
+  const st=PP.tiles.build(doc,defs,{}),E=PP.tiles.engine();E.init(st.specs,st.ord);E.run();E.takeChanged();
+  for(let k=0;k<2;k++){
+    if(k){via.y+=.5;E.update(PP.tiles.diff(doc,defs,st,{}).diffs,st.ord);E.run();E.takeChanged();}
+    compare(doc,st,E,[13,5,15,13],"a cutout beside the pour "+k);
+    const s=st.specs[0];let right=0;
+    for(const {ring} of E.kept("beside"))for(let i=0;i<ring.length;i+=2){
+      const x=ring[i]/s.S+s.ox,y=ring[i+1]/s.S+s.oy;right=Math.max(right,x);
+      assert.ok(Math.hypot(Math.max(0,15.5-x),Math.max(0,6-y,y-12))>=1.1,"copper at "+x+", "+y);
+    }
+    assert.equal(right,15,"the pour keeps its edge away from the cutout");
+  }
+}
 // The diff only touches what changed: a move far from a small pour leaves its tiles alone.
 {
   const doc=board(0),st=PP.tiles.build(doc,defs,{}),E=PP.tiles.engine();E.init(st.specs,st.ord);E.run();E.takeChanged();

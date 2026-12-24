@@ -658,6 +658,30 @@ async function main() {
     await settle("the board without regions", true);
     assert.equal(board.stackup?.regions, undefined);
   }
+  // A cutout just outside the box of the pour "top", whose copper ends at x = 39: the worker keeps the board
+  // clearance from it, through a cutout that moves in, an edit beside it, and Undo.
+  {
+    const asked = requests, before = previous.length, right = x => board.pcbDrawing.pours.some(r => r.polygon === "top" && covers(P.rings(r), x, 20));
+    const sides = ring => ring.map((a, i) => ({kind:"line", a, b:ring[(i + 1) % ring.length]}));
+    const cut = x => { board.boardShape = {version:1, contour:sides(board.outline), cutouts:[sides(rect(x,18,39.9,22))], sig:WaffleBoardShape.signature(board.outline)}; };
+    host.edit(() => { board.items.find(i => i.id === "top").boardClearance = .5; cut(39.6); });
+    await settle("a cutout farther than the clearance", true);
+    assert.ok(right(38.9));
+    host.edit(() => cut(39.2));
+    assert.ok(P.stale(board,defs,{project}).includes("top"));
+    await settle("a cutout beside the pour", true);
+    assert.ok(right(38.6) && !right(38.8));
+    move(13);
+    await settle("an edit with the cutout there", true);
+    assert.ok(!right(38.8));
+    host.undo(); host.undo();
+    await settle("undo of the cutout", true);
+    assert.ok(right(38.9));
+    assert.ok(requests > asked && workers === 1, "the worker made the refills");
+    while (previous.length > before) host.undo();
+    await settle("the board without a cutout", true);
+    assert.equal(board.boardShape, undefined);
+  }
   P.live.useWorker(false);
   const last = commits;
   move(12);

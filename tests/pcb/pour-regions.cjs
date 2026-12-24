@@ -6,6 +6,8 @@
 //   * only a pour that meets such a region signs it: its copper from before reads stale, every other stands;
 //   * regions that do not tile the board or cannot be read, and a missing rigid-flex module, are said by the
 //     repour, the Pours panel, MCP and every output, for copper filled now and for stored copper;
+//   * a cutout just outside the box a pour works in keeps the board clearance too, and only the copper of such a pour,
+//     poured here before it did, reads stale;
 //   * a panel's STEP file holds the copper of its boards, poured or not.
 // Run: node tests/pcb/pour-regions.cjs, or scripts/test-jsc.sh pour-regions
 const assert = require("node:assert/strict");
@@ -41,6 +43,8 @@ const covers = (rs, x, y) => rs.some(r => P.rings(r).reduce((n, q) => P._interna
 const within = (rs, ring) => P.boolean([rs.flatMap(r => P.rings(r)), [ring]], w => w[0] !== 0 && w[1] !== 0)
   .reduce((s, i) => s + flatArea(i.outline.flat()) - i.holes.reduce((a, h) => a + flatArea(h.flat()), 0), 0);
 const near = (a, b, e, what) => assert.ok(Math.abs(a - b) <= e, `${what}: ${a}, expected ${b}`);
+const sides = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]}));
+const cutout = (b, ...rings) => { b.d.boardShape = {version: 1, contour: sides(b.d.outline), cutouts: rings.map(sides), sig: WaffleBoardShape.signature(b.d.outline)}; assert.equal(WaffleBoardShape.holes(b.d).length, rings.length); return b; };
 const stale = b => P.stale(b.d, b.defs, {project: b.p}).slice().sort();
 
 for (const [name, core] of cores) withCore(core, () => {
@@ -83,6 +87,26 @@ for (const [name, core] of cores) withCore(core, () => {
     const left = {p: b.p, defs: b.defs, d: {...b.d, stackup: undefined, pcbDrawing: undefined, outline: [[0, 0], [25, 0], [25, 6], [33, 6], [33, 3], [60, 3], [60, 40], [0, 40]]}};
     fill(left);
     near(area(of(b, "top")), area(of(left, "top")), .01, name + ": the copper beside the notch stays");
+  }
+  // ---- a slanted cut past a notch's corner: the edges that run out and back over themselves are rounded apart
+  for (const [y0, y1] of [[8, 14], [1, 20], [2, 24], [14.2, 8.2]]) for (const turn of [false, true]) {
+    const at = x => y0 + (y1 - y0) * x / 60, arm = y1 > y0 ? 50 : 10, right = arm === 50, way = ring => turn ? ring.reverse() : ring;
+    const outline = way([[0, 0], [60, 0], [60, 40], [40, 40], [40, 12], [22, 12], [22, 40], [0, 40]]), what = `${name}: a cut from ${y0} to ${y1}${turn ? ", outline reversed" : ""}`;
+    const b = board([pour("top", "Top", {boardClearance: .3}, rect(0, 0, 60, 40))], {outline, lines: [[[0, y0], [60, y1]]], flexAt: [[arm, 30]]});
+    assert.equal(fill(b).stats.polygons.top.warning, undefined, what);
+    assert.equal(of(b, "top").length, 1, what + ": one piece over the regions that hold Top");
+    const left = {p: b.p, defs: b.defs, d: {...b.d, stackup: undefined, pcbDrawing: undefined,
+      outline: right ? [[0, 0], [60, 0], [60, y1], [40, at(40)], [40, 12], [22, 12], [22, 40], [0, 40]] : [[0, 0], [60, 0], [60, 40], [40, 40], [40, 12], [22, 12], [22, at(22)], [0, y0]]}};
+    fill(left);
+    near(area(of(b, "top")), area(of(left, "top")), .01, what);
+  }
+  // ---- a cutout beside the pour's own box: the board clearance holds from it as from one inside the box
+  for (const fields of [{}, {neckWidth: .3}, {fillMode: "outline", hatchWidth: .4}]) {
+    const b = cutout(board([pour("top", "Top", {boardClearance: 1.1, ...fields}, rect(5, 5, 20, 35)), pour("wide", "Bottom", {boardClearance: 1.1}, rect(5, 5, 40, 35))], {lines: [], flexAt: []}), rect(20.5, 12, 30, 20)); fill(b);
+    const what = name + ": a cutout beside the pour, " + JSON.stringify(fields), rs = of(b, "top");
+    near(within(rs, rect(19.4, 12, 21, 20).flat()), 0, 1e-9, what);
+    if (!Object.keys(fields).length) near(area(rs), within(of(b, "wide"), rect(5, 5, 20, 35).flat()), .002, what + ": the copper of a pour whose box holds the cutout");
+    assert.ok(covers(rs, 19.35, 16) && covers(rs, 19.95, 10.5) && covers(rs, 19.95, 21.5), what + ": and the copper goes up to it");
   }
   // ---- thermals and vias at a border: the rigid part's copper and links are those of a board that ends there
   {
@@ -159,6 +183,41 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   assert.deepEqual(stale(b), ["apart", "left", "top"], "the region gets the full stack");
   fill(b); near(area(of(b, "top")), 56 * 36, 1e-6, "and its copper");
   console.log("ok - copper reads stale where the regions change it, and nowhere else");
+}
+
+// ---- the clearance from a cutout beside a pour: only copper poured here without it reads stale
+{
+  const c = {boardClearance: 1.1}, ids = ["apart", "beside", "corner", "holds", "none"];
+  const b = cutout(board([pour("beside", "Top", c, rect(5, 5, 20, 35)), pour("holds", "Bottom", c, rect(5, 5, 25, 35)), pour("apart", "Inner 1", c, rect(5, 5, 19.3, 35)), pour("none", "Inner 2", {}, rect(5, 5, 20, 35)),
+    pour("corner", "Inner 1", {...c, pourIndex: 1}, rect(31, 5, 50, 11))], {lines: [], flexAt: []}), rect(20.5, 12, 30, 20));
+  fill(b);
+  assert.deepEqual(stale(b), []);
+  const drawing = b.d.pcbDrawing, came = {...drawing, pours: drawing.pours.map(r => ({...r, source: "altium"}))}, signs = pcbDrawing => P.polygonSignatures({...b.d, pcbDrawing}, b.defs, {project: b.p});
+  // The signatures of a build that kept no such clearance, which are those of copper that came with the board.
+  const before = signs(came), now = signs(drawing);
+  assert.deepEqual(ids.filter(id => now[id] !== before[id]), ["beside"], "the others are farther from it, hold it in their box, or ask for no clearance");
+  const signed = from => { b.d.pcbDrawing = {...from, pourSignatures: before}; for (const i of b.d.items) i.copperBasis = {...i.copperBasis, inputs: before[i.id]}; };
+  signed(came); assert.deepEqual(stale(b), [], "copper that came with the board stands");
+  signed(drawing); assert.deepEqual(stale(b), ["beside"]);
+  P.apply(b.d, b.defs, {project: b.p});
+  assert.deepEqual(stale(b), []);
+  const saved = nativeRoundTrip(b.p);
+  assert.deepEqual(P.stale(saved.documents.find(x => x.kind === "pcb"), b.defs, {project: saved}), [], "saved and opened again, the copper is current");
+  console.log("ok - a cutout beside a pour makes that pour's old copper stale, and no other");
+}
+
+// ---- a file that names its layers another way: the regions hold the same layers
+{
+  const b = board([pour("top", "Top"), pour("in", "Inner 1")]), names = {Top: "F.Cu", Bottom: "Bottom Layer", "Inner 1": "Mid-Layer 1", "Inner 2": "In2.Cu"};
+  const other = copy(b.p), d = other.documents.find(x => x.kind === "pcb");
+  for (const i of d.items) i.layer = names[i.layer];
+  for (const stack of [d.stackup, ...d.stackup.substacks]) for (const l of stack.layers) if (l.key) l.key = names[l.key];
+  WaffleLayers.readProject(other);
+  const old = {p: other, d, defs: b.defs};
+  fill(b); fill(old);
+  assert.deepEqual(copy(d.pcbDrawing.pours), copy(b.d.pcbDrawing.pours));
+  near(area(of(old, "top")), 936, .02, "Top ends at the borders under any name"); assert.deepEqual(stale(old), []);
+  console.log("ok - regions read from a file with other layer names hold the same layers");
 }
 
 // ---- regions nobody can go by are said, and hold no copper

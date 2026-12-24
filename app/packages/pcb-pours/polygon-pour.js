@@ -4068,6 +4068,17 @@ globalThis.WafflePolygonPour=(()=>{
   // outline and the cutouts end it for every layer. splitBoard: the stored stack may hold such regions.
   const filled=v=>v!=null&&!(Array.isArray(v)&&!v.length),splitBoard=doc=>filled(doc?.stackup?.substacks)&&filled(doc.stackup.regions);
   const signedEnds=ends=>ends&&(ends.error||ends.signed);
+  // A region's ring without the edges that run out and back over themselves. A split line that passes the corner of a
+  // notch leaves such a pair in a region beside it, on the line and rounded apart: no layer ends there.
+  function plainRing(ring){
+    const q=[...ring];
+    for(let i=0,left=q.length;left&&q.length>3;){
+      const n=q.length,[x,y]=q[i],p=q[(i+n-1)%n],w=q[(i+1)%n],ax=p[0]-x,ay=p[1]-y,bx=w[0]-x,by=w[1]-y;
+      if(ax*bx+ay*by>=0&&Math.abs(ax*by-ay*bx)<=SAFE*Math.max(Math.hypot(ax,ay),Math.hypot(bx,by))){q.splice(i,1);left=n-1;i=(i+n-2)%(n-1);}
+      else{left--;i=(i+1)%n;}
+    }
+    return q;
+  }
   // The regions of a split board: null (one stack), {error} (they cannot be read) or {regions, whole}. lost: a region
   // of a stack the board does not have. whole: the regions cover the board exactly once, by stacks it has.
   function boardRegions(doc,defs){
@@ -4083,8 +4094,39 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(!R.split)return null;
     const unknown=new Set(st.regions.filter(r=>r?.stack!=null&&!R.stacks.includes(r.stack)).map(r=>r.id));
-    const regions=R.regions.filter(r=>r.points.every(p=>finite(p?.[0])&&finite(p?.[1]))).map(r=>({points:r.points,copperIndex:r.copperIndex,lost:unknown.has(r.id)}));
+    const regions=R.regions.filter(r=>r.points.every(p=>finite(p?.[0])&&finite(p?.[1]))).map(r=>({points:plainRing(r.points),layers:new Set(r.copper.map(WaffleLayers.keyed)),lost:unknown.has(r.id)}));
     return {regions,whole:Array.isArray(doc.outline)&&doc.outline.length>=3&&R.coverage.ok&&!unknown.size&&regions.length===R.regions.length};
+  }
+  const wideIsland=({outline:q})=>Math.abs(ringArea2(q))>SAFE*q.reduce((s,p,i)=>s+Math.hypot(p[0]-q[(i+1)%q.length][0],p[1]-q[(i+1)%q.length][1]),0);
+  const forwards=flat=>signedArea(flat)<0?reversed(flat):flat;
+  // Whether the pour P (settings, and its workBox) loses copper to a ring where the board ends: it runs into it, or
+  // comes nearer to one of its edges than the board clearance (the shapes prepareSteps gives them). Not one it ends at.
+  function meetsEdge(ring,P,{poly,board,work}){
+    const meets=rings=>{
+      const near=rings.filter(f=>f&&areaOverlaps(boxOf(f),work));
+      return near.length>0&&booleanMm([[poly],[board||poly],near],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).some(wideIsland);
+    };
+    return meets([forwards(ring.flat())])||P.boardClearance>0&&
+      meets(ring.map((p,i)=>rounded([p,ring[(i+1)%ring.length]],P.boardClearance+SAFE,P.arcApproximation,"outer")));
+  }
+  // The board's cutouts, kept by the rings WaffleBoardShape.holes gives for its shape: list, each {ring, box} (mm), and
+  // beside, what cutoutBeside said of a pour (a refill of any pour signs them all).
+  const cutoutsOf=new WeakMap(),NO_CUTOUTS={list:[],beside:new Map()};
+  function boardCutouts(doc){
+    let rings;try{rings=globalThis.WaffleBoardShape?.holes?.(doc);}catch{return NO_CUTOUTS;}
+    if(!rings?.length)return NO_CUTOUTS;
+    let kept=cutoutsOf.get(rings);
+    if(!kept)cutoutsOf.set(rings,kept={list:rings.filter(ring=>ring.length>=3).map(ring=>({ring,box:boxOf(ring.flat())})),beside:new Map()});
+    return kept;
+  }
+  // Whether a cutout outside the box the pour P works in lies within its board clearance.
+  function cutoutBeside(doc,P,{list,beside}){
+    if(!(P.boardClearance>0)||!list.length)return false;
+    const W=workBox(doc,P.outline),reach=clipBox(W.work,P.boardClearance+1);
+    const near=list.filter(({box})=>areaOverlaps(box,reach)&&!areaOverlaps(box,W.work));if(!near.length)return false;
+    const key=JSON.stringify([P.outline,W.work,P.boardClearance,P.arcApproximation]);
+    if(!beside.has(key)){if(beside.size>=1024)beside.clear();beside.set(key,near.some(({ring})=>meetsEdge(ring,P,W)));}
+    return beside.get(key);
   }
   // layerEnds(doc, defs, P): null where the layer of the pour P (settings) is there all over it, else
   //   {islands, signed, uncertain}: the areas without the layer that reach the pour ([{outline, holes}], mm), what of
@@ -4095,25 +4137,19 @@ globalThis.WafflePolygonPour=(()=>{
     const B=boardRegions(doc,defs);
     if(!B)return null;
     if(B.error)return {error:"The board regions cannot be read ("+B.error+"), so the pour cannot tell where "+P.layer+" exists."};
-    const {poly,board,work}=workBox(doc,P.outline),c=P.boardClearance,index=globalThis.WaffleStackup.copperIndex(P.layer);
+    const W=workBox(doc,P.outline),{poly,board,work}=W,c=P.boardClearance,layer=WaffleLayers.keyed(P.layer);
     if(!(work[0]<work[2]&&work[1]<work[3]))return null;
-    const has=r=>!r.lost&&r.copperIndex.has(index),lacking=B.regions.filter(r=>!has(r));
-    const grown=(ring,d)=>{const f=ring.flat();return offsetRing(signedArea(f)<0?reversed(f):f,d,P.arcApproximation);};
-    const wide=({outline:q})=>Math.abs(ringArea2(q))>SAFE*q.reduce((s,p,i)=>s+Math.hypot(p[0]-q[(i+1)%q.length][0],p[1]-q[(i+1)%q.length][1]),0);
-    // Only an area the pour runs into, or comes nearer than its board clearance: not one it ends at.
-    const meets=({outline})=>{
-      const ring=grown(outline,c);
-      return !!ring&&areaOverlaps(boxOf(ring),work)&&booleanMm([[poly],[board||poly],[ring]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).some(wide);
-    };
+    const has=r=>!r.lost&&r.layers.has(layer),lacking=B.regions.filter(r=>!has(r));
+    const meets=({outline})=>meetsEdge(outline,P,W);
     let islands=lacking.map(r=>({outline:r.points,holes:[]})),doubt=[];
     // Regions that do not tile the board: what none of them covers has no layer either. Each region is
     // taken SAFE larger, so that two whose shared border was rounded apart leave no slit. The regions
-    // without the layer are joined: an edge that runs out and back over itself is no end of the layer.
+    // without the layer are joined: where two of them overlap, the edge of one is no end of the layer.
     if(!B.whole){
-      const [x0,y0,x1,y1]=clipBox(work,c+1),box=[x0,y0,x1,y0,x1,y1,x0,y1],rings=(rs,d)=>rs.map(r=>grown(r.points,d)).filter(Boolean),without=rings(lacking,0);
-      const gaps=booleanMm([[box],[board||box],rings(B.regions,SAFE)],w=>w[0]!==0&&w[1]!==0&&w[2]===0).filter(wide);
+      const [x0,y0,x1,y1]=clipBox(work,c+1),box=[x0,y0,x1,y0,x1,y1,x0,y1],rings=(rs,d)=>rs.map(r=>offsetRing(forwards(r.points.flat()),d,P.arcApproximation)).filter(Boolean),without=rings(lacking,0);
+      const gaps=booleanMm([[box],[board||box],rings(B.regions,SAFE)],w=>w[0]!==0&&w[1]!==0&&w[2]===0).filter(wideIsland);
       islands=[...union(without),...gaps];
-      doubt=[...gaps,...booleanMm([without,rings(B.regions.filter(has),0),[board||box]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).filter(wide),...B.regions.filter(r=>r.lost).map(r=>({outline:r.points}))];
+      doubt=[...gaps,...booleanMm([without,rings(B.regions.filter(has),0),[board||box]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).filter(wideIsland),...B.regions.filter(r=>r.lost).map(r=>({outline:r.points}))];
     }
     islands=islands.filter(meets);
     if(!islands.length)return null;
@@ -4901,10 +4937,10 @@ globalThis.WafflePolygonPour=(()=>{
       const n=board.length>>1;
       for(let i=0;i<n;i++){const j=(i+1)%n;obstacle([[board[2*i],board[2*i+1]],[board[2*j],board[2*j+1]]],0,P.boardClearance);}
     }
-    // Board cutouts (WaffleBoardShape.holes) are removed from the pour, with the board clearance around them.
-    for(const h of globals?(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||[];}catch{return [];}})():[]){
-      if(h.length<3)continue;const flat=h.flatMap(p=>[+p[0],+p[1]]);if(!near(boxOf(flat)))continue;add(CLS.O,flat);
-      if(P.boardClearance>0)for(let i=0;i<h.length;i++)obstacle([h[i],h[(i+1)%h.length]],0,P.boardClearance);
+    // Board cutouts are removed from the pour, with the board clearance around them, also around one beside the pour.
+    for(const {ring,box} of globals?boardCutouts(doc).list:[]){
+      if(near(box))add(CLS.O,ring.flat());
+      if(P.boardClearance>0&&areaOverlaps(box,clipBox(work,P.boardClearance+1)))ring.forEach((p,i)=>obstacle([p,ring[(i+1)%ring.length]],0,P.boardClearance));
     }
     // Where the pour's layer ends inside the board, the pour ends too, with the same clearance.
     const ends=globals?layerEnds(doc,defs,P):null;
@@ -7730,6 +7766,8 @@ globalThis.WafflePolygonPour=(()=>{
       else if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
     }
     /** @type {any} */(basis).version=version;
+    const cutouts=boardCutouts(doc);
+    if(cutouts.list.length)/** @type {any} */(basis).beside=new Set(list.filter(p=>cutoutBeside(doc,settings(p),cutouts)).map(p=>p.id));
     if(splitBoard(doc))/** @type {any} */(basis).ends=new Map(list.map(p=>[p.id,signedEnds(layerEnds(doc,defs,settings(p)))]));
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
@@ -7951,8 +7989,9 @@ globalThis.WafflePolygonPour=(()=>{
   // from before reads stale; every other pour signs as it did. Copper that came with the board (source)
   // was not poured here. The answer is kept by the copper it was read from.
   const nestedCopper=new WeakMap();
+  const pouredHere=regions=>(regions||[]).filter(r=>r.source===undefined);
   function nestedIslands(regions){
-    const own=(regions||[]).filter(r=>r.source===undefined);if(own.length<2)return false;
+    const own=pouredHere(regions);if(own.length<2)return false;
     const keys=own.map(dataKey),seen=nestedCopper.get(own[0]);
     if(seen?.keys.length===keys.length&&keys.every((k,i)=>k===seen.keys[i]))return seen.nested;
     let nested=false;
@@ -7998,6 +8037,8 @@ globalThis.WafflePolygonPour=(()=>{
         for(const r of byPolygon.get(q.id)||[])if(reachesArea(r,area))clears(r,q);
       }
       if(removesNecks(settings(p))&&nestedIslands(byPolygon.get(p.id)))h.value("necks of nested islands");
+      // A pour used to keep no board clearance from a cutout outside the box it works in.
+      if(basis.beside?.has(p.id)&&pouredHere(byPolygon.get(p.id)).length)h.value("clearance from cutouts beside the pour");
       // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
       const ends=basis.ends?.get(p.id);
       if(ends){h.value("layer ends");h.value(ends);}
