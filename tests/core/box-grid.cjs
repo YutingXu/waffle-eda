@@ -141,7 +141,6 @@ for (const size of [.5, 3]) {
 // An emptied grid answers as a new one, also after boxes were removed, and keeps no id or cell.
 {
   const kept = boxGrid(1);
-  let held = 0;
   for (let round = 0; round < 400; round++) {
     kept.clear();
     assert.equal(kept.cells, 0);
@@ -151,9 +150,16 @@ for (const size of [.5, 3]) {
     const all = grid => { const ids = []; grid.walk(-20, -20, 20, 20, i => { ids.push(i); }); return ids; };
     assert.deepEqual(all(kept), all(fresh), "round " + round);
     assert.equal(kept.cells, fresh.cells);
-    held = Math.max(held, fresh.held);
   }
-  assert.ok(kept.held <= held, "no larger than the largest of them needs: " + kept.held);
+  // Filled again as before, it has room: no array is made.
+  const Plain = globalThis.Int32Array;
+  let made = 0;
+  globalThis.Int32Array = class Int32Array extends Plain { constructor(...a) { super(...a); made++; } };
+  try {
+    const grid = boxGrid(1), fill = () => { made = 0; grid.clear(); for (let i = 0; i < 100; i++) grid.insert(i, i % 10, i, i % 10 + 3, i + 3); return made; };
+    assert.ok(fill() > 0);
+    for (let n = 0; n < 4; n++) assert.equal(fill(), 0, "arrays made for what the grid held before");
+  } finally { globalThis.Int32Array = Plain; }
 }
 
 console.log("ok   box grid self-join, queries and WaffleSpatial lookups");

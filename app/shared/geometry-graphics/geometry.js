@@ -297,7 +297,7 @@ globalThis.WaffleGeometry = (() => {
         cells = top = nodes = idTop = 0;
         free = oldest = newest = spare = -1;
       }
-      return {insert, remove, walk, query, clear, get cells() { return cells; }, get held() { return ids.length; }};
+      return {insert, remove, walk, query, clear, get cells() { return cells; }};
     }
     // A closed path of edges that holes are joined to one by one. span(edge) is an edge's lowest and highest y.
     // level(y, visit) calls visit(edge, i) for each edge that may meet the level y, found by rows, so a hole need

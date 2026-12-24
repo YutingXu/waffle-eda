@@ -45,7 +45,8 @@ globalThis.WaffleDRCPours = (() => {
     let source = null, count = 0, ringOf = new Int32Array(256), edgeOf = new Int32Array(256), seen = new Int32Array(256), stamp = 0, visit = null;
     const once = e => { if (seen[e] === stamp) return; seen[e] = stamp; visit(ringOf[e], edgeOf[e]); };
     function read(from, near = null) {
-      release();
+      grid.clear();
+      count = 0;
       const rings = near ? from.where(near.meets, true) : from;
       source = near ? from.each : () => from;
       for (let r = 0; r < rings.length; r++) {
@@ -76,9 +77,7 @@ globalThis.WaffleDRCPours = (() => {
       grid.walk(b[1], b[0], b[3], b[2], once);
       visit = null;
     }
-    // Lets the region go, and says how many entries the longest of its lists has room for (an edge is in a cell at least).
-    function release() { grid.clear(); count = 0; source = null; return Math.max(grid.held, points.held); }
-    return {cell, read, query, points, prepare: way => points.answer(source, way), inside: points.has, release};
+    return {read, query, points, prepare: way => points.answer(source, way), inside: points.has};
   }
   // The region's edges in a uniform grid, for neighbour queries, and its bands for containment at any point.
   function edgeGrid(rings, cell) {
@@ -190,7 +189,7 @@ globalThis.WaffleDRCPours = (() => {
       if (!(a < end && X[a] === x)) throw Error("pointTable: a point that was not given");
       return ODD[a] === 1;
     }
-    return {start, add, answer, has, rest, tired, get held() { return xs.length; }, get looks() { return looks; }};
+    return {start, add, answer, has, tired, get looks() { return looks; }};
   }
   // Where the boxes of a check are, asked of each ring and edge of a region: hits(x0, y0, x1, y1), whether bounds
   // meet the grid cells of a box. The boxes are marked on a map, whose sums answer for any bounds at once: a coarse
@@ -534,14 +533,11 @@ globalThis.WaffleDRCPours = (() => {
   // Objects are keyed by item and rank among the item's copper objects (steps(): the object index),
   // and findings are ordered as steps() orders them: by their first violating region, then the first
   // grid cell of that region's scan holding the object, then the object's place on the board.
-  // keep: the longest list (edges, cells of edges, points asked) the arrays of a run are kept with for the next run, at
-  // most 20 MB of them (56 bytes a cell of the grid, 12 an edge, 53 a point, 32 a box). Those of a larger region are
-  // made once a run.
-  function session({keep = 1 << 17} = {}) {
-    // spare: the edge table and the map of boxes the last completed run read regions into. A run takes them, so one
-    // begun while another is under way has its own. looks: the comparisons the last completed run made with boxes,
-    // edges and points, and of points in order, before it measured a gap (tests).
-    let st = null, spare = null, looks = 0;
+  // Each run has tables of its own for the copper it reads (edgeTable, reachOf), and none outlives it.
+  function session() {
+    // looks: the comparisons the last completed run made with boxes, edges and points, and of points in order, before
+    // it measured a gap (tests).
+    let st = null, looks = 0;
     const cellsOf = (box, cell) => [Math.floor(box[0] / cell), Math.floor(box[1] / cell), Math.floor(box[2] / cell), Math.floor(box[3] / cell)];
     // Copper object records by item (an item's copper objects are consecutive); null when an id repeats (keys
     // would collide). A record holds what places it: its net (null: an unplated hole, checked against every
@@ -657,10 +653,7 @@ globalThis.WaffleDRCPours = (() => {
       else order ??= G.WaffleSpatial.boardOrder(doc);
       const index = order.ranks(), itemIndex = id => index.get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
-      const holes = holeCells(K, CR), {table, areas} = spare?.table.cell === gcell ? spare : {table: edgeTable(gcell), areas: reachOf(gcell)};
-      spare = null;
-      table.points.rest();
-      const looked = areas.looks + table.points.looks;
+      const holes = holeCells(K, CR), table = edgeTable(gcell), areas = reachOf(gcell);
       let listed = 0, work = 0;
       // The records of a list whose boxes meet a box: of many, by an index, for every region asks.
       const finder = list => {
@@ -806,8 +799,7 @@ globalThis.WaffleDRCPours = (() => {
         const r = yield* steps(doc, defs, rules, {project: o.project, limit: cap, compiled: C});
         return {...r, mode: "full"};
       }
-      looks = areas.looks + table.points.looks - looked + listed;
-      if (table.release() <= keep) spare = {table, areas};
+      looks = areas.looks + table.points.looks + listed;
       for (const e of next.entries.values()) { e.rec.f = null; if (out.length < cap) out.push(e.v); }
       // The first completed run of a session keeps its journal position and nothing else: a board that
       // is opened and only looked at holds no earlier copper. The next run is then a full one that keeps its
@@ -817,7 +809,7 @@ globalThis.WaffleDRCPours = (() => {
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }
-    return {steps: run, reset() { st = spare = null; }, looks: () => looks, since: () => st?.seq ?? null,
+    return {steps: run, reset() { st = null; }, looks: () => looks, since: () => st?.seq ?? null,
       size: () => st && !st.cold ? {items: st.own?.size() ?? 0, findings: st.entries.size} : null};
   }
 

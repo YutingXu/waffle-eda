@@ -84,8 +84,8 @@ function inARow() {
   const row = inARow(), wide = D.session();
   row.check([], wide); row.check([], wide);
   const cells = {n: 0}, plain = WaffleGeometry;
-  globalThis.WaffleGeometry = {...plain, boxGrid: size => { const g = plain.boxGrid(size); return {...g, get held() { return g.held; }, get cells() { return g.cells; }, insert(id, x0, y0, x1, y1) { cells.n += (Math.floor(x1 / size) - Math.floor(x0 / size) + 1) * (Math.floor(y1 / size) - Math.floor(y0 / size) + 1); g.insert(id, x0, y0, x1, y1); }}; }};
-  const inRow = D.session({keep: 0});
+  globalThis.WaffleGeometry = {...plain, boxGrid: size => { const g = plain.boxGrid(size); return {...g, get cells() { return g.cells; }, insert(id, x0, y0, x1, y1) { cells.n += (Math.floor(x1 / size) - Math.floor(x0 / size) + 1) * (Math.floor(y1 / size) - Math.floor(y0 / size) + 1); g.insert(id, x0, y0, x1, y1); }}; }};
+  const inRow = D.session();
   try { row.check([], inRow); row.check([], inRow); cells.n = 0; row.check(["row0"], inRow); } finally { globalThis.WaffleGeometry = plain; }
   const moved = row.move(99, .05), all = row.check(moved, wide);
   assert.equal(moved.length, 12);
@@ -108,34 +108,12 @@ function inARow() {
   console.log("ok - near few objects and near many, the session finds what a check of the whole board finds");
 }
 {
-  // The arrays a run reads the copper into are kept for the next one, if they are small, and never shared by two
-  // runs under way.
+  // The arrays a run reads the copper into are its own: the next one makes them again, so none is held between runs.
   const b = dense(8), source = WaffleGeometry;
   let made = 0;
   const grids = fn => { made = 0; globalThis.WaffleGeometry = {...source, boxGrid: (...a) => { if (new Error().stack.includes("edgeTable")) made++; return source.boxGrid(...a); }}; try { fn(); } finally { globalThis.WaffleGeometry = source; } return made; };
   b.pour(0); b.check(); b.check();
-  assert.equal(grids(() => b.check(b.move(3, .3))), 0, "a run uses the arrays of the one before");
-  const small = D.session({keep: 1});
-  b.check([], small); b.check([], small);
-  assert.equal(grids(() => b.check(b.move(3, .01), small)), 1, "arrays past the bound are let go");
-  // (the points asked count too: here a few edges, and many vias in the copper)
-  const row = inARow(), some = D.session({keep: 256});
-  row.check([], some); row.check([], some); row.check(["row3"], some);
-  assert.equal(grids(() => row.check(["row3"], some)), 0);
-  row.doc.items = row.doc.items.filter(i => i.kind === "polygon").concat(Array.from({length: 300}, (_, k) => ({id: "deep" + k, kind: "via", layer: "Multi", net: "N1", x: 20.5 + k * .8, y: 5, diameter: .6, drill: .3})));
-  const deep = row.doc.items.slice(1).map(i => i.id), all = row.check(deep, some);
-  assert.deepEqual(all.violations, row.verify().violations);
-  assert.equal(all.violations.length, 300);
-  assert.ok(grids(() => row.check(["deep3"], some)) > 0, "the points count to the bound");
-  // (so do the cells of long edges, few as those are; and a session begun again holds nothing)
-  row.doc.items = [row.doc.items[0], row.doc.items[1]];
-  row.doc.pcbDrawing = {...row.doc.pcbDrawing, pours: [P0.regionLike(null, [[[1, 1], [299, 1], [299, 19], [1, 19]]], "Top", "N0", {polygon: "wide"})]};
-  const cells = D.session({keep: 256}), roomy = D.session();
-  for (const s of [cells, roomy]) { row.check([], s); row.check([], s); }
-  assert.ok(grids(() => row.check(["deep0"], cells)) > 0, "the cells count to the bound");
-  assert.equal(grids(() => row.check(["deep0"], roomy)), 0);
-  roomy.reset();
-  assert.equal(grids(() => row.check([], roomy)), 1, "begun again");
+  for (let k = 0; k < 2; k++) assert.equal(grids(() => b.check(b.move(3, .01))), 1, "a run makes its arrays once, and leaves none");
   {
     // Two islands, and a via put deep in each after they were poured: each is inside its own.
     const two = dense(4), {doc} = two, via = (id, x) => ({id, kind: "via", layer: "Multi", net: "N1", x, y: 10, diameter: .6, drill: .3});
@@ -147,6 +125,12 @@ function inARow() {
     assert.equal(r.mode, "incremental");
     assert.deepEqual(r.violations.map(v => v.id + " " + v.otherId), ["island0 a", "island30 b"]);
     assert.deepEqual(r.violations, two.verify().violations);
+    // (each region's edges are numbered from 0 in the arrays of the run: many regions need no more room than the largest)
+    const first = [];
+    doc.items = [...doc.items, via("c", 1.5), via("d", 31.5)];
+    globalThis.WaffleGeometry = {...source, boxGrid: size => { const g = source.boxGrid(size); let next = false; return {...g, clear() { next = true; g.clear(); }, insert(id, ...a) { if (next) first.push(id); next = false; g.insert(id, ...a); }}; }};
+    try { two.check(["c", "d"]); } finally { globalThis.WaffleGeometry = source; }
+    assert.deepEqual(first, [0, 0]);
   }
   // A local check of little copper does not give way at each region.
   {
@@ -192,7 +176,7 @@ function inARow() {
   assert.equal(r.done, false);
   run(b.session.steps({...b.doc, items: b.doc.items.map(i => i.points ? i : {...i, x: i.x + .4})}, b.defs, b.rules, at));
   assert.deepEqual(run(first).violations, b.verify().violations, "a run others came between");
-  console.log("ok - the arrays are kept between runs within a bound, and each run under way has its own");
+  console.log("ok - each run has arrays of its own, and leaves none");
 }
 {
   // What a check does is bounded by what is asked, not by how long the edges are that lie near it, how many of them,
@@ -206,7 +190,7 @@ function inARow() {
   const counted = {...plain, crosses: (x, y, ax, ay, bx, by) => { tests++; return crosses(x, y, ax, ay, bx, by); }, closestEnd: (...a) => { ops.n++; return plain.closestEnd(...a); }, boxGrid: size => {
     const g = plain.boxGrid(size);
     if (!new Error().stack.includes("edgeTable")) return g;
-    return {...g, get held() { return g.held; }, get cells() { return g.cells; }, insert(id, ...b) { ops.n += cells(size, ...b); g.insert(id, ...b); },
+    return {...g, get cells() { return g.cells; }, insert(id, ...b) { ops.n += cells(size, ...b); g.insert(id, ...b); },
       walk(x0, y0, x1, y1, fn, done) { const met = new Set(); ops.n += cells(size, x0, y0, x1, y1); return g.walk(x0, y0, x1, y1, id => { ops.n += met.has(id) ? 1 : 2; met.add(id); return fn(id); }, done); }};
   }};
   const rect = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]];
