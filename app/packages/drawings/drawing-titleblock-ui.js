@@ -182,7 +182,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         customInputs.add(valIn);
         labelIn.addEventListener("focus", () => { lastInput = labelIn; });
         valIn.addEventListener("focus", () => { lastInput = valIn; });
-        const rm = K.iconButton("delete", "Remove custom field", {
+        const rm = K.iconButton("delete", "Remove custom field " + (idx + 1), {
           size: "sm",
           run: () => {
             draft.customFields.splice(idx, 1);
