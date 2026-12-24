@@ -5,7 +5,7 @@
 // Run: node tests/pcb/pad-hole-span.cjs
 const assert = require("node:assert/strict");
 const H = require("./support/copper-truth/host.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["checks", "drc-certs", "drc-waivers", "drc-online", "autorouter", "length-tuning"]) require(appFile(name + ".js"));
+for (const name of ["checks", "drc-certs", "drc-waivers", "drc-online", "autorouter", "fanout", "length-tuning"]) require(appFile(name + ".js"));
 const A = Waffle, PP = WafflePolygonPour, L = WaffleLayers, R = WaffleRules;
 const rect = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]], json = JSON.stringify;
 let n = 0; const ok = text => { n++; console.log("ok - " + text); };
@@ -175,6 +175,20 @@ ok("an unplated pad on one layer is an optional terminal, as one on Multi is");
     const b = board(form, [track("A", "Bottom", [[10, 10], [10, 6]]), pin("A", "S1", "Bottom", 17, 10)], o); assert.equal(joined(b).airwires, 2);
     WaffleAutorouter.apply(b.d, WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p})); assert.equal(joined(b).airwires, 0, "both connections are routed"); assert.deepEqual(said(batch(b)), []);
   }
+  // A part's eight pads on Bottom are fanned out beside the hole: the barrel does not block the pad of its own net, and
+  // the vias and tracks of the others keep their gap from the hole's wall.
+  const fan = (planner, form, at, o) => {
+    const b = board(form, [{id: "U1", kind: "part", def: "so", ref: "U1", value: "", x: at[0], y: at[1], angle: 0, layer: "Bottom", pinNets: Object.fromEntries(Array.from({length: 8}, (_, k) => [k + 1, "F" + k]))},
+      ...Array.from({length: 8}, (_, k) => pin("F" + k, "G" + k, "Bottom", 2 + k * 2, 19, {w: .6, h: .6}))], o);
+    b.p.library.push({id: "so", name: "SO", prefix: "U", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: Array.from({length: 8}, (_, k) => ({number: String(k + 1), x: k < 4 ? -2.6 : 2.6, y: (k % 4) * .8 - 1.2, w: 1.2, h: .4, shape: "rect", layer: "Top", drill: 0, angle: 0}))}});
+    b.defs.set("so", b.p.library.at(-1)); return {b, add: WaffleFanout[planner](b.d, b.defs, {project: b.p, components: ["U1"]}).add};
+  };
+  for (const planner of ["plan", "planV2"]) for (const form of ["top", "removed"]) for (const part of [false, true]) {
+    const own = fan(planner, form, [12, 9.6], {part, net: "F2", w: 1.2, h: 1.2}), nets = own.add.filter(i => i.kind === "via").map(i => i.net).sort();
+    assert.deepEqual(nets, Array.from({length: 8}, (_, k) => "F" + k), `${planner}: every pad has its via beside a hole of its net (${form})`);
+    const {b, add} = fan(planner, form, [12, 9.6], {part, plated: false, ...LONG, h: 1.2});
+    assert.ok(add.length && toWall(b, add) > .2 - 1e-3, `${planner} and the hole of a ${hostName({part, plated: false, ...LONG})} (${form}): ${toWall(b, add)}`);
+  }
   // Drill to drill, at a slot's end: a via has to go between the end and the pin beside it.
   for (const form of ["top", "multi"]) for (const plated of [true, false]) {
     const rules = R.migrate(R.defaults()), h = rules.list.find(r => r.type === "holeToHole"); h.enabled = true; h.gap = .9;
@@ -182,7 +196,7 @@ ok("an unplated pad on one layer is an optional terminal, as one on Multi is");
     const vias = WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p}).add.filter(i => i.kind === "via");
     assert.ok(vias.length); for (const v of vias) assert.ok(toWall(b, [{...v, diameter: v.drill}]) > .9 - 1e-3, `the drills of a via and a slot (${form}): ${toWall(b, [{...v, diameter: v.drill}])}`);
   }
-  ok("autorouter, interactive router and length tuning keep their gap from its wall, also from a slot's");
+  ok("autorouter, fanout, interactive router and length tuning keep their gap from its wall, also from a slot's");
 }
 
 // ---------------------------------------------------------------- stored copper from before
