@@ -1225,6 +1225,41 @@ FIXED_KEY = re.compile(r"""(?:[!=]==?\s*|\bcase\s*|[\[,]\s*)(["'`])(?:[A-Za-z\d 
                        r"""|\[(?:a-z|A-Z|0-9|\\d|[A-Za-z\d]{2,})[^\]\n]*\][^\n/]*/\w*\.test\(""")
 
 
+# While the key for Pan is held, or a presentation runs, a press on a canvas pans. A listener on the page takes the press
+# before the editor does, so one that looks at a canvas asks the editor first.
+WATCHES_PRESS = {
+    "app/packages/widgets/sheet-widget-runtime.js": "notes where the press was; the click that follows asks",
+    "app/shell/navigation/split-follow.js": "notes where the press was, for the pane beside it",
+    "app/shell/workbench/touch-precision.js": "tells a finger from a mouse",
+}
+PRESS_LISTENER = re.compile(r"(?<![\w$.])(?:(?:document|window|globalThis|doc|D|G)\.)?addEventListener\(\s*[\"']pointerdown[\"']\s*,")
+ON_CANVAS = re.compile(r"CANVAS|[cC]anvas\b|\bpane(?:Of|At)\(")
+
+
+def press_listener_findings(path, raw):
+    if ".min." in path or path in WATCHES_PRESS or "pointerdown" not in raw:
+        return
+    code = IGNORED.sub(lambda m: blank(m[0]), raw)
+    for match in PRESS_LISTENER.finditer(raw):
+        handler = handler_text(raw, code, match.end()) if code[match.start()] != " " else None
+        if handler and ON_CANVAS.search(handler) and not re.search(r"\b(?:panHeld|allowsHover)\b", handler):
+            yield match.start(), "takes a press on a canvas that may be for Pan; ask the host's panHeld() first"
+
+
+# The text of a listener that begins at `at`, in place or as a function of the file named there; None where it is not found.
+def handler_text(raw, code, at):
+    name = re.match(r"\s*(\w+)\s*[,;)]", raw[at:])
+    if name:
+        handler = re.search(r"\bfunction\s+%s\s*\(|\b%s\s*=\s*(?:async\s*)?(?=\(|\w+\s*=>|function)" % (name[1], name[1]), code)
+        if not handler:
+            return None
+        at = handler.end()
+    brace, stop = code.find("{", at), code.find(";", at)
+    if brace >= 0 and not 0 <= stop < brace:
+        stop = end_of(code, brace, "}")
+    return raw[at:stop if stop >= 0 else None]
+
+
 def key_listener_findings(path, raw):
     if ".min." in path:
         return
@@ -1240,16 +1275,7 @@ def key_listener_findings(path, raw):
         # for (const type of ["keydown", …]) addEventListener(type, …)
         if match[1] and not KEY_TYPES.search(raw[max(0, match.start() - 300):match.start()]):
             continue
-        at, name = match.end(), re.match(r"\s*(\w+)\s*[,;)]", raw[match.end():])
-        if name:
-            handler = re.search(r"\bfunction\s+%s\s*\(|\b%s\s*=\s*(?:async\s*)?(?=\(|\w+\s*=>|function)" % (name[1], name[1]), code)
-            if not handler:
-                continue
-            at = handler.end()
-        brace, stop = code.find("{", at), code.find(";", at)
-        if brace >= 0 and not 0 <= stop < brace:
-            stop = end_of(code, brace, "}")
-        key = FIXED_KEY.search(raw[at:stop if stop >= 0 else None])
+        key = FIXED_KEY.search(handler_text(raw, code, match.end()) or "")
         if key:
             found.append((match.start(), "a key read by hand (" + key[0].strip() + "); name the command in the key map, or among a tool's commands (editor.js liveTools)"))
     allowed = OWN_KEYS.get(path, (0, ""))[0]
@@ -1268,7 +1294,7 @@ def repository_scan(root):
             if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
                 continue
             source = file.read_text(encoding="utf-8", errors="replace")
-            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source), *key_listener_findings(rel, source)):
+            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source), *key_listener_findings(rel, source), *press_listener_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
     return failed
@@ -1501,6 +1527,10 @@ def controls():
                  """canvas.onkeydown = e => { if (/^[wasd]$/.test(e.key)) go(); };""", "let spaceHeld = false;"):
         if list(key_listener_findings(EDITOR, listens)) or not list(key_listener_findings(EDITOR, listens + "\n" + copy)):
             raise SystemExit("single-owner key listener control failed: " + copy)
+    asks = """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true); window.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); });"""
+    for copy in ("""document.addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") open(e); }, true);""", """window.addEventListener("pointerdown", onDown, true); const onDown = e => { if (e.target === H.canvas()) open(e); };"""):
+        if list(press_listener_findings(EDITOR, asks)) or not list(press_listener_findings(EDITOR, asks + "\n" + copy)):
+            raise SystemExit("single-owner press listener control failed: " + copy)
     if not list(key_listener_findings("app/shell/workbench/dock.js", listens)):
         raise SystemExit("single-owner key listener control failed: a list entry with nothing behind it")
     kit = {

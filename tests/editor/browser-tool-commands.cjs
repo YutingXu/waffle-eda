@@ -16,6 +16,8 @@ const SETS = {altium: SPACE, vscode: SPACE, rts: SPACE, classic: {...SPACE, cw: 
   modern: {ccw: ["ControlOrMeta+r", "r"], cw: ["ControlOrMeta+Shift+R", "Shift+R"], bend: ["Shift+Space"], mode: ["m"], back: ["Backspace", "Delete"], pan: "Space"},
   own: {ccw: ["F9"], cw: ["Shift+F9"], bend: ["k"], mode: ["Shift+K"], back: ["y"], pan: "F8"}};
 const OWN = {"rotate-ccw": "F9", "rotate-cw": "Shift+F9", "route-bend": "K", "route-mode": "Shift+K", "route-back": "Y", delete: "Y", "pan-hold": "F8", undo: "F7", redo: "Shift+F7", save: "F6", "select-all": "Q", fit: "F4", "zoom-in": "F3", "grid-next": "J"};
+// "own" is a file from 0.8.7, with the contexts that its keys had there (and Pan everywhere).
+const WHEN = {"route-bend": "routing", "route-mode": "routing", "route-back": "routing", delete: "!placing && selection", "pan-hold": ""};
 // Per set, in a library editor: what turns the selection at rest and in the hand, fits and steps the grid. ("own" binds each to its odd key alone.)
 const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]}, allegro: {ccw: ["Space", "Control+r"], fit: "F2"},
   kicad: {ccw: ["Space", "r"], cw: ["Shift+Space", "Shift+R"], fit: "Home", grid: "n"}, modern: {ccw: ["ControlOrMeta+r"], cw: ["ControlOrMeta+Shift+R"], hand: "r", fit: "ControlOrMeta+0", mirror: "Shift+H"},
@@ -44,7 +46,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
     const drag = async (from, to) => { const a = await at(from), b = await at(to); await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(...b, {steps: 4}); await page.mouse.up(); await wait(); };
     const act = async a => { await run(a => { WaffleNavHost.act(a); }, a); await wait(80); };
     const status = () => run(() => document.querySelector("#status").textContent);
-    const keys = set => run(([set, OWN]) => { const K = WaffleKeymap; K.resetAll(); K.setPreset(set === "own" ? "altium" : set); if (set === "own") for (const [id, k] of Object.entries(OWN)) K.setBindings(id, K.bindingsFor(id).slice(0, 1).map(b => ({key: k, when: id === "pan-hold" ? "" : b.when}))); }, [set, OWN]);
+    const keys = set => run(([set, OWN, WHEN]) => { const K = WaffleKeymap; K.resetAll(); K.setPreset(set === "own" ? "altium" : set); if (set === "own") K.importJSON({format: "atrium-keys", version: 1, preset: "altium", bindings: Object.fromEntries(Object.entries(OWN).map(([id, key]) => [id, [{key, when: WHEN[id] ?? K.bindingsFor(id)[0].when}]]))}); }, [set, OWN, WHEN]);
     const setup = async (kind = "pcb", ids = [], items = []) => {
       await run(async ({kind, def, items}) => {
         const h = WaffleNavHost; for (let n = 0; n < 4; n++) h.executeKey("escape");
@@ -96,7 +98,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       });
       await check(set + ", Lasso", async () => {
         await setup("pcb", ["a"]); await act("lasso-select"); await click([30, 10]); await click([36, 10]); for (const k of [K.back[0], K.back.at(-1)]) await key(k);
-        assert.deepEqual(await design(), [1, 0, 1], "the selection stays"); assert.ok(await run(() => WaffleLasso.active()));
+        await key(K.back[0]); assert.deepEqual(await design(), [1, 0, 1], "the selection stays, also with no point left"); assert.ok(await run(() => WaffleLasso.active()));
         await pans(K.pan, "Lasso"); assert.ok(await run(() => WaffleLasso.active()), "Lasso goes on");
       });
       await check(set + ", Annotate", async () => {
@@ -185,6 +187,58 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       const at = (await state()).at; await page.keyboard.down("Space"); await run(() => dispatchEvent(new Event("blur"))); await libDrag(await libAt(150, 120), await libAt(190, 150)); await page.keyboard.up("Space"); await wait(); assert.deepEqual(await state().then(s => [s.at, s.angle]), [at, 0], "neither pans nor turns");
       const field = page.locator("dialog.fe-dialog[open] .ed-props input").first(); await field.focus(); const n = (await state()).n; for (const k of ["g", "Delete", "Space"]) await key(k); assert.equal((await state()).n, n); await key("ControlOrMeta+s"); assert.equal((await state()).open, false, "Save has its key in a field");
       assert.equal(await run(() => document.querySelectorAll("dialog.fe-dialog, dialog.se-dialog").length), 0);
+    });
+    await check("library editors: zoom with the pointer away, the keys of the palettes, a prompt after another key set", async () => {
+      const palette = () => run(() => { const d = document.querySelector("#palette"), mode = d.open && d.dataset.mode; if (d.open) d.close(); return mode; }), scale = async () => (await state()).scale;
+      const focus = () => run(() => lib.dialog.querySelector(".fe-canvas").focus());
+      for (const kind of ["footprint", "symbol"]) {
+        await keys("altium"); await lib(kind); await page.locator("dialog[open] [data-tool=select]").hover(); const from = await scale();
+        await key("PageUp"); const near = await scale(); assert.ok(near > from, kind + ", Zoom in with the pointer off the canvas"); await key("PageDown"); assert.ok(await scale() < near);
+        for (const [k, mode] of [["F1", "command"], ["/", "insert"], ["ControlOrMeta+Shift+P", "command"]]) { await key(k); assert.equal(await palette(), mode, kind + ", " + k); await focus(); }
+        await page.locator("dialog[open] input:visible").first().focus(); await key("/"); assert.equal(await palette(), false, "a field takes the /"); await key("F1"); assert.equal(await palette(), "command", "F1 in a field"); await focus();
+        await keys("kicad"); const was = await scale(); await key("F1"); assert.equal(await palette(), false, "F1 is KiCad's Zoom in"); assert.ok(await scale() > was); await key("/"); assert.equal(await palette(), "insert"); await focus();
+        await keys("altium"); await run(() => WaffleKeymap.setBindings("undo", [{key: "F1", when: ""}])); await key("ControlOrMeta+a"); await key("Delete"); assert.equal((await state()).n, 0);
+        await key("F1"); assert.equal(await palette(), false); assert.ok((await state()).n > 0, "F1 is the user's Undo"); await keys("altium");
+        if (kind === "symbol") for (const [tool, words] of [["p", "turns it"], ["n", "rotates pin"]]) {
+          await keys("altium"); await key(tool); assert.match((await state()).hint, RegExp("Space " + words)); await keys("modern"); assert.match((await state()).hint, RegExp("R " + words)); await key("v");
+        }
+      }
+      await run(() => lib.dialog.close());
+    });
+    // Four channels of the part and what one click finds there: the label's card, and the control that stacks the channels.
+    const channels = async () => {
+      await setup("schematic", ["a"]);
+      await run(async () => {
+        await WaffleLazy.need("WaffleSchChannels"); const h = WaffleNavHost, C = WaffleSchChannels, p = h.project(), d = h.doc();
+        h.edit(() => C.applyPlan(p, d, C.buildPlan(p, d, h.defs(), ["a"], {count: 4})), "Repeat"); h.select([], null); h.view().fit(d, h.defs()); C.startPicker(); C.cancel();
+      });
+      await wait(300);
+      // The labels stand above the first channel's frame: `dx` from its left edge, wherever it is on the screen now.
+      const label = dx => run(dx => { const h = WaffleNavHost, d = h.doc(), f = d.items.find(i => i.id === d.channelGroups[0].channels[0].frameId), r = h.canvas().getBoundingClientRect(), a = h.view().worldToScreen([f.x, f.y]); return [r.left + a[0] + dx, r.top + a[1] - 13]; }, dx);
+      const stacked = () => run(() => !!WaffleNavHost.doc().channelGroups[0].collapsed);
+      let dx = 320; for (; dx > 0 && !await stacked(); dx -= 10) { await page.mouse.click(...await label(dx)); await wait(20); }
+      assert.ok(dx > 0, "the control is found"); await run(() => { WaffleSchChannels.toggleGroupCollapse(WaffleNavHost.doc().channelGroups[0].id); }); await wait(700); assert.equal(await stacked(), false);
+      return {press: async dx => { await page.mouse.click(...await label(dx)); await wait(300); }, places: [10, dx + 10], state: () => run(() => [!!WaffleNavHost.doc().channelGroups[0].collapsed, document.querySelectorAll(".sch-channels-card").length, WaffleNavHost.undoSteps().history.length])};
+    };
+    const present = () => run(async () => { await WaffleLazy.need("WaffleDocsFamily"); await WaffleDocsFamily.present({kind: "views", unit: "view", step() {}, end() {}}); });
+    await check("the labels of channels, presenting and with Pan held", async () => {
+      await keys("altium"); const {press, places, state} = await channels(), before = await state(); assert.deepEqual(before.slice(0, 2), [false, 0]);
+      for (const dx of places) { await present(); await wait(300); await press(dx); assert.deepEqual(await state(), before, "presenting"); await key("Escape"); await wait(300); }
+      await run(() => WaffleNavHost.canvas().focus()); await page.keyboard.down("Space"); for (const dx of places) { await press(dx); assert.deepEqual(await state(), before, "Pan held"); } await page.keyboard.up("Space");
+      await press(places[0]); assert.equal((await state())[1], 1, "a click opens the card");
+    });
+    await check("the region picker of channels leaves Pan alone", async () => {
+      await keys("altium"); await setup("schematic"); await run(async () => { await WaffleLazy.need("WaffleSchChannels"); WaffleSchChannels.startPicker(); WaffleNavHost.canvas().focus(); }); await pans("Space", "the picker"); assert.ok(await run(() => WaffleSchChannels.active()));
+      await click([5, 5]); await pans("Space", "after the first corner"); assert.ok(await run(() => WaffleSchChannels.active())); await click([30, 28]); assert.equal((await design())[2], 1, "the second corner ends it: " + await status()); await key("Escape");
+    });
+    await check("marks and Alt+click, presenting", async () => {
+      const tracks = [[[30, 15], [40, 25]], [[30, 25], [40, 15]]].map((points, n) => ({id: "t" + n, kind: "track", net: "AB"[n], layer: "Top", width: .3, points}));
+      await setup("pcb", [], tracks); await run(async () => { await WaffleLazy.need(["WaffleDRC", "WaffleDRCView", "WaffleDRCMarkers", "WaffleCrossProbe"]); WaffleDRCView.focus(null); WaffleNavHost.act("drc"); }); await wait(1200); await run(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
+      const mark = () => run(() => { const h = WaffleNavHost, p = h.panes().find(p => p.active), r = p.canvas.getBoundingClientRect(); for (let x = r.left; x < r.right; x += 4) for (let y = r.top; y < r.bottom; y += 4) if (WaffleDRCView.markerAt(p, x, y)) return [x + 1, y + 1]; });
+      assert.ok(await mark(), "a violation is marked"); await present(); await wait(300); const spot = await mark(), was = await camera(); await page.mouse.move(...spot); await page.mouse.down(); await page.mouse.move(spot[0] + 60, spot[1] + 40, {steps: 4}); await page.mouse.up(); await wait();
+      assert.notEqual(await camera(), was, "a drag on a mark pans"); assert.equal(await run(() => !!WaffleDRCView.focused()), false);
+      const said = await status(); await page.keyboard.down("Alt"); await click([31, 16]); await page.keyboard.up("Alt"); await wait(200); assert.equal(await status(), said, "no net is highlighted");
+      await key("Escape"); await page.keyboard.down("Alt"); await click([31, 16]); await page.keyboard.up("Alt"); await wait(200); assert.match(await status(), /Net A highlighted/);
     });
     for (const [set, kind] of [["altium", "pcb"], ["modern", "schematic"]]) await check(set + ", " + kind + ", presenting", async () => {
       await keys(set); await setup(kind, ["a"]);
