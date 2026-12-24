@@ -10,7 +10,6 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 // starts as a draft. Mirrors library-import-altium.js, with the same report shape.
 //
 //   parseSymbols(text, {file}) -> {library, entries: [{name, node, extends}]}; buildLibraries(Map(lib -> [{entry, file}]))
-//   readSymbols(text, {file, sha256, parents}) -> {library, symbols: [{name, def, footprint, derived}], notes}
 //   readFootprint(text, {file, sha256, library}) -> {def, notes}
 //   matcher(footprints) -> find(symbol): the one rule for which footprints belong to a symbol
 //   pair(files, o) -> {library, report}
@@ -58,6 +57,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       list: () => [...groups].map(([message, names]) => message + ": " + few([...names]) + ".")
     };
   }
+  const prefixOf = ref => str(ref || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U";
   // Pretty category from a KiCad library nickname: "Amplifier_Operational" -> "Amplifier Operational".
   const categoryOf = lib => String(lib || "").replace(/_/g, " ").trim() || "KiCad components";
 
@@ -122,7 +122,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const footprint = str(props.Footprint).trim(), parameters = searchParameters(props), setting = key => chain.map(e => S().val(e.node, key)).find(v => v != null);
     const fpFilters = str(props.ki_fp_filters).trim().split(/\s+/).filter(Boolean).slice(0, LIMITS.fpFilters);
     const def = {id: id(), name: plain(entry.name), description: str(props.Description || props.ki_description), category: categoryOf(library),
-      prefix: str(props.Reference || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U", value: str(props.Value || plain(entry.name)), symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}),
+      prefix: prefixOf(props.Reference), value: str(props.Value || plain(entry.name)), symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}),
       ...(setting("in_bom") === "no" ? {excludeFromBOM: true} : {}),
       ...(footprint ? {footprintName: footprint.split(":").pop()} : {}), parameters,
       state: "draft", source: {...sourceOf("kicad-symbol", file, library + ":" + entry.name), date: today()}};
@@ -178,17 +178,6 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     notes.push(...unkept.list());
     if (failed) notes.push(failed + " symbol" + (failed === 1 ? "" : "s") + " could not be read.");
     return {symbols, notes, power, derived};
-  }
-  // One library file on its own. o.parents: entries of sibling files a derived symbol may extend.
-  function readSymbols(input, o = {}) {
-    const file = {name: o.file || o.name || "library.kicad_sym", sha256: o.sha256};
-    const audit = K().observations(o.fidelity, file.name), observers = audit && new WeakMap();
-    const parsed = parseSymbols(input, {...o, audit});
-    if (audit) for (const e of parsed.entries) observers.set(e.node, audit);
-    const list = parsed.entries.map(entry => ({entry, file}));
-    for (const e of o.parents || []) list.push({entry: e, file: {name: "", sha256: null}, parentOnly: true});
-    const r = buildLibraries(new Map([[parsed.library, list]]), observers);
-    return {...r, library: parsed.library, version: parsed.version};
   }
 
   // ------------------------------------------------------------------ footprints
@@ -263,31 +252,17 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   // ------------------------------------------------------------------ pairing
   const geometry = fp => JSON.stringify((fp?.pads || []).map(({net, kicadSourceId, ...pad}) => JSON.stringify(pad)).sort());
   const P = () => globalThis.WaffleLibraryPairing;
-  // Iterative two-pointer '*'/'?' glob matcher (case-insensitive, O(n*m) worst-case, zero regex backtracking).
+  // A KiCad filter: "*" is any text, "?" one character, in any letter case. Time grows with the two lengths only.
   function globMatch(pattern, text) {
-    const p = String(pattern || "").toLowerCase();
-    const s = String(text || "").toLowerCase();
-    let pi = 0, si = 0, star = -1, match = 0;
-    const plen = p.length, slen = s.length;
-    while (si < slen) {
-      if (pi < plen && (p[pi] === "?" || p[pi] === s[si])) {
-        pi++;
-        si++;
-      } else if (pi < plen && p[pi] === "*") {
-        while (pi + 1 < plen && p[pi + 1] === "*") pi++;
-        star = pi;
-        match = si;
-        pi++;
-      } else if (star !== -1) {
-        pi = star + 1;
-        match++;
-        si = match;
-      } else {
-        return false;
-      }
+    const p = pattern.toLowerCase(), s = text.toLowerCase();
+    let i = 0, j = 0, star = -1, from = 0;
+    while (j < s.length) {
+      if (p[i] === "*") { star = i++; from = j; }
+      else if (p[i] === "?" || p[i] === s[j]) { i++; j++; }
+      else if (star >= 0) { i = star + 1; j = ++from; }
+      else return false;
     }
-    while (pi < plen && p[pi] === "*") pi++;
-    return pi === plen;
+    return /^\**$/.test(p.slice(i));
   }
   // Which footprints belong to a symbol, for chosen files (join) and library folders (library-sources.js):
   //   1. the footprint its Footprint field names as "Library:Name"; a footprint read without a library, or a
@@ -478,5 +453,5 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const {library, report} = pair(input, {existing: options.existing, libraryOrigins: options.libraryOrigins});
     mine.forEach(([r], k) => { delete r.kicadLibrary; r.library = k ? [] : library; r.notes = k ? [] : report.notes.slice(); if (!k) r.pairing = report; });
   }
-  return Object.freeze({LIMITS, handles, properties, searchParameters, footprintLibrary, symbolLibrary, parseSymbols, chainOf, buildSymbol, buildLibraries, readSymbols, footprintName, readFootprint, model3d, globMatch, matcher, attach, join, pair, read, link});
+  return Object.freeze({LIMITS, handles, properties, searchParameters, footprintLibrary, prefixOf, categoryOf, parseSymbols, chainOf, buildLibraries, footprintName, readFootprint, matcher, attach, join, pair, read, link});
 })();

@@ -203,7 +203,7 @@ const run = async () => {
       {mutable: () => project, touched() {}});
     assert.deepEqual(project.library.filter(d => d.symbol).map(view), [...by.values()]);
     for (const message of lost) assert.ok(answer.untrusted_design_text.notes.includes(message + ": Rich."), message);
-    const far = K.readSymbols(`(kicad_symbol_lib (version 20241209) (symbol "Far" (property "Reference" "U") (symbol "Far_1_1" ${pin(1, 0)} ${pin(2, 1e12)})))`).symbols[0].def;
+    const far = K.pair([{name: "Far.kicad_sym", text: `(kicad_symbol_lib (version 20241209) (symbol "Far" (property "Reference" "U") (symbol "Far_1_1" ${pin(1, 0)} ${pin(2, 1e12)})))`}]).library[0];
     assert.deepEqual([far.symbol.pins.map(p => p.number), A.shownPinText(far).map(t => t.number)], [["1"], ["1"]], "a pin with an absurd position goes with its text");
     console.log("PASS one pairing for chosen files, folders and MCP: file names, duplicates, filters, stacked pins, BOM flags, fields and named losses");
   }
@@ -419,7 +419,7 @@ const run = async () => {
     let errors = 0, ok = 0;
     for (let n = 0; n < 600; n++) {
       const which = rand(seeds.length), input = mutate(mutate(seeds[which])), name = which === 0 ? "Fuzz.kicad_sym" : "Fuzz.pretty/F.kicad_mod";
-      try { which === 0 ? K.readSymbols(input, {file: name}) : K.readFootprint(input, {file: name}); ok++; }
+      try { which === 0 ? K.pair([{name, text: input}], {strict: true}) : K.readFootprint(input, {file: name}); ok++; }
       catch (e) { assert.ok(e instanceof Error, "a thrown value is an Error"); assert.ok(e.message.length > 0); errors++; }
       const r = K.pair([{name: name.split("/").pop(), path: name, text: input}]);
       assert.ok(Array.isArray(r.library) && r.report.notes.length >= 1);
@@ -430,11 +430,12 @@ const run = async () => {
     }
     // Extends cycles and depth, nesting and size limits.
     const cyc = '(kicad_symbol_lib (symbol "A" (extends "B")) (symbol "B" (extends "A")))';
-    assert.equal(K.readSymbols(cyc, {file: "c.kicad_sym"}).symbols.length, 0);
-    assert.ok(K.readSymbols(cyc, {file: "c.kicad_sym"}).notes.some(x => /circular/.test(x)));
+    const symbols = (text, o) => K.pair([{name: "c.kicad_sym", text}], o);
+    assert.equal(symbols(cyc).library.length, 0);
+    assert.ok(symbols(cyc).report.notes.some(x => /circular/.test(x)));
     const chain = "(kicad_symbol_lib " + Array.from({length: 12}, (_, i) => '(symbol "S' + i + '"' + (i ? ' (extends "S' + (i - 1) + '")' : ' (symbol "S0_1_1" (pin input line (at 0 0 0) (length 2.54) (name "A") (number "1")))') + ")").join(" ") + ")";
-    assert.ok(K.readSymbols(chain, {file: "d.kicad_sym"}).symbols.length <= K.LIMITS.extendsDepth + 1);
-    assert.throws(() => K.readSymbols("(kicad_symbol_lib " + "(a ".repeat(5000) + ")".repeat(5000) + ")", {file: "deep.kicad_sym"}), /nests lists too deeply/);
+    assert.ok(symbols(chain).library.length <= K.LIMITS.extendsDepth + 1);
+    assert.throws(() => symbols("(kicad_symbol_lib " + "(a ".repeat(5000) + ")".repeat(5000) + ")", {strict: true}), /nests lists too deeply/);
     assert.throws(() => K.readFootprint("x".repeat(K.LIMITS.footprintFile + 1), {file: "big.kicad_mod"}), /larger than/);
     assert.throws(() => K.readFootprint('(kicad_pcb)', {file: "n.kicad_mod"}), /not a KiCad footprint/);
     assert.ok(Date.now() - t0 < 60000, "fuzz finishes promptly");

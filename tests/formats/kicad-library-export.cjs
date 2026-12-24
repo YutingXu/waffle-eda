@@ -157,10 +157,10 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.ok(S.flag(pinNodes[11], "hide"), "hidden flag preserved on no_connect pin");
   assert.equal(S.num(S.val(pinNodes[0], "length")), 2.54, "cardinal pin lead trimmed and length preserved");
 
-  // Round-trip through WaffleLibraryImportKiCad.readSymbols
-  const imported = LI.readSymbols(res.content, {file: res.name});
-  assert.equal(imported.symbols.length, 3);
-  const dualBack = imported.symbols.find(s => s.name === "DUAL_LOGIC").def;
+  // Round-trip through the KiCad library import
+  const imported = LI.pair([{name: res.name, text: res.content}]).library;
+  assert.equal(imported.length, 3);
+  const dualBack = imported.find(d => d.name === "DUAL_LOGIC");
   assert.equal(dualBack.symbol.parts, 2);
   assert.equal(dualBack.symbol.alternate, true);
   assert.equal(dualBack.symbol.pins.length, 8);
@@ -170,14 +170,14 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.equal(dualBack.parameters.Manufacturer, "TI");
   assert.equal(dualBack.parameters.Keywords, "nand gate dual");
   assert.equal(dualBack.parameters["Footprint filters"], "SOIC*8*");
-  const elecBack = imported.symbols.find(s => s.name === "ALL_PIN_TYPES").def;
+  const elecBack = imported.find(d => d.name === "ALL_PIN_TYPES");
   assert.equal(elecBack.symbol.pins.length, 12);
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_POWER_OUT").kicadElectrical, "power_out");
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_FREE").kicadElectrical, "free");
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_UNSPECIFIED").kicadElectrical, "unspecified");
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").kicadElectrical, "no_connect");
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").hidden, true);
-  // Second export of imported elecBack: all 12 electrical types and all 9 graphic styles must survive exportSymLib -> readSymbols -> exportSymLib
+  // Second export of imported elecBack: all 12 electrical types and all 9 graphic styles must survive exportSymLib -> import -> exportSymLib
   const elecReExport = LE.exportSymLib([elecBack], {name: "ReExportElec"});
   const elecReTree = S.parse(elecReExport.content);
   const elecReSub = S.all(S.one(elecReTree, "symbol"), "symbol").find(s => s[1] === "ALL_PIN_TYPES_1_1");
@@ -398,14 +398,12 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 
   // Double-round-trip idempotence on Lab_Amp.kicad_sym: no pin-name text accumulation
   const labAmpText = fs.readFileSync(path.join(fixRoot, "Lab_Amp.kicad_sym"), "utf8");
-  const imp1 = LI.readSymbols(labAmpText, {file: "Lab_Amp.kicad_sym"});
-  const exp1 = LE.exportSymLib(imp1.symbols.map(s => s.def), {name: "Lab_Amp"});
-  const imp2 = LI.readSymbols(exp1.content, {file: "Lab_Amp.kicad_sym"});
-  const exp2 = LE.exportSymLib(imp2.symbols.map(s => s.def), {name: "Lab_Amp"});
+  const read = text => LI.pair([{name: "Lab_Amp.kicad_sym", text}]).library;
+  const imp1 = read(labAmpText), exp1 = LE.exportSymLib(imp1, {name: "Lab_Amp"}), imp2 = read(exp1.content), exp2 = LE.exportSymLib(imp2, {name: "Lab_Amp"});
   assert.equal(exp1.content, exp2.content, "double round-trip of Lab_Amp.kicad_sym is byte-identical (no duplicate pin-name text)");
   assert.deepEqual(
-    imp2.symbols.map(s => [s.name, s.def.symbol.shapes.length, s.def.symbol.pins.length]),
-    imp1.symbols.map(s => [s.name, s.def.symbol.shapes.length, s.def.symbol.pins.length]),
+    imp2.map(d => [d.name, d.symbol.shapes.length, d.symbol.pins.length]),
+    imp1.map(d => [d.name, d.symbol.shapes.length, d.symbol.pins.length]),
     "shape and pin counts stay stable across round-trips"
   );
   console.log("PASS double-round-trip idempotence on Lab_Amp.kicad_sym (0 duplicate pin-name graphics)");
@@ -683,7 +681,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
    (arc (start 5.08 -2.54) (mid 3.5921 -6.1321) (end 0 -7.62) (stroke (width 0.254) (type default)) (fill (type none)))
    (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) (stroke (width 0.254) (type default)) (fill (type none)))
    (pin input line (at -5.08 0 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))))`;
-  const def = LI.readSymbols(symText, {file: "c.kicad_sym"}).symbols[0].def, paths = def.symbol.shapes.filter(s => s.kind === "path" && !s.pinArt && s.points.length > 2);
+  const def = LI.pair([{name: "c.kicad_sym", text: symText}]).library[0], paths = def.symbol.shapes.filter(s => s.kind === "path" && !s.pinArt && s.points.length > 2);
   const C = globalThis.WaffleSchCurves;
   assert.deepEqual(paths.map(s => !!C.arc(s) + "," + !!C.bezier(s)), ["true,false", "true,false", "false,true"], "symbol arcs and the bezier are exact curves");
   const src = S.parse(symText), out = S.parse(LE.exportSymLib([def], {name: "c"}).content);
@@ -694,12 +692,12 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.deepEqual(records(out, "bezier").map(b => S.all(S.one(b, "pts"), "xy").map(p => p.slice(1).map(Number))), [[[0, 0], [1, 2], [3, 2], [4, 0]]], "the bezier's control points");
 
   // The 2020 form (centre, radius and angles) is the same exact arc.
-  const radiusForm = LI.readSymbols(`(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
-   (arc (start 2 0) (end 0 2) (radius (at 0 0) (length 2) (angles 0 90)) (stroke (width 0.254)) (fill (type none))))))`, {file: "r.kicad_sym"}).symbols[0].def;
+  const radiusForm = LI.pair([{name: "r.kicad_sym", text: `(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
+   (arc (start 2 0) (end 0 2) (radius (at 0 0) (length 2) (angles 0 90)) (stroke (width 0.254)) (fill (type none))))))`}]).library[0];
   assert.ok(C.arc(radiusForm.symbol.shapes.find(s => s.kind === "path")), "a radius-form arc is exact");
   for (const [a0, a1] of [[0, 330], [10, 355], [-90, 269], [45, 44]]) {
-    const def = LI.readSymbols(`(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
-   (arc (start 0 0) (end 0 0) (radius (at 1 2) (length 3) (angles ${a0} ${a1})) (stroke (width 0.254)) (fill (type none))))))`, {file: "r.kicad_sym"}).symbols[0].def;
+    const def = LI.pair([{name: "r.kicad_sym", text: `(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
+   (arc (start 0 0) (end 0 0) (radius (at 1 2) (length 3) (angles ${a0} ${a1})) (stroke (width 0.254)) (fill (type none))))))`}]).library[0];
     const g = C.arc(def.symbol.shapes.find(s => s.kind === "path"));
     assert.ok(g && g.x === 1 && g.y === -2 && g.r === 3, "a radius-form arc from " + a0 + " to " + a1 + " is exact");
     assert.ok(Math.abs(g.end - g.start - (((a1 - a0) % 360 + 360) % 360)) < 1e-9, "and keeps its sweep");
@@ -756,20 +754,20 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]});
   const made = {id: "made", name: "Made", prefix: "U", ...built};
   assert.deepEqual(shown(made), [["1", false, true], ["2", true, false]], "Symbol Editor hidden name and hidden number");
-  const back = LI.readSymbols(LE.exportSymLib([made]).content, {file: "Made.kicad_sym"}).symbols[0].def;
+  const back = LI.pair([{name: "Made.kicad_sym", text: LE.exportSymLib([made]).content}]).library[0];
   assert.deepEqual(flags(back), [["1", false, true], ["2", true, false]], "read back with the same flags");
   assert.deepEqual(shown(back), shown(made), "and written again the same");
   assert.deepEqual(shown(WaffleParts.catalogue.find(d => d.id === "std-r")), [["1", false, false], ["2", false, false]], "a part with no pin text shows none");
 
   const font = "(effects (font (size 1.27 1.27)))", hide = "(effects (font (size 1.27 1.27)) hide)";
-  const original = LI.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+  const original = LI.pair([{name: "Orig.kicad_sym", text: `(kicad_symbol_lib (version 20231120) (generator test)
  (symbol "MIX" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
   (symbol "MIX_1_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0)) (fill (type none)))
    (pin input line (at -7.62 2.54 0) (length 2.54) (name "A" ${hide}) (number "1" ${font}))
    (pin input line (at -7.62 0 0) (length 2.54) (name "B" ${font}) (number "2" ${hide}))
    (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font}))))
  (symbol "NONE" (pin_numbers hide) (pin_names (offset 0) hide) (in_bom yes) (on_board yes) (property "Reference" "R" (at 0 0 0) ${font})
-  (symbol "NONE_1_1" (pin passive line (at -5.08 0 0) (length 2.54) (name "X" ${font}) (number "1" ${font})))))`, {file: "Orig.kicad_sym"}).symbols.map(s => s.def);
+  (symbol "NONE_1_1" (pin passive line (at -5.08 0 0) (length 2.54) (name "X" ${font}) (number "1" ${font})))))`}]).library;
   const [mix, none] = original;
   assert.deepEqual(flags(mix), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad original's per-pin hide is read");
   assert.deepEqual(Waffle.shownPinText(mix).map(t => [t.name, t.number]), [["", "1"], ["B", ""], ["C", "3"]], "only its shown names and numbers are drawn");

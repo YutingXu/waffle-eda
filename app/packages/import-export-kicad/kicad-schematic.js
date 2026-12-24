@@ -22,7 +22,7 @@ globalThis.WaffleKiCadSchematic = (() => {
   // forcedMode: when non-null (>= 2), emit a single-style library symbol containing only that display mode's items.
   // cached: the symbol's name in lib_symbols ("Waffle:<entry>", or the entry itself for a variant placed by lib_name).
   function makeLibrary(def, entry, local, pinPoints, report, passive, forcedMode = null, cached = "Waffle:" + entry) {
-    const lines = [], symbol = def.symbol, pinLines = [];
+    const symbol = def.symbol;
     // Multi-gate symbols become KiCad units (unit 0 holds pins shared by every gate) and De Morgan
     // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
     const multiMode = A.displayModesOf(symbol).length > 1;
@@ -109,7 +109,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const names = written.some(p => p.named) ? "(pin_names (offset 0.508))" : "(pin_names (offset 0) hide)";
     return ["(symbol "+q(cached),names+(written.some(p => p.numbered) ? "" : " (pin_numbers hide)")+" (in_bom yes) (on_board yes)",
       ...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),
-      ...[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([k,body])=>["(symbol "+q(entry+"_"+k),...body,")"]),...lines,...pinLines,")"].join("\n      ");
+      ...[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([k,body])=>["(symbol "+q(entry+"_"+k),...body,")"]),")"].join("\n      ");
   }
 
   // KiCad power symbols for Waffle power ports: a hidden power-in pin whose name, like the
@@ -120,7 +120,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     earth:["(polyline (pts (xy 0 0) (xy 0 -1.27))","(polyline (pts (xy -1.27 -1.27) (xy 1.27 -1.27))","(polyline (pts (xy -1.27 -1.27) (xy -1.9 -2.2))","(polyline (pts (xy 0 -1.27) (xy -0.63 -2.2))","(polyline (pts (xy 1.27 -1.27) (xy 0.63 -2.2))"],
     bar:["(polyline (pts (xy 0 0) (xy 0 1.27))","(polyline (pts (xy -0.762 1.27) (xy 0.762 1.27))"],
     arrow:["(polyline (pts (xy 0 0) (xy 0 1.27))","(polyline (pts (xy -0.762 0.762) (xy 0 1.27) (xy 0.762 0.762))"],
-    circle:["(polyline (pts (xy 0 0) (xy 0 1.27))","(circle (center 0 1.778) (radius 0.508))"],
+    circle:["(polyline (pts (xy 0 0) (xy 0 1.27))","(circle (center 0 1.778) (radius 0.508)"],
     wave:["(polyline (pts (xy 0 0) (xy 0 1.27))","(polyline (pts (xy -0.762 1.27) (xy -0.381 1.524) (xy 0.381 1.016) (xy 0.762 1.27))"]
   };
   // Imported Altium tags are net labels that carry their port or power style as paint.
@@ -139,11 +139,7 @@ globalThis.WaffleKiCadSchematic = (() => {
   }
   const DOWN_STYLES = new Set(["gnd","signal","earth"]);
   function powerLibrary(entry, net, style) {
-    // Each art string lacks its final ")" when it is a polyline; a circle arrives closed.
-    const art = (POWER_ART[style] || POWER_ART.bar).map(a => {
-      const open = (a.match(/\(/g) || []).length - (a.match(/\)/g) || []).length;
-      return (open > 0 ? a : a.slice(0, -1)) + " " + stroke(0) + " (fill (type none)))";
-    });
+    const art = (POWER_ART[style] || POWER_ART.bar).map(a => a + " " + stroke(0) + " (fill (type none)))");
     const down = DOWN_STYLES.has(style);
     return ["(symbol "+q("Atrium_Power:"+entry)+" (power) (pin_names (offset 0)) (in_bom no) (on_board no)",
       property("Reference","#PWR",[0,down?-3.81:3.81],0,1.27,true),property("Value",net,[0,down?-3.81:2.54],0,1.27),

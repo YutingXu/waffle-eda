@@ -260,8 +260,6 @@ globalThis.WaffleLibrarySources = (() => {
   const stubSymbol = (pins, parts, alt) => ({pins: (pins || []).map(([number, name, a]) => ({number, name, x: 0, y: 0, ...(a != null ? {alt: !!a} : {})})), shapes: [], ...(parts > 1 ? {parts} : {}), ...(alt ? {alternate: true} : {})});
   const stubFootprint = (name, pads, m3, height) => ({name, pads: (pads || []).map(([number, th]) => ({number, x: 0, y: 0, w: 1, h: 1, drill: th ? .5 : 0})),
     shapes: [], ...(m3 ? {model3d: {}} : {}), ...heightFields(height)});
-  const kicadPrefix = ref => String(ref || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U";
-  const categoryOf = lib => String(lib || "").replace(/_/g, " ").trim();
   function folderCredit(library, path, kind) {
     if (!path) return null;
     for (let dir = dirOf(path); ; dir = dirOf(dir)) {
@@ -358,7 +356,7 @@ globalThis.WaffleLibrarySources = (() => {
       const pick = k => r[k] || chain.find(c => c.row[k])?.row[k] || "";
       const props = Object.assign(Object.create(null), ...chain.slice().reverse().map(c => c.row.props));
       const params = KI().searchParameters(props);
-      defs.push({id, name: IK().plain(r.n), prefix: kicadPrefix(pick("ref")), value: props.Value || IK().plain(r.n), category: categoryOf(lib), description: pick("d"), parameters: params,
+      defs.push({id, name: IK().plain(r.n), prefix: KI().prefixOf(pick("ref")), value: props.Value || IK().plain(r.n), category: KI().categoryOf(lib), description: pick("d"), parameters: params,
         state: "draft", symbol: stubSymbol(root.pins, root.parts, root.alt || r.alt), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3), footprintName: fp.n} : want ? {footprintName: want.split(":").pop()} : {}),
         stub: {kind: "kicad", entry, assets: chain.map(c => c.row.asset), files: [...new Set(chain.map(c => c.row.path))], ...(fp ? {footprint: fp.path, footprintLibrary: fp.lib} : {}),
           ...(byFilter ? {byFilter} : {}), ...(alternates.length ? {alternates: alternates.map(f => ({footprint: f.path, footprintLibrary: f.lib}))} : {})}});
@@ -368,7 +366,7 @@ globalThis.WaffleLibrarySources = (() => {
       report.footprintOnly++;
       // The previous index used the last matching file for the unsuffixed ID.
       const id = fp === group.at(-1) ? hid(libId, "kicad-fp", fp.lib + ":" + fp.n) : hid(libId, "kicad-fp", fp.lib + ":" + fp.n, fp.path);
-      defs.push({id, name: fp.n, prefix: "U", value: fp.n, category: categoryOf(fp.lib) || "KiCad footprints", description: fp.d,
+      defs.push({id, name: fp.n, prefix: "U", value: fp.n, category: fp.lib ? KI().categoryOf(fp.lib) : "KiCad footprints", description: fp.d,
         parameters: fp.kw ? {Keywords: fp.kw} : {}, state: "draft", footprint: stubFootprint(fp.n, fp.pads, fp.m3), stub: {kind: "kicad", entry: fp.lib + ":" + fp.n, files: [], footprint: fp.path, footprintLibrary: fp.lib}});
     }
     // Altium: a SchLib symbol joins the PcbLib footprint of the name its model gives, inside this folder only.

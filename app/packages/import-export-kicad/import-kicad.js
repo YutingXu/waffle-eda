@@ -2564,5 +2564,5 @@ globalThis.WaffleKiCadImport = (() => {
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
     for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
   }
-  return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, libProps, pinNumbers, propertyOf, plain, observations, pendingObservations};
+  return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, pinNumbers, propertyOf, plain, observations, pendingObservations};
 })();

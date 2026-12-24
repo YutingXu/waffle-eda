@@ -539,12 +539,12 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
 {
   for (const module of ["library-store", "library-panel", "footprint-packages", "footprint-wizard", "starter-library", "library-import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
   const font = "(effects (font (size 1.27 1.27)))", hide = "(effects (font (size 1.27 1.27)) hide)";
-  const kicad = WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+  const kicad = WaffleLibraryImportKiCad.pair([{name: "Orig.kicad_sym", text: `(kicad_symbol_lib (version 20231120) (generator test)
  (symbol "MIX" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
   (symbol "MIX_1_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0)) (fill (type none)))
    (pin input line (at -7.62 2.54 0) (length 2.54) (name "A" ${hide}) (number "1" ${font}))
    (pin input line (at -7.62 0 0) (length 2.54) (name "B" ${font}) (number "2" ${hide}))
-   (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font})))))`, {file: "Orig.kicad_sym"}).symbols[0].def;
+   (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font})))))`}]).library[0];
   const made = {id: "made", name: "Made", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
     {number: "1", name: "HID", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
     {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]})};

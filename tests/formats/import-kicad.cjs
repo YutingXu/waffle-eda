@@ -80,12 +80,12 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
       (pin unspecified line (at -2.54 0 0) (length 2.54) (name "IO") (number "1"))
       (pin power_in line (at 0 2.54 270) (length 2.54) (name "VCC") (number "2"))
       (pin future_type line (at 2.54 0 180) (length 2.54) (name "X") (number "3"))))`;
-  const library=WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) ${symbol})`,{file:"device.kicad_sym"});
+  const library=WaffleLibraryImportKiCad.pair([{name:"device.kicad_sym",text:`(kicad_symbol_lib (version 20231120) ${symbol})`}]).library;
   const [sheet]=I.readSet([file("typed.kicad_sch",`(kicad_sch (version 20231120)
     (lib_symbols ${symbol})
     (symbol (lib_id "Test:Device") (at 10 10 0) (unit 1) (uuid "aaaaaaaa-aaaa-4000-8000-000000000011")
       (property "Reference" "U1" (at 12 10 0)) (property "Value" "Device" (at 12 12 0))))`)]);
-  for(const definition of [library.symbols[0].def,sheet.library[0]]){
+  for(const definition of [library[0],sheet.library[0]]){
     const types=new Map(definition.symbol.pins.map(pin=>[pin.number,pin.electrical]));
     assert.equal(types.get("1"),4,"unspecified pins are passive");
     assert.equal(types.get("2"),7,"power pins keep their electrical type");

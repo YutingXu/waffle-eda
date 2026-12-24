@@ -270,28 +270,20 @@ const S = globalThis.WaffleSexpr;
   assert.equal(globalThis.WaffleKiCad.quote, KR.q, "WaffleKiCad shares WaffleKiCadRecords.q");
 }
 
-// ------------------------------------------------------------------ 8. Round-2 C7: linear/quadratic-bounded globMatch & ReDoS protection
+// ------------------------------------------------------------------ 8. Footprint filters: "*" and "?", bounded time
 {
   const LI = globalThis.WaffleLibraryImportKiCad;
-  assert.equal(typeof LI.globMatch, "function", "C7: globMatch exposed");
-  assert.equal(LI.globMatch("SOIC*8*", "soic-8_3.9x4.9mm"), true, "C7: case-insensitive wildcard match");
-  assert.equal(LI.globMatch("R_0?05*", "R_0605_1612"), true, "C7: single-char ? match");
-  assert.equal(LI.globMatch("R_0?05*", "R_0603_1608"), false, "C7: single-char ? mismatch");
-  assert.equal(LI.globMatch("a.*b[0]+$", "A.*B[0]+$"), true, "C7: regex metacharacters treated literally");
-  assert.equal(LI.globMatch("a.*b", "axxb"), false, "C7: dot is literal, not regex wildcard");
-  assert.equal(LI.globMatch("Package_SO:SOIC*8*", "Package_SO:SOIC-8"), true, "C7: library:footprint glob");
-  assert.equal(LI.globMatch("***", "anything"), true, "C7: collapsed stars");
-  assert.equal(LI.globMatch("", ""), true, "C7: empty matches empty");
-  assert.equal(LI.globMatch("", "x"), false, "C7: empty does not match non-empty");
+  const fits = (filter, name) => !!LI.matcher([name], {name: n => n, library: () => "", pads: () => ["1"], geometry: n => n})({fpFilters: [filter], pins: ["1"]}).chosen;
+  assert.equal(fits("SOIC*8*", "soic-8_3.9x4.9mm"), true, "case-insensitive wildcard match");
+  assert.equal(fits("R_0?05*", "R_0605_1612"), true, "single-char ? match");
+  assert.equal(fits("R_0?05*", "R_0603_1608"), false, "single-char ? mismatch");
+  assert.equal(fits("a.*b[0]+$", "A.*B[0]+$"), true, "regex metacharacters are ordinary text");
+  assert.equal(fits("a.*b", "axxb"), false, "a dot is a dot");
+  assert.equal(fits("Package_SO:SOIC*8*", "Package_SO:SOIC-8"), true, "library:footprint filter");
+  assert.equal(fits("***", "anything"), true, "stars in a row");
 
-  // ReDoS regression: exponential pattern under backtracking RegExp must finish in < 50ms
-  const evilPattern = "*a".repeat(25) + "*b";
-  const evilText = "a".repeat(100) + "c";
-  const t0 = Date.now();
-  const matched = LI.globMatch(evilPattern, evilText);
-  const dt = Date.now() - t0;
-  assert.equal(matched, false, "C7: ReDoS input does not match");
-  assert.ok(dt < 50, "C7: globMatch ReDoS regression finished in " + dt + "ms (< 50ms)");
+  // A filter that takes a backtracking RegExp exponential time.
+  const evilPattern = "*a".repeat(25) + "*b", evilText = "a".repeat(100) + "c";
 
   // End-to-end pair() with pathological ki_fp_filters + >64 filters + >256-char filter
   const longFilter = "A".repeat(300);
@@ -321,4 +313,4 @@ const S = globalThis.WaffleSexpr;
   assert.ok(evilDef && !evilDef.footprint, "C7: oversized (>256) and beyond-cap (>64) filters are ignored");
 }
 
-console.log("PASS KiCad bidirectional codec: S-expr primitives, escaping, angles, layers, pads, 12 pin electrical types, 9 pin styles, UUIDv5 and ReDoS-safe globMatch");
+console.log("PASS KiCad bidirectional codec: S-expr primitives, escaping, angles, layers, pads, 12 pin electrical types, 9 pin styles, UUIDv5 and footprint filters in bounded time");
