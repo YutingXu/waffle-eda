@@ -112,6 +112,8 @@ function makeScopedBoard() {
     {id: "v-hot", kind: "via", layer: "Multi", net: "PWR_A", x: 24, y: 26, diameter: .9, drill: .4},
     {id: "v-th", kind: "via", layer: "Multi", net: "SPECIAL_NET", x: 40, y: 24, diameter: 1.0, drill: .45},
     {id: "pad-free", kind: "pad", layer: "Top", net: "GND", x: 16, y: 40, w: 1.2, h: .8, shape: "rect"},
+    // A drilled pad with a land on one layer (bored-pad-edit): a pour on another layer meets the hole.
+    {id: "pad-hole", kind: "pad", layer: "Top", net: "OTHER", x: 23, y: 18, w: 1.2, h: 1.2, drill: .6, shape: "round"},
     {id: "cut-1", kind: "polygon", cutout: true, layer: "Top", points: rect(60, 44, 65, 48)},
   ];
   // Dense unchanged obstacles so preparation reuse / mending ratios are visible and verified
@@ -323,6 +325,16 @@ function scopedOps(docOf) {
       ed.edit(() => {
         if (it.kind === "via") { it.x += nudge(r, 4); it.y += nudge(r, 4); it.diameter = pick(r, [.65, .9, 1.2]); }
         else { it.x += nudge(r, 4); it.layer = pick(r, ["Top", "Bottom"]); }
+      });
+      return true;
+    }],
+    // A drilled pad moves, across the room and the anchor's reach too, loses its drill, or its land goes to another layer
+    // or to all of them.
+    ["bored-pad-edit", (ed, r) => {
+      const it = itemById(ed, "pad-hole");
+      ed.edit(() => {
+        if (r() < .6) { it.x = 14 + r() * 24; it.y = 12 + r() * 20; }
+        else { it.layer = pick(r, ["Top", "Bottom", "Inner 1", "Multi"]); it.drill = pick(r, [0, .6, 1]); }
       });
       return true;
     }],

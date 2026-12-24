@@ -6,6 +6,7 @@
 const assert = require("node:assert/strict");
 const H = require("./support/copper-truth/host.cjs"), {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["checks", "drc-certs", "drc-waivers", "drc-online", "autorouter", "fanout", "length-tuning"]) require(appFile(name + ".js"));
+const {outputs} = require("./support/copper-truth/relations.cjs");
 const A = Waffle, PP = WafflePolygonPour, L = WaffleLayers, R = WaffleRules;
 const rect = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]], json = JSON.stringify;
 let n = 0; const ok = text => { n++; console.log("ok - " + text); };
@@ -200,22 +201,32 @@ ok("an unplated pad on one layer is an optional terminal, as one on Multi is");
 }
 
 // ---------------------------------------------------------------- stored copper from before
-// The board as an earlier build poured and signed it: to that build the hole was on the land's layer alone.
-function before(b) {
+// What an earlier build does: to it the hole was on the land's layer alone.
+function earlier(f) {
   const now = globalThis.WaffleLayers;
   globalThis.WaffleLayers = {...now, holeSpan: () => null};
-  try { PP.apply(b.d, b.defs, {project: b.p, reuse: false}); } finally { globalThis.WaffleLayers = now; }
-  return H.reopen(b.p);
+  try { return f(); } finally { globalThis.WaffleLayers = now; }
+}
+// The board as that build poured and signed it.
+const before = b => { earlier(() => PP.apply(b.d, b.defs, {project: b.p, reuse: false})); return H.reopen(b.p); };
+const stale = p => { const d = H.boardOf(p); return PP.inspectCopper(d, H.defsOf(p), {project: p}).stale; };
+const films = p => { const out = outputs(p); return {again: out.warnings.some(w => /out of date/.test(w)), copper: out.files.filter(f => /Copper,L/.test(f.content)).map(f => f.content.replace(/%TF\.(?:CreationDate|ProjectId).*/g, ""))}; };
+// A rule set whose first clearance rule is a query: what a pour's signature holds then are the gaps it gives, row by row.
+function queryRules(source, gap) {
+  const rules = R.migrate(R.defaults()), own = rules.list.find(r => r.type === "clearance");
+  rules.list.unshift({...structuredClone(own), id: "query", name: "Query", priority: 1, gap, scope: {languageVersion: 1, source}});
+  rules.list.slice(1).forEach((r, k) => { if (r.type === "clearance") r.priority = k + 2; });
+  return rules;
 }
 {
-  const stale = p => { const d = H.boardOf(p); return PP.inspectCopper(d, H.defsOf(p), {project: p}).stale; };
   for (const o of HOSTS) {
     const old = before(board("top", [pour("B", "Bottom")], o));
     assert.equal(edge({d: H.boardOf(old)}) > 5, true, "it filled across the hole");
     assert.deepEqual(stale(old), ["POUR"], `copper over the hole of a ${hostName(o)} needs a fill`);
+    assert.ok(films(old).again, "the films fill it on their copy, and say so");
     const filled = H.mcp(old, "pour", {action: "repour_stale"}).project;
     assert.deepEqual(stale(filled), [], "once"); if (!o.slotLength) near(edge({d: H.boardOf(filled)}), .6, "and is right then");
-    assert.deepEqual(stale(H.reopen(filled)), [], "also when it is opened again");
+    assert.deepEqual(stale(H.reopen(filled)), [], "also when it is opened again"); assert.ok(!films(H.reopen(filled)).again, "and in the films");
   }
   const via = {id: "V", kind: "via", net: "A", layer: "Multi", x: 7, y: 7, diameter: .6, drill: .3}, blind = {...via, id: "W", x: 13, y: 7, fromLayer: "Top", toLayer: "Inner 1"}, back = {...via, id: "X", x: 7, y: 13, drill: .2, backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .2}};
   const plain = [via, blind, back, {id: "SMD", kind: "pad", net: "B", layer: "Bottom", number: "2", x: 13, y: 13, w: 1, h: 1, drill: 0, angle: 0, shape: "rect"}];
@@ -227,7 +238,56 @@ function before(b) {
   }
   // A pour out of the pad's reach does not read it.
   assert.deepEqual(stale(before(board("top", [pour("B", "Bottom", {points: rect(1, 1, 4, 4)})]))), []);
+  // Nor one near the part but not the pad.
+  const wide = board("top", [pour("B", "Bottom", {points: rect(1, 1, 4, 4)})], {part: true}); wide.p.library.at(-1).footprint.pads.push({number: "2", x: -9, y: 0, w: 1, h: 1, drill: 0, angle: 0, shape: "rect", layer: "Top"});
+  assert.deepEqual(stale(before(wide)), []);
+  // The land's own layer: that copper is as it was, also under a rule that is a query. Where such a rule gives the hole
+  // itself another gap there, and no land covers that, the copper is another: it needs a fill, once.
+  const all = "object where net.name = 'A'", bottom = "pad on layer 'Bottom'";
+  for (const o of HOSTS) for (const [rules, changed] of [[null, false], [queryRules(all, .45), false], ...(o.w === .8 ? [[queryRules(bottom, .45), true]] : [])]) {
+    const b = board("top", [pour("B", "Top")], {...o, rules}), old = before(b), q = H.boardOf(old), was = json(copper({d: q}));
+    assert.deepEqual(stale(old), changed ? ["POUR"] : [], `a pour on the land's layer and a ${hostName(o)}`);
+    PP.apply(q, H.defsOf(old), {project: old, reuse: false}); assert.equal(json(copper({d: q})) !== was, changed); assert.deepEqual(stale(H.reopen(old)), []);
+  }
+  // Under a query the word holds the gap of the hole: what gives it another one, here the pad's comment, needs a fill.
+  for (const part of [false, true]) {
+    const old = before(board("top", [pour("B", "Bottom")], {part, rules: queryRules(all, .3)})); assert.deepEqual(stale(old), ["POUR"]);
+    const now = H.mcp(old, "pour", {action: "repour_stale"}).project; assert.deepEqual(stale(now), []); near(edge({d: H.boardOf(now)}), .6, "the hole is of no net");
+  }
+  const named = board("top", [pour("B", "Bottom")], {rules: queryRules('pad where comment = "HOT"', .5)}); PP.apply(named.d, named.defs, {project: named.p}); near(edge(named), .6, "the default gap");
+  assert.deepEqual(stale(H.reopen(named.p)), []); named.d.items[0].comment = "HOT"; const hot = H.reopen(named.p); assert.deepEqual(stale(hot), ["POUR"]);
+  near(edge({d: H.boardOf(H.mcp(hot, "pour", {action: "repour_stale"}).project)}), .9, "the rule's gap");
+  // Copper saved with signatures of version 4: poured here, and brought with the board.
+  for (const rules of [null, queryRules(bottom, .45)]) for (const source of [undefined, "altium"]) {
+    const {p, d, defs} = board("top", [pour("B", "Bottom"), {...pour("B", "Top"), id: "OWN"}], {rules});
+    earlier(() => {
+      PP.apply(d, defs, {project: p, reuse: false}); if (source) for (const g of d.pcbDrawing.pours) g.source = source;
+      Object.assign(d.pcbDrawing, {pourSignatures: PP.polygonSignatures(d, defs, {project: p, signatureVersion: 4}), pourSignatureVersion: 4});
+    });
+    d.items = structuredClone(d.items).map(({copperBasis, ...i}) => i); // (as a file of then: nothing of this session is kept)
+    assert.deepEqual(stale(p), source ? [] : ["POUR"]);
+  }
   ok("only copper near such a pad needs a fill, and once");
+}
+{
+  // Copper that came with the board, poured by the program that made it: it kept clear of the hole, so it is as good as
+  // it was. An import is adopted by the build that reads it, and every build signs it alike.
+  const imported = b => {
+    PP.apply(b.d, b.defs, {project: b.p, reuse: false}); const d = b.d.pcbDrawing;
+    for (const i of b.d.items) delete i.copperBasis;
+    for (const g of d.pours) g.source = "altium"; delete d.pourSignatures; delete d.pourSignatureVersion; d.sourceFill = true; WafflePCBPours.storeSignature(b.d, b.defs, b.p); return b;
+  };
+  const again = b => { const p = structuredClone(b.p); WaffleSignals.attach(p); return {p, d: H.boardOf(p), defs: H.defsOf(p)}; };
+  const adopt = b => { PP.adopt(b.d, b.defs, {project: b.p}, false); return b; }, signed = b => b.d.pcbDrawing.pourSignatures;
+  for (const o of HOSTS) for (const rules of [null, queryRules("object where net.name = 'A'", .45), queryRules("pad on layer 'Bottom'", .45)]) {
+    const items = [pour("B", "Bottom"), {...pour("B", "Inner 1"), id: "IN"}, {...pour("B", "Top"), id: "OWN"}], now = imported(board("top", items, {...o, rules})), old = again(now);
+    earlier(() => adopt(old)); adopt(now); assert.equal(Object.keys(signed(old)).length, 3); assert.deepEqual(signed(old), signed(now));
+    const p = H.reopen(old.p), text = `imported copper beside the hole of a ${hostName(o)}`;
+    assert.deepEqual(stale(p), [], text + " stays current"); assert.ok(!films(p).again); assert.deepEqual(films(p).copper, earlier(() => films(p)).copper, text + " is plotted as it was");
+    const same = H.boardOf(H.mcp(p, "pour", {action: "repour_stale"}).project).pcbDrawing.pours; assert.ok(same.every(g => g.source === "altium"), "and is not filled again");
+    const ours = H.mcp(p, "pour", {action: "repour"}).project; assert.ok(H.boardOf(ours).pcbDrawing.pours.every(g => g.source === undefined)); assert.deepEqual(stale(H.reopen(ours)), [], "a fill of it is current too");
+  }
+  ok("imported copper that was right stays current");
 }
 
 // ---------------------------------------------------------------- MCP
