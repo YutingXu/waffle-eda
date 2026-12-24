@@ -11,7 +11,7 @@ const {appFile} = require(resolve(__dirname, "../support/app-source-paths.cjs"))
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
   "polygon-pour", "stroke-font", "vectorize", "note-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
-  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "checks", "drc", "drc-online", "drc-fixes"])
+  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "drc-findings", "checks", "drc", "drc-online", "drc-fixes"])
   require(appFile(m + ".js"));
 const R = WaffleRules, T = WafflePCBText;
 // Each item whose features are made, a row at a time (an edited one has a row from before and one from after).

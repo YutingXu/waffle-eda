@@ -17,7 +17,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "rooms", "stackup", "pcb-pours", "pcb-appearance", "query-exchange", "altium-rules", "pcb-draw",
   "component-classes", "net-intent", "signals", "rules", "length-tuning", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index",
-  "design-query", "viastack", "polygon-pour", "connectivity", "drc", "drc-pours", "checks", "drc-view", "drc-certs", "undo-store", "geometry", "land-contours", "edit-summary"]) require(appFile(m + ".js"));
+  "design-query", "viastack", "polygon-pour", "connectivity", "drc", "drc-pours", "drc-findings", "checks", "drc-view", "drc-certs", "undo-store", "geometry", "land-contours", "edit-summary"]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
 const A = Waffle, R = WaffleRules, K = R.kit, V = WaffleDRCView, U = WaffleUndoStore, PP = WafflePolygonPour, DP = WaffleDRCPours, E = WaffleEditSummary, Q = WaffleDesignQuery;

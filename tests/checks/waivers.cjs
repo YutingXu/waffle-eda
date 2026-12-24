@@ -9,7 +9,7 @@
 //   - diffs: added, removed, changed and stale waivers in the "waivers" category.
 // Run: scripts/test-jsc.sh waivers   (or node tests/checks/waivers.cjs)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "eco", "insights", "checks", "waivers", "drc-waivers", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "eco", "insights", "erc-findings", "checks", "waivers", "drc-waivers", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const W = WaffleWaivers, K = WaffleChecks, A = Waffle, DW = WaffleDRCWaivers;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -80,7 +80,7 @@ test("until-changed, always, deleted objects and Remove Stale", () => {
 test("schematic waivers live in project.waivers; insight dismissals read through the same records", () => {
   const {p, sheet} = fixture();
   const m = {class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: sheet.id, objectId: "u1", point: [0, 0]};
-  const v = K.fromERC(m), w = W.waive(p, v, {note: "test point"});
+  const v = WaffleERCFindings.fromERC(m), w = W.waive(p, v, {note: "test point"});
   assert.equal(p.waivers.version, 1); assert.equal(p.waivers.list[0].key, v.key); assert.equal(w.holds, "until-changed");
   assert.equal(W.match(p, [v]).waived.length, 1);
   sheet.items[0].x = 40;
@@ -101,7 +101,7 @@ test("waivers survive validation and save; malformed records are ignored", () =>
   assert.equal(W.records(p, board).length, 0, "a record without key, check and geometry is not a waiver");
   board.drcWaivers = [];
   W.waive(p, clearance(.12, board), {note: "new"});
-  W.waive(p, K.fromERC({class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: p.documents[0].id, objectId: "u1"}), {});
+  W.waive(p, WaffleERCFindings.fromERC({class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: p.documents[0].id, objectId: "u1"}), {});
   const saved = require("../support/native-cad.cjs").nativeRoundTrip(A.validate(clone(p)));
   assert.equal(saved.waivers.list.length, 1); assert.equal(saved.documents[1].drcWaivers[0].holds, "while-not-worse");
   assert.equal(saved.documents[1].drcWaivers[0].key, clearance(.12, board).key);
@@ -138,7 +138,7 @@ test("diffs: waivers added, removed, changed and stale", () => {
   assert.ok(!WaffleDiff.compare(before, p).changes.some(c => c.kind === "document.setting" && c.fields.includes("drcWaivers")), "no raw field diff");
   const mid = clone(p);
   board.drcWaivers[0].note = "second";
-  W.waive(p, K.fromERC({class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: p.documents[0].id, objectId: "u1"}), {holds: "until-changed"});
+  W.waive(p, WaffleERCFindings.fromERC({class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: p.documents[0].id, objectId: "u1"}), {holds: "until-changed"});
   p.documents[0].items[0].text = "N9";
   changes = WaffleDiff.compare(mid, p).changes.filter(c => c.category === "waivers");
   assert.deepEqual(changes.map(c => c.kind).sort(), ["waiver.added", "waiver.changed", "waiver.stale"]);
