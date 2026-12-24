@@ -319,6 +319,22 @@ async function usedRulesInFirstSave() {
     console.log("PASS actual first Save counts only sourced or authored EasyEDA rule dimensions, using typed scopes, historical source and native storage reopens");
   }finally{C.cancel();cleanup();}
 }
+// A pour cutout is a hole, shelved or not, a shelved pour has no copper, and filled copper that no pour makes is reported.
+{
+  const p=Waffle.project("Pours"), d=board(p), square=(x,fields)=>({kind:"polygon",layer:"Top",net:"GND",closed:true,points:[[x,0],[x+5,0],[x+5,5],[x,5]],...fields});
+  d.items=[square(0,{id:"live"}),square(10,{id:"cutout",cutout:true}),square(40,{id:"shelvedCutout",cutout:true,shelved:true}),square(20,{id:"shelved",shelved:true})];
+  d.pcbDrawing={annotations:{},pours:[WafflePCBPours.region([[[30,0],[35,0],[35,5],[30,5]]],"Top","GND")]};
+  const row=(out,id)=>out.report.find(r=>r.ref.object===id), std=save({model:p},{edition:"standard"}), pro=save({model:p},{edition:"pro"});
+  const shapes=JSON.parse(std.files.find(f=>JSON.parse(f.text).head.docType==="3").text).shape.map(s=>s.split("~"));
+  assert.deepEqual(shapes.filter(s=>["COPPERAREA","SOLIDREGION"].includes(s[0])).map(s=>[s[0],s[0]==="COPPERAREA"?s[2]:s[1],s[0]==="COPPERAREA"?s[3]:s[4]]),[["COPPERAREA","1","GND"],["SOLIDREGION","1","cutout"],["SOLIDREGION","1","cutout"]]);
+  assert.equal(proGraph(pro.files[0].bytes).boardFiles[0].filter(r=>r[0]==="POUR").length,1);
+  for(const id of ["cutout","shelvedCutout"]) assert.deepEqual([row(std,id).status,row(pro,id).status,row(pro,id).reason],["approximated","dropped",row(pro,"cutout").reason]);
+  for(const out of [std,pro]) {
+    assert.match(row(out,"shelved").reason,/no copper/);assert.equal(row(out,"shelved").status,"dropped");
+    assert.deepEqual(out.report.filter(r=>r.kind==="Filled copper region").map(r=>r.status),["dropped"]);
+  }
+  assert.equal(d.items.length,4,"the design keeps its shelved pour");
+}
 // Pin names and numbers show where EasyEDA shows them, on any side of the symbol and however the part is placed,
 // and a save writes them on the pin: reading it back finds the same pins and no second text.
 for(const len of [10,0]){

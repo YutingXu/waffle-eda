@@ -4,7 +4,7 @@
 // generator. The host deliberately has no canvas: exact completion must survive an absent frame.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
+for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "edit-pipeline"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -228,7 +228,109 @@ function olderStamps() {
   assert.equal(R.matchesSignature(d, defs(p)), false, "a board stamp that no longer holds");
 }
 
+// Every point that some pour covers is copper on the film, whatever the order and reliefs of the pours.
+function overlappingPours() {
+  const pad = (id, x, y, fields) => ({id, kind: "pad", layer: "Top", net: "GND", x, y, w: 2, h: 2, shape: "rect", number: "1", drill: 0, angle: 0, ...fields});
+  const film = (large, small, items) => {
+    const p = project([...items, zone("large", rect(2, 2, 48, 38), "GND", "Top", {pourIndex: 0, ...large}), zone("small", rect(10, 10, 30, 30), "GND", "Top", {pourIndex: 1, ...small})]), d = pcb(p);
+    P.apply(d, defs(p), {project: p});
+    const pours = F.analyse(p, d, {}).layers.get("Top").filter(f => f.t === "pour"), gerber = Object.entries(films(p)).find(([name]) => name.endsWith(".GTL"))[1];
+    // The film's origin is the lower left corner of the 50 x 40 board.
+    const step = .1, w = 500, h = 400, dark = compare.rasterize(compare.parseGerber(gerber).shapes, {x0: 0, y0: 0, w, h, s: step});
+    const name = f => Math.max(...f.rings[0]) > 40 ? "large" : "small";
+    let covered = 0;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const x = (i + .5) * step, y = 40 - (j + .5) * step;
+      const edge = pours.some(f => f.rings.some(r => r.some((v, k) => k % 2 === 0 && WaffleGeometry.pointSegmentDistanceSquared(x, y, v, r[k + 1], r[(k + 2) % r.length], r[(k + 3) % r.length]) < .0004)));
+      if (edge) continue;
+      const copper = pours.some(f => f.rings.reduce((odd, r) => odd !== WaffleGeometry.inFlatRing(x, y, r), false)) ||
+        items.some(it => it.kind === "pad" ? Math.max(Math.abs(x - it.x), Math.abs(y - it.y)) < it.w / 2 : Math.hypot(x - it.x, y - it.y) < it.diameter / 2);
+      if (!items.some(it => Math.abs(Math.hypot(x - it.x, y - it.y) - (it.diameter || 0) / 2) < .02)) assert.equal(!!dark[j * w + i], copper, "film copper at " + x + ", " + y);
+      covered += copper;
+    }
+    assert.ok(covered > 1e4);
+    return {gerber, order: pours.map(name), cut: pours.filter(f => f.cut).map(name), joined: pours.flatMap(f => f.cut ? [[f.cut.size, f.rings.length - 1]] : []), arcs: pours.some(f => f.arcs)};
+  };
+  const pads = [pad("p1", 20, 20), pad("p2", 42, 20)];
+  const plain = film({}, {}, pads), relief = film({connectStyle: "direct"}, {}, pads);
+  assert.deepEqual([plain.order, plain.cut], [["large", "small"], []], "holes over no copper leave the largest region first");
+  assert.deepEqual([relief.order, relief.cut], [["small", "large"], []], "a relief of the small pour does not cut the pad off the large one");
+  // The large pour's relief lies on the small pour, and the small pour's wider clearance on the large one.
+  const both = film({clearance: .2}, {clearance: .6, connectStyle: "direct"}, [pad("p1", 14, 20), via("sig", 24, 20, "SIG")]);
+  assert.deepEqual([both.cut.length, both.arcs], [1, true]);
+  assert.match(both.gerber.slice(both.gerber.lastIndexOf("%LPD*%")), /G0[23]X/, "the uncleared region keeps its true arcs");
+  // Both pours have a hole at the cutout, over no copper of the other: it is cleared, as in any pour.
+  const apart = film({clearance: .2}, {clearance: .6, connectStyle: "direct"}, [pad("p1", 14, 20), via("sig", 24, 20, "SIG"),
+    zone("cutout", rect(16, 14, 20, 17), "", "Top", {cutout: true})]);
+  assert.deepEqual([apart.cut, apart.joined], [["small"], [[1, 2]]], "only the hole over the other pour's copper is left out of the outline");
+  const hatched = film({clearance: .6, removeDeadCopper: false}, {fillMode: "hatched", hatchWidth: .6, hatchPitch: 2, clearance: .2, removeDeadCopper: false}, [via("sig", 20, 20, "SIG")]);
+  assert.deepEqual(hatched.cut, ["large"], "the hatched pour's many openings are cleared, not cut in");
+}
+
+// A hole along another region's outline: the copper it covers counts by its width there, not by its length.
+function edgeOverlaps() {
+  const order = (overlap, tab) => {
+    const long = [[0, 1], [190, 1], [190, 30], ...(tab ? [[50.2, 30], [50.2, 30.2], [50, 30.2], [50, 30]] : []), [0, 30]];
+    const p = project([]), d = pcb(p);
+    d.pcbDrawing = {annotations: {}, pours: [R.region([long], "Top", "GND"), R.region([rect(1, 29, 159, 45), rect(2, 30 - overlap, 158, 40).reverse()], "Top", "GND")]};
+    return F.analyse(p, d, {}).layers.get("Top").filter(f => f.t === "pour").map(f => f.cut ? "cut" : f.rings.length);
+  };
+  assert.deepEqual([order(.0004, false), order(.0004, true), order(.01, false)], [[1, 2], [2, 1], [2, 1]]);
+}
+
+// A plane's rings are indexed once, not once for each region in its openings.
+function manyRegions() {
+  const p = project([]), openings = [], islands = [], {create} = WaffleSpatial;
+  for (let i = 0; i < 100; i++) {
+    const x = 3 + i % 10 * 4, y = 3 + Math.floor(i / 10) * 3;
+    openings.push(rect(x - 1, y - 1, x + 1, y + 1).reverse());
+    islands.push(R.region([rect(x - .8, y - .8, x + .8, y + .8), rect(x - .2, y - .2, x + .2, y + .2).reverse()], "Top", "N" + i));
+  }
+  pcb(p).pcbDrawing = {annotations: {}, pours: [...islands, R.region([rect(0, 0, 50, 40), ...openings], "Top", "GND")]};
+  let indexed = 0;
+  WaffleSpatial.create = (items, ...rest) => { indexed += items.length; return create(items, ...rest); };
+  try { assert.equal(F.analyse(p, pcb(p), {}).layers.get("Top").filter(f => f.t === "pour").length, 101); }
+  finally { WaffleSpatial.create = create; }
+  assert.ok(indexed < 1000, indexed + " boxes indexed for 301 rings");
+}
+
+// Joining many holes to an outline, and finding the holes over other copper, read each edge a few times and not once a hole.
+function manyHoles() {
+  let reads = 0;
+  const counted = list => new Proxy(list, {get: (target, key) => { if (typeof key === "string" && key >= "0" && key < ":") reads++; return Reflect.get(target, key); }});
+  const N = 30, holes = Array.from({length: N * N}, (_, i) => { const x = 1 + i % N, y = 1 + Math.floor(i / N); return rect(x - .3, y - .2, x + .3, y + .2).reverse(); });
+  const outline = rect(0, 0, N + 1, N + 1), edges = ring => ring.map((a, i) => ({kind: "line", a: counted(a), b: counted(ring[(i + 1) % ring.length])}));
+  const count = run => { reads = 0; const result = run(); return [result, reads]; };
+  const [path, exact] = count(() => WaffleBoardShapeSources.cutInContours(edges(outline), holes.map(edges)));
+  assert.equal(path.length, 4 + 6 * N * N + N, "each hole adds its edges and two cut-in lines, and the last of a row splits the outline");
+  const grid = ring => ring.map(p => counted(p.map(v => v * 1e4)));
+  const [joined, whole] = count(() => F.cutIns(grid(outline), holes.map(grid)));
+  assert.equal(joined.contained.length, N * N);
+  // Regions side by side along a slanted edge: no hole is over other copper, and no overlay is needed to see that.
+  const p = project([]), slant = [[0, 0], ...Array.from({length: 2001}, (_, i) => [40 + i * .01, 40 + i * .01])];
+  pcb(p).pcbDrawing = {annotations: {}, pours: [R.region([[...slant, [0, 60]]], "Top", "GND"),
+    R.region([[[2, 0], [60, 0], [60, 58]], ...Array.from({length: 400}, (_, i) => { const x = 28 + i % 20, y = 2 + Math.floor(i / 20); return rect(x - .2, y - .2, x + .2, y + .2).reverse(); })], "Top", "VCC")]};
+  let overlays = 0;
+  globalThis.WafflePCBPours = {...R, contours: r => R.contours(r).map(ring => counted(Array.from(ring)))};
+  globalThis.WafflePolygonPour = {...P, boolean: (...args) => { overlays++; return P.boolean(...args); }};
+  let order;
+  try { [, order] = count(() => F.analyse(p, pcb(p), {})); }
+  finally { globalThis.WafflePCBPours = R; globalThis.WafflePolygonPour = P; }
+  assert.equal(overlays, 0);
+  for (const [name, reads, limit] of [["cutInContours", exact, 1e6], ["cutIns", whole, 1.5e6], ["the pour order", order, 1e5]]) assert.ok(reads < limit, name + " read " + reads + " coordinates");
+}
+
+function shelvedPlane() {
+  const track = {id: "t", kind: "track", layer: "Inner 1", net: "SIG", width: .2, points: [[10, 10], [20, 10]]};
+  const lands = fields => {
+    const p = project([via("v", 10, 10, "SIG"), track, zone("plane", rect(0, 0, 30, 20), "GND", "Inner 1", {powerPlane: {}, ...fields})]);
+    return F.analyse(p, pcb(p), {}).layers.get("Inner 1").filter(f => f.t === "flash").length;
+  };
+  assert.deepEqual([lands({}), lands({shelved: true}), lands({cutout: true})], [0, 1, 1], "only a plane that is poured replaces the lands of its layer");
+}
+
 require("../support/async-suite.cjs")(async () => {
+  overlappingPours(); edgeOverlaps(); manyRegions(); manyHoles(); shelvedPlane();
   await checkEdits(); importedFilms(); olderStamps(); changedRegion();
-  console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings and PiDP-11 reference copper passed");
+  console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings, overlapping pours, shelved planes and PiDP-11 reference copper passed");
 });

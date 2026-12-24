@@ -101,5 +101,47 @@ globalThis.WaffleSpatial = (() => {
     const smallQuery = box => box[2]-box[0]<=pitch && box[3]-box[1]<=pitch;
     return {query,insert,update,remove,reorder,smallQuery};
   }
-  return {create,overlaps};
+  // The board's objects by id, and their order on the board, kept from pass to pass: a sub-board lists
+  // its objects in document order (rule tie breaks follow it). An object keeps its rank while the list
+  // keeps its order; one added at the end takes the next. When the journal cannot say that the order
+  // held (an object put in the middle or taken out and put back), or two objects share an id, the
+  // ranks are read from the board again.
+  function boardOrder(doc) {
+    let items, rank, next, exact;
+    const build = () => {
+      items = new Map(); rank = new Map(); next = 0;
+      for (const item of doc.items) { items.set(item.id, item); rank.set(item.id, next++); }
+      exact = items.size === doc.items.length;
+    };
+    build();
+    return {
+      has: id => rank.has(id), get: id => items.get(id), ranks: () => rank,
+      // objects: the summary's (id -> {now, live}); kept: the journal's orderedItemChanges, or null.
+      follow(objects, kept) {
+        if (!exact || !kept) return build();
+        for (const [id, o] of objects) if (o.now) items.set(id, o.live); else { items.delete(id); rank.delete(id); }
+        for (const row of kept.append) if (!rank.has(row.id)) rank.set(row.id, next++);
+        if (items.size !== doc.items.length || rank.size !== items.size) build();
+      },
+      pick(ids) {
+        if (!exact) return doc.items.filter(i => ids.has(i.id));
+        const out = [];
+        for (const id of ids) { const item = items.get(id); if (item) out.push(item); }
+        return out.sort((a, b) => rank.get(a.id) - rank.get(b.id));
+      }
+    };
+  }
+  // A board's objects for a check that asks for those near a box and keeps no boxes of its own: the objects by id
+  // and in board order (boardOrder), and by box. boxes: id -> box, or null for one that is near nothing. They are the
+  // online check's, with its index of them, or the caller's own, which gives set() the box an edit left an object
+  // with (undefined: it left).
+  function boardObjects(order, boxes, index = create([...boxes.keys()], id => boxes.get(id), 2)) {
+    return {order, box: id => boxes.get(id), size: () => boxes.size, near: q => index.query(q),
+      set(id, box) {
+        index.remove(id);
+        if (box === undefined) boxes.delete(id);
+        else { boxes.set(id, box); index.insert(id, 0); }
+      }};
+  }
+  return {create,overlaps,boardOrder,boardObjects};
 })();
