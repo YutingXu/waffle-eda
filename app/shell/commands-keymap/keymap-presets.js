@@ -51,7 +51,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["R","rotate-ccw","!routing",NEW],["Shift+R","rotate-cw","!routing",NEW],["M","move-object","!placing"],["G","drag-object","!placing",NEW],["A","library","!placing"],
     ["E","tool-properties","canvas && canProperties",NEW],["E","move-properties","canvas && (carrying || dragging) && !canProperties && !tuning",NEW],["E","board-properties","!placing && !carrying && !dragging",NEW],
     ["Mod+D","duplicate","",NEW],["Mod+Shift+V","paste-special","",NEW],["Mod+Shift+A","deselect","",NEW],["Mod+Shift+S","save-as","",NEW],["End","escape-done","interactive",NEW],
-    ["`","highlight-net","",NEW],["~","query-clear","",NEW],["/","route-bend","routing",NEW],["Mod+/","route-mode","routing",NEW],
+    ["`","highlight-net","",NEW],["~","query-clear","",NEW],["/","route-bend","routing || corners",NEW],["Mod+/","route-mode","routing || corners",NEW],
     ["F1","zoom-in-pointer","",NEW],["F2","zoom-out-pointer","",NEW],["Mod+-","zoom-out","",{was:"F2"}],["Home","fit"],["Mod+Home","fit-objects"],
     ["F8","eco","",NEW],["Mod+Shift+F3","drc-next","",NEW],["N","grid-next","!routing"],["Shift+N","grid-prev","!routing"],["Mod+U","toggle-units"],["Mod+Shift+M","measure"],
     ["Alt+S","swap-components"],["T W S",""],["Mod+F1","shortcuts"],["Shift+F1",""],["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
@@ -159,7 +159,7 @@ globalThis.WaffleKeymapPresets = (() => {
   // ⌘K ⌘<key> chords (⌘K alone opens the command palette at once; the palette then takes the second ⌘ key).
   // Design and rationale: docs/keymap-modern-mac.md (generated from MODERN and MODERN_WHY by gen-shortcuts.py).
   const LEAD={lead:true},SEL="selection && !placing",PCB_IDLE="pcb && !placing",SCH_IDLE="schematic && !placing",
-    TURNED={wasWhen:"rotatable && !routing && (placing || dragging)"},ROUTED={wasWhen:"!placing && !dragging"},
+    TURNS="rotatable && !routing && (carrying || placing)",TURNED={wasWhen:"rotatable && !routing && (placing || dragging)"},ROUTED={wasWhen:"!placing && !dragging"},
     MIRROR="schematic && (selection || placing || carrying)",MIRRORED={wasWhen:"schematic && (selection || placing || dragging)"};
   const MODERN=[
     // App and file (macOS conventions).
@@ -178,7 +178,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Alt+A","align-left","selection"],["Alt+D","align-right","selection"],["Alt+W","align-top","selection"],["Alt+S","align-bottom","selection"],
     ["Alt+H","align-hcenter","selection"],["Alt+V","align-vcenter","selection"],["Alt+Shift+H","distribute-h","selection"],["Alt+Shift+V","distribute-v","selection"],["Alt+G","align-grid","selection"],
     // Rotate and flip.
-    ["R","rotate-ccw","rotatable && !routing && carrying",TURNED],["Shift+R","rotate-cw","rotatable && !routing && carrying",TURNED],
+    ["R","rotate-ccw",TURNS,TURNED],["Shift+R","rotate-cw",TURNS,TURNED],
     ["Mod+R","rotate-ccw","rotatable && !routing"],["Mod+Shift+R","rotate-cw","rotatable && !routing"],
     ["F","flip-side","pcb && !view3d && (selection || carrying)",{wasWhen:"pcb && !view3d && (selection || placing || dragging)"}],["L","flip-side","pcb && view3d && (selection || carrying)",NEW],
     ["Shift+H","mirror-x",MIRROR,MIRRORED],["Shift+V","mirror-y",MIRROR,MIRRORED],
@@ -207,7 +207,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Mod+K Mod+P","eco"],["Mod+K Mod+B","bom","","Bill of materials"],["Mod+K Mod+A","annotate","schematic","Annotate"],["Mod+K Mod+X","cross-probe","","Cross probe"],
     ["Mod+K Mod+F","flip-board","pcb","Flip board view"],["Mod+K Mod+W","split-close"],["Mod+K Mod+]","focus-pane-next","","Next pane"],["Mod+K Mod+[","focus-pane-prev","","Previous pane"],
     // Routing (inside a live route).
-    ["Shift+Space","route-bend","routing"],["M","route-mode","routing"],["V","route-via","routing"],...G.route,["W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
+    ["Shift+Space","route-bend","routing || corners",{wasWhen:"routing"}],["M","route-mode","routing || corners",{wasWhen:"routing"}],["V","route-via","routing"],...G.route,["W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
     ["Tab","tool-properties","canvas && canProperties"],
     ...G.tuningPairs,...G.tuning,...G.moving,
     // Arrows nudge the selection (Figma), step the cursor while placing, and pan the view otherwise. Space held pans (Figma).

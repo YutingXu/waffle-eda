@@ -370,7 +370,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
     setHot(pin ? pin.id : null);
   }
   function onPointer(e) {
-    if (e.button !== 0 || !host || host.tool?.() !== "select" || host.drag?.()) return;
+    if (e.button !== 0 || !host || host.tool?.() !== "select" || host.drag?.() || host.panHeld?.()) return;
     const pane = host.panes?.().find(q => q.canvas === e.target);
     if (!pane) return;
     const pin = pinAt(pane, e.clientX, e.clientY);

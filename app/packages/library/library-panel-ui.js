@@ -24,20 +24,12 @@ globalThis.WaffleLibraryPanelUI = (() => {
       return b;
     },
     shortcut(control, text, key, suffix) { WaffleNavCommon.shortcutTitle(control, text, key, suffix); return control; },
-    editorTool(text, key, fn) {
-      const b = ui.button(text, fn, "fe-tool", "quiet");
-      b.setAttribute("aria-label", text);
-      b.append(WaffleShortcut.render(key, {variant:"inline"}));
-      return ui.shortcut(b, text, key);
-    },
-    editorKeys(rotate) {
-      const group = ui.el("span", null, "fe-keys");
-      for (const [text, key] of [["Save", "Mod+S"], ["Undo", "Mod+Z"], [rotate, "Space"], ["Fit", "F"], ["Cancel tool", "Escape"]]) {
+    editorKeys(group, keys) {
+      group.replaceChildren(...keys.filter(([, key]) => key).map(([text, key]) => {
         const pair = ui.el("span", text + " ");
         pair.append(WaffleShortcut.render(key));
-        group.append(pair);
-      }
-      return group;
+        return pair;
+      }));
     },
     activationKey(e) {
       return (e.key === "Enter" || e.key === " ") && !e.altKey && !e.ctrlKey && !e.metaKey &&
@@ -171,16 +163,19 @@ globalThis.WaffleLibraryPanelUI = (() => {
         })),
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))
       };
+      // The keys that the chosen set has for the palettes. Quick search is here the search of what can be placed.
+      const palettes = {"command-palette": "command-palette", "insert-palette": "insert-palette", search: "insert-palette"};
       dialog.addEventListener("keydown", e => {
         if (e.isComposing || e.repeat || e.defaultPrevented) return;
         const field = e.target.isContentEditable || e.target.closest?.("input, textarea, select, [role=textbox]");
-        const slash = !field && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
-        if (!slash && e.key !== "F1" && !(e.key.toLowerCase() === "p" && e.shiftKey && (e.metaKey || e.ctrlKey))) {
+        const K = globalThis.WaffleKeymap, state = dialog.keyState?.() || K.stateOf({kind: "schematic", canvas: true});
+        const rec = K.firstPass(K.nodeFor(K.table().root, e, state, !field)?.bindings || [], state, !field), palette = palettes[rec?.id];
+        if (!palette || field && rec.command.reach < K.REACH.fields) {
           if (!field) globalThis.WaffleExtensionPalette?.surfaceShortcut(e, surface);
           return;
         }
         e.preventDefault(); e.stopPropagation();
-        globalThis.WaffleNavCommon.openPaletteAction(slash ? "insert-palette" : "command-palette", null, {target:e.target});
+        globalThis.WaffleNavCommon.openPaletteAction(palette, null, {target:e.target});
       }, true);
       const launcher = document.querySelector("#editor-panes > .palette-insert-launch").cloneNode(true);
       launcher.removeAttribute("title");
@@ -280,7 +275,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       }, {passive: false});
       let panFrom = null;
       canvas.addEventListener("pointerdown", e => {
-        if (e.button === 1 || e.button === 2 || (e.button === 0 && s.spaceDown)) { panFrom = [e.clientX, e.clientY]; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); }
+        if (e.button === 1 || e.button === 2 || (e.button === 0 && globalThis.WaffleNavHost.panHeld())) { panFrom = [e.clientX, e.clientY]; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); }
       });
       canvas.addEventListener("pointermove", e => { if (!panFrom) return; s.pan(e.clientX - panFrom[0], e.clientY - panFrom[1]); panFrom = [e.clientX, e.clientY]; e.stopImmediatePropagation(); });
       canvas.addEventListener("pointerup", e => { if (panFrom) { panFrom = null; e.stopImmediatePropagation(); } });
