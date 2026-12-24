@@ -636,7 +636,7 @@ globalThis.WaffleDFM = (() => {
     if (!vendor) return null;
     let n = 2;
     try { n = globalThis.WaffleStackup?.copperLayers(doc, new Map((project.library || []).map(d => [d.id, d]))).length || 2; } catch { n = 2; }
-    const p = FP.list().filter(x => x.vendor === vendor && !x.variant).sort((a, b) => Math.abs(a.layers - n) - Math.abs(b.layers - n))[0];
+    const p = FP.nearest(doc, n, vendor);
     return p ? FP.limits(p.id) : null;
   }
   const caches = new Map();
@@ -677,7 +677,7 @@ globalThis.WaffleDFM = (() => {
       if (FP) await FP.loadAll().catch(() => {});
       let L = limitsFor(project, doc, null);
       if (!L && FP) {
-        const p = FP.list().filter(x => !x.variant).sort((a, b) => Math.abs(a.layers - (host.copperLayers?.()?.length || 2)) - Math.abs(b.layers - (host.copperLayers?.()?.length || 2)))[0];
+        const p = FP.nearest(doc, host.copperLayers?.()?.length || 2);
         if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
       }
       if (!L) { host.info("No fab preset is available to check against."); return; }
@@ -695,7 +695,7 @@ globalThis.WaffleDFM = (() => {
     const p = env.project(), doc = a.document_id == null ? A().boardSelection(p, {}).board : A().findDocument(p, a.document_id, "pcb");
     if (!doc) throw Error("No board layout " + (a.document_id || "") + ".");
     const FP = globalThis.WaffleFabPresets;
-    const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.list().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id));
+    const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.nearest(doc, 2)?.id));
     if (!L) throw Error(a.preset ? "Unknown fab preset " + a.preset + "." : "No fab preset is loaded.");
     // An empty or unknown selection would check nothing and read as a pass; the DFM dialog always checks all.
     const names = CHECKS.map(c => c.id), bad = (a.checks || []).filter(c => !names.includes(c));

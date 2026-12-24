@@ -547,21 +547,13 @@ globalThis.WaffleCreepage = (() => {
     try { holes = (G.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3); } catch { holes = []; }
     const out = [];
     for (const h of holes) {
-      const pts = h.length > 64 ? hull(h) : h.map(p => [p[0], p[1]]);
-      if (widthOf(hull(h)) + EPS < x) continue;
+      const pts = h.length > 64 ? convexHull(h) : h.map(p => [p[0], p[1]]);
+      if (widthOf(convexHull(h)) + EPS < x) continue;
       let b = [Infinity, Infinity, -Infinity, -Infinity];
       for (const p of pts) b = [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])];
       out.push({pts, box: b});
     }
     return out;
-  }
-  function hull(points) {
-    const p = points.map(q => [q[0], q[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    if (p.length < 3) return p;
-    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
-    for (const q of p) { while (lo.length >= 2 && cr(lo.at(-2), lo.at(-1), q) <= 0) lo.pop(); lo.push(q); }
-    for (const q of p.slice().reverse()) { while (up.length >= 2 && cr(up.at(-2), up.at(-1), q) <= 0) up.pop(); up.push(q); }
-    return lo.slice(0, -1).concat(up.slice(0, -1));
   }
   // Minimum width of a convex polygon (rotating calipers, by edge).
   function widthOf(h) {
@@ -575,7 +567,7 @@ globalThis.WaffleCreepage = (() => {
   }
   const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
   const proper = (p, q, r, s) => { const o1 = cross(p, q, r), o2 = cross(p, q, s), o3 = cross(r, s, p), o4 = cross(r, s, q); return o1 * o2 < -1e-12 && o3 * o4 < -1e-12; };
-  const insidePts = globalThis.WaffleGeometry.inRing;
+  const {inRing:insidePts, convexHull} = globalThis.WaffleGeometry;
   function blocked(p, q, slots) {
     const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
     for (const s of slots) {

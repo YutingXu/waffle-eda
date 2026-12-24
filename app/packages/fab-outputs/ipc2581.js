@@ -89,7 +89,9 @@ globalThis.WaffleIPC2581 = (() => {
     // Silk, mask and paste follow the copper and dielectric order of the stack.
     addLayer("Silk", "SILKSCREEN_TOP", "SILKSCREEN", "TOP");
     addLayer("Top paste", "SOLDERPASTE_TOP", "SOLDERPASTE", "TOP");
-    addLayer("Top mask", "SOLDERMASK_TOP", "SOLDERMASK", "TOP");
+    // A flex board without a solder mask on a side has no mask layer there.
+    const bare = model.flex?.coverOpenings || {};
+    if (!bare.Top) addLayer("Top mask", "SOLDERMASK_TOP", "SOLDERMASK", "TOP");
     const stackRows = [], subStackups = [];
     let dielectric = 0;
     const ensureSurface = (kind, bottom) => {
@@ -125,6 +127,9 @@ globalThis.WaffleIPC2581 = (() => {
         } else if (l.type === "Coverlay") {
           rows.push({layer: ensureSurface("Coverlay", seenCopper), l});
         } else if (l.type === "Solder Mask") {
+          // A stack row that no region uses still names its layer.
+          const face = seenCopper ? "Bottom" : "Top";
+          if (bare[face]) addLayer(face + " mask", "SOLDERMASK_" + face.toUpperCase(), "SOLDERMASK", face.toUpperCase());
           rows.push({layer: seenCopper ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP", l});
         } else if (l.type === "Stiffener") {
           rows.push({layer: ensureSurface("Stiffener", seenCopper), l});
@@ -151,16 +156,14 @@ globalThis.WaffleIPC2581 = (() => {
       if (stack) warnings.push("The stored layer stack does not match the copper layers plotted; the IPC-2581 stack-up was left out.");
       for (const key of model.stack) addLayer(key, copperName(key), copperType(key), key === "Top" ? "TOP" : key === "Bottom" ? "BOTTOM" : "INTERNAL");
     }
-    addLayer("Bottom mask", "SOLDERMASK_BOTTOM", "SOLDERMASK", "BOTTOM");
+    if (!bare.Bottom) addLayer("Bottom mask", "SOLDERMASK_BOTTOM", "SOLDERMASK", "BOTTOM");
     addLayer("Bottom paste", "SOLDERPASTE_BOTTOM", "SOLDERPASTE", "BOTTOM");
     addLayer("Bottom silk", "SILKSCREEN_BOTTOM", "SILKSCREEN", "BOTTOM");
     // Rigid-flex coverlay, stiffener and region drawings (fab-outputs flex layers).
     for (const L of model.flex?.layers || []) {
-      if (layerName.has(L.key)) continue;
-      const fn = /coverlay/i.test(L.key) ? (revC ? "COATINGNONCOND" : "OTHER")
-        : /stiffener/i.test(L.key) ? (revC ? "STIFFENER" : "OTHER")
-        : /region/i.test(L.key) ? "DOCUMENT" : "OTHER";
-      addLayer(L.key, ident(L.key).toUpperCase(), fn, /^Bottom/.test(L.key) ? "BOTTOM" : "TOP");
+      const film = /^(Top|Bottom) (coverlay|stiffener)$/.exec(L.key);
+      if (film) ensureSurface(film[2] === "coverlay" ? "Coverlay" : "Stiffener", film[1] === "Bottom");
+      else addLayer(L.key, ident(L.key).toUpperCase(), /region/i.test(L.key) ? "DOCUMENT" : "OTHER", "TOP");
     }
     // IPC separates routed slots from round holes on the same drill span.
     const groups = FO.drillGroups(model).flatMap(g => {
@@ -418,6 +421,16 @@ globalThis.WaffleIPC2581 = (() => {
       return name;
     };
 
+    const stiffeners = new Map();
+    const stiffenerSpec = s => {
+      const base = "STIFFENER_" + ident(s.name).toUpperCase(), body = tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_NAME=" + s.name})) +
+        (s.material ? tag("General", {type: "MATERIAL"}, tag("Property", {text: s.material})) : "") + tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_THICKNESS_MM=" + trim(s.thickness, 4)}));
+      let name = base;
+      for (let i = 2; stiffeners.has(name) && stiffeners.get(name) !== body; i++) name = base + "_" + i;
+      stiffeners.set(name, body);
+      return name;
+    };
+
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
@@ -426,40 +439,9 @@ globalThis.WaffleIPC2581 = (() => {
     if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
       for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
-    const flatRing = pts => pts.flatMap(p => [p[0], p[1]]);
-    const boardOutlinePts = () => {
-      if (model.outline.length >= 3) return model.outline;
-      if (model.extents) {
-        const b = model.extents;
-        return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-      }
-      return null;
-    };
-    let pureCoverlay = null;
-    const primaryStackLayers = new Set(stackRows.map(r => r.layer));
-    const coverlayFallback = L => {
-      if (model.panel || rf?.split) return null;
-      if (L.key === "Top coverlay" || L.key === "Bottom coverlay") {
-        if (!pureCoverlay) {
-          const layers = globalThis.WaffleRigidFlex?.fabLayers
-            ? (WaffleRigidFlex.fabLayers(doc, defs, {coverlayOnly: true})?.layers || []) : [];
-          pureCoverlay = new Map(layers.map(l => [l.key, l.openings || []]));
-        }
-        if (!pureCoverlay.has(L.key) && !primaryStackLayers.has(L.name)) return null;
-        const outlinePts = boardOutlinePts();
-        if (!outlinePts) return null;
-        const openings = (pureCoverlay.get(L.key) || []).map(op => flatRing(op.poly));
-        return [{t: "pour", rings: [flatRing(outlinePts), ...openings]}];
-      }
-      if ((L.key === "Top stiffener" || L.key === "Bottom stiffener") && primaryStackLayers.has(L.name)) {
-        const outlinePts = boardOutlinePts();
-        return outlinePts ? [{t: "region", points: outlinePts}] : null;
-      }
-      return null;
-    };
     for (const L of layerDefs) {
       if (L.fn === "DRILL" || L.fn === "ROUT") continue;
-      const list = model.layers.get(L.key) || coverlayFallback(L);
+      const list = model.layers.get(L.key);
       if (!list?.length) continue;
       const cu = model.stack.includes(L.key), sets = new Map(), order = [];
       const signed = list.some(f => f.polarity === "clear");
@@ -502,7 +484,11 @@ globalThis.WaffleIPC2581 = (() => {
         } else if (f.t === "region") {
           const p = f.contour ? shapeLoop(f.contour, "Polygon") : "";
           const c = f.contour ? (p ? "<Contour>" + p + (f.holeContours ? f.holeContours.map(h => shapeLoop(h, "Cutout")) : (f.holes || []).map(h => poly(h, "Cutout"))).join("") + "</Contour>" : "") : contour(f.points, f.holes);
-          if (c) { artwork().features.push(feature(c)); stats.contours++; }
+          if (c) {
+            const s = f.stiffener ? set("stiffener|" + index, {}) : artwork();
+            if (f.stiffener) s.specs.add(stiffenerSpec(f.stiffener));
+            s.features.push(feature(c)); stats.contours++;
+          }
         } else if (f.t === "stroke") {
           const body = f.arc ? arcFeature(f.arc, f.width) : polyline(f.points, f.width);
           if (!body) { options.plottedFeature?.(f, false, L.key); continue; }
@@ -553,7 +539,7 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- rigid-flex zones and bend areas (Rev C)
     const zoneXML = [], bendXML = [];
-    if (revC && rf && (rf.split || rf.bends.length > 0)) {
+    if (revC && rf && rf.flexBoard) {
       const stackupNameById = new Map([["main", "PRIMARY"], ...subStackups.map(s => /** @type {[string, string]} */ ([s.id, s.name]))]);
       const hasPrimary = stackRows.length > 0;
       const usedZoneNames = new Set(), usedBendNames = new Set();
@@ -621,7 +607,7 @@ globalThis.WaffleIPC2581 = (() => {
     };
     registerStackSpecs(stackRows);
     for (const sub of subStackups) registerStackSpecs(sub.rows);
-    specs.push(...backdrillSpecs.values(), ...impedance.values());
+    specs.push(...backdrillSpecs.values(), ...impedance.values(), ...[...stiffeners].map(([name, body]) => tag("Spec", {name}, body)));
 
     // ---- assemble
     const out = [];

@@ -264,34 +264,19 @@ globalThis.WaffleComponentClasses = (() => {
     if (!Object.hasOwn(s, from)) throw Error("No user-defined component class " + from + ".");
     if (from !== to && Object.hasOwn(s, to)) throw Error("A class named " + to + " already exists.");
     if (from === to) return s;
-    const book = project?.rules;
     if (hasClassScopes(project)) {
       // @ts-ignore CommonJS consumers can request component classes independently of the rule editor.
       if (!globalThis.WaffleProjectRules && typeof require === "function") for (const name of ["packages/drc/rules","kernel/records/project-rules"]) require("../../"+name+".js");
       const P = globalThis.WaffleProjectRules;
       if (!P) throw Error("Load design rules before renaming a class used by the project.");
-      const updated = new Map();
-      for (const rule of book.list) {
-        if (P.isErc(rule.type) || rule.where === "schematic" || !P.appliesToBoard(rule,doc.id)) continue;
-        const first = renameRuleScope(rule.scope,from,to,doc.id), second = renameRuleScope(rule.scope2,from,to,doc.id);
-        if (first !== rule.scope || second !== rule.scope2) updated.set(rule,{
-          ...(first !== rule.scope ? {scope:first} : {}), ...(second !== rule.scope2 ? {scope2:second} : {})
-        });
+      // The class is this board's: a rule it shares with other boards keeps the old name for them.
+      const set = JSON.parse(JSON.stringify(P.forBoard(project,doc)));
+      let renamed = false;
+      for (const rule of set.list) for (const key of ["scope","scope2"]) {
+        const scope = renameRuleScope(rule[key],from,to,doc.id);
+        if (scope !== rule[key]) { rule[key] = scope; renamed = true; }
       }
-      if (updated.size) P.edit(project,b => {
-        b.list = b.list.flatMap((row,index) => {
-          const patch = updated.get(book.list[index]);
-          if (!patch) return [row];
-          const changed = {...row,...patch};
-          const shared = project.documents.some(d => d.kind === "pcb" && d.id !== doc.id && P.appliesToBoard(row,d.id));
-          if (!shared) return [changed];
-          const others = row.boards ? {...row,boards:row.boards.filter(id => id !== doc.id)} :
-            {...row,exceptBoards:[...(row.exceptBoards || []),doc.id]};
-          const local = {...changed,id:A().id(),boards:[doc.id]};
-          delete local.exceptBoards;
-          return [others,local];
-        });
-      });
+      if (renamed) P.store(project,doc,set,undefined,{alone:true});
     }
     const v = s[from]; delete s[from]; s[to] = v;
     for (const room of doc.rooms || []) if (room.componentClass === from) room.componentClass = to;

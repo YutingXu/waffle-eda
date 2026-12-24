@@ -92,6 +92,49 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
     assert.equal(types.get("3"),4,"unknown pin types are passive, not power");
   }
 }
+// A flex build keeps the material names of its stackup, and a layer type Waffle does not read is named.
+{
+  const board = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (setup (stackup
+    (layer "F.Paste" (type "Top Solder Paste"))
+    (layer "coverlay 1" (type "coverlay") (thickness 0.05) (material "Kapton"))
+    (layer "F.Mask" (type "Top Solder Mask") (thickness 0.025) (material "Polyimide") (epsilon_r 3.4))
+    (layer "F.Cu" (type "copper") (thickness 0.018))
+    (layer "dielectric 1" (type "core") (thickness 0.05) (material "Polyimide") (epsilon_r 3.3) (loss_tangent 0.004))
+    (layer "B.Cu" (type "copper") (thickness 0.018)))) (net 0 ""))`;
+  const [{documents: [doc]}] = I.readSet([file("flex.kicad_pcb", board)]);
+  assert.deepEqual(doc.stackup.layers.map(l => [l.type, l.material, l.thickness, l.dk]), [["Solder Mask", "Polyimide", .025, 3.4], ["Signal", "Copper", .018, undefined], ["Dielectric", "Polyimide", .05, 3.3], ["Signal", "Copper", .018, undefined]]);
+  assert.equal(doc.stackup.main, undefined, "materials alone do not make the board flex");
+  assert.deepEqual(doc.notes.filter(n => /Stackup layer/.test(n)), ["Stackup layer coverlay 1 (type coverlay, material Kapton) was not imported."]);
+}
+// Coverlay written as a mask layer, a dielectric of two sheets, and a flex material named only by its colour
+// arrive as such. The board is not marked flex: the notes say how.
+{
+  const stackup = `(stackup
+    (layer "F.Mask" (type "Top Solder Mask") (thickness 0.0275) (material "Polyimide Coverlay"))
+    (layer "F.Cu" (type "copper") (thickness 0.018))
+    (layer "dielectric 1" (type "core") (thickness 0.025) (material "PP-006") (color "Polyimide") addsublayer (thickness 0.2) (material "FR4") (epsilon_r 4.5))
+    (layer "B.Cu" (type "copper") (thickness 0.018)))`;
+  const read = setup => I.readSet([file("flex.kicad_pcb", `(kicad_pcb (version 20221018) (generator test) (general (thickness 0.2)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)
+    (40 "Dwgs.User" user "User.Drawings") (44 "Edge.Cuts" user) (50 "User.1" user "F.Stiffener") (51 "User.2" user "Notes") (52 "User.3" user "Unused")) (setup ${setup}) (net 0 "")
+    (gr_line (start 0 0) (end 5 0) (layer "User.1") (width 0.1)) (gr_line (start 0 1) (end 5 1) (layer "User.2") (width 0.1))
+    (gr_text "Fold line" (at 2 3) (layer "Dwgs.User") (effects (font (size 1 1)))))`)], {fidelity: {add() {}, track() {}, produced() {}, note() {}}})[0].documents[0];
+  const doc = read(stackup), flexNote = d => d.notes.filter(n => /turn on Flex/.test(n));
+  assert.deepEqual(doc.stackup.layers.map(l => [l.type, l.material, l.thickness, l.color]), [["Coverlay", "Polyimide Coverlay", .0275, undefined], ["Signal", "Copper", .018, undefined],
+    ["Dielectric", "PP-006", .025, "Polyimide"], ["Dielectric", "FR4", .2, undefined], ["Signal", "Copper", .018, undefined]]);
+  assert.equal(WaffleStackup.thickness(doc), .2885);
+  assert.equal(doc.stackup.main, undefined, "materials alone do not make the board flex");
+  assert.match(flexNote(doc).join(), /flex materials \(Top Coverlay, dielectric 1\)/);
+  // Without a stackup the board thickness still counts.
+  const plain = read("");
+  assert.ok(Math.abs(WaffleStackup.thickness(plain, new Map()) - .2) < .002, "a 0.2 mm board is 0.2 mm thick");
+  assert.ok(plain.notes.some(n => /board thickness \(0\.2 mm\) but no layer stack/.test(n)));
+  assert.deepEqual(flexNote(plain), [], "a thin board alone is no evidence");
+  // Drawings of stiffeners and folds stay drawings on layers that are plotted, under the designer's names.
+  const [stiffener, notes] = doc.items.filter(i => i.kind === "graphic").map(i => i.layer);
+  assert.deepEqual([stiffener, notes], ["Mechanical 32", "Mechanical 2"]);
+  assert.deepEqual(doc.layerNames, {"Mechanical 32": "F.Stiffener", "Mechanical 2": "Notes"});
+  assert.match(doc.notes.find(n => /stay drawings/.test(n)), /layer "F\.Stiffener" \(Mechanical 32\), text on Mechanical\. .*Add stiffener and Add bend line/);
+}
 // Sheet arcs and Béziers, and board and footprint arcs, keep their exact curve beside the sampled
 // points, and the import report counts them as kept, not approximated.
 {

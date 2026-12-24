@@ -102,12 +102,14 @@ globalThis.WaffleEasyEDALog = (() => {
     POUR: d => [0, d.netName, d.layerId, d.width, d.name, d.order, d.path],
     STRING: d => [0, d.layerId, d.x, d.y, d.text, d.fontFamily, d.fontSize, d.strokeWidth, 0, 0, d.origin, d.angle],
     COMPONENT: d => [0, d.layerId, d.x, d.y, d.angle, d.attrs],
-    ATTR: d => [0, d.parentId, d.layerId, d.x, d.y, d.key, d.value]
+    ATTR: d => [0, d.parentId, d.layerId, d.x, d.y, d.key, d.value],
+    FPC_FILL: d => [0, d.layerId, d.material, d.thickness, d.path]
   };
   function boardRows(doc, row) {
     const rows = [];
     for (const r of doc.records.values()) if (r.data) {
-      if (r.type === "LAYER") rows.push(row(r, [r.data.layerId ?? keys(r.id)[0], r.data.layerType, r.data.layerName]));
+      if (r.type === "LAYER") rows.push(row(r, [r.data.layerId ?? keys(r.id)[0], r.data.layerType, r.data.layerName, +!!r.data.use]));
+      else if (r.type === "LAYER_PHYS") rows.push(row(r, [keys(r.id)[0], r.data.material, r.data.thickness, r.data.permittivity, r.data.lossTangent, 0, r.data.zIndex]));
       else if (r.type === "PAD_NET") { const [component, number, pad] = keys(r.id); rows.push(row(r, [component, number, r.data.padNet, pad])); }
       else rows.push(row(r, Object.hasOwn(BOARD, r.type) && [r.id, ...BOARD[r.type](r.data)]));
     }

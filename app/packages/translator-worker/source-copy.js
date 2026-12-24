@@ -464,6 +464,7 @@ globalThis.WaffleSourceCopy = (() => {
       locks:doc.sourceLockVersion===1,
       unions:doc.sourceUnionVersion===1,
       smartUnions:doc.sourceMeanderVersion===1,
+      rigidFlex:doc.sourceFlexVersion===1,
       bodyGeometry:!!doc.bodyModelVersion,
       hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")
     };
@@ -727,7 +728,9 @@ globalThis.WaffleSourceCopy = (() => {
       const value=(d,other,isBefore)=>field==="pcbDrawing"?sourceDrawing(isBefore?projectAnnotations(d[field],flippedParts,renamed,removedParts):projectAnnotations(d[field],null,null,removedParts),hatch,repoured):field==="bodyModels"?
         modelDescriptors(d.bodyModels,other.bodyModels):d[field];
       const a=value(before,after,true),b=value(after,before,false);
-      if(!(field==="pcbDrawing"?equalSourceDrawing(a,b,rotatedKeys,addedPartRecords):equal(a,b)))throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet. Revert that change, or export as KiCad / Save as Waffle project.");
+      // A bend's angle is a fold, not an orientation: half a turn up is not half a turn down.
+      const folds=stack=>Array.isArray(stack?.bends)?stack.bends.map(bend=>bend?.angle):[];
+      if(!(field==="pcbDrawing"?equalSourceDrawing(a,b,rotatedKeys,addedPartRecords):equal(a,b)&&(field!=="stackup"||equal(folds(a),folds(b)))))throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet. Revert that change, or export as KiCad / Save as Waffle project.");
     }
   }
   function assertDefinition(source,target,label) {

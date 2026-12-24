@@ -315,6 +315,7 @@
     "app/packages/review/revision-panel.js",
     "app/packages/review/revision-present.js",
     "app/packages/review/revision-review.js",
+    "app/packages/pcb-routing/region-limits.js",
     "app/packages/pcb-stackup/rigid-flex.js",
     "app/packages/pcb-routing/route-feel.js",
     "app/packages/pcb-routing/route-planner.js",

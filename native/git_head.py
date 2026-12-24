@@ -2056,13 +2056,20 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     from board_runner import BoardRunner
     runner = BoardRunner()
     try:
-        # U+001E cannot occur unescaped in canonical JSON. Keep large inputs out of the options JSON.
-        reply = runner.call("WaffleFormat2MergeDriver", ("format-2-git",), options, b"\x1e".join(inputs),
-                            retry=True, timeout=120, memory=2 << 30)
+        def merge_with(*modules):
+            # U+001E cannot occur unescaped in canonical JSON. Keep large inputs out of the options JSON.
+            reply = runner.call("WaffleFormat2MergeDriver", ("format-2-git", *modules), options, b"\x1e".join(inputs),
+                                retry=True, timeout=120, memory=2 << 30)
+            header, _, merged = reply.partition("\n")
+            return json.loads(header), merged
+
+        result, merged = merge_with()
+        # Both sides changed the board's layer stack: the merged one is read as a whole, by the module that owns it.
+        needs = result.pop("needs", None)
+        if needs:
+            result, merged = merge_with(needs)
     finally:
         runner.close()
-    header, _, merged = reply.partition("\n")
-    result = json.loads(header)
     if not result["conflicts"]:
         output = merged.encode("utf-8")
         if len(output) > MAX_BYTES:

@@ -886,6 +886,7 @@ declare var WaffleFileHistory: WaffleGen<"WaffleFileHistory">; // app/file-histo
 declare var WaffleFindReplace: WaffleGen<"WaffleFindReplace">; // app/find-replace.js
 declare var WaffleFlexDRC: WaffleGen<"WaffleFlexDRC">; // app/flex-drc.js
 declare var WaffleFlexFold: WaffleGen<"WaffleFlexFold">; // app/flex-fold.js
+declare var WaffleFlexTransfer: WaffleGen<"WaffleFlexTransfer">; // app/packages/pcb-stackup/flex-transfer.js
 declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
 declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
 declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
@@ -1146,6 +1147,7 @@ declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-
 declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js
 declare var WaffleRichTextEditor: WaffleGen<"WaffleRichTextEditor">; // app/rich-text-editor.js
 declare var WaffleRichTextView: WaffleGen<"WaffleRichTextView">; // app/rich-text-view.js
+declare var WaffleRegionLimits: WaffleGen<"WaffleRegionLimits">; // app/packages/pcb-routing/region-limits.js
 declare var WaffleRigidFlex: WaffleGen<"WaffleRigidFlex">; // app/rigid-flex.js
 declare var WaffleRooms: WaffleGen<"WaffleRooms">; // app/rooms.js
 declare var WaffleRouteFeel: WaffleGen<"WaffleRouteFeel">; // app/route-feel.js

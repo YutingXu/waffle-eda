@@ -147,6 +147,36 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
   }
 }
 
+// ---- A flex board's order says what it is, and is never compared with the limits for rigid boards ----
+{
+  const S = WaffleStackup, order = (set, change) => {
+    const p = Waffle.project("Tail", []), b = p.documents.find(d => d.kind === "pcb"), cu = S.preset(2).layers.filter(S.isCopper);
+    b.outline = [[0, 0], [40, 0], [40, 10], [0, 10]];
+    b.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], cu), bends: [{id: "b", name: "B", a: [20, 0], b: [20, 10], angle: -90, radius: 2}],
+      stiffeners: [{id: "s", name: "Fingers", side: "Bottom", material: "Polyimide", thickness: .2, points: [[30, 0], [40, 0], [40, 10], [30, 10]]}]});
+    b.items.push({id: "p", kind: "pad", number: "1", layer: "Top", x: 5, y: 5, w: 1, h: 1, shape: "rect", net: "A"});
+    change?.(p, b);
+    const out = J.run(p, set, {date});
+    return {notes: text(out.files.find(f => /Order-Notes/.test(f.name)).data), zip: unzip(out.files.find(f => /Gerber\.zip$/.test(f.name)).data).map(e => e.name)};
+  };
+  for (const [set, masks] of [["JLCPCB order", true], ["PCBWay order", false]]) {
+    const {notes, zip} = order(set);
+    assert.match(notes, /^Board type: +flexible \(FPC\)/m); assert.match(notes, /^Flex base material: +Polyimide/m); assert.match(notes, /^Coverlay: +top and bottom \(GCT, GCB\)/m); assert.match(notes, /^Solder mask: +none/m);
+    assert.match(notes, /^Stiffener S1: +Fingers, bottom side, Polyimide, 0\.2 mm thick, 10 x 10 mm \(GSTB\)/m); assert.match(notes, /^Thickness: +0\.195 mm \(stack-up, without stiffeners\)/m);
+    assert.match(notes, /FLEX FABRICATION NOTES/); assert.match(notes, /90 deg toward the bottom side/); assert.match(notes, /Not compared with a fab profile/); assert.doesNotMatch(notes, /Against /);
+    // JLCPCB takes a flex board's coverlay openings in the solder mask files.
+    assert.deepEqual([zip.some(n => /\.GTS$/.test(n)), zip.some(n => /\.GBS$/.test(n)), zip.some(n => /\.GCT$/.test(n))], [masks, masks, true], set);
+  }
+  // Its own flexible preset gives the limits to compare with.
+  assert.match(order("JLCPCB order", (p, b) => WaffleFabPresets.apply(p, b, "jlcpcb-2l-fpc")).notes, /Against JLCPCB 2-layer FPC/);
+  const split = order("JLCPCB order", (p, b) => {
+    const cu = S.preset(4);
+    b.stackup = S.normalize({version: 1, layers: cu.layers, substacks: [{id: "f", name: "Arm", flex: true, layers: S.flexLayers(["Top", "Bottom"], cu.layers.filter(S.isCopper))}]});
+    S.splitRegion(b, {a: [20, 0], b: [20, 10]}); S.assignStack(b, WaffleRigidFlex.regionAt(b, [30, 5]).id, "f");
+  }).notes;
+  assert.match(split, /^Board type: +rigid-flex/m); assert.match(split, /^Thickness: .*0\.195 mm in Arm/m); assert.match(split, /does not offer rigid-flex/);
+}
+
 // ---- JLCPCB order --------------------------------------------------------------
 {
   const p = flawed(), frozen = JSON.stringify(p), out = J.run(p, "JLCPCB order", {date});

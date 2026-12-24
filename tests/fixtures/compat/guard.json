@@ -46,6 +46,8 @@
    "tests/fixtures/format-2/flipped-models/libraries/R turned.wlib": "a9384a58df504d3a617c1be5cfb853cd750b1dc3707bd93c144949117b6edd8a",
    "tests/fixtures/format-2/flipped-models/libraries/R.wlib": "c95bef35a3f55e55322506f0670de95b7a371642ad3a2891cfb4bb31f7b82b2a",
    "tests/fixtures/format-2/flipped-models/models/60acef43b163afdf0a4e79f33533bd5750ccd4db83711b4acdbeb6e92d68c001.step.gz": "9a166ab54224318381faeae62ae7684b09cda0721f20e506a25511ff4f357cc1",
+   "tests/fixtures/format-2/folded-bends/Folded Bends.waffle": "d77fbc93d62e2d061783f85f02be5dad5a87fe9b8b71cbba9e99c7e3710a0942",
+   "tests/fixtures/format-2/folded-bends/Tail.wpcb": "20da04add71136610e1b93f90d5a89f08e975eb68f7df454f6f835d22d80727b",
    "tests/fixtures/format-2/forward-bytes/Forward.waffle": "e49a4d4d74af83c29bf63cdb185c79a8ba8542a0633fec9ffb032dfe7ffb9d28",
    "tests/fixtures/format-2/forward-bytes/Sensor.wsch": "b89cc1798769bc7cf24c8f4208800eac9694ab9aa86fbe182deee4a35aefb463",
    "tests/fixtures/format-2/forward-bytes/libraries/Probe.wlib": "953c2f1744d15bf67913b090dc23514fa49c17da665c1711a159e1b016386962",
@@ -75,7 +77,7 @@
    "tests/fixtures/format-2/notebook/Notebook.wsch": "30c252f57b44e39292d9667588a5457e4346c712a26c70aac3898c63737a967f",
    "tests/fixtures/format-2/notebook/assets/3f398475326a2f4eb876a239f691a7e20eb7c308c41ff80620f0f314adcf7104": "3f398475326a2f4eb876a239f691a7e20eb7c308c41ff80620f0f314adcf7104",
    "tests/fixtures/format-2/notebook/assets/7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840": "7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840",
-   "tests/fixtures/format-2/projects.json": "e3031ac296b61b31ff2a6c0184430f1602fe4f93c93ee5cc07efd067fdcde303",
+   "tests/fixtures/format-2/projects.json": "628a65e0f08475bdbd72713374428ac0ebd7ddf3aae76e0427fd2d5beac2a628",
    "tests/fixtures/format-2/query-parameter/Board.wpcb": "185bc24573c4a6215d3d29766879f45ecd73337a374d9d3433f7db65fef73625",
    "tests/fixtures/format-2/query-parameter/Parameters.waffle": "962544db6cdeb6dfdbe884e66d7ecd44c883c74d462e4d584b76ca4c2ab86647",
    "tests/fixtures/format-2/revision-without-status/Revision Without Status.waffle": "fee4902c5ea9e171b9c4ca459a7edf722cb20a4929f94c0e5ebacb2acb733cac",
@@ -99,7 +101,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "b15388b2d472ef202e5348e4385c50b69352adbe7eb5c058199e5b559d518da1",
+  "schema": "38113a46362d7cbfe065d7009020e59e8d7e1b9914e5439f253fa611bd7387ec",
   "version": "2.0"
  },
  "folderHistory": [
@@ -247,6 +249,11 @@
    "contract": "05ea7afc0790296f",
    "version": "2.0",
    "why": "native compatibility corpus updated"
+  },
+  {
+   "contract": "05ea7afc0790296f",
+   "version": "2.0",
+   "why": "Add the optional bendAngle of a bend that folds half a turn down, with the folded-bends project. Existing records and fixture bytes are unchanged."
   }
  ],
  "history": [

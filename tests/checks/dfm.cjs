@@ -295,6 +295,13 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
   assert.match(rows.at(-1).text, /Limits from JLCPCB 2-layer \(cheapest\)/);
 }
 
+// ---- a flexible board without a recorded preset is checked against the flexible one
+{
+  const flex = FP.get("jlcpcb-2l-fpc"), doc = board([], {stackup: {version: 1, main: flex.stackup.main, layers: flex.stackup.layers}});
+  const project = {documents: [doc], library: []}, set = {package: {mode: "vendor", vendor: "JLCPCB"}};
+  assert.equal(D.limitsFor(project, doc, set).preset, "jlcpcb-2l-fpc");
+  assert.equal(D.limitsFor(project, {...doc, stackup: undefined}, set).preset, "jlcpcb-2l");
+}
 // ---- release gate: only with a preset (or a vendor package), fail on errors
 {
   const check = (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items, fix});

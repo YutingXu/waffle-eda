@@ -34,6 +34,17 @@ const sources=stack=>stack.layers.map(l=>S.isCopper(l)?{...l,source:l.key}:{...l
   assert.deepEqual(S.copperLayers(doc,defs),["Top","Inner 1","Inner 2","Inner 3","Inner 4","Bottom"]);
   close(S.thickness(doc,defs),1.6,.01);
 }
+// A board that states only its thickness gets a build-up of that thickness, thin or thick, and every reader sees it.
+{
+  const inner=layer=>({id:layer,kind:"track",points:[[0,0],[1,0]],width:.2,layer});
+  for(const [mm,items] of [[.1,[]],[.2,[]],[.8,[]],[2.4,[]],[.2,[inner("Inner 2")]],[.8,[inner("Inner 2")]]]){
+    const doc=board();doc.items.push(...items);doc.thickness=mm;
+    const stack=S.get(doc,new Map());
+    close(S.thickness(doc,new Map()),mm,.002,"stated thickness");
+    assert.equal(stack.derived,true);assert.ok(stack.layers.every(l=>l.type==="Overlay"||l.thickness>0),"every layer has a thickness");
+    if(mm>=.8)assert.ok(stack.layers.filter(S.isCopper).every(l=>l.thickness===.035),"a rigid build keeps 1 oz copper");
+  }
+}
 // Presets: 2, 4, 6 and 8 layers with planes, all near 1.6 mm.
 for(const [id,n,planes] of [["2",2,[]],["4",4,["Inner 1","Inner 2"]],["6",6,["Inner 1","Inner 4"]],["8",8,["Inner 1","Inner 3","Inner 4","Inner 6"]]]){
   const p=S.preset(id),cu=p.layers.filter(S.isCopper);

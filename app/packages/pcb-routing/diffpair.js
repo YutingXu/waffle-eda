@@ -306,8 +306,8 @@ globalThis.WaffleDiffPair = (() => {
       if (!t.P || !t.N) throw Error("Start on a pad of " + P + " or " + N + " with its partner nearby.");
       sP = t.P.at; sN = t.N.at; st.startOwners = new Set([t.P.owner, t.N.owner]);
     }
-    if (rules.allowsLayer && (!rules.allowsLayer(P, layer, sP) || !rules.allowsLayer(N, layer, sN)))
-      throw Error("Layer " + layer + " is not allowed for routing.");
+    const denied = C.denial(W, rules, P, layer, sP) || C.denial(W, rules, N, layer, sN);
+    if (denied) throw Error(denied);
     const newLeg = (lay, a, b) => ({layer:lay, sP:[a[0], a[1]], sN:[b[0], b[1]], centre:null, dir:null, side:0, width:st.width, gap:st.gap, zones:[], manualEnd:0});
     st.legs.push(newLeg(layer, sP, sN));
     let ctx = null;
@@ -315,11 +315,13 @@ globalThis.WaffleDiffPair = (() => {
     const half = () => (st.gap + st.width) / 2;
     const shrinkLimits = () => ({w:Math.min(st.width, finite(st.minWidth) ? st.minWidth : st.width), g:Math.min(st.gap, finite(st.minGap) ? st.minGap : st.gap)});
     const ctxCache = new Map(), netCtxCache = new Map();
-    function contextFor(lay, hw) {
-      const base = C.baseCorner(st.corner), k = lay + "|" + hw.toFixed(9) + "|" + base;
+    // The pair as one ribbon: each trace's centre line is half a pitch from the pair's; pad widens the ribbon.
+    function contextFor(lay, gap, width, pad = 0) {
+      const hw = gap / 2 + width + pad, lane = (gap + width) / 2;
+      const base = C.baseCorner(st.corner), k = lay + "|" + hw.toFixed(9) + "|" + lane.toFixed(9) + "|" + base;
       let c = ctxCache.get(k);
       if (!c || c.epoch !== W.hullEpoch) {
-        c = C.makeContext(W, rules, {layer:lay, hw, net:idP, net2:idN, netName:P, net2Name:N, base, dirs:{"45":8, "90":4, any:16}[base]});
+        c = C.makeContext(W, rules, {layer:lay, hw, lane, net:idP, net2:idN, netName:P, net2Name:N, base, dirs:{"45":8, "90":4, any:16}[base]});
         c.epoch = W.hullEpoch;
         if (ctxCache.size > 24) ctxCache.clear();
         ctxCache.set(k, c);
@@ -340,7 +342,7 @@ globalThis.WaffleDiffPair = (() => {
       c.exempt.clear(); c.endExempt.clear();
       return c;
     }
-    function context() { const l = leg(); ctx = contextFor(l.layer, st.gap / 2 + st.width); return ctx; }
+    function context() { const l = leg(); ctx = contextFor(l.layer, st.gap, st.width); return ctx; }
     function saveState() {
       return {
         legs:st.legs.map(l => ({...l, sP:[l.sP[0], l.sP[1]], sN:[l.sN[0], l.sN[1]], centre:l.centre ? l.centre.slice() : null, zones:(l.zones || []).slice()})),
@@ -451,8 +453,8 @@ globalThis.WaffleDiffPair = (() => {
         return C.pathHit(c, fullAlt, true) ? null : fullAlt;
       };
       const tryPush = () => {
-        const li = c.li, heads = [{pts:fullDirect, hw:c.hw, net:idP, net2:idN, lo:li, hi:li}];
-        for (const l of st.legs) if (l.centre && l.centre.length > 1 && C.layerIndex(l.layer) === li) heads.push({pts:l.centre, hw:l.gap / 2 + l.width, net:idP, net2:idN, lo:li, hi:li});
+        const li = c.li, heads = [{pts:fullDirect, hw:c.hw, lane:c.lane, net:idP, net2:idN, lo:li, hi:li}];
+        for (const l of st.legs) if (l.centre && l.centre.length > 1 && C.layerIndex(l.layer) === li) heads.push({pts:l.centre, hw:l.gap / 2 + l.width, lane:(l.gap + l.width) / 2, net:idP, net2:idN, lo:li, hi:li});
         const r = C.shove(null, c, heads, {ms:st.pushMs, shoves:48, pushVias:st.pushVias});
         if (r.ok) return r;
         restoreScene();
@@ -545,20 +547,20 @@ globalThis.WaffleDiffPair = (() => {
       if (C.clock() > deadline) return null;
       const fullMods = new Map(W.scene.mods);
       restoreScene();
-      const cn = contextFor(leg().layer, lim.g / 2 + lim.w);
+      const cn = contextFor(leg().layer, lim.g, lim.w);
       cn.until = deadline;
       const sb = !!stub && C.segmentHit(cn, stub[0], stub[1], a[0], a[1], true) >= 0;
       const rn = centreRoute(cn, sb ? stub : a, target, sb ? null : stub, false);
       const nEnd = rn.path[rn.path.length - 1], nReach = dist(nEnd, target) < 1e-6 && (rn.status === "ok" || rn.status === "pushed"), nLen = pathLength(rn.path);
       const better = nReach ? (!fullReach || nLen < fullLen - Math.max(0.3, 0.1 * fullLen)) : !fullReach && dist(nEnd, target) < dist(fullEnd, target) - 0.05;
       if (!better) { restoreScene(); for (const [k, g] of fullMods) W.scene.set(k, g); return null; }
-      const full2 = contextFor(leg().layer, st.gap / 2 + st.width);
+      const full2 = contextFor(leg().layer, st.gap, st.width);
       const zones = [];
       for (const [s0, s1] of constrictions(full2, rn.path)) {
         // Smallest shrink factor that clears this interval.
         const part = slice(rn.path, Math.max(0, s0 - 1e-4), s1 + 1e-4);
         const fits = lam => {
-          const w = st.width - (st.width - lim.w) * lam, g = st.gap - (st.gap - lim.g) * lam, cc = contextFor(leg().layer, g / 2 + w);
+          const w = st.width - (st.width - lim.w) * lam, g = st.gap - (st.gap - lim.g) * lam, cc = contextFor(leg().layer, g, w);
           for (let i = 1; i < part.length; i++) if (C.segmentHit(cc, part[i - 1][0], part[i - 1][1], part[i][0], part[i][1], true) >= 0) return false;
           return true;
         };
@@ -868,7 +870,7 @@ globalThis.WaffleDiffPair = (() => {
         const qPad = Math.ceil(pad * 200) / 200;
         const savedMods = new Map(W.scene.mods);
         restoreScene();
-        const cPad = contextFor(l.layer, st.gap / 2 + st.width + qPad);
+        const cPad = contextFor(l.layer, st.gap, st.width, qPad);
         cPad.until = st.w0 + st.moveMs;
         const sb = !!r._stub && C.segmentHit(cPad, r._stub[0], r._stub[1], r._a[0], r._a[1], true) >= 0;
         const rp = centreRoute(cPad, sb && (st.mode === "walkaround" || st.mode === "stop") ? r._stub : r._a, r._target, sb && (st.mode === "walkaround" || st.mode === "stop") ? null : r._stub, sb && st.mode !== "walkaround" && st.mode !== "stop");
@@ -1046,10 +1048,10 @@ globalThis.WaffleDiffPair = (() => {
           }
           if (!placedP) {
             const anyLegal = pList.some(x => x.legalSize) && nList.some(x => x.legalSize);
-            const anyDenied = pList.some(x => x.deniedLayer) || nList.some(x => x.deniedLayer);
+            const denied = [...pList, ...nList].find(x => x.denial)?.denial;
             restoreState(saved);
             if (!anyLegal) return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."};
-            if (anyDenied) return {ok:false, message:"Layer " + next + " is not allowed for routing."};
+            if (denied) return {ok:false, message:denied};
             return {ok:false, message:"No room for the pair's vias here."};
           }
         } else {
@@ -1059,7 +1061,7 @@ globalThis.WaffleDiffPair = (() => {
           if (!placedP.ok || !placedN.ok) {
             restoreState(saved);
             if (!placedP.legalSize || !placedN.legalSize) return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."};
-            if (placedP.deniedLayer || placedN.deniedLayer) return {ok:false, message:"Layer " + next + " is not allowed for routing."};
+            if (placedP.denial || placedN.denial) return {ok:false, message:placedP.denial || placedN.denial};
             if (placedP.tooClose || placedN.tooClose) return {ok:false, message:"Too close to another via of this route."};
             return {ok:false, message:"No room for the pair's vias here."};
           }

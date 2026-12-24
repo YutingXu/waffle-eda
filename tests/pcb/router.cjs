@@ -1155,7 +1155,7 @@ test("gridRoute() avoids intermediate-layer copper under through-vias and reject
   assert.ok(r.ok, "gridRoute finds a valid via position avoiding Inner 1");
   const W = R.world(bInner, new Map(), {}), rules = R.core.rulesFor(bInner, {});
   for (const v of r.plan.add.filter(i => i.kind === "via")) {
-    assert.ok(R.core.viaClear(W, rules, W.nid("SIG"), "SIG", [v.x, v.y], v.diameter / 2, 0, 127, false), "via clears Inner 1");
+    assert.ok(R.core.viaClear(W, rules, W.nid("SIG"), "SIG", [v.x, v.y], v.diameter / 2, v.drill / 2, 0, 127, false), "via clears Inner 1");
   }
   // Terminal directly colliding with another net must fail gridRoute instead of being silently exempted
   const bTerm = {kind:"pcb", items:[

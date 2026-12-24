@@ -1,5 +1,6 @@
 "use strict";
 // Worker-local writers for EasyEDA Standard JSON and the Pro 2.x project archive.
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 globalThis.WaffleEasyEDAExport = (() => {
   const design = d => d.kind === "schematic" || d.kind === "pcb";
   const safe = v => String(v || "Design").replace(/[\\/:*?"<>|\x00-\x1f]/g,"-").replace(/\.(?:json|epro2?|esch2?|epcb2?)$/i,"").trim() || "Design";
@@ -168,6 +169,8 @@ globalThis.WaffleEasyEDAExport = (() => {
       const body=(v,owner)=>{if(v?.length)add("3D body","dropped",d,owner,"This writer exports the editable two-dimensional design.",v.length);};
       body(d.bodies3d,null);
       if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,"Physical layer identifiers are written; material and dielectric construction are omitted.");
+      const flexLoss=d.kind==="pcb" && WaffleFlexTransfer.loss(d,"EasyEDA");
+      if(flexLoss)add("Rigid-flex data","dropped",d,null,flexLoss);
       if(d.schPage || d.page)add("Schematic page setup","approximated",d,null,"The destination uses its own schematic canvas settings.");
       const footprintDefs=new Set();
       const padFeatures=(p,i)=>{

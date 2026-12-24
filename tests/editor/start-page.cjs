@@ -6,7 +6,7 @@ for(const m of ["model","parts","library-panel","footprint-wizard","starter-libr
 const T=WaffleTemplates,A=Waffle,S=WaffleStackup,RF=WaffleRigidFlex;
 const run=async()=>{
   const ids=T.list().map(t=>t.id);
-  assert.deepEqual(ids,["blank","sheet-a4","sheet-a3","sheet-letter","sheet-infinite","2l-100x80-jlc","4l-impedance","shield","rigid-flex"]);
+  assert.deepEqual(ids,["blank","sheet-a4","sheet-a3","sheet-letter","sheet-infinite","2l-100x80-jlc","4l-impedance","shield","rigid-flex","fpc-2l"]);
   for(const t of T.list()){assert.ok(t.title&&t.summary,t.id);if(t.id!=="blank" && !t.paper)assert.ok(t.outline.length>=4,t.id+" has an outline preview");}
   // Every template builds a project that validates and survives a JSON round trip.
   const built={};

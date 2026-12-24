@@ -691,8 +691,9 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertEqual(os.listdir(outside.name), [])
         # A bare name is a folder in the workspace root, never inside the bound project's folder.
         bound = sorted(os.listdir(designs / "Sensor board"))
-        second = client.tool("open_project", {"path": "Second", "create": True})
+        second = client.tool("open_project", {"path": "Second", "create": True, "template": "fpc-2l"})
         self.assertEqual(Path(second["path"]).parent, self.ws / "Second")
+        self.assertEqual(client.tool("list_fab_presets")["board_preset"]["id"], "jlcpcb-2l-fpc")
         self.assertEqual(sorted(os.listdir(designs / "Sensor board")), bound)
         for extra in ({"template": "blank"}, {"name": "Board"}):
             with self.subTest(without_create=extra):

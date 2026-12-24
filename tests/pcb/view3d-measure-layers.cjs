@@ -699,17 +699,17 @@ function make4LayerProject() {
   // Resolve flex region's exact [z0, z1] matching step-export.js
   const R = RF.regionsResolved(doc, new Map());
   const flexInfo = R.regions.find(r => r.flex);
-  const flexZ0 = model.board.thickness - flexInfo.zBottom;
-  const flexZ1 = flexZ0 + flexInfo.thickness;
+  const {z0: flexZ0, z1: flexZ1} = model.board.bodies.find(b => b.flex).prism;
   assert.ok(flexInfo.thickness < 0.3, "flex tail is thin (~0.2 mm)");
 
-  // Through-hole via in thin flex tail must be clamped to [flexZ0, flexZ1] (not protruding 1.4 mm!)
+  // A through via in the thin tail joins the tail's own copper (not protruding 1.4 mm), which lies on both faces of its body.
   const barrelRes = ML.buildPlatedBarrelMeshes(proj, doc, {thickness: model.board.thickness});
   const bFlex = barrelRes.features.barrels.find(b => b.id === "v-flex");
   const bRigid = barrelRes.features.barrels.find(b => b.id === "v-rigid");
   assert.ok(bFlex && bRigid);
-  assert.ok(bFlex.z0 >= flexZ0 - 1e-5 && bFlex.z1 <= flexZ1 + 1e-5,
-    `flex tail barrel [${bFlex.z0}, ${bFlex.z1}] clamped inside flex region [${flexZ0}, ${flexZ1}]`);
+  vnear([bFlex.z0, bFlex.z1], [flexZ0 - 0.035, flexZ1 + 0.035], 1e-6, "flex tail barrel from copper to copper");
+  const pads = S.model(proj, doc, {vias: true, copper: true}).layers.find(l => l.key === "Bottom").prisms.map(p => p.z0);
+  vnear([Math.max(...pads), Math.min(...pads)], [bFlex.z0, bRigid.z0], 1e-6, "barrels end at the exported lands");
   assert.ok((bFlex.z1 - bFlex.z0) <= flexInfo.thickness + 1e-5, "flex tail barrel does not protrude into thin air");
   assert.ok((bRigid.z1 - bRigid.z0) > 1.2, "rigid region barrel keeps full rigid thickness");
 
@@ -718,6 +718,11 @@ function make4LayerProject() {
   const flexCornerPts = flatTargets.points.filter(p => p.kind === "board-vertex" && Math.abs(p.point[0] - 35) < 1e-4 && Math.abs(p.point[1] - 0) < 1e-4);
   assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ0) < 1e-4), "flex region bottom corner snaps at flexZ0");
   assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ1) < 1e-4), "flex region top corner snaps at flexZ1");
+
+  // A land under the tail snaps on the tail.
+  doc.items.push({id: "p-under", kind: "pad", x: 60, y: 20, w: 1, h: 1, layer: "Bottom", shape: "rect", number: "1"});
+  vnear(ML.extractSnapTargets(proj, doc, {scene, foldT: 0}).points.find(p => p.id === "p-under").point, [60, -20, flexZ0 - 0.035], 1e-6, "a land under the flex");
+  doc.items.pop();
 
   // Blind via & partial-span drilled pad outside thin flex region Z span must NOT emit phantom inverted-Z snaps!
   const blindFlexVia = {id: "v-flex-blind-oob", kind: "via", x: 45, y: 15, diameter: 0.6, drill: 0.3, fromLayer: "Inner 2", toLayer: "Bottom"};
@@ -734,10 +739,26 @@ function make4LayerProject() {
   const foldedTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 1});
   const plan = F.plan(doc, new Map(), {thickness: model.board.thickness});
   const elev = ML.computeLayerElevations(doc);
-  const farTopExpected = F.pointAt(plan, [85, -15, Math.min(elev.copper.get("Top").z1, model.board.thickness)], 1).p;
+  const farTopExpected = F.pointAt(plan, [85, -15, elev.copper.get("Top").z1], 1).p;
   const farSnap = foldedTargets.points.find(p => p.id === "v-far" && p.layer === "Top");
   assert.ok(farSnap, "folded far via Top snap exists");
   vnear(farSnap.point, farTopExpected, 1e-4, "folded snap point matches rendered mesh fold neutral axis identically");
+
+  // Edges through the bend follow it: a point on the board's side in the middle of the bend lies on one.
+  for (const x of [48, 50, 51.5]) {
+    const p = F.pointAt(plan, [x, 0, flexZ0], 1).p, off = foldedTargets.edges.filter(e => e.kind === "board-edge").map(e => {
+      const d = e.b.map((v, k) => v - e.a[k]), t = Math.max(0, Math.min(1, d.reduce((s, v, k) => s + v * (p[k] - e.a[k]), 0) / d.reduce((s, v) => s + v * v, 0)));
+      return Math.hypot(...p.map((v, k) => v - e.a[k] - d[k] * t));
+    });
+    assert.ok(Math.min(...off) < 0.02, "the nearest edge passes " + Math.min(...off) + " mm from the side of the bent board at x = " + x);
+  }
+  assert.equal(foldedTargets.points.filter(p => p.kind === "board-vertex").length, flatTargets.points.filter(p => p.kind === "board-vertex").length, "a curved edge has no extra corners");
+
+  // An outline with arcs, as most flex boards have, is measured too.
+  const BS = WaffleBoardShape, round = [BS.line([3, 0], [37, 0]), BS.arc([37, 3], 3, 90, 0, false), BS.line([40, 3], [40, 20]), BS.line([40, 20], [0, 20]), BS.line([0, 20], [0, 3]), BS.arc([3, 3], 3, 180, 90, false)];
+  const rounded = A.sheet("pcb", "Rounded"); BS.apply(rounded, {contour: round, cutouts: []}, "test");
+  const corners = ML.extractSnapTargets({documents: [rounded], library: []}, rounded, {thickness: 1.6}).points.filter(p => p.kind === "board-vertex").map(p => p.point);
+  assert.ok(corners.some(p => Math.hypot(p[0] - 40, p[1] + 3) < 1e-6) && corners.every(p => p[0] < 37 || p[1] < -3 || Math.abs(Math.hypot(p[0] - 37, p[1] + 3) - 3) < 1e-6), "the corners lie on the arc");
 }
 
 // 6.3 [HIGH] Direct inner-copper fallback: arc item.c + ccw, pour antipad preservation, mirrored pad angle

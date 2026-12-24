@@ -1,6 +1,8 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
+if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
   const A=Waffle, KR=globalThis.WaffleKiCadRecords;
   const uid=KR.uid, q=KR.q, KICAD_MAX=KR.KICAD_MAX, n=KR.n, point=KR.point, angle=KR.waffleAngleToKiCadStr, at=KR.at;
@@ -275,6 +277,9 @@ globalThis.WaffleKiCad = (() => {
     const layerList=[[0,"F.Cu","signal"]];
     for(let i=1;i<=innerCount;i++)layerList.push([i,"In"+i+".Cu",useStack?stack.copper[i][2]:"signal"]);
     layerList.push([31,"B.Cu","signal"],...tech.map((l,i)=>[32+i,l,"user"]));
+    // The designer's names of the drawing layers.
+    const userNames=new Map();
+    for(const [key,name] of Object.entries(doc.layerNames||{})){const l=fieldLayer(key);if(name&&tech.includes(l))userNames.set(l,name);}
     const copperLayers=layerList.filter(([,name])=>isCu(name)).map(([,name])=>name);
     const rows=[],boardObjects=[];
     const schematicLinks=new Map(),boardLinkCounts=new Map();
@@ -776,6 +781,12 @@ globalThis.WaffleKiCad = (() => {
       else if(o.kind==="polygon")pour(o);
       else addNote("Unsupported board item "+o.kind+" omitted.");
     }
+    const flexLoss=WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=flexLoss?WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc,defs),"Mechanical"):[];
+    for(const o of flexDrawing)boardObjects.push(...graphic(o,null,o.id));
+    if(flexLoss){
+      addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));
+      observer?.observed(doc,{id:"rigid-flex"},"Rigid-flex data","dropped",flexLoss);
+    }
     // Stored pour fills that belong to no polygon (read-only Altium pours) become zones
     // around their outer ring, with their copper as the stored fill.
     pours.forEach((r,i)=>{
@@ -793,7 +804,7 @@ globalThis.WaffleKiCad = (() => {
     for(const m of design.notes)addNote(m);
     const defaultThickness=(()=>{try{const t=globalThis.WaffleStackup?.thickness?.(doc,defs);return t>0?t:1.6;}catch{return 1.6;}})();
     const header=['(kicad_pcb (version 20211014) (generator waffle)','  (general (thickness '+n(stack?stack.thickness:doc.thickness??defaultThickness)+'))','  (paper "A4")','  (title_block (title '+q(doc.name)+') (comment 1 "Editable Waffle interchange. Verify stackup and design rules before fabrication."))','  (layers',
-      ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+design.setup,"  )"]:["  (setup "+design.setup+")"]),
+      ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+(userNames.has(l)?" "+q(userNames.get(l)):"")+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+design.setup,"  )"]:["  (setup "+design.setup+")"]),
       ...names.map((name,i)=>"  (net "+i+" "+q(name)+")")];
     const content=[...header,...rows.map(row=>"  "+row),...boardObjects.map(row=>"  "+row),")",""].join("\n");
     const librarySources=new Set(doc.items.filter(i=>i.kind==="part").map(i=>defs.get(i.def)?.sourceName).filter(s=>s&&s!==doc.sourceName));

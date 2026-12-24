@@ -113,6 +113,15 @@ const zAt = (layers, key, refs, w, extra) => I.solve({...I.geometry(layers, key,
   const result = mcp("impedance_plan", {profile: "fixed"});
   assert.deepEqual(result.suggestions.filter(s => s.action === "use_layer").map(s => s.layer), ["Bottom"]);
   assert.ok(result.suggestions.some(s => s.action === "width" && s.layer === "Top"));
+  assert.deepEqual(result.notes, []);
+
+  // A row over hatched copper says that its numbers assume a solid plane.
+  const layer = result.layers.find(r => r.key === "Top").reference.find(Boolean);
+  doc.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  doc.items.push({id: "gnd", kind: "polygon", layer, net: "GND", points: doc.outline, fillMode: "hatched"});
+  mcp("load", {digest: "hatched-plan"}, JSON.stringify(project));
+  const hatched = mcp("impedance_plan", {profile: "fixed"}).notes;
+  assert.equal(hatched.length, 1); assert.ok(hatched[0].includes(layer) && /solid plane, so the real impedance is higher/.test(hatched[0]));
 }
 
 // A target too low for the widest track (10 mm): a thinner dielectric, the nearest target above.

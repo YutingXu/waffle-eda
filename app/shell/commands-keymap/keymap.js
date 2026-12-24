@@ -320,7 +320,7 @@ globalThis.WaffleKeymap = (() => {
   const NO_BOARD="Open a board layout first.";
   const BOARD_TOOLS=new RegExp("^(?:"+["via","via-fence","fence-.+","pcb-(?:pad|fill|region|polygon|pour-cutout|line|keepout-.+|arc-.+|dim-.+)",
     "polygon-(?:pour|slice|combine|subtract)","repour(?:-selected)?","measure-(?:primitives|selected)","board-(?:edit-vertices|cutout-.+)","rooms?-.+",
-    "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line",
+    "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line","add-stiffener",
     "(?:pin|gate)-swap","swap-optimise","route-(?:diffpair|bus|multi|corridor|gloss|retrace|tabs|tabs-trapezoid)","bus-(?:tune-group|reroute)",
     "diffpair-(?:retrace|gloss)","length-tune.*","phase-tune-static","autoroute(?:-.+)?","unroute-.+","delete-net-copper","fanout","logo","waffle-.+"].join("|")+")$");
   const some=f=>f.items.length>0;
@@ -420,6 +420,7 @@ globalThis.WaffleKeymap = (() => {
     ["board-cutout-rect","Place rectangular board cutout","Design",{when:"pcb",short:"Rectangular cutout"}],
     ["board-cutout-poly","Place polygonal board cutout","Design",{when:"pcb",short:"Polygonal cutout"}],
     ["room-rect","Place rectangular room","Design",{when:"pcb"}],["room-poly","Place polygonal room","Design",{when:"pcb"}],["room-edit-vertices","Edit room shape vertices","Design",{when:"pcb"}],
+    ["split-region","Split region","Design",{when:"pcb"}],["add-bend-line","Add bend line","Design",{when:"pcb"}],["add-stiffener","Add stiffener","Design",{when:"pcb"}],
     ["keep-routing","Keep routing","Routing"],
     ["route-conflict","Cycle routing conflict mode","Routing",{when:"pcb"}],
     ["route-gloss-effort","Cycle gloss effort (weak, strong, off)","Routing",{when:"pcb"}],

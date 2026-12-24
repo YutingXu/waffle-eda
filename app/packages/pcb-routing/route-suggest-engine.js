@@ -67,6 +67,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
   // layer's width would violate a clearance (exactly, inflated by the cell half diagonal), and
   // cells where a via would. Outline and cutouts by scan line (WaffleRouter.core.offArea).
   function makeGrid(W, rules, q, layers, widths, via, box, pitch, hints) {
+    const lane = q.pair ? (q.pair.gap + q.pair.width) / 2 : 0;
     const R = RT(), C = R.core, L = layers.length;
     const [x0, y0, x1, y1] = box;
     const nx = Math.max(2, Math.ceil((x1 - x0) / pitch) + 1), ny = Math.max(2, Math.ceil((y1 - y0) / pitch) + 1), N = nx * ny;
@@ -74,7 +75,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const netId = W.netIds.has(q.net) ? W.netIds.get(q.net) : q.net ? 1e9 : C.NONET;
     const pairId = q.pair && W.netIds.has(q.pair.partner) ? W.netIds.get(q.pair.partner) : -99;
     // 2 nm of extra half width: optimised paths keep a margin for the 1 nm rounding of stored points.
-    const ctxs = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2 + 2e-6, net: netId, netName: q.net || "", base: "45", dirs: 8,
+    const ctxs = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2 + 2e-6, lane, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
     for (let l = 0; l < L; l++) {
       const li = C.layerIndex(layers[l]), tmp = new Uint8Array(N), grid = {x0, y0, x1, y1, pitch, nx, ny};
@@ -100,7 +101,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const off = C.offArea(W, null, x0, y0, pitch, nx, ny);
     if (off) for (let i = 0; i < N; i++) if (off[i]) for (let l = 0; l < L; l++) { blocked[l * N + i] = 1; if (viaFree) viaFree[l * N + i] = 0; }
     // Exact contexts for the audit (the search contexts carry the rounding margin).
-    const exact = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2, net: netId, netName: q.net || "", base: "45", dirs: 8,
+    const exact = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2, lane, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
     return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, extraViaLayers, extraViaGrid, ctxs, exact, netId, layers, widths};
   }
@@ -192,6 +193,8 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     if (!goalLs.length && q.toLayer && rules.allowsLayer?.(net, q.toLayer, q.to) === false)
       return {ok:false, reason:"The target is on a layer excluded by its Routing Layers rule.", alternatives:[], ms:now() - t0};
     if (!goalLs.length) goalLs = layers.map((_, i) => i);
+    const denied = W.limits ? C.regionTerminal(W, layers, startLs, q.from) || C.regionTerminal(W, layers, goalLs, q.to) : "";
+    if (denied) return {ok: false, reason: denied, alternatives: [], ms: now() - t0};
     // Rules: width per layer (habit width only inside the rule's range), via style, corner style.
     const bias = q.bias || {};
     const widths = layers.map(l => {
