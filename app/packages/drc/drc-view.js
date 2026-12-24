@@ -927,13 +927,13 @@ globalThis.WaffleDRCView = (() => {
       });
     }
     const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
+    const L = globalThis.WaffleLazy;
     if (!R()) return L?.need ? loadRules(L.need("WaffleRules"), () => { if (R()) schedule(); }) : null;
     const pruned = false;
     let r;
     const U = globalThis.WaffleUndoStore, from = engine.at();
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d), outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined), rules = rulesOf(d, host.project());
-    const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"));
     if (rulesLoad) return null;
     const ruleModules = globalThis.WaffleDRC?.prepare?.(rules);

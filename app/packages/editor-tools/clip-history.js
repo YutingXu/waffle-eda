@@ -535,8 +535,9 @@ globalThis.WaffleClipHistory = (() => {
   }
   const ICON = {pin: "M9 4h6M10 4v5l-3 4h10l-3-4V4M12 13v7", rename: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4"};
   function iconButton(cls, label, path, fn) {
-    // A small library icon button (shell/ui/components.css); the pin's pressed state is the library's.
-    const b = el("button", "ui-icon-button clip-btn " + cls); b.type = "button"; b.dataset.size = "sm"; b.tabIndex = -1; b.title = label; b.setAttribute("aria-label", label);
+    // A small library icon button (shell/ui/components.css); the pin's pressed state is the library's. The label
+    // ends in its key; the accessible name has the clip there (nameActions).
+    const b = el("button", "ui-icon-button clip-btn " + cls); b.type = "button"; b.dataset.size = "sm"; b.tabIndex = -1; b.title = label; b.dataset.verb = label.replace(/ \(\w+\)$/, "");
     if (path) b.append(icon(path));
     b.addEventListener("click", ev => { ev.stopPropagation(); fn(); });
     b.addEventListener("dblclick", ev => ev.stopPropagation());
@@ -666,6 +667,14 @@ globalThis.WaffleClipHistory = (() => {
       return found;
     }};
   }
+  // Clips often share an automatic name ("1 track"), so a row's buttons have its number too. A new copy moves the
+  // rows under it, which are kept: their names are set at each paint.
+  function nameActions(node,e,number) {
+    for (const b of node.querySelectorAll(".clip-btn")) {
+      const name=b.dataset.verb+" clip "+number+", "+nameOf(e);
+      if (b.getAttribute("aria-label")!==name) b.setAttribute("aria-label",name);
+    }
+  }
   function paintRows(surface,visible,options) {
     const cache=surface.rows ||= new Map(),shown=new Set(visible.map(e=>e.id));
     for (const [id,prev] of cache) if(!shown.has(id)){
@@ -681,6 +690,7 @@ globalThis.WaffleClipHistory = (() => {
         saved={stamp,node};cache.set(e.id,saved);
       }
       const node=saved.node,selected=String(options.selected===e.id);
+      if(options.actions)nameActions(node,e,i+1);
       if(node.getAttribute("aria-selected")!==selected)node.setAttribute("aria-selected",selected);
       if(node.parentNode!==surface.list||node.nextSibling!==anchor)surface.list.insertBefore(node,anchor);
       anchor=node;

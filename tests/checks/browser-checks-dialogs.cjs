@@ -517,7 +517,7 @@ async function calculation(browser) {
     await dlg.locator(".ui-prop-error", {hasText: "Enter a predicate or remove the empty assertion."}).waitFor();
     assert.equal(await fresh.getAttribute("aria-invalid"), "true", "the error is the empty field's");
     assert.equal(await record(), before, "a refused save stores nothing");
-    await dlg.getByRole("button", {name: "Remove assertion"}).nth(count).click();
+    await dlg.getByRole("button", {name: "Remove assertion " + (count + 1), exact: true}).click();
     assert.equal(await dlg.getByRole("textbox", {name: "Assertion"}).count(), count, "the trash removes its assertion");
     assert.ok(await page.evaluate(() => !!document.activeElement.closest("dialog[open]")), "the focus stays in the dialog");
     await dlg.getByRole("textbox", {name: "Display unit"}).fill("mV");
