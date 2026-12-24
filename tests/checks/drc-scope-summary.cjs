@@ -287,8 +287,8 @@ function run(label, S, {seed, steps, only, noJournal = true, limit, undone}) {
       const got = bare.update(doc, defs, rules, {project, outer: h.outer, library: h.library, pours: h.pours}).violations.filter(x => x.type !== "short").map(key).sort();
       if (want.join("\n") !== got.join("\n")) assert.fail(where + ": online DRC without a journal differs from a full check" + differs(got, want));
     }
-    // The pour session from the journal.
-    const it = WaffleDRCOnline.pourSteps(session, doc, defs, rules, project, version(), U);
+    // The pour session from the journal, with the engine's objects (an even seed: as the board worker's) or its own.
+    const it = WaffleDRCOnline.pourSteps(session, doc, defs, rules, project, version(), U, null, seed % 2 ? null : engine.board(doc, version().seq));
     let pr = it.next(); while (!pr.done) pr = it.next();
     const ref = DP.verify(doc, defs, rules, {project}), a = pr.value.violations.map(key), b = ref.violations.map(key);
     if (a.join("\n") !== b.join("\n")) assert.fail(where + ", pours " + pr.value.mode + ": pour clearance differs from a full check" + differs(a, b) +
@@ -470,6 +470,29 @@ test("a signal rerouted by a part edit: the nets that joined or left a class are
   }
 });
 
+test("a net that joins a class by a part's edit has its pour findings, with no copper refilled and no track edited", () => {
+  const {doc, project, defs} = lane(), rules = R.stored(doc, project), cap = doc.items.find(i => i.ref === "C1"), nets = cap.pinNets;
+  for (const given of [true, false]) {
+    const engine = V.online(), session = DP.session();
+    cap.pinNets = {...nets, 2: "ALT"}; U.reset(); U.touch(project); U.sync(project);
+    const check = () => {
+      U.touch(project); U.sync(project);
+      const v = U.documentVersions(doc, project, true), ch = U.changed(doc, engine.at(), 8192);
+      engine.update(doc, defs, rules, {from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project, journal: U});
+      const it = WaffleDRCOnline.pourSteps(session, doc, defs, rules, project, {...v, seq: ch.seq}, U, null, given ? engine.board(doc, ch.seq) : null);
+      let x = it.next(); while (!x.done) x = it.next();
+      assert.deepEqual(x.value.violations.map(key), DP.verify(doc, defs, rules, {project}).violations.map(key));
+      return x.value;
+    };
+    check(); const before = check().violations.map(key);
+    cap.pinNets = nets;
+    const r = check();
+    assert.equal(r.mode, "incremental");
+    assert.notDeepEqual(r.violations.map(key), before);
+    assert.ok(r.violations.some(v => v.otherId === "t-TX_P_C0" && v.ruleId === "tagged"), JSON.stringify(r.violations.map(v => [v.otherId, v.ruleId])));
+  }
+});
+
 test("a reader the scope table's memory no longer reaches checks the whole board, and says why", () => {
   const S = small(rng(21), "bound"), {doc, project, defs} = S;
   U.reset(); U.touch(project); U.sync(project);
@@ -562,7 +585,7 @@ test("the negative-plane summary and the board's order, kept from edit to edit, 
     U.reset(); U.touch(project); U.sync(project);
     const env = {defs, project};
     let cursor = E.cursor(doc, env);
-    const keeper = O.planeKeeper(doc, defs), order = O.boardOrder(doc);
+    const keeper = O.planeKeeper(doc, defs), order = WaffleSpatial.boardOrder(doc);
     const fill = layer => ({...PP.make(rect(5 + r() * 20, 5 + r() * 10, 35 + r() * 20, 25 + r() * 10), {net: pick(r, NETS), layer, pourIndex: 3}), id: "plane-fill-" + Math.floor(r() * 1e9)});
     const ops = [
       () => doc.items.push(fill(pick(r, planes))),
