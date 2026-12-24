@@ -202,7 +202,7 @@ async function loneTabs(browser) {
     });
     assert.equal(rows.bars.length, 1, "a floating window has one title row: " + JSON.stringify(rows.bars));
     assert.ok(rows.stripTop <= 1, "its tab strip is at the window's top");
-    assert.deepEqual(rows.controls, ["Calculators", "Close Calculators", "Dock Calculators back to its side bar", "Panels"], "tab, ×, Dock, ⋯");
+    assert.deepEqual(rows.controls, ["Calculators", "Close Calculators", "Dock Calculators back to its side bar", "More panels, floating window 2"], "tab, ×, Dock, ⋯");
     assert.ok(rows.tabIndex === 0 && /arrows move, Alt\+arrows resize/.test(rows.label), "the strip moves and resizes the window from the keyboard");
     const strip = await win.locator(".dock-tabs").boundingBox(), before = await win.boundingBox();
     await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2);

@@ -234,6 +234,14 @@ globalThis.WaffleCalculationSheet = (() => {
     refresh(request(host,doc,item,refresh));
   }
 
+  // One caption for the group of assertions, on its first row; each remove button has its row's number.
+  function captionAssertions(rows, addRow) {
+    rows.forEach(({row, remove}, n) => {
+      row.firstChild.textContent = n ? "" : "Assertions";
+      remove.title = "Remove assertion " + (n + 1); remove.setAttribute("aria-label",remove.title);
+    });
+    addRow.firstChild.textContent = rows.length ? "" : "Assertions";
+  }
   // Edit or place a calculation: one caption column for the expression, its Insert buttons and references, the
   // display unit, the live result and the assertions. Resolves with the dialog once the kit has loaded.
   function compose(host = G.WaffleNavHost, existing = null, context = {}) {
@@ -263,9 +271,9 @@ globalThis.WaffleCalculationSheet = (() => {
     const inputChoices = element("div",null,"calculation-references"), references = K.propRow("References",inputChoices,{top:true});
     references.hidden = true;
     body.push(K.propRow("Display unit",units),K.propRow("Result",preview),references);
-    // The assertions: one caption for the group, each field with its remove button and, after a refused save, its error.
+    // The assertions: each field with its remove button and, after a refused save, its error.
     const clauseRows = [], addRow = K.propRow("",K.button("Add assertion",{variant:"quiet",size:"sm",run:() => add({id:nextId(),source:"",bindings:[]}).focus()}));
-    const caption = () => { clauseRows.forEach((m, n) => { m.row.firstChild.textContent = n ? "" : "Assertions"; }); addRow.firstChild.textContent = clauseRows.length ? "" : "Assertions"; };
+    const caption = () => captionAssertions(clauseRows,addRow);
     const flag = (model, error) => {
       const next = K.propRow(model.row.firstChild.textContent,model.control,{error});
       if (error) model.input.setAttribute("aria-invalid","true"); else model.input.removeAttribute("aria-invalid");
@@ -275,11 +283,12 @@ globalThis.WaffleCalculationSheet = (() => {
       const input = K.field({value:clause.source,placeholder:"assert Vout = 3.3 V ± 2%",label:"Assertion"});
       input.dataset.calculationClause = clause.id;
       const model = {input,clause};
-      model.control = K.fieldWith(input,K.iconButton("delete","Remove assertion",{run:() => {
+      model.remove = K.iconButton("delete","Remove assertion",{run:() => {
         const at = clauseRows.indexOf(model);
         model.row.remove(); clauseRows.splice(at,1); caption();
         (clauseRows[at]?.input || clauseRows[at - 1]?.input || addRow.querySelector("button")).focus();
-      }}));
+      }});
+      model.control = K.fieldWith(input,model.remove);
       model.row = K.propRow("",model.control);
       addRow.before(model.row);
       clauseRows.push(model); caption();

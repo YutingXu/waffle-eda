@@ -637,7 +637,7 @@ globalThis.WaffleSymbolEditor = (() => {
         });
         pinArrayOpts.startNumber = nextPinNumber();
         pinArrayOpts.nameStart = (Number(pinArrayOpts.nameStart) || 0) + created.length;
-        hint.replaceChildren("Placed " + created.length + " pins.", ...shortcutText(" Press {escape} to stop."));
+        hint.replaceChildren("Placed " + WaffleI18n.plural(created.length, "pin") + ".", ...shortcutText(" Press {escape} to stop."));
         renderSide(); return;
       }
       if (tool === "text") { change(() => { model.shapes.push({kind: "text", text: "Text", x: at[0], y: at[1], size: 2.032, align: "left", ...tag()}); }); selection = {pins: new Set(), shapes: new Set([model.shapes.length - 1])}; setTool("select"); return; }
@@ -779,7 +779,7 @@ globalThis.WaffleSymbolEditor = (() => {
         field(r4, "Step direction", pinArrayOpts.stepDir, v => { pinArrayOpts.stepDir = v; stage.render(); }, {values: [["down", "↓ Down"], ["up", "↑ Up"], ["right", "→ Right"], ["left", "← Left"]]});
         field(s, "Bus style", pinArrayOpts.busStyle, v => { pinArrayOpts.busStyle = v; stage.render(); }, {values: [["plain", "D0, D1, …"], ["bracket", "D[0], D[1], …"]]});
         field(s, "Electrical type", String(pinArrayOpts.electrical), v => { pinArrayOpts.electrical = +v; stage.render(); }, {values: ELEC});
-        s.append(el("p", "Click on the canvas to place all " + pinArrayOpts.count + " pins at once.", "fe-note"));
+        s.append(el("p", "Click on the canvas to place " + WaffleI18n.plural(pinArrayOpts.count, "pin") + " at once.", "fe-note"));
         return;
       }
       if (tool === "roundrect") {
@@ -896,7 +896,7 @@ globalThis.WaffleSymbolEditor = (() => {
       }
       if (source.footprint && globalThis.WaffleCanvas?.preview) {
         const c = el("canvas", null, "se-fp-preview"), n = (source.footprint.pads || []).filter(p => !p.thermalVia).length;
-        c.setAttribute("role", "img"); c.setAttribute("aria-label", "Footprint " + (source.footprint.name || "") + ", " + (source.footprint.pads || []).length + " pads");
+        c.setAttribute("role", "img"); c.setAttribute("aria-label", "Footprint " + (source.footprint.name || "") + ", " + WaffleI18n.plural((source.footprint.pads || []).length, "pad"));
         fpS.append(c, el("p", (source.footprint.name || "Footprint") + " · " + n + (n === 1 ? " pad" : " pads"), "fe-note"));
         requestAnimationFrame(() => { if (c.isConnected) try { WaffleCanvas.preview(c, {footprint: source.footprint}, "pcb"); } catch {} });
       }
@@ -964,7 +964,7 @@ globalThis.WaffleSymbolEditor = (() => {
         }), ariaPrefix);
         if (S) {
           const v = S.validateModelPinMap(curDef, kind);
-          const msg = v.errors[0] || v.warnings[0] || (v.mapped + "/" + v.total + " pins mapped");
+          const msg = v.errors[0] || v.warnings[0] || (v.mapped + "/" + WaffleI18n.plural(v.total, "pin") + " mapped");
           const tone = v.errors.length ? "danger" : v.warnings.length ? "warning" : "success";
           sec.append(k ? k.statusLine(msg, {tone}) : el("p", msg, "fe-note"));
         }
@@ -1131,7 +1131,7 @@ globalThis.WaffleSymbolEditor = (() => {
       const ta = el("textarea", null, "ui-field se-paste"); ta.rows = 6; ta.placeholder = "Number, Name, Type, Side — paste CSV or TSV from a datasheet or spreadsheet.\n1\tVDD\tpower\n2\tPA0\tio\n3\tGND\tpower";
       ta.setAttribute("aria-label", "Pin list"); ta.spellcheck = false; box.append(ta);
       const parsed = el("p", null, "fe-note"); box.append(parsed);
-      ta.oninput = () => { const rows = L.pinsFromTable(ta.value); parsed.textContent = rows.length ? rows.length + " pins: " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""; };
+      ta.oninput = () => { const rows = L.pinsFromTable(ta.value); parsed.textContent = rows.length ? WaffleI18n.plural(rows.length, "pin") + ": " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""; };
       rowBox(box, "se-table-actions").append(
         K.button("Generate symbol", {size: "sm", run: () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }}),
         K.button("Update pins by number", {size: "sm", run: () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }}),
@@ -1197,10 +1197,10 @@ globalThis.WaffleSymbolEditor = (() => {
       const items = [
         ...allErrors.map(message => ({level: "error", message})),
         ...allWarnings.map(message => ({level: "warning", message})),
-        ...(off.length ? [{level: "warning", message: off.length + " pin tip(s) are off the 2.54 mm grid; wires may not connect."}] : [])
+        ...(off.length ? [{level: "warning", message: WaffleI18n.plural(off.length, "pin tip is", "pin tips are") + " off the 2.54 mm grid; wires may not connect."}] : [])
       ];
       const {summary, tone} = SH.checkSummary(items);
-      const stats = model.pins.length + " pins" + (model.parts > 1 ? " · " + model.parts + " gates" : "") + (hasModes() ? " · " + model.displayModes.length + " modes" : "");
+      const stats = WaffleI18n.plural(model.pins.length, "pin") + (model.parts > 1 ? " · " + model.parts + " gates" : "") + (hasModes() ? " · " + WaffleI18n.plural(model.displayModes.length, "mode") : "");
       SH.renderChecksSection(checks, {items, summary, tone, stats, listLabel: "Symbol checks", ui, el});
     }
     function refresh() {

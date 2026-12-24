@@ -43,5 +43,20 @@
   "surface": "fixture:library / Review replacement for a placed placeholder",
   "control": "option option \"V-\"",
   "reason": "A pin-mapping select's no-pin choice is the glyph “—”; unnamed on main too (owner: “Not connected” or similar)."
+ },
+ {
+  "surface": "window / two panes with more tabs than fit",
+  "control": "buttons with one icon and one name \"Split down (stacked)\"",
+  "reason": "One command: each pane's strip repeats the control that turns the whole split, so both do the same."
+ },
+ {
+  "surface": "fixture:core / Pick-and-place centroids and rotation offsets from Fabrication outputs",
+  "control": "buttons with one icon and one name \"Remove rule\"",
+  "reason": "Each rule is a toolbar named “Override rule 1”, “Override rule 2”, which a screen reader announces with its button."
+ },
+ {
+  "surface": "fixture:library / Check the project library",
+  "control": "buttons with one icon and one name \"Show Dynamic Connector in the library\"",
+  "reason": "Two issues of one component: both buttons show that same component."
  }
 ]

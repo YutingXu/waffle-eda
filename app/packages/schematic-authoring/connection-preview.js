@@ -54,21 +54,29 @@ globalThis.WaffleConnectionPreview = (() => {
     return r && {...r, source: S.bindTarget(host, r.source), targets: bind(r.targets), destination: S.bindTarget(host, r.destination)};
   };
 
-  function setOccurrence(next) {
+  // Whether the design still places this channel. With sheets still unread it may, so it counts.
+  const placed = (docId, instanceId) => host.folderProject?.()?.completeFor("schematic-connections") === false ||
+    H.instancesCached(host.project()).instances.some(i => i.id === instanceId && i.doc.id === docId);
+  const tabChannel = docId => G.WaffleChannelTabs?.activeInstance(host, docId);
+  // The channel on view: the one named, while the design places it, else the one whose tab is chosen on the sheet.
+  function setOccurrence(docId, instanceId) {
+    const id = [instanceId, tabChannel(docId)].find(id => id && placed(docId, id)), next = id ? {docId, instanceId: id} : null;
     const changed = occurrence?.docId !== next?.docId || occurrence?.instanceId !== next?.instanceId;
     occurrence = next;
-    if (changed) G.WaffleNetsTable?.schedule();
-    return changed;
+    if (changed) { G.WaffleNetsTable?.schedule(); host.instanceChanged(); }
   }
   function activateInstance(docId, instanceId) {
-    const changed = setOccurrence(instanceId ? {docId, instanceId} : null);
+    setOccurrence(docId, instanceId);
     updateLists();
-    if (changed && host?.highlight?.()) host.invalidate();
   }
-  const location = () => ({occurrence, entry: focusEntry});
-  function restoreLocation(l) { setOccurrence(l?.occurrence || null); focusEntry = l?.entry || null; }
+  // byTab: the channel is the chosen tab's, so a return to this view shows the tab chosen by then.
+  const location = () => ({occurrence, entry: focusEntry, byTab: !!occurrence && tabChannel(occurrence.docId) === occurrence.instanceId});
+  function restoreLocation(l) {
+    setOccurrence(l?.occurrence?.docId ?? host.currentId(), l?.byTab ? null : l?.occurrence?.instanceId);
+    focusEntry = l?.entry || null;
+  }
   function setTarget(t) {
-    setOccurrence(t.instance ? {docId: t.doc.id, instanceId: t.instance.id} : null);
+    setOccurrence(t.doc.id, t.instance?.id);
     focusEntry = t.entry ? {docId: t.doc.id, itemId: t.item.id, entryId: t.entry.id} : null;
   }
 
@@ -353,7 +361,7 @@ globalThis.WaffleConnectionPreview = (() => {
       if (t) { e.preventDefault(); open(t, false, true); }
     });
     h.on("document", () => {
-      close(); occurrence = null;
+      close(); setOccurrence(h.currentId());
       if (pendingProbe?.doc === h.doc()) { setTarget(pendingProbe); pendingProbe = null; refreshProperties(); }
       prepare();
     });
@@ -363,9 +371,9 @@ globalThis.WaffleConnectionPreview = (() => {
     // Inspector and the active sheet instance, which are ids; the Inspector builds its connections again.
     h.on("replace", detail => {
       close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = pendingProbe = null; T.reset();
-      if (!detail?.sameProject) focusEntry = occurrence = null;
+      if (!detail?.sameProject) { focusEntry = null; setOccurrence(h.currentId()); }
     });
-    h.on("change", () => { close(); cancelPreparation(); if (!current()) { updateLists(); prepare(!!pinned?.root.isConnected); } });
+    h.on("change", () => { if (occurrence) setOccurrence(occurrence.docId, occurrence.instanceId); close(); cancelPreparation(); if (!current()) { updateLists(); prepare(!!pinned?.root.isConnected); } });
     h.on("move-end", () => { if (!current()) prepare(!!pinned?.root.isConnected); });
     h.on("frame", () => {
       if (flash) placeFlash();

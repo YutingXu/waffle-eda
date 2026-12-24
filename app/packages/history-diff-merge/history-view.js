@@ -834,7 +834,7 @@ globalThis.WaffleHistoryView = (() => {
       const compare = K.button(pair ? "Compare " + git.short(pair.older.revision) + " → " + git.short(pair.newer.revision) : "Compare", {variant: "primary", size: "sm",
         title: pair ? "Compare the two selected commits" : c.parents.length ? "Compare with its first parent" : "Compare with an empty design",
         run: () => pair ? compareCommits(pair.older, pair.newer) : compareCommits(parentOf(c), c)});
-      const more = K.iconButton("more", "More actions", {size: "sm"});
+      const more = K.iconButton("more", "More commit actions", {size: "sm"});
       more.dataset.menuIndicator = "custom";
       G.WaffleNavCommon.actionMenu(more, commands(items[keyIndex.get(c.revision)] || {type: "commit", c}));
       out.push(actionsRow(compare, K.button("With working design", {size: "sm", run: () => compareWithWorking(c), title: "Compare with the working design, unsaved edits included"}),
