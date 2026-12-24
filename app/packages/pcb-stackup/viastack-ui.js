@@ -50,7 +50,7 @@ globalThis.WaffleViaStackUI = (() => {
     function paint() {
       const r = validate(state, doc, {defs, project:ctx.project, rules:opt.rules});
       const t = ipcOf(state);
-      stageChip.textContent = t.id === "none" ? cap(r.microvia ? "Microvia" : r.kind) : "IPC-4761 " + ipcCode(state) + " · " + t.label.replace(/^Type \S+ · /, "");
+      stageChip.textContent = t.id === "none" ? cap(r.microvia ? "Microvia" : r.kind) : "IPC-4761 " + ipcCode(state);
       well.innerHTML = section(state, doc, defs, {format:u.fmt});
       const minRing = r.rings.filter(x => x.ring != null).reduce((m, x) => Math.min(m, x.ring), Infinity);
       const metric = (lbl, val, bad) => {
@@ -92,7 +92,7 @@ globalThis.WaffleViaStackUI = (() => {
     const modeSeg = K.segmented(MODES.map(([m]) => [m, MODE_WORDS[m]]), {value:modeOf(state), label:"Pad stack mode", onChange:m => {setMode(state, m, keys); changed(); syncModes();}});
     modeSeg.classList.add("vs-modes");
     for (const b of modeSeg.children) {b.title = MODES.find(([m]) => m === b.value)[1]; b.disabled = readOnly;}
-    const tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
+    const tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer", "data-tight":""});
     const syncModes = () => {
       const mode = modeOf(state);
       modeSeg.select(mode);
@@ -106,7 +106,7 @@ globalThis.WaffleViaStackUI = (() => {
     function table() {
       const mode = modeOf(state), span = layersIn(state, keys);
       if (mode === "simple") {tbl.replaceChildren(); return;}
-      const rows = mode === "tmb" ? [["Top" + (span[0] !== "Top" ? " · " + span[0] : ""), "Top"], ["Middle", "Mid"], ["Bottom" + (span.at(-1) !== "Bottom" ? " · " + span.at(-1) : ""), "Bottom"]] : span.map(k => [k, k]);
+      const rows = mode === "tmb" ? [[span[0], "Top"], ["Middle", "Mid"], [span.at(-1), "Bottom"]] : span.map(k => [k, k]);
       tbl.replaceChildren();
       const h = el("tr");
       for (const t of ["Layer", "Diameter", "Shape", "Ring"]) h.append(el("th", t, null, {scope:"col"}));
@@ -420,7 +420,7 @@ globalThis.WaffleViaStackUI = (() => {
       if (editable) {
         const name = K.field({value:t.name, label:"Template name"});
         name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
-        header.append(name, K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", variant:"danger", run:deleteCurrent}));
+        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", variant:"danger", run:deleteCurrent}));
       } else {
         header.append(el("h3", t.name, "ui-section-title"), K.badge(t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only"),
           el("span", null, "ui-toolbar-spacer"), K.button("Duplicate to edit", {variant:"quiet", size:"sm", run:duplicateCurrent}));
