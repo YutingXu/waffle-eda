@@ -588,7 +588,7 @@ globalThis.WafflePinSwap = (() => {
   }
   function onDown(e) {
     if (!tool || e.button !== 0) { if (tool && e.button === 2) { e.preventDefault(); e.stopPropagation(); stopTool("Swap ended."); } return; }
-    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas) return;
+    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas || host.panHeld?.()) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
     pane.canvas.focus?.({preventScroll: true}); // Escape comes from there, not from a field used meanwhile
     const hit = padAt(e);
