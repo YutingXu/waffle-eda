@@ -172,8 +172,8 @@ globalThis.WaffleDRCPours = (() => {
     const column = c => Math.floor((c - x0) / unit), line = c => Math.floor((c - y0) / unit);
     function hits(a, b, c, d) {
       const ax = at(a), ay = at(b), bx = at(c), by = at(d);
-      if (ax > x1 || bx < x0 || ay > y1 || by < y0) return false;
       looks++;
+      if (ax > x1 || bx < x0 || ay > y1 || by < y0) return false;
       const i0 = column(Math.max(ax, x0)), i1 = column(Math.min(bx, x1)) + 1, j0 = line(Math.max(ay, y0)) * w, j1 = (line(Math.min(by, y1)) + 1) * w;
       return sum[j1 + i1] - sum[j0 + i1] - sum[j1 + i0] + sum[j0 + i0] > 0;
     }
@@ -181,7 +181,7 @@ globalThis.WaffleDRCPours = (() => {
       for (let k = 0; k < 4 * n; k += 4) { looks++; if (ax <= cells[k + 2] && bx >= cells[k] && ay <= cells[k + 3] && by >= cells[k + 1]) return true; }
       return false;
     }
-    const meets = (a, b, c, d) => hits(a, b, c, d) && (unit === 1 || n > SOME || among(at(a), at(b), at(c), at(d)));
+    const meets = (a, b, c, d) => hits(a, b, c, d) && (unit === 1 || n === 1 || n > SOME || among(at(a), at(b), at(c), at(d)));
     function start() { n = 0; x0 = y0 = Infinity; x1 = y1 = -Infinity; }
     function add(b, by) {
       if (4 * n + 4 > cells.length) { const c = new Float64Array(2 * cells.length); c.set(cells); cells = c; }
@@ -504,8 +504,8 @@ globalThis.WaffleDRCPours = (() => {
   // made once a run.
   function session({keep = 1 << 17} = {}) {
     // spare: the edge table and the map of boxes the last completed run read regions into. A run takes them, so one
-    // begun while another is under way has its own. looks: the box comparisons the last completed run made to find
-    // which edges and objects are near each other (tests).
+    // begun while another is under way has its own. looks: the comparisons the last completed run made with boxes,
+    // edges and points before it measured a gap (tests).
     let st = null, spare = null, looks = 0;
     const cellsOf = (box, cell) => [Math.floor(box[0] / cell), Math.floor(box[1] / cell), Math.floor(box[2] / cell), Math.floor(box[3] / cell)];
     // Copper object records by item (an item's copper objects are consecutive); null when an id repeats (keys

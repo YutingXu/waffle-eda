@@ -143,10 +143,14 @@ function item(b) {
 }
 const totals = {findings: 0, holes: 0, full: 0, incremental: 0};
 for (let seed = 1; seed <= 90; seed++) {
-  const b = board(seed), {r, doc, defs, rules, p} = b;
-  const check = (ids, what) => {
-    const got = run(b.session.steps(doc, defs, rules, {project: p, key: "k", seq: b.seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}})), want = plain(b);
+  const b = board(seed), {r, doc, defs, p} = b;
+  // How many regions an incremental check reads for the objects changed: those within reach of one.
+  const near = ids => { const features = K.extract(doc, defs, {planeHoles: true, copperOnly: true}).copper.filter(f => ids.includes(f.id)), reach = Math.max(...R.compiled(doc, {rules: b.rules, defs, project: p}).byType.clearance.map(K.clearanceMax));
+    return doc.pcbDrawing.pours.filter(({bounds: q}) => features.some(({box}) => box[0] <= q[2] + reach && box[2] >= q[0] - reach && box[1] <= q[3] + reach && box[3] >= q[1] - reach)).length; };
+  const check = (ids, what, poured = true) => {
+    const got = run(b.session.steps(doc, defs, b.rules, {project: p, key: "k", seq: b.seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}})), want = plain(b);
     assert.deepEqual(text(got), want, "seed " + seed + ": " + what);
+    if (got.mode === "incremental" && !poured) assert.equal(got.checked, near(ids), "seed " + seed + ": " + what + ": regions read");
     totals.findings += want.length; totals.holes += want.filter(v => v.includes("Hole")).length; totals[got.mode]++;
     return want;
   };
@@ -154,12 +158,18 @@ for (let seed = 1; seed <= 90; seed++) {
   for (let step = 0; step < 6; step++) {
     const ids = [], some = r.pick([0, 1, 4, 30]);
     doc.items = doc.items.map(i => i.kind === "polygon" || ids.length >= some || r() < .5 ? i : (ids.push(i.id), {...item(b), id: i.id}));
-    if (!ids.length || r() < .3) b.pour();
-    check(ids, "step " + step + ", " + ids.length + " objects changed");
+    const pour = !ids.length || r() < .3;
+    if (pour) b.pour();
+    check(ids, "step " + step + ", " + ids.length + " objects changed", pour);
   }
+  doc.pcbDrawing = {...doc.pcbDrawing, pours: doc.pcbDrawing.pours.map((r, k) => k === 2 ? copper(b, "under", k) : r)};
+  assert.ok(run(b.session.steps(doc, defs, b.rules, {project: p, key: "k", seq: b.seq, changes: {ids: new Set(), items: new Map()}})).checked <= 1, "one pour changed: no other is read");
+  // (another clearance: the arrays of the run before are of another cell)
+  b.rules = R.migrate({...b.rules, list: b.rules.list.map(x => x.type === "clearance" ? {...x, gap: x.gap * 3} : x)});
+  check([], "a clearance three times as wide");
   // (which of an object's lands at one gap it meets first depends on a hash of their cells: its places are not compared)
   const gaps = list => list.map(v => JSON.stringify(JSON.parse(v).slice(0, 5))).sort();
-  assert.deepEqual(gaps(text(D.verify(doc, defs, rules, {project: p}))), gaps(plain(b)), "seed " + seed + ": the whole check");
+  assert.deepEqual(gaps(text(D.verify(doc, defs, b.rules, {project: p}))), gaps(plain(b)), "seed " + seed + ": the whole check");
 }
 assert.ok(totals.findings > 5000 && totals.holes > 100 && totals.incremental > 300 && totals.full >= 180, JSON.stringify(totals));
 console.log("ok - the check finds what a plain one finds, to the bit: " + JSON.stringify(totals));
