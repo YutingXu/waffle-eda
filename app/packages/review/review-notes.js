@@ -78,7 +78,7 @@ globalThis.WaffleReviewNotes=(()=>{
     if(host.doc().kind!=="schematic")return;
     if(!M.localView(host.doc()).visible)local(v=>{v.visible=true;});
     if(M.localView(host.doc()).hiddenKinds.has("inkStroke"))local(v=>{v.hiddenKinds.delete("inkStroke");});
-    release();host.setTool("sketch");armed={canvas:host.canvas(),docId:host.doc().id};G.WaffleCanvasInput.setSketchActive(armed.canvas,true);
+    release();if(host.setTool("sketch")===false)return;armed={canvas:host.canvas(),docId:host.doc().id};G.WaffleCanvasInput.setSketchActive(armed.canvas,true);
     open();host.canvas().focus();host.info(brush==="eraser"?"Erase a whole stroke. Escape returns to Select.":"Draw on the sheet. Hold still at the end to snap a line, circle or rectangle. Escape returns to Select.");
   }
   function eraseSegment(a,b,doc) {
