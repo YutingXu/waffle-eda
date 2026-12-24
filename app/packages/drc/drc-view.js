@@ -1262,7 +1262,7 @@ globalThis.WaffleDRCView = (() => {
     const pvOpts = {project, ...(query ? {query} : {boxIndexSink: idx => { pc.boxIndex = idx; }}),
       ...(!state.engine && pc.compiled ? {compiled: pc.compiled} : null), getNetIndex: () => netIndexFor(board, state, key)};
     const given = opts.baseViolations, base = given ? null : dragBase(board, state);
-    const res = (state.engine?.preview || WaffleDRCOnline.preview)(board, defs, rules, dragInfo, {...pvOpts, baseViolations: given || base.active});
+    const res = (state.engine?.preview || WaffleDRCOnline.preview)(board, defs, rules, dragInfo, {...pvOpts, baseViolations: given || base.active, waived: base?.waived});
     if (dragState) {
       dragState.dragIds = new Set([...dragState.baseDragIds, ...(res.touchedIds || [])]);
       if (opts.render !== false) {
