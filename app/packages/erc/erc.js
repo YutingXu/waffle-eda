@@ -345,7 +345,7 @@ globalThis.WaffleERC = (() => {
   const pinText = c => c.i.ref + "-" + c.pin.number + (c.pin.name && c.pin.name !== c.pin.number ? " (" + c.pin.name + ")" : "");
   const list = (values, max = 4) => values.slice(0, max).join(", ") + (values.length > max ? " and " + (values.length - max) + " more" : "");
   // run() drains steps(), a generator that yields between stages and after each sheet, so live
-  // checking (checks.js) can slice it. A results cache opts into the journal-certified sheet graphs.
+  // checking (erc-live.js) can slice it. A results cache opts into the journal-certified sheet graphs.
   const hasCalculations = project => (project?.documents || []).some(d => d.kind === "schematic" &&
     d.items?.some(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null));
   const hasCalculationAssertions = project => project.rules?.list?.some(r =>

@@ -381,14 +381,14 @@ async function main() {
   assert.equal((await L.need("WaffleOnBase")).from, "on-base.js");
   // The real ones: Checks and its cross-domain checks read WaffleFindings as they load.
   for (const f of L.files("WaffleChecks").filter(f => f.endsWith(".js"))) defines[f] ??= /^globalThis\.(\w+) = /m.exec(fs.readFileSync(path.join(app, f), "utf8"))?.[1];
-  for (const src of ["shell/problems-diagnostics/checks.js", "shell/problems-diagnostics/checks-cross.js", "packages/drc/drc-findings.js"]) {
+  for (const src of ["shell/problems-diagnostics/checks.js", "shell/problems-diagnostics/checks-cross.js", "packages/drc/drc-findings.js", "packages/erc/erc-findings.js"]) {
     delete globalThis[defines[src]]; readsAtLoad[src] = "WaffleFindings";
   }
   L.release("WaffleFindings"); failNext = "kernel/findings/findings.js";
   await assert.rejects(L.need("WaffleChecks"), /Couldn't load kernel\/findings\/findings\.js/);
   for (let i = 0; i < 4; i++) await tick();
   await L.need("WaffleChecks");
-  assert.ok(globalThis.WaffleChecks && globalThis.WaffleChecksCross && globalThis.WaffleDRCFindings, "all three ran again");
+  assert.ok(globalThis.WaffleChecks && globalThis.WaffleChecksCross && globalThis.WaffleDRCFindings && globalThis.WaffleERCFindings, "all of them ran again");
   assert.equal(D.performance,null);
   // An engine and its UI in one entry: a file loaded by hand (a Node harness) is not loaded again.
   {

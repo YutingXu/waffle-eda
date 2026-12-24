@@ -244,7 +244,7 @@ async function inspector(browser) {
       const h = WaffleNavHost, lazy = WaffleLazy;
       const [inspector, kit, waivers] = await lazy.need(["WaffleDRCInspector", "WaffleUIKit", "WaffleDRCWaivers"]);
       const sheet = h.project().documents.find(d => d.kind === "schematic");
-      const finding = WaffleChecks.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
+      const finding = WaffleERCFindings.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
         documentId:sheet.id, objectId:sheet.items.find(i => i.kind === "part").id});
       const click = text => [...document.querySelectorAll(".drc-insp-action")].find(b => b.textContent === text).click();
       const open = () => { h.selectDocument(sheet.id); inspector.open(h, finding); };

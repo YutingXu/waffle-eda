@@ -1,7 +1,7 @@
 "use strict";
 // Real ring findings through the unified Problems store, with the original measurement policies.
 const assert = require("node:assert/strict");
-for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "checks", "waivers", "undo-store"])
+for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "drc-findings", "erc-findings", "checks", "waivers", "undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, Q = WaffleDesignQueryRecord, K = WaffleChecks, U = WaffleUndoStore, W = WaffleWaivers;
 // Waivers take findings: DRC's violations as drc-waivers.js hands them over, and those left active back as they came.

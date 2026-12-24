@@ -218,7 +218,7 @@ const rules = (props, extra = {}) => {
   // the board mirror's in the worker) reaches the cache through WaffleRules.drc, so a pass over an
   // unchanged board builds no job, and a recorded edit misses.
   U.reset();
-  for (const m of ["nav-common", "spatial", "connectivity", "drc", "checks", "drc-online", "kernel/transactions/edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  for (const m of ["nav-common", "spatial", "connectivity", "drc", "drc-findings", "checks", "drc-online", "kernel/transactions/edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const J = WaffleDRCOnline.snapshots(), set = rules({source: "pdn", current: 0});
   const drc = () => counted(() => R.drc(d, defs2, set, {types: ["currentCapacity"], journal: J}).violations.map(v => v.id + " " + v.current.actual));
   J.record(d, null, null, "k");

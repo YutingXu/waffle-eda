@@ -257,8 +257,8 @@ globalThis.WaffleRelease = (() => {
     if (!(project.documents || []).some(d => d.kind === "schematic")) return check("erc", "Electrical rules (ERC)", "skip", "The project has no schematic.");
     if (!E) return check("erc", "Electrical rules (ERC)", "skip", "The electrical rules check is not loaded.");
     const r = E.run(project, {board: about.board?.id, ...(calculationSnapshot && {calculationSnapshot})});
-    const C = globalThis.WaffleChecks, W = globalThis.WaffleWaivers;
-    const assertions = C && W ? r.messages.filter(m => m.check === "calculationAssertion" && !m.detail?.scopeDiagnostic).map(m => C.fromERC(m)).filter(Boolean) : [];
+    const engine = globalThis.WaffleFindings?.engine("erc"), W = globalThis.WaffleWaivers;
+    const assertions = engine && W ? r.messages.filter(m => m.check === "calculationAssertion" && !m.detail?.scopeDiagnostic).map(m => engine.finding(m)).filter(Boolean) : [];
     const waived = new Set(assertions.length ? W.match(project, assertions).waived.map(x => x.violation.raw) : []);
     const msgs = r.messages.filter(m => m.check !== "summary" && !waived.has(m));
     const errors = msgs.filter(m => m.class === "Fatal" || m.class === "Error"), warns = msgs.filter(m => m.class === "Warning");

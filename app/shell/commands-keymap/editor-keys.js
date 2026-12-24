@@ -67,7 +67,7 @@ globalThis.WaffleEditorKeys = (() => {
       }
       if(k===SPACE&&!canvas&&e.target?.closest?.("button,summary,[role=button]"))return false;
       // Let native controls keep their focus and activation keys unless the map owns them.
-      const tab=e.key==="Tab"&&!(m&MODS)&&!s.interactive&&!s.dragging&&!s.carrying;
+      const tab=e.key==="Tab"&&!(m&MODS)&&!s.busy;
       const activate=k===KM.ENTER&&!canvas&&e.target?.closest?.("a[href],button,summary,[role=button],[role^=menuitem]");
       if(!tab&&!activate)return true;
       const n=KM.nodeFor(KM.table().root,e,s,canvas);
@@ -132,6 +132,13 @@ globalThis.WaffleEditorKeys = (() => {
     }
     return {clear,handle,waitsForPreset,pending:()=>!!prefix};
   }
+  // The one place that lets go of held keys. Once the window has lost the keyboard or the page is hidden no key-up comes:
+  // `forget` drops what was kept for a key. Returns the function that ends this.
+  function onLost(forget){
+    const lost=()=>forget(),hidden=()=>{if(document.hidden)forget();};
+    addEventListener("blur",lost);document.addEventListener("visibilitychange",hidden);
+    return ()=>{removeEventListener("blur",lost);document.removeEventListener("visibilitychange",hidden);};
+  }
   let pendingDialog=0;
   function showDialog(open){
     const request=++pendingDialog,host=globalThis.WaffleNavHost,doc=host?.doc?.();
@@ -142,5 +149,5 @@ globalThis.WaffleEditorKeys = (() => {
     },e=>host?.info?.(e.message));
   }
   const gridPicker=(current,customFirst,apply,opt={})=>showDialog(ui=>ui.gridPicker(current,customFirst,apply,opt));
-  return {create,gridPicker,ownsHistory,panelOf};
+  return {create,onLost,gridPicker,ownsHistory,panelOf};
 })();

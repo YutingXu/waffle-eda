@@ -20,7 +20,7 @@ for (const m of [
   "query-fields", "design-query-parser", "design-query-geometry", "design-query-context",
   "design-query-index", "design-query", "query-exchange", "query",
   "rules", "altium-rule-conversion", "project-rules", "more-rules", "drc", "drc-online", "drc-view", "problem-marks", "drc-markers", "drc-inspector",
-  "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "checks",
+  "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "drc-findings", "erc-findings", "checks",
   "length-tuning", "dfa", "creepage", "constraints",
   "zip", "import-link", "source-file", "sch-import", "pcb-import", "sexpr", "io",
   "schematic-output", "designator-place", "altium-library-export", "altium-export"
