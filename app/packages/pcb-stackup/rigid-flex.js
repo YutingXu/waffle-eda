@@ -59,23 +59,22 @@ globalThis.WaffleRigidFlex = (() => {
     return g.grid && g;
   }
   function near(poly, b, m, visit) {
-    const n = poly.length, x0 = b[0] - m, y0 = b[1] - m, x1 = b[2] + m, y1 = b[3] + m, g = gridOf(poly);
-    const test = i => {
-      const j = (i || n) - 1, p = poly[j], q = poly[i];
-      return !(p[0] < x0 && q[0] < x0 || p[0] > x1 && q[0] > x1 || p[1] < y0 && q[1] < y0 || p[1] > y1 && q[1] > y1) && visit(j, i) === true;
-    };
-    if (!g) {for (let i = 0; i < n; i++) if (test(i)) return true; return false;}
-    const ids = [];
-    g.grid.query(x0, y0, x1, y1, i => {ids.push(i);});
-    return ids.sort((p, q) => p - q).some(test);
+    const x0 = b[0] - m, y0 = b[1] - m, x1 = b[2] + m, y1 = b[3] + m, g = gridOf(poly), ids = [];
+    if (g) {g.grid.query(x0, y0, x1, y1, i => {ids.push(i);}); ids.sort((p, q) => p - q);}
+    for (let k = 0, n = g ? ids.length : poly.length; k < n; k++) {
+      const i = g ? ids[k] : k, j = (i || poly.length) - 1, p = poly[j], q = poly[i];
+      if (!(p[0] < x0 && q[0] < x0 || p[0] > x1 && q[0] > x1 || p[1] < y0 && q[1] < y0 || p[1] > y1 && q[1] > y1) && visit(j, i) === true) return true;
+    }
+    return false;
   }
-  // WaffleGeometry.inRing, asking only the edges level with the point.
+  const {inRing, crosses} = globalThis.WaffleGeometry;
+  // inRing, asking only the edges level with the point.
   function inside(p, poly) {
-    const g = gridOf(poly);
-    if (!g) return globalThis.WaffleGeometry.inRing(p, poly);
+    const g = grids && gridOf(poly);
+    if (!g) return inRing(p, poly);
     if (!inBox(p, g.box)) return false;
     let odd = false;
-    g.grid.query(p[0], p[1], g.box[2], p[1], i => {const a = poly[i], b = poly[(i || poly.length) - 1]; if (globalThis.WaffleGeometry.crosses(p[0], p[1], a[0], a[1], b[0], b[1])) odd = !odd;});
+    g.grid.query(p[0], p[1], g.box[2], p[1], i => {const a = poly[i], b = poly[(i || poly.length) - 1]; if (crosses(p[0], p[1], a[0], a[1], b[0], b[1])) odd = !odd;});
     return odd;
   }
   // The points of a list within 1e-5 mm of p, as indices in order.
@@ -93,8 +92,8 @@ globalThis.WaffleRigidFlex = (() => {
     const qx = c[0] - a[0], qy = c[1] - a[1], t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
     if (!(t >= -EPS && t <= 1 + EPS && u >= -EPS && u <= 1 + EPS)) return null;
     // An edge along ab, such as one ab has cut already, meets it at no one point: rounding would pick any.
-    const off = EPS * Math.hypot(rx, ry);
-    return Math.abs(qx * ry - qy * rx) <= off && Math.abs((d[0] - a[0]) * ry - (d[1] - a[1]) * rx) <= off ? null : {t, u};
+    const off = EPS * EPS * (rx * rx + ry * ry), m = qx * ry - qy * rx, n = (d[0] - a[0]) * ry - (d[1] - a[1]) * rx;
+    return m * m <= off && n * n <= off ? null : {t, u};
   }
   const segDist = (p, a, b) => globalThis.Waffle.nearSegment(p, a, b);
   const segSegDist = globalThis.WaffleGeometry.segmentDistance;
@@ -121,13 +120,19 @@ globalThis.WaffleRigidFlex = (() => {
     return d;
   }
   const TOUCH = 1e-6; // mm: closer than this to a boundary counts as on it
-  const onEdge = (p, poly, m = TOUCH) => near(poly, [p[0], p[1], p[0], p[1]], m, (j, i) => segDist(p, poly[j], poly[i]) <= m);
+  function onEdge(p, poly) {
+    if (grids && gridOf(poly)) return near(poly, [p[0], p[1], p[0], p[1]], TOUCH, (j, i) => segDist(p, poly[j], poly[i]) <= TOUCH);
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segDist(p, poly[j], poly[i]) <= TOUCH) return true;
+    return false;
+  }
   const strictlyInside = (p, poly) => inside(p, poly) && !onEdge(p, poly);
   // Parameters along ab where it crosses the edges of poly, with 0 and 1.
   function cuts(a, b, poly, ts = [0, 1]) {
-    near(poly, box([a, b]), 1e-5, (j, i) => {const c = cross(a, b, poly[j], poly[i]); if (c) ts.push(Math.min(1, Math.max(0, c.t)));});
+    if (grids && gridOf(poly)) {cutsNear(a, b, poly, ts); return ts;}
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {const c = cross(a, b, poly[j], poly[i]); if (c) ts.push(Math.min(1, Math.max(0, c.t)));}
     return ts;
   }
+  const cutsNear = (a, b, poly, ts) => near(poly, box([a, b]), 1e-5, (j, i) => {const c = cross(a, b, poly[j], poly[i]); if (c) ts.push(Math.min(1, Math.max(0, c.t)));});
   // Does a closed outline cross itself? Edges that only touch do not count.
   function crossesItself(poly) {
     const n = poly.length;
@@ -245,8 +250,8 @@ globalThis.WaffleRigidFlex = (() => {
   // The board's regions on its present outline, or the whole board on the master stack.
   const regions = doc => tiling(doc).list;
   // The same with the regions as stored, and how well the list covers the board, which following the outline has to work out anyway.
-  const tiling = doc => indexed(() => {
-    const stored = readable(doc, "regions"), o = outline(doc);
+  const tiling = (doc, stored = readable(doc, "regions")) => indexed(() => {
+    const o = outline(doc);
     if (!stored.length) {const list = o ? [{id:"board", name:"Board", stack:"main", points:o.map(p => [p[0], p[1]]), implicit:true}] : []; return {stored, list, cover:coverage(list, o)};}
     const cover = coverage(stored, o), [one] = stored;
     // One region is the whole board: any other outline is a new one, whatever its area.
@@ -540,7 +545,9 @@ globalThis.WaffleRigidFlex = (() => {
     let z = 0;
     for (const l of stack.layers) {if (isCopper(l)) masterZ.set(l.key, z); z += l.thickness;}
     const facts = new Map(subs.map(s => [s.id, {...stackFacts(s, masterZ), id:s.id, name:s.name, flex:!!s.flex}]));
-    const main = facts.get("main"), o = outline(doc), {stored:kept, list, cover} = tiling(doc);
+    // The rows as the stack was read; a stack that can't be read still shows the ones that can.
+    const lost = st != null && !!stack.derived, rows = key => lost ? readable(doc, key) : stack[key] || [];
+    const main = facts.get("main"), o = outline(doc), {stored:kept, list, cover} = tiling(doc, rows("regions"));
     const regs = list.map(r => {
       const f = facts.get(r.stack) || main;
       return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, fixed:false, implicit:list.length === 1 && f === main, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
@@ -551,7 +558,7 @@ globalThis.WaffleRigidFlex = (() => {
     const flat = regs.find((r, i) => list[i].fixed && (!r.flex || regs.every(g => g.flex)));
     if (flat) flat.fixed = true;
     const regionAt = p => regs.find(r => inBox(p, r.box) && inside(p, r.points)) || null;
-    const bl = readable(doc, "bends").map(raw => {
+    const bends = rows("bends"), shapes = rows("stiffeners"), bl = bends.map(raw => {
       const b = kept.length && list !== kept ? reachEdges(raw, kept, regionAt) : raw;
       const dx = b.b[0] - b.a[0], dy = b.b[1] - b.a[1], len = Math.hypot(dx, dy) || 1, d = [dx / len, dy / len], n = [-d[1], d[0]];
       const mid = [(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], reg = regionAt(mid);
@@ -565,7 +572,7 @@ globalThis.WaffleRigidFlex = (() => {
         neutralZ:reg ? (reg.zTop + reg.zBottom) / 2 : 0, axis:{origin:b.a, direction:d, normal:n, length:len}, zone};
     });
     const stiffeners = regs.flatMap(r => r.stiffeners.map(s => ({...s, id:r.id, name:r.name, region:r.id, points:r.points, box:r.box})));
-    for (const s of readable(doc, "stiffeners")) {
+    for (const s of shapes) {
       // A shape of its own sits on the face of the region under most of it.
       const b = box(s.points), g = regionAt([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]) || regionAt(s.points[0]) || {zTop:main.zTop, zBottom:main.zBottom, id:null}, top = s.side === "Top";
       stiffeners.push({side:s.side, material:s.material, thickness:s.thickness, z0:top ? g.zTop - s.thickness : g.zBottom, z1:top ? g.zTop : g.zBottom + s.thickness,
@@ -574,11 +581,11 @@ globalThis.WaffleRigidFlex = (() => {
     const split = regs.length > 1 || subs.length > 1, flex = regs.some(r => r.flex);
     // unreadable: why the saved stack is not the one resolved here (stackup.js), or "".
     // skipped: the stored regions, bends and stiffeners without a usable shape, which nothing here covers.
-    const skipped = [["regions", "board region"], ["bends", "bend line"], ["stiffeners", "stiffener"]].map(([key, noun]) => {
-      const n = st?.[key] ? S().flexRows(key, st[key]).filter((r, i) => !r && st[key][i] != null).length : 0;
+    const skipped = [["regions", "board region", kept], ["bends", "bend line", bends], ["stiffeners", "stiffener", shapes]].map(([key, noun, read]) => {
+      const n = Array.isArray(st?.[key]) ? st[key].filter(r => r != null).length - read.length : 0;
       return n && n + " " + noun + (n === 1 ? "" : "s");
     }).filter(Boolean).join(", ");
-    const value = {regions:regs, bends:bl, stiffeners, regionAt, stacks:subs.map(s => s.id), unreadable:S().unreadable(doc), skipped,
+    const value = {regions:regs, bends:bl, stiffeners, regionAt, stacks:subs.map(s => s.id), unreadable:lost ? S().unreadable(doc) : "", skipped,
       coverage:{outlineArea:o ? cover.boardArea - holes(doc).reduce((s, h) => s + Math.abs(area(h)), 0) : 0, ...cover, gone:kept.filter(r => !list.some(g => g.id === r.id)).map(r => r.name || r.id)},
       // split: the stack can differ from place to place. flexBoard: the flex rules, notes and fabrication layers apply.
       flex, split, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
@@ -1042,5 +1049,5 @@ globalThis.WaffleRigidFlex = (() => {
 
   return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
-    geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
+    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();

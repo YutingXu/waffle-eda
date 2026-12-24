@@ -175,7 +175,8 @@ globalThis.WaffleStackup = (() => {
     const raw = doc?.stackup;
     if (raw == null) return "";
     if (newerStack(raw)) return "This board's layer stack was saved by a newer version of Waffle.";
-    try {normalize(raw); return "";} catch (error) {return "This board's layer stack can't be read: " + error.message;}
+    try {normalize(raw); return "";}
+    catch (error) {return "This board's layer stack can't be read: " + error.message;} // silent: probe (the caller says it)
   }
   function refusalOf(doc) {
     const why = unreadable(doc);
@@ -832,9 +833,9 @@ globalThis.WaffleStackup = (() => {
       if (shared) issues.push("Footprint " + (def.name || def.id) + " has copper on a renumbered layer and is also used by another document.");
     }
     if (collapsed) issues.push(collapsed + " blind or buried via" + (collapsed === 1 ? "" : "s") + " would start and end on the same layer. Change their spans first.");
-    const keys = newCu.map(l => l.key);
-    stack.drillPairs = cleanPairs(opts.drillPairs ?? (before.drillPairs || []).map(p => ({...p, from:target(p.from), to:target(p.to)})), keys);
-    const nextBdPairs = cleanBackdrillPairs(opts.backdrillPairs ?? (before.backdrillPairs || []).map(p => ({...p, toLayer:target(p.toLayer)})), keys);
+    const keys = newCu.map(l => l.key), carried = (list, to) => (list || []).map(p => ({...p, ...to(p)}));
+    stack.drillPairs = cleanPairs(opts.drillPairs ?? carried(before.drillPairs, p => ({from:target(p.from), to:target(p.to)})), keys);
+    const nextBdPairs = cleanBackdrillPairs(opts.backdrillPairs ?? carried(before.backdrillPairs, p => ({toLayer:target(p.toLayer)})), keys);
     if (nextBdPairs.length) stack.backdrillPairs = nextBdPairs; else delete stack.backdrillPairs;
     // Substacks, profiles, regions and bends: given in the new keys, or carried over.
     try {Object.assign(stack, cleanExtras(opts.extras ?? remapExtras(before, target), stack));}
