@@ -23,8 +23,8 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 //   edgeCopper    copper just above the board-outline clearance minimum
 //   deadCopper    poured islands that touch nothing of their pour's net (dead copper kept: Remove Dead
 //                 Copper off), each with its location; fix: turn Remove Dead Copper on
-//   pourFailed    a pour whose last refill failed (core error, worker hang, time budget): it kept
-//                 its previous copper and is stale (polygon-pour.js failures)
+//   pourFailed    a pour whose last refill failed (core error, worker hang, time budget, a rule
+//                 that cannot be applied): it is stale, with the copper it had, if any (polygon-pour.js failures)
 globalThis.WaffleInsightsPCB = (() => {
   const G = globalThis, I = () => G.WaffleInsights;
   const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
@@ -119,7 +119,8 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.dead.fix": "Remove dead copper",
     "insights.pour.title": "Pour could not be refilled",
     "insights.pour.message": "The {name} pour kept its previous copper because {reason}. It stays stale until it repours.",
-    "insights.pour.why": "The copper shown for this pour is from before the last edits, so it may not clear new objects or connect new pads. Fabrication outputs warn while a pour is stale.",
+    "insights.pour.message_bare": "The {name} pour has no copper because {reason}.",
+    "insights.pour.why": "Any copper shown for this pour is from before the last edits, so it may not clear new objects or connect new pads. Fabrication outputs warn while a pour is stale.",
     "insights.pour.pref_help": "Flag pours that need attention before export.",
     "insights.pour.learn": "A refill fails when its solve stops responding, runs past its time budget (60 s) or meets an internal error; the other pours are refilled as usual. Simplify the outline or the objects in it, or raise its arc approximation, then use Repour all (it tries again).",
     "insights.edge.title": "Copper close to the board edge",
@@ -975,15 +976,17 @@ globalThis.WaffleInsightsPCB = (() => {
   }
   // Polygons whose last refill failed (WafflePolygonPour.failures, by polygon id).
   function pourFailedCheck(ctx) {
-    const f = G.WafflePolygonPour?.failures?.(ctx.doc) || {}, out = [];
-    for (const id of Object.keys(f)) {
+    const f = G.WafflePolygonPour?.failures?.(ctx.doc) || {}, ids = Object.keys(f), out = [];
+    if (!ids.length) return out;
+    const poured = new Set(WaffleCopper.regions(ctx.doc).map(r => r.polygon));
+    for (const id of ids) {
       const i = ctx.byId.get(id), x = f[id];
       if (!x || i?.kind !== "polygon") continue;
       const pts = (Array.isArray(i.points) ? i.points : i.outline || []).filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
       if (!pts.length) continue;
       const at = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
       const name = i.name || ((i.net || "unnamed") + " on " + i.layer);
-      out.push({objects: [i.id], at, net: i.net || null, value: 0, message: t("insights.pour.message", {name, reason: x.reason}), sig: ["pour", x.reason].join("|")});
+      out.push({objects: [i.id], at, net: i.net || null, value: 0, message: t(poured.has(id) ? "insights.pour.message" : "insights.pour.message_bare", {name, reason: x.reason}), sig: ["pour", x.reason].join("|")});
     }
     return out;
   }

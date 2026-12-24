@@ -283,6 +283,14 @@ module.exports = async function run(browser) {
     await page.evaluate(() => WaffleDock.reveal("pours"));
     await page.locator(".panel-pours button", {hasText: "Repour all"}).click();
     await page.waitForFunction(() => /^2 pours \(GND Top, GND Bot\) kept their previous copper and stay stale: a design rule could not be applied \(Wide gap/.test(document.querySelector(".panel-pours .pm-status").textContent));
+    // A stopped pour's row says it kept its copper only where it has some: a pour shelved and restored has none.
+    await page.evaluate(() => { const H = WaffleNavHost, id = H.doc().items.find(i => i.name === "GND Bot").id; H.select([id], id); });
+    const row = name => page.locator(".panel-pours .pm-row", {hasText: name}).locator(".pm-why").textContent({timeout: 20000});
+    assert.match(await row("GND Bot"), /^Kept its previous copper: a design rule could not be applied \(Wide gap/);
+    for (const name of ["Shelve", "Restore"]) await page.locator(".panel-pours .pm-actions").getByRole("button", {name, exact: true}).click();
+    await page.waitForFunction(() => /^The GND Bot pour has no copper: a design rule could not be applied \(Wide gap/.test(document.querySelector(".panel-pours .pm-status").textContent));
+    assert.match(await row("GND Bot"), /^No copper: a design rule could not be applied \(Wide gap/);
+    assert.match(await row("GND Top"), /^Kept its previous copper: a design rule could not be applied \(Wide gap/);
     assert.deepEqual(errors, []);
     console.log("PASS browser-pour-cutout: Active Bar flyout, P Y placement, copper void, Multi switch, guards, Pour Manager, Undo, what a stopped pour says");
   } finally {

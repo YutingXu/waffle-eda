@@ -56,6 +56,7 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.refilled": "refilled {time} ({ms})",
     "pours.never": "not refilled this session",
     "pours.failed": "Kept its previous copper: {reason}.",
+    "pours.failed_bare": "No copper: {reason}.",
     "pours.retry": "Retry",
     "pours.locked": "Locked",
     "pours.selected": "Pour",
@@ -198,7 +199,7 @@ globalThis.WafflePourManagerUI = (() => {
     meta.textContent = bits.join(" · ");
     // A library list row: the pour's line and meta stack in the row's text column.
     const text = el("div", null, "ui-row-text"); text.append(line, meta); node.append(text);
-    if (r.state === "failed") text.append(el("p", t("pours.failed", {reason: r.reason}), "pm-why"));
+    if (r.state === "failed") text.append(el("p", t(r.regions ? "pours.failed" : "pours.failed_bare", {reason: r.reason}), "pm-why"));
     node.onclick = e => {
       if (e.target.closest("button")) return;
       let ids = [r.id];

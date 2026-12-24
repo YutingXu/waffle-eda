@@ -8591,11 +8591,11 @@ globalThis.WafflePolygonPour=(()=>{
   // The editor's message after a run that committed with failed pours (else the given text).
   function repouredText(result,text){
     const f=result?.failed||[];
-    if(!f.length)return result?.blocked?.length?"Dependent pours kept their previous copper while an earlier pour needs a refill.":text;
+    if(!f.length)return result?.blocked?.length?"Dependent pours were not filled: an earlier pour needs a refill.":text;
     const name=x=>x.name||((x.net||"no net")+" on "+x.layer),one=f.length===1,regions=new Set((result.regions||[]).map(r=>r.polygon)),had=f.filter(x=>regions.has(x.id)).length;
     return (one?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
       (!had?(one?" has":" have")+" no copper: ":had<f.length?" were not filled: ":" kept "+(one?"its":"their")+" previous copper and stay"+(one?"s":"")+" stale: ")+f[0].reason+
-      (result.blocked?.length?". Dependent pours kept their previous copper too.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".");
+      (result.blocked?.length?". Dependent pours were not filled either.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".");
   }
   const seconds=ms=>ms>=1000?Math.round(ms/1000)+" s":Math.round(ms)+" ms";
   const failureText=e=>e instanceof RuleError?"a design rule could not be applied ("+e.message.slice(0,160)+")"

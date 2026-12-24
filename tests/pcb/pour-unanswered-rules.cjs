@@ -265,6 +265,12 @@ function commands() {
     assert.match(text, !had ? / no copper: / : had < out.failed.length ? / were not filled: / : / previous copper and stays? stale: /, name + ": only a pour that had copper keeps some: " + text);
     assert.deepEqual(out.failed.map(f => f.id).filter(id => !stale(c).includes(id)), [], name);
   }
+  // A pour that waits for a stopped one is not said to have kept copper it never had.
+  const w = board(); strip(w); follow(w); w.doc.items.push(pour("late", rect(25, 5, 35, 12), "VCC"));
+  const both = refill(w), late = refill(w, {only: ["late"]});
+  assert.deepEqual([both.failed.map(f => f.id), both.blocked, late.failed, late.blocked, WaffleCopper.regions(w.doc).length], [["top"], ["late"], [], ["late"], 0]);
+  assert.match(PP.repouredText(both, ""), /^The GND on Top pour has no copper: .*Wide gap.*\. Dependent pours were not filled either\.$/);
+  assert.equal(PP.repouredText(late, "Repoured"), "Dependent pours were not filled: an earlier pour needs a refill.");
   // The command stands where its pours cannot be run at all, and says so.
   const c = board(); refill(c); follow(c);
   const rules = globalThis.WaffleRules; globalThis.WaffleRules = undefined;
