@@ -2566,8 +2566,9 @@ globalThis.WaffleRules = (() => {
       // The pairs of a list that a rule can hold apart, at most most(rule). Each box grows by what the rules can ask of its
       // object beyond the least they ask of any, so that one wide rule does not widen the search around every object.
       const within=(list,most,visit,split)=>{
-        const rest=Math.max(0,...everyone.map(most)),asked=list.map(o=>namedBy(o).reduce((v,r)=>Math.max(v,most(r)),rest)),reach=asked.reduce((a,b)=>Math.min(a,b),Infinity);
-        const grown=list.map((o,i)=>{const e=asked[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;});
+        const rest=Math.max(0,...everyone.map(most)),asked=some.length?list.map(o=>{const l=namedBy(o);return l.length?l.reduce((v,r)=>Math.max(v,most(r)),rest):rest;}):null;
+        const reach=asked?asked.reduce((a,b)=>Math.min(a,b),Infinity):rest;
+        const grown=asked?list.map((o,i)=>{const e=asked[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;}):list;
         stats.candidates+=pairs(grown,reach,(a,b,i,j)=>visit(list[i],list[j],i,j),split);
       };
       if(pairedClearance){

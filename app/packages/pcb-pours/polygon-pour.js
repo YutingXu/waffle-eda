@@ -7533,10 +7533,10 @@ globalThis.WafflePolygonPour=(()=>{
   const BY_ROW="r";
   function* namedSteps(doc,defs,options,now,chunk){
     if(options.signatureVersion===4||options.traced)return;
-    const named=WaffleLayers.named(doc,defs,copperProject(doc,options)),byRow=Object.values(now)[0]?.endsWith(BY_ROW);
+    const list=polygons(doc),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),byRow=list.some(p=>now[p.id]?.endsWith(BY_ROW));
     if(!named&&!byRow)return;
     const {signed}=WaffleLayers,stored=storedSignatures(doc.pcbDrawing);
-    const all=polygons(doc).flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]]).filter(([,signature])=>typeof signature==="string");
+    const all=list.flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]]).filter(([,signature])=>typeof signature==="string");
     const open=all.filter(([id,signature])=>(named||!signature.endsWith(BY_ROW))&&signed.open(signature,now[id],doc)),old=[];
     if(open.length&&named)old.push(yield* writtenSteps(doc,defs,options,chunk));
     if(open.length&&byRow)old.push(yield* polygonSignatureSteps(doc,defs,{...options,traced:true,area:undefined,keepBasis:undefined,keepItemHashes:undefined},chunk));
