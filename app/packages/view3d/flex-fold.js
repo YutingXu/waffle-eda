@@ -273,19 +273,39 @@ globalThis.WaffleFlexFold = (() => {
     }
     if (pieces.some(p => !p.chain && solid(p.rings))) notes.push("A part of the board is not connected to the fixed part, so it stays flat.");
     for (const p of pieces) p.chain ??= [];
-    const inside = (p, q) => {
-      const [x, y] = p, b = q.box;
+    // Every vertex of a mesh asks for its piece: the edges of a piece lie in rows by height, and all edges in one index.
+    let edges = null;
+    const rowOf = (q, y) => Math.floor((y - q.box[1]) / (q.box[3] - q.box[1]) * (q.rows.length - 1));
+    function index() {
+      const all = [];
+      for (const q of pieces) {
+        const own = [];
+        eachEdge(q.rings, (a, b) => own.push({q, a, b, box:RF().geometry.box([a, b])}));
+        q.rows = Array.from({length:1 + Math.min(4096, own.length >> 1)}, () => []);
+        for (const e of own) for (let k = rowOf(q, e.box[1]), last = rowOf(q, e.box[3]); k <= last; k++) q.rows[k].push(e);
+        for (const e of own) all.push(e);
+      }
+      edges = globalThis.WaffleSpatial.create(all, e => e.box);
+    }
+    const inside = ([x, y], q) => {
+      const b = q.box;
       if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return false;
       let odd = false;
-      for (const r of q.rings) if (globalThis.WaffleGeometry.inRingAt(x, y, r)) odd = !odd;
+      for (const {a, b} of q.rows[rowOf(q, y)]) if (globalThis.WaffleGeometry.crosses(x, y, a[0], a[1], b[0], b[1])) odd = !odd;
       return odd;
     };
     // The piece a point lies in, or the nearest one for a point off the board or on an edge.
     P.piece = p => {
-      let best = null, near = Infinity;
+      if (!edges) index();
       for (const q of pieces) if (inside(p, q)) return q;
-      for (const q of pieces) eachEdge(q.rings, (a, b) => {const d = RF().geometry.segDist(p, a, b); if (d < near) {near = d; best = q;}});
-      return best;
+      for (let r = 0.01; ; r *= 8) {
+        let best = null, near = Infinity;
+        for (const e of r < 4 * span ? edges.query([p[0] - r, p[1] - r, p[0] + r, p[1] + r]) : pieces.flatMap(q => q.rows.flat())) {
+          const d = RF().geometry.segDist(p, e.a, e.b);
+          if (d < near) {near = d; best = e.q;}
+        }
+        if (near <= r || r >= 4 * span) return best;
+      }
     };
     return P;
   }
@@ -351,38 +371,47 @@ globalThis.WaffleFlexFold = (() => {
 
   // ---------------------------------------------------------------- mesh slicing
   // Split triangles along vertical planes (normal nx, ny; offset d: nx*x + ny*y = d), so the
-  // bend zones have vertices to curve. Only triangles whose box meets `box` are tested.
+  // bend zones have vertices to curve. Only triangles whose box meets `box` are cut; planes with one box follow each
+  // other, so that a triangle clear of a strip is passed over once.
   function slice(mesh, planes) {
-    let P = Array.from(mesh.positions), N = Array.from(mesh.normals), I = Array.from(mesh.indices);
+    const P = Array.from(mesh.positions), N = Array.from(mesh.normals), I = mesh.indices, out = [], groups = [];
+    for (const pl of planes) if (pl.box && pl.box === groups.at(-1)?.box) groups.at(-1).planes.push(pl); else groups.push({box:pl.box, planes:[pl]});
     const vert = (a, b, t) => {
       const k = P.length / 3;
       for (let c = 0; c < 3; c++) {P.push(P[a * 3 + c] + (P[b * 3 + c] - P[a * 3 + c]) * t); N.push(N[a * 3 + c] + (N[b * 3 + c] - N[a * 3 + c]) * t);}
       return k;
     };
-    for (const pl of planes) {
-      const out = [];
-      for (let i = 0; i < I.length; i += 3) {
-        const v = [I[i], I[i + 1], I[i + 2]];
-        if (pl.box) {
-          let lo = Infinity, hi = -Infinity, lo2 = Infinity, hi2 = -Infinity;
-          for (const k of v) {lo = Math.min(lo, P[k * 3]); hi = Math.max(hi, P[k * 3]); lo2 = Math.min(lo2, P[k * 3 + 1]); hi2 = Math.max(hi2, P[k * 3 + 1]);}
-          if (hi < pl.box[0] || lo > pl.box[2] || hi2 < pl.box[1] || lo2 > pl.box[3]) {out.push(...v); continue;}
-        }
-        const d = v.map(k => P[k * 3] * pl.nx + P[k * 3 + 1] * pl.ny - pl.d);
-        const pos = d.map(x => x > 1e-7), neg = d.map(x => x < -1e-7);
-        if (!(pos.some(Boolean) && neg.some(Boolean))) {out.push(...v); continue;}
-        // Rotate so vertex 0 is alone on its side (or the zero vertex sits between).
-        let r = 0;
-        for (let k = 0; k < 3; k++) {const s = k => pos[k] ? 1 : neg[k] ? -1 : 0, a = s(k), b = s((k + 1) % 3), c = s((k + 2) % 3); if (a !== 0 && a !== b && a !== c) {r = k; break;}}
-        const a = v[r], b = v[(r + 1) % 3], c = v[(r + 2) % 3], da = d[r], db = d[(r + 1) % 3], dc = d[(r + 2) % 3];
-        if (Math.abs(db) <= 1e-7) {const m = vert(a, c, da / (da - dc)); out.push(a, b, m, b, c, m); continue;}
-        if (Math.abs(dc) <= 1e-7) {const m = vert(a, b, da / (da - db)); out.push(a, m, c, m, b, c); continue;}
-        const m1 = vert(a, b, da / (da - db)), m2 = vert(a, c, da / (da - dc));
-        out.push(a, m1, m2, m1, b, c, m1, c, m2);
-      }
-      I = out;
+    const clear = (box, a, b, c) => box && (Math.max(P[a * 3], P[b * 3], P[c * 3]) < box[0] || Math.min(P[a * 3], P[b * 3], P[c * 3]) > box[2] ||
+      Math.max(P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]) < box[1] || Math.min(P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]) > box[3]);
+    const reach = (pl, v) => P[v * 3] * pl.nx + P[v * 3 + 1] * pl.ny - pl.d, sideOf = d => d > 1e-7 ? 1 : d < -1e-7 ? -1 : 0;
+    function whole(pl, a, b, c) {
+      const da = reach(pl, a), db = reach(pl, b), dc = reach(pl, c);
+      return !(Math.max(da, db, dc) > 1e-7 && Math.min(da, db, dc) < -1e-7) || clear(pl.box, a, b, c);
     }
-    return {positions:new Float32Array(P), normals:new Float32Array(N), indices:new Uint32Array(I)};
+    // The parts of triangle a, b, c on both sides of a plane, added to list.
+    function cut(list, pl, a, b, c) {
+      if (whole(pl, a, b, c)) {list.push(a, b, c); return;}
+      let da = reach(pl, a), db = reach(pl, b), dc = reach(pl, c);
+      const p = sideOf(da), q = sideOf(db), r = sideOf(dc);
+      // Turned so that a is alone on its side, or b or c on the plane.
+      if (!p || p === q || p === r) if (q && q !== r && q !== p) [a, b, c, da, db, dc] = [b, c, a, db, dc, da]; else [a, b, c, da, db, dc] = [c, a, b, dc, da, db];
+      if (Math.abs(db) <= 1e-7) {const m = vert(a, c, da / (da - dc)); list.push(a, b, m, b, c, m); return;}
+      if (Math.abs(dc) <= 1e-7) {const m = vert(a, b, da / (da - db)); list.push(a, m, c, m, b, c); return;}
+      const m1 = vert(a, b, da / (da - db)), m2 = vert(a, c, da / (da - dc));
+      list.push(a, m1, m2, m1, b, c, m1, c, m2);
+    }
+    for (let i = 0; i < I.length; i += 3) {
+      let list = null;
+      for (const g of groups) if (!clear(g.box, I[i], I[i + 1], I[i + 2])) for (const pl of g.planes) {
+        if (!list && whole(pl, I[i], I[i + 1], I[i + 2])) continue;
+        const next = [];
+        list ??= [I[i], I[i + 1], I[i + 2]];
+        for (let k = 0; k < list.length; k += 3) cut(next, pl, list[k], list[k + 1], list[k + 2]);
+        list = next;
+      }
+      if (list) for (const v of list) out.push(v); else out.push(I[i], I[i + 1], I[i + 2]);
+    }
+    return {positions:new Float32Array(P), normals:new Float32Array(N), indices:new Uint32Array(out)};
   }
   // Where the strips are cut to follow the bend: every ~7.5 degrees of the full angle, at least 6 times.
   // The offsets are across the strip from its centre line.
@@ -392,8 +421,8 @@ globalThis.WaffleFlexFold = (() => {
   }
   function planesOf(P) {
     return P.pieces.filter(p => p.strip != null && p.chain.length).flatMap(({strip, box}) => {
-      const b = P.bends[strip], n = [b.axis.normal[0], -b.axis.normal[1]], d = n[0] * b.a[0] - n[1] * b.a[1];
-      return offsets(b).map(s => ({nx:n[0], ny:n[1], d:d + s, box:[box[0] - 0.1, -box[3] - 0.1, box[2] + 0.1, -box[1] + 0.1]}));
+      const b = P.bends[strip], n = [b.axis.normal[0], -b.axis.normal[1]], d = n[0] * b.a[0] - n[1] * b.a[1], round = [box[0] - 0.1, -box[3] - 0.1, box[2] + 0.1, -box[1] + 0.1];
+      return offsets(b).map(s => ({nx:n[0], ny:n[1], d:d + s, box:round}));
     });
   }
   function cutSegment(P, a, b) {
@@ -413,8 +442,15 @@ globalThis.WaffleFlexFold = (() => {
   function prepared(part, P) {
     let c = sliced.get(part.positions);
     if (c && c.plan === P) return c;
-    const g = slice(part, planesOf(P)), n = g.positions.length / 3, chains = new Array(n);
-    for (let v = 0; v < n; v++) chains[v] = chainAt(P, [g.positions[v * 3], -g.positions[v * 3 + 1]]);
+    const g = slice(part, planesOf(P)), n = g.positions.length / 3, chains = new Array(n), known = new Map();
+    // The faces that meet at a place share it.
+    for (let v = 0; v < n; v++) {
+      const x = g.positions[v * 3], y = g.positions[v * 3 + 1];
+      let column = known.get(x);
+      if (!column) known.set(x, column = new Map());
+      if (!column.has(y)) column.set(y, chainAt(P, [x, -y]));
+      chains[v] = column.get(y);
+    }
     c = {plan:P, g, chains, walls:part.kind === "board" ? Float32Array.from(chains, (_, v) => Math.abs(g.normals[v * 3 + 2]) < 0.5 ? 1 : 0) : null};
     sliced.set(part.positions, c);
     return c;

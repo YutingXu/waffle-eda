@@ -90,6 +90,19 @@ function board(bends){
   near(area,100,1e-4,"slicing keeps area");assert.ok(out.indices.length/3>=6);
   for(let i=0;i<out.indices.length;i+=3){const xs=[0,1,2].map(k=>out.positions[out.indices[i+k]*3]);assert.ok(!(Math.min(...xs)<3-1e-5&&Math.max(...xs)>3+1e-5),"no triangle straddles a cut");}
 }
+// The first fold asks each vertex for its piece: it looks at the edges near it, not at the whole outline.
+{
+  const G=globalThis.WaffleGeometry,W=globalThis.Waffle,looks=n=>{
+    const doc=board([{a:[50,-1],b:[50,31],angle:90,radius:3,name:"B"}]),wave=k=>+(100*k/n).toFixed(4);
+    doc.outline=[...Array.from({length:n+1},(_,k)=>[wave(k),k%2*.05]),...Array.from({length:n+1},(_,k)=>[wave(n-k),30+k%2*.05])];
+    const project={name:"Wave",documents:[doc],library:[]},parts=WaffleSTEP.mesh(WaffleSTEP.model(project,doc,{})).parts;F.plan(doc,new Map());
+    let count=0;
+    globalThis.WaffleGeometry={...G,inRingAt:(x,y,r)=>{count+=r.length;return G.inRingAt(x,y,r);},crosses:(...a)=>{count++;return G.crosses(...a);}};
+    globalThis.Waffle={...W,nearSegment:(...a)=>{count++;return W.nearSegment(...a);}};
+    try{const vertices=F.fold(parts,{doc,project,t:1}).reduce((v,p)=>v+p.positions.length/3,0);return count/vertices;}finally{globalThis.WaffleGeometry=G;globalThis.Waffle=W;}
+  };
+  const few=looks(100),many=looks(800);assert.ok(few>0&&many<60,"edges looked at for each vertex: "+few+" on 200 points, "+many+" on 1600");
+}
 // Folding a real mesh: board bodies curve, components follow.
 {
   const project=A.project("Fold"),doc=board([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]);
