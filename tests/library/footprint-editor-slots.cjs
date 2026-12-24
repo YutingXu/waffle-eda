@@ -192,6 +192,7 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
     registerAction() {}, addRenderer() {}, on() {}
   };
   globalThis.WaffleNavHost = {
+    in3D: () => false,
     ui: {
       section(parent, title) { const s = doc.createElement("section"); s.append(WaffleNavCommon.el("h3", title)); parent.append(s); return s; },
       row() {}, button: (t, fn) => WaffleNavCommon.button(t, fn)
