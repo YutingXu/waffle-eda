@@ -431,8 +431,10 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual(stack.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Plane"], ["Inner 2", "Signal"], ["Bottom", "Signal"]]);
   assert.equal(board.thickness, 1.6);
   const rules = WaffleRules.stored(board, project);
-  assert.deepEqual(rules.defaults, {clearance: .2, trackWidth: .25});
-  assert.deepEqual(rules.nets, {GND: {clearance: .3, trackWidth: .5}, VCC: {clearance: .3, trackWidth: .5}});
+  // The board's min_track_width is the limit; a class's track width is what new tracks get.
+  assert.deepEqual(rules.defaults, {clearance: .2, trackWidth: .15});
+  assert.deepEqual(rules.nets, {GND: {clearance: .3, trackWidth: .15}, VCC: {clearance: .3, trackWidth: .15}});
+  assert.deepEqual(["GND", "SIG"].map(net => WaffleRules.query(board, "width", {net}, {project}).preferred), [.5, .25]);
   const limits = WaffleRules.resolver(board,{project}).viaLimits;
   assert.deepEqual([limits("GND").diameter,limits("GND").drill,limits("GND").minDrill],[.8,.4,0]);
   assert.equal(board.sourcePourSignature, WafflePCBPours.signature(board, defs), "project net classes retain a verified source pour");

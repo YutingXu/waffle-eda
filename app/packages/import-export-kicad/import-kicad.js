@@ -330,7 +330,16 @@ globalThis.WaffleKiCadImport = (() => {
       (r.type==="holeSize"||r.type==="annularRing")&&R.kit.allScope(r.scope) ?
         {...r, scope:pad, origin:{kind:"default",key:r.id}} : r);
   }
-  function setClassRules(doc, defaults, overrides, classes, members, audit) {
+  const limit = n => typeof n === "number" && n >= 0 && n <= 1000 ? F().geom.r6(n) : null;
+  // KiCad's board-wide hole clearance: the Hole cells of every clearance rule. A net class or custom
+  // clearance never reaches a bare hole, so the rule's own gap does not apply there.
+  function holeCells(gap) {
+    if (gap == null) return null;
+    const {clearanceKinds, clearanceKey} = globalThis.WaffleRules;
+    return Object.fromEntries(clearanceKinds.filter(k => k.key !== "hole").map(k => [clearanceKey(k.key, "hole"), gap]));
+  }
+  // board: {minimumWidth, holeClearance}, the board-wide limits its file or project states.
+  function setClassRules(doc, defaults, overrides, classes, members, audit, board = {}) {
     const R=globalThis.WaffleRules, set=R.migrate(F().rulesFrom(defaults,overrides));
     set.list=classRuleList(set);
     // A KiCad class describes new routing. Keep the named scope so re-export
@@ -347,10 +356,20 @@ globalThis.WaffleKiCadImport = (() => {
     const normalized=restoreRuleOrigins(R.normalize(set),set.list);
     for(const rule of normalized.list)if(R.kit.allScope(rule.scope)&&!rule.id.startsWith("KiCadViaClass-"))
       rule.origin={kind:"default",key:rule.id};
-    // A KiCad class track width is the width new tracks get: the width rule's preferred value. Only a
-    // width the source gave: the board-wide rule keeps the importer's stock default untouched.
-    for(const rule of normalized.list)if(rule.type==="width"&&rule.preferred==null&&rule.min>0&&(!R.kit.allScope(rule.scope)||defaults?.trackWidth>0))rule.preferred=rule.min;
-    F().setClassRules(doc,defaults,overrides,audit,normalized);
+    // A KiCad class track width is the width new tracks get, which its DRC never checks: the width rule's
+    // preferred value. The minimum is the board's own. Only a width the source gave: the board-wide rule
+    // otherwise keeps the importer's stock default, under the board's minimum when the source has one.
+    const objects=holeCells(board.holeClearance);
+    for(const rule of normalized.list){
+      if(rule.type==="clearance"&&objects)rule.objects={...objects};
+      if(rule.type!=="width")continue;
+      if(!R.kit.allScope(rule.scope)||defaults?.trackWidth>0){
+        rule.preferred=Math.max(rule.preferred??rule.min,board.minimumWidth??0);
+        rule.min=board.minimumWidth??0;
+      }else if(board.minimumWidth!=null)rule.min=board.minimumWidth;
+    }
+    F().setClassRules(doc,defaults,overrides,audit,R.normalize(normalized));
+    restoreRuleOrigins(doc.rules,normalized.list);
     applyBoardExpansions(doc,boardExpansions.get(doc));
   }
   const className = s => typeof s === "string" && s.length <= 128 && !!s && s === s.trim() && s !== "__proto__";
@@ -648,7 +667,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
       }
       const netClasses=Object.fromEntries(Object.entries(members).map(([name,nets])=>[name,[...nets]]));
-      setClassRules(doc,byName.Default,overrides,byName,netClasses,audit);
+      setClassRules(doc,byName.Default,overrides,byName,netClasses,audit,{minimumWidth:limit(num(val(one(t,"setup"),"trace_min"),NaN))});
       classRecords(doc,netClasses);
     }
     if (!libraryFootprint) {
@@ -1348,9 +1367,10 @@ globalThis.WaffleKiCadImport = (() => {
     let j;
     try { j = JSON.parse(text); } catch { throw Error("The project file is not valid JSON."); }
     const ns = j?.net_settings || {}, classes = Array.isArray(ns.classes) ? ns.classes : [];
+    const limits=j?.board?.design_settings?.rules;
     const project={name:F().stem(name),classes:F().dict(),assignments:F().dict(),patterns:[],
-      minimumDiameter:dimension(j?.board?.design_settings?.rules?.min_via_diameter),
-      edgeClearance:dimension(j?.board?.design_settings?.rules?.min_copper_edge_clearance)};
+      minimumDiameter:dimension(limits?.min_via_diameter),edgeClearance:dimension(limits?.min_copper_edge_clearance),
+      minimumWidth:limit(limits?.min_track_width),holeClearance:limit(limits?.min_hole_clearance),minimumClearance:limit(limits?.min_clearance)};
     for (const c of classes) {
       if (!className(c?.name)) continue;
       project.classes[c.name]={clearance:+c.clearance,trackWidth:+c.track_width,viaDiameter:+c.via_diameter,viaDrill:+c.via_drill};
@@ -1404,12 +1424,13 @@ globalThis.WaffleKiCadImport = (() => {
       audit.record("project-setting", "dropped", "net_settings/" + key, null, unsupported);
     for (const key of Object.keys(object(json))) if (!["net_settings", "meta", "board"].includes(key))
       audit.record("project-setting", "dropped", key, null, unsupported);
-    const board = object(json?.board);
+    const board = object(json?.board), classRules = project.classes.Default != null;
     for (const key of Object.keys(board)) if (key !== "design_settings") audit.record("board-setting", "dropped", "board/" + key, null, unsupported);
     for (const [key, v] of Object.entries(object(board.design_settings))) {
       if (key === "meta") continue;
       if(key==="rules"&&v&&typeof v==="object")for(const [rule,value] of Object.entries(object(v))){
-        const kept=selectedBoards&&(rule==="min_via_diameter"&&(value===0||project.minimumDiameter!=null)||rule==="min_copper_edge_clearance"&&project.edgeClearance!=null);
+        const kept=selectedBoards&&(rule==="min_via_diameter"&&(value===0||project.minimumDiameter!=null)||rule==="min_copper_edge_clearance"&&project.edgeClearance!=null||
+          classRules&&(rule==="min_track_width"&&project.minimumWidth!=null||rule==="min_hole_clearance"&&project.holeClearance!=null));
         audit.record("board-rule",kept?"kept":"dropped","board/design_settings/rules/"+rule,null,kept?undefined:
           rule==="min_via_diameter"?"The minimum via diameter needs a selected board and a valid millimetre length.":
           rule==="min_through_hole_diameter"?"The board minimum excludes laser microvias, which this import cannot distinguish.":"This KiCad project constraint has no imported native rule.");
@@ -1419,22 +1440,70 @@ globalThis.WaffleKiCadImport = (() => {
     if (!selectedBoards) audit.note("The selected files contain no linked board to receive these project rules.");
   }
 
-  // KiCad applies later custom rules first. Translate exact class, net and
-  // via-type predicates; diagnose any other conditions at the constraint.
+  // KiCad applies later custom rules first. A condition translates when it is a list of terms joined
+  // by &&, each about one side (A or B) and made of exact class, net and object-type tests; anything
+  // else (geometry, wildcards, the Default class) is diagnosed at the constraint.
+  // KiCad's Track type covers arc tracks.
+  const CONDITION_KINDS={via:'kind = "via"',track:'(kind = "track" or kind = "arc")',pad:'kind = "pad"',zone:'kind = "polygon"'};
+  function conditionTerms(condition) {
+    const tokens=condition.match(/'[^'\\]*'|\|\||&&|[!=]=|[!()]|[AB]\.\w+|\S/gi)||[];
+    let at=0;
+    const fail=()=>{throw Error("condition");}, take=t=>tokens[at]===t&&++at>0, need=t=>take(t)||fail();
+    const text=()=>/^'.*'$/.test(tokens[at]??"")?tokens[at++].slice(1,-1):fail();
+    function atom() {
+      const field=/^([AB])\.(\w+)$/i.exec(tokens[at++]??"")||fail(), side=field[1].toUpperCase(), name=field[2].toLowerCase();
+      let equal=true, value;
+      if(name==="hasnetclass"){need("(");value=text();need(")");}
+      else{equal=take("==")||!need("!=");value=text();}
+      if(name==="type"){
+        const kind=CONDITION_KINDS[value.toLowerCase()]??fail();
+        return {side,query:(equal?"":"not ")+kind,via:equal&&kind===CONDITION_KINDS.via};
+      }
+      const kind=name==="netclass"||name==="hasnetclass"?"netclass":name==="netname"||name==="net"?"net":fail();
+      // A wildcard, or a net name an object without a net would have to answer for, has no exact native test.
+      if(!value||value!==value.trim()||value.length>(kind==="netclass"?128:512)||value==="__proto__"||
+         kind==="netclass"&&value==="Default"||/[*?]/.test(value)||!equal&&kind==="net")fail();
+      const test=globalThis.WaffleDesignQueryRecord.selector(kind,value).source.replace(/^object (where )?/,"");
+      return {side,query:(equal?"":"not ")+test,net:kind==="net",selector:equal?{kind,value}:null};
+    }
+    function unary() {
+      if(take("(")){const inner=any();need(")");return inner;}
+      if(!take("!"))return [atom()];
+      const inner=joined(unary()," and ");
+      return inner.net?fail():[{side:inner.side,query:"not ("+inner.query+")"}];
+    }
+    // Terms joined into one test. Both sides in one "or" or "not" cannot be split between two scopes.
+    function joined(terms,word) {
+      if(terms.length===1)return terms[0];
+      if(terms.some(t=>t.side!==terms[0].side))fail();
+      return {side:terms[0].side,net:terms.some(t=>t.net),query:"("+terms.map(t=>t.query).join(word)+")"};
+    }
+    function all() { const terms=unary(); while(take("&&"))terms.push(...unary()); return terms; }
+    function any() {
+      const options=[all()];
+      while(take("||"))options.push(all());
+      return options.length===1?options[0]:[joined(options.map(terms=>joined(terms," and "))," or ")];
+    }
+    try{const terms=any();return at===tokens.length?terms:null;}catch(e){if(e.message!=="condition")throw e;return null;}
+  }
+  // {scope, scope2, via}: the two sides of a pair rule, and the first side without its own
+  // "is a via" test as routing sizes and holes take it (null: not one class, net or board-wide).
   function customScope(condition) {
-    if (condition==null) return {scope:{kind:"all"},via:false};
-    if (typeof condition!=="string") return null;
-    const predicates=condition.split(/\s*&&\s*/).map(part=>part.trim()), type=/^A\.Type\s*==\s*'Via'$/i;
-    const via=predicates.some(part=>type.test(part)), filter=predicates.filter(part=>!type.test(part));
-    if(!filter.length&&via)return {scope:{kind:"all"},via};
-    if(filter.length!==1)return null;
-    const field=/^A\.(NetClass|NetName|Net)\s*==\s*'([^'\\]+)'$/i.exec(filter[0]);
-    const method=/^A\.hasNetclass\(\s*'([^'\\]+)'\s*\)$/i.exec(filter[0]);
-    if(!field&&!method)return null;
-    const value=field?.[2]??method[1],kind=method||field[1].toLowerCase()==="netclass"?"netclass":"net";
-    if(value!==value.trim()||value.length>(kind==="netclass"?128:512)||value==="__proto__"||
-       kind==="netclass"&&value==="Default"||/[*?]/.test(value))return null;
-    return {scope:{kind,value},via};
+    if(condition!=null&&typeof condition!=="string")return null;
+    const terms=condition==null?[]:conditionTerms(condition);
+    if(!terms)return null;
+    const Q=globalThis.WaffleDesignQueryRecord;
+    const side=name=>{
+      const own=terms.filter(t=>t.side===name);
+      if(!own.length)return {kind:"all"};
+      if(own.length===1&&own[0].selector)return own[0].selector;
+      const source="object where "+own.map(t=>t.query).join(" and ");
+      return source.length<=Q.sourceLimit?Q.create(source):null;
+    };
+    const scope=side("A"),scope2=side("B"),rest=terms.filter(t=>!t.via);
+    if(!scope||!scope2)return null;
+    const single=scope2.kind==="all"&&(rest.length?rest.length===1&&rest[0].selector:{kind:"all"});
+    return {scope,scope2,single:single||null,via:rest.length<terms.length};
   }
   function readCustomRules(name,text,sink) {
     const tree=WaffleSexpr.parse("(custom-rules\n"+text+"\n)",{comments:true});
@@ -1443,29 +1512,50 @@ globalThis.WaffleKiCadImport = (() => {
     audit?.children(tree);
     return {documents:[],library:[],notes:[],kicadRules:{entries,audit}};
   }
-  function applyCustomRules(board,source,minimumDiameter) {
+  function applyCustomRules(board,source,project) {
+    const minimumDiameter=project?.minimumDiameter, objects=holeCells(project?.holeClearance);
     const R=globalThis.WaffleRules, set=board&&R.migrate(board.rules), list=[], notes=F().notebook();
     let priority=1;
     // A constraint the project file already sets (a net class's via sizes, the board's via minimum) is
     // read once: a rules file KiCad or Waffle wrote may repeat it, and reading it twice grew the rule book.
     const Q=globalThis.WaffleDesignQueryRecord, where=s=>s?.source??Q.fromSelector(s).source;
-    const project=board?[...set.list,...(minimumDiameter!=null?[{type:"viaStyle",scope:{kind:"all"},diameterMin:minimumDiameter}]:[])]:[];
-    const known=(type,scope,fields)=>project.some(r=>r.type===type&&where(r.scope)===where(scope)&&Object.entries(fields).every(([k,v])=>v==null||r[k]===v));
-    function add(type,scope,fields){
-      if(known(type,scope,fields))return;
+    const stated=board?[...set.list,...(minimumDiameter!=null?[{type:"viaStyle",scope:{kind:"all"},diameterMin:minimumDiameter}]:[])]:[];
+    const known=(type,scope,fields)=>stated.find(r=>r.type===type&&where(r.scope)===where(scope)&&Object.entries(fields).every(([k,v])=>
+      v==null||(k==="scope2"?where(r[k])===where(v):k==="objects"||r[k]===v)));
+    const raised=new Set();
+    function add(type,scope,fields,name){
+      const same=known(type,scope,fields);
+      if(same){
+        // The repeated class rule takes the custom rule's place in the order, above the custom rules before it.
+        if((type==="clearance"||type==="width")&&!raised.has(same.id)){raised.add(same.id);list.push({...same,priority:priority++});}
+        return;
+      }
       const id="KiCadConstraint-"+priority;
-      list.push(makeRule(id,"KiCad custom constraint "+priority,type,priority++,scope,fields));
+      list.push(makeRule(id,name||"KiCad custom constraint "+priority,type,priority++,scope,fields));
+    }
+    // A width constraint without a preferred width keeps the one each class routes with.
+    function addWidth(scope,{min,opt,max}){
+      const fit=v=>v==null?null:Math.min(Math.max(v,min??0),max??Infinity);
+      const limits=preferred=>({min:min??project?.minimumWidth??0,preferred:fit(preferred),max:max??null});
+      const widths=set.list.filter(r=>r.type==="width");
+      if(opt>0)add("width",scope,limits(opt));
+      else if(scope.kind==="all")for(const r of widths)add("width",r.scope,limits(r.preferred));
+      else{
+        const net=scope.kind==="net"?scope.value:set.netClasses?.[scope.value]?.[0];
+        const own=widths.find(r=>{const s=Q.toSelector(r.scope);return s?.kind==="all"||s?.kind==="net"&&s.value===net;});
+        add("width",scope,limits(own?.preferred));
+      }
     }
     for(const entry of [...source?.entries||[]].reverse()){
-      const audit=source.audit, scope=customScope(val(entry,"condition")), layer=one(entry,"layer"), severity=val(entry,"severity");
-      const unsupportedScope=layer?"layer":severity&&severity!=="error"?"severity":!scope||all(entry,"condition").length>1?"condition":null;
+      const audit=source.audit, sides=customScope(val(entry,"condition")), layer=one(entry,"layer"), severity=val(entry,"severity");
+      const unsupportedScope=layer?"layer":severity&&severity!=="error"?"severity":!sides||all(entry,"condition").length>1?"condition":null;
       audit?.children(entry,audit.address(entry));
       for(const c of all(entry,"constraint")){
         let reason, approximation;
-        const kind=c[1], isDiameter=kind==="via_diameter", isHole=kind==="hole_size";
+        const kind=c[1], isDiameter=kind==="via_diameter", isHole=kind==="hole_size", isGap=kind==="clearance", isWidth=kind==="track_width";
         if(!board)reason="No uniquely matching selected .kicad_pcb board.";
-        else if(!isDiameter&&!isHole)reason="Unsupported custom constraint: "+kind+".";
-        else if(unsupportedScope)reason="Unsupported custom rule "+unsupportedScope+".";
+        else if(!isDiameter&&!isHole&&!isGap&&!isWidth)reason="Unsupported custom constraint: "+kind+".";
+        else if(unsupportedScope||!isGap&&(!sides.single||isWidth&&sides.via))reason="Unsupported custom rule "+(unsupportedScope??"condition")+".";
         else if(list.length+set.list.length>=4998)reason="The native rule book limit was reached.";
         else{
           const lengths=F().dict();
@@ -1478,21 +1568,25 @@ globalThis.WaffleKiCadImport = (() => {
           }
           const {min,opt,max}=lengths;
           const floor=isDiameter&&minimumDiameter!=null&&(min!=null||max!=null)?Math.max(minimumDiameter,min??0):min;
-          if(Object.keys(lengths).length===0||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
+          if(Object.keys(lengths).length===0||isGap&&min==null||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
           if(!reason){
-            if(isDiameter){
-              if(floor!=null||max!=null)add("viaStyle",scope.scope,{diameterMin:floor,diameterMax:max});
-              if(opt>0)add("viaStyle",scope.scope,{diameterPreferred:opt});
+            const scope=sides.single;
+            if(isGap)add("clearance",sides.scope,{scope2:sides.scope2,gap:Math.max(min,project?.minimumClearance??0),objects},String(entry[1]??"").trim().slice(0,120));
+            else if(isWidth)addWidth(scope,lengths);
+            else if(isDiameter){
+              if(floor!=null||max!=null)add("viaStyle",scope,{diameterMin:floor,diameterMax:max});
+              if(opt>0)add("viaStyle",scope,{diameterPreferred:opt});
             }else{
-              const holes=scope.via?Q.create(Q.fromSelector(scope.scope).source.replace(/^object/,"via")):scope.scope;
+              const holes=sides.via?Q.create(Q.fromSelector(scope).source.replace(/^object/,"via")):scope;
               if(min!=null||max!=null)add("holeSize",holes,{min:min??0,max:max??null});
-              if(opt>0)add("viaStyle",scope.scope,{holePreferred:opt});
-              if(!scope.via&&max!=null)approximation="Native hole maximums use the minor diameter for slots.";
+              if(opt>0)add("viaStyle",scope,{holePreferred:opt});
+              if(!sides.via&&max!=null)approximation="Native hole maximums use the minor diameter for slots.";
             }
           }
         }
         audit?.record("custom constraint",reason?"dropped":approximation?"approximated":"kept",c,null,reason??approximation);
-        if(reason)notes.add(reason);
+        // A clearance left out can be an isolation distance: name it, not only its kind.
+        if(reason)notes.add(isGap&&board?"Clearance rule "+JSON.stringify(String(entry[1]??""))+" ("+c.slice(2).filter(isL).map(f=>f.join(" ")).join(", ")+") was not imported: "+reason:reason);
       }
     }
     if(!board)return;
@@ -1503,9 +1597,9 @@ globalThis.WaffleKiCadImport = (() => {
     // The source owns via limits. A stock drill minimum supplied while opening
     // board artwork is unrelated to the selected KiCad constraint.
     const previous=board.rules?.list??[];
-    const existing=classRuleList(set);
-    for(const rule of existing)if(rule.type==="viaStyle"||rule.type==="holeSize")rule.priority+=priority+1;
-    board.rules=restoreRuleOrigins(R.normalize({...set,list:[...list,...existing]}),[...existing,...previous]);
+    const existing=classRuleList(set).filter(rule=>!raised.has(rule.id));
+    for(const rule of existing)if(["viaStyle","holeSize","clearance","width"].includes(rule.type))rule.priority+=priority+1;
+    board.rules=restoreRuleOrigins(R.normalize({...set,list:[...list,...existing]}),[...list,...existing,...previous]);
   }
 
   // ------------------------------------------------------------ entry points
@@ -1692,7 +1786,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
         if (defaults || Object.keys(overrides).length) {
           checkFillBeforeRules(board);
-          setClassRules(board,defaults,overrides,project.classes,members,evidence);
+          setClassRules(board,defaults,overrides,project.classes,members,evidence,project);
           classRecords(board, members);
           board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(overrides).length + " net override(s).");
         }
@@ -1707,16 +1801,16 @@ globalThis.WaffleKiCadImport = (() => {
       for(const z of zones)z.boardClearance=project.edgeClearance;
       edged.add(board);
     }
-    const handled=new Set(), minimumDiameter=project?.minimumDiameter;
+    const handled=new Set();
     for(const [key,sources] of customByName){
       const board=sources.length===1?boardsByName.get(key):null;
       checkFillBeforeRules(board);
-      for(const source of sources)applyCustomRules(board,source,minimumDiameter);
+      for(const source of sources)applyCustomRules(board,source,project);
       if(board)handled.add(board);
     }
-    if(minimumDiameter!=null)for(const board of docs)if(board.kind==="pcb"&&!handled.has(board)){
+    if(project?.minimumDiameter!=null)for(const board of docs)if(board.kind==="pcb"&&!handled.has(board)){
       checkFillBeforeRules(board);
-      applyCustomRules(board,null,minimumDiameter);
+      applyCustomRules(board,null,project);
     }
     for (const [board, originalRules] of verifiedFills) if (board.rules !== originalRules || edged.has(board))
       board.sourcePourSignature = pours.signature(board, definitions);

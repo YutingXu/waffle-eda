@@ -771,6 +771,8 @@ const PROJECT = {
   "kicad_pro/net_settings/netclass_assignments":{locate:() => ({}), fields:{"*":{held:(v, t, e, ctx, name) => (ctx.model.signals?.nets?.[name]?.tags || []).includes(v)}}},
   "kicad_pro/net_settings/netclass_patterns":{locate:() => null, fields:{"*":{reason:/expression is applied/i}}},
   "kicad_pro/board/design_settings/rules":{locate:() => ({}), fields:{
+    min_track_width:{held:(v, t, e, ctx) => rule(ctx, "width", r => scopeAll(r) && near(r.min, v))},
+    min_hole_clearance:{held:(v, t, e, ctx) => rule(ctx, "clearance", r => scopeAll(r) && near(r.objects?.["poly-hole"], v))},
     min_via_diameter:{held:(v, t, e, ctx) => rule(ctx, "viaStyle", r => scopeAll(r) && near(r.diameterMin, v))},
     min_copper_edge_clearance:{held:(v, t, e, ctx) => ctx.pcb.every(d => d.items.filter(i => i.kind === "polygon").every(i => near(i.boardClearance, v)))}
   }}

@@ -284,7 +284,8 @@ assert.ok(back.project.rules, "rules back from the .kicad_pro");
 const rq = (doc, p, type, net) => R.query(doc, type, {net}, {project: p});
 for (const net of ["VDD", "GND"]) {
   assert.equal(rq(b2, back.project, "clearance", net).gap, rq(board, project, "clearance", net).gap, net + " clearance");
-  assert.equal(rq(b2, back.project, "width", net).min, .5, net + " width (KiCad's class width is the preferred width)");
+  assert.equal(rq(b2, back.project, "width", net).preferred, .5, net + " width (KiCad's class width is the preferred width)");
+  assert.equal(rq(b2, back.project, "width", net).min, pro.board.design_settings.rules.min_track_width, net + " minimum width is the board's");
 }
 assert.equal(rq(b2, back.project, "clearance", "FILTER").gap, .2, "default class");
 // Text and the dimension texts' labels survive as board text.
@@ -932,4 +933,70 @@ if (at >= 0) {
     if (ruled) console.log("  net class clearance and width equal on " + ruled + " nets");
   }
   console.log("PASS " + found.length + " real KiCad boards round trip");
+}
+
+// A mains board's rules: a class width is no minimum, a bare hole keeps the board's hole clearance, and
+// custom clearances between classes (an isolation distance) reach the design check.
+{
+  for (const f of ["design-query", "drc-pours"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const pcb = gap => `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+    (net 0 "") (net 1 "HV") (net 2 "SEC") (net 3 "PRI") (net 4 "SEC2")
+    (gr_rect (start 0 0) (end 40 30) (layer "Edge.Cuts") (stroke (width 0.1) (type solid)))
+    (segment (start 5 5) (end 15 5) (width 0.5) (layer "F.Cu") (net 1))
+    (segment (start 5 7.4) (end 15 7.4) (width 0.5) (layer "F.Cu") (net 2))
+    (segment (start 5 3.8) (end 15 3.8) (width 0.5) (layer "F.Cu") (net 3))
+    (segment (start 20 5) (end 30 5) (width 0.1) (layer "F.Cu") (net 4))
+    (via (at 17 23) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1))
+    (footprint "M:Hole" (layer "F.Cu") (at 10 20) (property "Reference" "H1" (at 0 0) (layer "F.SilkS"))
+      (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Cu" "*.Mask")))
+    (zone (net 1) (net_name "HV") (layer "B.Cu") (name "HV pour") (connect_pads (clearance 0.4)) (min_thickness 0.2)
+      (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 4 14) (xy 20 14) (xy 20 26) (xy 4 26)))
+      (filled_polygon (layer "B.Cu") (pts (xy ${11.5 + gap} 14) (xy 20 14) (xy 20 26) (xy ${11.5 + gap} 26)))))`;
+  const classes = [["Default", .2, .25], ["P_HV", .6, 1], ["P_SIG", .2, .3], ["S_HI", .4, 1.5], ["S_SIG", .2, .3]].map(([name, clearance, track_width]) => ({name, clearance, track_width}));
+  const pro = limits => JSON.stringify({board: {design_settings: {rules: limits}}, net_settings: {classes, netclass_assignments: {HV: "P_HV", PRI: "P_SIG", SEC: "S_HI", SEC2: "S_SIG"}}});
+  const dru = `(version 1)
+    (rule "loose" (condition "A.NetName == 'SEC2'") (constraint clearance (min 0.1mm)))
+    (rule "repeats the class" (condition "A.NetName == 'SEC2' && B.NetName == 'KEEP'") (constraint clearance (min 0.5mm)))
+    (rule "repeats the board" (condition "A.NetName == 'HV'") (constraint clearance (min 0.6mm)))
+    (rule "primary pairs" (condition "(A.NetClass == 'P_HV' || A.NetClass == 'P_SIG') && B.NetClass == 'P_SIG'") (constraint clearance (min 0.3mm)))
+    (rule "isolation" (condition "(A.NetClass == 'P_HV' || A.NetClass == 'P_SIG') && (B.NetClass == 'S_HI' || B.NetClass == 'S_SIG')") (constraint clearance (min 2.5mm)))
+    (rule "vias to pads" (condition "A.Type == 'Via' && B.Type != 'Zone' && !(B.Type == 'Track')") (constraint clearance (min 0.7mm)))
+    (rule "jumper" (condition "A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')") (constraint clearance (min 0.5mm)))
+    (rule "either side" (condition "A.NetClass == 'P_HV' || B.NetClass == 'S_HI'") (constraint clearance (min 3mm)))
+    (rule "thin" (condition "A.NetClass == 'P_SIG'") (constraint track_width (min 0.2mm)))`;
+  const open = (limits, gap = .26) => {
+    const p = A.project("Mains");
+    const results = I.readSet([file("mains.kicad_pcb", pcb(gap)), file("mains.kicad_pro", pro(limits)), file("mains.kicad_dru", dru)]);
+    p.documents = results.flatMap(r => r.documents); p.library = results.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    return {p, doc: p.documents[0]};
+  };
+  const {p, doc} = open({min_track_width: 0, min_hole_clearance: .25});
+  const rules = R.resolver(doc, {project: p}), on = (net, kind = "track", ck = kind) => ({net, kind, ck, layer: "Top"});
+  const gap = (a, b) => rules.clearanceBetween(a, b);
+  for (const [a, b] of [["HV", "SEC"], ["SEC", "HV"], ["HV", "SEC2"], ["SEC2", "PRI"]]) assert.equal(gap(on(a), on(b)), 2.5, a + " to " + b + " isolation");
+  assert.equal(gap(on("HV"), on("PRI")), .3, "a custom rule replaces the larger class clearance, as KiCad does");
+  assert.equal(gap(on("SEC2"), on("OTHER")), .1);
+  assert.equal(gap(on("SEC2"), on("KEEP")), .5, "a later custom rule wins over an earlier one");
+  assert.equal(gap(on("HV"), on("OTHER")), .6, "other nets keep the class clearance");
+  assert.equal(gap(on("OTHER", "via"), on("OTHER2", "pad", "smd")), .7, "object types on both sides");
+  assert.equal(gap(on("OTHER", "via"), on("OTHER2", "arc")), .2, "an arc track is a Track");
+  assert.equal(gap(on("OTHER", "via"), on("OTHER2")), .2, "a type the condition excludes keeps the class clearance");
+  const width = net => { const r = R.query(doc, "width", {net}, {project: p}); return [r.min, r.preferred]; };
+  assert.deepEqual(["HV", "SEC2", "PRI", "OTHER"].map(width), [[0, 1], [0, .3], [.2, .3], [0, .25]], "class widths route, the board and custom minimums check");
+  assert.deepEqual(doc.notes.filter(n => /^Clearance rule/.test(n)).map(n => /"([^"]+)" \((.*?)\)/.exec(n).slice(1)), [["either side", "min 3mm"], ["jumper", "min 0.5mm"]], "an unread clearance is named");
+  const found = R.drc(doc, defsOf(p), null, {project: p}).violations.filter(v => v.type === "clearance" || v.type === "width");
+  assert.deepEqual(found.map(v => [v.type, v.required]), [["clearance", 2.5]], "only the isolation gap is too small; thin tracks pass a zero minimum");
+  // KiCad's saved fill keeps the board's 0.25 mm from the bare hole, not the zone's 0.4 mm.
+  const poured = o => WaffleDRCPours.verify(o.doc, defsOf(o.p), null, {project: o.p}).violations.filter(v => v.what === "Hole clearance").map(v => [v.required, +v.actual.toFixed(2)]);
+  assert.deepEqual(poured({p, doc}), [], "a fill at the hole clearance passes");
+  assert.deepEqual(poured(open({min_hole_clearance: .25}, .2)), [[.25, .2]], "a fill inside it is found");
+  // The export states both board limits, so the next import holds them.
+  const saved = K.exportBoard(p, doc), limits = JSON.parse(saved.files.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
+  assert.deepEqual([limits.min_track_width, limits.min_hole_clearance], [0, .25]);
+  assert.ok(!saved.diagnostics?.some(d => /object-kind matrices/.test(d.message ?? d)), "one hole clearance is no matrix");
+  const strict = open({min_track_width: .15});
+  assert.equal(R.query(strict.doc, "width", {net: "HV"}, {project: strict.p}).min, .15);
+  assert.equal(R.resolver(strict.doc, {project: strict.p}).holeClearance, false, "no hole clearance is invented");
+  console.log("PASS KiCad class widths, hole clearance and custom clearances between classes reach the design check and the export");
 }

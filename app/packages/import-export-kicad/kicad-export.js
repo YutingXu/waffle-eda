@@ -93,6 +93,10 @@ globalThis.WaffleKiCad = (() => {
       if(s.kind==="diffpairclass")return netsCond((pairClasses[s.value]||[]).flatMap(pairNets),X);
       return null;
     }
+    // KiCad has one hole clearance for the board. A rule whose only cells are one gap for every Hole pair states it.
+    const holeGap=r=>{const cells=Object.entries(r.objects||{}),gap=cells[0]?.[1];
+      return cells.length===R.clearanceKinds.length-1&&cells.every(([key,v])=>key.endsWith("-hole")&&v===gap)?gap:null;};
+    const gaps=byType("clearance"),holeClearance=gaps.length&&gaps.every(r=>holeGap(r)===holeGap(gaps[0]))?holeGap(gaps[0]):null;
     const layerName=l=>{const m=/^Inner (\d+)$/.exec(l||"");return l==="Top"?"F.Cu":l==="Bottom"?"B.Cu":m?"In"+m[1]+".Cu":null;};
     const inRange=v=>Number.isFinite(v)&&Math.abs(v)<=KICAD_MAX;
     const ZONE={direct:"solid",relief:"thermal_reliefs",none:"none"};
@@ -104,7 +108,7 @@ globalThis.WaffleKiCad = (() => {
       }).join(" ");
       const c=[],add=(kind,body)=>{if(body)c.push("(constraint "+kind+" "+body+")");};
       switch(r.type){
-        case "clearance":add("clearance",range(r.gap));if(r.objects&&Object.keys(r.objects).length)notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
+        case "clearance":add("clearance",range(r.gap));if(holeClearance==null&&r.objects&&Object.keys(r.objects).length)notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
         case "width":if(r.impedanceProfile)notes.push("Width rules linked to an impedance profile export their stored values; KiCad does not read Waffle profiles.");add("track_width",range(r.min,r.preferred,r.max));break;
         case "viaStyle":add("via_diameter",range(r.diameterMin,r.diameterPreferred,r.diameterMax));add("hole_size",range(r.holeMin,r.holePreferred,r.holeMax));break;
         case "holeSize":add("hole_size",range(r.min,null,r.max));break;
@@ -230,6 +234,8 @@ globalThis.WaffleKiCad = (() => {
     if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+[...own.values()].reduce((s,c)=>s+c.nets.length,0)+" nets).");
     const rule0=t=>allOf(t);
     const minimum=(t,key,fallback)=>{const v=byType(t).map(r=>r[key]).filter(x=>Number.isFinite(x)&&x>0);return v.length?Math.min(...v):fallback;};
+    // The board minimum holds every track, so a rule that allows any width leaves none.
+    const widthFloor=Math.min(...byType("width").map(r=>r.min??0),byType("width").length?Infinity:0);
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
     const viaFloor=viaBounds.some(r=>scopes.isAll(r.scope))?Math.min(...viaBounds.map(r=>r.diameterMin??0)):0;
     const rawMask=rule0("solderMask")?.expansion??0,rawPaste=rule0("pasteMask")?.expansion??0;
@@ -237,7 +243,7 @@ globalThis.WaffleKiCad = (() => {
     const paste=inRange(rawPaste)?rawPaste:(notes.push("Paste mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
     out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
-    const pro={board:{design_settings:{defaults:{},rules:{min_clearance:minimum("clearance","gap",0),min_track_width:minimum("width","min",0),
+    const pro={board:{design_settings:{defaults:{},rules:{min_clearance:minimum("clearance","gap",0),min_track_width:widthFloor,...(holeClearance==null?{}:{min_hole_clearance:holeClearance}),
         min_via_diameter:viaFloor,min_through_hole_diameter:rule0("holeSize")?minimum("holeSize","min",0):0,min_hole_to_hole:rule0("holeToHole")?.gap??.25,
         min_copper_edge_clearance:rule0("boardOutlineClearance")?.gap??0,min_via_annular_width:rule0("annularRing")?.min??0,min_silk_clearance:rule0("silkToSilk")?.gap??0,
         solder_mask_clearance:mask},
