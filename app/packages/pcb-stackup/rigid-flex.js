@@ -287,7 +287,7 @@ globalThis.WaffleRigidFlex = (() => {
   // The stored stack of a doc, created from the derived default when needed,
   // so region and bend edits have somewhere to live.
   function storedStack(doc, defs) {
-    S().guard?.(doc);
+    S().guard(doc);
     if (!S().stored(doc)) {const s = S().get(doc, defs); delete s.derived; doc.stackup = JSON.parse(JSON.stringify(s));}
     return doc.stackup;
   }
@@ -402,6 +402,7 @@ globalThis.WaffleRigidFlex = (() => {
   function drop(doc, list, id) {
     const st = doc.stackup, n = st?.[list]?.length;
     if (!n) return false;
+    S().guard(doc);
     st[list] = st[list].filter(r => r.id !== id);
     if (st[list].length !== n) S().touch?.(doc);
     return st[list].length !== n;
@@ -484,7 +485,8 @@ globalThis.WaffleRigidFlex = (() => {
         id:s.id, name:s.name, region:null, points:s.points, box:b});
     }
     const split = regs.length > 1 || subs.length > 1, flex = regs.some(r => r.flex);
-    const value = {regions:regs, bends:bl, stiffeners, regionAt, stacks:subs.map(s => s.id),
+    // unreadable: why the saved stack is not the one resolved here (stackup.js), or "".
+    const value = {regions:regs, bends:bl, stiffeners, regionAt, stacks:subs.map(s => s.id), unreadable:S().unreadable(doc),
       coverage:{outlineArea:o ? cover.boardArea - holes(doc).reduce((s, h) => s + Math.abs(area(h)), 0) : 0, ...cover, gone:kept.filter(r => !list.some(g => g.id === r.id)).map(r => r.name || r.id)},
       // split: the stack can differ from place to place. flexBoard: the flex rules, notes and fabrication layers apply.
       flex, split, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};

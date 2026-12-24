@@ -114,8 +114,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   // ---- Validation ----
-  function cleanLayer(raw, n) {
-    const where = "Layer " + (n + 1);
+  function cleanLayer(raw, where) {
     if (!obj(raw) || !TYPES.includes(raw.type)) throw Error(where + " has an unknown type.");
     const thickness = Number(raw.thickness);
     if (!Number.isFinite(thickness) || thickness < 0 || thickness > 10) throw Error(where + " has an invalid thickness.");
@@ -158,18 +157,32 @@ globalThis.WaffleStackup = (() => {
     return keepUnknown(layer, raw, LAYER_KEYS);
   }
   // Forward compatibility: fields a newer Waffle wrote on a layer or the stack are carried through
-  // normalize (so through every stack edit) unchanged. A stack of a newer version, or with a layer
-  // type this build doesn't know, can't be read: the board shows a derived stack (stored() is null)
-  // and every writer refuses (guard), so the saved stack stays untouched.
+  // normalize (so through every stack edit) unchanged. A stack of a newer version, with a layer type
+  // this build doesn't know, or with a fault normalize names can't be read: the board shows a derived
+  // stack (stored() is null), unreadable() says why, and every writer refuses (guard), so the saved
+  // stack stays untouched.
   const LAYER_KEYS = ["type", "name", "material", "materialId", "thickness", "dielectric", "dk", "df", "dkFreq", "dispersion", "dkTable",
     "glassStyle", "resinPct", "color", "conductivity", "rfLossFactor", "foil", "roughness", "key", "source", "orig", "uid"]; // the last three: editor rows
   function keepUnknown(o, raw, known) {
     for (const k of Object.keys(raw)) if (!known.includes(k) && !Object.hasOwn(o, k) && k !== "__proto__") o[k] = JSON.parse(JSON.stringify(raw[k] ?? null));
     return o;
   }
-  const newerStack = raw => obj(raw) && (typeof raw.version === "number" && raw.version > VERSION || Array.isArray(raw.layers) && raw.layers.some(l => obj(l) && typeof l.type === "string" && !TYPES.includes(l.type)));
+  const newerStack = raw => obj(raw) && (typeof raw.version === "number" && raw.version > VERSION ||
+    [raw, ...(Array.isArray(raw.substacks) ? raw.substacks : [])].some(s => Array.isArray(s?.layers) && s.layers.some(l => obj(l) && typeof l.type === "string" && !TYPES.includes(l.type))));
+  // Why the board's saved stack can't be read, as a sentence; "" when it can or there is none.
+  function unreadable(doc) {
+    const raw = doc?.stackup;
+    if (raw == null) return "";
+    if (newerStack(raw)) return "This board's layer stack was saved by a newer version of Waffle.";
+    try {normalize(raw); return "";} catch (error) {return "This board's layer stack can't be read: " + error.message;}
+  }
+  function refusalOf(doc) {
+    const why = unreadable(doc);
+    return why && why + " This version can't change it; it shows a stack derived from the board and keeps the saved one unchanged.";
+  }
   function guard(doc) {
-    if (newerStack(doc?.stackup)) throw Error("This board's layer stack was saved by a newer version of Waffle. This version can't change it; it shows a stack derived from the board and keeps the saved one unchanged.");
+    const why = refusalOf(doc);
+    if (why) throw Object.assign(Error(why), {quiet:true});
   }
   // Problems with the order of layers, as sentences. Empty when valid.
   // A substack (minCopper 1) may be a single-sided flex.
@@ -231,7 +244,7 @@ globalThis.WaffleStackup = (() => {
   function normalize(raw) {
     if (!obj(raw) || !Array.isArray(raw.layers)) throw Error("The layer stack is not readable.");
     if (raw.version != null && raw.version !== VERSION) throw Error("This layer stack was saved by a newer version of Waffle.");
-    const layers = raw.layers.map(cleanLayer), issues = problems(layers);
+    const layers = raw.layers.map((l, i) => cleanLayer(l, "Layer " + (i + 1))), issues = problems(layers);
     if (issues.length) throw Error(issues[0]);
     const stack = finishStack({version:VERSION, layers, drillPairs:[]});
     const cuKeys = stack.layers.filter(isCopper).map(l => l.key);
@@ -250,7 +263,7 @@ globalThis.WaffleStackup = (() => {
     const name = str(raw?.name) || "Substack " + (n + 2);
     if (!obj(raw) || !Array.isArray(raw.layers)) throw Error(name + " is not readable.");
     const layers = raw.layers.map((l, i) => {
-      const c = cleanLayer(l, i);
+      const c = cleanLayer(l, name + ": layer " + (i + 1));
       if (!isCopper(c)) return c;
       if (!keys.includes(l.key)) throw Error(name + ": copper layer " + (c.name || i + 1) + " must share a copper layer of the main stack.");
       const m = master.find(x => x.key === l.key);
@@ -698,7 +711,7 @@ globalThis.WaffleStackup = (() => {
   // the copper must run Top, Inner 1…n, Bottom, each used layer must face one of its own type (signal or
   // plane), and a used drill pair the stack defines must have its mirror defined too.
   function mirrorProblem(doc, defs, {layers = [], spans = [], backdrills = []} = {}) {
-    if (doc?.stackup != null && !stored(doc)) return "its layer stack cannot be read";
+    if (unreadable(doc)) return "its layer stack cannot be read";
     const stack = get(doc, defs), copper = copperOf(stack), n = copper.length - 2;
     if (copper.some((l, i) => l.key !== (i === 0 ? "Top" : i === n + 1 ? "Bottom" : "Inner " + i))) return "its copper layers do not run Top, Inner 1… Bottom";
     const flip = k => globalThis.Waffle.pcbMirror.layer(k, n), type = new Map(copper.map(l => [l.key, l.type]));
@@ -758,6 +771,8 @@ globalThis.WaffleStackup = (() => {
   // receives its objects. opts.drillPairs, when given, uses the new keys.
   // Returns {ok, problems, stackup, map}; nothing is changed until apply().
   function plan(doc, defs, nextLayers, opts = {}) {
+    const why = refusalOf(doc);
+    if (why) return {ok:false, problems:[why]};
     const issues = [], before = get(doc, defs), oldKeys = copperOf(before).map(l => l.key);
     let stack;
     try {
@@ -1305,7 +1320,7 @@ globalThis.WaffleStackup = (() => {
     return {copper:copperTable, stackup:["(stackup", ...lines.map(s => "  " + s), ")"], thickness:total(stack)};
   }
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
     substacks, flexLayers, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,

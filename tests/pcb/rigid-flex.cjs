@@ -588,4 +588,33 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","m
     assert.ok(p.add.length>20&&p.stats.reasons.flex>0);legal(rf,p,"via fence");
   }
 }
+// A saved stack this version cannot read: the reason is told, nothing about it can be edited and it stays as saved.
+{
+  require(require("../support/app-source-paths.cjs").appFile("step-export.js"));
+  const faults={
+    "newer version":[st=>{st.version=2;},/newer version of Waffle/],
+    "newer layer type in a substack":[st=>{st.substacks[0].layers.push({type:"Shield film",name:"EMI",thickness:.02});},/newer version of Waffle/],
+    "substack on a copper layer the main stack lost":[st=>{st.substacks[0].layers.find(l=>l.key==="Bottom").key="Inner 5";},/can't be read: Flex: copper layer .* must share/],
+    "substack layer without a thickness":[st=>{st.substacks[0].layers[0].thickness=0;},/can't be read: Flex: layer 1 needs a thickness/]
+  };
+  for(const [name,[fault,why]] of Object.entries(faults)) {
+    const doc=board();RF.splitRegion(doc,{a:[20,0],b:[20,20]});RF.splitRegion(doc,{a:[40,0],b:[40,20]});
+    RF.assignStack(doc,RF.regionAt(doc,[30,10]).id,"flex");
+    const bend=RF.addBend(doc,{a:[30,0],b:[30,20],radius:3}).id,stiff=RF.addStiffener(doc,{side:"Top",points:[[0,0],[9,0],[9,9]],thickness:.2}).id;
+    assert.equal(S.unreadable(doc),"");
+    fault(doc.stackup);S.touch(doc);
+    const saved=JSON.stringify(doc.stackup),[a,b]=RF.regions(doc).map(g=>g.id);
+    assert.match(S.unreadable(doc),why,name);assert.equal(S.stored(doc),null);
+    for(const edit of [()=>RF.splitRegion(doc,{a:[10,0],b:[10,20]}),()=>RF.setRegions(doc,RF.regions(doc)),()=>RF.assignStack(doc,a,"main"),()=>RF.fixRegion(doc,b,true),
+      ()=>RF.addBend(doc,{a:[33,0],b:[33,20],radius:3}),()=>RF.editBend(doc,bend,{angle:45}),()=>RF.removeBend(doc,bend),
+      ()=>RF.addStiffener(doc,{side:"Top",points:[[0,0],[9,0],[9,9]],thickness:.2}),()=>RF.editStiffener(doc,stiff,{thickness:.3}),()=>RF.removeStiffener(doc,stiff),()=>S.guard(doc)])
+      assert.throws(edit,e=>e.quiet===true&&why.test(e.message),name+": "+edit);
+    const plan=S.plan(doc,new Map(),S.preset(2).layers);assert.equal(plan.ok,false);assert.match(plan.problems[0],why);
+    assert.equal(JSON.stringify(doc.stackup),saved,name+": the saved stack is unchanged");
+    const p=A.project("x");p.documents=[doc];
+    assert.ok(R.drc(doc,new Map(),R.create()).notes.some(n=>why.test(n)),name+": DRC says it");
+    assert.ok(WaffleSTEP.model(p,doc,{}).notes.some(n=>why.test(n)),name+": the 3D model says it");
+  }
+  assert.equal(S.unreadable(A.sheet("pcb","x")),"");
+}
 console.log("PASS rigid-flex: substacks, regions, bends, z-ranges, DRC (layers, vias, bend zones, crossings, IPC-2223 radius, hatching, stiffeners), fab layers, impedance profiles in rules, key remapping, routers.");

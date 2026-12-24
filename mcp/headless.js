@@ -708,7 +708,7 @@ globalThis.WaffleHeadless = (() => {
     const substackLayer = ({type, name, material, thickness, dielectric, dk, df, key}) => key ? {type, key} : {type, name, material, thickness, dielectric, dk, df};
     let thickness = null;
     try { thickness = ST.thickness(doc, defs); } catch { /* derived stacks may not report one */ }
-    return {...flex, stored: !!ST.stored(doc), derived: !!stack.derived, thickness: round(thickness),
+    return {...flex, stored: !!ST.stored(doc), derived: !!stack.derived, ...(ST.unreadable(doc) && {unreadable: ST.unreadable(doc)}), thickness: round(thickness),
       copper_layers: ST.copperLayers(doc, defs), layers: stack.layers, substacks: flex.substacks.map((s, i) => ({...s, layers: stack.substacks[i].layers.map(substackLayer)})), drill_pairs: stack.drillPairs || [],
       problems: ST.problems(stack.layers), presets: ST.PRESETS.map(x => ({id: x.id, label: x.label}))};
   }

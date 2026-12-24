@@ -7,7 +7,7 @@ if (!globalThis.WaffleRigidFlex && typeof require === "function") (0, require)("
 globalThis.WaffleStackupUI = (() => {
   const {VERSION, OZ, PRESETS, MAX_COPPER, DIELECTRICS, INSULATING, SOLVER_QUALITIES, SOLVER_POLICY, LEGACY_POLICY, isCopper, hasDkType, hasDfType, round, sum, keyAt, weight, copperIndex, blank, preset, normalize, problems,
     get, total, copperOf, drillPairs, backdrillPairs, usage, describe, plan, apply, substacks, flexLayers,
-    r4, policyLimits, fabLimits, fieldSignature, profileGeom, profileGeomOpts, compareKey, packFieldResult, resolveProfileLayer} = globalThis.WaffleStackup;
+    r4, policyLimits, fabLimits, fieldSignature, profileGeom, profileGeomOpts, compareKey, packFieldResult, resolveProfileLayer, unreadable} = globalThis.WaffleStackup;
 
   // ---- Layer Stack Manager dialog ----
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
@@ -1974,6 +1974,8 @@ globalThis.WaffleStackupUI = (() => {
     d.addEventListener("keydown", e => {if (e.key === "Escape") closeRequest();}, true);
     d.addEventListener("cancel", closeRequest, true);
     paintViaColumn();
+    const why = unreadable(doc);
+    if (why) say(why + " The stack shown is derived from the board, and the saved one can't be changed here.", "error");
     return d;
   }
 
