@@ -609,7 +609,7 @@ globalThis.WaffleConstraintsView = (() => {
     let clearanceHits = null;
     function runClearance() {
       try {
-        const doc = board(), out = R().drc(doc, defs(), R().effective(doc, project()), {types: ["clearance"], limit: 5000});
+        const doc = board(), out = R().checkBoard(doc, defs(), R().effective(doc, project()), {types: ["clearance"], limit: 5000});
         const Mo = getModel(), cls = Object.entries(Mo.set.netClasses || {}), byNet = new Map();
         for (const [c, ns] of cls) for (const n of ns) { if (!byNet.has(n)) byNet.set(n, []); byNet.get(n).push(c); }
         const netOf = new Map(); for (const i of doc.items) if (i.net) netOf.set(i.id, i.net);

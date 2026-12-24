@@ -24,7 +24,7 @@ function board(items, pours = [], more = [], {defs = [], ...fields} = {}) {
   book.list.find(r => r.type === "clearance").gap = .2;
   for (const [type, set] of more) book.list.push({id: type, name: type, type, enabled: true, scope: {languageVersion: 1, source: "object"}, ...set});
   p.library.push(...defs);
-  Object.assign(d, {outline: rect(0, 0, 40, 30), items, pcbDrawing: {pours}}, fields);
+  Object.assign(d, {outline: rect(0, 0, 40, 30), items, pcbDrawing: {annotations: {}, pours}}, fields);
   WaffleSignals.attach(p);
   R.store(d, p, book);
   return {p, d, defs: new Map(p.library.map(x => [x.id, x]))};
@@ -231,6 +231,17 @@ test("a finding that only copper with no pour is in can be waived, also after sa
   // A finding that names neither an object nor such copper has nothing to hold a waiver to.
   const {copper, ...bare} = first;
   assert.throws(() => WaffleDRCWaivers.add(b.d, bare), /names no object/);
+});
+
+// A pour, and what was put on it later: a keep-out and a track of another net.
+const later = () => {
+  const b = fill(board([pour("p", "GND", [2, 2, 12, 12])])), before = Waffle.clone(b.p);
+  b.d.items.push({id: "k", kind: "graphic", layer: "Top", net: "", width: 0, fill: true, closed: true, keepout: true, points: rect(4, 4, 5, 5)}, track("t", "B", [[8, 6], [8, 9]]));
+  return {...b, before, found: ["clearance p k GND Top", "pourClearance p t B+GND Top", "short p t B+GND Top"]};
+};
+test("the manufacturing check finds what poured copper breaks, as Manual DRC does", () => {
+  const b = later(), {result} = WaffleRules.reportInput(b.d, {project: b.p});
+  assert.deepEqual([batch(b).map(says).sort(), result.violations.map(says).sort(), result.total], [b.found, b.found, 3]);
 });
 
 test("checking the rules of one net finds a component's pads on it, beside copper and beside poured copper", () => {
@@ -495,4 +506,17 @@ test("of thousands of regions only those near each other are compared, and a ref
   } finally { globalThis.WaffleGeometry = G; }
 });
 
-console.log(passed + " poured copper tests passed");
+require("../support/async-suite.cjs")(async () => {
+  for (const m of ["design-query", "query-service", "diff", "diff-model"]) require(appFile(m + ".js"));
+  test("the preview of a Clearance rule lists what poured copper breaks", () => {
+    const b = later(), rule = book(b).list.find(r => r.type === "clearance");
+    const {violations} = WaffleQueryService.applicability(rule.id, {project: b.p, documentId: b.d.id, enabled: true});
+    assert.deepEqual(violations.map(v => [v.type, v.id, v.otherId].join(" ")).sort(), ["clearance p k", "pourClearance p t"]);
+  });
+  const b = later(), model = WaffleDiffModel.create(b.before, b.p);
+  await model.run({});
+  const {added, fixed} = await model.drcDelta();
+  assert.deepEqual([added.map(v => v.type).sort(), fixed], [["clearance", "pourClearance", "short"], []]);
+  console.log("ok - the comparison of two designs lists what poured copper newly breaks");
+  console.log(passed + 1 + " poured copper tests passed");
+});

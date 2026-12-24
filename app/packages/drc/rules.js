@@ -1357,6 +1357,41 @@ globalThis.WaffleRules = (() => {
     if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
   }
+  // The whole check of a board: drc()'s, and that of poured copper (drc-pours.js), which drc() leaves out. For all who ask
+  // what breaks a board's rules. options as drc()'s, and onPours(list): the findings of poured copper listed.
+  function checkBoard(doc, defs, rules, options = {}) {
+    const result = drc(doc, defs, rules, options);
+    const types = pourChecks(doc, options);
+    if (!types.length || !globalThis.WaffleDRCPours) {
+      options.onPours?.([]);
+      return result;
+    }
+    const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
+    const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
+    let netIdx = options.netIndex ?? null, byId, count = 0;
+    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, types, onViolation(v) {
+      if (netSet && !violationNets(v, netIdx ??= itemNetIndex(doc)).some(n => netSet.has(n))) return;
+      byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
+      const rule = byId.get(v.ruleId);
+      if (!rule) return;
+      count++;
+      if (++rule.count > cap) return;
+      if (rule.ruleSet) v.ruleSet = rule.ruleSet;
+      result.violations.push(v);
+      pours?.push(v);
+    }});
+    if (checked.pending) {
+      result.complete = false;
+      result.notes.push("Poured copper checks are waiting for the design rules.");
+    }
+    if (pours) options.onPours(pours);
+    if (count) {
+      result.total += count;
+      result.notes.push("Poured copper checked against other copper, keep-outs and the board edge: " +
+        count + " violation" + (count === 1 ? "" : "s") + ".");
+    }
+    return result;
+  }
   // One raw physical DRC for the release gate and the Output Jobs report.
   // The gate counts active findings and the report retains the waived findings separately.
   function reportInput(doc,options={}){
@@ -1364,7 +1399,7 @@ globalThis.WaffleRules = (() => {
     const rules=stored(doc,project)||defaults();
     const host=options.cache;let cached,conn=null;
     if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
-    const all=(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
+    const all=checkBoard(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
     const W=globalThis.WaffleDRCWaivers,hasWaivers=Array.isArray(doc.drcWaivers)&&doc.drcWaivers.length>0;
     const split=hasWaivers&&W?.apply?W.apply(doc,all):null;
     const warnings=hasWaivers&&!W?.apply?["DRC waivers are not loaded: waived violations are counted."]:[];
@@ -3490,7 +3525,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,checkBoard,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,rulesReadingPours,pourChecks,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,

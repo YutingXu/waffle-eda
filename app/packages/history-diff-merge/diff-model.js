@@ -422,7 +422,7 @@ globalThis.WaffleDiffModel = (() => {
         if (d.kind !== "pcb" || d.side !== "both") continue;
         const s = m.sides(d.id);
         if (s.before.items.length + s.after.items.length > limit) { out.skipped.push(d.name); continue; }
-        const run = (doc, defs, P) => { try { return R.drc(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
+        const run = (doc, defs, P) => { try { return R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
         const r0 = run(s.before, defs0, P0); await idle(); if (!active()) return null;
         const r1 = run(s.after, defs1, P1); await idle(); if (!active()) return null;
         if (!r0 || !r1) continue;

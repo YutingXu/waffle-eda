@@ -82,7 +82,7 @@ globalThis.WaffleMergeUI = (() => {
         let n = 0;
         for (const doc of boards) {
           const rules = G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults();
-          n += (G.WaffleRules.drc(doc, defs, rules, {limit: 1000}).violations || []).length;
+          n += (G.WaffleRules.checkBoard(doc, defs, rules, {limit: 1000}).violations || []).length;
           await new Promise(r => setTimeout(r, 0));
         }
         out.drc = n;
