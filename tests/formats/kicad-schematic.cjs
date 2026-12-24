@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["keymap","model","parts","sch-objects","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["i18n","keymap","model","parts","sch-objects","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);

@@ -6,7 +6,9 @@
 globalThis.WaffleToolSurface = (() => {
   const G = globalThis;
   const openTools = new Map();
-  const t = G.WaffleI18n?.define?.({"shell.tool_close": "Close {title}"}) || ((k, a) => "Close " + a.title);
+  // The icon controls' accessible names: two open tools show the same three.
+  const t = G.WaffleI18n?.define?.({"shell.tool_close": "Close {title}", "shell.tool_float": "Float {title}", "shell.tool_popout": "Pop out {title} to window"}) ||
+    ((k, a) => ({"shell.tool_close": "Close ", "shell.tool_float": "Float ", "shell.tool_popout": "Pop out "})[k] + a.title);
   // The surface's host controls. These are catalogue strings (scripts/i18n-extract.py reads this
   // table), so the DOM translator renders them in the user's language like the rest of the shell.
   const LABEL = {float: "Float panel", popout: "Pop out to window", redock: "Dock back"};
@@ -21,6 +23,12 @@ globalThis.WaffleToolSurface = (() => {
     btn.setAttribute("aria-label", label);
     btn.setAttribute("data-tooltip-label", label);
     btn.removeAttribute("title");
+  }
+  // Float and Pop out keep their short tooltips.
+  function nameControls({floatBtn, popBtn, closeBtn}, title) {
+    floatBtn.setAttribute("aria-label", t("shell.tool_float", {title}));
+    popBtn.setAttribute("aria-label", t("shell.tool_popout", {title}));
+    setButtonLabel(closeBtn, t("shell.tool_close", {title}));
   }
   function canTearOff() {
     return G.WaffleHost?.capabilities?.toolWindows === true || typeof G.window?.open === "function";
@@ -72,8 +80,9 @@ globalThis.WaffleToolSurface = (() => {
     const redockBtn = K.button(LABEL.redock, {variant: "quiet", size: "sm", run: onRedock});
     redockBtn.hidden = true;
     const popBtn = K.iconButton("popout", LABEL.popout, {size: "sm", run: onPopOut});
-    const closeBtn = K.closeButton(onClose || null, t("shell.tool_close", {title}));
+    const closeBtn = K.closeButton(onClose || null);
     closeBtn.classList.add("ui-tool-close-btn");
+    nameControls({floatBtn, popBtn, closeBtn}, title);
 
     controls.append(floatBtn, redockBtn, popBtn, closeBtn);
     head.append(titleEl, badgeSlot, actionsSlot, controls);
@@ -251,7 +260,7 @@ globalThis.WaffleToolSurface = (() => {
       close: () => { if (building) closeAfterBuild = true; else handle.close(); },
       setTitle(next) {
         baseTitle = String(next || spec.id);
-        setButtonLabel(closeBtn, t("shell.tool_close", {title: baseTitle}));
+        nameControls(parts, baseTitle);
         syncTitle();
       },
       setBadge(node) {

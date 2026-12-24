@@ -36,13 +36,14 @@ globalThis.WaffleChannelTabs = (() => {
     ? H().instancesCached(project).instances.filter(i => i.doc.id === doc.id) : [];
   const activeInstance = (host, docId) => host && docId ? (stateFor(host).activeByDoc.get(docId) || null) : null;
   function setActiveInstance(host, docId, instanceId) {
-    const st = stateFor(host), next = instanceId || null;
-    if (st.activeByDoc.get(docId) === next) return false;
-    if (next) st.activeByDoc.set(docId, next); else st.activeByDoc.delete(docId);
-    st.crossRefCache = st.viewCache = null;
-    CP()?.activateInstance?.(docId, next);
-    host.invalidate?.(); host.refresh?.(true, false);
-    return true;
+    const st = stateFor(host), next = instanceId || null, changed = activeInstance(host, docId) !== next;
+    if (changed) {
+      if (next) st.activeByDoc.set(docId, next); else st.activeByDoc.delete(docId);
+      st.crossRefCache = st.viewCache = null;
+    }
+    CP()?.activateInstance?.(docId, next); // also for the tab already chosen: a jump may have left its channel
+    if (changed) host.instanceChanged();
+    return changed;
   }
 
   function setCrossRefPaint(item, nextList) {
@@ -168,19 +169,26 @@ globalThis.WaffleChannelTabs = (() => {
   }
   const hide = () => { if (barRefs) barRefs.bar.hidden = true; };
 
+  // The project leaves the editor. The same one shown again (a workspace window's refresh after an edit, a save that
+  // reopens its folder) is a new object and keeps the tabs chosen, which are ids.
+  let scoped = null;
+  function leaveWith(host, scope) {
+    const st = stateFor(host);
+    scope.add(detail => {
+      st.tabSig = st.tabInstSig = st.viewCache = st.crossRefCache = null; hide();
+      if (detail?.sameProject) stateFor(host).activeByDoc = st.activeByDoc;
+    });
+  }
+
   function sync(host) {
     if (!host) return;
     syncCrossRefMenu();
     const doc = host.doc?.(), project = host.project?.();
     if (!doc || doc.kind !== "schematic" || !project) { hide(); return; }
     const st = stateFor(host, project);
-    if (!st.scopeBound) {
-      st.scopeBound = true;
-      const cleanup = () => { st.tabSig = st.tabInstSig = st.viewCache = st.crossRefCache = null; hide(); };
-      if (host.onProjectScope) host.onProjectScope(s => s.add(cleanup)); else host.on?.("replace", cleanup);
-    }
+    if (scoped !== host) { scoped = host; host.onProjectScope(scope => leaveWith(host, scope)); }
     const insts = instancesForDoc(project, doc), curId = st.activeByDoc.get(doc.id) || null;
-    if (curId && !insts.some(i => i.id === curId)) st.activeByDoc.delete(doc.id);
+    if (curId && !insts.some(i => i.id === curId)) setActiveInstance(host, doc.id, null);
     if (insts.length < 2) { st.tabSig = st.tabInstSig = null; hide(); return; }
     const refs = ensureBar();
     if (!refs) return;

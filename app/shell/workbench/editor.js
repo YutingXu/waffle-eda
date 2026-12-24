@@ -4082,6 +4082,9 @@
       select:id=>{const owner=project.documents.find(d=>d.items.some(i=>i.id===id));if(owner&&owner.id!==current)selectDocument(owner.id);choose(id,true);},
       locate:locatePoint}),
     redraw,redrawPourLOD,invalidate({overlay=false}={}){navVersion++;if(overlay)drawPointer();else draw();},
+    // The channel (sheet instance) on view changed (channel-tabs.js, connection-preview.js): the tabs, Properties, the
+    // canvas and the "instance" listeners follow it, in one frame however often it is said.
+    instanceChanged(){syncChannelTabs();chromeLater(false);navHost.invalidate();navEmit("instance");},
     invalidateDocument(id,artwork=false,changed){
       for(const p of panes)if((p===activePane?current:p.docId)===id){
         if(artwork)p.view?.invalidate?.(docById(id),changed);
