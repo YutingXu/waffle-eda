@@ -313,7 +313,7 @@ globalThis.WaffleDFM = (() => {
     cache.hits = 0; cache.misses = 0;
     // Slots read the board shape. Thermal reliefs read the stored pours and their connections.
     const needItems = CHECKS.some(c => c.id !== "slot" && c.id !== "thermal" && want.has(c.id));
-    const thermal = want.has("thermal") && doc.pcbDrawing?.pours?.some(r => r.polygon != null);
+    const thermal = want.has("thermal") && WaffleCopper.regions(doc).some(r => r.polygon != null);
     if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
@@ -441,7 +441,7 @@ globalThis.WaffleDFM = (() => {
   }
   // Thin poured copper: the mean width (2 × area / perimeter) of each poured island.
   function slivers(doc, L, add, notes) {
-    const P = globalThis.WafflePCBPours, regs = doc.pcbDrawing?.pours || [], min = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
+    const P = globalThis.WafflePCBPours, regs = WaffleCopper.regions(doc), min = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
     if (!regs.length || !Number.isFinite(min)) return;
     if (!P?.contours) { notes.push("Poured copper was not checked for slivers (the pour module is not loaded)."); return; }
     for (const g of regs) {

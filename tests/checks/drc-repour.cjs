@@ -18,10 +18,12 @@ const fp = {id: "r2", name: "R", footprint: {name: "R0603", courtyard: [-1.5, -.
 const track = (id, net, points) => ({kind: "track", id, net, points, width: .25, layer: "Top"});
 const region = (n, x = 25 + n / 100, y = 6) => WafflePCBPours.region(
   [[[x,y],[x+2,y],[x+2,y+2],[x,y+2]]], "Top", "GND", {polygon:"poly1"});
+const pour = {kind: "polygon", id: "poly1", net: "GND", layer: "Top", points: [[-1, -1], [30, -1], [30, 10], [-1, 10]], closed: true};
 
 test("a pour-only repour reuses the extra checks; real edits re-check", () => {
   const doc = {kind: "pcb", id: "b1", name: "T", outline: [[-20, -20], [40, -20], [40, 20], [-20, 20]], layerNames: {},
-    items: [track("t1", "A", [[0, 0], [5, 0]]), track("t2", "B", [[0, 5], [5, 5]]), {kind: "part", id: "p1", def: "r2", ref: "R1", x: 20, y: 0, pinNets: {"1": "A", "2": "B"}}],
+    items: [track("t1", "A", [[0, 0], [5, 0]]), track("t2", "B", [[0, 5], [5, 5]]), {kind: "part", id: "p1", def: "r2", ref: "R1", x: 20, y: 0, pinNets: {"1": "A", "2": "B"}},
+      pour],
     pcbDrawing: {pours: [region(40)]}};
   let project = {format: "atrium", name: "P", library: [fp], documents: [doc]};
   let defs = new Map(project.library.map(d => [d.id, d]));
@@ -185,7 +187,7 @@ test("the courtyard preference adds or drops only Missing Courtyard, online and 
 // then be planned by the view itself. Before, the status stayed "Checking…" until some later edit.
 async function settlesWithoutAnEdit() {
   const doc = {kind: "pcb", id: "b2", name: "T", outline: [[-20, -20], [40, -20], [40, 20], [-20, 20]], layerNames: {},
-    items: [track("t1", "A", [[0, 0], [5, 0]])], pcbDrawing: {pours: [region(0, 2, 0)]}};
+    items: [track("t1", "A", [[0, 0], [5, 0]]), pour], pcbDrawing: {pours: [region(0, 2, 0)]}};
   const project = {format: "atrium", name: "P", library: [fp], documents: [doc]};
   const defs = new Map(project.library.map(d => [d.id, d])), jobs = new Map();
   const host = {doc: () => doc, docById: () => doc, defs: () => defs, project: () => project, units: () => "mm", info() {},

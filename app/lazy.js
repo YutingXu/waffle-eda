@@ -60,9 +60,8 @@ globalThis.WaffleLazy = (() => {
     WaffleSavedViews: {scripts:["packages/slides-views/saved-views.js"],deps:["WaffleFormat2Closure"]},
     WaffleSlides: {scripts:["packages/slides-views/slides.js"],deps:["WaffleSavedViews"]},
     WaffleDatasheetRecord: {scripts:["kernel/records/datasheet-record.js"]},
-    WafflePourMarker: {scripts:["kernel/geometry/pour-marker.js"]},
     WaffleFormat2Units: {scripts:["kernel/format2/format-2-units.js"],deps:["WaffleBase64"]},
-    WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-values.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleFormat2Units","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile","WafflePourMarker"]},
+    WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-values.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleFormat2Units","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile"]},
     WaffleImportSidecars: {scripts:["packages/translator-worker/import-sidecars.js"],deps:["WaffleSourceFile","WaffleFormat2Units"]},
     WaffleProjectArchive: {scripts:["shell/project-io-staging/project-archive.js"],deps:["WaffleImportSidecars","WaffleZip"]},
     WaffleProjectArchiveUI: {scripts:["shell/project-io-staging/project-archive-ui.js"],deps:["WaffleProjectArchive","WaffleImportReports"]},
@@ -152,7 +151,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSHA256: {scripts:["shared/encoding-crypto/sha256.js"]},
     WaffleSourceFile: {scripts:["kernel/format2/source-file.js"],deps:["WaffleSHA256"]},
     WaffleImport: {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/parsers/altium-records.js", "shared/parsers/altium-ids.js", "packages/import-export-altium/sch-import.js", "shared/parsers/sexpr.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js", "shared/parsers/altium-typefaces.js", "packages/import-export-altium/pcb-import.js", "packages/import-export-altium/sch-patch.js", "packages/import-export-altium/pcb-patch.js",
-      "packages/translator-worker/source-copy.js", "packages/import-export-altium/library-import-altium.js"], deps: ["WaffleFormat2Units", "WaffleTranslatorClient", "WaffleImportLink", "WaffleAltiumRules", "WaffleBoardShapeSources", "WaffleSourceFile", "WafflePCBPours", "WafflePourMarker", "WaffleLibraryPairing"]},
+      "packages/translator-worker/source-copy.js", "packages/import-export-altium/library-import-altium.js"], deps: ["WaffleFormat2Units", "WaffleTranslatorClient", "WaffleImportLink", "WaffleAltiumRules", "WaffleBoardShapeSources", "WaffleSourceFile", "WafflePCBPours", "WaffleLibraryPairing"]},
     WaffleImportFormats: {scripts: ["shared/parsers/sexpr.js", "shared/parsers/kicad-records.js", "packages/import-export-kicad/import-kicad.js", "packages/import-export-eagle-easyeda/import-eagle.js", "packages/import-export-eagle-easyeda/import-easyeda-log.js", "packages/import-export-eagle-easyeda/import-easyeda.js", "packages/import-export-kicad/library-import-kicad.js"], deps:["WaffleBase64", "WaffleSchCurves", "WaffleBoardShapeSources", "WafflePCBPours", "WaffleLibraryPairing", "WaffleComponentFamilies"]},
     // Folder libraries and library import (Library panel).
     WaffleKiCadModels: {scripts: ["packages/import-export-kicad/kicad-models.js"]},
@@ -228,7 +227,7 @@ globalThis.WaffleLazy = (() => {
     WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], deps: ["WaffleStackup"]},
     // The Via stack and Via templates dialogs (viastack-ui.js) on the via stack engine.
     WaffleViaStackUI: {scripts: ["packages/pcb-stackup/viastack-ui.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleViaStack"]},
-    WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WaffleGeometryCurves", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours", "WafflePourMarker"]},
+    WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WaffleGeometryCurves", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours"]},
     WafflePolygonPourUI: {scripts: ["packages/pcb-pours/polygon-pour-ui.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WafflePolygonPour"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
     WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"]},
@@ -534,7 +533,7 @@ globalThis.WaffleLazy = (() => {
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add comment.
   register("WaffleReviewAnnotate", {scripts: ["packages/review/review-annotate.js"], css: ["packages/review/review.css"], deps: ["WaffleReviewCommentsUI", "WaffleCrossProbe", "WaffleMentions"]}, ["comment-mode"]);
   // The design-diff engine (diff.js; diff-worker.js runs it off the UI thread).
-  register("WaffleDiff", {scripts: ["packages/history-diff-merge/diff.js"], deps: ["WaffleWorkerPool", "WaffleBase64", "WaffleWaivers", "WaffleSignals", "WaffleComponentMatch", "WafflePourMarker"]}); // worker-pool.js starts diff-worker.js
+  register("WaffleDiff", {scripts: ["packages/history-diff-merge/diff.js"], deps: ["WaffleWorkerPool", "WaffleBase64", "WaffleWaivers", "WaffleSignals", "WaffleComponentMatch"]}); // worker-pool.js starts diff-worker.js
   /* diff-ui */// Visual diff: diff-model.js reads WaffleDiff (diff.js); diff-view.js is the UI,
   // diff-props.js its property tables; diff-export.js the PDF/HTML report.
   register("WaffleDiffModel", {scripts: ["packages/history-diff-merge/diff-model.js"], deps: ["WaffleDiff"]});
@@ -704,7 +703,6 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleArrange", "WaffleRooms"], "arrange-room");
   on(["WaffleSupportPlaceUI"], "place-decoupling", "place-terminations", "place-support");
   on(["WaffleLibrary"], "component-new");
-  on(["WaffleECO"], "save");
   on(["WaffleECOView"], "sync-settings");
   on(["WaffleRules"], "repour", "repour-selected");
   on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");

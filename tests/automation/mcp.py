@@ -1338,6 +1338,41 @@ class HeadlessToolTests(HeadlessFixture):
         self.restore_authored_files(original)
         self.assertEqual(plot("restored"), (initial, []))
 
+    def test_copper_goes_with_the_pour_a_tool_or_a_script_takes_away(self):
+        def pour(n, x):
+            return {"id": n, "kind": "polygon", "layer": "Top", "net": "GND", "removeDeadCopper": False, "pourIndex": int(n == "b"),
+                    "points": [[x, 2], [x + 15, 2], [x + 15, 18], [x, 18]]}
+
+        board = {"id": self.pcb, "kind": "pcb", "name": "Gone", "grid": .25, "notes": [],
+                 "outline": [[0, 0], [50, 0], [50, 40], [0, 40]], "items": [pour("a", 2), pour("b", 30)]}
+        write_design(self.path, {"format": "atrium", "version": 1, "name": "Gone", "library": [], "documents": [board], "rules": rules_book(.15)})
+
+        def write(tool, args):
+            self.start("--allow-write")
+            return self.tool(tool, {**args, "mode": "write", "source_sha256": revision(self.path)})
+
+        def copper():
+            return [r["polygon"] for r in next(d for d in read_design(self.path)["documents"] if d["kind"] == "pcb").get("pcbDrawing", {}).get("pours", [])]
+
+        def regions(folder):
+            result = self.tool("generate_fabrication", {"include": ["gerber"], "output_dir": folder, "date": "2026-01-02T03:04:05Z"})
+            self.assertFalse(result["warnings"])
+            return next(Path(f["path"]) for f in result["files"] if f["path"].endswith(".GTL")).read_bytes().count(b"G36*")
+
+        write("pour_polygons", {})
+        self.assertEqual((len(copper()), regions("both")), (2, 2))
+        filled, ids = authored_files(self.dir), [i["id"] for i in next(d for d in read_design(self.path)["documents"] if d["kind"] == "pcb")["items"]]
+        for name, tool, args in (
+                ("deleted", "delete_items", {"document_id": self.pcb, "ids": ids[:1]}),
+                ("shelved", "pour_polygons", {"action": "shelve", "polygon_ids": ids[:1]}),
+                ("script", "run_script", {"code": "await api.transaction('Delete', tx => tx.remove(%s));" % json.dumps(ids[0])}),
+                ("script-shelved", "run_script", {"code": "await api.transaction('Shelve', tx => tx.update(%s, {shelved: true}));" % json.dumps(ids[0])})):
+            with self.subTest(name):
+                self.restore_authored_files(filled)
+                write(tool, args)
+                self.assertEqual(regions(name), 1)
+                self.assertEqual(copper(), ids[1:])
+
     def test_fabrication_nc_origin_and_atomic_range_check(self):
         board = next(d for d in self.design["documents"] if d["id"] == self.pcb)
         board.update(origin=[10, 30], outline=[[0, 0], [40, 0], [40, 40], [0, 40]],

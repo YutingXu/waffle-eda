@@ -1186,6 +1186,27 @@ def key_reader_findings(path, raw):
         yield match.start(), "a chord made from eventKey(); find the command with WaffleKeymap.nodeFor"
 
 
+# The key map reads a key and a context for everyone. The importer turns VS Code's key names into Waffle's, and a macro
+# record keeps the rule of its file format, which older versions check.
+KEY_TEXT = (
+    (re.compile(r"""split\(\s*(?:["']\+["']|/\\\+/\w*)\s*\)"""), "a key read by hand; ask WaffleKeymap.checkKey, or normalize",
+     ("app/packages/onboarding-compat/vscode-theme.js",)),
+    (re.compile(r"""split\(\s*(?:["'](?:&&|\|\|)["']|/[^/\n]*(?:&&|\\\|\\\|)[^/\n]*/\w*)\s*\)"""), "a context read by hand; ask WaffleKeymap.compileWhen",
+     ("app/packages/import-export-kicad/import-kicad.js",)),  # the conditions of KiCad's own rule files
+    (re.compile(r"\[[A-Za-z\\]{8,}\]\$/"), "a list of reserved keys; WaffleKeymap.RESERVED and checkKey know the keys that are taken",
+     ("app/packages/macros/macro-service.js",)),
+)
+
+
+def key_text_findings(path, raw):
+    if path == KEYMAP or ".min." in path:
+        return
+    for pattern, reason, allowed in KEY_TEXT:
+        if path not in allowed:
+            for match in pattern.finditer(raw):
+                yield match.start(), reason
+
+
 def repository_scan(root):
     """The rules that hold in every script of app/ and mcp/, not at listed sites."""
     failed = False
@@ -1195,7 +1216,7 @@ def repository_scan(root):
             if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
                 continue
             source = file.read_text(encoding="utf-8", errors="replace")
-            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source)):
+            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
     return failed
@@ -1417,6 +1438,11 @@ def controls():
     for copy in ("const n = root.get(key * 16 + keymap.eventMask(e, key));", "const chord = keymap.eventKey(e) << 4 | mods;"):
         if list(key_reader_findings(keys, asked)) or not list(key_reader_findings(keys, asked + "\n" + copy)):
             raise SystemExit("single-owner key reader control failed: " + copy)
+    split = 'const words = text.split(" "), key = WaffleKeymap.checkKey(text, when).key; WaffleKeymap.compileWhen(when)(state, true);'
+    for copy in ("const parts = String(text).toLowerCase().split('+').map(s => s.trim());", 'return String(expr).split("&&").every(term => ctx[term]);',
+                 r"if (!alt && !shift && /^[sozyxcvadmwgl\\]$/.test(key)) return null;", r"const reservedKey = /^(?:(?:Ctrl|Cmd|Mod)\+)+[SOZYXCVADMWGL]$/;"):
+        if list(key_text_findings(keys, split)) or not list(key_text_findings(keys, split + "\n" + copy)):
+            raise SystemExit("single-owner key text control failed: " + copy)
     kit = {
         "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
         "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),

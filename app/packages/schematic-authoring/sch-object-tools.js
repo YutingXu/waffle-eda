@@ -21,7 +21,7 @@ globalThis.WaffleSchObjectTools = (() => {
   }
   const ask = (title, fields, options = {}) => withForms((forms, host) => forms.ask(host, title, fields, options));
   function begin(mode, opts = {}, prompt) {
-    ctx.setTool("sch-place");
+    if (ctx.setTool("sch-place") === false) return;
     state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
     // The status bar's tool name (editor toolName) was set before this state existed: name it now.
     {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame", harnessconnector:"harness connector", harnessentry:"harness entry", signalharness:"signal harness", compilemask:"compile mask", directive:"directive"}[mode] || mode).toLowerCase();}

@@ -54,9 +54,8 @@ async function demo(browser) {
     await frames(page);
     assert.deepEqual(await state(page), opened, "a derived change leaves the project saved and asks no autosave");
     await page.evaluate(async () => {
-      await WaffleLazy.need("WafflePourMarker");
       const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb");
-      H.derive(() => { WafflePourMarker.write(board.pcbDrawing ||= {annotations: {}}, ["clean-open-pour"]); },
+      H.derive(() => { WaffleCopper.setUnverified(board.pcbDrawing ||= {annotations: {}}, ["clean-open-pour"]); },
         {source: "pours", touched: {doc: board, items: [], fields: ["pcbDrawing"]}, persistDerived: true});
     });
     await frames(page);
@@ -117,7 +116,7 @@ async function folder(browser) {
   const page = await boot(browser, "starter");
   try {
     await page.evaluate(async () => {
-      const B = await WaffleLazy.need(["WaffleBrowserProject", "WafflePourMarker", "WaffleGenericPartsUI", "WaffleNumericFields"]).then(() => WaffleBrowserProject);
+      const B = await WaffleLazy.need(["WaffleBrowserProject", "WaffleGenericPartsUI", "WaffleNumericFields"]).then(() => WaffleBrowserProject);
       const model = WaffleParts.example(), id = kind => model.documents.find(d => d.kind === kind).id;
       globalThis.__model = model;
       globalThis.__open = async (kind, from = model) => {
@@ -160,10 +159,10 @@ async function folder(browser) {
     assert.deepEqual(numeric, {pours: [false, false], field: [true, true], saved: true}, "live copper stays out of the folder's Save; a numeric field's value goes in");
     const marker = await page.evaluate(async () => {
       const H = WaffleNavHost, board = await __open("pcb");
-      H.derive(() => { WafflePourMarker.write(board.pcbDrawing ||= {annotations: {}}, ["clean-open-pour"]); },
+      H.derive(() => { WaffleCopper.setUnverified(board.pcbDrawing ||= {annotations: {}}, ["clean-open-pour"]); },
         {source: "pours", touched: {doc: board, items: [], fields: ["pcbDrawing"]}, persistDerived: true});
       const dirty = H.isDirty(), p = await __saved();
-      return {dirty, saved: WafflePourMarker.read(p.documents.find(d => d.id === board.id).pcbDrawing) ?? null};
+      return {dirty, saved: WaffleCopper.unverified(p.documents.find(d => d.id === board.id).pcbDrawing) ?? null};
     });
     assert.deepEqual(marker, {dirty: true, saved: ["clean-open-pour"]}, "a refill's marker on a clean folder is saved");
     // A track width set by a numeric field: selecting it reads the field. A file without the field's watches

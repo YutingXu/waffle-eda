@@ -51,7 +51,7 @@ const CASES = [
   ["copper layers", "the first track on a layer", withTrack, "pours"],
   ["copper layers", "the first part with a pad on a layer", ({doc}) => { doc.items.push({id: "new", kind: "part", def: "inner", ref: "R9", x: 52, y: 20, angle: 0, layer: "Top", pinNets: {}}); }, "pours"],
   ["copper layers", "a pad of the library moved to a layer", ({project, defs}) => { const d = structuredClone(defs.get("outer")); d.footprint.pads[0].layer = "Inner 2"; defs.set("outer", d); project.library[project.library.findIndex(x => x.id === "outer")] = d; }, "pours"],
-  ["copper layers", "the first poured copper on a layer", ({doc}) => { const r = {...structuredClone(doc.pcbDrawing.pours[0]), layer: "Inner 2", polygon: "other"}; doc.pcbDrawing = {...doc.pcbDrawing, pours: [...doc.pcbDrawing.pours, r]}; }, "pours"],
+  ["copper layers", "the first copper without a pour on a layer", ({doc}) => { const r = {...structuredClone(doc.pcbDrawing.pours[0]), layer: "Inner 2", polygon: undefined}; doc.pcbDrawing = {...doc.pcbDrawing, pours: [...doc.pcbDrawing.pours, r]}; }, "pours"],
   ["copper layers", "a stored stack", ({doc, defs}) => { doc.stackup = structuredClone(WaffleStackup.derive({...doc, items: [...doc.items, far]}, defs)); }, "pours"],
   ["copper layers", "the last track leaves a layer", ({doc}) => { doc.items = doc.items.filter(i => i.id !== "new"); }, "pours", withTrack],
   ["lettering", "another glyph source", () => WafflePCBText.setGlyphSource(glyphs(1.2)), "online"],

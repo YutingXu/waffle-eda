@@ -1852,7 +1852,8 @@ require("../support/async-suite.cjs")(frameCounterBurst);
   const curved = P.region([[...circle(20,20,5,[15,55,122]),[17,22]]],"Top","T",{arcs:[0,0,2,20,20]});
   linear.bounds = [58,58,62,62];
   assert.ok(curved.bounds[1] > 15);
-  doc.pcbDrawing = {annotations:{},pours:[linear,curved]};
+  // A fill as its file stored it, not adopted: the whole of it goes stale with the board.
+  doc.pcbDrawing = {annotations:{},sourceFill:true,pours:[linear,curved]};
   P.storeSignature(doc,new Map(),project);
   const history = [], future = [];
   const oldContour = P.contourEdges, decoded = [];

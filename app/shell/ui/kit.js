@@ -1019,6 +1019,34 @@ globalThis.WaffleUIKit = (() => {
     if (state) node.dataset.drop = state; else delete node.dataset.drop;
     return node;
   }
+  /** Runs rebuild(), which draws what is in `container` again, and leaves the keyboard there: on the same control, else on
+   *  the one now in its place, else on the container. The same control has the same name (its data-key, label or text) in the
+   *  same row (the nearest [data-key] or [data-command] around it). A focus that rebuild() sets itself stays. Returns what
+   *  rebuild() returns. */
+  function keepFocus(container, rebuild) {
+    const d = container.ownerDocument, from = d?.activeElement;
+    if (!from || from === container || !container.contains(from)) return rebuild();
+    const ROW = "[data-key],[data-command]", keyOf = n => n.localName + "\n" + (n.dataset.key ?? n.dataset.command);
+    const rowOf = n => { const r = n.parentElement.closest(ROW); return r !== container && container.contains(r) ? r : null; };
+    const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
+    const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && n.getClientRects().length);
+    const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
+    const {selectionStart, selectionEnd} = from, out = rebuild();
+    if (d.activeElement && d.activeElement !== d.body) return out;
+    const rowNow = row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey), here = controls(rowNow || container);
+    const same = here.find(n => nameOf(n) === name && (rowNow || !rowOf(n)));
+    if (same) {
+      same.focus({preventScroll: true});
+      if (selectionStart != null) same.setSelectionRange?.(selectionStart, selectionEnd);
+      if (d.activeElement === same) return out;
+    }
+    // The place of a control: the tab stop now there or after it, else the last one.
+    const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
+    const next = rowNow && near(here, inRow) || near(controls(container), inAll) || container;
+    if (next === container && !container.hasAttribute("tabindex")) container.tabIndex = -1;
+    next.focus();
+    return out;
+  }
   /** Make a list's rows reorderable (approved 2026-11-27): Alt+↑/↓ moves the focused row, ↑/↓ move
    *  focus, and a row's .ui-drag-handle drags it with a mouse, pen or finger (lifted row, insertion
    *  line, denied target). onMove(from, to) gets row indices and redraws the rows in this same list;
@@ -1218,5 +1246,5 @@ globalThis.WaffleUIKit = (() => {
   return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
-    splitter, dragHandle, dropState, reorderable, nameRow, turn, cite, recording, popover, panel};
+    splitter, dragHandle, dropState, keepFocus, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();

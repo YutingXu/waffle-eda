@@ -470,7 +470,7 @@ globalThis.WaffleTableEditor=(()=>{
     // that replace reads the table there again, and closes it if the table is gone.
     const offChange=host.on?.("change",()=>{if(follow){follow=false;project=host.project();doc=host.doc();}refresh(!host.revision);}),offDoc=host.on?.("document",()=>{if(!follow&&!get())dialog.close();}),
       offProj=host.on?.("replace",detail=>{if(detail?.sameProject)follow=true;});
-    const offFlag=G.WafflePrefs.on("butter.tables",()=>{if(G.WafflePrefs.get("butter.tables")!==true)dialog.close();});
+    const offFlag=G.WafflePrefs.on("butter.tables",({value,remote})=>{if(!value&&!remote)dialog.close();}); // another window does not end this edit
     const offPower=G.WafflePower?.onChange(s=>{if(s.visible)queueQuery();});
     const offQueries=G.WafflePrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});
     // Enter in a field applies that field and never closes the table: Close is not the Enter default.
