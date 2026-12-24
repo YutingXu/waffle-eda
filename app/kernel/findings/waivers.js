@@ -30,7 +30,7 @@
 //   remove(project, ids)  keep(project, id, violation?)  removeStale(project, violations?)
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
-//   signature(item)  diff(before, after)
+//   signature(item)  signatures(doc, item)  diff(before, after)
 if (!globalThis.WaffleFindings && typeof require === "function") require("./findings.js");
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, {hash, engine} = G.WaffleFindings;
@@ -46,6 +46,12 @@ globalThis.WaffleWaivers = (() => {
   const SCH_FIELDS = ["kind", "def", "ref", "unit", "part", "text", "net", "pinNets", "noConnect", "hidden"];
   // Waiver signatures are saved: the digest must not change.
   function signature(item, kind = "pcb") { return item ? hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
+  // The signatures an object's waiver may hold: its own, and that of its layer names as the file has them, for a waiver
+  // made before they were read as keys.
+  function signatures(doc, item) {
+    const kind = doc.kind === "schematic" ? "schematic" : "pcb", written = WaffleLayers.itemAsWritten(doc, item);
+    return [signature(item, kind), ...(written !== item ? [signature(written, kind)] : [])];
+  }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort();
   const holdsFor = v => v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed";
 
@@ -107,7 +113,7 @@ globalThis.WaffleWaivers = (() => {
       if (!item) return false;
       if (exact) {
         const g = rec.record?.geometry;
-        if (plain(g) && g[o.id] != null && g[o.id] !== signature(item, d.kind === "schematic" ? "schematic" : "pcb")) return false;
+        if (plain(g) && g[o.id] != null && !signatures(d, item).includes(g[o.id])) return false;
       }
     }
     return true;
@@ -280,5 +286,5 @@ globalThis.WaffleWaivers = (() => {
   // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
   const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, signature, diff, validBoard, touched});
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, signature, signatures, diff, validBoard, touched});
 })();

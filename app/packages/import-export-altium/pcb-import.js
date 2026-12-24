@@ -218,7 +218,7 @@ globalThis.WafflePCB = (() => {
     const units=plotUnits.get(row.GERBERUNIT),origin=plotOrigins.get(row.ORIGINPOSITION);
     const format=plotFormats[units]?.find(f=>f.endsWith(":"+row.NUMBEROFDECIMALS));
     if(!origin || !format) return null;
-    return {units,origin,format,layer:selected[0]===keepout?"Keepout":"Mechanical 1"};
+    return {units,origin,format,layer:selected[0]===keepout?"Keepout":"Mechanical"};
   }
   function profileWidth(doc, layer, defs) {
     const S=globalThis.WaffleBoardShape;
@@ -702,13 +702,12 @@ globalThis.WafflePCB = (() => {
   }
   // Board6 LAYER<id>NAME of the mechanical layers (V7 ids 57-72 = Mechanical
   // 1-16): the names the designer gave them ("Board Shape", "Top Courtyard").
-  // Waffle keeps the "Mechanical n" keys (layer rules, colours and outputs
-  // read them) and shows these names through doc.layerNames.
+  // Waffle keeps its own keys (layer rules, colours and outputs read them) and shows these names through doc.layerNames.
   function mechanicalNames(p){
     const out={};if(!p)return out;
     for(let id=57;id<=72;id++){
-      const key="Mechanical "+(id-56),raw=String(p["LAYER"+id+"NAME"]??"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
-      if(raw&&raw!==key&&raw.toLowerCase()!==key.toLowerCase())out[key]=raw;
+      const key=layer(id),raw=String(p["LAYER"+id+"NAME"]??"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
+      if(raw&&WaffleLayers.key(raw)!==key)out[key]=raw;
     }
     // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k. Their objects keep the
     // source layer name (MECHANICAL26), so their names are reported with them (highMechanical), not kept.

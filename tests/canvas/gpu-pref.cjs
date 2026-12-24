@@ -141,6 +141,7 @@ for (const failure of [{lost:true},{queryError:true}]) {
 {
   const {requests} = page();
   const gpuSource = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8");
+  require("../../app/kernel/model/layers.js");
   globalThis.WafflePCBAppearance = {};
   new Function(gpuSource)();
   const gpu = globalThis.WaffleCanvasGPU;

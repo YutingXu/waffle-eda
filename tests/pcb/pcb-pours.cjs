@@ -44,7 +44,7 @@ const marks=[],ctx=new Proxy({fill(...args){if(args.includes("evenodd"))marks.pu
 const view=WaffleCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:570})});
 function render(opts={}){marks.length=0;view.render(doc,defs,{grid:false,layer:"Top",...opts});return marks.length;}
 view.fit(doc,defs,"board");
-let computes=0;const original=P.signature;P.signature=(...a)=>{computes++;return original(...a);};
+let computes=0;const original=P.signatureSteps;P.signatureSteps=(...a)=>{computes++;return original(...a);};
 assert.equal(render(),2);assert.equal(view.pourState(doc,defs),"source");
 for(let i=0;i<12;i++){view.pan(1,0);render();}assert.equal(computes,1,"panning never rescans board copper");
 assert.equal(render({layer:"Bottom",layerMode:"single"}),0);assert.equal(render({hidden:new Set(["Top"])}),0);
@@ -73,7 +73,7 @@ assert.equal(filledPolygons(zones[0]),WafflePolygonPour.outputCopper(doc,defs,{p
 assert.match(output.content,/\(width 0\.3\)/);
 doc.items.pop();view.invalidate(doc);assert.equal(render(),2);assert.equal(view.pourState(reopened(),defs),"source");
 assert.equal(view.pourState(Waffle.sheet("pcb","Older project"),defs),"none");
-P.signature=original;
+P.signatureSteps=original;
 const annotation={field:"ref",at:[1,-2],angle:90,size:1.25,layer:"Silk",mirrored:false};
 doc.pcbDrawing.annotations["components6/data#0"]=[annotation];assert.doesNotThrow(reopened);
 for(const change of [

@@ -469,6 +469,7 @@ globalThis.WaffleFolderProject = (() => {
         if (result.kind === "block") project.layoutBlocks = list;
       }
       owners.set(result.id, owner); saved.set(result.id, {...result,followed});
+      if (owner.kind === "pcb") WaffleLayers.signed.reads(owner, project);
       if (result.formatDiagnostic) notify("diagnostic",{id:result.id,path:result.path,message:result.formatDiagnostic});
       if (hydrationSlices.length < 2048) hydrationSlices.push(stamp()-began);
       return owner;
@@ -1070,7 +1071,8 @@ globalThis.WaffleFolderProject = (() => {
         if(certified && certified.sha256===tableBase)edits.push(certified.edit);
         else put.push(item?.tableJSON?item.tableJSON():item);
       }
-      return {...change,put,remove:[...row.remove],...(edits.length?{tableCells:edits,tableBase}:{}),
+      const layerSpellings=!row.settings && WaffleLayers.spellingsOf(owners.get(row.id),row.put.keys());
+      return {...change,put,remove:[...row.remove],...(layerSpellings && {layerSpellings}),...(edits.length?{tableCells:edits,tableBase}:{}),
         ...(copy && {nativeCopy:copy.bytes,copyProof:copy.proof})};
     };
     async function copyStandalone() {

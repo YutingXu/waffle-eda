@@ -16,6 +16,7 @@
 // It loads with this file under Node and MCP; a page awaits ready(proposal) before it inspects or applies a proposal that
 // can carry them. Without the store such a proposal is refused, never applied unchecked.
 if (!globalThis.WaffleRevisionStore && typeof require === "function") require("../model/revision-store.js");
+if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
 globalThis.WaffleProposal = (() => {
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
   const TARGETS = new Set(["project", "document", "item", "library"]);
@@ -25,10 +26,11 @@ globalThis.WaffleProposal = (() => {
   // Version 1 fields: component text and placement. mcp/server.py EDIT_FIELDS mirrors this list
   // (tests/security-proposals.py checks they match). build() emits version 1 only for the text fields.
   const V1_FIELDS = Object.freeze(["value", "ref", "x", "y", "angle"]);
+  const LAYER_FIELDS = new Set(["layer", "fromLayer", "toLayer"]);
   const V1_TEXT = new Set(["value", "ref"]);
   // Project fields no operation sets: the lists have operations of their own, and the rest is not an edit. build leaves
   // out what check refuses.
-  const PROTECTED = new Set(["documents", "library", "atriumCompat", ...globalThis.WaffleRevisionRecord.windowData]);
+  const PROTECTED = new Set(["documents", "library", "atriumCompat", "layerSpellings", ...globalThis.WaffleRevisionRecord.windowData]);
   const MAX_OPS = 500000, DEPTH = 3;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -79,8 +81,8 @@ globalThis.WaffleProposal = (() => {
   function diff(a, b) {
     const ops = [];
     fields(ops, {target: "project"}, a, b, [], 0, PROTECTED);
-    keyed(ops, "library", {}, a.library || [], b.library || []);
-    keyed(ops, "document", {}, a.documents, b.documents, new Set(["items"]),
+    keyed(ops, "library", {}, a.library || [], b.library || [], new Set(["layerSpellings"]));
+    keyed(ops, "document", {}, a.documents, b.documents, new Set(["items", "layerSpellings"]),
       (da, db) => keyed(ops, "item", {document: db.id}, da.items || [], db.items || []));
     return ops;
   }
@@ -285,6 +287,57 @@ globalThis.WaffleProposal = (() => {
   const short = v => { const s = v === undefined ? "(none)" : JSON.stringify(v); return s.length > 80 ? s.slice(0, 77) + "…" : s; };
   const nameOf = i => i.ref || i.name || i.text || i.net || i.id;
 
+  // The proposal with the model's layer keys: one drafted from the files, or by a caller who writes "Top Layer", names
+  // layers as they do. The proposal itself when it holds keys only.
+  const PATTERNS = new Set(["footprint", "footprints"]);
+  function inLayerKeys(proposal, p) {
+    const L = globalThis.WaffleLayers, kinds = new Map();
+    if (proposal?.version !== 2 || !Array.isArray(proposal.ops)) return proposal;
+    for (const d of p.documents) kinds.set(d.id, d.kind);
+    for (const o of proposal.ops) if (o?.op === "add" && o.target === "document") kinds.set(o.value?.id, o.value?.kind);
+    const row = v => plain(v) ? L.withLayers(v, L.keyed) : v;
+    // What is added keeps the names its file had (WaffleLayers.keep): its copper, its waivers and the digest of a
+    // generated footprint were made over them.
+    const board = v => {
+      const names = {}, next = L.readSettings({...clone(v), items: v.items.map(i => plain(i) ? L.read(i, i.id, names) : i)});
+      L.keep(next, names);
+      return next;
+    };
+    const owner = {
+      document: v => plain(v) && v.kind === "pcb" && Array.isArray(v.items) ? board(v) : v,
+      library: v => plain(v) ? L.readDefinition(clone(v)) : v};
+    let changed = false;
+    const ops = proposal.ops.map(o => {
+      if (!plain(o)) return o;
+      const out = {...o};
+      if (o.op !== "set") {
+        for (const k of ["value", "before"]) if (own(o, k))
+          out[k] = o.target !== "item" ? owner[o.target]?.(o[k]) ?? o[k] : kinds.get(o.document) === "pcb" ? row(o[k]) : o[k];
+        if (o.target === "item" && out.value === o.value && out.before === o.before) return o;
+      } else {
+        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "project" ? L.BOOKS.includes(o.path[0]) : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && L.SETTINGS.includes(o.path[0]))) return o;
+        const read = o.target === "item" ? row : o.target === "library" ? v => bare(owner.library(v)) : v => L[o.target === "project" ? "readRules" : "readSettings"](clone(v));
+        // The value where its path puts it in the owner, read as the owner is, and taken out again.
+        let path = o.path, same = true;
+        for (const k of ["before", "after"]) if (own(o, k)) {
+          const whole = o.path.reduceRight((v, key) => ({[key]: v}), o[k]);
+          let value = read(whole);
+          if (o.target === "item" && value === whole) continue;
+          same = false; path = [];
+          for (let n = 0; n < o.path.length; n++) { const key = Object.keys(value)[0]; path.push(key); value = value[key]; }
+          out[k] = value;
+        }
+        if (same) return o;
+        out.path = path;
+      }
+      changed = true;
+      return out;
+    });
+    return changed ? {...proposal, ops} : proposal;
+  }
+  // (The names a file had, beside the keys: not part of what two objects are compared by.)
+  const bare = ({layerSpellings, ...v}) => v;
+
   // Check the proposal's structure and project binding. Preview checks all live
   // guards. Apply checks live field guards for the chosen edits. `designators` false skips only
   // the designator rules and those of an automated revision (checkRevisions), for callers that replay the user's own
@@ -303,6 +356,15 @@ globalThis.WaffleProposal = (() => {
       const key = o.target + "\0" + o.id;
       if (removed.has(key)) fail("The proposal removes the same object twice.");
       removed.add(key);
+    }
+    // A layer no board has is refused, unless the board's own objects already name it (an import's).
+    const carried = new Map();
+    function checkLayers(d, row) {
+      if (d.kind === "pcb" && row.kind === "part" && !["Top", "Bottom"].includes(row.layer ?? "Top")) fail(nameOf(row) + " must be on Top or Bottom.");
+      const name = d.kind === "pcb" && [row.layer, row.fromLayer, row.toLayer].find(l => l != null && !globalThis.WaffleLayers.key(l));
+      if (!name) return;
+      if (!carried.has(d)) carried.set(d, new Set(d.items.map(i => i.layer)));
+      if (!carried.get(d).has(name)) fail(short(name) + " is not a layer.");
     }
     // Check the actual insert order before publishing any selected edit.
     const orderChanges = new Map();
@@ -355,6 +417,7 @@ globalThis.WaffleProposal = (() => {
             // The project validator judges other deleted fields (a missing angle is 0). A designator is never deleted.
             if (own(o, "after") || o.path[0] === "ref") checkPartField(o.path[0], o.after);
           }
+          if (o.target === "item" && designators && LAYER_FIELDS.has(o.path[0])) checkLayers(items.get(o.id).d, {kind: owner.kind, ref: owner.ref, [o.path[0]]: o.after});
           if (o.target !== "project") listIn(final.edits, owner).push(o);
         }
         if (show) rows.push({index: n, op: o, label: label + " · " + o.path.join("."), detail: short(o.before) + " → " + short(o.after)});
@@ -369,6 +432,7 @@ globalThis.WaffleProposal = (() => {
         if (o.op === "add") {
           if (items.has(v.id) || added.has(v.id)) fail("Item " + v.id + " already exists.");
           added.add(v.id);
+          if (designators && (!chosen || chosen.has(n))) checkLayers(d, v);
           if (v.kind === "part" && (!chosen || chosen.has(n))) {
             checkAddedPart(v);
             listIn(final.items, d).push(v);
@@ -408,7 +472,7 @@ globalThis.WaffleProposal = (() => {
         if (show) rows.push({index: n, op: o, label: "Add " + what + " " + (v.name || v.id), detail: ""});
         return;
       }
-      if (!map.has(o.id) || !equal(map.get(o.id), v)) stale("The " + what + " " + (v.name || v.id));
+      if (!map.has(o.id) || !equal(bare(map.get(o.id)), bare(v))) stale("The " + what + " " + (v.name || v.id));
       if (!chosen || chosen.has(n)) final.gone.add(o.target + "\0" + o.id);
       if (show) rows.push({index: n, op: o, label: "Remove " + what + " " + (v.name || v.id), detail: ""});
     });
@@ -418,6 +482,7 @@ globalThis.WaffleProposal = (() => {
   }
   // Every operation is checked. Only the requested preview rows are formatted.
   function inspect(proposal, p, limit = MAX_OPS, offset = 0, options = {}) {
+    proposal = inLayerKeys(proposal, p);
     return check(proposal, p, limit, index(p, proposal), offset, null, options.designators !== false);
   }
 
@@ -545,6 +610,7 @@ globalThis.WaffleProposal = (() => {
   // (changed, added or removed), fields of a document or of the project (owner is p), or library
   // definitions (owner null; items: the definitions changed, added or removed).
   function apply(p, proposal, options = {}) {
+    proposal = inLayerKeys(proposal, p);
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
     return writeOps(p, proposal, chosen, lookup, options);
@@ -694,6 +760,7 @@ globalThis.WaffleProposal = (() => {
   // any editor transaction or native publication can run.
   function prepare(p, proposal, validate) {
     if (proposal?.version !== 2 || !Array.isArray(proposal.ops)) fail("Choose a valid Waffle AI proposal.");
+    proposal = inLayerKeys(proposal, p);
     const stage = stageSets(p, proposal);
     if (stage) {
       validate(stage.project, {normalize:false, scoped:stage.validate});
@@ -782,6 +849,7 @@ globalThis.WaffleProposal = (() => {
   function applyChecked(p, proposal, options = {}) {
     const {select, validate, edit = fn => fn(), transform} = options, chosen = select ? new Set(select) : null;
     const v1 = proposal?.version === 1;
+    if (!v1) proposal = inLayerKeys(proposal, p);
     if (!v1) for (const o of Array.isArray(proposal?.ops) ? proposal.ops : [])
       if ((o?.target === "project" || o?.target === "document") && Array.isArray(o.path) && CODE_FIELDS.has(String(o.path[0])))
         fail("Proposals cannot change " + o.path[0] + ": it holds code the editor runs.");

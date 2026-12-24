@@ -101,7 +101,7 @@ globalThis.WaffleDFM = (() => {
 
   // ---------------------------------------------------------------- layers
   const copperIndex = layer => {
-    const i = globalThis.WafflePCBAppearance.index(layer);
+    const i = WaffleLayers.index(layer);
     return i < 0 ? null : i;
   };
   const overlap = (a, b) => a[0] <= b[1] && b[0] <= a[1];
@@ -115,7 +115,7 @@ globalThis.WaffleDFM = (() => {
     const PCB = globalThis.WafflePCBAppearance;
     const pad = (p, parent, padIndex, padCount) => {
       const center = PCB.padCenter(p, parent);
-      const layer = PCB.padLayer(parent, p);
+      const layer = WaffleLayers.padLayer(parent, p);
       const span = layer === "Multi" ? [0, 127] : [copperIndex(layer) ?? 0, copperIndex(layer) ?? 0];
       const net = parent?.pinNets?.[p.number] ?? p.net ?? "";
       const label = "Pad " + (parent ? (parent.ref || "?") + "-" : "") + (p.number ?? "?");
@@ -158,7 +158,7 @@ globalThis.WaffleDFM = (() => {
       for (let n=1; n<points.length; n++) cu(base,[points[n-1],points[n]],(item.width||0)/2);
       if (track) out.tracks.push({...base,points,arc:points!==item.points?item.arc:null,closed:points===item.points&&!!item.closed});
     } else if (item.kind === "via") {
-      const span = PCB.copperSpan(item) || [0, 127], at = [item.x, item.y];
+      const span = WaffleLayers.copperSpan(item) || [0, 127], at = [item.x, item.y];
       const base = {id, label: "Via", net: item.net || "", span, kind: "via", own: id, at}, VS = globalThis.WaffleViaStack;
       // Per-layer lands (via stacks, and none on back-drilled layers): WaffleViaStack.padOn, as the DRC.
       if (VS && (item.backdrill || VS.modeOf(item) !== "simple")) {
@@ -177,7 +177,7 @@ globalThis.WaffleDFM = (() => {
       const fp=def.footprint, ref=item.ref || "?";
       (fp.pads || []).forEach((p, n, pads) => pad(p, item, n, pads.length));
       for (const s of fp.shapes || []) {
-        const layer=PCB.shapeLayer(item,s);
+        const layer=WaffleLayers.shapeLayer(item,s);
         if (!SILK[layer] || s.keepout || s.cutout) continue;
         if (s.kind === "text") text(out, s, SILK[layer], item, "Text of " + ref);
         else silkShape(out, s, layer, id, "Silkscreen of " + ref, item);

@@ -86,7 +86,7 @@ globalThis.WaffleShell = (() => {
       const name = selected.ref || selected.name || selected.text;
       const net = selected.net || (selected.kind === "wire"
         ? [...inspector.querySelectorAll(".ui-prop-row")].find(n => n.firstElementChild?.textContent === "Connected net")?.lastElementChild?.textContent : "");
-      const layer = selected.layer && (globalThis.WafflePCBAppearance?.name?.(selected.layer) || selected.layer);
+      const layer = selected.layer && (WaffleLayers.name(selected.layer) || selected.layer);
       summary = title + (name ? " " + name : "") + " selected." +
         (selected.value ? " " + selected.value + "." : "") + (net ? " Net " + net + "." : "") + (layer ? " Layer " + layer + "." : "");
     }

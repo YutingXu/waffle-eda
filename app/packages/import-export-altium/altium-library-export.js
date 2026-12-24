@@ -550,7 +550,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
   // that size under a custom pad's region.
   function binPad(o, anchor, report) {
     const drill = o.drill || 0;
-    const layerByte = drill > 0 ? 74 : (pcbLayerByte(o.layer || "Top") || 1);
+    const layerByte = drill > 0 ? 74 : pcbLayerByte(o.layer || "Top");
     const stack = o.padStack;
     let rows;
     if (anchor != null) rows = {top: {w: anchor, h: anchor, shape: "round"}};
@@ -754,6 +754,9 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           continue;
         }
         const drill = p.drill || 0;
+        if (!(drill > 0) && !pcbLayerByte(p.layer || "Top")) {
+          counts.skippedPads++; report("Pads on unsupported layer " + p.layer + " omitted."); onFeature?.("Pad", "dropped", padRef, "The pad's layer has no Altium layer."); continue;
+        }
         const customPoly = !p.holeOnly && String(p.shape || "").toLowerCase() === "custom" && Array.isArray(p.poly) && p.poly.length >= 3 && p.poly.every(q => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1])) ? p.poly : null;
         let pw = p.w || 0, ph = p.h || 0;
         if (customPoly && !(pw > 0 && ph > 0)) {
@@ -776,7 +779,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const ring = customPoly.map(q => Atr.world(q, padFrame));
           const targetLayers = drill > 0 ? ["Top", "Bottom"] : [p.layer || "Top"];
           for (const tl of targetLayers) {
-            const lb = pcbLayerByte(tl) || 1, ln = pcbLayerName(tl) || "TOP";
+            const lb = pcbLayerByte(tl), ln = pcbLayerName(tl);
             const rec = regionRecord(11, lb, [ring], [
               ["V7_LAYER", ln], ["KIND", 0], ["SUBPOLYINDEX", -1], ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ["WAFFLE.CUSTOMPAD", tag], ["WAFFLE.CUSTOMPADINDEX", localPadIdx],

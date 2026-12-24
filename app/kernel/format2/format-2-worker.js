@@ -107,7 +107,7 @@ globalThis.WaffleFormat2Worker = (() => {
 
 if (typeof importScripts === "function" && typeof document === "undefined") {
   if (!globalThis.WaffleFormat2) {
-    importScripts("../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/sha256.js", "./source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "./format-2-codec.js", "./format-2-units.js", "./format-2-values.js", "../records/link-record.js", "./format-2-model.js");
+    importScripts("../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/sha256.js", "./source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "./format-2-codec.js", "./format-2-units.js", "./format-2-values.js", "../records/link-record.js", "../model/layers.js", "./format-2-model.js");
   }
   globalThis.WaffleFormat2Worker.listen();
 }
