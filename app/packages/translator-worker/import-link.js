@@ -67,18 +67,21 @@ globalThis.WaffleImportLink=(()=>{
     }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
     globalThis.WaffleSignals?.attach(project);
     for(const d of signed)PS.storeSignature(d,libDefs);
-    // Imported sheet symbols name their child by file; link them to the imported sheet of that name when there is
-    // one. Between two sheets of a KiCad import the reader has already decided, by folder (import-kicad.js linkSheets).
-    const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
-    const read=d=>incoming.has(d.id)&&/\.kicad_sch$/i.test(d.sourceName||"");
+    // Imported sheet symbols name their child by file; link them to the first sheet of that name. Between two sheets
+    // of a KiCad import the reader has already decided, by folder (import-kicad.js linkSheets), and a KiCad sheet
+    // joins another import only by a name that one sheet has, one of this import before others.
+    const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase(),kicad=d=>/\.kicad_sch$/i.test(d.sourceName||""),twice=new Set();
     for(const doc of project.documents)if(doc.kind==="schematic")for(const s of doc.items)
       if(s.kind==="sheetsymbol"&&!s.sheet&&s.file){
-        const named=project.documents.filter(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file)&&!(read(doc)&&read(d)));
-        const fresh=named.filter(d=>incoming.has(d.id)),found=fresh.length?fresh:named;
-        if(found.length===1)s.sheet=found[0].id;
+        const named=project.documents.filter(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file)&&!(incoming.has(doc.id)&&incoming.has(d.id)&&kicad(doc)&&kicad(d)));
+        const fresh=named.filter(d=>incoming.has(d.id)),found=!kicad(doc)?named:fresh.length?fresh:named;
+        if(!found.length||kicad(doc)&&found.length>1)continue;
+        s.sheet=found[0].id;
+        if(found.length>1)twice.add(found[0].sourceName);
       }
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
+    for(const name of twice)warn("Several sheets have the file name of a child sheet; its sheet symbols open the first",name);
     for(const doc of project.documents){
       const altium=doc.kind==="pcb"?/\.pcbdoc$/i.test(doc.sourceName||""):/\.schdoc$/i.test(doc.sourceName||"");
       for(const item of doc.items){

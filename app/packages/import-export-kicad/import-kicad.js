@@ -1571,7 +1571,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (fields.Reference) { const p = xy(fields.Reference, "at"); if (p) item.refAt = local(p); if (hidden(fields.Reference)) item.showRef = false; }
         if (fields.Value) { const p = xy(fields.Value, "at"); if (p) item.valueAt = local(p); item.showValue = !hidden(fields.Value); }
         if (Object.keys(parameters).length) item.parameters = parameters;
-        applyFlags(item, exclusions(k));
+        applyFlags(item, item.kicadExclusions = exclusions(k));
         for (const p of all(k, "pin")) if (val(p, "alternate")) alternates.push(ref + " pin " + p[1] + " (" + val(p, "alternate") + ")");
         const wires = hiddenPowerWires(item, def);
         doc.items.push(item, ...wires);
@@ -1750,7 +1750,6 @@ globalThis.WaffleKiCadImport = (() => {
   function applyFlags(part, out) {
     if (out.dnp) part.dnp = true;
     if (out.bom) part.excludeFromBOM = true;
-    if (out.board || out.simulation) part.kicadExclusions = out;
   }
   // KiCad joins a hidden power-input pin to the global net of its name. A zero-length named wire on the
   // pin makes that connection explicit.
@@ -2142,8 +2141,8 @@ globalThis.WaffleKiCadImport = (() => {
     return readSheet(name, text, io.fidelity);
   }
   const partsOf = doc => doc.items.filter(i => i.kind === "part");
-  // KiCad reads a Sheetfile from the folder of the sheet that names it. When the selection does not show the
-  // folders, a file name that only one selected sheet has still names the child.
+  // KiCad reads a Sheetfile from the folder of the sheet that names it. Only when the selection does not show the
+  // folders does a file name that one selected sheet has name the child.
   function linkSheets(sheets, files) {
     const parts = path => String(path || "").toUpperCase().split(/[\\/]/).filter(s => s && s !== ".");
     const unique = key => {
@@ -2152,14 +2151,16 @@ globalThis.WaffleKiCadImport = (() => {
       return found;
     };
     const byPath = unique(p => p.join("/")), byName = unique(p => p.at(-1)), taken = new Set(), open = [];
+    const folders = sheets.some(d => parts(files.get(d)).length > 1);
     for (const doc of sheets) for (const symbol of doc.items) if (symbol.kind === "sheetsymbol" && symbol.file) {
       const path = parts(files.get(doc)).slice(0, -1), file = parts(symbol.file);
       for (const step of file) if (step === "..") path.pop(); else path.push(step);
-      const child = byPath.get(path.join("/"));
-      if (child && child !== doc) { symbol.sheet = child.id; taken.add(child); } else open.push([doc, symbol, byName.get(file.at(-1))]);
-      if (!child && byName.get(file.at(-1)) === null) doc.notes.push("Sheet " + symbol.name + " is not linked: several selected files are named " + symbol.file.split(/[\\/]/).pop() + ". Open the project folder, so that the folders tell them apart.");
+      const child = byPath.get(path.join("/")), named = folders ? undefined : byName.get(file.at(-1));
+      if (child && child !== doc) { symbol.sheet = child.id; taken.add(child); }
+      else if (named) open.push([doc, symbol, named]);
+      else if (named === null) doc.notes.push("Sheet " + symbol.name + " is not linked: several selected files are named " + symbol.file.split(/[\\/]/).pop() + ". Open the project folder, so that the folders tell them apart.");
     }
-    for (const [doc, symbol, child] of open) if (child && child !== doc && !taken.has(child)) symbol.sheet = child.id;
+    for (const [doc, symbol, child] of open) if (child !== doc && !taken.has(child)) symbol.sheet = child.id;
   }
 
   // Every placement of every sheet: a file that several sheet symbols name is placed once under each, also when
@@ -2227,7 +2228,7 @@ globalThis.WaffleKiCadImport = (() => {
     for (const known of versions.values()) for (const v of known.values()) {
       for (const [n, part] of partsOf(v.doc).entries()) {
         if (part.unit !== v.units[n]) setUnit(v.doc, part, defs.get(part.def), v.units[n]);
-        if (v.out) applyFlags(part, Object.fromEntries(Object.keys(v.out).map(k => [k, v.out[k] || !!part.kicadExclusions?.[k]])));
+        if (v.out) applyFlags(part, v.out);
       }
       const children = new Map(v.children.map(c => [c.source.id, []]));
       for (const c of v.children) children.get(c.source.id).push(c);
@@ -2249,11 +2250,11 @@ globalThis.WaffleKiCadImport = (() => {
     for (const [doc, list] of placed) for (const part of partsOf(doc)) {
       const refs = list.map(place => record(place, part)?.reference || "");
       if (refs.every(Boolean)) part.ref = refs[0];
-      for (const k of Object.keys(left)) if (part.kicadExclusions?.[k]) left[k].push(...refs.map(ref => ref || part.ref));
       for (const [n, place] of list.entries()) {
-        const records = [record(place, part)];
-        for (let up = place; up.parent; up = up.parent) records.unshift(record(up.parent, up.symbol));
-        variants.add(refs[n] || part.ref, part, records);
+        const ref = refs[n] || part.ref, levels = [{item: part, record: record(place, part)}];
+        for (let up = place; up.parent; up = up.parent) levels.push({item: up.symbol, record: record(up.parent, up.symbol)});
+        for (const k of Object.keys(left)) if (levels.some(({item}) => item.kicadExclusions?.[k])) left[k].push(ref);
+        variants.add(ref, part, levels);
       }
       if (list.length < 2 || !refs.some(Boolean)) continue;
       channelParts++;
@@ -2271,27 +2272,29 @@ globalThis.WaffleKiCadImport = (() => {
     if (variants.lost.length) places[0].doc.notes.push("Design variants keep a part's fitting, value and fields. Other changes are not kept: " + named(variants.lost) + ".");
     return {sheets, places, placed, channelParts};
   }
-  // KiCad's design variants in the form of Altium's (import-link.js applyVariants). A sheet's variant applies to
-  // every part below it.
+  // KiCad's design variants in the form of Altium's (import-link.js applyVariants).
   function variantTable() {
-    const table = new Map(), lost = [];
-    function add(ref, part, records) {
-      const names = new Set(records.flatMap(r => r?.variants || []).map(v => String(val(v, "name") ?? "")));
-      for (const name of names) {
+    const table = new Map(), lost = [], flags = {dnp: "dnp", bom: "in_bom", board: "on_board", simulation: "exclude_from_sim"};
+    // levels: the part and the sheet symbols above it, each {item, record}. In a variant as without one, a part is
+    // left out when one of them says so for itself.
+    function add(ref, part, levels) {
+      const variantsOf = ({record}, name) => (record?.variants || []).filter(v => String(val(v, "name") ?? "") === name);
+      for (const name of new Set(levels.flatMap(({record}) => record?.variants || []).map(v => String(val(v, "name") ?? "")))) {
         if (!table.has(name)) table.set(name, {name, variations: [], paramVariations: []});
-        const {variations, paramVariations} = table.get(name), fields = new Map(), says = {};
-        for (const record of records) for (const v of record?.variants || []) if (String(val(v, "name") ?? "") === name) {
-          for (const k of ["dnp", "in_bom", "on_board", "exclude_from_sim"]) if (one(v, k)) says[k] = val(v, k) === "yes";
-          if (record === records.at(-1)) for (const f of all(v, "field")) fields.set(String(val(f, "name") ?? ""), String(val(f, "value") ?? ""));
+        const {variations, paramVariations} = table.get(name), fields = new Map(), left = {}, before = {};
+        for (const [k, key] of Object.entries(flags)) {
+          const own = levels.map(({item}) => !!item.kicadExclusions?.[k]);
+          before[k] = own.some(Boolean);
+          left[k] = levels.some((level, n) => { const v = variantsOf(level, name).findLast(v => one(v, key)); return v ? val(v, key) === (/^(in|on)_/.test(key) ? "no" : "yes") : own[n]; });
         }
-        const base = {in_bom: !part.excludeFromBOM, on_board: !part.kicadExclusions?.board, exclude_from_sim: !!part.kicadExclusions?.simulation};
-        if (fields.has("Footprint") || Object.keys(base).some(k => k in says && says[k] !== base[k])) lost.push(name + " " + ref);
+        for (const v of variantsOf(levels[0], name)) for (const f of all(v, "field")) fields.set(String(val(f, "name") ?? ""), String(val(f, "value") ?? ""));
+        if (fields.has("Footprint") || ["bom", "board", "simulation"].some(k => left[k] !== before[k])) lost.push(name + " " + ref);
         fields.delete("Footprint");
-        const value = fields.get("Value"), out = says.dnp ?? !!part.dnp;
+        const value = fields.get("Value");
         fields.delete("Value");
-        if (out) { if (!part.dnp) variations.push({designator: ref, kind: 1}); continue; }
+        if (left.dnp) { if (!before.dnp) variations.push({designator: ref, kind: 1}); continue; }
         if (value) variations.push({designator: ref, kind: 2, alternatePart: value});
-        else if (part.dnp) variations.push({designator: ref, kind: 0});
+        else if (before.dnp) variations.push({designator: ref, kind: 0});
         for (const [field, text] of fields) paramVariations.push({designator: ref, name: field === "Datasheet" ? "DATASHEET" : field, value: text});
       }
     }
