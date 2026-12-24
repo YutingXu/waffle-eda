@@ -268,7 +268,7 @@ globalThis.WaffleKeymap = (() => {
     routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
     rotatable:"selection can rotate","!rotatable":"nothing to rotate",corners:"while drawing corners","!corners":"not drawing corners",takesBack:"with a point to take back","!takesBack":"no point to take back",allLocked:"selection locked","!allLocked":"selection not locked",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
-    suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",
+    suggestion:"route ghost shown",suggestTab:"route ghost takes the Properties key",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",
     view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
   // Lists that run their own keymap commands (registerCommand `focus`).
@@ -320,7 +320,7 @@ globalThis.WaffleKeymap = (() => {
   const NO_BOARD="Open a board layout first.";
   const BOARD_TOOLS=new RegExp("^(?:"+["via","via-fence","fence-.+","pcb-(?:pad|fill|region|polygon|pour-cutout|line|keepout-.+|arc-.+|dim-.+)",
     "polygon-(?:pour|slice|combine|subtract)","repour(?:-selected)?","measure-(?:primitives|selected)","board-(?:edit-vertices|cutout-.+)","rooms?-.+",
-    "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line",
+    "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line","add-stiffener",
     "(?:pin|gate)-swap","swap-optimise","route-(?:diffpair|bus|multi|corridor|gloss|retrace|tabs|tabs-trapezoid)","bus-(?:tune-group|reroute)",
     "diffpair-(?:retrace|gloss)","length-tune.*","phase-tune-static","autoroute(?:-.+)?","unroute-.+","delete-net-copper","fanout","logo","waffle-.+"].join("|")+")$");
   const some=f=>f.items.length>0;
@@ -345,7 +345,7 @@ globalThis.WaffleKeymap = (() => {
     history:["Select a part, net or track to see its history.",f=>some(f)||!!f.highlight],
     turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
-    mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press X or Y.",f=>f.kind!=="schematic"||some(f)||f.held],
+    mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press {mirror-x} or {mirror-y}.",f=>f.kind!=="schematic"||some(f)||f.held],
     corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
   };
   const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true,...(d==="nudge"?{edits:"selection",needs:"some"}:{})});
@@ -354,7 +354,7 @@ globalThis.WaffleKeymap = (() => {
     ["fab","Fabrication outputs…","File"],["output-jobs","Release…","File"],["gerber-viewer","Gerber viewer","File"],["gerber-overlay","Gerber overlay","View",{when:"pcb"}],["gerber-diff","Compare Gerbers","Project"],["print","Print…","File",{reach:"dialogs"}],["export-pdf","Export PDF…","File",{reach:"dialogs"}],["export","Export design…","File"],["export-altium","Export Altium project (ASCII, preview)…","File"],["export-schlib","Export Altium symbol library (.SchLib)…","File"],["export-pcblib","Export Altium footprint library (.PcbLib)…","File"],["export-kicad-sym","Export KiCad symbol library (.kicad_sym)…","File"],["export-kicad-mod","Export KiCad footprint library (.kicad_mod)…","File"],
     ["undo","Undo","Edit",{repeatable:true,reach:"tools"}],["redo","Redo","Edit",{repeatable:true,reach:"tools"}],["cut","Cut","Edit",{edits:"selection",needs:"some",reach:"drawing"}],["copy","Copy","Edit",{needs:"some"}],["paste","Paste","Edit"],
     ["duplicate","Duplicate","Edit",{edits:"selection",needs:"some"}],["select-all","Select all","Edit"],["deselect","Deselect all","Edit"],
-    ["delete","Delete selection","Edit",{edits:"selection",needs:"some",reach:"drawing"}],["rotate","Rotate selection","Edit",{edits:"turn",needs:"turn"}],
+    ["delete","Delete selection","Edit",{edits:"selection",needs:"some",reach:"drawing"}],["rotate","Rotate selection","Edit",{edits:"turn",needs:"turn",palette:false}],
     ["mirror-x","Mirror horizontally","Edit",{when:"schematic",short:"Mirror X",edits:"turn",needs:"mirror"}],["mirror-y","Mirror vertically","Edit",{when:"schematic",short:"Mirror Y",edits:"turn",needs:"mirror"}],
     ["find","Find in project…","Edit",{short:"Find",palette:"find"}],["search","Quick search…","View",{short:"Quick search",palette:"",reach:"views"}],["find-text","Find text…","Edit",{when:"schematic"}],["find-replace","Find and replace text…","Edit"],["paste-special","Paste special…","Edit"],["paste-array","Paste array…","Edit"],
     ["rubber-stamp","Rubber stamp (paste until Escape)","Edit"],["clipboard-picker","Clipboard history (paste an earlier copy)…","Edit",{short:"Clipboard history"}],["sch-auto-increment","Toggle auto-increment on placement","Place",{when:"schematic"}],
@@ -420,6 +420,7 @@ globalThis.WaffleKeymap = (() => {
     ["board-cutout-rect","Place rectangular board cutout","Design",{when:"pcb",short:"Rectangular cutout"}],
     ["board-cutout-poly","Place polygonal board cutout","Design",{when:"pcb",short:"Polygonal cutout"}],
     ["room-rect","Place rectangular room","Design",{when:"pcb"}],["room-poly","Place polygonal room","Design",{when:"pcb"}],["room-edit-vertices","Edit room shape vertices","Design",{when:"pcb"}],
+    ["split-region","Split region","Design",{when:"pcb"}],["add-bend-line","Add bend line","Design",{when:"pcb"}],["add-stiffener","Add stiffener","Design",{when:"pcb"}],
     ["keep-routing","Keep routing","Routing"],
     ["route-conflict","Cycle routing conflict mode","Routing",{when:"pcb"}],
     ["route-gloss-effort","Cycle gloss effort (weak, strong, off)","Routing",{when:"pcb"}],
@@ -551,7 +552,7 @@ globalThis.WaffleKeymap = (() => {
   function refusal(action,facts){
     if(facts.kind!=="pcb"&&BOARD_TOOLS.test(action))return NO_BOARD;
     const [say,test]=needs().get(action)||[];
-    return !test||test(facts)?"":typeof say==="function"?say(facts):say;
+    return !test||test(facts)?"":phrase(typeof say==="function"?say(facts):say,{kind:facts.kind});
   }
 
   function addCommand(spec,builtin){
@@ -1021,16 +1022,29 @@ globalThis.WaffleKeymap = (() => {
     return out;
   }
   function node(chord,depth,path){return {chord,depth,path,kids:[],children:null,bindings:[],any:[],desc:[]};}
+  // "Space cycles corner style" (Preferences › Routing): while a board is routed, turning the corner and cycling its mode
+  // exchange Space and Shift+Space, where the map has those two on the two keys. `row` is the row as the user edits it.
+  const CORNERS="routing.spaceCyclesCorner",CORNER_KEYS=["Space","Shift+Space"],ON_ROUTE="pcb && routing";
+  function cornersExchange(t){
+    const s=stateOf({kind:"pcb",tool:"route",canvas:true,suggestion:false,suggestTab:false});
+    return !!globalThis.WafflePref?.get(CORNERS,false)&&String(CORNER_KEYS.map(key=>resolve(key,s,t)).sort())==="route-bend,route-mode";
+  }
+  function exchanged(id,x){
+    const at=/^route-(bend|mode)$/.test(id)?CORNER_KEYS.indexOf(keyText(x.key)):-1,when=contextOf(ON_ROUTE,x.when);
+    if(at<0)return [x];
+    return [{...x,row:x,when:contextOf(x.when,"!("+ON_ROUTE+")")},{...x,row:x,key:CORNER_KEYS[1-at],when:String(statesOf(when))===String(statesOf(ON_ROUTE))?ON_ROUTE:when}];
+  }
+  globalThis.addEventListener?.("load",()=>globalThis.WaffleLazy?.need?.("WafflePrefs").then(P=>P.on(CORNERS,()=>{bindingRevision++;changed();}),say),{once:true});
   function record(cmd,x,i,uid){
     const spec=parse(x.key),cw=cmd.whenTest,bw=compileWhen(x.when),test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
-    return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",label:x.label,anyShift:!!x.anyShift,
+    return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",row:x.row||x,label:x.label,anyShift:!!x.anyShift,
       source:x.source,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
   }
-  function build(){
+  function build(exchange){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
     for(const cmd of commands.values()){
       const out=[];byCommand.set(cmd.id,out);
-      effective(cmd.id).forEach((x,i)=>{
+      (exchange?effective(cmd.id).flatMap(x=>exchanged(cmd.id,x)):effective(cmd.id)).forEach((x,i)=>{
         let rec;
         try{rec=record(cmd,x,i,all.length);}catch(e){errors.push(cmd.id+": "+e.message);return;}
         all.push(rec);out.push(rec);
@@ -1054,7 +1068,10 @@ globalThis.WaffleKeymap = (() => {
     }
     return {root:root.children,rootNode:root,all,byCommand,byAction,errors,bindingRevision};
   }
-  function table(){return compiled||(compiled=build());}
+  function table(){
+    if(!compiled){compiled=build();if(cornersExchange(compiled))compiled=build(true);}
+    return compiled;
+  }
 
   // ---------------------------------------------------------------- runtime helpers (no allocation)
   function firstPass(list,s,c,accept){for(let i=0;i<list.length;i++)if((!accept||accept(list[i]))&&list[i].test(s,c))return list[i];return null;}
@@ -1181,12 +1198,15 @@ globalThis.WaffleKeymap = (() => {
   // A menu action may be implemented by a command with its own (namespaced) id. facts: what differs from an idle
   // editor with a selection (stateOf), for a key that is bound only then.
   function hintKey(action,kind="schematic",facts){
+    // A rotate key is named beside something to rotate.
+    return keyIn(action,stateOf({kind:TOOLS[kind]?kind:"schematic",count:2,canvas:true,suggestion:false,suggestTab:false,view3d:kind==="pcb"&&!!host()?.in3D?.(),rotatable:action.startsWith("rotate-"),...facts}));
+  }
+  // The key that runs an action in state `s`, or "".
+  function keyIn(action,s){
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
-    const t=table(),list=t.byCommand.get(action)||[];
-    // A rotate key is named beside something to rotate.
-    const s=stateOf({kind:TOOLS[kind]?kind:"schematic",count:2,canvas:true,suggestion:false,suggestTab:false,view3d:kind==="pcb"&&!!host()?.in3D(),rotatable:action.startsWith("rotate-"),...facts});
-    for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
+    const t=table();
+    for(const rec of [...t.byCommand.get(action)||[],...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
         const fs={...s,focus,canvas:false};
@@ -1203,7 +1223,39 @@ globalThis.WaffleKeymap = (() => {
     }
     return "";
   }
-  const hintFor=(action,kind,facts)=>display(hintKey(action,kind,facts));
+  // The key of a command that a sentence names: the one that works now, else at rest or with the `facts` given, else in
+  // the first state of such a document where the command has one. With an object in hand there is no such later state: the
+  // key would do something else to it.
+  function sentenceKey(id,kind=host()?.doc?.()?.kind,facts){
+    const h=facts?null:host(),now=h?.keyState&&h.doc()?.kind===kind?h.keyState({target:h.canvas()}):null;
+    return now&&keyIn(id,now)||hintKey(id,kind,facts)||(!now?.carrying&&!now?.dragging&&table().byCommand.get(id)?.length?contexts().filter(s=>s.kind===kind&&s.canvas).reduce((key,s)=>key||keyIn(id,s),""):"");
+  }
+  // A sentence names a command, not its key: "Click to start routing.[ {route-bend} changes the corner direction.]".
+  // What stands in brackets goes when a command in it has no key ("[press {drc}|run a check]": then the second part stays);
+  // outside them such a command is named by its title. `keys` are fixed keys by name, "" for none, or a list to choose from.
+  // Only the ids of commands and those names count (in brackets also a command whose module has not loaded, which has no
+  // key); any other text stays as it is. A template is translated before it is filled in. Returns the texts, and the keys
+  // as {key}.
+  const SLOT=/\{([\w:.-]+)\}/g;
+  function parts(text,{kind,facts,keys={}}={}){
+    if(!text?.includes?.("{"))return [text];
+    text=globalThis.WaffleI18n?.text(text)??text;
+    const found=new Map(),named=id=>Object.hasOwn(keys,id)||commands.has(id),ids=s=>[...s.matchAll(SLOT)].map(m=>m[1]).filter(id=>named(id)||/[-:]/.test(id));
+    const list=id=>{if(!found.has(id))found.set(id,[].concat(Object.hasOwn(keys,id)?keys[id]:sentenceKey(id,kind,facts)).filter(Boolean));return found.get(id);};
+    text=text.replace(/\[([^[\]]*)\]/g,(whole,body)=>{
+      if(!ids(body).length)return whole;
+      const [say,or=""]=body.split("|");return ids(say).every(id=>list(id).length)?say:or;
+    });
+    const out=[];let from=0;
+    for(const m of text.matchAll(SLOT))if(named(m[1])){
+      const is=list(m[1]);
+      out.push(text.slice(from,m.index),...is.length?is.flatMap((key,i)=>i?[" / ",{key}]:[{key}]):[commands.get(m[1])?.title]);
+      from=m.index+m[0].length;
+    }
+    return [...out,text.slice(from)].filter(Boolean);
+  }
+  // The same as one text, with the keys in words when it is to be `spoken`.
+  const phrase=(text,options)=>typeof text==="string"&&text.includes("{")?parts(text,options).map(x=>x.key?display(x.key,options?.spoken):x).join(""):text;
   // Parameterized menu entries and menu-only commands can have their own bindings.
   function menuHintKey(button,kind){
     const {action,powerNet}=button.dataset;
@@ -1213,9 +1265,9 @@ globalThis.WaffleKeymap = (() => {
   }
   function applyMenuHints(root,kind){
     const scopes=root==null?[globalThis.document]:Array.isArray(root)?root:[root];
-    for(const scope of scopes)for(const n of scope?.querySelectorAll?.("[data-action]")||[]){
+    for(const scope of scopes)for(const n of scope?.querySelectorAll?.("[data-action],.ext-menuitem[data-command]")||[]){
       const menu=n.closest?.(".menu-items");
-      const key=menu?menuHintKey(n,kind):hintKey(n.dataset.action,kind);
+      const key=n.dataset.command?hintKey(n.dataset.command,kind):menu?menuHintKey(n,kind):hintKey(n.dataset.action,kind);
       if(key){
         const visual=display(key),spoken=display(key,true);
         if(n.dataset.hint!==visual)n.dataset.hint=visual;
@@ -1241,8 +1293,8 @@ globalThis.WaffleKeymap = (() => {
     return n;
   }
   // Resolve key text using this platform's primary modifier for Mod.
-  function resolve(text,state){
-    const s={documentId:"d",...state},c=!!s.canvas,n=sequenceNode(table(),expand(parse(text),false)[0],s,c);
+  function resolve(text,state,t=table()){
+    const s={documentId:"d",...state},c=!!s.canvas,n=sequenceNode(t,expand(parse(text),false)[0],s,c);
     if(!n)return null;
     if(isPrefix(n,s,c))return "prefix";
     return firstPass(n.bindings,s,c)?.id||null;
@@ -1265,16 +1317,6 @@ globalThis.WaffleKeymap = (() => {
   }
   // A lead binding shares its key with a prefix (Modern: ⌘K opens the palette); editor-keys.js runs it.
   function leadOf(n,s,c,accept){for(const r of n?.bindings||[])if(r.lead&&(!accept||accept(r))&&r.test(s,c))return r;return null;}
-  function cheatSheet(kind,raw=false){
-    const t=table(),groups=new Map();
-    for(const cmd of [...commands.values()].sort(byCategory)){
-      const keys=(t.byCommand.get(cmd.id)||[]).filter(r=>kinds(r)[kind]).map(r=>raw?r.key:display(r.key));
-      if(!keys.length)continue;
-      if(!groups.has(cmd.category))groups.set(cmd.category,[]);
-      groups.get(cmd.category).push({id:cmd.id,title:cmd.titles?.[kind]||cmd.title,keys});
-    }
-    return [...groups].map(([category,rows])=>({category,rows}));
-  }
   function byCategory(a,b){
     const ca=CATEGORIES.indexOf(a.category),cb=CATEGORIES.indexOf(b.category);
     return (ca<0?99:ca)-(cb<0?99:cb)||a.order-b.order;
@@ -1380,7 +1422,7 @@ globalThis.WaffleKeymap = (() => {
     unregisteredBindings:()=>[...user.keys()].filter(id=>{const own=user.get(id);return !commands.has(id)&&(own.add||own.list).length;}),
     exportJSON:()=>JSON.stringify(data(),null,2),
     readMap,importJSON(text){const map=readMap(text);let problems;commit(()=>{problems=applyData(map);});return problems;},
-    conflicts,kinds,cheatSheet,hintKey,hintFor,menuHintKey,applyMenuHints,resolve,pansToo,focusBinding,
+    conflicts,kinds,hintKey,phrase,parts,menuHintKey,applyMenuHints,resolve,pansToo,focusBinding,
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Drops what was compiled, such as sequence hints in another language. Tests: choose the platform ("mac" or true,
     // "linux") and a storage object.

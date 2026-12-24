@@ -57,7 +57,7 @@ globalThis.WaffleContextMenu = (() => {
   // refusal (keymap.js SELECTION). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
   const EDIT = [SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"]];
-  const SHEET_TURN = [["Rotate selection", "rotate"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
+  const SHEET_TURN = [["Rotate selection", "rotate-cw"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
@@ -568,15 +568,16 @@ globalThis.WaffleContextMenu = (() => {
   function open(host, x, y, opts = {}) {
     const doc=host.doc();
     if (opts.hit?.doc && opts.hit.doc !== doc) return null;
-    if(doc.kind==="drawing"||doc.kind==="panel"){
-      const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
-      const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
-      if(local?.pick){
-        local.pick();
-        const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
-          {label:tx("Zoom to selected object"),enabled:!!local.box,run:()=>input.zoomBox({canvas,view},local.box,()=>host.redraw())}];
-        return popup({host, isCurrent:canvasTarget(host)},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
-      }
+    // What a drawing, a panel or Board Planning keeps outside the document's items is picked by its own editor,
+    // which loads WaffleCanvasInput.
+    const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
+    const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
+    if(local?.pick){
+      local.pick();
+      const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
+        {label:tx("Zoom to selected object"),enabled:!!local.box,run:()=>input.zoomBox({canvas,view},local.box,()=>host.redraw())},
+        ...(local.remove?[{label:tx("Layer stack manager…"),action:"stackup",enabled:true},SEP,{label:tx("Delete"),action:"delete",enabled:true,run:local.remove}]:[])];
+      return popup({host, isCurrent:canvasTarget(host)},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
     }
     const ctx = lastCtx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
     return popup(ctx, list, headOf(ctx), x, y, opts.returnFocus || host.canvas(), false, false, !!opts.pointer);
@@ -684,7 +685,7 @@ globalThis.WaffleContextMenu = (() => {
     const active = host.project() === project;
     const isOpen = active || !!host.projects?.().some(p => p.project === project);
     if (!isOpen || !trigger.isConnected || !trigger.getClientRects().length) return;
-    if (root && back === trigger) {close(); return;}
+    if (hangs(trigger)) {close(); return;}
     const pid = projectId ?? (active ? host.activeProjectId?.() : host.projects?.().find(p => p.project === project)?.id);
     const starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
     const ctx = {host, project, projectId:pid, doc:active ? host.doc() : project.documents[0], item:null};
@@ -907,7 +908,7 @@ globalThis.WaffleContextMenu = (() => {
     }
     fitMenu(root); // menu-fit: a menu taller than the window scrolls
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
-    back = focus;
+    back = globalThis.WaffleShell.opener(focus);
     lastCtx = ctx;
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.holdDraft(ctx.host, ctx.projectId);
     const menu = root;
@@ -944,8 +945,7 @@ globalThis.WaffleContextMenu = (() => {
       const menu = e.key === "Escape" && !root && d.querySelector(".work-menu[open] > .menu-items:not([inert])")?.parentElement;
       if (!menu || menu.contains(e.target) || e.target.closest?.("dialog[open]")) return;
       e.preventDefault(); e.stopPropagation();
-      globalThis.WaffleWorkbench?.dismiss?.();
-      menu.querySelector(":scope > summary")?.focus();
+      globalThis.WaffleWorkbench?.dismiss?.(true);
     };
     d.addEventListener("pointerdown", onDown, true);
     d.addEventListener("click", onClick, true);
@@ -959,6 +959,7 @@ globalThis.WaffleContextMenu = (() => {
     });
   });
   // A menu that hangs from a button: the button shows it as expanded and a second press closes it.
+  const hangs = button => !!root && trigger === button;
   function hang(button) {
     trigger = button;
     button.setAttribute("aria-haspopup", "menu");
@@ -1111,7 +1112,7 @@ globalThis.WaffleContextMenu = (() => {
   // inset pills) clears the bar's top edge by the gap a bar's menu keeps.
   const MENU_GAP = 2; // var(--s-2), as the Grid menu (style.css #status-grid-menu)
   function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false, heading} = {}) {
-    if (root && back === trigger) {close(); return;}
+    if (hangs(trigger)) {close(); return;}
     const box = trigger.getBoundingClientRect(), label = heading || trigger.getAttribute("aria-label") || trigger.textContent.trim();
     const commands = entries.map(command), bar = above && trigger.closest("footer");
     const y = !above ? box.bottom : bar ? Math.min(box.top, bar.getBoundingClientRect().top - MENU_GAP) : box.top;

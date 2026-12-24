@@ -1,6 +1,6 @@
 # Getting started with Waffle EDA
 
-This guide takes you from an empty project to fabrication files. Menu paths are shown as **Menu → Item**. Key sequences such as `P` `W` are pressed one key at a time. `Mod` means Ctrl on Windows and Linux and ⌘ on macOS. The full list of keys is in [shortcuts.md](shortcuts.md).
+This guide takes you from an empty project to fabrication files. Menu paths are shown as **Menu → Item**. Key sequences such as `P` `W` are pressed one key at a time. `Mod` means Ctrl on Windows and Linux and ⌘ on macOS. The keys named here are those of the Altium-style set, the default; **Help → Keyboard shortcuts** lists yours if you chose another set or moved a key. The full list of keys is in [shortcuts.md](shortcuts.md).
 
 **Prefer to learn by doing?** **Help → Your first board tutorial** (also on Welcome under **Learn → Your first board · 10 min** and in Quick search) builds the same kind of board interactively in about 10 minutes: an LED, a resistor and a connector, wired with GND and VCC, through ERC, Update PCB, board shape, placement, routing, a GND pour, DRC and fabrication files.
 
@@ -66,6 +66,15 @@ Frames include complete wires, buses, symbols and nested rectangles. A point ann
 6. To view the schematic and board side by side, choose **Window → Split with schematic** on a board or **Split with board** on a sheet. The shortcut is `Mod+Alt+\`. You can also use the button beside Split on the tab bar. With the split open, the shortcut shows the selected part’s counterpart in the other pane.
    - **Follow** is on whenever the other pane shows a document of the other kind. Click a part, pin, wire, track or net and the other pane eases to the matching objects and pulses them briefly; your pane keeps the focus. It does not move when the object is already comfortably in view, and it never zooms in further than about 12 mm of board (60 mm of sheet). Turn it off with the eye on the other pane's tab strip or **Window → Follow in other pane**; the choice lasts for the session.
    - Ctrl/⌘+click a board object to highlight its net: the net lights up in both panes. Ctrl/⌘+double-click still cross-probes explicitly (also without a split), and a plain double-click still opens Properties.
+
+### Flex and rigid-flex boards
+
+- **Mark what is flex.** In **Design → Layer stack manager…**, turn on **Flex** beside the stack's name. The layers stay as they are; **Use flex layers** then replaces the solder mask with coverlay and the dielectrics with polyimide. An all-flex board needs nothing more. For a rigid-flex board, choose **New flex…** to add a flex substack that shares the outer copper layers.
+- **Regions.** Each region of the board uses one substack. Choose **Design → Board planning → Split region** and click a line across the board: it may have corners, and a double-click or Enter ends it. The **Board regions** tab of the manager splits at a coordinate, sets each region's substack, and joins two regions with **Merge with**. When the board outline changes, the regions follow it.
+- **Bend lines.** **Add bend line** takes the two ends of the line, which should run right across a flex region. The radius is the **inside radius**, from the board's surface to the centre of the bend. A new bend starts at the smallest static radius IPC-2223 allows for the region, or 1 mm if that is larger. Leave **Zone width** empty to make the bend zone as wide as the radius needs; a narrower zone bends the board more tightly, and the manager shows the radius you really get.
+- **Stiffeners.** **Add stiffener** draws an outline on the board; press Tab for its side, material and thickness. The Board regions tab lists stiffeners and adds rectangles. A **Stiffener** layer in a substack covers the whole region instead.
+- **Coverlay openings.** Every pad gets an opening. To make one opening over several pads, or a custom one, draw a closed filled shape on the **Top mask** or **Bottom mask** layer.
+- **Checks and outputs.** The *Rigid-Flex* rules check bend radius, vias and parts near bends, tracks across bends, solid copper, stiffeners and the coverlay web. They run once a stack is marked flex or the board has regions, bends or stiffeners. The fabrication outputs add coverlay, stiffener and region drawings, with notes that list the build-ups and bends, and **Fold** in the 3D view bends the board.
 
 ### Touchscreen
 

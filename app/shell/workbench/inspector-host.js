@@ -333,7 +333,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (backgroundInspect && draftInInspector(panel)) { holdInspector(panel); return; }
       held = false;
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
-      const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.session;
+      const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
       stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
         [h.unit(), G.WaffleBoardShape, G.WaffleComponentClasses, G.WaffleRooms,
@@ -346,8 +346,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (!overview && reuseOverview === true && selectionStands(panel, d)) return;
       if (!overview && showForm(panel, d, reuseOverview === "selection", shown)) return;
       const focused = document.activeElement, mine = panel.contains(focused);
-      const filter = mine && focused.getAttribute("data-selection-kind");
-      const restriction = mine && focused.getAttribute("data-keepout-restriction");
+      const kept = mine && ["data-selection-kind", "data-keepout-restriction", "data-planned"].find(a => focused.hasAttribute(a)), key = kept && focused.getAttribute(kept);
       if (formShown && !overview && selectedIds.size === 1 && formShown.built.items[0] === h.selectedItems()[0]) forget(formShown);
       setAside(panel, shown);
       if (overview) overviewAside = null;
@@ -364,8 +363,7 @@ globalThis.WaffleInspectorHost = (() => {
       }
       gitBlameLine();
       if (h.selected() && selectedIds.size === 1 && !h.pcb()) { G.WaffleConnectionPreview?.properties(panel, d, h.active()); G.WaffleSchChannels?.inspectItem?.(panel, d, h.active(), h.navHost()); }
-      if (filter && document.activeElement === document.body) panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll: true});
-      if (restriction && document.activeElement === document.body) panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll: true});
+      if (kept && document.activeElement === document.body) panel.querySelector(`[${kept}="${key}"]`)?.focus({preventScroll: true});
     }
 
     function retire(panel) {
@@ -561,10 +559,10 @@ globalThis.WaffleInspectorHost = (() => {
         {
           const sch = pcb && !parts && project.documents.some(x => x.kind === "schematic" && x.items.some(i => i.kind === "part"));
           const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB Document (Design › Update PCB document…)", "eco"]
-            : !parts ? ["Empty board. Place a component, or draw on a schematic first.", "Place Component (P, C)", "library"]
+            : !parts ? ["Empty board. Place a component, or draw on a schematic first.", "Place component[ ({library})]", "library"]
             : !d.outline.length ? ["Set the board shape before routing.", "Define Board Shape…", "board-wizard"] : null)
-            : !d.items.length ? ["Empty sheet. Place a component to start, then wire it up.", "Place Component (P, P)", "library"] : null;
-          if (next) s.append(el("p", next[0], "side-note empty-hint"), inspectorButton(next[1], next[2]));
+            : !d.items.length ? ["Empty sheet. Place a component to start, then wire it up.", "Place component[ ({library})]", "library"] : null;
+          if (next) s.append(el("p", next[0], "side-note empty-hint"), inspectorButton(G.WaffleKeymap.phrase(next[1]), next[2]));
         }
         if (pcb && !d.outline.length) {
           if (!parts) s.append(inspectorButton("Define Board Shape…", "board-wizard"));

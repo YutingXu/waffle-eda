@@ -992,8 +992,58 @@ async function drcCopperDelta() {
     assert.equal(await check(),false);
   } finally {client.close();}
 }
+// Tile sessions over the vertex cap of a followed drag (tests/support/tile-cap.cjs), with the refill in
+// the live worker and the tiles in a stand-in for their worker whose replies can be held. First: the
+// other cases have no tile worker (it cannot start here, and the page then stops trying).
+async function tileCap() {
+  P.live.reset();
+  U.reset();
+  const cap = require("../support/tile-cap.cjs"), root = Waffle.project("Tile cap");
+  const doc = root.documents.find(d => d.kind === "pcb"), map = new Map(root.library.map(d => [d.id, d]));
+  cap.board(doc);
+  WaffleSignals.attach(root);
+  P.apply(doc, map, {project:root,reuse:false});
+  const changed = new Set(), before = [], after = [];
+  let rev = 0, held = null, open = 0, staged = 0;
+  const tell = detail => {rev++;for (const fn of changed) fn(detail);};
+  const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},redraw() {},
+    on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
+    edit(fn) {U.checkpoint(before,after,U.mark(root));fn();U.record(root);tell({source:"edit"});},
+    derive(fn) {fn();U.record(root);tell({source:"pours"});},
+    stageEdit(phase, key, run) {if (key === "live-pour-tiles") staged++;run(() => true);return null;}};
+  const real = {Worker:G.Worker,create:URL.createObjectURL,revoke:URL.revokeObjectURL,Blob:G.Blob};
+  G.Blob = class {constructor(parts) {this.text = parts.join("");}};
+  URL.createObjectURL = blob => blob.text.includes("const PourTiles=") ? "blob:tiles" : "blob:other";
+  URL.revokeObjectURL = () => {};
+  G.Worker = class {
+    constructor(url) {
+      if (url !== "blob:tiles") throw Error("only the tile worker starts here");
+      this.T = P.tiles.engine();open++;
+    }
+    postMessage(m) {
+      const reply = r => {
+        const send = () => {if (!this.over) this.onmessage?.({data:r.msg});};
+        if (held && m.id != null) held.push(send); else setTimeout(send, 0);
+      };
+      reply(P.tiles.message(this.T, m, reply));
+    }
+    terminate() {this.over = true;open--;}
+  };
+  try {
+    P.tiles.enable(true);P.live.setMode("live");P.live.attach(H);
+    U.mark(root);
+    await cap.run({host:H,defs:map,options:{project:root},settled:() => !P.live.busy && !P.tiles.busy,tileWorkers:() => open,staged:() => staged,
+      holdTiles() {held = [];return () => {const list = held;held = null;for (const send of list) send();};}});
+    console.log("tile cap: sessions are kept under it, let go when a refill crosses it, built again below it");
+  } finally {
+    P.live.reset();P.tiles.enable(false);P.tiles.enable(true);P.tiles.setPref("live");
+    G.Worker = real.Worker;G.Blob = real.Blob;URL.createObjectURL = real.create;URL.revokeObjectURL = real.revoke;
+    U.reset();
+    workers = requests = releases = solversStarted = 0;
+  }
+}
 const cases = [
-  [main], [dormantScope],
+  [tileCap], [main], [dormantScope],
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   [rejectedResult], [drcCopperDelta]
 ];

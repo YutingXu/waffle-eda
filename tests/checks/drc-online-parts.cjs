@@ -4,7 +4,7 @@
 // pass and as a full check of the edited board.
 // Node: node tests/checks/drc-online-parts.cjs   JSC: scripts/test-jsc.sh drc-online-parts
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "design-query-record", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "design-query-record", "rules", "impedance", "stackup", "rigid-flex", "flex-drc", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 require("../support/drc-geometry.cjs");
 const V = globalThis.WaffleDRCView, R = globalThis.WaffleRules;
@@ -141,6 +141,54 @@ test("a part move stays incremental when a rule's scope reads components", () =>
     assert.deepEqual(set(got.violations), set(R.drc(d, defs, rules, {types:engine.types(), limit:5000}).violations));
     assert.ok(got.violations.some(v => v.type === "clearance"), "the moved pad is checked against the track");
   }
+});
+
+test("edits and drags on a flex board match a full check", () => {
+  const S = WaffleStackup, RF = WaffleRigidFlex;
+  const TYPES = Object.keys(R.types).filter(t => R.types[t].category === "Rigid-Flex"), flexOf = list => list.filter(v => TYPES.includes(v.type));
+  let seed = 11, stacks = 0, findings = 0;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, pick = a => a[Math.floor(rnd() * a.length)];
+  const defs = new Map([["r", {id: "r", footprint: {pads: [-1, 1].map((x, i) => ({x, y: 0, w: .8, h: .8, number: String(i + 1), shape: "rect", layer: "Top"})), shapes: []}}]]);
+  for (let run = 0; run < 6; run++) {
+    const d = {kind: "pcb", id: "flex" + run, name: "Flex", items: [], outline: [[0, 0], [60, 0], [60, 20], [0, 20]]}, st = S.preset(4);
+    delete st.derived;
+    st.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Top", "Bottom"], st.layers.filter(S.isCopper))}];
+    d.stackup = JSON.parse(JSON.stringify(st));
+    if (run % 2) d.stackup.main = {name: "Flex", flex: true};
+    else { S.splitRegion(d, {a: [20, -1], b: [20, 21]}); S.assignStack(d, RF.regions(d).find(g => RF.geometry.inside([40, 10], g.points)).id, "flex"); }
+    RF.addBend(d, {a: [40, 0], b: [44, 20], angle: 90, radius: 1});
+    RF.addStiffener(d, {side: "Bottom", thickness: .2, points: [[50, 0], [60, 0], [60, 20], [50, 20]]});
+    // Traces over one another, each a chain of short tracks and lines, with parts, vias, regions and pours among them.
+    let n = 0;
+    const add = o => d.items.push({id: "i" + n++, ...o});
+    for (let c = 0; c < 8; c++) {
+      const net = "N" + c % 5, layer = pick(["Top", "Bottom", "Inner 1"]);
+      let p = [10 + rnd() * 20, 4 + c % 3 * 5 + rnd() * .2];
+      for (let k = 0; k < 6; k++) { const q = [Math.min(59, p[0] + .2 + rnd() * 6), p[1] + (rnd() < .6 ? 0 : rnd() - .5)]; add({kind: rnd() < .7 ? "track" : "graphic", layer, net: rnd() < .9 ? net : "", points: [p, q], width: pick([.15, .2])}); p = q; }
+    }
+    for (let k = 0; k < 6; k++) {
+      const x = 5 + rnd() * 50, y = 2 + rnd() * 16;
+      add({kind: "part", def: "r", ref: "R" + k, value: "", x, y, angle: pick([0, 30, 90]), layer: "Top", pinNets: {}});
+      add({kind: "via", x: y * 3, y: 20 - y, diameter: .6, drill: .3, net: "N1"});
+      add({kind: "graphic", layer: pick(["Top", "Inner 1"]), net: "N2", points: [[x, y], [x + 3, y], [x + 3, y + 1], [x, y + 1]], closed: true, fill: true, width: 0});
+    }
+    const rules = R.defaults(), engine = V.online(), full = doc => flexOf(R.drc(doc, defs, rules, {types: TYPES, limit: 5000}).violations);
+    const moved = i => { const o = JSON.parse(JSON.stringify(i)), dx = (rnd() - .5) * 6, dy = (rnd() - .5) * 2; if (o.points) o.points = rnd() < .6 ? o.points.map(([x, y]) => [x + dx, y + dy]) : [o.points[0], ...o.points.slice(1).map(([x, y]) => [x + dx, y])]; else { o.x += dx; o.y += dy; } if (o.kind === "track" && rnd() < .2) o.net = pick(["", "N0", "N3"]); return o; };
+    engine.update(d, defs, rules, {to: 1});
+    for (let k = 0; k < 14; k++) {
+      const i = pick(d.items), at = d.items.indexOf(i), o = moved(i);
+      if (o.points || o.net === i.net) {
+        const drag = engine.preview(d, defs, rules, {items: [o]});
+        assert.deepEqual(set(flexOf(drag.violations)), set(full({...d, items: d.items.map(x => x === i ? o : x)})), "drag " + run + "/" + k + " " + i.id);
+      }
+      if (rnd() < .2) d.items.splice(at, 1); else d.items[at] = o;
+      const live = d.items.find(x => x.id === i.id), got = engine.update(d, defs, rules, {from: k + 1, to: k + 2, ids: new Set([i.id]), items: new Map(live ? [[i.id, live]] : [])}), want = full(d);
+      assert.equal(got.mode, "incremental");
+      assert.deepEqual(set(flexOf(got.violations)), set(want), "edit " + run + "/" + k + " " + i.id);
+      stacks += want.filter(v => v.check === "stack").length; findings += want.length;
+    }
+  }
+  assert.ok(stacks > 40 && findings > 500, "the boards have flex findings: " + stacks + ", " + findings);
 });
 
 console.log(passed + " drc-online-parts tests passed");

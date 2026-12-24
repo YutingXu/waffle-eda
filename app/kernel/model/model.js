@@ -1042,7 +1042,8 @@ globalThis.Waffle = (() => {
   }
   const pcbMirror = (() => {
     const opposite={Top:"Bottom",Bottom:"Top",Silk:"Bottom silk","Bottom silk":"Silk","Top mask":"Bottom mask","Bottom mask":"Top mask",
-      "Top paste":"Bottom paste","Bottom paste":"Top paste"};
+      "Top paste":"Bottom paste","Bottom paste":"Top paste",
+      "Top coverlay":"Bottom coverlay","Bottom coverlay":"Top coverlay","Top stiffener":"Bottom stiffener","Bottom stiffener":"Top stiffener"};
     const angle=a=>((Math.round((a||0)*1e6)/1e6)%360+360)%360 || 0;
     const reflect=p=>[-p[0],p[1]];
     function layer(name,inner=0){
@@ -2609,6 +2610,7 @@ globalThis.Waffle = (() => {
       if(d.sourceArcVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceArcVersion);}
       if(d.sourceLockVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLockVersion);}
       if(d.sourceUnionVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceUnionVersion);}
+      if(d.sourceFlexVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceFlexVersion);}
       if(d.sourceMeanderVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceMeanderVersion);}
       if(d.lengthTuning!=null){
         if(d.kind!=="pcb"||!obj(d.lengthTuning))invalid();

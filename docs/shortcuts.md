@@ -112,7 +112,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-332 of 520 commands have a default key.
+332 of 523 commands have a default key.
 
 ### File
 
@@ -368,7 +368,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Bus routing: neck down / spread out | `N` | On boards, while routing a bus |
 | Bus routing: cycle via array pattern (in-line, staggered) | `B` | On boards, while routing a bus |
 | Bus routing: reverse the member order | `Alt+/` | On boards, while routing a bus |
-| Accept route suggestion | `Tab` | On boards, canvas focused, route ghost shown, Tab accepts the route ghost |
+| Accept route suggestion | `Tab` | On boards, canvas focused, route ghost shown, route ghost takes the Properties key |
 |  | `Alt+Enter` | On boards, canvas focused, route ghost shown |
 | Next route suggestion | `Shift+Tab` | On boards, canvas focused, route ghost shown |
 |  | `Alt+]` | On boards, canvas focused, route ghost shown |

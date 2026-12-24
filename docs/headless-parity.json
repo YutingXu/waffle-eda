@@ -20,18 +20,21 @@
   },
   {
    "action": "add-bend-line",
-   "commands": [],
+   "commands": [
+    "add-bend-line"
+   ],
    "labels": [
     "Add bend line"
    ],
    "menus": [
     "design"
    ],
-   "reason": "pointer drawing of flex bend lines; the stack is edited with stackup_propose.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
-   "status": "interactive"
+   "status": "command",
+   "target": "flex_setup"
   },
   {
    "action": "add-drawing",
@@ -106,6 +109,24 @@
    ],
    "status": "command",
    "target": "add_document"
+  },
+  {
+   "action": "add-stiffener",
+   "commands": [
+    "add-stiffener"
+   ],
+   "labels": [
+    "Add stiffener"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "flex_setup"
   },
   {
    "action": "align-bottom",
@@ -7424,11 +7445,8 @@
    "labels": [
     "Rotate selection"
    ],
-   "menus": [
-    "edit"
-   ],
+   "menus": [],
    "sources": [
-    "index.html",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -7456,10 +7474,14 @@
     "rotate-cw"
    ],
    "labels": [
+    "Rotate selection",
     "Rotate clockwise"
    ],
-   "menus": [],
+   "menus": [
+    "edit"
+   ],
    "sources": [
+    "index.html",
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
    ],
@@ -10031,18 +10053,21 @@
   },
   {
    "action": "split-region",
-   "commands": [],
+   "commands": [
+    "split-region"
+   ],
    "labels": [
     "Split region"
    ],
    "menus": [
     "design"
    ],
-   "reason": "pointer drawing of rigid-flex regions; the stack is edited with stackup_propose.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
-   "status": "interactive"
+   "status": "command",
+   "target": "flex_setup"
   },
   {
    "action": "split-right",
@@ -11448,6 +11473,7 @@
   "export_dxf",
   "find_replace",
   "find_similar",
+  "flex_setup",
   "flip_side",
   "hdi_report",
   "hdi_setup",
@@ -11495,11 +11521,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 138,
-  "headless": 317,
-  "interactive": 345,
+  "command": 141,
+  "headless": 320,
+  "interactive": 343,
   "missing": 0,
   "tool": 179,
-  "total": 662
+  "total": 663
  }
 }

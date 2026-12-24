@@ -11,7 +11,7 @@
 // A template is plain data plus a build(ctx) function that returns an ordinary Waffle project,
 // so a contribution is one register() call. build() runs after the modules it lists in `needs`
 // have loaded through WaffleLazy (stack-up, fab profiles, rigid-flex). Every board takes its rules
-// from a built-in fab profile (JLCPCB's are the sourced fab presets, app/packages/fab-outputs/presets/jlcpcb.json, the
+// from a built-in fab profile or preset (JLCPCB's are the sourced fab presets, app/packages/fab-outputs/presets/jlcpcb.json, the
 // same rules as the Fab Preset start boards), so DRC is right from the first track. ctx.prefs supplies the user's defaults (units, grids, sheet size).
 globalThis.WaffleTemplates = (() => {
   const A = () => globalThis.Waffle;
@@ -151,6 +151,21 @@ globalThis.WaffleTemplates = (() => {
         globalThis.WaffleStackup?.touch?.(pcb); // in place, after the bend edits read the stack
       }
       fab(project, pcb, "jlcpcb-4l");
+      return project;
+    }});
+
+  // The preset brings the flex stack and rules, and keeps the bend line.
+  register({id: "fpc-2l", order: 4.5, title: "2-layer flexible circuit, 80 × 20 mm", summary: "An all-flex strip with one 90° bend line and JLCPCB's FPC limits.",
+    detail: "Polyimide stack, coverlay, bend and via rules from the JLCPCB 2-layer FPC preset. Add stiffeners behind connectors.", outline: rect(80, 20),
+    thumbnail: {layers: 2, bends: [[[40, 0], [40, 20]]], regions: [{points: rect(80, 20), flex: true}]},
+    needs: [...BOARD, "WaffleRigidFlex", "WaffleFabPresets", "WaffleFabPresetsJLCPCB"],
+    build: ctx => {
+      const {project, pcb} = base(ctx), RF = globalThis.WaffleRigidFlex, FP = globalThis.WaffleFabPresets;
+      if (!RF || !FP) throw Error("The flexible circuit template needs the rigid-flex and fab preset modules.");
+      pcb.name = "Flexible circuit 80×20"; pcb.outline = rect(80, 20); stack(pcb, 2);
+      // JLCPCB asks for 12x the 0.104 mm stack on a static 2-layer bend; 2 mm leaves room for a stiffer build.
+      RF.addBend(pcb, {a: [40, 0], b: [40, 20], angle: 90, radius: 2, name: "Bend 1"});
+      FP.apply(project, pcb, "jlcpcb-2l-fpc");
       return project;
     }});
 

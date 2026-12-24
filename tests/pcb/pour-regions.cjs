@@ -140,12 +140,19 @@ for (const [name, core] of cores) withCore(core, () => {
     near(within(of(b, "plane"), flex), 0, 1e-9, name + ": a plane ends with its layer");
     assert.ok(area(of(b, "plane")) > 1190);
   }
-  // ---- an outline made larger on every side after the split: what is in no region is a ring around the regions
-  {
+  // ---- an outline made larger on every side after the split: the regions follow it, and the copper follows them.
+  //      Regions that overlap stay as they are stored: what is in no region is then a ring around them
+  for (const twice of [false, true]) {
     const all = rect(-9, -9, 69, 49), b = board([pour("top", "Top", {boardClearance: .5}, all), pour("in", "Inner 1", {boardClearance: .5}, all)], {lines: [[[30, 0], [30, 40]]], flexAt: [[45, 10]]});
     b.d.outline = rect(-5, -5, 65, 45);
+    if (twice) for (const q of b.d.stackup.regions.find(g => g.stack === "flex").points) if (q[0] === 30) q[0] = 29;
+    S.touch(b.d);
     const made = fill(b).stats.polygons;
-    for (const [id, x] of [["top", 29.5], ["in", 59.5]]) {
+    if (!twice) for (const [id, x] of [["top", 29.5], ["in", 64.5]]) {
+      near(area(of(b, id)), (x + 4.5) * 49, .02, name + ": the copper follows the outline on " + id);
+      assert.equal(made[id].warning, undefined);
+    }
+    else for (const [id, x] of [["top", 28.5], ["in", 59.5]]) {
       near(area(of(b, id)), (x - .5) * 39, .02, name + ": the regions inside the ring keep their copper on " + id);
       near(within(of(b, id), rect(.5, .5, x, 39.5).flat()), (x - .5) * 39, .02, name + ": and the ring holds none");
       assert.match(made[id].warning, /do not cover the board exactly once/);
@@ -237,26 +244,32 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   assert.match(unknown.warning, whole); near(area(of(unknown.b, "in")), 26 * 36, .02, "nor in a region of a stack the board does not have");
   assert.deepEqual(stale(unknown.b), []);
 
-  // Of regions that leave a part of the board out, one too far off to be signed does not move the copper either.
+  // Of regions that hold a part of the board twice, one too far off to be signed does not move the copper either.
   const far = board([pour("top", "Top", {}, rect(2, 2, 58, 11))], {lines: [[[37, 0], [21, 40]], [[0, 26], [60, 25]]], flexAt: [[55, 3]]});
-  far.d.outline = rect(0, 0, 80, 40); S.touch(far.d); fill(far);
+  far.d.stackup.regions.push({id: "twice", name: "Twice", stack: "main", points: rect(5, 32, 9, 36)}); S.touch(far.d); fill(far);
+  assert.equal(RF.regionsResolved(far.d).coverage.ok, false);
   const kept = JSON.stringify(of(far, "top"));
   RF.assignStack(far.d, RF.regionsResolved(far.d).regionAt([55, 37]).id, "flex");
   assert.deepEqual(stale(far), []); fill(far);
   assert.equal(JSON.stringify(of(far, "top")), kept, "copper that does not read stale is the copper a repour gives");
 
-  // An outline made longer after the split: the added part is in no region.
+  // An outline made longer after the split: the region at that end follows it. A border moved away from the next region leaves a gap.
   const date = new Date("2025-01-01T00:00:00Z"), long = board([pour("in", "Inner 1", {}, rect(2, 2, 78, 38)), pour("left", "Top", {}, rect(2, 2, 12, 38))]), told = [];
   const says = () => WaffleFabOutputs.build(long.p, long.d, {date}).warnings.filter(w => whole.test(w)), rows = () => WafflePourManager.rows(long.d, long.defs, {project: long.p});
   const repour = () => P.repour(long.d, long.defs, {project: long.p}, fn => fn(), m => told.push(m));
   assert.deepEqual(says(), []);
   repour(); assert.deepEqual(told.splice(0), ["Polygon pours repoured"]);
   long.d.outline = rect(0, 0, 80, 40);
+  repour(); assert.deepEqual(told.splice(0), ["Polygon pours repoured"]);
+  near(area(of(long, "in")), 76 * 36, .02, "the copper follows the outline");
+  assert.deepEqual(says(), []);
+  for (const q of long.d.stackup.regions.find(g => g.points.some(q => q[0] === 60)).points) if (q[0] === 45) q[0] = 50;
+  S.touch(long.d);
   const words = says();
   assert.equal(words.length, 1, "the films filled for the outputs say it");
   assert.match(words[0], /where Inner 1 is not certain/);
   repour(); assert.match(told[0], /^Polygon pours repoured · Warning: .*exactly once/);
-  near(area(of(long, "in")), 58 * 36, .02, "no copper past the regions");
+  near(area(of(long, "in")), 53 * 36, .02, "no copper in the gap or past the regions");
   repour(); assert.match(told[1], /^Polygon pours are up to date · Warning: .*exactly once/);
   assert.deepEqual(says(), words, "and the films of the stored copper");
   const readme = WaffleFabOutputs.build(long.p, long.d, {date}).files.find(f => /read ?me/i.test(f.name));

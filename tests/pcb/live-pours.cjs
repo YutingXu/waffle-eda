@@ -955,6 +955,17 @@ async function idleSolve() {
   } finally { delete globalThis.Worker; PP._internal.pool()?.close?.(); }
 }
 
+async function tileCap() {
+  const cap = require("../support/tile-cap.cjs"), project = A.project("Tile cap", WaffleParts.catalogue);
+  cap.board(project.documents.find(d => d.kind === "pcb"));
+  const H = editor(project, new Map(project.library.map(def => [def.id, def])));
+  PP.apply(H.doc(), H.defs(), {});
+  PP.tiles.enable(true);
+  PP.live.setMode("live");
+  PP.live.attach(H);
+  await cap.run({host:H, defs:H.defs(), options:{}, settled});
+}
+
 const engineMode = globalThis.ATRIUM_ENGINE ?? globalThis.process?.env?.ATRIUM_ENGINE;
 const tileModules = ["zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack"];
 const CASES = {
@@ -962,6 +973,7 @@ const CASES = {
   "repour-speculate": {run: speculate, modules:["rules"]},
   "pour-fade-hold": {run: fadeHold, modules:tileModules, engine:true},
   "pour-tiles-live": {run: exactTiles, modules:[...tileModules, "bom", "fab-outputs", "edit-pipeline"], engine:true},
+  "pour-tiles-cap": {run: tileCap, modules:tileModules, engine:true},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
   "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},
   "pour-idle-solve": {run: idleSolve, modules:[...tileModules, "worker-pool", "checks"], engine:true}
