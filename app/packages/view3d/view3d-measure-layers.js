@@ -937,7 +937,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return out;
   }
   function trimBarrelBackdrillZ(span, bds, place) {
-    let rawZ0 = round(span.zBot), rawZ1 = round(span.zTop);
+    const bottom = round(span.zBot), top = round(span.zTop);
+    let rawZ0 = bottom, rawZ1 = top;
     let topBd = null, botBd = null;
     for (const bd of bds) {
       if (bd.side === "top") {
@@ -948,7 +949,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         if (!botBd || bd.platedZ0 >= botBd.platedZ0) botBd = bd;
       }
     }
-    const [z0, z1] = placedSpan(place, span.from, span.to, span.kind === "via", round(span.zBot), round(span.zTop));
+    const [z0, z1] = placedSpan(place, span.from, span.to, span.kind === "via", bottom, top);
     return {zBot: topBd || botBd ? Math.max(rawZ0, z0) : z0, zTop: topBd || botBd ? Math.min(rawZ1, z1) : z1, topBd, botBd};
   }
 
@@ -1527,8 +1528,12 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const stats = {pads: 0, vias: 0, holes: 0, boardVertices: 0, boardEdges: 0, bodyVertices: 0, bodyEdges: 0, bodyFaces: 0};
 
     const places = elevations.places;
-    // A copper layer's z range at a board point; none where the stack there has no such layer.
-    const layerZ = (entry, at) => { const place = places?.at(at); return place ? place.copper.get(entry.key) : [entry.z0, entry.z1]; };
+    // A copper layer's elevation at a board point; none where the stack there has no such layer.
+    function entryAt(entry, at) {
+      if (!places || !entry) return entry;
+      const z = places.at(at).copper.get(entry.key);
+      return z && {...entry, z0: z[0], z1: z[1], zMid: (z[0] + z[1]) / 2};
+    }
     const layerSnapVisible = layer => !isInnerKey(layer) || (includeInner && !hiddenInner.has(layer));
     const foldPlan = opts.foldT > 0 && globalThis.WaffleFlexFold?.hasBends?.(doc)
       ? (() => { try { return globalThis.WaffleFlexFold.plan(doc, defs); } catch { return null; } })()
@@ -1570,9 +1575,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             if (entry.side !== "Inner" || hiddenInner.has(entry.key)) continue;
             const idx = copperIndex(entry.key);
             if (idx < Math.min(copperIndex(from), copperIndex(to)) || idx > Math.max(copperIndex(from), copperIndex(to))) continue;
-            const z = layerZ(entry, at), mid = z && (z[0] + z[1]) / 2;
-            if (!z || mid < zBot - 1e-5 || mid > zTop + 1e-5) continue;
-            points.push({point: mapPt([x, y, mid]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + entry.key + ")", layer: entry.key, ref: parent?.ref || null, id: parent?.id || pad.id || null});
+            const zMid = entryAt(entry, at)?.zMid;
+            if (zMid == null || zMid < zBot - 1e-5 || zMid > zTop + 1e-5) continue;
+            points.push({point: mapPt([x, y, zMid]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + entry.key + ")", layer: entry.key, ref: parent?.ref || null, id: parent?.id || pad.id || null});
             if (plated) stats.pads++; else stats.holes++;
           }
         }
@@ -1580,12 +1585,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       }
 
       const layer = padEffectiveLayer(pad, parent);
-      const entry = elevations.copper.get(layer);
+      const entry = entryAt(elevations.copper.get(layer), at);
       if (!entry) return;
       if (entry.side === "Inner" && (!includeInner || hiddenInner.has(entry.key))) return;
-      const range = layerZ(entry, at);
-      if (!range) return;
-      const z = entry.side === "Top" ? range[1] : entry.side === "Bottom" ? range[0] : (range[0] + range[1]) / 2;
+      const z = entry.side === "Top" ? entry.z1 : entry.side === "Bottom" ? entry.z0 : entry.zMid;
       points.push({point: mapPt([x, y, z]), kind: "pad", priority: SNAP_PRIORITY.pad, label: entry.side === "Top" ? baseName : baseName + " (" + layer + ")", layer, ref: parent?.ref || null, id: parent?.id || pad.id || null});
       stats.pads++;
     };
@@ -1612,9 +1615,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         if (includeInner) {
           for (const key of span.connectedLayers) {
             if (!isInnerKey(key) || hiddenInner.has(key)) continue;
-            const e = elevations.copper.get(key), z = e && layerZ(e, at), mid = z && (z[0] + z[1]) / 2;
-            if (!z || mid < zBot - 1e-5 || mid > zTop + 1e-5) continue;
-            points.push({point: mapPt([item.x, -item.y, mid]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + key + ")", layer: key, id: item.id || null});
+            const e = entryAt(elevations.copper.get(key), at);
+            if (!e || e.zMid < zBot - 1e-5 || e.zMid > zTop + 1e-5) continue;
+            points.push({point: mapPt([item.x, -item.y, e.zMid]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + key + ")", layer: key, id: item.id || null});
             stats.vias++;
           }
         }
