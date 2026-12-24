@@ -1,0 +1,296 @@
+"use strict";
+// What every command does to what is live (editor.js liveTools, held, mayStart, waitForAction), asked of the key map's own
+// list, by command call:
+//   1. a held move, Move Object, a paste and a route stay in the hand unless the command edits, starts a tool or a mode,
+//      opens a dialog, undoes or cancels; one with a document setting (the grid) leaves them too;
+//   2. in the 3D view no tool, mode or placement starts;
+//   3. on a released board nothing changes, nothing that edits starts, and the refusal is the last thing said;
+//   4. at most one mode is ever live.
+// Then with real keys and presses: a grid step in a turned move, a grid chosen in the dialog with the button down,
+// everything selected during a move, Escape and other tools while a command loads, the 3D view, and a released board.
+// Run: node tests/editor/browser-live-commands.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the checks whose name contains it.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+const {becomeMirror} = require("./browser-mirror-window-tools.js");
+
+const PADS = [["1", -1], ["2", 1.5]].map(([number, x]) => ({number, name:number, x, y:0, w:.8, h:1, shape:"rect", layer:"Top"}));
+const DEF = {id:"d1", name:"R", category:"R", prefix:"R", value:"1k", footprint:{pads:PADS, shapes:[]},
+  symbol:{pins:PADS.map((p, k) => ({number:p.number, name:p.number, x:k * 10.16 - 5.08, y:0})), shapes:[{kind:"path", points:[[-2.54, 0], [2.54, 0]]}]}};
+const part = (id, x, y, more) => ({id, kind:"part", def:"d1", ref:id.toUpperCase(), value:"1k", x, y, angle:0, ...more});
+const on = {layer:"Top", pinNets:{1:"A", 2:"B"}};
+const ITEMS = {
+  pcb:[part("r1", 10, 10, on), part("r2", 30.2, 20.1, on), {id:"t", kind:"track", layer:"Top", width:.2, net:"A", points:[[40, 30], [50, 30]]},
+    {id:"v", kind:"via", x:45.2, y:24, diameter:1, drill:.5, layer:"Multi", net:"A"}, {id:"p", kind:"polygon", layer:"Top", net:"GND", points:[[30, 2], [40, 2], [40, 12], [30, 12]], closed:true, clearance:.2}],
+  schematic:[part("r1", 10, 10), part("r2", 30, 20), {id:"w", kind:"wire", points:[[40, 30], [50, 30]]}]
+};
+// These leave the project or the page.
+const LEAVES = /^(?:new|open|save|close|import|export|print|fab|exit|next-project|prev-project|reopen|add-existing|reload|reveal|start-page|tutorial|share)(?:-|$)/;
+// Commands with no `edits` that end what is live all the same, and why. The list may only shrink.
+const ENDS = new Set([
+  "undo", "redo", "escape", "escape-done", "escape-cancel", "select", "deselect", // they take back or end it
+  "paste", "place-at-pointer", "library", "rubber-stamp", "move-object", "route", "start-wire", "route-suggest-accept", "route-suggest-word", // they start a tool, perhaps the one in hand anew
+  "view-3d", "split-toggle", "split-right", "split-down", "doc-next", "doc-prev", "doc-tab-1", "doc-tab-2", "doc-tab-3", // another view or document
+  "compile", "eco", "eco-reverse", "output-jobs", "drc", "erc", "annotate", "board-channel-overrides", "board-cutouts", // they read the finished design
+  "layer-next", "layer-prev" // (a route ends on a layer without copper)
+]);
+
+// In the page: the commands of one editor, a fresh design, each state, and what is live.
+const PAGE = async ({DEF, ITEMS, leaves}) => {
+  const H = WaffleNavHost, wait = ms => new Promise(done => setTimeout(done, ms)), modes = new Set(), add = H.addLiveTool, LEAVES = new RegExp(leaves);
+  const until = async (test, what) => { for (let k = 0; k < 150; k++) { if (test()) return; await wait(10); } throw Error("not " + what + ": " + document.querySelector("#status").textContent); };
+  H.addLiveTool = t => { if (t.mode) modes.add(t); return add.call(H, t); };
+  const fire = (type, p) => { const c = H.canvas(), b = c.getBoundingClientRect(), s = H.view().worldToScreen(p); c.dispatchEvent(new PointerEvent(type, {bubbles:true, cancelable:true, clientX:b.left + s[0], clientY:b.top + s[1], pointerId:1, pointerType:"mouse", button:0, buttons:type === "pointerdown" ? 1 : 0})); };
+  const click = p => { fire("pointermove", p); fire("pointerdown", p); fire("pointerup", p); };
+  const T = globalThis.T = {
+    wait, until, click, fire, modes:() => [...modes].filter(m => m.live()).map(m => m.name), status:() => document.querySelector("#status").textContent,
+    design:() => JSON.stringify([H.project().documents, H.project().rules, H.project().library]),
+    async commands(kind) {
+      const other = kind === "pcb" ? "schematic" : "pcb";
+      const rows = [...new Map(WaffleKeymap.commands().filter(c => !c.run && !c.focus && !LEAVES.test(c.action) && !new RegExp("^" + other + "\\b").test(c.when || "")).map(c => [c.action, c])).values()];
+      for (const n of new Set(rows.flatMap(c => WaffleLazy.forAction(c.action, kind) || []))) await WaffleLazy.need(n).catch(() => {});
+      return rows;
+    },
+    async setup(kind, {ids = [], released = false} = {}) {
+      for (const d of document.querySelectorAll("dialog[open]")) d.close();
+      for (const m of modes) while (m.live()) m.cancel();
+      const p = Waffle.project("Live", [DEF]), d = p.documents.find(d => d.kind === kind);
+      d.grid = .5; d.items = JSON.parse(JSON.stringify(ITEMS[kind]));
+      if (kind === "pcb") { d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; d.rooms = [{id:"room", name:"Room", points:[[5, 5], [34, 5], [34, 24], [5, 24]]}]; }
+      if (released) p.revision = {id:"rA", letter:"A", status:"released", date:"2026-01-01"};
+      await H.replaceProject(p, {force:true, copy:true}); H.selectDocument(d.id); H.act("split-close"); H.selectDocument(d.id); H.act("view-2d"); H.setTool("select");
+      H.view().restoreCamera({...H.view().camera(), cx:30, cy:20, scale:14}); H.canvas().focus();
+      await until(() => { if (String(H.selection()) !== String(ids)) H.select(ids, ids[0] || null); return String(H.selection()) === String(ids) && H.doc().id === d.id; }, "selected");
+    },
+    START:{
+      async move() { await T.setup(H.doc().kind, {ids:["r1"]}); H.act("move-selection"); await until(() => H.tool() === "pick-point", "picking"); click([10, 10]); await until(() => H.drag(), "held"); fire("pointermove", [14, 14]); },
+      async object() { await T.setup(H.doc().kind); H.act("move-object"); await until(() => { if (!H.liveTool()) click([10, 10]); return H.liveTool(); }, "held"); fire("pointermove", [14, 14]); },
+      async paste() { await T.setup(H.doc().kind, {ids:["r1"]}); H.act("duplicate"); await until(() => H.liveTool(), "held"); fire("pointermove", [14, 14]); },
+      async route() {
+        await T.setup(H.doc().kind); H.act("route"); const [a, b] = H.doc().kind === "pcb" ? [[40, 30], [44, 34]] : [[20, 30], [25, 30]];
+        await until(() => { if (!H.liveTool()) click(a); return H.liveTool(); }, "routing"); click(b); fire("pointermove", [48, 36]); }
+    },
+    // The live operation, its tool and its drag.
+    live:() => JSON.stringify([H.liveTool()?.name || "", H.tool(), H.drag()?.kind || "", !!H.drag()?.before]),
+    dialog:() => !!document.querySelector("dialog[open]")
+  };
+};
+
+module.exports = async function liveCommands(browser) {
+  const errors = [], failures = [];
+  let page, checks = 0;
+  // A page of its own for each group of checks: commands also change what is shown (layers, panes, panels).
+  const fresh = async () => {
+    await page?.close();
+    page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
+    // (The Gerber views build from the board shown, which is replaced here under them.)
+    page.on("pageerror", e => { if (!/StaleGeometryError/.test(e.stack)) errors.push(e.stack); });
+    page.on("dialog", d => d.dismiss().catch(() => {})); page.on("popup", p => p.close().catch(() => {}));
+    page.setDefaultTimeout(8000);
+    await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false, "general.efficiency":"always"}})));
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    await page.evaluate(PAGE, {DEF, ITEMS, leaves:LEAVES.source});
+  };
+  const only = process.env.ONLY;
+  const check = async (name, run, own) => {
+    if (only && !name.includes(only)) return;
+    checks++; if (own || !page) await fresh();
+    try { await run(); } catch (e) { failures.push(name + ": " + e.message); }
+  };
+  const table = (name, run) => check(name, run, true);
+  const inPage = (run, arg) => page.evaluate(run, arg), wait = ms => page.waitForTimeout(ms), status = () => inPage(() => T.status());
+  const at = p => inPage(p => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(p); return [c.left + s[0], c.top + s[1]]; }, p);
+  const move = async p => { await page.mouse.move(...await at(p), {steps:3}); await wait(20); }, key = async (k, ms = 80) => { await page.keyboard.press(k); await wait(ms); };
+  // The command from its own keys, or from the menu when it has none here.
+  const byKeys = async (command, ms) => {
+    const keys = await inPage(a => WaffleKeymap.hintKey(a, WaffleNavHost.doc().kind), command);
+    if (keys) for (const k of keys.split(" ")) await key(k.replace("Mod+", "ControlOrMeta+").replace("Ctrl+", "Control+").replace("Left", "ArrowLeft"), ms); else await inPage(a => { WaffleNavHost.executeKey(a); }, command);
+    return keys;
+  };
+  const item = id => inPage(id => { const i = WaffleNavHost.doc().items.find(i => i.id === id); return i && [i.x, i.y, i.angle]; }, id);
+  const act = async (a, ms = 60) => { await inPage(a => { WaffleNavHost.act(a); }, a); await wait(ms); };
+
+  // ------------------------------------------------------------ 1. what stays in the hand
+  for (const kind of ["pcb", "schematic"]) for (const state of ["move", "object", "paste", "route"]) await table(kind + ": what ends a live " + state, async () => {
+    await inPage(kind => T.setup(kind), kind);
+    const {ran, bad} = await inPage(async ({state, ends}) => {
+      const H = WaffleNavHost, kind = H.doc().kind, rows = await T.commands(kind), bad = [];
+      let was = null, ran = 0;
+      for (const c of rows) {
+        if (c.edits && c.edits !== "setting" || ends.includes(c.action)) continue; // (edits: browser-command-edits.cjs)
+        if (!was) { await T.START[state](); was = T.live(); }
+        const tool = H.tool();
+        H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); ran++;
+        const now = T.live(), modes = T.modes(), dialog = T.dialog();
+        if (modes.length > 1) bad.push(c.action + ": live modes " + modes);
+        if (now !== was && (c.edits || !modes.length && !dialog && H.tool() === tool || H.liveTool() && H.liveTool().name !== JSON.parse(was)[0])) bad.push(c.action + ": " + was + " -> " + now + " " + T.status());
+        if (now !== was || dialog || modes.length || H.doc().kind !== kind) was = null;
+      }
+      return {ran, bad};
+    }, {state, ends:[...ENDS]});
+    assert.ok(ran > 60, "control: " + ran + " commands ran"); assert.deepEqual(bad, []);
+  });
+
+  // ------------------------------------------------------------ 2 and 3. where nothing starts
+  await table("3D: no tool, mode or placement starts", async () => {
+    const {ran, bad} = await inPage(async () => {
+      const H = WaffleNavHost, bad = [], rows = await T.setup("pcb") || await T.commands("pcb"), ready = () => H.in3D() && H.tool() === "select" && !H.liveTool() && !T.modes().length && !T.dialog() && H.selection().length === 2 && H.doc().kind === "pcb";
+      let ran = 0;
+      for (const c of rows) {
+        if (!ready()) { await T.setup("pcb", {ids:["r1", "t"]}); H.act("view-3d"); await T.until(() => H.in3D(), "in 3D"); }
+        H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); ran++;
+        if (H.in3D() && (H.tool() !== "select" || T.modes().length || H.liveTool())) bad.push(c.action + ": " + T.live() + " " + T.modes() + " " + T.status());
+      }
+      await T.setup("pcb");
+      return {ran, bad};
+    });
+    assert.ok(ran > 200, "control: " + ran + " commands ran"); assert.deepEqual(bad, []);
+  });
+  for (const kind of ["pcb", "schematic"]) await table(kind + ": a released board refuses, and says so last", async () => {
+    const {refused, bad} = await inPage(async kind => {
+      const H = WaffleNavHost, bad = [], rest = [], refused = [], ids = kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
+      await T.setup(kind); const rows = (await T.commands(kind)).filter(c => !/^(?:undo|redo)$/.test(c.action));
+      const each = async (rows, released, seen) => {
+        let was = null;
+        for (const c of rows) {
+          if (!was) { await T.setup(kind, {ids, released}); was = T.design(); }
+          H.info("-"); H.executeKey(c.action, c.param); await T.wait(8);
+          const changed = T.design() !== was, begun = H.liveTool()?.name || T.modes().find(m => m !== "lasso");
+          seen(c, changed, begun);
+          if (changed || begun || T.modes().length || T.dialog() || H.tool() !== "select" || String(H.selection()) !== String(ids) || H.doc().kind !== kind || H.in3D()) was = null;
+        }
+      };
+      await each(rows, true, (c, changed, begun) => {
+        const tool = H.tool(), text = T.status();
+        if (changed) bad.push(c.action + " changed the design");
+        if (begun || !/^(?:select|pan|measure|pick-point)$/.test(tool) && c.action !== "measure-primitives") bad.push(c.action + " began: " + tool + " " + begun + " " + text);
+        if (/read-only/.test(text)) refused.push(c.action); else rest.push(c);
+      });
+      // What was not refused does not edit a draft either.
+      const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return [T.design() !== was, T.status()]; };
+      await each(rest, false, (c, changed) => { if (changed) edits.push(c); });
+      // (Those are asked again, each at rest: a check or a pour still running reports, or lands, after the next command.)
+      for (const c of edits) { const [changed] = await ask(c, false), [, said] = await ask(c, true); if (changed && !/read-only/.test(said)) bad.push(c.action + " changes a draft, and on a released one says: " + said); }
+      await T.setup(kind);
+      return {refused, bad};
+    }, kind);
+    assert.ok(refused.length > 40, "control: refused: " + refused); assert.deepEqual(bad, []);
+  });
+
+  // ------------------------------------------------------------ with real keys and presses
+  const PAIRS = ["lasso-select", "pin-swap", "gate-swap", "comment-mode"];
+  await table("starting a mode ends the one before it", async () => {
+    await inPage(() => T.commands("pcb"));
+    for (const a of PAIRS) for (const b of PAIRS) if (a !== b && !(a.endsWith("swap") && b.endsWith("swap"))) {
+      await inPage(() => T.setup("pcb")); await act(a, 20); const first = await inPage(() => T.modes()); await act(b, 20); const second = await inPage(() => T.modes());
+      assert.equal(first.length, 1, "control: " + a); assert.equal(second.length, 1, a + ", then " + b); assert.notDeepEqual(first, second);
+    }
+    await inPage(() => T.setup("pcb"));
+    await act("pin-swap"); await act("route"); assert.deepEqual(await inPage(() => T.modes()), [], "a tool ends the swap, whose clicks it would lose");
+  });
+  await check("Lasso keeps the selection it starts with, and ends a move", async () => {
+    await inPage(() => T.START.move()); await act("lasso-select");
+    assert.deepEqual(await inPage(() => [T.modes(), WaffleNavHost.selection(), !!WaffleNavHost.drag()]), [["lasso"], ["r1"], false]); assert.deepEqual(await item("r1"), [10, 10, 0]);
+    assert.match(await status(), /^Move cancelled\. Lasso select/);
+  });
+  const drag = async (kind = "pcb") => { await inPage(kind => T.setup(kind, {ids:["r1"]}), kind); await move([10, 10]); await page.mouse.down(); await move([13, 13]); await move([14, 14]); };
+  const grid = () => inPage(() => WaffleNavHost.doc().grid);
+  const typeGrid = async () => { await byKeys("grid-custom"); const field = page.locator("dialog[open] input").first(); await field.waitFor(); await field.fill("2"); await key("Enter", 250); };
+  for (const kind of ["pcb", "schematic"]) {
+    await check(kind + ": a grid step in a turned move is a step of its own", async () => {
+      await drag(kind); const was = await grid(); await key("Space"); const [,, turned] = await item("r1"); assert.notEqual(turned, 0, "control: it turned");
+      await byKeys("grid-next"); const next = await grid(); assert.notEqual(next, was, "control: the grid steps");
+      assert.equal((await item("r1"))[2], turned, "the turn stays"); assert.ok(await inPage(() => !!WaffleNavHost.drag()?.before), "it is still held");
+      await move([16, 16]); await page.mouse.up(); await wait(150); assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "it landed");
+      await act("undo"); assert.deepEqual([await item("r1"), await grid()], [[10, 10, 0], next], "one undo for the move"); await act("undo"); assert.equal(await grid(), was, "one for the grid");
+    });
+    await check(kind + ": a grid chosen in the dialog with the button down", async () => {
+      await drag(kind); const was = await grid(); await key("Space"); const [,, turned] = await item("r1");
+      await typeGrid();
+      assert.equal(await page.locator("dialog[open]").count(), 0, "control: Enter takes it"); assert.equal(await grid(), 2);
+      assert.ok(await inPage(() => !!WaffleNavHost.drag()?.before), "it is still held: " + await status()); assert.equal((await item("r1"))[2], turned, "the turn stays");
+      await page.mouse.up(); await wait(150); assert.equal((await item("r1"))[2], turned); await act("undo"); assert.deepEqual([await item("r1"), await grid()], [[10, 10, 0], 2]); await act("undo"); assert.equal(await grid(), was);
+    });
+    await check(kind + ": a turn after Select All turns what the move holds", async () => {
+      await drag(kind); const others = () => inPage(() => JSON.stringify(WaffleNavHost.doc().items.filter(i => i.id !== "r1"))), rest = await others();
+      await key("ControlOrMeta+a"); assert.ok(await inPage(() => WaffleNavHost.selection().length > 2), "control: all are selected"); await key("Space"); assert.notEqual((await item("r1"))[2], 0, "control: it turned");
+      await page.mouse.up(); await wait(150); assert.equal(await others(), rest); await act("undo"); assert.deepEqual(await item("r1"), [10, 10, 0]); assert.equal(await others(), rest);
+    });
+  }
+  await check("a grid chosen while routing leaves the route", async () => {
+    await inPage(async () => { await T.setup("pcb"); await T.START.route(); }); await typeGrid();
+    assert.equal(await grid(), 2); assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route");
+  });
+
+  // A command whose code is still on its way until loaded().
+  const slow = (...names) => inPage(names => {
+    const real = globalThis.lazyInUse ||= globalThis.WaffleLazy, held = new Map(names.map(n => { let done; const p = new Promise(r => { done = r; }); return [n, {p, done}]; }));
+    globalThis.WaffleLazy = {...real, has:list => ![list].flat().some(n => held.has(n)) && real.has(list), need:(list, o) => Promise.all([real.need(list, o), ...[list].flat().map(n => held.get(n)?.p)])};
+    globalThis.loaded = async name => { held.get(name).done(); held.delete(name); await T.wait(60); if (!held.size) globalThis.WaffleLazy = real; };
+  }, names);
+  const loaded = name => inPage(name => globalThis.loaded(name), name);
+  await check("control: a command starts when its code arrives", async () => {
+    await inPage(() => T.setup("pcb")); await slow("WaffleLasso"); await act("lasso-select"); assert.deepEqual(await inPage(() => T.modes()), []); await loaded("WaffleLasso"); assert.deepEqual(await inPage(() => T.modes()), ["lasso"]);
+  });
+  await check("Escape withdraws a loading command first, then ends the tool", async () => {
+    await inPage(() => T.setup("pcb")); await act("measure"); await slow("WaffleLasso"); await act("lasso-select"); assert.equal(await status(), "Loading…");
+    await key("Escape"); assert.equal(await status(), "The command that was loading was cancelled."); assert.equal(await inPage(() => WaffleNavHost.tool()), "measure");
+    await loaded("WaffleLasso"); assert.deepEqual(await inPage(() => [T.modes(), WaffleNavHost.tool()]), [[], "measure"]);
+    await key("Escape"); assert.equal(await inPage(() => WaffleNavHost.tool()), "select");
+    await slow("Waffle3D"); await act("view-3d"); assert.equal(await status(), "Loading…"); await key("Escape"); await loaded("Waffle3D"); await wait(200); assert.equal(await inPage(() => WaffleNavHost.in3D()), false);
+  });
+  await check("a new tool withdraws a loading command", async () => {
+    await inPage(() => T.setup("pcb")); await slow("WaffleLasso"); await act("lasso-select");
+    const keys = await byKeys("measure", 40);
+    assert.equal(await inPage(() => WaffleNavHost.tool()), "measure", "control: " + keys); await loaded("WaffleLasso"); assert.deepEqual(await inPage(() => [T.modes(), WaffleNavHost.tool()]), [[], "measure"]);
+  });
+  await check("two commands that load start in the order they were asked, whichever arrives first", async () => {
+    for (const first of ["WaffleLasso", "WafflePinSwap"]) {
+      await inPage(() => T.setup("pcb")); await slow("WaffleLasso", "WafflePinSwap"); await act("lasso-select"); await act("pin-swap");
+      await loaded(first); await loaded(first === "WaffleLasso" ? "WafflePinSwap" : "WaffleLasso"); assert.deepEqual(await inPage(() => T.modes()), ["swap"], first + " arrives first");
+    }
+  });
+  await check("a command that loads starts nothing under a dialog opened meanwhile", async () => {
+    await inPage(() => T.setup("pcb")); await slow("WaffleLasso"); await act("lasso-select"); await act("shortcuts", 300); assert.ok(await inPage(() => T.dialog()), "control: a dialog is open");
+    await loaded("WaffleLasso"); assert.deepEqual(await inPage(() => T.modes()), []); await key("Escape", 250); assert.equal(await inPage(() => T.dialog()), false, "Escape is the dialog's");
+  });
+
+  await check("3D: a nudge, a pin swap and Annotate from their keys say where they work", async () => {
+    await inPage(async () => { await T.setup("pcb", {ids:["r1"]}); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); WaffleNavHost.activePane?.(); }); await wait(200);
+    for (const command of ["nudge", "pin-swap", "comment-mode", "lasso-select", "select-connection"]) {
+      await inPage(() => WaffleNavHost.info("-")); const keys = await byKeys(command, 60);
+      assert.match(await status(), /^Press 2 to return to the 2D layout/, command + " (" + keys + ")"); assert.deepEqual(await inPage(() => T.modes()), []);
+    }
+    assert.deepEqual(await item("r1"), [10, 10, 0]); await inPage(() => T.setup("pcb"));
+  });
+  for (const kind of ["pcb", "schematic"]) await check(kind + ": on a released board a press selects and a drag does not begin", async () => {
+    await inPage(kind => T.setup(kind, {released:true}), kind); const was = await inPage(() => T.design());
+    await move([10, 10]); await page.mouse.down(); assert.deepEqual(await inPage(() => WaffleNavHost.selection()), ["r1"]); await move([14, 14]);
+    assert.match(await status(), /read-only/); assert.equal(await inPage(() => !!WaffleNavHost.drag()), false); await page.mouse.up(); await wait(60);
+    assert.equal(await inPage(() => T.design()), was); assert.match(await status(), /read-only/);
+    await act("measure"); assert.equal(await inPage(() => WaffleNavHost.tool()), "measure"); await act("move-object"); assert.match(await status(), /read-only/);
+  });
+
+  // The owner answers later, with a new copy of the project: a drag, which holds objects of the old one, ends whole.
+  for (const state of ["route", "move"]) await table("in a second window a grid step " + (state === "route" ? "leaves a route" : "ends a move whole"), async () => {
+    await inPage(state => T.setup("pcb", {ids:state === "move" ? ["r1"] : []}), state); await becomeMirror(page);
+    if (state === "route") { await act("route"); await move([40, 30]); await page.mouse.click(...await at([40, 30])); await move([44, 34]); }
+    else { await move([10, 10]); await page.mouse.down(); await move([13, 13]); await move([14, 14]); await key("Space"); assert.notEqual((await item("r1"))[2], 0, "control: it turned"); }
+    await inPage(state => T.until(() => WaffleNavHost.liveTool()?.name === state, state), state);
+    const was = await grid(), owned = () => inPage(() => JSON.stringify(window.__main.documents.map(d => d.items))), rest = await owned();
+    await inPage(() => WaffleNavHost.executeKey("grid-next")); await page.waitForFunction(() => window.__refreshes); await wait(60);
+    assert.notEqual(await grid(), was, "the grid stepped"); assert.equal(await owned(), rest, "the owner got the grid alone");
+    if (state === "route") { assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route"); return; }
+    assert.match(await status(), /^The move was cancelled/); assert.equal(await inPage(() => T.live()), '["","select","",false]');
+    await page.mouse.up(); await wait(60); assert.deepEqual(await item("r1"), [10, 10, 0]); assert.equal(await owned(), rest);
+  });
+
+  await page?.close();
+  assert.deepEqual([...failures, ...errors.map(e => "page error: " + e)], [], checks + " checks");
+  console.log("PASS live commands: " + checks + " checks");
+};
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(() => ({headless:true, channel:"chrome"}), module.exports, e => { console.error(e); process.exit(1); });
+}

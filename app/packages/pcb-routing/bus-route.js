@@ -1949,7 +1949,7 @@ globalThis.WaffleBusRoute = (() => {
     tunePreview = null; tuneDoc = null;
     if (had) host?.redraw?.();
   }
-  const tuneMode = {name: "bus tuning", mode: true, live: () => !!tunePreview, cancel() { clearTunePreview(); host.info("Tuning discarded."); }}; // editor.js liveTools
+  const tuneMode = {name: "bus tuning", mode: true, edits: true, live: () => !!tunePreview, cancel() { clearTunePreview(); host.info("Tuning discarded."); }}; // editor.js liveTools
   const HINT_KEY = "atrium.busRoute.hint";
   function busShortcut(action) {
     const K = globalThis.WaffleKeymap, id = "bus:" + action;
@@ -2426,7 +2426,7 @@ globalThis.WaffleBusRoute = (() => {
     if (!host) return;
     const valid = captureBoard();
     await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);
-    if (!valid()) return;
+    if (!valid() || host.addLiveTool?.(tuneMode) === false) return;
     const d = host.doc?.();
     const nets = netsToTune(host.selectedItems());
     let r;
@@ -2453,7 +2453,6 @@ globalThis.WaffleBusRoute = (() => {
     box.append(document.createTextNode(summary + ". "), b("Accept", accept, "primary"), b("Discard", tuneMode.cancel));
     tuneBanner = box;
     document.getElementById("status").after(box);
-    host.addLiveTool?.(tuneMode);
     host.info(summary + " (preview).");
   }
   function attach(h) {

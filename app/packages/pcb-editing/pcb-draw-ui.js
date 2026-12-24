@@ -141,7 +141,7 @@ globalThis.WafflePCBDrawUI = (() => {
       if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
     // The tool first: it ends what was under way (a drag, another shape), which resets this module.
-    if (H.setTool("pcb-draw") === false) return;
+    if (H.setTool("pcb-draw", {reads: def.kind === "measure"}) === false) return;
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
     H.inspect?.();
     H.info(def.title + ". " + prompt(session));

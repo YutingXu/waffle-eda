@@ -201,6 +201,7 @@ globalThis.WaffleAltiumTools = (() => {
     host.select(ids); info(plural(ids.length, "object") + " touching the line selected.");
   }
   async function selectConnection(physical) {
+    if (host.only2D?.()) return;
     const d = host.doc(), what = physical ? "Select Physical Connection" : "Select Connection";
     if (d.kind !== "pcb") {info(what + " works on a board layout. On a sheet, S N selects a net."); return;}
     const usable = i => copperItem(i) || i.kind === "pad" || i.kind === "part";

@@ -761,7 +761,10 @@
   }
   // One animation frame renders every pane that needs it. draw() marks the active pane;
   // the inactive pane renders only when its own inputs change (see renderOther).
-  let activeDirty=false, viewportVisible=globalThis.WafflePower?.visible?.()!==false, opening3D=null;
+  let activeDirty=false, viewportVisible=globalThis.WafflePower?.visible?.()!==false;
+  // The commands that wait for their code (waitForAction), oldest first, and the order of the one that runs after its wait.
+  const lazyWaiting=new Map();let commandsAsked=0,replaying=0;
+  const modalDialog=()=>!!document.querySelector("dialog:modal");
   const editPipeline=globalThis.WaffleEditPipeline?.create(globalThis.WaffleIdle,()=>viewportVisible);
   let rendererPref;
   function renderedBoard(pane){
@@ -822,7 +825,7 @@
     if(visible===viewportVisible)return;
     viewportVisible=visible;
     if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorHost.isDirty())inspectInBackground();}
-    else {cancel3DIntent();editPipeline?.suspend();if(frame){cancelAnimationFrame(frame);frame=0;}}
+    else {takeBack("view-3d");editPipeline?.suspend();if(frame){cancelAnimationFrame(frame);frame=0;}}
   });
   function updateTuning(p){
     if(!lengthSession||!p||lengthPointer&&lengthPointer[0]===p[0]&&lengthPointer[1]===p[1])return;
@@ -879,8 +882,9 @@
   //   holds()          for one that writes back a copy it took up, while it has one: the original, as the design has it
   //                    now. Its module adds it again at each start (addLiveTool), and a change to the original ends it
   //                    (followLive);
-  //   mode             true for a mode of the module's own over Select (Lasso, Annotate). It edits nothing, so only
+  //   mode             true for a mode of the module's own over Select (Lasso, Annotate); one is live at a time. Only
   //                    Escape goes to it: cancel() takes one step back, and ends the mode with the last.
+  //                    edits: what it is for changes the design, so a read-only document refuses it.
   // Escape, right-click, undo, a change of tool, document or project and every command that edits go through these.
   // An edit that lands by itself (a refill, a script) ends none of them.
   const liveTools=[
@@ -903,6 +907,7 @@
   const laid=()=>liveTools.find(t=>!t.mode&&t.live());
   const liveTool=()=>laid()||(held.live()?held:undefined);
   const finishLive=(live,leaving)=>live.finish?live.finish(leaving):live.cancel();
+  function endModes(but){for(const m of liveTools)if(m.mode&&m!==but)while(m.live())m.cancel();}
   const heldDrag=()=>liveTools.find(t=>t.drag&&t.live());
   // Whether a tool was taken up after every mode of a module's: Escape asks the newest first.
   let toolNewest=false;
@@ -938,18 +943,20 @@
   // Every edit passes here first, so a panel need not know what is live. A move in the hand is put back, because
   // Escape would take the edit back with it; resume() takes it up again where it was. For an edit of the user's in a
   // panel, what is laid goes in first, as a step of its own (ended), as for a command (ready). A document setting,
-  // such as the grid, touches none of it, and in a second window the route goes on after the refresh (followTools).
+  // such as the grid (with what was typed for it), touches none of it, and in a second window the route goes on after
+  // the refresh (followTools).
   let clearing=false,putBack=null; // putBack: the move an edit put back, until resume(); no view has let go of it
   function clearForEdit(touched,derived=false){
-    const d=drag,setting=Array.isArray(touched)&&touched.length&&touched.every(t=>t.items&&!t.items.length);
+    const d=drag,setting=Array.isArray(touched)&&touched.length&&touched.every(t=>t.items?!t.items.length:""+t.fields==="numericExpressions");
     let ended=false,resume=null;
     if(clearing)return {ended,resume};
     clearing=true;
     try{
       if(d?.finishing)releaseDrag();
       else if(d?.before){
-        // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to it.
-        const turns=d.turns||[],keep=!panelAct,owned=PS.holdDraft(navHost);
+        // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to
+        // it, unless the edit is a setting and reaches no object.
+        const turns=d.turns||[],keep=setting||!panelAct,owned=PS.holdDraft(navHost);
         putBack=d;dropDrag();
         resume=()=>{
           const closed=putBack!==d;putBack=null;
@@ -995,7 +1002,7 @@
   function ready(a,run){
     panelAct=null;
     const edits=globalThis.WaffleKeymap?.edits(a),live=edits&&liveTool();
-    if(!live||live===held&&edits==="turn"||edits==="setting"&&!drag?.before)return true;
+    if(!live||live===held&&edits==="turn"||edits==="setting")return true;
     if(live===held){if(drag||movingObject)noteEnded(held.cancel());return true;}
     submitted=null;settle();
     submitted?.then(made=>made.held&&run?.());
@@ -1046,10 +1053,17 @@
   }
   // The 3D view covers the canvas a tool, a paste or a placement would work on: says so, and true, when it is open.
   const covered3D=()=>pcb()&&in3D(activePane);
-  const ONLY_2D="Press 2 to return to the 2D layout for that command.";
-  function only2D(){if(!covered3D())return false;info(ONLY_2D);return true;}
-  // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt.
-  function setTool(t){if(t!=="select"&&only2D())return false;if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire."+keyHint("route-bend","changes the corner direction")):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  function only2D(){if(!covered3D())return false;info("Press 2 to return to the 2D layout for that command.");return true;}
+  // Whether the document takes no edit (said why). What an edit would only refuse at its end then does not begin. In a
+  // second window the owner answers for the files.
+  function readOnly(){if(revisionBlocked())return true;const why=mirrorWorkspace()?"":whyClosed([current]);return !!why&&!refuse(why);}
+  // The gate of every tool, paste, placement and mode: false, said why, when the view or the document refuses it (edits:
+  // it changes the design). What does start withdraws the commands still loading.
+  function mayStart(edits=true){if(only2D()||edits&&readOnly())return false;takeBack();return true;}
+  const READING=new Set(["pan","measure","pick-point"]);
+  // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt. (reads: a
+  // module's tool that measures.)
+  function setTool(t,{reads=false}={}){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}if(t!=="select"&&!mayStart(!reads&&!READING.has(t)))return false;const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire."+keyHint("route-bend","changes the corner direction")):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   // " Space rotates.", with the key the chosen key set gives the action; nothing when it has none.
   function keyHint(action,does){const key=globalThis.WaffleKeymap?.hintFor(action,doc().kind);return key?" "+key+" "+does+".":"";}
   // " 1/2 amplitude, 3/4 gap, … Tab properties.": the keys the chosen set has while tuning.
@@ -1193,10 +1207,10 @@
     if(partCount.textContent!==count)partCount.textContent=count;
   }
   // Properties inspector controller (app/shell/workbench/inspector-host.js).
-  function selectedItems(){
-    const d=doc(),byId=selectedIds.size?documentItems(d)?.byId:null,out=[];
-    if(byId)for(const id of selectedIds){const i=byId.get(id);if(i)out.push(i);}
-    return out.length===selectedIds.size?out:d.items.filter(i=>selectedIds.has(i.id));
+  function selectedItems(ids=selectedIds){
+    const d=doc(),byId=ids.size?documentItems(d)?.byId:null,out=[];
+    if(byId)for(const id of ids){const i=byId.get(id);if(i)out.push(i);}
+    return out.length===ids.size?out:d.items.filter(i=>ids.has(i.id));
   }
   // What the commands' needs (keymap.js SELECTION) read. The objects are kept until the selection or the document changes;
   // the rest is as it stands.
@@ -1509,7 +1523,7 @@
   const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
   function beginPlace(def,other=null){
     if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return false;}
-    if(only2D())return false;
+    if(!mayStart())return false;
     resetTools();
     if(!pcb()){
       const ready=prepareSchPlacement();
@@ -1706,7 +1720,7 @@
   // What a wire finish that set a part into a wire says: it returns the part with the wires it cut.
   const insertedText=changed=>{const part=changed.find(i=>i.kind==="part");return part?(part.ref||"The part")+" inserted into the wire.":"";};
   // The objects (the selected ones) an edit of them together changes, with what it says of the locked ones it leaves. Null, said why, when it changes none.
-  const unlocked=(ids=selectedIds,options)=>pcbEdit?pcbEdit.unlocked(ids,options):{items:ids===selectedIds?selectedItems():ids.map(id=>({id})),held:[],blame:"",kept:""};
+  const unlocked=(ids=selectedIds,options)=>pcbEdit?pcbEdit.unlocked(ids,options):{items:selectedItems(new Set(ids)),held:[],blame:"",kept:""};
   // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
   const NUDGE_ONWARD=8;
   function nudgeSelection(dx,dy,onward=false){
@@ -1781,18 +1795,18 @@
   }
   function placePlan(plan){
     if(!plan)return;
-    if(covered3D())throw Error(ONLY_2D);
+    if(!mayStart())throw Error(said);
     const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
     resetTools();single(null);paste=plan;pointer=at;useTool("paste");
     if(document.activeElement!==canvas)canvas.focus();
     syncTools();if(refreshProperties)inspect();drawPointer();
   }
-  async function beginPaste(clip,message){
+  function beginPaste(clip,message){
     if(!clip)return;
     try{
-      const target=doc(), pending=WaffleEditSelection.demand(clip);
-      if(pending){await pending;if(doc()!==target)return;}
-      const plan=WaffleEditSelection.prepare(project,target,clip,defs);
+      const pending=WaffleEditSelection.demand(clip);
+      if(pending){waitForAction("paste",pending,()=>beginPaste(clip,message));return;}
+      const plan=WaffleEditSelection.prepare(project,doc(),clip,defs);
       placePlan(plan);
       const count=plan.items.filter(i=>!A.isImplicitWire?.(i)).length||plan.items.length;
       info(message||"Click to place "+count+(count===1?" object.":" objects."));
@@ -2106,7 +2120,7 @@
     return false;
   }
   function startMeanderRetune(meanderId,kind){
-    if(!pcb()||!globalThis.WaffleLength||only2D())return;
+    if(!pcb()||!globalThis.WaffleLength||!mayStart())return;
     const d=doc(),def=WaffleLength.meanderById?.(d,meanderId);
     const lockedIds=def?WaffleLength.meanderItems(d,def).map(i=>i.id):[];
     if(pcbEdit&&lockedIds.length&&!pcbEdit.guardLocked(lockedIds,"Retune meander"))return;
@@ -2383,7 +2397,7 @@
   }
   function workflowContext(action,live=false){
     document.querySelectorAll(".project-tools[open]").forEach(e=>e.open=false);
-    resetTools();syncTools();
+    if(action!=="messages"&&action!=="library-panel"){resetTools();syncTools();}   // (they only show a panel)
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse"||action.startsWith("annotate"))?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
     // The Rules tab checks its original board even when another canvas is active.
     const target=PS.command(navHost,{edit:apply,live,document:action!=="rules"&&action!=="import-rules"});
@@ -2437,30 +2451,40 @@
     const target=PS.command(navHost);
     return run(feature,{...target,selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)});
   }
-  // Coalesce repeats only in the document that requested the action. A new
-  // request in another project can share the module load but owns its replay.
-  const lazyWaiting=new Map();
+  // Runs a command once its code (names, or the promise of it) is here. Repeats coalesce only in the document that
+  // asked: another project shares the load and owns its replay. was: the status text to return to.
   function waitForAction(a,names,run,was){
-    if(lazyWaiting.get(a)?.())return true;
-    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true});
-    lazyWaiting.set(a,current);info("Loading…");
-    const loaded=L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names);
-    function take(){
-      if(lazyWaiting.get(a)!==current)return false;
-      lazyWaiting.delete(a);
-      const active=current();
-      if(loadingStatus())info(active&&was||"Ready");
-      if(a!=="view-3d")return active;
-      const open=active&&opening3D?.pane===activePane&&opening3D?.board===doc()&&viewportVisible;
-      cancel3DIntent();
-      return open;
+    if(lazyWaiting.get(a)?.current())return true;
+    takeBack(a);
+    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying||++commandsAsked,was,current,under:modalDialog()};
+    if(a==="view-3d"){
+      const pane=activePane,board=doc();
+      Object.assign(wait,{pane,release:editPipeline?.holdIdle(250),current:()=>current()&&pane===activePane&&board===doc()&&viewportVisible});
     }
-    loaded.then(()=>{
+    lazyWaiting.set(a,wait);info("Loading…");
+    // (A dialog opened meanwhile has the floor: nothing starts under it.)
+    const take=()=>{
+      const wanted=lazyWaiting.get(a)===wait,runs=wanted&&wait.current()&&(wait.under||!modalDialog());
+      if(wanted)takeBack(a);
+      return runs;
+    };
+    (names.then?names:L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names)).then(()=>{
       attachExtensions();
-      if(take()){run(a);syncChecks();}
+      if(!take())return;
+      replaying=wait.order;
+      try{run(a);}finally{replaying=0;}
+      syncChecks();
     },e=>{if(take())info(e.message);});
     return true;
   }
+  // Withdraws a command that waits for its code: the one named, or every one asked before what starts now. True when there was one.
+  function takeBack(a){
+    let last=null;
+    for(const [name,wait] of lazyWaiting)if(a?name===a:wait.order<(replaying||Infinity)){lazyWaiting.delete(name);wait.release?.();last=wait;}
+    if(last&&!lazyWaiting.size&&loadingStatus())info(last.current()&&last.was||"Ready");
+    return !!last;
+  }
+  const escapeLoading=()=>takeBack()&&!!info("The command that was loading was cancelled.");
   // A handler can also discover a missing dependency after the initial dispatch.
   function lazyRetry(a,name,run){
     const L=globalThis.WaffleLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
@@ -2468,17 +2492,13 @@
   }
   // The fab preset for new projects (Get set up › Fab house, "start.fabPreset"), applied as the start page applies it to a blank project.
   async function newFab(p){const id=globalThis.WafflePref?.get("start.fabPreset","");if(!id)return null;try{const S=globalThis.WaffleStartPage||await globalThis.WaffleLazy.need("WaffleStartPage");return await S.withFab(p);}catch(e){info(e.message);return null;}}
-  function cancel3DIntent(){opening3D?.release?.();opening3D=null;}
   function lazyGate(a,run,nextChord){
-    if(a==="view-2d"||a==="escape")cancel3DIntent();
+    if(a==="view-2d")takeBack("view-3d");
     if(a==="view-3d"&&!viewportVisible)return true;
     if(WaffleNavCommon.openPaletteAction(a,nextChord))return true;
     if(a==="route"&&pcb()||a==="route-diffpair")return false; // armRouter retains the first input while loading
     const L=globalThis.WaffleLazy,names=L?.forAction(a,doc().kind);
     if(!names||L.has(names))return false;
-    if(a==="view-3d"&&(!opening3D||opening3D.pane!==activePane||opening3D.board!==doc())){
-      cancel3DIntent();opening3D={pane:activePane,board:doc(),release:editPipeline?.holdIdle(250)};
-    }
     return waitForAction(a,names,run,loadingStatus()?null:$("status")?.textContent);
   }
   let extensionHost=null;
@@ -2505,14 +2525,14 @@
       if(drag?.session)drag.session.rotate(step);else edit(()=>SF().turn(doc(),defs,ref,step),undefined,[doc().items.find(i=>i.id===ref.id)]);
       invalidateViews(doc());inspect();draw();
     });
-    S.transformCommand(a,{doc,defs:()=>defs,tool,pending,paste,drag,field,selection:selectedIds,ghostAngle,setGhostAngle:angle=>{ghostAngle=angle;},
+    S.transformCommand(a,{doc,defs:()=>defs,tool,pending,paste,drag,field,ghostAngle,setGhostAngle:angle=>{ghostAngle=angle;},
       liftDrag:()=>liftDrag(),unlocked:()=>unlocked(),query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
     if(drag?.before)(drag.turns??=[]).push(()=>transformSheet(a));
   }
   // Whether rotate would turn what is held on a sheet, or else what is selected.
   function sheetTurns(){
     const S=globalThis.WaffleSchObjects,turns=items=>!!S?.turnable(items);
-    if(drag)return drag.kind==="text"?!!drag.t.key:drag.kind==="move"&&!drag.segment&&turns(drag.translation?.affected||selectedItems());
+    if(drag)return drag.kind==="text"?!!drag.t.key:drag.kind==="move"&&!drag.segment&&turns(drag.translation?.affected||selectedItems(drag.ids));
     if(pending||fieldSel||tool==="label")return true;
     if(tool==="paste"&&paste)return turns(paste.items);
     if(tool==="sch-place")return !!S?.floatingTurns();
@@ -2521,8 +2541,8 @@
   // Takes hold of what a drag moves, at its first movement or turn. False when it cannot: locked, or no router to slide with.
   function liftDrag(e={}){
     // A locked object is not a handle to drag the others by.
-    if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
-    const free=drag.segment?A.locks.group([drag.item]):unlocked();if(!free){drag=null;return false;}
+    if(readOnly()||pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
+    const free=drag.segment?A.locks.group([drag.item]):unlocked(drag.ids);if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;drag.designators=designatorFollow&&pcb();
     if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
     drag.before=snapshot();
@@ -2593,7 +2613,7 @@
     }
     if(dockActive)globalThis.WaffleDock.syncMenus?.();
   }catch{}}
-  function schObjects(a){const S=globalThis.WaffleSchObjects;if(!S){info("This feature is unavailable in this build.");return;}Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
+  function schObjects(a){const S=globalThis.WaffleSchObjects;if(!S){info("This feature is unavailable in this build.");return;}if(lazyRetry(a,"WaffleSchObjectTools",()=>dispatchAction(a)))return;Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
   // A command that throws is rolled back unless it recorded a step (edit() rolls back its own).
   let acting=0;
   function act(a){
@@ -2685,7 +2705,7 @@
     case "keyboard-shortcuts":WaffleKeymap.open({kind:doc().kind,exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile});break;
     case "swap-components":case "swap-components-origin":case "swap-variant":case "swap-variant-back":case "swap-variant-pick":case "swap-library":
       WaffleSwap.run(a,{project:()=>project,doc,defs:()=>defs,selection:()=>[...selectedIds],edit,info});break;
-    case "move-object":setTool("move-object");canvas.focus();break;
+    case "move-object":if(setTool("move-object")!==false)canvas.focus();break;
     case "library-panel":case "library-sources":case "footprint-wizard":case "footprint-editor":case "symbol-editor":case "edit-footprint":case "edit-symbol":case "symbol-wizard":workflow(a);break;
     case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog?.close();swapFootprint=null;break;
     case "copy":designClipboard.copy(false);break;
@@ -2705,10 +2725,12 @@
       if(doc().kind!=="schematic")break;
       const at=pointer&&snapAt(pointer);
       if(chain.length){const finishing=wireAtCursor;commitRoute();if(finishing)break;}
-      setTool("route");wireAtCursor=true;canvas.focus();
+      if(setTool("route")===false)break;
+      wireAtCursor=true;canvas.focus();
       if(at)clickTool(at);
       break;}
-    case "select":case "pan":case "label":setTool(a);break;
+    case "select":takeBack();setTool(a);break;
+    case "pan":case "label":setTool(a);break;
     case "route":
       if(pcb()&&layer&&!isCopperLayer(layer)){
         if(layer!=="Multi"){dispatchAction("pcb-line");break;}
@@ -2716,11 +2738,10 @@
       }
       if(setTool(a)!==false&&pcb())armRouter();break;
     case "route-diffpair":
-      if(!ensureCopperLayer())break;
-      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
+      if(!ensureCopperLayer()||setTool(a)===false)break;
+      info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
       const was=layer;
-      if(ensureCopperLayer())setTool(a);
-      if(layer!==was)info("Vias go on copper: the layer is now "+WafflePCBAppearance.name(layer)+". Escape returns to Select.");
+      if(ensureCopperLayer()&&setTool(a)!==false&&layer!==was)info("Vias go on copper: the layer is now "+WafflePCBAppearance.name(layer)+". Escape returns to Select.");
       break;}
     case "rotate":executeKey("rotate-cw");break;
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
@@ -2736,7 +2757,7 @@
     case "sch-hop-overs":schObjects(a);prefOut("schematic.hopOvers",!!doc()?.hopOvers);break;
     case "sch-cross-refs":case "sch-update-cross-refs":case "sch-clear-cross-refs":globalThis.WaffleChannelTabs?.act?.(a,navHost);break;
     case "delete":deleteSelection();break;
-    case "sch-calculation":globalThis.WaffleCalculationSheet?.compose(navHost);break;
+    case "sch-calculation":if(!readOnly())globalThis.WaffleCalculationSheet?.compose(navHost);break;
     case "fit":glide(fit);break;case "zoom-in":case "zoom-out":glide(()=>view.zoom(a==="zoom-in"?1.25:0.8),{relative:true});draw();break;case "grid":grid=!grid;syncTools();draw();break;case "toggle-units":toggleUnits();break;
     case "split-toggle":if(panes[1])closeSplit();else openSplit("right");break;
     case "split-right":case "split-down":openSplit(a==="split-down"?"down":"right");break;
@@ -2775,7 +2796,7 @@
   // Slide is the default until a preference is declared (a stored "routing.dragTrack" of "move" swaps the two).
   function slideDrag(d){
     const it=d.item,pts=it?.points||[],r=6/view.scale();
-    if(d.sticky||d.slideRefused||it?.kind!=="track"||!isCopperLayer(it.layer)||selectedIds.size!==1||!selectedIds.has(it.id)||pts.length<2||pts.slice(0,1).concat(pts.slice(-1)).some(p=>Math.hypot(p[0]-d.origin[0],p[1]-d.origin[1])<=Math.max(r,(it.width||0)/2)))return false;
+    if(d.sticky||d.slideRefused||it?.kind!=="track"||!isCopperLayer(it.layer)||d.ids.size!==1||!d.ids.has(it.id)||pts.length<2||pts.slice(0,1).concat(pts.slice(-1)).some(p=>Math.hypot(p[0]-d.origin[0],p[1]-d.origin[1])<=Math.max(r,(it.width||0)/2)))return false;
     return (globalThis.WafflePref?.get("routing.dragTrack","slide")!=="move")!==!!d.alt;
   }
   // A track that was to slide is not moved rigidly instead when the router cannot load.
@@ -2783,7 +2804,7 @@
   function needsDragReroute(d=drag){
     if(!pcb()||d?.kind!=="move"||d.segment||d.detach)return false;
     const items=doc().items;
-    return [...selectedIds].some(id=>isRerouteTarget(items.find(i=>i.id===id)))||slideDrag(d);
+    return [...d.ids].some(id=>isRerouteTarget(items.find(i=>i.id===id)))||slideDrag(d);
   }
   function moveReroute(d,delta){
     if(!d?.reroute)return;
@@ -2820,8 +2841,9 @@
     if(delta)moveReroute(d,delta);
     return true;
   }
+  // (It holds what is selected now, ids, whatever is selected before it is dropped.)
   function beginMoveDrag(next){
-    drag=next;
+    drag=next;drag.ids??=new Set(selectedIds);
     navEmit("move-intent",drag);
     if(globalThis.WaffleRouter?.dragSession||!needsDragReroute(drag))return;
     const L=globalThis.WaffleLazy;
@@ -2844,12 +2866,12 @@
   // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click. detach leaves the
   // attached wires or tracks where they are.
   function beginStickyMove(item,p,opts={}){
-    if(drag?.finishing)return;
+    if(drag?.finishing||readOnly())return;
     globalThis.WaffleCollabLive?.flush?.();
     beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
   }
   function beginHeld(item,p,how){
-    const wire=!how.detach&&item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),how.pick):null;
+    const wire=!how.detach&&item.kind==="wire"&&(how.ids||selectedIds).size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),how.pick):null;
     beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,...how});draw();
   }
   function beginResize(item,resize,id,start){
@@ -2859,10 +2881,10 @@
   const gripAt=(item,p,tolerance=7/view.scale())=>globalThis.WaffleSchObjects?.resizeAt?.(item,p,tolerance,doc(),defs);
   // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer that steers it (at: where the
   // 3D view last had it). turns: turns and flips to make again. (The grip can be gone from its place.)
-  function holdAgain({kind,t,resize,item,origin,start,id,at,detach,frameOnly,corner,pick,sticky,shift},turns){
+  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift},turns){
     if(kind==="text"){drag={kind,id,t,item,start,origin,before:null};liftText();}
     else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
-    else beginHeld(item,origin,{id,detach,frameOnly,corner,pick,sticky,shift});
+    else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift});
     for(const turn of turns)if(drag)turn();
     if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
     else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
@@ -2910,7 +2932,7 @@
     // PCB: clicking a grip handle on a selected parametric meander resizes its span or amplitude.
     const meanderGrip=pcb()&&!e.shiftKey&&!copy&&!(e.ctrlKey||e.metaKey)&&selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
     if(meanderGrip){
-      if(pcbEdit&&!pcbEdit.guardLocked(WaffleLength.meanderItems(doc(),meanderGrip.def).map(i=>i.id),"Resize meander"))return;
+      if(readOnly()||pcbEdit&&!pcbEdit.guardLocked(WaffleLength.meanderItems(doc(),meanderGrip.def).map(i=>i.id),"Resize meander"))return;
       activeMeanderId=meanderGrip.meanderId;
       const sess=WaffleLength.beginResize(doc(),defs,meanderGrip.meanderId,meanderGrip.handle,{project,revision});
       if(sess){drag={kind:"meander-resize",id:e.pointerId,start:s,session:sess,moved:false};takeUp(held);setCursor("editor-gesture",meanderGripCursor(meanderGrip),{layer:"gesture"});info("Drag handle to resize meander. Escape cancels.");return;}
@@ -2949,6 +2971,7 @@
       else choose(hit.id);
     }
     else {selected=hit.id;if(clickedMeander&&clickedMeander!==activeMeanderId){activeMeanderId=clickedMeander;chromeLater("selection");}else{chromeTools=true;viewsLater();}if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
+    if(copy&&readOnly())return;
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p,(ids,at)=>pcb()&&pcbEdit?.commitHeld(ids,at)||[])};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
     const pick={tolerance:gripRadius,snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})};
@@ -3009,7 +3032,7 @@
   // Mouse back/forward thumb buttons step the view history (camera.js); the browser's history never moves.
   for(const t of ["pointerdown","pointerup","mousedown","mouseup","auxclick"])addEventListener(t,e=>{
     if(e.button!==3&&e.button!==4)return;e.preventDefault();e.stopPropagation();
-    if(t==="pointerup"&&!document.querySelector("dialog:modal"))executeKey(e.button===3?"view-back":"view-forward");
+    if(t==="pointerup"&&!modalDialog())executeKey(e.button===3?"view-back":"view-forward");
   },true);
   // The grid a drag keeps its anchor on, 0 with grid snap off; how far it then moves for the pointer at p; and the move.
   const moveStep=()=>pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid?0:A.snapStep(doc());
@@ -3083,7 +3106,7 @@
     else if(drag.kind==="text")textDrag(p,e);
   }
   function resizeDrag(p,e){
-    if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
+    if(!drag.before){if(readOnly()){drag=null;clearCursor("editor-gesture");return;}if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
     const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
     const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
     drag.resize.move(p,step);
@@ -3095,6 +3118,7 @@
     }
   }
   function liftText(){
+    if(readOnly()){drag=null;return;}
     if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
     drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);
     if(drag.session)navEmit("move-intent",drag);else drag=null;
@@ -3123,7 +3147,7 @@
       let d=gridDelta(drag,p,gridStep);
       // Smart guides override the grid on the axis they snap; Ctrl/Cmd suspends them.
       guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:gridStep,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
-      const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:selectedIds}):null;
+      const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:drag.ids}):null;
       if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
       else if(guideResult)d=guideResult.delta;
       if(e.pointerType==="touch")drag.touchPoint=p.map((_,k)=>drag.origin[k]+d[k]);
@@ -3169,7 +3193,7 @@
     d.translation?.apply(0,0);
     try{
       const terms=[];
-      for(const id of selectedIds){
+      for(const id of d.ids){
         const it=board.items.find(i=>i.id===id);
         if(!it)continue;
         if(it.kind==="via")terms.push({x:it.x,y:it.y,r:(it.diameter||.6)/2,net:it.net||"",via:it});
@@ -3178,7 +3202,7 @@
       }
       if(terms.length){
         for(const tr of board.items){
-          if(tr.kind!=="track"||selectedIds.has(tr.id)||tr.locked||!Array.isArray(tr.points)||tr.points.length<2)continue;
+          if(tr.kind!=="track"||d.ids.has(tr.id)||tr.locked||!Array.isArray(tr.points)||tr.points.length<2)continue;
           const tNet=tr.net||"",hit=pt=>terms.some(term=>(term.net||"")===tNet&&sameCopperLayer(term,tr.layer)&&touchesTerminal(term,pt));
           const e0=hit(tr.points[0]),e1=hit(tr.points[tr.points.length-1]);
           if(e0||e1)edits.push({tr,e0,e1});
@@ -3512,7 +3536,7 @@
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterDocumentGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
-    if(in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
+    if(action==="escape"&&escapeLoading()||in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
     const again=()=>executeKey(action,param,nextChord);
     if(!ready(action,again)||lazyGate(action,again,nextChord))return;
     switch(action){
@@ -3523,7 +3547,7 @@
         if(newest?.drag||newest?.mode&&!toolNewest){newest.cancel();return;}
         if(!moved&&finishStage())return;
         endDrag(true);setTool("select");if(!moved)choose(null);return;}
-      case "deselect":setTool("select");choose(null);return;
+      case "deselect":takeBack();setTool("select");choose(null);return;
       case "fit-document":case "fit-objects":{
         const scope=action==="fit-document"?"document":pcb()?"board":"objects";
         glide(()=>{view.fit(doc(),defs,scope);refScale=view.scale()||1;});draw();return;}
@@ -3540,13 +3564,13 @@
         WaffleEditorKeys.gridPicker(d.grid,action==="grid-custom",(value,entry)=>{
           const fields=globalThis.WaffleNumericFields;
           // The grid, and what was typed for it (kept with the document or the project).
-          if(value!==d.grid || entry || fields?.stored(project,target))edit(()=>{d.grid=value;fields?.remember(project,target,entry);},undefined,[{doc:d,items:[],fields:true},{fields:true}]);
+          if(value!==d.grid || entry || fields?.stored(project,target))edit(()=>{d.grid=value;fields?.remember(project,target,entry);},undefined,[{doc:d,items:[],fields:["grid"]},{fields:["numericExpressions"]}]);
           info(gridText());
         },{unit:unit(),kind:d.kind,target});return;}
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
       case "view-2d":close3D();if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
-      case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;setTool("select");Waffle3D.open(view3dCtx());});return;
+      case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;endModes();setTool("select");Waffle3D.open(view3dCtx());});return;
       case "view-planning":if(!pcb())return;close3D();if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":space=keyEvent?keyEvent.code||keyEvent.key:false;return;
@@ -3714,13 +3738,15 @@
   }
   // A tool in its own window takes the keys a docked one does: true when a command took this one.
   const toolShortcut=e=>shortcuts.handle(e,{...keyState(e),docked:true});
-  // The drag in the hand takes Escape before a 3D tool or anything open over the canvas, and before a finger's contact is let go
-  // (canvas-input.js). Listeners on the window still hear it: extensions.js counts each one.
+  // A command that is still loading, then the drag in the hand, takes Escape before a 3D tool or anything open over the
+  // canvas (but a dialog, under which nothing starts), and before a finger's contact is let go (canvas-input.js).
+  // Listeners on the window still hear it: extensions.js counts each one.
   addEventListener("keydown",e=>{
     if(e.key!=="Escape"||e.isComposing)return;
     const inHand=heldDrag();
-    if(!inHand&&(!drag||drag.sticky||drag.finishing))return;
+    if(!inHand&&(!drag||drag.sticky||drag.finishing)&&(!lazyWaiting.size||modalDialog()))return;
     e.preventDefault();e.stopPropagation();clearShortcuts();
+    if(escapeLoading())return;
     if(inHand)inHand.cancel();else executeKey("escape");
   },true);
   // A grid that owns design history resolves those bindings before its cell keys.
@@ -3766,7 +3792,7 @@
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,settle:()=>settle(),field,info,lastInfo:()=>said,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
-    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag||pan,hit:p=>view.hit(doc(),defs,p,lineOpts()),
+    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag||pan,held:()=>selectedItems(drag.ids),hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
     inHand,followDesignators,boardTurn,
@@ -3791,7 +3817,7 @@
   function paneInfo(p){
     const active=p===activePane;
     // covered: the 2D canvas is out of sight (a document view, or the 3D view open or loading), so its background work waits.
-    return {canvas:p.canvas,view:p.view,docId:active?current:p.docId,active,covered:!!p.covered||in3D(p)||opening3D?.pane===p,
+    return {canvas:p.canvas,view:p.view,docId:active?current:p.docId,active,covered:!!p.covered||in3D(p)||lazyWaiting.get("view-3d")?.pane===p,
       options:active?{hidden,layer,layerMode,transientGeometry:!!drag?.before}:{...p.state,transientGeometry:p.docId===current&&!!drag?.before}};
   }
   function paneOwner({view,docId,active}){
@@ -3831,7 +3857,7 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
-    in3D:covered3D,cursorTo,unlocked,
+    in3D:covered3D,only2D,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
       if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){
@@ -3903,12 +3929,18 @@
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},
     editInProgress:()=>!!pan||!!drag||!!laid(),
     // The contract of a live operation kept by a module (pcb-draw-ui.js, drawing-ui.js): see liveTools. A mode is added
-    // again each time it starts, which puts it first; its keys come from the canvas, as a tool's do, not from a field used before.
-    addLiveTool(t){if(liveTools.includes(t))liveTools.splice(liveTools.indexOf(t),1);liveTools.unshift(t);takeUp(t);if(t.mode){toolNewest=false;canvas.focus();}},
+    // each time before it starts, which ends what is live and puts it first; its keys come from the canvas, as a tool's
+    // do, not from a field used before. False when the view or the document refuses the mode: it then does not start.
+    addLiveTool(t){
+      if(t.mode){if(!mayStart(!!t.edits))return false;endModes(t);setTool("select");}
+      if(liveTools.includes(t))liveTools.splice(liveTools.indexOf(t),1);
+      liveTools.unshift(t);takeUp(t);
+      if(t.mode){toolNewest=false;canvas.focus();}
+    },
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
     // Whether Escape has something to end before it comes to the selection.
-    takesEscape:()=>tool!=="select"||held.live()||liveTools.some(t=>t.live()),
+    takesEscape:()=>lazyWaiting.size>0||tool!=="select"||held.live()||liveTools.some(t=>t.live()),
     captureViewState(){
       if(in3D(activePane)||!canvas.clientWidth||!canvas.clientHeight)return null;
       return {documentId:current,camera:view.camera(),viewport:{pixelWidth:canvas.clientWidth,pixelHeight:canvas.clientHeight},
@@ -4008,10 +4040,11 @@
       if(!pcb()||!net)return;
       if(!ensureCopperLayer())return;
       const pair=globalThis.WaffleDiffPair?.find(doc(),net);
-      setTool(pair?"route-diffpair":"route");routeFromNet=pair?[pair.positive,pair.negative]:[net];
+      if(setTool(pair?"route-diffpair":"route")===false)return;
+      routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
-    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(only2D()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();inspect();draw();},
+    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(!mayStart()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();inspect();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:inspectorHost.ui,
