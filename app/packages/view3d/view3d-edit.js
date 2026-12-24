@@ -1270,7 +1270,7 @@ globalThis.WaffleView3DEdit = (() => {
       const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(doc, defs, datum);
       if (!places || !G.WaffleSTEP) return null;
       const seat = G.WaffleSTEP.seating(doc, defs, datum, places);
-      return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, defs.get(p.def)?.footprint);
+      return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, G.Waffle.placedFootprint(defs, p, doc));
     }
     // lifts: whether the part has a body a standoff can raise; a generated box stays on the board.
     function collectDragged(scene, ids) {
