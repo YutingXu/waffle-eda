@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const file of ["model", "parts", "sch-objects", "hierarchy", "undo-store", "net-intent", "signals", "altium-rules", "rules", "project-rules",
-  "checks", "erc", "waivers", "note-fields", "calculation-intent", "calculation-core", "calculators", "calculation-helpers", "calculation-records",
+  "drc-findings", "erc-findings", "checks", "erc", "waivers", "note-fields", "calculation-intent", "calculation-core", "calculators", "calculation-helpers", "calculation-records",
   "calculation-graph", "calculation-design", "calculation-checks", "calculations", "output-jobs", "release"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 
 const A = Waffle, C = WaffleCalculations, E = WaffleERC, K = WaffleChecks, R = WaffleCalculationRecords, U = WaffleUndoStore;
@@ -33,7 +33,7 @@ async function place(project, doc, id, source, assertions = [], o = {}) {
 }
 
 function calculationFindings(project) {
-  return E.run(project, {time: new Date(0)}).messages.filter(m => m.check === "calculationAssertion").map(m => K.fromERC(m));
+  return E.run(project, {time: new Date(0)}).messages.filter(m => m.check === "calculationAssertion").map(m => WaffleERCFindings.fromERC(m));
 }
 
 async function futureAssertionScope() {

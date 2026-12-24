@@ -167,17 +167,22 @@ globalThis.WafflePCBAppearance = (() => {
     const inner=n>0&&layer!=="Bottom";
     return p.padStack[layer] ?? (inner?p.padStack.Mid:null);
   }
-  function effectivePad(p,layer,copperLayers){
-    if(layer==null)return p;
+  // The fields a pad or via has on a layer instead of its own, or null.
+  function landOn(p,layer,copperLayers){
+    if(layer==null)return null;
     if(p.kind==="via"){
       const land=globalThis.WaffleViaStack?.padOn(p,layer);
-      return land?{...globalThis.WafflePackedBoard.plain(p),...land,w:land.diameter,h:land.diameter}:p;
+      return land?{...land,w:land.diameter,h:land.diameter}:null;
     }
     const row=padStackRow(p,layer,copperLayers);
-    if(!row)return p;
-    return {...globalThis.WafflePackedBoard.plain(p),w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
+    if(!row)return null;
+    return {w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
       shape:row.shape??p.shape,roundrectRadiusRatio:row.roundrectRadiusRatio??p.roundrectRadiusRatio,
       x:row.x??p.x,y:row.y??p.y,angle:row.angle??p.angle,poly:row.poly??p.poly};
+  }
+  function effectivePad(p,layer,copperLayers){
+    const land=landOn(p,layer,copperLayers);
+    return land?{...globalThis.WafflePackedBoard.plain(p),...land}:p;
   }
   function displayPad(p,active,declared){
     if(p.kind!=="via"&&index(declared)>=0)active=declared;
@@ -312,8 +317,12 @@ globalThis.WafflePCBAppearance = (() => {
     return result;
   }
   function landGeometry(p,layer,copperLayers){
-    const source=effectivePad(p,layer,copperLayers);
-    return source.holeOnly?null:geometry(p,source);
+    if(p.holeOnly)return null;
+    const land=landOn(p,layer,copperLayers);
+    if(!land)return geometry(p,p);
+    // What geometry reads of the pad, not a copy of all of it: a pour asks this of every pad and via.
+    const {x,y,angle,shape,roundrectRadiusRatio,poly,drill,slotLength,slotAngle,plated}=p;
+    return geometry(p,{x,y,angle,shape,roundrectRadiusRatio,poly,drill,slotLength,slotAngle,plated,...land});
   }
   const padGeometry=(p,layer,declared=p.layer)=>geometry(p,layer==null?p:displayPad(p,layer,declared));
   function padPolygon({shape,w,h,t,poly}){
@@ -378,6 +387,14 @@ globalThis.WafflePCBAppearance = (() => {
   const footprintPlacement=part=>Waffle.placement(part,true);
   const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);
   const padDrillCore=(p,parent,at=padCenter(p,parent))=>Waffle.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
+  // The drilled hole of a pad, for a track to keep clear of: its axis `from` `to` (one point when round), its radius
+  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: not one land covers it on all of them, so
+  // the barrel of a plated one is copper of its net there. null without a drill.
+  function padHole(p,parent){
+    if(!(p.drill>0))return null;
+    const axis=padDrillCore(p,parent);
+    return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||padLayer(parent,p)!=="Multi"};
+  }
   const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
   function padPlated(p,parent,layer=padLayer(parent,p)){
     const hole=p.drill>0 && p.drill>=Math.min(p.w||0,p.h||0)-1e-6;
@@ -573,7 +590,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

@@ -507,7 +507,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     }
     s.append(table);
     const add = el("div", null, "sch-param-add");
-    const nameIn = el("input"); nameIn.placeholder = "Name (e.g. MPN)"; nameIn.setAttribute("aria-label", "New parameter name");
+    const nameIn = el("input"); nameIn.placeholder = "Name"; nameIn.setAttribute("aria-label", "New parameter name");
     const valueIn = el("input"); valueIn.placeholder = "Value"; valueIn.setAttribute("aria-label", "New parameter value");
     const quick = el("select"); quick.setAttribute("aria-label", "Common parameters");
     quick.add(new Option("Common…", "")); for (const n of ["MPN", "Manufacturer", "Supplier", "Supplier Part Number", "Description", "Tolerance", "Voltage", "Power", "DNP"]) quick.add(new Option(n, n));

@@ -318,9 +318,9 @@ globalThis.WaffleDock = (() => {
     wrap.setAttribute("role", "presentation");
     b.type = "button";
     b.dataset.variant = "quiet"; b.dataset.size = "sm";
-    b.setAttribute("aria-label", "Panels"); b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
-    b.dataset.tooltipLabel = "More panels";
-    // The same ⋯ as Messages' More actions: one face for every overflow menu.
+    b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    b.dataset.tooltipLabel = "More panels"; // its accessible name adds the strip's place (renderTabs)
+    // The same ⋯ as Messages' More message actions: one face for every overflow menu.
     const NS = "http://www.w3.org/2000/svg", icon = D.createElementNS(NS, "svg"), dots = D.createElementNS(NS, "g");
     icon.setAttribute("class", "icon"); icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
     dots.setAttribute("fill", "currentColor"); dots.setAttribute("stroke", "none");
@@ -339,8 +339,8 @@ globalThis.WaffleDock = (() => {
   function setOverflow(over, n) {
     over.hidden = !n;
     if (over.lastChild.textContent !== String(n)) over.lastChild.textContent = String(n);
-    const label = n + " more " + (n === 1 ? "tab" : "tabs");
-    if (over.getAttribute("aria-label") !== label) {over.setAttribute("aria-label", label); over.title = label;}
+    const label = n + " more " + (n === 1 ? "tab" : "tabs"), name = label + ", " + over.closest(".dock-tabs").dataset.place;
+    if (over.getAttribute("aria-label") !== name) {over.setAttribute("aria-label", name); over.title = label;}
   }
   // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and is
   // its tooltip, tooltip.js), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
@@ -467,8 +467,10 @@ globalThis.WaffleDock = (() => {
   // Every group with an open panel shows its strip, one tab or many, in one face (the library's dock strip): the tab
   // names the panel and carries its × (over the label's end, taking no room), its drag and the ⋯ menu, so a lone panel
   // works like one among others.
-  function renderTabs(g, gr, openPanels, label) {
+  function renderTabs(g, gr, openPanels, label, place) {
     const strip = g.firstElementChild;
+    strip.dataset.place = place;
+    strip.querySelector(".dock-tab-more").setAttribute("aria-label", "More panels, " + place);
     const show = openPanels.length > 0;
     strip.hidden = !show;
     if (!strip.dataset.overflowWatched && stripObserver) {strip.dataset.overflowWatched = "1"; stripObserver.observe(strip);}
@@ -556,9 +558,15 @@ globalThis.WaffleDock = (() => {
     if (front?.transient && front.placeChrome) {try {front.placeChrome({lead: where === "left" || where === "right" ? null : lead, end});} catch {}}
     else if (lead.firstChild || end.firstChild) {lead.replaceChildren(); end.replaceChildren();}
   }
+  // A panel its module moved into a dialog of its own (Calculators' float button) is left there.
+  const panelsIn = gr => gr.panels.map(id => reg.get(id)).filter(p => p?.el && !p.el.closest("dialog") && p.el.ownerDocument === D);
+  // Where a group is, for the buttons every strip repeats: its area, and its number among several that show there.
+  function placeOf(gr, where) {
+    const float = where === "float", shown = (float ? L.floats : L.areas[where]).filter(x => panelsIn(x).some(isOpen));
+    return (float ? "floating window" : AREA_NAME[where]) + (shown.length > 1 ? (float ? " " : ", group ") + (shown.indexOf(gr) + 1) : "");
+  }
   function fillGroup(g, gr, where) {
-    // A panel its module moved into a dialog of its own (Calculators' float button) is left there.
-    const body = g.lastElementChild, ps = gr.panels.map(id => reg.get(id)).filter(p => p?.el && !p.el.closest("dialog") && p.el.ownerDocument === D);
+    const body = g.lastElementChild, ps = panelsIn(gr);
     // Move only what is out of place: re-parenting resets a panel's scroll position.
     let i = 0;
     for (const p of ps) {if (body.children[i] !== p.el) body.insertBefore(p.el, body.children[i] || null); i++;}
@@ -577,7 +585,7 @@ globalThis.WaffleDock = (() => {
       // Every panel has its tab, so a tool is always "tabbed": the tab carries its title and its close.
       syncHostState(p, where, true);
     }
-    renderTabs(g, gr, open, (where === "float" ? "Floating" : AREA_NAME[where].replace(/^./, c => c.toUpperCase())) + " tabs");
+    renderTabs(g, gr, open, (where === "float" ? "Floating" : AREA_NAME[where].replace(/^./, c => c.toUpperCase())) + " tabs", placeOf(gr, where));
     toolChrome(strip, ps, open.find(p => p.id === gr.active), where);
     nameGroup(g, reg.get(gr.active));
     if (switched) animateTabChange(strip,priorRect);

@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "drc-certs", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "drc-certs", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
 const V = WaffleDRCView, R = WaffleRules, X = R.kit, now = () => performance.now();
@@ -68,6 +68,33 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
   }
   assert.ok(modes.rules > 10 && modes.incremental > 50 && modes.full >= 1, JSON.stringify(modes));
   console.log("ok - 160 random edits and rule edits with the store: the online result equals a full check " + JSON.stringify(modes));
+}
+
+{
+  // Edits let pairs go until the engine asks for idle work again: the store it has is swept, not built anew.
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(80);
+  let k = 0, at = 1, edits = 0;
+  for (const i of doc.items) {if (i.kind === "part") i.pinNets = {"1": "N" + k % 10, "2": "N" + (k + 1) % 10}; else i.net = "N" + k % 10; k++;}
+  const rules = X.migrate(R.defaults()), E = V.online();
+  rules.list.find(x => x.type === "clearance").gap = .9;
+  E.update(doc, defs, rules, {from: null, to: at, ids: null, items: null, outer: "o", pours: 0});
+  drain(E.buildStore());
+  const store = E.store(), parts = doc.items.filter(i => i.kind === "part");
+  assert.ok(store && !E.wantsStore());
+  const edit = () => {
+    const items = new Map();
+    for (let n = 0; n < 100; n++) {const it = parts[(edits * 100 + n) % parts.length]; it.x += .01; items.set(it.id, it);}
+    edits++;
+    return E.update(doc, defs, rules, {from: at, to: ++at, ids: new Set(items.keys()), items, outer: "o", pours: 0});
+  };
+  while (!E.wantsStore()) {assert.equal(edit().mode, "incremental"); assert.ok(edits < 200, "a sweep is asked for");}
+  const {dead, live} = store.memory();
+  assert.ok(dead >= 4096 && dead > store.pairs() / 8);
+  assert.equal(drain(E.buildStore()), store);
+  assert.ok(E.store() === store && !E.wantsStore());
+  assert.deepEqual([store.memory().dead, store.memory().live], [0, live]);
+  same(edit().violations, doc, defs, rules, E.types(), "an edit after the sweep");
+  console.log("ok - the engine asks for idle work to sweep " + dead + " pairs let go, and keeps the store");
 }
 
 {

@@ -2147,8 +2147,8 @@ globalThis.WaffleUndoStore = (() => {
   // A disk or hydration update becomes part of the shadow without adding an undo step.
   // Keep the existing owner nodes so journal records for other documents still replay.
   // fields: project fields fn may write, by name, or true for all but the documents and the library.
-  // held: the mark of a drag under way. What the drag has moved so far is neither compared nor recorded: it is the step
-  // made of that mark, or is put back.
+  // held: the mark of a drag that goes on over a change to nothing it holds (a sheet read late). What the drag has moved
+  // so far is neither compared nor recorded: it is the step made of that mark, or is put back.
   // Returns how many Undo and Redo steps the change cost (yieldTo).
   /**
    * @param {Project} project

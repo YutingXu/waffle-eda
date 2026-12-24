@@ -14,9 +14,10 @@ require("../../app/shell/prefs-theme-i18n/i18n.js");
   assert.equal(S.t("shim.none"), "shim.none");
   assert.equal(S.t("shim.rows", {count: 2}), "{count, plural, one {# row} other {# rows}}", "plurals need the core");
   assert.equal(S.text("Ready", "status"), "Ready");
+  assert.deepEqual([S.plural(1, "pin"), S.plural(2, "pin"), S.plural(0, "library", "libraries")], ["1 pin", "2 pins", "0 libraries"], "an English count needs no core");
   assert.equal(S.locale(), "en");
   assert.equal(S.available, undefined, "the locale list lives in the core");
-  assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1024, "the eager shim stays small");
+  assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1100, "the eager shim stays small");
 }
 require("../../app/shell/prefs-theme-i18n/i18n-core.js");
 const I = WaffleI18n;

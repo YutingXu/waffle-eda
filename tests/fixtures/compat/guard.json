@@ -260,6 +260,11 @@
   {
    "contract": "ed03959319631dac",
    "version": "2.0",
+   "why": "Layer names in rules, settings and rows are read into layer keys, and a save writes the names the file had (#802). Existing records and fixture bytes are unchanged."
+  },
+  {
+   "contract": "ed03959319631dac",
+   "version": "2.0",
    "why": "Add the optional clearanceMode of a polygon, with the pour-minimum-clearance project. Existing records and fixture bytes are unchanged."
   }
  ],

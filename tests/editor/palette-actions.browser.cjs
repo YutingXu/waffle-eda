@@ -20,6 +20,8 @@ async function check(browser, root) {
       const h = WaffleNavHost;
       h.selectDocument(h.project().documents.find(d => d.kind === kind).id);
       h.act("select"); h.select([]); h.canvas().focus();
+      // The board's layer bar comes or goes with the document, and the view takes the canvas's new size in the next frame.
+      return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     }, kind);
   }
   async function pointAt(at) {

@@ -464,6 +464,9 @@ globalThis.WaffleUIKit = (() => {
     const clear = iconButton("close", "Clear search", {size: "sm", doc: d, run: () => {
       input.value = ""; input.dispatchEvent(new (winOf(input).Event || Event)("input", {bubbles: true})); input.focus();
     }});
+    // Panels side by side each have a search: the button says which it clears.
+    const field = input.getAttribute("aria-label") || input.labels?.[0]?.textContent.trim() || input.placeholder;
+    if (field) clear.setAttribute("aria-label", "Clear search, " + field);
     clear.classList.add("ui-search-clear");
     wrap.querySelector(":scope > .ui-search-clear")?.remove();
     wrap.append(out, clear);

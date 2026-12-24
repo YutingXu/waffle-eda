@@ -84,6 +84,17 @@ class MCP:
         return json.loads(reply["content"][0]["text"])
 
 
+# A manifest row of a kind this version does not know.
+UNKNOWN_ROW = b'{"kind":"futurePlan","id":"01952010-a000-7000-8000-0000000000ff","value":{"keep":[1,2]}}\n'
+
+
+def with_rows(manifest, *added):
+    """Make a saved 2.0 manifest a 2.1 one that also holds these rows."""
+    head, *rows = manifest.read_bytes().splitlines(keepends=True)
+    manifest.write_bytes(head.replace(b'"formatVersion":"2.0"', b'"formatVersion":"2.1"', 1) +
+                         b"".join(sorted([*rows, *added], key=lambda row: json.loads(row)["id"])))
+
+
 class FolderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -912,13 +923,72 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(cli["files"], result["files"])
         self.assertEqual(cli["file_revision"], result["file_revision"])
 
+    def test_recognized_optional_records_leave_ordinary_edits_writable(self):
+        """A 2.1 manifest whose every row is known saves as a 2.0 one does; a row of an unknown kind keeps the guard."""
+        metadata = ROOT / "tests/fixtures/format-2/butter-project-metadata/Project Metadata.waffle"
+        table = next((ROOT / "tests/fixtures/format-2/butter-table-query").glob("*.wsch"))
+        known = [row for row in metadata.read_bytes().splitlines(keepends=True) if json.loads(row)["kind"] == "savedQuery"]
+        script = node_preload("format-2-closure", "proposal") + """
+          const fs = require('fs'), path = require('path');
+          const [manifest, change, tables] = process.argv.slice(1);
+          const F = WaffleFormat2, M = WaffleFormat2Model;
+          const read = name => fs.readFileSync(path.join(path.dirname(manifest), name));
+          const root = M.parse(fs.readFileSync(manifest), {kind:'project'}), saved = M.manifest(root);
+          const before = {...saved.project, documents:[], library:[]};
+          for (const ref of saved.members) {
+            if (ref.kind === 'library') before.library.push(M.library(M.parse(read(ref.path))));
+            else before.documents.push(M.document(M.parse(read(ref.path)), ref));
+          }
+          const after = structuredClone(before), sheet = after.documents.find(doc => doc.kind === 'schematic');
+          if (change === 'rename') sheet.name = 'Renamed';
+          if (change === 'sheet') after.documents.push({...structuredClone(sheet), id:'01952010-a000-7000-8000-0000000000aa', name:'Output', items:[]});
+          if (change === 'part') after.library.push({...structuredClone(after.library[0]), id:'second-part'});
+          if (change.endsWith('setting')) after.netClasses = [{id:'01952010-a000-7000-8000-0000000000bb', name:'Power', nets:[]}];
+          if (change === 'table-query') after.savedQueries = after.savedQueries.map(query => ({...query, name:'Renamed'}));
+          if (change.startsWith('untable')) for (const doc of after.documents) doc.items = doc.items.filter(item => !item.widget);
+          if (change.startsWith('table')) sheet.items.push(M.document(M.parse(fs.readFileSync(tables)), {name:'Table'}).items.find(item => item.widget));
+          WaffleFormat2Closure.verify(root, read).then(({sha256, members}) => {
+            const packet = WaffleProposal.build(before,after,{source_sha256:sha256,allowV1:false}).proposal;
+            packet.format2_base = {project_id:root.header.id,manifest_sha256:F.sha256(F.serialize(root)),members:members.map(({path,sha256}) => [path,sha256])};
+            console.log(JSON.stringify(packet));
+          });
+        """
+
+        def check(change, guarded):
+            source = table.parent if change.startswith("untable") else self.reference
+            folder = shutil.copytree(source, self.temp / f"{self._testMethodName}-{change}-{guarded}")
+            manifest = next(folder.glob("*.waffle"))
+            with_rows(manifest, *(known if source is self.reference else []), *([UNKNOWN_ROW] if guarded else []))
+            before = self.authored(folder)
+            (folder / "edit.waffle-ai").write_bytes(subprocess.check_output(["node", "-e", script, str(manifest), change, str(table)]))
+            with MCP(manifest, self.env, "--allow-write") as connection:
+                review = connection.tool("apply_proposal", {"file": "edit.waffle-ai"})
+                args = {"file": "edit.waffle-ai", "mode": "write", "proposal_sha256": review["proposal_sha256"],
+                        "source_sha256": review["source_sha256"]}
+                if guarded:
+                    connection.tool("apply_proposal", args, error="read_only_revision")
+                    self.assertEqual(self.authored(folder), before)
+                    return
+                connection.tool("apply_proposal", args)
+            self.assertNotEqual(self.authored(folder), before)
+            if not change.endswith("query") and source is self.reference:
+                self.assertIn(known[0], manifest.read_bytes().splitlines(keepends=True))
+            self.assertTrue(self.cli(manifest, "project_summary")["file_revision"])
+
+        cases = [(change, guarded) for change in ("rename", "sheet", "part", "setting", "table-setting", "table-query", "untable-setting") for guarded in (False, True)]
+        with ThreadPoolExecutor(4) as pool:
+            runs = [(case, pool.submit(check, *case)) for case in cases]
+        for case, run in runs:
+            with self.subTest(case=case):
+                run.result()
+
     def test_additive_required_features_and_nonsplice_remain_read_only(self):
         fixture = json.loads((ROOT / "native/tests/folder-transaction/additive.json").read_text())
         for variant in ("requirements", "crlf"):
             p = self.copy() if variant == "crlf" else self.temp / variant
             if variant == "crlf":
                 manifest = p / self.manifest.name
-                manifest.write_bytes(manifest.read_bytes().replace(b'"formatVersion":"2.0"', b'"formatVersion":"2.1"', 1))
+                with_rows(manifest, UNKNOWN_ROW)
                 board = p / self.board
                 board.write_bytes(board.read_bytes().replace(b'\n', b'\r\n'))
                 args = {"component": "b-J1", "dx": 0.75, "mode": "write"}

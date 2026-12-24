@@ -7,7 +7,8 @@
 //     publishes at the configured severity.
 // Run: scripts/test-jsc.sh problems   (or node tests/checks/problems.cjs)
 const assert = require("node:assert/strict");
-for (const m of ["model", "nav-common", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "undo-store", "problem-marks", "checks", "sch-markers", "waivers", "drc-inspector"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+globalThis.WafflePref = {get: (k, d) => d};
+for (const m of ["i18n", "model", "nav-common", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "undo-store", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "waivers", "drc-inspector"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks, M = WaffleMessages, E = WaffleERC, W = WaffleWaivers, I = WaffleDRCInspector;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -22,7 +23,7 @@ WaffleNavCommon.hostReady(host);
 
 test("Compile publishes at the configured severity; a check group opens Problems on its domain", () => {
   const r = E.run(project);
-  K.compiled(project, r);
+  WaffleERCLive.compiled(project, r);
   M.show({project}, {group: "Compiler", messages: r.messages});
   assert.equal(M.view(), "problems");
   const rows = M.problems();
@@ -46,7 +47,7 @@ test("chips, waived rows and stale waivers", () => {
   const after = M.problems();
   assert.ok(!after.some(m => m.problem?.key === v.key), "a waived problem leaves the list");
   sheet.items.find(i => i.id === v.objects[0].id).ref = "R9";
-  K.publish("project", "erc", E.run(project).messages, m => K.fromERC(m)); // the live check after the edit
+  K.publish("project", "erc", E.run(project).messages, m => WaffleERCFindings.fromERC(m)); // the live check after the edit
   const stale = M.problems().filter(m => m.staleWaiver);
   assert.equal(stale.length, 1, "its object changed: listed as a waiver to review");
   assert.equal(stale[0].source, "Waiver to review");
@@ -54,7 +55,7 @@ test("chips, waived rows and stale waivers", () => {
 });
 
 test("F8 / Shift+F8 step through a sheet's problems", () => {
-  K.compiled(project, E.run(project));
+  WaffleERCLive.compiled(project, E.run(project));
   const list = K.navigable("s", host);
   assert.ok(list.length >= 4, "the sheet's ERC problems are navigable");
   const a = I.step(1), b = I.step(1), back = I.step(-1);

@@ -10,7 +10,7 @@ globalThis.WaffleReleaseWorkerModules = Object.freeze((/** @type {[string, strin
   ...globalThis.WaffleDesignQueryWorkerModules,
   ["WaffleStackupMaterials", "../pcb-stackup/stackup-materials.js"], ["WaffleStackup", "../pcb-stackup/stackup.js"], ["WaffleViaStack", "../pcb-stackup/viastack.js"], ["WaffleGeometryCurves", "../../kernel/geometry/resolved-geometry-curves.js"], ["WaffleBase64", "../../shared/encoding-crypto/base64.js"], ["WafflePCBPours", "../pcb-pours/pcb-pours.js"], ["WafflePolygonPour", "../pcb-pours/polygon-pour.js"],
   ["WaffleNetIntent", "../insights/net-intent.js"], ["WaffleRules", "../drc/rules.js"], ["WaffleProjectRules", "../../kernel/records/project-rules.js"],
-  ["WaffleRooms", "../pcb-editing/rooms.js"], ["WaffleDFA", "../dfm-dfa/dfa.js"],
+  ["WaffleRooms", "../pcb-editing/rooms.js"],
   ["WaffleDRCPours", "../drc/drc-pours.js"], ["WaffleSignals", "../../kernel/model/signals.js"], ["WaffleConnectivity", "../connectivity/connectivity.js"],
   ["WafflePCBAppearance", "../pcb-editing/pcb-appearance.js"], ["WaffleLandContours", "../../kernel/geometry/land-contours.js"], ["WaffleStrokeFont", "../../shared/geometry-graphics/stroke-font.js"], ["WafflePCBText", "../pcb-editing/pcb-text.js"], ["WaffleVectorize", "../../shared/geometry-graphics/vectorize.js"],
   ["WafflePCBTextRich", "../pcb-editing/pcb-text-rich.js"], ["WafflePCBDraw", "../pcb-editing/pcb-draw.js"],

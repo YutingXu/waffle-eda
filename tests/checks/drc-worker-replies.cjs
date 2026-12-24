@@ -8,7 +8,7 @@ const assert = require("node:assert/strict"), {appFile} = require("../support/ap
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
   "polygon-pour", "stroke-font", "vectorize", "note-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
-  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "checks", "drc", "drc-online", "drc-fixes", "drc-worker"])
+  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "drc-findings", "checks", "drc", "drc-online", "drc-fixes", "drc-worker"])
   require(appFile(m + ".js"));
 
 require("../support/async-suite.cjs")(async () => {

@@ -137,7 +137,7 @@ globalThis.WaffleNetIntentIndex = (() => {
   // edit patches only the objects it changed, and an edit that leaves an object's contribution as it was
   // (a move) changes nothing. A part's print is a hash of what the facts and the analyses of them read
   // of it (its designator, definition, pins, value and parameters; not where it is); another object
-  // contributes its net only.
+  // contributes its net only, and is kept as that name.
   function contribution(item, defs, doc) {
     if (item.kind === "part") {
       const def = defs.get(item.def), names = pinNameMap(def), pins = [], nets = new Set();
@@ -145,7 +145,7 @@ globalThis.WaffleNetIntentIndex = (() => {
       return {item, print: printOf(JSON.stringify([item.ref, item.def, item.pinNets, item.value, item.parameters, item.description, item.partType, item.type])),
         nets: [...nets], pins, two: pins.length === 2 ? {part: item, def, ref: String(item.ref || ""), nets: [pins[0].net, pins[1].net], pins, doc} : null};
     }
-    return item.net ? {nets: [item.net], pins: [], two: null} : null;
+    return item.net || null;
   }
   // Two 32-bit lanes of a text (FNV-1a and djb2) as one number.
   function printOf(s) {
@@ -153,18 +153,19 @@ globalThis.WaffleNetIntentIndex = (() => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
     return (h1 >>> 0) * 2097152 + ((h2 >>> 0) & 2097151);
   }
-  const unchanged = (a, b) => a.item ? a.item === b.item && a.print === b.print : !b.item && a.nets[0] === b.nets[0];
+  const unchanged = (a, b) => a.item ? a.item === b.item && a.print === b.print : a === b;
   // f.shape: a number that changes whenever the board's facts change other than in how many objects
   // name a net (a net named or no longer named, a pin, a two-pin part): what the naming conventions
   // and the voltages read of them (F.shape).
   let shapes = 0;
   function boardApply(f, id, c, sign) {
     if (!c) return;
-    for (const n of c.nets) {
+    for (const n of c.item ? c.nets : [c]) {
       let e = f.names.get(n);
       if (sign > 0) { if (!e) { f.names.set(n, e = nameEntry()); f.shape = ++shapes; } e.n++; e.board++; }
       else if (e && --e.n <= 0) { f.names.delete(n); f.shape = ++shapes; } else if (e) e.board--;
     }
+    if (!c.item) return;
     if (c.pins.length || c.two) f.shape = ++shapes;
     for (const p of c.pins) {
       let s = f.pins.get(p.net);

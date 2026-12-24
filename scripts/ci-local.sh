@@ -31,7 +31,7 @@
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice,
 #            Butter commands and transport, design queries, notebook calculations)
 #   static   CSS tokens, UI library lint, CI suite coverage (tests/maintenance/ci-suites.py), module closure, silent fallbacks, guarded edits, code size and layer direction (tests/core/module-closure.cjs,
-#            silent-fallbacks.cjs, guarded-edits.cjs, code-size.cjs and layer-direction.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
+#            silent-fallbacks.cjs, guarded-edits.cjs, code-size.cjs, layer-direction.cjs and headless-code.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
 #            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
 #            (scripts/typecheck.sh: tsc over types/baseline.json; installs the pinned Node and
@@ -91,12 +91,12 @@ pinned_node() {
   fi
   print -r -- $node
 }
-# Module closure, silent fallbacks and guarded edits in one process (one parse of app/). In a Git checkout their
+# The ratchet checks given, in one process (one parse of app/). In a Git checkout their
 # baselines may not have grown since origin/main; without a merge base (a shallow clone) that fails.
 app_script_checks() {
   local node since=(); node=$(pinned_node) || return 1
   [[ -e .git ]] && since=(--since-main) || print "SKIP baseline growth since origin/main: source archive"
-  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs
+  $node tests/support/ratchet.cjs $since "$@"
 }
 e2e_full() {
   local node rc=0
@@ -213,7 +213,7 @@ for step in $steps; do
              run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
              run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
              run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
-             run "module closure, silent fallbacks, guarded edits, code size and layer direction (tests/support/ratchet.cjs)" app_script_checks
+             run "module closure, silent fallbacks, guarded edits, code size and layer direction (tests/support/ratchet.cjs)" app_script_checks tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/headless-code.cjs
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
              run "release version mirrors" python3 -B scripts/release-version.py --check
@@ -223,6 +223,7 @@ for step in $steps; do
              run "generated app assets" python3 scripts/prepare-assets.py --check
              run "clean worker build" python3 tests/maintenance/generated-assets.py
              run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
+             run "counted nouns" app_script_checks tests/maintenance/counted-nouns.cjs
              run "startup-budget --static" scripts/startup-budget.sh --static
              run "compat-guard --check" python3 scripts/compat-guard.py --check
              run "independent native format reader" python3 tests/formats/format-2-independent-reader.py

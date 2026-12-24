@@ -296,6 +296,9 @@ globalThis.WaffleQueryUI = (() => {
     attachFieldHints();
     fieldHints?.update({hints}, {kind: queryKind(), definitions: host().project()?.library});
   }
+  function syncBuilder() {
+    if (builderCtrl && builderOpen) builderCtrl.syncFromText(input.value.trim());
+  }
   function renderSearch() {
     const out = [], s = state;
     if (s.kind === "diagnostic" && !(offer && s.source === input.value.trim())) {
@@ -579,9 +582,6 @@ globalThis.WaffleQueryUI = (() => {
     saveButton = K.button("Save…", {size:"sm", variant:"quiet", run:() => saveDialog()});
     builderHost = K.el("div", "intel-query-builder");
     builderHost.hidden = true;
-    function syncBuilder() {
-      if (builderCtrl && builderOpen) builderCtrl.syncFromText(input.value.trim());
-    }
     async function toggleBuilder() {
       builderOpen = !builderOpen;
       builderButton.setAttribute("aria-pressed", String(builderOpen));

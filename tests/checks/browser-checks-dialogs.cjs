@@ -244,7 +244,7 @@ async function inspector(browser) {
       const h = WaffleNavHost, lazy = WaffleLazy;
       const [inspector, kit, waivers] = await lazy.need(["WaffleDRCInspector", "WaffleUIKit", "WaffleDRCWaivers"]);
       const sheet = h.project().documents.find(d => d.kind === "schematic");
-      const finding = WaffleChecks.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
+      const finding = WaffleERCFindings.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
         documentId:sheet.id, objectId:sheet.items.find(i => i.kind === "part").id});
       const click = text => [...document.querySelectorAll(".drc-insp-action")].find(b => b.textContent === text).click();
       const open = () => { h.selectDocument(sheet.id); inspector.open(h, finding); };
@@ -517,7 +517,7 @@ async function calculation(browser) {
     await dlg.locator(".ui-prop-error", {hasText: "Enter a predicate or remove the empty assertion."}).waitFor();
     assert.equal(await fresh.getAttribute("aria-invalid"), "true", "the error is the empty field's");
     assert.equal(await record(), before, "a refused save stores nothing");
-    await dlg.getByRole("button", {name: "Remove assertion"}).nth(count).click();
+    await dlg.getByRole("button", {name: "Remove assertion " + (count + 1), exact: true}).click();
     assert.equal(await dlg.getByRole("textbox", {name: "Assertion"}).count(), count, "the trash removes its assertion");
     assert.ok(await page.evaluate(() => !!document.activeElement.closest("dialog[open]")), "the focus stays in the dialog");
     await dlg.getByRole("textbox", {name: "Display unit"}).fill("mV");
