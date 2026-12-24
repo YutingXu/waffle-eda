@@ -248,7 +248,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     const innerKeys = ordered.filter(e => e.side === "Inner").map(e => e.key);
     // Heights by place on a flex board, null on any other (WaffleGeometryMaterial.places).
-    const places = validDatum && !opts.forceEvenDistribution && doc ? M.places(doc, defMap, datum) : null;
+    const places = validDatum && !opts.forceEvenDistribution && doc ? M.places(globalThis.WaffleRigidFlex?.regionsResolved(doc, defMap), datum) : null;
     return {
       places,
       substrate,

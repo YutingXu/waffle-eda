@@ -47,11 +47,10 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   // Where the heights of a flex board differ from place to place, in the frame of datum(): z = 0 is the bottom of the
   // main stack's lowest dielectric, top is the top of the main stack, so a resolved depth d (rigid-flex.js) is at top - d.
-  // Null on a board without flex. A stack: {id, flex, copper (key -> z), body (its dielectrics' z), foil {Top, Bottom}
+  // R is the board's resolved regions (WaffleRigidFlex.regionsResolved). Null on a board without flex. A stack: {id, flex, copper (key -> z), body (its dielectrics' z), foil {Top, Bottom}
   // (the key of the copper on each face of the body), z (body and copper), regions}.
-  function places(doc, defs, {top, copper, substrate}) {
-    const R = substrate && G.WaffleRigidFlex?.regionsResolved(doc, defs);
-    if (!R?.flexBoard) return null;
+  function places(R, {top, copper, substrate}) {
+    if (!substrate || !R?.flexBoard) return null;
     const W = G.WaffleGeometry, up = (z0, z1) => [round(top - z1), round(top - z0)], stacks = new Map(), stackOf = new Map();
     for (const r of R.regions) {
       let s = stacks.get(r.stack);

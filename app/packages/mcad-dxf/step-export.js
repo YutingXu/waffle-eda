@@ -264,12 +264,13 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (overlap) notes.push(overlap + " overlapping or duplicate drill hole" + (overlap === 1 ? " was" : "s were") + " omitted.");
     return {holes: kept, byBody};
   }
+  const placesOf = (doc, defs, datum) => WaffleGeometryMaterial.places(globalThis.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
   // Rigid-flex regions (rigid-flex.js): each becomes flat bodies at the height of its own stack (material.places);
   // free-standing stiffeners are extra solids on any board.
   function flexRegions(doc, defs, datum, notes) {
     const none = {places: null, regions: null, stiffeners: []};
     let places, R;
-    try { places = WaffleGeometryMaterial.places(doc, defs, datum); R = places && WaffleRigidFlex.regionsResolved(doc, defs); }
+    try { R = globalThis.WaffleRigidFlex?.regionsResolved(doc, defs); places = placesOf(doc, defs, datum); }
     catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return none; }
     if (!places) return none;
     const solid = s => ({name: s.name, side: s.side, z0: datum.top - s.z1, z1: datum.top - s.z0}), loopOf = points => orient(polyLoop(points.map(up)), true);
@@ -284,7 +285,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   // Model and standoff offsets are relative to the component's seating face: a stiffener under its origin, else the
   // outside surface of the foil for a flat footprint with a land, else the bare board. Heights are the place's own.
-  function seating(doc, defs, datum, places = WaffleGeometryMaterial.places(doc, defs, datum)) {
+  function seating(doc, defs, datum, places = placesOf(doc, defs, datum)) {
     const PCB = globalThis.WafflePCBAppearance, land = globalThis.WaffleResolvedLand, copperLayers = [...datum.copper.keys()];
     return (side, item, footprint, at = item && [item.x, item.y]) => {
       const stiff = at && places?.stiffened(side, at);
@@ -797,7 +798,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const o = settle(opts), view = checkedView(doc, o.geometryView);
     const refresh = view && view !== inputs.boreView;
     const datum = refresh ? datumOf(doc, null, view) : inputs.datum;
-    const places = refresh ? WaffleGeometryMaterial.places(doc, inputs.defs, datum) : inputs.places;
+    const places = refresh ? placesOf(doc, inputs.defs, datum) : inputs.places;
     const bores = o.copper && refresh ? [...view.bores()] : inputs.bores;
     const artwork = prepareArtwork(project, doc, o, () => {});
     const result = yield* artworkLayers(datum, places, bores, o, artwork, () => {}, pause);

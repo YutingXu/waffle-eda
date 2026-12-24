@@ -1267,7 +1267,7 @@ globalThis.WaffleView3DEdit = (() => {
         to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (from.seat != null ? to.seat - sign * from.seat : flip ? thickness : 0) + dz, 1];
     }
     function flexSeat() {
-      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(doc, defs, datum);
+      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
       if (!places || !G.WaffleSTEP) return null;
       const seat = G.WaffleSTEP.seating(doc, defs, datum, places);
       return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, G.Waffle.placedFootprint(defs, p, doc));

@@ -231,7 +231,7 @@ function buildWorldScene(project, doc) {
   built = buildWorldScene(project, doc);
   press(); pull(edge - b[0] + 5, 0);
   matchesRebuild("onto the flex");
-  const M = WaffleGeometryMaterial, flex = M.places(doc, ctx.defsOf(), M.datum(doc, ctx.defsOf())).list.find(s => s.flex);
+  const M = WaffleGeometryMaterial, flex = M.places(WaffleRigidFlex.regionsResolved(doc, ctx.defsOf()), M.datum(doc, ctx.defsOf())).list.find(s => s.flex);
   for (const i of instances(r1.id)) near(i.box[2], flex.copper.get("Top")[1], 1e-3, "on the flex copper");
   ctrl.command("flip-side");
   for (const i of instances(r1.id)) near(i.box[5], flex.copper.get("Bottom")[0], 1e-3, "under the flex copper");

@@ -180,7 +180,7 @@ globalThis.WaffleMCAD = (() => {
       constraints: obj(m.constraints) ? {...m.constraints} : {}};
     const parts = [], holes = [], keepouts = [], bends = [], regions = [], stiffeners = [];
     // On a flex board the faces differ from place to place. Heights here are IDX's: from the bottom of the main stack.
-    const places = G.WaffleGeometryMaterial.places(doc, defs, datum), flex = places && G.WaffleRigidFlex.regionsResolved(doc, defs);
+    const flex = G.WaffleRigidFlex?.regionsResolved(doc, defs), places = G.WaffleGeometryMaterial.places(flex, datum);
     const up = (z0, z1) => [r4(datum.nominal - z1), r4(datum.nominal - z0)], full = z => z[0] === 0 && z[1] === board.thickness;
     function seatOf(i, side) {
       if (!places) return {};
@@ -223,7 +223,7 @@ globalThis.WaffleMCAD = (() => {
         keepouts.push({key: i.id, id: i.id, kind: keepoutKind(i), layer: i.layer, points: i.points.map(p => [r4(p[0]), r4(p[1])]), z0: z ? z[0] : 0, z1: z ? z[1] : null});
       }
     }
-    if (flex) {
+    if (places) {
       const points = P => P.map(p => p.map(r4)), stack = new Map(flex.regions.map(r => [r.id, up(r.zTop, r.zBottom)]));
       for (const b of flex.bends) {
         const z = stack.get(b.region);
@@ -309,7 +309,22 @@ globalThis.WaffleMCAD = (() => {
   const centroid = P => { let x = 0, y = 0; for (const p of P) { x += p[0]; y += p[1]; } return [x / P.length, y / P.length]; };
 
   // ---------------------------------------------------------------- compare
-  // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, removed:[ident], responses, notes}
+  // Bends, regions and stiffeners are the board's stack: what MCAD changed is reported, never applied.
+  function compareFlex(doc, design, snap, {seen, add, tol, same}) {
+    for (const f of design.flex || []) {
+      const key = keyOf(doc, f.ident, snap), cur = key && snap.index.get(key), what = f.kind + " " + (f.name || f.ident?.number || "");
+      if (!cur || !key.startsWith(f.kind + ":")) { add("info", null, f.ident, "MCAD has a " + what + " that is not on the board (not applied).", null, null); continue; }
+      seen.add(key);
+      const line = f.line && Math.max(...[[f.line[0], cur.a], [f.line[1], cur.b]].map(([p, q]) => Math.hypot(p[0] - q[0], p[1] - q[1])));
+      const changed = f.kind === "bend" ? [f.angle != null && Math.abs(f.angle - cur.angle) > ANG && "angle " + fmt(cur.angle) + "° → " + fmt(f.angle) + "°",
+        f.radius != null && Math.abs(f.radius - cur.radius) > same && "radius " + fmt(cur.radius) + " → " + fmt(f.radius) + " mm", line > tol && "moved"]
+        : [!samePoly(f.area, cur.area, tol) && "shape", f.flex != null && f.flex !== cur.flex && (f.flex ? "now flexible" : "now rigid"),
+          Math.hypot(f.z[0] - cur.z[0], f.z[1] - cur.z[1]) > Math.max(same, 1e-3) && "height"];
+      const list = changed.filter(Boolean).join(", ");
+      if (list) add("info", key, f.ident, "MCAD changed " + what + ": " + list + " (not applied; edit it in Waffle if intended).", null, null);
+    }
+  }
+  // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, flex?, removed:[ident], responses, notes}
   // Each design object carries ident {scope, number} (or null) and, for parts, ref.
   function compare(project, doc, design, opts = {}) {
     opts = {...(design.compare || {}), ...opts};
@@ -427,26 +442,13 @@ globalThis.WaffleMCAD = (() => {
       if (samePoly(cur.points, after.points, EPS * 10) && cur.kind === after.kind && (cur.z1 ?? null) === (after.z1 ?? null) && (cur.z0 || 0) === (after.z0 || 0)) continue;
       add("keepout-change", key, k.ident, what + " changed", {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1, layer: cur.layer}, after);
     }
-    // Bends, regions and stiffeners are the board's stack: what MCAD changed is reported, never applied.
-    const flexes = design.flex || [];
-    for (const f of flexes) {
-      const key = keyOf(doc, f.ident, snap), cur = key && snap.index.get(key), what = f.kind + " " + (f.name || f.ident?.number || "");
-      if (!cur || !key.startsWith(f.kind + ":")) { add("info", null, f.ident, "MCAD has a " + what + " that is not on the board (not applied).", null, null); continue; }
-      seen.add(key);
-      const line = f.line && Math.max(...[[f.line[0], cur.a], [f.line[1], cur.b]].map(([p, q]) => Math.hypot(p[0] - q[0], p[1] - q[1])));
-      const changed = f.kind === "bend" ? [f.angle != null && Math.abs(f.angle - cur.angle) > ANG && "angle " + fmt(cur.angle) + "° → " + fmt(f.angle) + "°",
-        f.radius != null && Math.abs(f.radius - cur.radius) > same && "radius " + fmt(cur.radius) + " → " + fmt(f.radius) + " mm", line > tol && "moved"]
-        : [!samePoly(f.area, cur.area, tol) && "shape", f.flex != null && f.flex !== cur.flex && (f.flex ? "now flexible" : "now rigid"),
-          Math.hypot(f.z[0] - cur.z[0], f.z[1] - cur.z[1]) > Math.max(same, 1e-3) && "height"];
-      const list = changed.filter(Boolean).join(", ");
-      if (list) add("info", key, f.ident, "MCAD changed " + what + ": " + list + " (not applied; edit it in Waffle if intended).", null, null);
-    }
+    compareFlex(doc, design, snap, {seen, add, tol, same});
     // Removals: explicit (a change set's deleted items) or, in a full data set, objects MCAD no longer has.
     const gone = new Set();
     for (const r of design.removed || []) { const key = keyOf(doc, r, snap); if (key) gone.add(key); }
     if (design.full) {
       // Many MCAD tools leave the flex data out altogether: only a file that has some of it can have lost some.
-      if (flexes.some(f => seen.has(keyOf(doc, f.ident, snap)))) for (const o of [...snap.bends, ...snap.regions, ...snap.stiffeners]) if (!seen.has(o.key)) gone.add(o.key);
+      if ((design.flex || []).some(f => seen.has(keyOf(doc, f.ident, snap)))) for (const o of [...snap.bends, ...snap.regions, ...snap.stiffeners]) if (!seen.has(o.key)) gone.add(o.key);
       // A hole inside one the design has (a via in a mounting hole, a duplicate via) is part of that opening, not removed.
       const reach = snap.holes.reduce((m, o) => Math.max(m, o.d / 2), 0);
       const within = h => holeGrid.query([h.x - reach, h.y - reach, h.x + reach, h.y + reach]).some(o => o !== h && o.d >= h.d && seen.has(o.key) && Math.hypot(o.x - h.x, o.y - h.y) + h.d / 2 <= o.d / 2 + same);
