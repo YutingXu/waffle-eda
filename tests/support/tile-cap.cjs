@@ -78,8 +78,8 @@ async function run({host, settled, defs, options, holdTiles = null, tileWorkers 
   await until(() => T.state && settled(), "always keeps sessions over the cap");
   assert.ok(await edit(nudge(.05), "the next one"), "and shows their patch");
   T.setPref("drop");
-  assert.equal(await edit(nudge(.05), "an edit with drop"), false, "drop shows no patch");
-  assert.equal(T.state, null, "drop keeps no session");
+  assert.equal(await edit(nudge(.05), "drop, over the cap"), false, "drop shows no patch over the cap");
+  assert.equal(T.state, null, "and keeps no session there");
   T.setPref("live");
 
   assert.equal(await edit(drop, "back under the cap"), false, "the edit that crosses back has no session to show");
@@ -87,5 +87,12 @@ async function run({host, settled, defs, options, holdTiles = null, tileWorkers 
   await edit(nudge(.05), "the edit after it");
   await until(() => T.state && settled(), "sessions are built again under the cap");
   assert.ok(await edit(nudge(.05), "an edit under it"), "and show their patch");
+  assert.ok(T.dragVisible(doc()), "and the pours follow a drag");
+
+  T.setPref("drop");
+  assert.ok(await edit(nudge(.05), "drop, under the cap"), "drop still shows the patch of an edit under the cap");
+  await until(() => T.state && settled(), "and keeps the sessions");
+  assert.equal(T.dragVisible(doc()), false, "but hides the pours during a drag");
+  T.setPref("live");
 }
 module.exports = {board, run};

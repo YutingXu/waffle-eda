@@ -19,7 +19,7 @@ top-layer ground island is one region of 6,540 rings, 190,000 vertices and 4.1 M
 
 | Piece | Today |
 | --- | --- |
-| Tile solve (`PourTiles`, `polygon-pour.js`) | A display preview only. It runs for moves of at most 12 items, with live pours on and Efficiency mode off, on a board whose pours follow a drag (at most 200,000 stored vertices), and is dropped when the exact copper lands. 4–11 ms for the edits measured. |
+| Tile solve (`PourTiles`, `polygon-pour.js`) | A display preview only. It runs for moves of at most 12 items, with live pours on and Efficiency mode off, on a board of at most 200,000 stored vertices, and is dropped when the exact copper lands. 4–11 ms for the edits measured. |
 | Exact copper | A whole-pour solve, or an area patch that still walks every ring of the pour. A track bend took 73 ms in the worker; a part move fell back to a full solve, 424–568 ms. |
 | Encoding | One region per island. Every island of a repoured pour is encoded again, changed or not: 4.1–6.1 MB crosses to the main thread per edit, although one region changed. |
 | Canvas | Any change to the stored pours repaints the whole frame on every layer: 143–171 ms, against about 5 ms on the same board without pours. |

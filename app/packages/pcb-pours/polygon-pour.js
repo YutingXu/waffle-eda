@@ -10803,7 +10803,7 @@ globalThis.WafflePolygonPour=(()=>{
     // Preferences › PCB › Interactive editing (prefs.js): repour after edits, and while dragging.
     try{
       globalThis.WafflePrefs?.on?.("pcb.livePours",e=>{if((e.value==="manual"?"manual":"live")!==liveMode())setLiveMode(e.value);});
-      globalThis.WafflePrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";if(poursFollow(host.doc?.()))warmMirrorTiles(host);else forgetTilePreview();host.redraw?.();});
+      globalThis.WafflePrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
     }catch{/* no preferences */}
     try{
       globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
@@ -11558,14 +11558,15 @@ globalThis.WafflePolygonPour=(()=>{
     if(n===undefined){n=0;for(const r of pours)n+=Math.max(0,(WafflePCBPours.dataLength(r)*3/4-4*(r.count||1))/16);vertexCount.set(pours,n);}
     return n;
   }
-  // Whether this board's pours follow a drag. Only then are its tile sessions built and kept: over the
-  // cap no drag shows them, and they weigh more than the copper they redraw.
-  function poursFollow(doc){const p=tilePref();return p==="always"||p==="live"&&pourVertices(doc)<=DRAG_DRAW_MAX;}
+  // What the vertex cap allows this board. kept: its tile sessions, which show the copper of an edit until
+  // the exact refill lands and weigh more than the copper they redraw; drag: they also follow a drag, where
+  // the preference asks for it.
+  function tileUse(doc){const p=tilePref(),kept=p==="always"||pourVertices(doc)<=DRAG_DRAW_MAX;return {kept,drag:kept&&(p==="always"||p==="live")};}
   // Start (or restart) the sessions for the host's board.
   async function tileRebuild(){
     if(!editorVisible()||tiles.building)return;
     const H=live.host,doc=H?.doc?.();if(!doc||doc.kind!=="pcb"||doc.pcbDrawing?.sourceFill){tiles.state=null;return;}
-    if(!polygons(doc).length||!poursFollow(doc)||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
+    if(!polygons(doc).length||!tileUse(doc).kept||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
     const defs=H.defs(),rev=H.revision(),options={project:H.project?.()};
     const J=journalOf(),at=(J?.recordedChanges?.(doc)??J?.changed?.(doc))?.seq,outer=J?.outer?.();
     const pours=doc.pcbDrawing?.pours,mirror=canMirrorBoard(doc,options.project),token={doc};
@@ -11657,7 +11658,7 @@ globalThis.WafflePolygonPour=(()=>{
     return !!item&&keyedItem(item)&&item.kind!=="polygon";
   }
   function mirrorTileBoard(doc,project){
-    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project)||!poursFollow(doc))return false;
+    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project)||!tileUse(doc).kept)return false;
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null||r.polygon==null)&&
       !WaffleCopper.unverified(drawing)?.length&&!queryPending(doc,{project});
@@ -11768,7 +11769,7 @@ globalThis.WafflePolygonPour=(()=>{
     const defs=H.defs(),options={project:H.project?.()};
     let st=tiles.state;
     const mirror=tiles.recorded?.st===st&&tiles.recorded?.mirror&&tiles.recorded.current();
-    if(st&&(st.doc!==doc||!poursFollow(doc)||!mirror&&st.gk!==globalKey(doc,defs,options))){st=tiles.state=null;clearPatches();}
+    if(st&&(st.doc!==doc||!tileUse(doc).kept||!mirror&&st.gk!==globalKey(doc,defs,options))){st=tiles.state=null;clearPatches();}
     if(!st){
       if(!tiles.building)tileRebuild();
       // Refused (this board keeps no sessions): nothing is left to diff.
@@ -11879,7 +11880,7 @@ globalThis.WafflePolygonPour=(()=>{
       return;
     }
     // This copper took the board over the cap: its sessions and their worker go (a pass in flight ends first).
-    if(!poursFollow(doc)){
+    if(!tileUse(doc).kept){
       if(tiles.busy||tiles.building){forgetTilePreview();tiles.settle={doc,rev};}
       else dropTileWorker();
       return;
@@ -11916,7 +11917,7 @@ globalThis.WafflePolygonPour=(()=>{
     tiles.dragging=true;
     const doc=H.doc?.();
     if(dragVisible(doc)&&!tiles.busy)tileSchedule(H.selection?.()||[]);
-    else if(!tiles.off&&!tiles.state&&!tiles.building&&doc&&poursFollow(doc)&&canMirrorBoard(doc,H.project?.()))tileRebuild();
+    else if(!tiles.off&&!tiles.state&&!tiles.building&&doc&&tileUse(doc).drag&&canMirrorBoard(doc,H.project?.()))tileRebuild();
     tiles.dragLoop=(globalThis.requestAnimationFrame||(f=>setTimeout(f,16)))(dragTick);
   }
   function dragWatch(){
@@ -11926,7 +11927,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Pours stay visible while dragging when the tiles follow the part (canvas.js asks).
   function dragVisible(doc){
     const st=tiles.state;
-    return !tiles.off&&liveMode()==="live"&&poursFollow(doc)&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
+    return !tiles.off&&liveMode()==="live"&&tileUse(doc).drag&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
   }
   globalThis.WaffleNavCommon?.ready?.(attachLive);
 
