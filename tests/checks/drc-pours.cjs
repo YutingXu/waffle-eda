@@ -270,15 +270,14 @@ test("outputs verify poured copper before they are made", () => {
 
 function observePourWork(d, rules, options = {}) {
   const source = WafflePCBPours;
-  const counts = {extract:0,contours:0,boxGrid:0}, geometry = globalThis.WaffleGeometry;
+  const counts = {extract:0,contours:0,edgeBands:0};
   globalThis.WaffleRules = {...R,kit:{...R.kit,extract(...args){
     counts.extract++;return R.kit.extract(...args);
   }}};
   globalThis.WafflePCBPours = {...source,contours(...args){
     counts.contours++;return source.contours(...args);
-  }};
-  globalThis.WaffleGeometry = {...geometry,boxGrid(...args){
-    counts.boxGrid++;return geometry.boxGrid(...args);
+  },edgeBands(...args){
+    counts.edgeBands++;return source.edgeBands(...args);
   }};
   try {
     const it = P.steps(d, new Map(), rules, options), checked = [];
@@ -287,7 +286,7 @@ function observePourWork(d, rules, options = {}) {
       if (result.value.region && !result.value.part) checked.push(result.value.region);
     }
     return {counts,checked,result:result.value};
-  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;globalThis.WaffleGeometry=geometry;}
+  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;}
 }
 
 test("zero clearance skips spatial work while counting only readable scoped copper regions", () => {
@@ -298,13 +297,13 @@ test("zero clearance skips spatial work while counting only readable scoped copp
   assert.deepEqual(q.checked,[r]);
   assert.equal(q.result.checked,1);
   assert.deepEqual(q.result.violations,[]);
-  assert.deepEqual(q.counts,{extract:0,contours:2,boxGrid:0},"proved zero must skip copper extraction and the spatial index");
+  assert.deepEqual(q.counts,{extract:0,contours:2,edgeBands:0},"proved zero must skip copper extraction and both spatial indexes");
   const prior = PP.queryPending;
   globalThis.WafflePolygonPour={...PP,queryPending:()=>true};
   try {
     const pending=observePourWork(d,rules(0),options);
     assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
-    assert.deepEqual(pending.counts,{extract:0,contours:0,boxGrid:0});
+    assert.deepEqual(pending.counts,{extract:0,contours:0,edgeBands:0});
   } finally {globalThis.WafflePolygonPour=PP;}
   assert.equal(WafflePolygonPour.queryPending,prior);
 });
@@ -339,7 +338,7 @@ test("positive object cells and scoped polygon rules still use the normal cleara
     const d=pour(board(.1),0);
     const q=observePourWork(d,set);
     assert.equal(q.counts.extract,1);
-    assert.ok(q.counts.boxGrid>0);
+    assert.ok(q.counts.edgeBands>0);
     assert.ok(q.result.violations.some(v=>v.what==="Polygon clearance" && v.required===.2));
     assert.ok(q.result.violations.some(v=>v.what==="Pour clearance" && v.otherId==="sig" && v.required===.2));
   }

@@ -111,7 +111,7 @@ function dense(n, polygons = 1) {
   assert.equal(grids(() => b.check(b.move(3, .3))), 0, "a run uses the arrays of the one before");
   const small = D.session({keep: 1});
   b.check([], small); b.check([], small);
-  assert.equal(grids(() => b.check(b.move(3, .01), small)), 2, "arrays past the bound are let go");
+  assert.equal(grids(() => b.check(b.move(3, .01), small)), 1, "arrays past the bound are let go");
   b.check([...b.doc.items.map(i => i.id)]);
   // One run stops half way, another runs, and the first goes on.
   const at = {project: b.p, key: "k", seq: 90, changes: null}, first = b.session.steps(b.doc, b.defs, b.rules, at);

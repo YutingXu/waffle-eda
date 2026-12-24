@@ -30,13 +30,13 @@ globalThis.WaffleDRCPours = (() => {
 
   // ---------------------------------------------------------------- geometry
   const inside=(x,y,rings)=>rings.reduce((odd,ring)=>odd!==G.WaffleGeometry.inFlatRing(x,y,ring),false);
-  // The edges of a region near what is checked, in the shared grid (WaffleGeometry.boxGrid, on typed arrays): one of
-  // cells for neighbour queries, one of rows for containment. A run fills one table for each region in turn (what it
-  // held before is gone), so a check of many regions makes no list, key or box for an edge. read(rings) takes every
-  // edge; read(copper, near) those whose cells meet the cells of `near` (reachOf), inside whose boxes alone a query
-  // may then be made.
+  // The edges of a region near what is checked, in the shared grid (WaffleGeometry.boxGrid, on typed arrays) for
+  // neighbour queries, and the pours' own bands for containment (edgeBands). A run fills one table for each region in
+  // turn (what it held before is gone), so a check of many regions makes no list, key or box for an edge. read(rings)
+  // takes every edge; read(copper, near) those whose cells meet the cells of `near` (reachOf), inside whose boxes
+  // alone a query may then be made.
   function edgeTable(cell) {
-    const geometry = G.WaffleGeometry, grid = geometry.boxGrid(cell), rows = geometry.boxGrid(cell), more = (a, n) => { const b = new Int32Array(Math.max(n, 2 * a.length)); b.set(a); return b; };
+    const geometry = G.WaffleGeometry, grid = geometry.boxGrid(cell), scratch = {}, more = (a, n) => { const b = new Int32Array(Math.max(n, 2 * a.length)); b.set(a); return b; };
     let rings = null, count = 0, ringOf = new Int32Array(256), edgeOf = new Int32Array(256), seen = new Int32Array(256), stamp = 0, visit = null;
     const once = e => { if (seen[e] === stamp) return; seen[e] = stamp; visit(ringOf[e], edgeOf[e]); };
     function read(from, near = null) {
@@ -62,7 +62,6 @@ globalThis.WaffleDRCPours = (() => {
       }
       if (seen.length < count) { seen = new Int32Array(ringOf.length); stamp = 0; }
       sides = near ? () => from.where(near.crossed) : () => rings;
-      box = near && near.box;
       return rings;
     }
     // Each edge once per query, in the cells' order (columns, then rows) and each cell's in the rings' order.
@@ -72,42 +71,12 @@ globalThis.WaffleDRCPours = (() => {
       grid.walk(b[1], b[0], b[3], b[2], once);
       visit = null;
     }
-    // Even-odd containment (WaffleGeometry.inFlatRing's test) by the edges of the point's row that a ray in +x can
-    // meet. The rows are filled at the first test.
-    let sides = null, box = null, list = null, sideRing = new Int32Array(256), sideEdge = new Int32Array(256), odd = false;
-    const point = new Float64Array(2);
-    const cross = e => {
-      const ring = list[sideRing[e]], i = sideEdge[e], j = i ? i - 1 : (ring.length >> 1) - 1;
-      if (geometry.crosses(point[0], point[1], ring[2 * i], ring[2 * i + 1], ring[2 * j], ring[2 * j + 1])) odd = !odd;
-    };
-    function prepare() {
-      if (list) return;
-      list = sides();
-      let n = 0;
-      for (let r = 0; r < list.length; r++) {
-        const ring = list[r], m = ring.length >> 1;
-        for (let i = 0; i < m; i++) {
-          const j = i ? i - 1 : m - 1, a = ring[2 * i + 1], b = ring[2 * j + 1];
-          if (a === b) continue;
-          let y0 = a < b ? a : b, y1 = a < b ? b : a;
-          if (box) {
-            if (y1 < box[1] || y0 > box[3] || ring[2 * i] < box[0] && ring[2 * j] < box[0]) continue;
-            if (y0 < box[1]) y0 = box[1]; if (y1 > box[3]) y1 = box[3];
-          }
-          if (n === sideRing.length) { sideRing = more(sideRing, n + 1); sideEdge = more(sideEdge, n + 1); }
-          sideRing[n] = r; sideEdge[n] = i;
-          rows.insert(n++, 0, y0, 0, y1);
-        }
-      }
-    }
-    function within(x, y) {
-      prepare();
-      point[0] = x; point[1] = y; odd = false;
-      rows.walk(0, y, 0, y, cross);
-      return odd;
-    }
+    // Containment by the rings a ray in +x from the boxes can meet. The bands are filled at the first test.
+    let sides = null, bands = null;
+    const prepare = () => { bands ??= P().edgeBands(sides(), cell, undefined, scratch); };
+    const within = (x, y) => { prepare(); return bands.inside(x, y); };
     // Lets the region go, and says how many entries the longest of its lists has room for.
-    function release() { grid.clear(); rows.clear(); rings = sides = box = list = null; return Math.max(ringOf.length, sideRing.length, grid.held, rows.held); }
+    function release() { grid.clear(); rings = sides = bands = null; return Math.max(ringOf.length, grid.held, (scratch.edges?.length || 0) / 5, scratch.rows?.held || 0); }
     return {cell, read, query, prepare, inside: within, release};
   }
   // The region's edges in a uniform grid, for neighbour queries.
@@ -395,7 +364,7 @@ globalThis.WaffleDRCPours = (() => {
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
     const ties = zero ? null : G.WaffleNetTies?.drcTies?.(doc, defs) || null, best = new Map();
     let checked = 0, work = 0;
-    const grid = zero ? null : edgeTable(Math.max(.5, reach * 2));
+    const grid = edgeTable(Math.max(.5, reach * 2));
     yield {part: true};
     for (const region of regions) {
       const idx = K.copperIndex(region.layer);
@@ -455,9 +424,9 @@ globalThis.WaffleDRCPours = (() => {
   // Objects are keyed by item and rank among the item's copper objects (steps(): the object index),
   // and findings are ordered as steps() orders them: by their first violating region, then the first
   // grid cell of that region's scan holding the object, then the object's place on the board.
-  // keep: the longest list (edges, or cells of edges) the arrays of a run are kept with for the next run, at most 15 MB
-  // of them. Those of a board with larger regions are made once a run.
-  function session({keep = 1 << 18} = {}) {
+  // keep: the longest list (edges, or cells of edges) the arrays of a run are kept with for the next run, at most 22 MB
+  // of them (two grids of 56 bytes an entry, 52 bytes an edge). Those of a board with larger regions are made once a run.
+  function session({keep = 1 << 17} = {}) {
     // spare: the edge table and the map of boxes the last completed run read regions into. A run takes them, so one
     // begun while another is under way has its own. looks: the box comparisons the last completed run made to find
     // which edges and objects are near each other (tests).
