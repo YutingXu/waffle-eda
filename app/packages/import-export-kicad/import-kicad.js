@@ -173,13 +173,24 @@ globalThis.WaffleKiCadImport = (() => {
     F().spend(out.length);
     return out;
   }
-  // A graphic primitive -> {points, closed, fill} or {circle:{c,r}} or null.
+  // A rectangle with rounded corners (KiCad 10): its exact edges, and the points they follow.
+  function roundedRect(a, b, radius) {
+    const [x0, x1] = [a[0], b[0]].sort((p, q) => p - q), [y0, y1] = [a[1], b[1]].sort((p, q) => p - q);
+    const r = Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2), k = r * (1 - Math.SQRT1_2);
+    const line = (a, b) => ({kind: "line", a, b}), arc = (a, m, b) => ({kind: "arc", a, m, b});
+    const edges = [line([x0 + r, y0], [x1 - r, y0]), arc([x1 - r, y0], [x1 - k, y0 + k], [x1, y0 + r]),
+      line([x1, y0 + r], [x1, y1 - r]), arc([x1, y1 - r], [x1 - k, y1 - k], [x1 - r, y1]),
+      line([x1 - r, y1], [x0 + r, y1]), arc([x0 + r, y1], [x0 + k, y1 - k], [x0, y1 - r]),
+      line([x0, y1 - r], [x0, y0 + r]), arc([x0, y0 + r], [x0 + k, y0 + k], [x0 + r, y0])].filter(e => !A.same(e.a, e.b));
+    return {edges, points: edges.flatMap(e => e.kind === "line" ? [e.a] : G().arc3(e.a, e.m, e.b).slice(0, -1))};
+  }
+  // A graphic primitive -> {points, closed, fill, edges?} or {circle:{c,r}} or null.
   function primitive(n) {
     const kind = String(n[0]).replace(/^(fp_|gr_)/, "");
     if (kind === "line") return {points: [requiredPoint(one(n, "start")), requiredPoint(one(n, "end"))], closed: false};
     if (kind === "rect") {
-      const a = requiredPoint(one(n, "start")), b = requiredPoint(one(n, "end"));
-      return {points: [a, [b[0], a[1]], b, [a[0], b[1]]], closed: true, fill: fillOn(n)};
+      const a = requiredPoint(one(n, "start")), b = requiredPoint(one(n, "end")), r = num(val(n, "radius"), 0);
+      return r > 0 ? {...roundedRect(a, b, r), closed: true, fill: fillOn(n)} : {points: [a, [b[0], a[1]], b, [a[0], b[1]]], closed: true, fill: fillOn(n)};
     }
     if (kind === "circle") {
       const c = requiredPoint(one(n, "center")), e = requiredPoint(one(n, "end"));
@@ -252,22 +263,40 @@ globalThis.WaffleKiCadImport = (() => {
     return {key, layer, used, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
-  function stackupOf(t, L) {
+  const thicknessOf = (n, fallback) => { const v = num(val(n, "thickness"), 0); return v > 0 && v < 10 ? v : fallback; };
+  // A board without a saved stackup has the one KiCad gives it: its copper and mask at their default
+  // thickness, and the rest of the board thickness shared equally by the dielectrics.
+  function defaultStackup(L, thickness) {
+    const names = L.copperNames, gaps = names.length - 1, dielectric = G().r6((thickness - .02 - .035 * names.length) / gaps);
+    if (!(dielectric > 0)) return null;
+    const mask = side => ({type: "Solder Mask", name: side + " Solder", material: "Solder Resist", thickness: .01});
+    const layers = names.flatMap((name, i) => [
+      {type: L.planes.has(L.key(name)) ? "Plane" : "Signal", name, material: "Copper", thickness: .035, key: L.key(name)},
+      ...(i < gaps ? [{type: "Dielectric", name: "dielectric " + (i + 1), material: "FR4", thickness: dielectric, dielectric: gaps === 1 || i % 2 ? "Core" : "Prepreg"}] : [])]);
+    return {version: 1, source: "KiCad", layers: [mask("Top"), ...layers, mask("Bottom")], drillPairs: []};
+  }
+  function stackupOf(t, L, thickness) {
     const st = one(one(t, "setup"), "stackup");
-    if (!st) return null;
+    if (!st) return thickness > 0 ? defaultStackup(L, thickness) : null;
     const layers = [];
     for (const l of all(st, "layer")) {
-      const name = l[1], type = String(val(l, "type") || "").toLowerCase(), thick = num(val(l, "thickness"), 0);
-      const material = String(val(l, "material") || ""), dk = num(val(l, "epsilon_r"), NaN), df = num(val(l, "loss_tangent"), NaN);
-      const extra = {...(dk >= 1 && dk <= 20 ? {dk} : {}), ...(df >= 0 && df <= 1 ? {df} : {})};
+      const name = l[1], type = String(val(l, "type") || "").toLowerCase();
+      const electrical = n => {
+        const dk = num(val(n, "epsilon_r"), NaN), df = num(val(n, "loss_tangent"), NaN);
+        return {...(dk >= 1 && dk <= 20 ? {dk} : {}), ...(df >= 0 && df <= 1 ? {df} : {})};
+      };
       if (/silk/.test(type)) layers.push({type: "Overlay", name: /^B/.test(name) ? "Bottom Overlay" : "Top Overlay", material: "", thickness: 0});
-      else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: /^B/.test(name) ? "Bottom Solder" : "Top Solder", material: material || "Solder Resist", thickness: thick > 0 && thick < 10 ? thick : .01, ...extra});
+      else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: /^B/.test(name) ? "Bottom Solder" : "Top Solder", material: String(val(l, "material") || "Solder Resist"), thickness: thicknessOf(l, .01), ...electrical(l)});
       else if (type === "copper") {
         const key = L.layer(name);
         if (!isCopper(key)) continue;
-        layers.push({type: L.planes.has(key) ? "Plane" : "Signal", name: name, material: "Copper", thickness: thick > 0 && thick < 10 ? thick : .035, key});
+        layers.push({type: L.planes.has(key) ? "Plane" : "Signal", name: name, material: "Copper", thickness: thicknessOf(l, .035), key});
       } else if (type === "core" || type === "prepreg") {
-        layers.push({type: "Dielectric", name: name, material: material || "FR4", thickness: thick > 0 && thick < 10 ? thick : .1, dielectric: type === "prepreg" ? "Prepreg" : "Core", ...extra});
+        // A dielectric of several plies lists each after an "addsublayer" word, with its own thickness and material.
+        const starts = [0, ...l.flatMap((n, i) => n === "addsublayer" ? [i] : []), l.length];
+        const plies = starts.slice(1).map((end, i) => l.slice(starts[i], end));
+        plies.forEach((ply, i) => layers.push({type: "Dielectric", name: plies.length > 1 ? name + " (" + (i + 1) + ")" : name, material: String(val(ply, "material") || "FR4"),
+          thickness: thicknessOf(ply, .1), dielectric: type === "prepreg" ? "Prepreg" : "Core", ...electrical(ply)}));
       }
     }
     const copper = layers.filter(l => l.key);
@@ -285,7 +314,8 @@ globalThis.WaffleKiCadImport = (() => {
       if (n.length >= 3) return name(n[2] ?? "");
       const v = n[1];
       if (v == null) return "";
-      return byId.has(String(v)) ? byId.get(String(v)) : /^\d+$/.test(v) ? "" : name(v);
+      // Digits are a number only in a file with a net table; KiCad 10 writes names alone.
+      return byId.has(String(v)) ? byId.get(String(v)) : byId.size && /^\d+$/.test(v) ? "" : name(v);
     };
   }
   const PAD_SHAPES = KR.PAD_SHAPES_FROM_KICAD;
@@ -373,6 +403,79 @@ globalThis.WaffleKiCadImport = (() => {
     applyBoardExpansions(doc,boardExpansions.get(doc));
   }
   const className = s => typeof s === "string" && s.length <= 128 && !!s && s === s.trim() && s !== "__proto__";
+  // The layer a routed or drawn object is on, and the solder mask opening KiCad 9 and later write beside a
+  // copper one, (layers "F.Cu" "F.Mask"): the object grown by its own margin, else the board's.
+  function drawnOn(k, layers, boardMargins) {
+    const names = (one(k, "layers") || one(k, "layer") || []).slice(1).filter(n => n !== "knockout"), copper = names.find(n => /\.Cu$/.test(n));
+    const film = copper && names.find(n => /\.Mask$/.test(n)), name = copper ?? names[0];
+    return {name, layer: layers.layer(name), ...(film ? {opening: {layer: layers.layer(film), margin: num(val(k, "solder_mask_margin"), boardMargins.mask ?? 0)}} : {})};
+  }
+  // A stroked copper object holds its opening (pcb-appearance.js traceOpenings). A filled one, or a footprint's
+  // circle, has it as the same shape on the mask layer.
+  function openMask(item, opening) {
+    if (!opening) return [item];
+    if (!item.fill && item.points && item.width > 0) return [{...item, maskExpansion: opening.margin}];
+    const {net, id, ...shape} = item;
+    return [item, {...(id ? {id: A.id()} : {}), ...shape, layer: opening.layer, width: Math.max(0, r4((item.width || 0) + 2 * opening.margin)),
+      ...(item.fill && item.points && opening.margin > 0 ? {strokeOutline: true} : {})}];
+  }
+  // A per-side via setting as {top, bottom}: KiCad 10 writes (tenting (front yes) (back no)), KiCad 9 the
+  // sides that have it, (tenting front) or (tenting none). A side it leaves out follows the board's.
+  function viaSides(node, board = {}) {
+    const side = name => {
+      if (!node) return undefined;
+      const own = one(node, name);
+      return own ? {yes: true, no: false}[own[1]] : node.some(isL) ? undefined : node.includes(name);
+    };
+    return {top: side("front") ?? board.top, bottom: side("back") ?? board.bottom};
+  }
+  // Via protection: tenting, and covering, plugging, filling and capping as the IPC-4761 type they make.
+  const sidesOf = s => s.top && s.bottom ? "both" : s.top ? "top" : s.bottom ? "bottom" : "";
+  function viaProtection(node, board) {
+    const state = name => ({yes: true, no: false})[val(node, name)] ?? board?.[name] ?? false;
+    return {tenting: viaSides(one(node, "tenting"), board?.tenting), covering: viaSides(one(node, "covering"), board?.covering),
+      plugging: viaSides(one(node, "plugging"), board?.plugging), filling: state("filling"), capping: state("capping")};
+  }
+  // Boards before KiCad 9 opened every via with a plot setting, which KiCad reads as the board's tenting.
+  function boardViaProtection(t) {
+    const setup = one(t, "setup"), open = ["true", "yes"].includes(val(one(setup, "pcbplotparams"), "viasonmask"));
+    return viaProtection(setup, open ? {tenting: {top: false, bottom: false}} : undefined);
+  }
+  function applyViaProtection(via, node, board) {
+    const {tenting, covering, plugging, filling, capping} = viaProtection(node, board), cover = sidesOf(covering), plug = sidesOf(plugging);
+    const type = filling ? capping ? "VII" : cover ? "VI" : "V" : plug ? cover ? "IV" : "III" : cover ? "II" : "";
+    // Waffle tents a via unless told otherwise; a protected via is open unless its tenting says so.
+    const tent = Object.fromEntries(Object.entries(tenting).map(([side, on]) => [side, type ? on !== false : on]).filter(([, on]) => on !== undefined));
+    if (Object.keys(tent).length) via.tent = tent;
+    if (!type) return capping ? "A capped via that is not filled has no IPC-4761 type: the cap is not kept." : "";
+    via.ipc4761 = type;
+    if (!["V", "VII"].includes(type)) via.ipcSides = type === "III" ? plug : cover;
+    return reasons(
+      plug && (filling || cover && plug !== cover) || type === "VII" && cover ? "The via's covering, plugging, filling and capping import as IPC-4761 type " + type + ", the nearest one." : "",
+      ["II", "IV", "VI"].includes(type) && ["top", "bottom"].some(s => covering[s] && tent[s] === false) ? "A covered via closes the solder mask on that side." : "");
+  }
+  // KiCad names the last layer a back-drill cuts; Waffle the first one that stays connected.
+  function backdrillOf(node, layers) {
+    const specs = {};
+    for (const drill of [one(node, "backdrill"), one(node, "tertiary_drill")]) {
+      const [from, to] = (one(drill, "layers") || []).slice(1), names = layers.copperNames, diameter = num(val(drill, "size"), 0);
+      const side = from === "F.Cu" ? "top" : from === "B.Cu" ? "bottom" : "", stop = names[names.indexOf(to) + (side === "top" ? 1 : -1)];
+      if (side && stop && names.includes(to) && diameter > 0) specs[side] = {toLayer: layers.key(stop), diameter};
+    }
+    const sides = Object.keys(specs);
+    return !sides.length ? null : sides.length > 1 ? specs : {from: sides[0], ...specs[sides[0]]};
+  }
+  // The lands of a pad stack by KiCad copper layer: read(node, base) makes each from the layer's own record.
+  // "front_inner_back" names F.Cu (the pad itself), Inner and B.Cu; "custom" names each layer.
+  function padStackOf(node, layers, base, read) {
+    const stack = one(node, "padstack"), mode = val(stack, "mode");
+    if (!stack || !["front_inner_back", "custom"].includes(mode)) return null;
+    const own = new Map(all(stack, "layer").map(l => [l[1], l]));
+    return new Map(layers.copperNames.map(name => {
+      const record = own.get(name) || (mode === "front_inner_back" && /^In/.test(name) ? own.get("Inner") : null);
+      return [name, record ? read(record, base) : base];
+    }));
+  }
   // text: the file, or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
   function readBoard(name, text, sink, libraryFootprint = false, audit = observations(sink, name)) {
     const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
@@ -388,13 +491,14 @@ globalThis.WaffleKiCadImport = (() => {
     const edgeSources = audit && [], storedFills = audit && new WeakMap();
     const thickness = num(val(one(t, "general"), "thickness"), NaN);
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
-    const stack = stackupOf(t, L);
+    const stack = libraryFootprint ? null : stackupOf(t, L, doc.thickness);
     if (stack) doc.stackup = stack;
-    const nets = new Set(), {margins, fields: marginFields} = setupMargins(t);
+    const nets = new Set(), {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);
     function edge(prim, map = p => p) {
       if (!prim) return;
       if (prim.circle) edges.push({kind: "circle", c: map(prim.circle.c), r: prim.circle.r});
       else if (prim.arc) edges.push({kind: "arc", a: map(prim.arc.a), m: map(prim.arc.m), b: map(prim.arc.b)});
+      else if (prim.edges) edges.push(...prim.edges.map(e => ({...e, a: map(e.a), b: map(e.b), ...(e.m ? {m: map(e.m)} : {})})));
       else if (prim.closed) { const p = prim.points.map(map); edges.push({kind: "path", points: [...p, p[0]]}); }
       else edges.push({kind: "path", points: prim.points.map(map)});
     }
@@ -460,16 +564,15 @@ globalThis.WaffleKiCadImport = (() => {
           if (pad.number && pad.net) F().put(item.pinNets, pad.number, pad.net);
           if (pad.net) nets.add(pad.net);
         } else if (/^fp_(line|rect|circle|arc|poly|curve)$/.test(head)) {
-          const ln = val(k, "layer"), prim = primitive(k);
+          const {name: ln, layer: l, opening} = drawnOn(k, L, margins), prim = primitive(k);
           if (!prim) return;
           if (ln === "Edge.Cuts") { edge(prim, p => A.world(p, item)); return; }
-          const l = L.layer(ln);
           if (!l) { notes.add("Footprint graphics on unsupported layer " + ln + " omitted"); return; }
           const width = strokeWidth(k), style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
           const layer = style === "package" ? {} : {layer: l};
-          if (prim.circle) shapes.push({kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})});
-          else shapes.push({kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
-            ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})});
+          shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
+            {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
+            ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})}, opening));
         } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1]) && !hidden(k) && one(k, "at") && k[2]) {
           const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
           if (!l || !p || hidden(k)) return;
@@ -503,7 +606,7 @@ globalThis.WaffleKiCadImport = (() => {
         const fieldNode = k[0] === "fp_text" || k[0] === "property";
         if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k, k[0] === "pad" ? 2 : fieldNode ? 3 : 1)) notes.add(CHILD_LOCK);
         if (audit) {
-          if (edges.length > beforeEdge) edgeSources.push(k);
+          if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
           else if (shapes.length > shapeIndex) children.push({k, shapeIndex});
           else if (k[0] === "zone") {
@@ -585,37 +688,46 @@ globalThis.WaffleKiCadImport = (() => {
     function readBoardItem(k) {
       const head = k[0];
       if (head === "segment") {
-        const l = L.layer(val(k, "layer")), net = netOf(one(k, "net"));
+        const {layer: l, opening} = drawnOn(k, L, margins), net = netOf(one(k, "net"));
         if (!isCopper(l)) { notes.add("Tracks on non-copper layers omitted"); return; }
         const a = requiredPoint(one(k, "start")), b = requiredPoint(one(k, "end"));
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
+        doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)}, opening));
         if (net) nets.add(net);
       } else if (head === "arc") {
-        const l = L.layer(val(k, "layer")), net = netOf(one(k, "net"));
+        const {layer: l, opening} = drawnOn(k, L, margins), net = netOf(one(k, "net"));
         if (!isCopper(l)) return;
         const a = requiredPoint(one(k, "start")), m = requiredPoint(one(k, "mid")), b = requiredPoint(one(k, "end"));
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
+        doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)}, opening));
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
         const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net};
         if (lockedOf(k)) v.locked = true;
         Object.assign(v, sourceIdentity(k));
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
-        if ((k.includes("blind") || k.includes("micro")) && isCopper(a) && isCopper(b) && !(a === "Top" && b === "Bottom")) { v.fromLayer = a; v.toLayer = b; }
-        if (k.includes("micro")) notes.add("Micro vias import as blind vias");
+        const through = [a, b].includes("Top") && [a, b].includes("Bottom");
+        if (isCopper(a) && isCopper(b) && !through) { v.fromLayer = a; v.toLayer = b; }
+        if (k.includes("micro")) v.microvia = true;
+        const lands = padStackOf(k, L, v.diameter, (l, size) => num(val(l, "size"), size));
+        if (lands) {
+          v.stackMode = "full";
+          v.padStack = Object.fromEntries([...lands].map(([name, diameter]) => [L.key(name), {diameter}]).filter(([key]) => WaffleLayers.onLayer("Multi", key, v)));
+          v.diameter = Math.max(...Object.values(v.padStack).map(row => row.diameter));
+        }
+        const drilled = backdrillOf(k, L);
+        if (drilled) v.backdrill = drilled;
         doc.items.push(v);
+        return applyViaProtection(v, k, viaDefaults);
       } else if (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head)) {
-        const ln = val(k, "layer"), prim = primitive(k);
+        const {name: ln, layer: l, opening} = drawnOn(k, L, margins), prim = primitive(k);
         if (!prim) return;
         if (ln === "Edge.Cuts") { edge(prim); if (lockedOf(k)) notes.add("Locks on board outline drawings not kept: the board shape has no lock"); return; }
-        const l = L.layer(ln);
         if (!l) { notes.add("Board graphics on unsupported layer " + ln + " omitted"); return; }
         const width = strokeWidth(k), net = netOf(one(k, "net"));
         const points = prim.circle ? G().circlePoints(prim.circle.c, prim.circle.r) : prim.points.map(P);
         const closed = !!prim.closed || !!prim.circle;
-        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)});
-        else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
-          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)});
+        doc.items.push(...openMask(isCopper(l) && !prim.fill && !closed ? {id: A.id(), ...sourceIdentity(k), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)} :
+          {id: A.id(), ...sourceIdentity(k), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
+          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)}, opening));
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
@@ -628,29 +740,31 @@ globalThis.WaffleKiCadImport = (() => {
     for (const k of t) {
       if (!isL(k)) continue;
       const first = audit && doc.items.length, beforeEdge = audit && edges.length;
-      F().guard(notes, () => readBoardItem(k));
+      const loss = F().guard(notes, () => readBoardItem(k));
       if (audit && !BOARD_META.has(k[0])) {
         const head = k[0], item = doc.items[first];
-        if (edges.length > beforeEdge) edgeSources.push(k);
+        if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
         else if (head === "zone") observeZone(audit, k, doc, first, storedFills, false, false);
         else {
           const kind = item?.kind || BOARD_KINDS.get(head) || (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head) ? "graphic" : "unknown");
           let reason;
           if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
           else reason = reasons((curved(k) || head === "gr_circle") && !item.arc ? tessellated : "",
-            head === "via" && k.includes("micro") ? "The microvia becomes a blind or through via." : "",
-            dashed(k) ? solidLine : "", head === "via" ? viaReason(k) : "");
+            dashed(k) ? solidLine : "", head === "via" ? viaReason(k) : "", loss || "");
           audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
           audit.produced("pcb", k, doc.items, first);
         }
       }
     }
+    // A drawing of several edges has one outcome: the worst of its edges'.
+    const outcomes = new Map(), worse = ["kept", "approximated", "dropped"];
     const edgeOutcome = audit && ((index, status, reason) => {
-      const source = edgeSources[index];
-      if (source) audit.record("board-edge", libraryFootprint ? "dropped" : status, source, null,
-        libraryFootprint ? "Footprint-library import omits board Edge.Cuts geometry." : reason);
+      const source = edgeSources[index], known = outcomes.get(source);
+      if (source && !(known && worse.indexOf(known.status) >= worse.indexOf(status))) outcomes.set(source, {status, reason});
     });
     for (const w of G().setOutline(doc, edges, edgeOutcome)) notes.add(w);
+    for (const [source, {status, reason}] of outcomes) audit.record("board-edge", libraryFootprint ? "dropped" : status, source, null,
+      libraryFootprint ? "Footprint-library import omits board Edge.Cuts geometry." : reason);
     // Net classes in KiCad 5-style boards (KiCad 6+ keep them in the .kicad_pro).
     const classes = all(t, "net_class");
     if (classes.length) {
@@ -688,6 +802,7 @@ globalThis.WaffleKiCadImport = (() => {
     return reasons(
       flag(k, "remove_unused_layers") ? "Unused-layer pad removal is not kept: the via has a pad on every layer it spans" + (flag(k, "keep_end_layers") ? ", end layers included." : ".") : "",
       one(k, "zone_layer_connections") ? "Per-layer zone connections are not kept." : "",
+      one(k, "front_post_machining") || one(k, "back_post_machining") ? "Counterbores and countersinks are not kept." : "",
       one(k, "teardrops") ? "The via's teardrop settings are not kept." : "",
       flag(k, "free") ? "KiCad's free-via mark is not kept." : "");
   }
@@ -914,7 +1029,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (!isCopper(l)) continue;
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
-        pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: style === "none" ? "none" : "direct", pourOverSameNet: true,
+        pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: "direct", pourOverSameNet: true,
         removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
       Object.assign(item, sourceIdentity(k));
       if (lockedOf(k)) item.locked = true;

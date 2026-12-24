@@ -717,7 +717,7 @@ const KINDS = {
         const [a, b] = v.map(copperName), through = (a === "Top" && b === "Bottom") || (a === "Bottom" && b === "Top");
         return through ? !t.fromLayer : t.fromLayer === a && t.toLayer === b;
       }},
-      type:{held:(v, t) => v === "blind" ? !!t.fromLayer : v === "through", reason:/microvia/i, note:/micro vias import as blind/i},
+      type:{held:(v, t) => v === "micro" ? t.microvia === true : v === "through" || !!t.fromLayer},
       net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))}, locked, uuid, tstamp:uuid,
       free:{held:(v, t) => !!t.free === yes(v), reason:/free-via mark is not kept/i},
       remove_unused_layers:{held:v => !yes(v), reason:/unused-layer pad removal is not kept/i},
