@@ -89,6 +89,6 @@ async function main() {
     if (missed.length) complain("scenes that never met on a board: " + missed.join(", "));
   }
   console.log(`copper-truth: ${ONE ? "seed " + ONE : LAST - FROM + " boards from seed " + (FROM + 1)}, ${files.length} public boards, ${states.size} states, ${pairs.size} pairs of states, ${used.size} ways to say a board; ${seen.size} kinds of failure, ${failing.size} listed faults seen; ${bad ? bad + " failed" : "all passed"}`);
-  process.exit(bad ? 1 : 0);
+  if (bad) process.exitCode = 1;
 }
-main().catch(e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(main, {exit: true});
