@@ -112,7 +112,8 @@ globalThis.WaffleKiCad = (() => {
     const rules=[],skipped=new Map(),seen=new Set();
     // A rule left out is named: a clearance KiCad does not hold can be a safety distance.
     const skip=(r,why,kind="")=>{
-      const key=JSON.stringify([why,kind]);if(!skipped.has(key))skipped.set(key,[]);skipped.get(key).push(r.name||r.type);
+      const name=r.name||r.type;if(!skipped.has(why))skipped.set(why,[]);
+      skipped.get(why).push(!kind?name:kind.replace(/\W/g,"")===name?kind:kind+": "+name);
       observer?.observed(doc,r,"Design rule","dropped",why+(kind?" ("+kind+")":""));
     };
     for(const r of [...list].sort((a,b)=>b.priority-a.priority)){
@@ -158,9 +159,9 @@ globalThis.WaffleKiCad = (() => {
       observer?.observed(doc,r,"Design rule",noteAt===notes.length?"kept":"approximated",notes[noteAt]);
       rules.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
     }
-    for(const [key,names] of skipped){
-      const [why,kind]=JSON.parse(key),k=names.length,shown=names.slice(0,12).join(", ")+(k>12?" and "+(k-12)+" more":"");
-      notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+" ("+(kind&&kind.replace(/\W/g,"")!==shown?kind+": "+shown:kind||shown)+").");
+    for(const [why,names] of skipped){
+      const k=names.length;
+      notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+" ("+names.slice(0,12).join(", ")+(k>12?" and "+(k-12)+" more":"")+").");
     }
     // Net classes: each class's clearance, track width, via and pair sizes as the rules give them for one of its nets.
     // A probe net that belongs to the class (and to no net-specific rule) reads the class's values.
