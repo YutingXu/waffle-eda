@@ -395,7 +395,7 @@ module.exports = async function run(browser) {
       } finally { await above(); }
     });
     await check("from below, a pad being drawn turns as on the screen", async () => {
-      try { for (const [flip, turn] of [[above, 90], [below, 270]]) {
+      try { for (const [flip, turn] of [[above, 270], [below, 90]]) { // anticlockwise, as a part turns
         await open([]); await flip(); await act("pcb-pad"); await move([40, 10]); await key("Space"); await page.mouse.click(...await at([40, 10])); await frame(); await key("Escape");
         assert.equal((await state()).items.length, 1); assert.equal(await angle(), turn);
       } } finally { await above(); }

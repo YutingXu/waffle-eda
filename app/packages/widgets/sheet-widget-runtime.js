@@ -360,7 +360,8 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
       const at=start;start=null;
       if (!at || at[2]!==e.target || Math.hypot(e.clientX-at[0],e.clientY-at[1])>5 || e.detail>1 ||
         e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-      const h=G.WaffleNavHost,hit=h?.hit?.(e.target,e.clientX,e.clientY);
+      const h=G.WaffleNavHost;if(!h || h.panHeld())return;
+      const hit=h.hit(e.target,e.clientX,e.clientY);
       activateRow(h,hit?.doc,hit?.item,hit?.point,at[3]);
     },true);
     document.addEventListener("keydown",e=>{

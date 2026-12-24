@@ -42,10 +42,10 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+A` | Select all | Always | macOS: Select All. |
 | `Mod+Shift+A` | Deselect all | Always | Deselect (Illustrator, Affinity). |
 | `Mod+D` | Duplicate | Always | Figma, Sketch: Duplicate. |
-| `Backspace` | Retract last routing click | While routing | Delete the selection; while routing, retract the last click. |
-| `Delete` | Retract last routing click | While routing | As Backspace. |
-| `Backspace` | Delete selection | Not placing, something selected | Delete the selection; while routing, retract the last click. |
-| `Delete` | Delete selection | Not placing, something selected | As Backspace. |
+| `Backspace` | Retract last routing click | While routing or while drawing corners | Delete the selection; while routing, retract the last click. |
+| `Delete` | Retract last routing click | While routing or while drawing corners | As Backspace. |
+| `Backspace` | Delete selection | Not placing, something selected or with a point to take back | Delete the selection; while routing, retract the last click. |
+| `Delete` | Delete selection | Not placing, something selected or with a point to take back | As Backspace. |
 | `Escape` | Cancel / end current stage | Always | Cancel or end the current stage; again returns to Select. |
 | `Mod+F` | Find in project… | Always | macOS: Find. Finds in the project: designators, nets, pins, labels and text. |
 | `Mod+Shift+F` | Find and replace text… | Always | VS Code, Xcode: find in project (find and replace across documents). |
@@ -66,8 +66,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Alt+Shift+H` | Distribute horizontally | Something selected | Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts). |
 | `Alt+Shift+V` | Distribute vertically | Something selected | Distribute vertically. |
 | `Alt+G` | Align to grid | Something selected | Align to grid. |
-| `R` | Rotate anticlockwise | Selection can rotate, not routing, while moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, while moving or placing objects | Rotate the other way while placing; routing conflict mode while routing. |
+| `R` | Rotate anticlockwise | Selection can rotate, not routing, either while moving or placing objects or while placing | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while moving or placing objects or while placing | Rotate the other way while placing; routing conflict mode while routing. |
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
 | `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
@@ -167,8 +167,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+K` `Mod+W` | Close split | Always | VS Code: ⌘K W closes the split. |
 | `Mod+K` `Mod+]` | Focus next pane | Always | Focus the next pane (VS Code uses ⌘K → , but ⌘ arrows would be Ctrl arrows on a PC, which macOS keeps for Spaces). |
 | `Mod+K` `Mod+[` | Focus previous pane | Always | Focus the previous pane. |
-| `Shift+Space` | Turn the next corner | While routing | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
-| `M` | Cycle 90°, 45° and free-angle modes | While routing | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
+| `Shift+Space` | Turn the next corner | While routing or while drawing corners | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
+| `M` | Cycle 90°, 45° and free-angle modes | While routing or while drawing corners | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
 | `V` | Add via while routing | On boards, while routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
 | `Shift+R` | Cycle routing conflict mode | On boards, while routing | Rotate the other way while placing; routing conflict mode while routing. |
 | `2` | Add via while routing | On boards, while routing | 2D layout. While routing, add a via (Altium 2). |

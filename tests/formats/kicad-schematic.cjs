@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["model","parts","sch-objects","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["keymap","model","parts","sch-objects","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
@@ -369,8 +369,7 @@ try{
         button:(text,fn,cls)=>{const b=makeNode("button",text,cls);b.onclick=fn;return b;},
         showOpenTab:()=>null,
         editorSurface:()=>{const d=makeNode("dialog");d.heading=makeNode("div");d.heading.append(makeNode("h2"));return d;},
-        editorTool:(label,key,fn)=>stubUI.button(label,fn),
-        editorKeys:()=>makeNode("div"),
+        editorKeys(){},
         shortcut:()=>{},
         activationKey:()=>false,
         editorSection:(parent,title)=>{const s=makeNode("section");s.title=title;parent.append(s);return s;},
