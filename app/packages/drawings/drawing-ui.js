@@ -368,6 +368,12 @@ globalThis.WaffleDrawingUI = (() => {
   const live = {
     get name() { return TOOLS[ACTION_OF[state.tool]][2].toLowerCase(); },
     live: () => !editing && !!state.tool && !!liveDoc(),
+    // Delete takes back a point of the tool in hand, or removes what is selected.
+    get commands() {
+      if (!liveDoc()) return null;
+      if (state.tool) return state.pending?.points.length ? {delete: live.back} : null;
+      return state.sel ? {delete: state.drag ? held.cancel : removeSelection} : null;
+    },
     back() {
       const P = state.pending;
       if (!P.points.length) { setTool(null, "Ready"); return; }
@@ -450,7 +456,7 @@ globalThis.WaffleDrawingUI = (() => {
     return {tool,item,box,label:"Drawing "+item.kind,pick(){state.sel={id:item.id,kind:item.kind};refreshInspector();}};
   }
   function onDown(e) {
-    if (!H || e.button !== 0 || e.target !== H.canvas?.()) return;
+    if (!H || e.button !== 0 || e.target !== H.canvas?.() || H.panHeld?.()) return;
     const d = liveDoc();
     if (!d) return;
     const at = pointerSheet(e, d);
@@ -525,9 +531,7 @@ globalThis.WaffleDrawingUI = (() => {
     if (!H || !liveDoc() || e.target !== H.canvas?.()) return;
     if (e.key === "Escape" && state.sel && !state.tool) { e.preventDefault(); e.stopPropagation(); state.sel = null; refreshInspector(); return; }
     if (e.key === "Enter" && state.tool === "ordinate" && state.pending?.points.length > 1) { e.preventDefault(); e.stopPropagation(); state.pending.ready = true; H.info("Click where the ordinate line goes (above the view for X, left of it for Y)."); return; }
-    if (e.key === "Enter" && state.tool === "line" && state.pending?.points.length >= 2) { e.preventDefault(); e.stopPropagation(); commitLine(); return; }
-    if (e.key === "Backspace" && state.tool) { e.preventDefault(); e.stopPropagation(); if (state.pending.points.length) live.back(); return; }
-    if ((e.key === "Delete" || e.key === "Backspace") && state.sel && !state.tool) { e.preventDefault(); e.stopPropagation(); if (state.drag) held.cancel(); else removeSelection(); }
+    if (e.key === "Enter" && state.tool === "line" && state.pending?.points.length >= 2) { e.preventDefault(); e.stopPropagation(); commitLine(); }
   }
 
   // ---------------------------------------------------------------- dialogs
@@ -905,6 +909,7 @@ globalThis.WaffleDrawingUI = (() => {
     N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
+      host.addLiveTool?.(live);
       host.registerAction("add-drawing", () => addDrawing(host));
       host.registerAction("drawing-view", () => addView(host));
       host.registerAction("drawing-table", () => addView(host, null, true));
