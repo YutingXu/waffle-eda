@@ -2799,21 +2799,29 @@ globalThis.WafflePolygonPour=(()=>{
       get tags(){return this.tagged?shapeWords(this).slice(this.n,this.n+(this.n>>1)):null;}
       get areaInteger(){return this;}
     }
-    // Writes the words of a kept shape into out from `at`: the ring, and its tags after it.
+    const damaged=(s,what)=>Error(`A kept shape (${s.n} words, from ${s.o} of ${s.d.length} numbers) cannot be read: ${what}`);
+    // Writes the words of a kept shape into out from `at`: the ring, and its tags after it. It ends whatever the
+    // page holds: a ring takes no fewer numbers than its words and two, and a run of tags is of one edge at least.
     function readKept(s,out,at,tags){
-      const d=s.d,end=at+s.n;let p=s.o+4,a=d[p-4]&65535|d[p-3]<<16,b=d[p-2]&65535|d[p-1]<<16;
+      const d=s.d,end=at+s.n;
+      if(s.o+s.n+2>d.length)throw damaged(s,"the page is too short");
+      if(tags&&!s.tagged)throw damaged(s,"it has no tags");
+      let p=s.o+4,a=d[p-4]&65535|d[p-3]<<16,b=d[p-2]&65535|d[p-1]<<16;
       out[at]=a;out[at+1]=b;
       for(let i=at+2;i<end;i++){
         let v=d[p++];if(v===FAR){v=d[p]&65535|d[p+1]<<16;p+=2;}
         const w=a+v;a=b;b=w;out[i]=w;
       }
+      if(p>d.length)throw damaged(s,"its ring runs past the page");
       if(!tags)return;
       for(let i=end,e=end+(s.n>>1),last=0;i<e;){
-        const to=i+d[p++];let v=d[p++];if(v===FAR){v=d[p]&65535|d[p+1]<<16;p+=2;}
+        const to=i+d[p++];if(!(to>i&&to<=e))throw damaged(s,`a run of ${to-i} tags where ${e-i} are left`);
+        let v=d[p++];if(v===FAR){v=d[p]&65535|d[p+1]<<16;p+=2;}
         if(v)last+=v>0?v-1:v;
         const tag=v?last:-1;
         while(i<to)out[i++]=tag;
       }
+      if(p>d.length)throw damaged(s,"its tags run past the page");
     }
     // The words of a kept shape (its tags from n) in an array the next reading writes over: one for each
     // `side`, for a reader of two shapes at once.

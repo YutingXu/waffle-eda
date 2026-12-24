@@ -41,6 +41,14 @@ const keep = (s, before = 3) => {
     assert.ok(digest[0] === digest[2] && digest[1] === digest[3], label + ": its digest");
   };
   const far = 2 ** 24;
+  // First, while the arrays shapes are packed in and read into have the size they start with (4,096 numbers, and 1,024
+  // words each): a shape at its largest, every step and every arc far, whose tags alone go past the room of both.
+  {
+    const n = 410, ring = Array.from({length: 2 * n}, (_, i) => i >> 1 & 1 ? far : -far), tags = Array.from({length: n}, (_, i) => i & 1 ? 0 : far);
+    const s = keep({ring, tags}), words = [...ring, ...tags];
+    assert.equal(s.size, 4 + 3 * (2 * n - 2) + 4 * n);
+    for (const side of [0, 1]) assert.deepEqual([...C.shapeWords(s, true, side).subarray(0, 3 * n)], words, "a shape at its largest");
+  }
   // A first vertex takes four numbers; a step one, or three where 16 bits do not hold it.
   read("small steps", [5, -5, 9, -5, 9, 3], null, 8);
   for (const [step, size] of [[32767, 8], [-32767, 8], [32768, 10], [-32768, 10], [-32769, 10], [65536, 10], [-65535, 10], [2 * far, 10], [-2 * far, 10]])
@@ -59,6 +67,31 @@ const keep = (s, before = 3) => {
     ["farther", [[2, 32767], [1, 0], [1, 32767]], 10], ["a very far arc", [[3, 5000000], [2, -1], [2, 5000001], [2, 1]], 12],
     ["the longest run", [[32767, 4]], 2], ["longer than a run", [[32768, 4]], 4], ["two runs and one", [[65535, -1], [3, 4]], 8]]) {
     const tags = of(...runs); read(label, line(tags.length), tags, 4 + 2 * tags.length - 2 + size);
+  }
+  // Tags are an array of their own at each reading: those of two shapes are compared.
+  {
+    const a = keep({ring: line(6), tags: [1, 1, 2, -1, 3, 3]}).tags, b = keep({ring: line(6), tags: [7, -1, 7, 8, 8, -1]}).tags;
+    assert.deepEqual([[...a], [...b]], [[1, 1, 2, -1, 3, 3], [7, -1, 7, 8, 8, -1]]);
+  }
+  // A page that does not hold the shape: the reading ends, and says so. (The page counts what is read of it.)
+  {
+    const ring = line(20).map(v => 3 * v), tags = of([5, 3], [15, -1]), run = 4 + 2 * 20 - 2;
+    const damaged = (label, change, want, {n = 40, tagged = true, asked = true, trail = 3} = {}) => {
+      const packed = C.packKept(Int32Array.from(ring), Int32Array.from(tags)), page = new Int16Array(packed.length + trail).fill(7);
+      page.set(packed); change(page, packed.length); let reads = 0;
+      const counted = new Proxy(page, {get(t, k) { if (++reads > 400) throw Error("reads on without end"); return Reflect.get(t, k, t); }});
+      const s = new C.KeptShape(counted, 0, n, 2, 1, tagged, boxes, 0);
+      assert.throws(() => C.shapeWords(s, asked), want, label);
+    };
+    const runs = /cannot be read: a run of/, past = /cannot be read: its (ring runs|tags run) past the page/, short = /cannot be read: the page is too short/;
+    damaged("a run one short", d => { d[run] = 4; }, runs); damaged("a run one long", d => { d[run + 2] = 16; }, /: a run of 16 tags where 15 are left/);
+    damaged("a run of none", d => { d[run] = 0; }, /: a run of 0 tags where 20 are left/); damaged("a run below none", d => { d[run] = -3; }, /: a run of -3 tags where 20 are left/);
+    damaged("a step made the mark of a far one", d => { d[8] = -32768; }, runs);
+    damaged("a page sent away", d => { structuredClone(d, {transfer: [d.buffer]}); }, short);
+    damaged("more words than the page has", () => {}, short, {n: 4000});
+    damaged("a far step at the end of the page", (d, n) => { d[n - 1] = -32768; }, past, {n: 44, tagged: false, asked: false, trail: 0});
+    damaged("a far arc at the end of the page", (d, n) => { d[n - 1] = -32768; }, past, {trail: 0});
+    damaged("tags of a shape that has none", () => {}, /cannot be read: it has no tags/, {tagged: false});
   }
   // A ring is an array of its own at each reading; an outline's, and a long one's, is the same each time.
   const s = keep({ring: line(256), tags: null}); assert.ok(s.ring !== s.ring && s.r === null);
