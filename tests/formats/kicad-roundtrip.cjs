@@ -683,6 +683,25 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad custom pads and unnumbered plated holes keep their pad type");
 }
 
+// The build of a flex board without its flex marks: coverlay with its adhesive is KiCad's mask layer, an adhesive
+// between copper layers adds to the dielectric, a dielectric keeps its colour, and drawing layers keep their names.
+{
+  const p = A.project("Flex"), d = A.sheet("pcb", "Flex"), l = (type, name, thickness, more = {}) => ({type, name, thickness, material: type === "Signal" ? "Copper" : type, ...more});
+  p.documents = [d];
+  d.stackup = {version: 1, layers: [l("Coverlay", "Top cover", .0125, {material: "Kapton HN"}), l("Adhesive", "Top glue", .025), l("Signal", "Top Layer", .018),
+    l("Adhesive", "Glue 1", .012), l("Dielectric", "Base", .025, {material: "PP", dielectric: "Core", color: "Polyimide"}), l("Signal", "Bottom Layer", .018), l("Solder Mask", "Bottom Solder", .02)]};
+  d.items.push({id: "s1", kind: "graphic", points: [[0, 0], [5, 0]], layer: "Mechanical 3", width: .1});
+  d.layerNames = {"Mechanical 3": "B.Stiffener"};
+  assert.ok(WaffleStackup.stored(d));
+  const saved = K.exportBoard(p, d), back = reimport(saved).board;
+  assert.match(saved.content, /"User\.3" user "B\.Stiffener"\)/);
+  assert.deepEqual(back.layerNames, d.layerNames);
+  assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .037], ["Signal", .018], ["Solder Mask", .02]]);
+  assert.equal(back.stackup.layers.find(x => x.type === "Coverlay").material, "Kapton HN coverlay");
+  assert.equal(back.stackup.layers.find(x => x.type === "Dielectric").color, "Polyimide");
+  console.log("PASS KiCad flex build: coverlay, adhesive and dielectric colour, and the names of drawing layers");
+}
+
 // ------------------------------------------------------------------ 3c2. a board KiCad 8 and later open, saved the same each time
 // A footprint text that turns with its footprint is "unlocked" inside its position, where every KiCad
 // from 6 on reads it (KiCad 8 refuses a bare word after it). A footprint, its pads and drawings, a

@@ -494,6 +494,18 @@ globalThis.WaffleImportFormats = (() => {
     const list = () => [...counts].map(([m, n]) => n > 1 ? m + " (" + n + ")" : m);
     return {add, list};
   }
+  // A board's own layers as native drawing layers: each one that is drawn on takes the next free layer from
+  // Mechanical 2 to 12 and keeps its name. null when these are used up.
+  function ownLayers(nameOf) {
+    const keys = new Map();
+    return {
+      key(id) {
+        if (!keys.has(id) && keys.size < 11) keys.set(id, "Mechanical " + (keys.size + 2));
+        return keys.get(id) || null;
+      },
+      name(doc) { if (keys.size) doc.layerNames = Object.fromEntries([...keys].map(([id, key]) => [key, nameOf(id)])); }
+    };
+  }
   // Symbol and footprint definitions shared by identical geometry.
   function definitions() {
     const byKey = new Map(), list = [];
@@ -705,5 +717,5 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
+    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

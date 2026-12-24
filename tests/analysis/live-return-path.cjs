@@ -10,6 +10,7 @@ require(path.join(APP, "packages/pcb-stackup/stackup-materials.js"));
 require(path.join(APP, "packages/pcb-stackup/stackup.js"));
 require(path.join(APP, "packages/pcb-stackup/viastack.js"));
 require(path.join(APP, "packages/drc/rules.js"));
+require(path.join(APP, "packages/pcb-stackup/rigid-flex.js"));
 require(path.join(APP, "packages/si/si.js"));
 require(path.join(APP, "packages/si/return-path.js"));
 
@@ -101,6 +102,17 @@ function make4LayerBoard(items = []) {
   assert.strictEqual(rep2.status, "ok", "after adding companion via, status should be ok");
   assert.strictEqual(rep2.vias[0].kind, "via");
   assert.strictEqual(rep2.suggestedVia, null);
+}
+
+// 4b. A flex region beside the signal via: the companion via stands outside it, as the Flex Via Keepout rule asks.
+{
+  const doc = make4LayerBoard(gndPlanes()), copper = doc.stackup.layers.filter(St.isCopper);
+  doc.stackup.substacks = [{id: "tail", name: "Tail", flex: true, layers: St.flexLayers(copper.map(l => l.key), copper)}];
+  doc.stackup.regions = [{id: "body", name: "Body", stack: "main", points: rectPts(0, 0, 25.5, 40)}, {id: "tail", name: "Tail", stack: "tail", points: rectPts(25.5, 0, 60, 40)}];
+  const via = RP.evaluateLive(doc, defs, liveHop("ETH_TX"), {revision: 1}).suggestedVia;
+  assert.ok(via, "there is room on the rigid side");
+  RP.apply(doc, via);
+  assert.deepStrictEqual(WaffleRules.drc(doc, defs).violations.filter(v => v.type === "flexVias"), [], "at " + via.at);
 }
 
 // 5. Layer-change via between different reference nets (GND -> 3V3):

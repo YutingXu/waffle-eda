@@ -99,6 +99,8 @@ const CASES = [
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_hole_clearance", m => { for (const r of m.rules.list) if (r.type === "clearance") delete r.objects; }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { m.rules.list = m.rules.list.filter(r => r.type !== "boardOutlineClearance"); }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { for (const i of pcb(m).items) if (i.kind === "polygon") i.boardClearance += 0.1; }],
+  // User.1 keeps a layer of its own, beside the Dwgs.User objects on Mechanical 1.
+  ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical 32") i.layer = "Mechanical"; }],
   // reported: the row passes only while the Import Report names the property or note
   ["kicad-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i)],
   ["kicad-census", "footprint.attr.exclude_from_pos_files", (m, r) => rewriteReport(r, /exclusion from position files is not kept/i)],
@@ -111,7 +113,6 @@ const CASES = [
   ["kicad-census", "footprint/fp_line.stroke.type", (m, r) => rewriteReport(r, /dash style is drawn as a solid line/i)],
   ["kicad-census", "footprint/fp_line.locked", (m, r) => rewriteReport(r, /an object inside a footprint has no lock of its own/i)],
   ["kicad-census", "setup/stackup/layer.color", (m, r) => rewriteReport(r, /layer colour is not kept/i)],
-  ["kicad-census", "gr_arc.layer", (m, r) => rewriteReport(r, /import on one layer/)],
   ["kicad-demo", "kicad_pro/net_settings/netclass_patterns", (m, r) => rewriteReport(r, /expression is applied/i, null)],
   // named() fallback & near-miss rejection: an unrelated or pluralized reason must not excuse the field
   ["kicad-census", "zone.name", (m, r) => rewriteReport(r, /rule area's name is not kept/i, "rule area names were changed")],

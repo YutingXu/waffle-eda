@@ -333,7 +333,7 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
   for (const a of DU.ACTIONS) {
-    const needed = /^board-/.test(a) ? ["WafflePCBDrawUI","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDrawUI","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDrawUI","WafflePolygonPour"] : /^polygon-(slice|combine|subtract)$/.test(a) ? ["WafflePCBDrawUI","WafflePolygonPour","WafflePCBEdit","WaffleRules"] : ["WafflePCBDrawUI"];
+    const needed = ["split-region", "add-bend-line", "add-stiffener"].includes(a) ? ["WafflePCBDrawUI","WaffleCanvasInput"] : /^board-/.test(a) ? ["WafflePCBDrawUI","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDrawUI","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDrawUI","WafflePolygonPour"] : /^polygon-(slice|combine|subtract)$/.test(a) ? ["WafflePCBDrawUI","WafflePolygonPour","WafflePCBEdit","WaffleRules"] : ["WafflePCBDrawUI"];
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDrawUI"], "a schematic action switches to the board after loading");
@@ -659,6 +659,21 @@ require("../support/async-suite.cjs")(async () => {
     delete A0.locked;
     assert.throws(() => RM.setPoints(d, A0, RD.moveVertex(A0.points, 0, [5, 15])), /cross itself/);
     RM.setPoints(d, A0, RD.insertVertex(A0.points, 0, [5, -1])); assert.equal(A0.points.length, 5);
+
+    // Board planning: a stepped split line ends with Enter, a bend line at its second point, a stiffener closes
+    // as other outlines do. Escape drops an unfinished split.
+    require(appFile("rigid-flex.js"));
+    const RF = WaffleRigidFlex; d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]]; d.items = []; undo.length = 0; RU.prefs.corner = "any";
+    acts["split-region"](); assert.ok(RF.planning(), "the tool shows board planning");
+    clickAt(20, -1); clickAt(20, 8); key("Escape"); assert.equal(d.stackup?.regions, undefined, "Escape cancels the split"); assert.equal(undo.length, 0);
+    for (const p of [[20, -1], [20, 8], [30, 8], [30, 21]]) clickAt(...p); key("Enter");
+    assert.equal(RF.regions(d).length, 2); assert.equal(undo.length, 1); assert.equal(tool, "select"); assert.match(msgs.at(-1), /^Region split\./);
+    assert.notEqual(RF.regionAt(d, [25, 4], host.defs()).id, RF.regionAt(d, [25, 12], host.defs()).id, "the step, not a straight line, divides the board");
+    acts["split-region"](); clickAt(70, 0); clickAt(70, 20); key("Enter"); assert.match(msgs.at(-1), /does not cross a board region/); assert.equal(tool, "pcb-draw"); key("Escape");
+    acts["add-bend-line"](); clickAt(50, 0); clickAt(50, 20); assert.equal(d.stackup.bends.length, 1); assert.match(msgs.at(-1), /^Bend 1 added \(90°, inside radius 1 mm\)/); key("Escape");
+    acts["add-stiffener"](); for (const p of [[5, 5], [15, 5], [10, 15]]) clickAt(...p); fire("dblclick", ev(10, 15));
+    assert.deepEqual(d.stackup.stiffeners.map(s => [s.side, s.material, s.thickness, s.points.length]), [["Bottom", "FR-4", .2, 3]]); key("Escape");
+    assert.equal(undo.length, 3 + 1, "each is one edit (the refused split is dropped by the editor)"); RF.setPlanning(false);
   } finally {
     for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
     delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDrawUI = saved.DU;
