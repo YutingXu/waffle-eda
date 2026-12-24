@@ -181,7 +181,7 @@
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/pcb-editing/component-classes.js": {
-   "count": 5,
+   "count": 3,
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
