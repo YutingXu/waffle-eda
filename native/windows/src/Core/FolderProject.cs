@@ -559,7 +559,7 @@ namespace Waffle.Windows
                         if (FolderFormat.ImmutableDigest(e.Path) is string pinned && (e.Expected != null || e.Desired != pinned)) throw FolderFormat.Invalid("immutable asset");
                         bytes.Add(e.Path, b); d.Plan.Add(e);
                     }
-                    d.CheckNames(Manifest); Preflight(d); Membership(d, bytes, nativeCopyHashes); ValidateAssetOwners(plan, d, bytes);
+                    d.CheckNames(Manifest); d.CheckAttachmentOrder(Manifest); Preflight(d); Membership(d, bytes, nativeCopyHashes); ValidateAssetOwners(plan, d, bytes);
                     var result = Publish(d, (e, output) =>
                     {
                         if (streams.TryGetValue(e.Path, out var input))

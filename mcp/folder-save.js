@@ -29,6 +29,18 @@ globalThis.WaffleMCPFolderSave = (() => {
     if (file?.readOnly) throw readOnly();
   }
 
+  // Whether this version knows every row of a 2.1 manifest: the project then saves as a 2.0 one does, by the rule of the
+  // folder writers (docs/format-versioning.md). An edit of a member that is itself newer keeps to its known fields.
+  function ordinary(saved, ops) {
+    const {root, manifest, files} = saved, {header} = root;
+    if (header.formatVersion !== "2.1" || header.requires?.length || header.compatibleWith !== undefined || header.tableBaseVersion !== undefined ||
+        manifest.members.some(ref => ref.kind === "opaque")) return false;
+    for (const row of root.records()) if (root.isOpaque(row.id)) return false;
+    const edited = new Set(ops.filter(op => op.target !== "project").map(op => P.memberOwner(op)));
+    const blocks = ops.some(op => op.target === "project" && op.path[0] === "layoutBlocks");
+    return !manifest.members.some(ref => (edited.has(ref.id) || blocks && ref.kind === "block") && files.get(ref.path)?.newer);
+  }
+
   function checkAdditive(file, delta) {
     if (!delta.splices || delta.headerChanged || file.readOnly) throw readOnly();
     const check = (a, b) => {
@@ -127,7 +139,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     const root = saved.root;
     checkWritable(root);
     if (!saved.version) throw readOnly();
-    const additive = root.newer;
+    const additive = root.newer && !ordinary(saved, ops);
     const refused = unsaved(ops);
     if (refused) throw new F.FormatError("read-only-revision", refused);
     const originalRefs = new Map(saved.manifest.members.map(ref => [ref.id, root.get(ref.id)]));

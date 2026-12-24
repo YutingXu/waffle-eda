@@ -204,6 +204,17 @@ namespace Waffle.Windows
                 if (!Digest.Same(bytes, descriptor.Encode())) throw Invalid("noncanonical journal");
                 return descriptor;
             }
+            // A save cut short must never leave a file naming an attachment the folder lacks. Only new saves are held
+            // to this: a journal that an earlier version published in another order still has to be recovered.
+            internal void CheckAttachmentOrder(string manifest)
+            {
+                bool owner = false;
+                foreach (var entry in Plan)
+                {
+                    if (owner && IsAsset(entry.Path) && entry.Desired != null) throw Invalid("attachment order");
+                    owner |= entry.Path == manifest || MemberKind(entry.Path) != null;
+                }
+            }
             internal void CheckNames(string manifest)
             {
                 var names = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);

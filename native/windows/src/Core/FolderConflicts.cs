@@ -95,6 +95,34 @@ namespace Waffle.Windows
             disk.SyncParent(file);
         }
 
+        // The reviewed choices follow the rule of a first save: the manifest that will be installed decides it.
+        void CheckResolution(WriteScope scope, Descriptor prior, Dictionary<string, string> current, Dictionary<string, byte[]> desired)
+        {
+            byte[] External(Entry e) => current[e.Path] == null ? null : disk.Read(e.Path);
+            if (scope.Minor == 1)
+            {
+                var saved = disk.Read(Manifest);
+                if (OrdinarySave(saved, desired.TryGetValue(Manifest, out var chosen) ? chosen : saved, prior.ProjectId, prior.Plan.Select(e => e.Path)))
+                    scope.Minor = 0;
+            }
+            foreach (var e in prior.Plan)
+            {
+                var external = External(e);
+                desired.TryGetValue(e.Path, out var data);
+                if (e.Path == Manifest && scope.Minor <= 1 && data != null && FolderFormat.Minor(First(data)) == 1)
+                    FolderAdditive.VerifyProjectWrite(external, data, prior.ProjectId, Manifest);
+                else if (scope.Minor > 0) VerifyOwner(scope, prior.ProjectId, e, external, data);
+                else if (!Auxiliary(e.Path) && (e.Path == Manifest || FolderFormat.MemberKind(e.Path) != null))
+                {
+                    if (external != null) FolderAdditive.RequireWritable(First(external), e.Path);
+                    if (data == null) continue;
+                    var header = First(data);
+                    FolderAdditive.RequireWritable(header, e.Path);
+                    if (!FolderAdditive.RegularVersion(header)) throw FolderAdditive.Refused();
+                }
+            }
+        }
+
         internal object Resolve(Map request, out Action apply)
         {
             apply = null;
@@ -148,19 +176,6 @@ namespace Waffle.Windows
                             }
                         }
                         else if (changed) throw new FolderConflict(e.Path);
-                        if (e.Path == Manifest && scope.Minor <= 1 && data != null && FolderFormat.Minor(First(data)) == 1)
-                            FolderAdditive.VerifyProjectWrite(external, data, prior.ProjectId, Manifest);
-                        else if (scope.Minor > 0) VerifyOwner(scope, prior.ProjectId, e, external, data);
-                        else if (!Auxiliary(e.Path) && (e.Path == Manifest || FolderFormat.MemberKind(e.Path) != null))
-                        {
-                            if (external != null) FolderAdditive.RequireWritable(First(external), e.Path);
-                            if (data != null)
-                            {
-                                var header = First(data);
-                                FolderAdditive.RequireWritable(header, e.Path);
-                                if (!FolderAdditive.RegularVersion(header)) throw FolderAdditive.Refused();
-                            }
-                        }
                         if (hash == null && data == null) continue;
                         var next = new Entry { Path = e.Path, Expected = hash, Desired = data == null ? null : FolderFormat.Sha(data), Length = data?.LongLength ?? 0 };
                         if (FolderFormat.ImmutableDigest(e.Path) is string pinned && next.Desired != pinned) throw FolderFormat.Invalid("resolved immutable asset");
@@ -168,6 +183,7 @@ namespace Waffle.Windows
                         replacement.Plan.Add(next); desired.Add(e.Path, data);
                     }
                     if (!found) throw new HostError("The competing versions changed. Refresh the conflict review.");
+                    CheckResolution(scope, prior, current, desired);
                     if (replacement.Plan.Count == 0)
                     {
                         byte[] manifest = disk.Read(Manifest) ?? throw FolderFormat.Invalid("resolution manifest");

@@ -909,5 +909,1285 @@
    "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
    "Sensor/Sheets /Power.wsch": null
   }
+ },
+ {
+  "id": "commit-2-1-changes-settings",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Renamed\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"A note\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Renamed\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"A note\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-2-1-adds-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-2-1-removes-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n",
+   "Sensor/Power.wsch": null
+  }
+ },
+ {
+  "id": "commit-2-1-renames-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Supply.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Supply\",\"path\":\"Supply.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Supply\",\"path\":\"Supply.wsch\"}\n",
+   "Sensor/Power.wsch": null,
+   "Sensor/Supply.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-2-1-adds-library-part",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "libraries/R.wlib",
+       "expected": "$current",
+       "text": "{\"kind\":\"library\",\"formatVersion\":\"2.0\",\"id\":\"r1\",\"name\":\"R\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"library\",\"id\":\"r1\",\"path\":\"libraries/R.wlib\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"library\",\"id\":\"r1\",\"path\":\"libraries/R.wlib\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/libraries/R.wlib": "{\"kind\":\"library\",\"formatVersion\":\"2.0\",\"id\":\"r1\",\"name\":\"R\"}\n"
+  }
+ },
+ {
+  "id": "commit-2-1-freezes-revision",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616). A revision is a setting and its pack.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "assets/9076f25076e8f1e05cf3a04443b89301e385f6f1531f70bf1ace316fecf44f0f",
+       "expected": null,
+       "data": "cmV2aXNpb24gcGFjaw=="
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"boardRevision.a\",\"value\":{\"tag\":\"waffle-revision-2\",\"packs\":[\"9076f25076e8f1e05cf3a04443b89301e385f6f1531f70bf1ace316fecf44f0f\"]}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"boardRevision.a\",\"value\":{\"tag\":\"waffle-revision-2\",\"packs\":[\"9076f25076e8f1e05cf3a04443b89301e385f6f1531f70bf1ace316fecf44f0f\"]}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/assets/9076f25076e8f1e05cf3a04443b89301e385f6f1531f70bf1ace316fecf44f0f": "revision pack"
+  }
+ },
+ {
+  "id": "commit-2-1-attaches-image",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a 2.1 manifest whose rows are all of known kinds saves as a 2.0 one does (#616). Any attachment type is allowed.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "assets/900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601",
+       "expected": null,
+       "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+      },
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"image\",\"id\":\"i1\",\"value\":{\"assetRef\":{\"sha256\":\"900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601\",\"byteLength\":41,\"mediaType\":\"image/svg+xml\"}}}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"image\",\"id\":\"i1\",\"value\":{\"assetRef\":{\"sha256\":\"900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601\",\"byteLength\":41,\"mediaType\":\"image/svg+xml\"}}}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/assets/900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+  }
+ },
+ {
+  "id": "commit-2-1-deletes-last-query",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: removing the last optional record keeps the 2.1 stamp.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-first-optional-record-with-other-changes",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: the first optional record can share its save with a setting and a new sheet (#616).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Old\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Checked\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Checked\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "replay-2-1-before-the-first-file",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, roll-forward recovery: the interrupted save follows the rule of the first attempt.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "before-install:0"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "open",
+    "selection": "Sensor",
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "status": null
+     }
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "replay-2-1-with-the-manifest-installed",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, roll-forward recovery: the interrupted save follows the rule of the first attempt, also once the manifest is in place.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "before-unlink"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "open",
+    "selection": "Sensor",
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "status": null
+     }
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "replay-first-optional-record-with-the-manifest-installed",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, roll-forward recovery: the interrupted save follows the rule of the first attempt, also once the manifest is in place.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Old\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "before-unlink"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Checked\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "open",
+    "selection": "Sensor",
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "status": null
+     }
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Checked\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "resolve-2-1-conflict-with-a-setting",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, conflict review: a reviewed choice follows the rule of the first attempt.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "acknowledged"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Renamed\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"A note\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "write",
+    "files": {
+     "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+    }
+   },
+   {
+    "command": "resolve",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "use": "staged",
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Renamed\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"A note\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-2-1-downgrade",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: still refused in a project of known rows: a 2.1 manifest does not go back to 2.0.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-newer-minor",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: still refused in a project of known rows: an unsupported minor.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.2\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-newer-major",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: still refused in a project of known rows: an unsupported major.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"3.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-new-requirement",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: still refused in a project of known rows: a required feature this version lacks.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"future-clause\"]}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-unknown-field-in-optional-row",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: still refused in a project of known rows: an unknown field in a changed optional row.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{},\"futureValue\":true}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-adding-unknown-row",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: still refused in a project of known rows: a row of a kind this version does not know.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-beside-unknown-row-changes-query",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Renamed\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Renamed\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-beside-unknown-row-edits-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change. A sheet keeps its scoped edits.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"B\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"B\"}\n"
+  }
+ },
+ {
+  "id": "commit-beside-unknown-row-refuses-setting",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"A note\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-beside-unknown-row-refuses-new-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": null
+  }
+ },
+ {
+  "id": "commit-beside-unknown-row-refuses-removed-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-beside-unknown-row-refuses-image",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "assets/900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601",
+       "expected": null,
+       "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+      },
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"image\",\"id\":\"i1\",\"value\":{\"assetRef\":{\"sha256\":\"900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601\",\"byteLength\":41,\"mediaType\":\"image/svg+xml\"}}}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/assets/900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601": null
+  }
+ },
+ {
+  "id": "commit-refuses-removing-unknown-row",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-first-optional-record-beside-unknown-row-refuses-setting",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: beside a row of an unknown kind only optional records change.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Old\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"New\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"Old\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"futureMetadata\",\"id\":\"z1\",\"value\":{ \"huge\":90071992547409919999999, \"escaped\":\"\\u0058\" }}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-beside-unknown-document-type-refuses-setting",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-versioning.md, Butter optional project metadata: a document of an unknown type is a row this version does not know.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"w1\",\"docKind\":\"waveform\",\"name\":\"Wave\",\"path\":\"Wave.wwave\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Wave.wwave": "{\"kind\":\"waveform\",\"formatVersion\":\"2.1\",\"id\":\"w1\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"A note\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"w1\",\"docKind\":\"waveform\",\"name\":\"Wave\",\"path\":\"Wave.wwave\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"w1\",\"docKind\":\"waveform\",\"name\":\"Wave\",\"path\":\"Wave.wwave\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Wave.wwave": "{\"kind\":\"waveform\",\"formatVersion\":\"2.1\",\"id\":\"w1\"}\n"
+  }
+ },
+ {
+  "id": "commit-2-1-member-keeps-scoped-edit",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "folder-transaction/README.md, additive native owners: a member that is itself 2.1 is edited row by row.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n{\"kind\":\"futureTrace\",\"id\":\"t1\",\"points\":[[1,2],[3,4]]}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"B\"}\n{\"kind\":\"futureTrace\",\"id\":\"t1\",\"points\":[[1,2],[3,4]]}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"B\"}\n{\"kind\":\"futureTrace\",\"id\":\"t1\",\"points\":[[1,2],[3,4]]}\n"
+  }
+ },
+ {
+  "id": "commit-2-1-member-refuses-unknown-row-change",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "folder-transaction/README.md, additive native owners: unknown rows keep their bytes.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n{\"kind\":\"futureTrace\",\"id\":\"t1\",\"points\":[[1,2],[3,4]]}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n{\"kind\":\"futureTrace\",\"id\":\"t1\",\"points\":[[1,2],[3,4]]}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-attachment-after-its-sheet",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "folder-transaction/README.md: newly required assets precede their owner and a changed manifest is last, so an interrupted save never leaves a file naming an attachment the folder lacks (#774).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"image\",\"id\":\"i1\",\"value\":{\"assetRef\":{\"sha256\":\"900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601\",\"byteLength\":41,\"mediaType\":\"image/svg+xml\"}}}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "assets/900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601",
+       "expected": null,
+       "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/assets/900fbe934249ad120004bd24adf66aad8817d89586273c0cc50e187bddebb601": null
+  }
+ },
+ {
+  "id": "commit-refuses-manifest-before-member",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "folder-transaction/README.md: newly required assets precede their owner and a changed manifest is last, so an interrupted save never leaves a file naming an attachment the folder lacks (#774).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n{\"kind\":\"document\",\"id\":\"s2\",\"docKind\":\"schematic\",\"name\":\"Sheet 2\",\"path\":\"Sheet 2.wsch\"}\n"
+      },
+      {
+       "path": "Sheet 2.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n",
+   "Sensor/Sheet 2.wsch": null
+  }
  }
 ]

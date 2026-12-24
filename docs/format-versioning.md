@@ -133,12 +133,24 @@ table-only project that started at 2.0 can restore its original 2.0 header.
 
 [Mixed table and saved-query fixture](../tests/fixtures/format-2/butter-table-query)
 
-Native writers compare the physical manifest before and after an optional
-metadata transaction. Changes are restricted to registered record kinds.
-Unknown rows and fields retain their bytes. A new required token, an
-unsupported stamp or changes outside that metadata transaction need a
-compatible writer. Required document capabilities follow their own
-owner and manifest rules.
+A 2.1 manifest is an ordinary project to this version when it knows the kind of
+every row and the type of every document, both in the saved file and in the new
+one, and the header declares no `requires`, `compatibleWith` or
+`tableBaseVersion`. It then saves as a 2.0 project does: settings, sheets,
+library parts, revisions and attachments of any type can change, alone or
+together with the first optional record.
+
+When either manifest holds a row this version does not know, the native writers
+protect it. In the manifest only the seven optional record kinds may change, a
+document keeps its scoped edits, and the only new attachment is a datasheet PDF
+the manifest names. Unknown rows retain their bytes.
+
+In both cases a return from 2.1 to 2.0, an unsupported version, a new required
+token and an unknown field in a changed optional record are refused. Recovery of
+an interrupted save follows the rule of the first attempt. Required document
+capabilities follow their own owner and manifest rules. One list of cases holds
+the three native writers and the browser tests' stand-in hosts to this:
+`native/tests/host-conformance/cases.json`.
 [Saved query records and consumer APIs](query-language.md#native-record-and-exchange)
 
 ## Compatibility fixtures
