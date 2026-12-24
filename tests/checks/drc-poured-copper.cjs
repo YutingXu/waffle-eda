@@ -349,6 +349,24 @@ test("online, a run of no net follows an edit far from any poured copper, and a 
   assert.deepEqual(now(swap(2, rect(19, 8.3, 26, 12))), ["incremental", [bridge]]);
 });
 
+test("the online check takes over a Manual DRC without its findings of poured copper, which are listed apart", () => {
+  const b = board([track("t", "B", [[2, 5], [8, 5]]), track("u", "C", [[7, 5.3], [12, 5.3]]), track("e", "C", [[20, .15], [25, .15]]),
+    {id: "k", kind: "graphic", layer: "Top", net: "", width: 0, fill: true, closed: true, keepout: true, points: rect(21, 5, 22, 6)}],
+  [region("A", [4, 4, 6, 6]), region("A", [20, 4, 30, 8]), region("A", [20, 29.9, 30, 32])], [edge(.3)]);
+  U.reset(); U.touch(b.p); U.sync(b.p);
+  let pours;
+  const result = WaffleDRC.batch(b.d, b.defs, book(b), {project: b.p, onPours: list => { pours = list; }}), v = U.documentVersions(b.d, b.p, true);
+  assert.deepEqual([...new Set(pours.map(v => v.what || v.type))].sort(), ["Board edge", "Keep-out", "Pour clearance", "short"]);
+  const all = result.violations.map(says).sort();
+  for (const seedOnline of [true, false]) {
+    const engine = WaffleDRCView.online({budget: 30}), local = engine.seed(b.d, b.defs, book(b), result.violations, U.recordedChanges(b.d)?.seq,
+      [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), v.library, v.pours, b.p, {seedOnline, journal: U, summary: result.rules}, undefined, v.floor);
+    assert.equal(engine.seeded(), seedOnline);
+    assert.deepEqual(local.filter(v => v.poured), []);
+    assert.deepEqual([...local, ...pours].map(says).sort(), all, "each finding is listed once");
+  }
+});
+
 test("online equals the batch over random edits and refills of pours, regions, keep-outs, edges and copper of no net", () => {
   const modes = {full: 0, incremental: 0}, types = {};
   for (let seed = 1; seed <= 14; seed++) {

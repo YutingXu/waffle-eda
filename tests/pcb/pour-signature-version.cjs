@@ -8,6 +8,8 @@
 //   order      shuffling the items changes no signature and no stored byte of a full repour
 //   version 4  a board saved with version 4 opens current; an edit stales its pour; a refill
 //              writes version 5; a pour whose saved signature no longer holds reads stale
+//   cutout     copper filled before a board cutout beside a pour was kept clear reads stale, in either
+//              version; with the cutout out of reach it stays current
 //   record     the words fastHasher.record keeps for a value (rowTerms), mixed later, are value() of it
 const assert = require("node:assert/strict");
 for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "board-shape", "polygon-pour"])
@@ -71,6 +73,28 @@ test("version 4: an old board opens current, an edit stales its pour, a refill w
   assert.ok(Object.values(saved.pcbDrawing.pourSignatures).every(v => v.startsWith("5:")), "every stored signature is version 5");
   assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 5");
   assert.ok(!P.stale(saved, null).includes("supply"), "the refilled pour is current");
+});
+
+// Fills once took the Board edge distance from a board cutout only where the cutout met the pour's box. The
+// signatures below are the ones they were saved with: the outline and the cutouts are signed either way, so
+// only a word of its own tells that the copper beside a cutout is not what a refill gives.
+test("cutout: copper filled before a cutout beside the pour was kept clear reads stale, in either version", () => {
+  const saved = (x, signature) => {
+    const doc = Waffle.sheet("pcb", "Cutout"), ring = box(x, 8, x + 3, 12), S = WaffleBoardShape;
+    S.apply(doc, {...S.rect({x: 0, y: 30, width: 40, height: 30}), cutouts: [ring.map((q, k) => S.line(q, ring[(k + 1) % 4]))]});
+    doc.items = [P.make(box(5, 5, 15, 15), {id: "pour", net: "GND", boardClearance: .4, removeDeadCopper: false})];
+    P.apply(doc, null, {reuse: false});
+    const copper = WafflePCBPours.contours(doc.pcbDrawing.pours[0])[0].length / 2;
+    doc.pcbDrawing.pourSignatures = {pour: signature}; doc.pcbDrawing.pourSignatureVersion = +signature[0];
+    if (doc.items[0].copperBasis) doc.items[0].copperBasis.inputs = signature;
+    return {copper, stale: P.stale(doc, null)};
+  };
+  for (const [near, far] of [["4:cc55f938fcb02d4a", "4:fa020884ca8a5016"], ["5:cf5c2012c706f86a", "5:847395be0ef099b6"]]) {
+    const beside = saved(15.1, near), away = saved(30, far);
+    assert.deepEqual(away, {copper: 4, stale: []}, "out of reach, the old signature holds");
+    assert.ok(beside.copper > 4, "a refill now cuts the copper beside the cutout");
+    assert.deepEqual(beside.stale, ["pour"]);
+  }
 });
 
 // A board mirror (live-pour-worker.js) replaces each row it edits and lists the changed rows with their
