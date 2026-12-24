@@ -6,6 +6,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {projectZIP,openProjectZIP} = require("../support/browser-native-project.cjs");
 const {showPanel} = require("../support/window-panels.cjs");
+const {onDrawing} = require("../support/frame-keyboard.cjs");
 const {openDocument} = require("../support/open-document.cjs");
 
 async function firstCanvas(browser, replace) {
@@ -202,7 +203,7 @@ module.exports = async function componentDemand(browser) {
     assert.equal(await fly.count(), 0, "Escape cancels the first gesture while its menu is loading");
     await tool.click({button:"right"}); await fly.waitFor();
     await page.keyboard.press("End"); assert.equal(await fly.getByRole("menuitem").last().evaluate(b => b === document.activeElement), true);
-    await page.keyboard.press("Escape"); assert.equal(await tool.evaluate(b => b === document.activeElement), true);
+    await page.keyboard.press("Escape"); assert.equal(await page.evaluate(onDrawing), true, "a flyout opened with the mouse gives the keyboard back to the drawing");
     await tool.hover(); await page.mouse.down(); await fly.waitFor(); await page.mouse.up();
     await fly.getByRole("menuitem", {name:/^Pan/}).click();
     assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "pan");
