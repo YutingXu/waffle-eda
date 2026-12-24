@@ -67,10 +67,16 @@ globalThis.WaffleImportLink=(()=>{
     }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
     globalThis.WaffleSignals?.attach(project);
     for(const d of signed)PS.storeSignature(d,libDefs);
-    // Imported sheet symbols name their child by file; link them to the imported sheets.
+    // Imported sheet symbols name their child by file; link them to the imported sheet of that name when there is
+    // one. Between two sheets of a KiCad import the reader has already decided, by folder (import-kicad.js linkSheets).
     const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
+    const read=d=>incoming.has(d.id)&&/\.kicad_sch$/i.test(d.sourceName||"");
     for(const doc of project.documents)if(doc.kind==="schematic")for(const s of doc.items)
-      if(s.kind==="sheetsymbol"&&!s.sheet&&s.file){const child=project.documents.find(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file));if(child)s.sheet=child.id;}
+      if(s.kind==="sheetsymbol"&&!s.sheet&&s.file){
+        const named=project.documents.filter(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file)&&!(read(doc)&&read(d)));
+        const fresh=named.filter(d=>incoming.has(d.id)),found=fresh.length?fresh:named;
+        if(found.length===1)s.sheet=found[0].id;
+      }
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
     for(const doc of project.documents){
@@ -158,6 +164,7 @@ globalThis.WaffleImportLink=(()=>{
     if(!globalThis.WaffleAltiumIds&&typeof require==="function")require("../../shared/parsers/altium-ids.js");
     const Ids=globalThis.WaffleAltiumIds,defs=new Map((project.library||[]).map(d=>[d.id,d]));
     const bySourceId=new Map(),byRef=new Map(),itemsByKey=new Map();
+    const refer=(ref,rec)=>{if(!ref)return;if(!byRef.has(ref))byRef.set(ref,[]);byRef.get(ref).push(rec);};
     for(const doc of project.documents||[]){
       for(const item of doc.items||[]){
         if(item.kind!=="part")continue;
@@ -170,11 +177,13 @@ globalThis.WaffleImportLink=(()=>{
           if(!bySourceId.has(item.altiumSourceId))bySourceId.set(item.altiumSourceId,[]);
           bySourceId.get(item.altiumSourceId).push(rec);
         }
-        if(refKey){
-          if(!byRef.has(refKey))byRef.set(refKey,[]);
-          byRef.get(refKey).push(rec);
-        }
+        // A part with a reference for each placement of its sheet (instanceRefs) is named by those.
+        if(!item.instanceRefs)refer(refKey,rec);
       }
+    }
+    for(const inst of globalThis.WaffleHierarchy?.instances(project).instances||[])for(const item of inst.doc.items)if(item.instanceRefs){
+      const refKey=key(item.instanceRefs[inst.id]??item.instanceRefs[inst.symbol?.id]),k=(item.link||item.id)+"@"+inst.id;
+      if(k.length<=VARIANT_LIMIT.key)refer(refKey,{item,doc:inst.doc,key:k,refKey});
     }
     const matchKeys=(uniqueId,designator)=>{
       const refKey=key(designator);

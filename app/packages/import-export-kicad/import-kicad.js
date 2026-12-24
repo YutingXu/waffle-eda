@@ -1119,11 +1119,11 @@ globalThis.WaffleKiCadImport = (() => {
     if (paper) audit?.record("page-setting", hasPaper ? (paperNotes.length ? "approximated" : "kept") : "dropped",paper,null,paperNotes.join(" ") || undefined);
     const libs = new Map();
     for (const s of all(one(t, "lib_symbols"), "symbol")) libs.set(String(s[1]), s);
-    const instances = new Map(), instanceList = [];
+    const instances = new Map();
     for (const p of all(one(t, "symbol_instances"), "path")) {
-      const uuid = String(p[1]).split("/").filter(Boolean).pop(), v = {reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1)};
-      if (!instances.has(uuid)) instances.set(uuid, v);
-      instanceList.push({path: String(p[1]), ...v});
+      const path = String(p[1]), cut = path.lastIndexOf("/"), uuid = path.slice(cut + 1);
+      if (!instances.has(uuid)) instances.set(uuid, []);
+      instances.get(uuid).push({below: path.slice(0, cut), reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1)});
     }
     const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map();
     let multiUnit = false;
@@ -1140,26 +1140,35 @@ globalThis.WaffleKiCadImport = (() => {
         // board pad nets fix the pin order of two-pin parts at 90°/270° with a mirror.
         const mirror = val(k, "mirror"), my = mirror === "x" ? -1 : 1;
         const angle = r4(norm(mirror === "x" ? ka + 180 : mirror === "y" ? ka : -ka)), mirrored = mirror === "x" || mirror === "y";
-        const unit = Math.max(1, Math.round(num(val(k, "unit"), 1))), style = num(val(k, "convert") ?? val(k, "body_style"), 1);
+        const style = num(val(k, "convert") ?? val(k, "body_style"), 1);
         const uuid = String(val(k, "uuid") || val(k, "tstamp") || A.id());
         const fields = F().dict();
         for (const p of all(k, "property")) fields[p[1]] = p;
         const lp = libProps(lib);
         let ref = String(fields.Reference?.[2] ?? lp.Reference ?? "U?");
-        const instance = instances.get(uuid) || firstInstance(k, sheetUuid);
+        const paths = instancePaths(k);
+        const instance = instances.get(uuid)?.[0] || paths.find(p => p.path === "/" + sheetUuid) || paths[0];
         if (instance?.reference) ref = instance.reference;
         const value = String(fields.Value?.[2] ?? lp.Value ?? "");
         const frame = {x, y, angle, ...(mirrored ? {mirror: true} : {})};
         if (one(lib, "power") || ref.startsWith("#PWR")) {
           const geo = symbolGeometry(lib), first = geo.symbol.pins[0];
           const pin = first ? A.world([first.x, first.y], frame) : [x, y];
+          // The Value names the net since KiCad 8's format; before it, and without the power flag, a hidden pin does.
+          const scope = one(lib, "power"), pinNet = first && A.implicitPowerNet(first), net = pinNet && (!scope || version < 20230221) ? pinNet : value;
           if (/^PWR_FLAG$/i.test(value) || ref.startsWith("#FLG")) { loss?.("power", "PWR_FLAG electrical markers are omitted."); notes.add("PWR_FLAG markers omitted"); return; }
           usedPower?.add(lib);
+          if (scope?.[1] === "local") {
+            const reason = "Local power symbols import as net labels, which stay on their sheet as KiCad's do";
+            loss?.("power", reason + "."); notes.add(reason);
+            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
+            return;
+          }
           loss?.("power", "The source symbol is drawn with a native power-port style.");
           const pstyle = powerStyle(libId, value), base = pstyle === "bar" ? 1 : 3;
           // Rotate the symbol's direction, then mirror it (x: up and down swap, y: left and right).
           const turned = ((base + Math.round(ka / 90)) % 4 + 4) % 4;
-          doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "power", x: P(pin)[0], y: P(pin)[1], text: unescape(value), style: pstyle,
+          doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "power", x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
             direction: my < 0 ? (4 - turned) % 4 : mirror === "y" ? (6 - turned) % 4 : turned, showName: !hidden(fields.Value || [])});
           return;
         }
@@ -1179,29 +1188,20 @@ globalThis.WaffleKiCadImport = (() => {
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
         const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle};
         Object.assign(item, sourceIdentity(k));
-        // Every sheet path this symbol is placed under (a sheet used several times); link() maps them to channels.
-        const paths = all(one(k, "instances"), "project").flatMap(project => all(project, "path").map(p => ({
-          project: String(project[1]), path: String(p[1]), reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1)
-        })));
-        if (paths.length > 1) item.kicadPaths = paths;
+        item.kicadUuid = uuid;
+        if (paths.length) item.kicadPaths = paths;
         if (mirrored) item.mirror = true;
-        if (entry.parts > 1) { item.unit = Math.min(unit, entry.parts); multiUnit = true; }
+        if (entry.parts > 1) { item.unit = clampUnit(instance?.unit ?? num(val(k, "unit"), 1), entry.parts); multiUnit = true; }
         if (style === 2 && def.symbol.alternate) item.alt = true;
         const local = p => { const q = A.rotate([p[0] - x, p[1] - y], -angle); return (mirrored ? [-q[0], q[1]] : q).map(r4); };
         if (fields.Reference) { const p = xy(fields.Reference, "at"); if (p) item.refAt = local(p); if (hidden(fields.Reference)) item.showRef = false; }
         if (fields.Value) { const p = xy(fields.Value, "at"); if (p) item.valueAt = local(p); item.showValue = !hidden(fields.Value); }
         if (Object.keys(parameters).length) item.parameters = parameters;
-        if (flag(k, "dnp")) item.dnp = true;
-        doc.items.push(item);
-        // KiCad joins a hidden power-input pin to the global net of its name. A
-        // zero-length named wire on the pin makes that connection explicit.
-        for (const {index, name: net} of entry.implicit) {
-          const pin = def.symbol.pins[index];
-          if (pin.part > 0 && pin.part !== (item.unit || 1)) continue;
-          const at = A.world([pin.x, pin.y], item).map(r4);
-          doc.items.push({id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true});
-          notes.add("Hidden power pins joined their implicit global nets through zero-length named wires");
-        }
+        applyFlags(item, exclusions(k));
+        for (const p of all(k, "pin")) if (val(p, "alternate")) alternates.push(ref + " pin " + p[1] + " (" + val(p, "alternate") + ")");
+        const wires = hiddenPowerWires(item, def);
+        doc.items.push(item, ...wires);
+        if (wires.length) notes.add("Hidden power pins joined their implicit global nets through zero-length named wires");
       } else if (head === "wire" || head === "bus") {
         const p = pts(k).map(P);
         if (p.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: head, points: p});
@@ -1213,14 +1213,16 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "label" || head === "global_label" || head === "hierarchical_label") {
         const at = one(k, "at"), x = num(at?.[1]), y = num(at?.[2]), angle = r4(norm(-num(at?.[3]))), textV = unescape(k[1]);
         if (!textV) return;
-        if (head === "label") doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x, y, text: textV, angle});
+        const classes = netClassFields(k), bus = !!globalThis.WaffleSchObjects?.isBus?.(textV), netClass = classes.length && !bus ? {netClass: classes.join(",")} : {};
+        if (classes.length && bus) notes.add("Net classes set on bus labels are not kept (" + textV + ": " + classes.join(", ") + ")");
+        if (head === "label") doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x, y, text: textV, angle, ...netClass});
         else {
           const shape = val(k, "shape"), io = Object.hasOwn(LABEL_IO, shape) ? LABEL_IO[shape] : "unspecified";
           if (head === "global_label") {
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io})});
+            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
             const loss = globalShapeLoss(shape);
             if (loss) notes.add(loss);
-          } else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "port", x, y, text: textV, io, angle});
+          } else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "port", x, y, text: textV, io, angle, ...netClass});
         }
       } else if (head === "text") {
         const at = one(k, "at");
@@ -1255,7 +1257,7 @@ globalThis.WaffleKiCadImport = (() => {
             audit.record("sheet-entry", reason ? "approximated" : "kept", p, entries.at(-1), reason);
           }
         }
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || "")});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
       } else if (head === "image") {
         const data=one(k,"data"),center=xy(k,"at"),scale=num(val(k,"scale"),1);
         const encoded=data?.slice(1).join("")||"";
@@ -1271,7 +1273,7 @@ globalThis.WaffleKiCadImport = (() => {
       else if (DIRECTIVE_HEADS.has(head)) directives.push(k);
       else if (head === "rule_area" || head === "table") notes.add("Rule areas and tables omitted");
     }
-    const directives = [];
+    const directives = [], alternates = [];
     for (const k of t) {
       if (!isL(k)) continue;
       const first = audit && doc.items.length;
@@ -1303,6 +1305,8 @@ globalThis.WaffleKiCadImport = (() => {
       audit.record("symbol-definition", power ? "approximated" : "dropped", lib, null,
         power ? "The embedded artwork was replaced by native power ports." : "No imported placement used this embedded definition.");
     }
+    F().guard(notes, () => openContacts(doc, new Map(defs.list.map(d => [d.id, d])), notes));
+    if (alternates.length) notes.add("Alternate pin functions chosen in KiCad are not kept; these pins show their main function: " + named(alternates));
     if (multiUnit) notes.add("Multi-unit symbols import as one gated part; each placed unit is a gate (U1A, U1B)");
     // KiCad nets: local labels belong to their sheet, hierarchical labels meet sheet pins, global
     // labels and power symbols are global, i.e. Waffle's "hierarchical" net identifier scope
@@ -1317,21 +1321,39 @@ globalThis.WaffleKiCadImport = (() => {
     if (audit) for (const n of doc.notes) audit.note(n);
     const result = {documents: [doc], library: defs.list, notes: doc.notes.slice()};
     if (instances.size) result.kicadInstances = instances;
-    if (instanceList.length) result.kicadInstanceList = instanceList;
     if (aliases.length) result.kicadBusAliases = aliases;
     doc.kicadUuid = sheetUuid;
     return result;
   }
+  // KiCad joins a pin or a wire end to the middle of a wire only at a junction or a label. Waffle joins them
+  // where they touch, so each such place is named.
+  function openContacts(doc, defs, notes) {
+    const wires = doc.items.filter(i => i.kind === "wire" && !i.implicitNet), points = new Map(), names = new Map(), open = new Set();
+    const add = (p, name) => { const k = A.pointKey(p); points.set(k, p); names.set(k, name); };
+    for (const w of wires) for (const p of [w.points[0], w.points.at(-1)]) add(p, "a wire end");
+    for (const i of doc.items) {
+      if (i.kind === "part") for (const pin of A.pins(i, defs.get(i.def), "schematic")) add(pin.at, i.ref + " pin " + pin.number);
+      else if (i.kind === "power") add([i.x, i.y], "power symbol " + i.text);
+    }
+    for (const i of doc.items) {
+      if (["junction", "netlabel", "port", "offsheet"].includes(i.kind)) points.delete(A.pointKey([i.x, i.y]));
+      else if (i.kind === "sheetsymbol") for (const e of i.entries) points.delete(A.pointKey(globalThis.WaffleSchObjects.entryPoint(i, e)));
+    }
+    globalThis.WaffleHierarchy.joinSegments(points, wires.map(w => [w, w]), .00011, (w, k) => { if (!w.points.some(p => A.pointKey(p) === k)) open.add(k); });
+    if (open.size) notes.add("KiCad leaves these open because the wire they touch has no junction there; Waffle connects them. Check: " +
+      named([...open].map(k => names.get(k) + " at " + points.get(k).map(r4).join(", ") + " mm")));
+  }
   // Net class directive labels (netclass_flag, directive_label) attach at their connection point to a
   // wire or a label. Their Netclass field becomes the netClass directive field (an exact net tag,
   // signals.js §7) on the wire or label there.
+  const CLASS_FIELD = /^net ?class$/i;
+  const netClassFields = k => all(k, "property").filter(f => CLASS_FIELD.test(f[1])).flatMap(f => String(f[2] ?? "").split(",")).map(x => x.trim()).filter(Boolean);
   function netClassDirectives(doc, list, defs, notes, audit) {
     const onWire = (p, i) => i.points.some((q, n) => n > 0 && A.nearSegment(p, i.points[n - 1], q) < .0001);
     const label = i => ["netlabel", "offsheet", "port"].includes(i.kind) && !globalThis.WaffleSchObjects?.isBus?.(i.text);
     for (const k of list) {
-      const at = xy(k, "at"), p = at && P(at), fields = all(k, "property").map(f => [String(f[1] ?? ""), String(f[2] ?? "")]);
-      const classes = fields.filter(([n, v]) => /^net ?class$/i.test(n) && v.trim()).flatMap(([, v]) => v.split(",").map(x => x.trim()).filter(Boolean));
-      const other = fields.filter(([n, v]) => !/^net ?class$/i.test(n) && v.trim()).map(([n]) => n);
+      const at = xy(k, "at"), p = at && P(at), classes = netClassFields(k);
+      const other = all(k, "property").filter(f => !CLASS_FIELD.test(f[1]) && String(f[2] ?? "").trim()).map(f => f[1]);
       const target = p && (doc.items.find(i => i.kind === "wire" && onWire(p, i)) || doc.items.find(i => label(i) && A.same([i.x, i.y], p)));
       let pin = "";
       if (p && !target) for (const i of doc.items) if (i.kind === "part" && !pin) pin = A.pins(i, defs.get(i.def), "schematic").filter(q => A.same(q.at, p)).map(q => (i.ref || "") + "-" + q.number)[0] || "";
@@ -1344,12 +1366,25 @@ globalThis.WaffleKiCadImport = (() => {
       audit?.record("directive", !target || !classes.length ? "dropped" : reason ? "approximated" : "kept", k, target && classes.length ? target : null, reason || undefined);
     }
   }
-  function firstInstance(k, sheetUuid) {
-    const paths = all(one(k, "instances"), "project").flatMap(p => all(p, "path"));
-    if (!paths.length) return null;
-    const own = paths.find(p => String(p[1]) === "/" + sheetUuid) || paths[0];
-    return {reference: String(val(own, "reference") ?? ""), unit: num(val(own, "unit"), 1)};
+  const clampUnit = (unit, parts) => Math.min(Math.max(1, Math.round(unit)), parts);
+  // Every sheet path a symbol or sheet is placed under, with its reference, unit and design variants there (placeSheets).
+  const instancePaths = k => all(one(k, "instances"), "project").flatMap(project => all(project, "path").map(p => ({
+    project: String(project[1]), path: String(p[1]), reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1), variants: all(p, "variant")
+  })));
+  // What a placed symbol or sheet is left out of. A sheet's exclusions apply to every part below it.
+  const exclusions = k => ({dnp: flag(k, "dnp"), bom: val(k, "in_bom") === "no", board: val(k, "on_board") === "no", simulation: flag(k, "exclude_from_sim")});
+  // The board and simulation exclusions have no field in Waffle; placeSheets names the parts.
+  function applyFlags(part, out) {
+    if (out.dnp) part.dnp = true;
+    if (out.bom) part.excludeFromBOM = true;
+    if (out.board || out.simulation) part.kicadExclusions = out;
   }
+  // KiCad joins a hidden power-input pin to the global net of its name. A zero-length named wire on the
+  // pin makes that connection explicit.
+  const hiddenPowerWires = (part, def) => A.pins(part, def, "schematic").flatMap(pin => {
+    const net = A.implicitPowerNet(pin), at = net && pin.at.map(r4);
+    return net ? [{id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true}] : [];
+  });
 
   // KiCad net classes by name (the rules above only keep their limits per net): class records in the
   // form signals.js and rules.js read (doc.sourceClasses; altium-rules.js classes()), so the classes
@@ -1642,86 +1677,207 @@ globalThis.WaffleKiCadImport = (() => {
     if (e.endsWith(".kicad_pcb") || /^\s*\(kicad_pcb/.test(text)) return readBoard(name, text, io.fidelity);
     return readSheet(name, text, io.fidelity);
   }
-  function sheetGraph(docs) {
-    const sch = docs.filter(d => d.kind === "schematic"), base = n => String(n || "").split(/[\\/]/).pop().toUpperCase();
-    const byId = new Map(sch.map(d => [d.id, d])), byFile = new Map(), bySheet = new Map(), uses = new Map();
-    for (const d of sch) {
-      const name = base(d.sourceName);
-      byFile.set(name, byFile.has(name) ? null : d);
+  const partsOf = doc => doc.items.filter(i => i.kind === "part");
+  // KiCad reads a Sheetfile from the folder of the sheet that names it. When the selection does not show the
+  // folders, a file name that only one selected sheet has still names the child.
+  function linkSheets(sheets, files) {
+    const parts = path => String(path || "").toUpperCase().split(/[\\/]/).filter(s => s && s !== ".");
+    const unique = key => {
+      const found = new Map();
+      for (const d of sheets) { const k = key(parts(files.get(d))); found.set(k, found.has(k) ? null : d); }
+      return found;
+    };
+    const byPath = unique(p => p.join("/")), byName = unique(p => p.at(-1)), taken = new Set(), open = [];
+    for (const doc of sheets) for (const symbol of doc.items) if (symbol.kind === "sheetsymbol" && symbol.file) {
+      const path = parts(files.get(doc)).slice(0, -1), file = parts(symbol.file);
+      for (const step of file) if (step === "..") path.pop(); else path.push(step);
+      const child = byPath.get(path.join("/"));
+      if (child && child !== doc) { symbol.sheet = child.id; taken.add(child); } else open.push([doc, symbol, byName.get(file.at(-1))]);
+      if (!child && byName.get(file.at(-1)) === null) doc.notes.push("Sheet " + symbol.name + " is not linked: several selected files are named " + symbol.file.split(/[\\/]/).pop() + ". Open the project folder, so that the folders tell them apart.");
     }
-    for (const d of sch) for (const s of d.items) if (s.kind === "sheetsymbol") {
-      const child = s.file && byFile.get(base(s.file));
-      if (!s.sheet && child && child !== d) s.sheet = child.id;
-      if (s.kicadUuid) bySheet.set(s.kicadUuid, bySheet.has(s.kicadUuid) ? null : {sym: s, doc: d});
-      if (s.sheet) uses.set(s.sheet, (uses.get(s.sheet) || 0) + 1);
-    }
-    return {sch, byId, bySheet, uses};
+    for (const [doc, symbol, child] of open) if (child && child !== doc && !taken.has(child)) symbol.sheet = child.id;
   }
 
-  // A child file can retain references for itself, other projects and old sheet placements.
-  // In a single-placement hierarchy, only the complete root/sheet-symbol UUID path names
-  // the selected instance. Repeated children keep their per-channel references below.
-  function projectReferences(tree, projectName) {
-    let roots = tree.sch.filter(d => d.kicadUuid && !tree.uses.has(d.id));
-    if (roots.length > 1 && projectName) roots = roots.filter(d => F().stem(d.sourceName) === projectName);
-    if (roots.length !== 1) return;
-    const root = roots[0], queue = [root], paths = new Map([[root.id, "/" + root.kicadUuid]]);
-    for (let n = 0; n < queue.length; n++) {
-      const doc = queue[n], path = paths.get(doc.id);
-      for (const item of doc.items) {
-        if (item.kind === "part" && item.kicadPaths) {
-          const matches = item.kicadPaths.filter(p => p.path === path && (!projectName || p.project === projectName));
-          const first = matches[0];
-          if (first?.reference && matches.every(p => p.reference === first.reference && p.unit === first.unit)) item.ref = first.reference;
-        } else if (item.kind === "sheetsymbol" && tree.bySheet.get(item.kicadUuid)?.sym === item && tree.uses.get(item.sheet) === 1 && !paths.has(item.sheet)) {
-          const child = tree.byId.get(item.sheet);
-          if (child) { paths.set(child.id, path + "/" + item.kicadUuid); queue.push(child); }
-        }
+  // Every placement of every sheet: a file that several sheet symbols name is placed once under each, also when
+  // the sheet that holds the symbol is itself placed several times. id is Waffle's instance id (hierarchy.js),
+  // path is KiCad's: the root sheet's uuid and the uuid of each sheet symbol down to the placement. It names
+  // nothing when two symbols of one sheet share a uuid.
+  function placements(sheets) {
+    const byId = new Map(sheets.map(d => [d.id, d])), out = [];
+    const symbols = new Map(sheets.map(d => [d, d.items.filter(i => i.kind === "sheetsymbol" && byId.has(i.sheet))]));
+    const below = new Set([...symbols.values()].flat().map(s => s.sheet));
+    function visit(doc, parent, symbol) {
+      const place = {doc, parent, symbol, children: [], id: parent ? parent.id + "/" + symbol.id : doc.id,
+        path: parent ? parent.path + "/" + (parent.doc.items.some(i => i !== symbol && i.kind === "sheetsymbol" && i.kicadUuid === symbol.kicadUuid) ? "?" : symbol.kicadUuid) : "/" + doc.kicadUuid};
+      if (out.push(place) > 20000) throw Error("The sheets are placed more than 20,000 times.");
+      for (const s of symbols.get(doc)) {
+        let up = place;
+        while (up && up.doc.id !== s.sheet) up = up.parent;
+        if (!up) place.children.push(visit(byId.get(s.sheet), place, s));
       }
+      return place;
+    }
+    for (const doc of sheets) if (!below.has(doc.id)) visit(doc);
+    return out;
+  }
+
+  // -> (placement, part or sheet symbol) => KiCad's record for it there: {reference, unit, variants}, or undefined.
+  function placementRecords(results, projectName) {
+    // KiCad 6 keeps every placement in the root sheet's symbol_instances, without the root in the path.
+    const listed = new Map(results.flatMap(r => [...r.kicadInstances || []]));
+    const rootOf = place => place.parent ? rootOf(place.parent) : place;
+    return (place, item) => {
+      let found = item.kicadPaths?.filter(p => p.path === place.path) ||
+        listed.get(item.kicadUuid)?.filter(p => rootOf(place).path + p.below === place.path) || [];
+      // A renamed project still has the records under its old name.
+      const own = found.filter(p => p.project === projectName);
+      if (own.length) found = own;
+      return found.every(p => p.reference === found[0].reference && p.unit === found[0].unit) ? found[0] : undefined;
+    };
+  }
+
+  // Waffle keeps one reference per placement (instanceRefs). A sheet whose placements differ in a part's unit or
+  // in what they exclude is copied, one sheet for each version, and each part takes its unit and exclusions.
+  function splitSheets(results, docs, sheets, record) {
+    const defs = new Map(results.flatMap(r => r.library || []).map(d => [d.id, d])), versions = new Map();
+    function version(place, above) {
+      const own = place.symbol?.kicadExclusions, out = own ? Object.fromEntries(Object.keys(own).map(k => [k, own[k] || !!above?.[k]])) : above;
+      const children = place.children.map(child => version(child, out));
+      const units = partsOf(place.doc).map(part => part.unit && clampUnit(record(place, part)?.unit ?? part.unit, A.unitCount(defs.get(part.def))));
+      const key = JSON.stringify([out, units, children.map(c => [c.source.id, c.n])]);
+      if (!versions.has(place.doc)) versions.set(place.doc, new Map());
+      const known = versions.get(place.doc);
+      if (!known.has(key)) known.set(key, {source: place.doc, doc: place.doc, n: known.size + 1, name: place.symbol?.name, out, units, children});
+      return known.get(key);
+    }
+    for (const place of placements(sheets)) if (!place.parent) version(place);
+    for (const [doc, known] of versions) {
+      const list = [...known.values()];
+      for (const v of list.slice(1)) {
+        v.doc = copySheet(doc, v);
+        results.find(r => r.documents?.includes(doc)).documents.push(v.doc);
+        docs.push(v.doc); sheets.push(v.doc);
+      }
+      if (list.length > 1) doc.notes.push("KiCad places this sheet with different units or exclusions. Waffle keeps one sheet for each version: " + list.map(v => v.doc.name).join(", ") + ".");
+    }
+    for (const known of versions.values()) for (const v of known.values()) {
+      for (const [n, part] of partsOf(v.doc).entries()) {
+        if (part.unit !== v.units[n]) setUnit(v.doc, part, defs.get(part.def), v.units[n]);
+        if (v.out) applyFlags(part, Object.fromEntries(Object.keys(v.out).map(k => [k, v.out[k] || !!part.kicadExclusions?.[k]])));
+      }
+      const children = new Map(v.children.map(c => [c.source.id, []]));
+      for (const c of v.children) children.get(c.source.id).push(c);
+      for (const s of v.doc.items) if (s.kind === "sheetsymbol" && children.get(s.sheet)?.length) s.sheet = children.get(s.sheet).shift().doc.id;
     }
   }
-  // Sheets used more than once (review finding 4). Every sheet symbol links to the one child
-  // document, so Waffle's hierarchy instantiates it once per symbol: a multichannel design
-  // (multichannel.js). Board footprints placed under a channel link to that channel's
-  // instance (link@instanceId, sourceLink, channel), and each schematic part records the
-  // reference KiCad gave it in every channel (instanceRefs, keyed by sheet-symbol id).
-  function channels(docs, results, tree) {
-    const {sch, bySheet, uses} = tree, roots = new Set(sch.filter(d => !uses.has(d.id)).map(d => d.kicadUuid).filter(Boolean));
-    if (![...uses.values()].some(n => n > 1)) return;
-    // A KiCad sheet path (sheet uuids below the root) -> {id, scope} of Waffle's instance.
-    function instance(uuids) {
-      let id = null, scope = "";
-      for (const u of uuids) {
-        const e = bySheet.get(u);
-        if (!e) return null;
-        id = (id ?? e.doc.id) + "/" + e.sym.id;
-        if ((uses.get(e.sym.sheet) || 0) > 1) scope = id;
-      }
-      return id && scope ? {id, scope, sym: bySheet.get(uuids.at(-1)).sym} : null;
+
+  // Gives each part what KiCad keeps for each placement of its sheet.
+  function placeSheets(results, docs, projectName) {
+    const sheets = docs.filter(d => d.kind === "schematic"), record = placementRecords(results, projectName);
+    splitSheets(results, docs, sheets, record);
+    const places = placements(sheets), uses = new Map(), placed = new Map(), variants = variantTable(), left = {board: [], simulation: []};
+    for (const {symbol} of places) if (symbol) uses.set(symbol, (uses.get(symbol) || 0) + 1);
+    for (const place of places) {
+      if (!placed.has(place.doc)) placed.set(place.doc, []);
+      placed.get(place.doc).push(place);
     }
-    const sheetPath = path => { const segs = String(path).split("/").filter(Boolean); return roots.has(segs[0]) ? segs.slice(1) : segs; };
-    const v6 = results.flatMap(r => r.kicadInstanceList || []);
     let channelParts = 0;
-    for (const d of sch) {
-      if (!((uses.get(d.id) || 0) > 1)) continue;
-      for (const part of d.items.filter(i => i.kind === "part")) {
-        const uuid = String(part.link).replace(/^kicad-/, ""), refs = {};
-        const paths = part.kicadPaths || v6.filter(v => String(v.path).split("/").pop() === uuid).map(v => ({...v, path: String(v.path).split("/").slice(0, -1).join("/")}));
-        for (const p of paths) { const inst = instance(sheetPath(p.path)); if (inst && p.reference) F().put(refs, inst.sym.id, p.reference); }
-        if (Object.keys(refs).length) { part.instanceRefs = refs; channelParts++; }
+    for (const [doc, list] of placed) for (const part of partsOf(doc)) {
+      const refs = list.map(place => record(place, part)?.reference || "");
+      if (refs.every(Boolean)) part.ref = refs[0];
+      for (const k of Object.keys(left)) if (part.kicadExclusions?.[k]) left[k].push(...refs.map(ref => ref || part.ref));
+      for (const [n, place] of list.entries()) {
+        const records = [record(place, part)];
+        for (let up = place; up.parent; up = up.parent) records.unshift(record(up.parent, up.symbol));
+        variants.add(refs[n] || part.ref, part, records);
+      }
+      if (list.length < 2 || !refs.some(Boolean)) continue;
+      channelParts++;
+      part.instanceRefs = {};
+      // The sheet symbol names the placement, unless the sheet that holds it is itself placed several times.
+      for (const [n, {symbol, id}] of list.entries()) if (refs[n]) F().put(part.instanceRefs, uses.get(symbol) > 1 ? id : symbol.id, refs[n]);
+    }
+    // A sheet with no placement of its own (its parent was not selected) can still find its references.
+    const listed = new Map(results.flatMap(r => [...r.kicadInstances || []]));
+    for (const doc of sheets) for (const part of partsOf(doc)) if (!part.ref || part.ref.includes("?")) part.ref = listed.get(part.kicadUuid)?.[0].reference || part.ref;
+    if (left.board.length) places[0].doc.notes.push("KiCad leaves these parts out of the board. Waffle has no such setting and treats them as ordinary parts: " + named(left.board) + ".");
+    if (left.simulation.length) places[0].doc.notes.push("KiCad's \"exclude from simulation\" setting is not kept: " + named(left.simulation) + ".");
+    const design = variants.list();
+    if (design.length) results.find(r => r.documents?.includes(places[0].doc)).variants = design;
+    if (variants.lost.length) places[0].doc.notes.push("Design variants keep a part's fitting, value and fields. Other changes are not kept: " + named(variants.lost) + ".");
+    return {sheets, places, placed, channelParts};
+  }
+  // KiCad's design variants in the form of Altium's (import-link.js applyVariants). A sheet's variant applies to
+  // every part below it.
+  function variantTable() {
+    const table = new Map(), lost = [];
+    function add(ref, part, records) {
+      const names = new Set(records.flatMap(r => r?.variants || []).map(v => String(val(v, "name") ?? "")));
+      for (const name of names) {
+        if (!table.has(name)) table.set(name, {name, variations: [], paramVariations: []});
+        const {variations, paramVariations} = table.get(name), fields = new Map(), says = {};
+        for (const record of records) for (const v of record?.variants || []) if (String(val(v, "name") ?? "") === name) {
+          for (const k of ["dnp", "in_bom", "on_board", "exclude_from_sim"]) if (one(v, k)) says[k] = val(v, k) === "yes";
+          if (record === records.at(-1)) for (const f of all(v, "field")) fields.set(String(val(f, "name") ?? ""), String(val(f, "value") ?? ""));
+        }
+        const base = {in_bom: !part.excludeFromBOM, on_board: !part.kicadExclusions?.board, exclude_from_sim: !!part.kicadExclusions?.simulation};
+        if (fields.has("Footprint") || Object.keys(base).some(k => k in says && says[k] !== base[k])) lost.push(name + " " + ref);
+        fields.delete("Footprint");
+        const value = fields.get("Value"), out = says.dnp ?? !!part.dnp;
+        fields.delete("Value");
+        if (out) { if (!part.dnp) variations.push({designator: ref, kind: 1}); continue; }
+        if (value) variations.push({designator: ref, kind: 2, alternatePart: value});
+        else if (part.dnp) variations.push({designator: ref, kind: 0});
+        for (const [field, text] of fields) paramVariations.push({designator: ref, name: field === "Datasheet" ? "DATASHEET" : field, value: text});
       }
     }
-    let linked = 0;
-    for (const board of docs.filter(d => d.kind === "pcb")) for (const part of board.items.filter(i => i.kind === "part" && i.kicadPath)) {
-      const inst = instance(String(part.kicadPath).split("/").filter(Boolean).slice(0, -1));
-      if (!inst) continue;
-      part.sourceLink = part.link; part.link = part.link + "@" + inst.id; part.channel = inst.scope; linked++;
-    }
-    const files = sch.filter(d => (uses.get(d.id) || 0) > 1).map(d => d.sourceName + " (" + uses.get(d.id) + " times)");
-    const note = "Sheets used more than once import as channels (multichannel): " + files.join(", ") + ". " + channelParts + " part(s) keep KiCad's per-channel references in instanceRefs; " +
-      linked + " footprint(s) link to their channel. Waffle names channel parts with the project's channel naming.";
-    for (const d of docs) d.notes.push(note);
+    return {add, lost, list: () => [...table.values()]};
   }
+  const named = refs => { const list = [...new Set(refs)]; return list.slice(0, 20).join(", ") + (list.length > 20 ? " and " + (list.length - 20) + " more" : ""); };
+  function copySheet(doc, version) {
+    const copy = A.clone(doc);
+    copy.id = A.id();
+    copy.name = doc.name + " (" + version.name + ")";
+    for (const item of copy.items) {
+      item.id = A.id();
+      for (const entry of item.entries || []) entry.id = A.id();
+      if (item.kind === "part") item.link += "-" + version.n;
+    }
+    return copy;
+  }
+  function setUnit(doc, part, def, unit) {
+    const old = new Set(hiddenPowerWires(part, def).map(w => A.pointKey(w.points[0])));
+    doc.items = doc.items.filter(i => !i.implicitNet || !old.has(A.pointKey(i.points[0])));
+    part.unit = unit;
+    doc.items.push(...hiddenPowerWires(part, def));
+  }
+
+  // A sheet placed more than once is a multichannel design (multichannel.js). A board footprint links to the
+  // placement of its symbol (link@instanceId, sourceLink, channel).
+  function linkFootprints(docs, {places, placed, channelParts}) {
+    const byPath = new Map(), symbols = new Map(), repeated = new Map([...placed].filter(([, list]) => list.length > 1));
+    // The channel is the nearest sheet above that several sheet symbols name (multichannel.js decorate).
+    const shared = new Set([...repeated].filter(([, list]) => new Set(list.map(p => p.symbol)).size > 1).map(([doc]) => doc));
+    for (const place of places) {
+      const path = place.path.split("/").slice(2).join("/");
+      byPath.set(path, byPath.has(path) ? null : place);
+    }
+    for (const doc of placed.keys()) symbols.set(doc, new Map(partsOf(doc).map(p => [p.kicadUuid, p])));
+    let linked = 0;
+    for (const board of docs.filter(d => d.kind === "pcb")) for (const part of partsOf(board)) if (part.kicadPath) {
+      const path = String(part.kicadPath).split("/").filter(Boolean), uuid = path.pop(), place = byPath.get(path.join("/"));
+      const symbol = place && symbols.get(place.doc).get(uuid);
+      if (symbol) part.link = symbol.link;
+      if (!place || !repeated.has(place.doc)) continue;
+      let channel = place;
+      while (!shared.has(channel.doc)) channel = channel.parent;
+      part.sourceLink = part.link; part.link += "@" + place.id; part.channel = channel.id; linked++;
+    }
+    if (repeated.size) places[0].doc.notes.push("Sheets used more than once import as channels (multichannel): " +
+      [...repeated].map(([d, list]) => d.sourceName + " (" + list.length + " times)").join(", ") + ". " + channelParts +
+      " part(s) keep KiCad's per-channel references in instanceRefs; " + linked + " footprint(s) link to their channel. Waffle names channel parts with the project's channel naming.");
+  }
+
   // Cross-file fixes once every file of a selection is read.
   // KiCad looks a bus alias up on every sheet of the project; Waffle has no alias, so a bus group that
   // names one (PHY{ULPI}) lists its members instead (PHY{DATA[0..7] CLK ~{RESET}}), connected as in KiCad.
@@ -1757,18 +1913,10 @@ globalThis.WaffleKiCadImport = (() => {
         delete result.kicadRules;
       }
     }
-    // KiCad 6 keeps every sheet's references in the root sheet's symbol_instances.
-    const refs = new Map();
-    for (const r of results) for (const [uuid, v] of r.kicadInstances || []) refs.set(uuid, v);
-    const schParts = docs.filter(d => d.kind === "schematic").flatMap(d => d.items.filter(i => i.kind === "part"));
-    for (const p of schParts) {
-      const v = refs.get(String(p.link).replace(/^kicad-/, ""));
-      if (v?.reference && (/\?/.test(p.ref) || !p.ref)) p.ref = v.reference;
-    }
-    const tree = sheetGraph(docs);
-    projectReferences(tree, project?.name);
+    linkSheets(docs.filter(d => d.kind === "schematic"), new Map(results.flatMap((r, i) => (r.documents || []).map(d => [d, files[i]?.path ?? files[i]?.name]))));
+    const placed = placeSheets(results, docs, project?.name), schParts = placed.sheets.flatMap(partsOf);
     expandAliases(docs, results);
-    for (const doc of tree.sch) {
+    for (const doc of placed.sheets) {
       const links = sheetLinks.get(doc);
       if (!links) continue;
       for (const {item, audit, ref} of links) audit.record("sheet-link", item.sheet ? "kept" : "dropped", ref, null,
@@ -1846,10 +1994,12 @@ globalThis.WaffleKiCadImport = (() => {
     for (const [board, originalRules] of verifiedFills) if (board.rules !== originalRules || edged.has(board))
       board.sourcePourSignature = pours.signature(board, definitions);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && docs.some(d => d.kind === "pcb"));
-    channels(docs, results, tree);
-    for (const r of results) { delete r.kicadInstances; delete r.kicadInstanceList; }
+    linkFootprints(docs, placed);
+    for (const r of results) delete r.kicadInstances;
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
-    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
+    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
+    // The project's import report lists each file's result notes; what linking found joins them.
+    for (const r of results) for (const d of r.documents || []) r.notes = [...new Set([...r.notes, ...d.notes])];
   }
   return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, libProps, plain, observations, pendingObservations};
 })();
