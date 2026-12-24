@@ -365,7 +365,7 @@ globalThis.WaffleDrawing = (() => {
       D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: opts.size || D.sheets[i]?.size || baseSize, orientation: opts.orientation || D.sheets[i]?.orientation || baseOrientation, titleBlock: true}));
       targets = want.map((k, i) => ({sh: D.sheets[i], sheetIndex: i, k}));
     }
-    const flex = (() => { try { return ctx.geometry({}).flex; } catch { return null; } })();
+    const regions = board && globalThis.WaffleRigidFlex?.regionsResolved(board, new Map(project.library.map(d => [d.id, d]))), flex = regions?.flexBoard;
     if (!D.notes.length) D.notes = (preset === "fabrication-full" && globalThis.WaffleDrawingTemplates?.FAB_NOTES ? globalThis.WaffleDrawingTemplates.FAB_NOTES : DEFAULT_NOTES).map(t => ({id: newId(), text: t}));
     if (flex && D.notes.length && [DEFAULT_NOTES.at(-1), globalThis.WaffleDrawingTemplates?.FAB_NOTES.at(-1)].includes(D.notes.at(-1).text)) D.notes.at(-1).text = globalThis.WaffleDrawingTemplates.FLEX_NOTE;
     if (!D.revisions.length) D.revisions = [{id: newId(), rev: "A", date: (date instanceof Date ? date : new Date()).toISOString().slice(0, 10), description: "Initial release", by: ""}];
@@ -409,8 +409,8 @@ globalThis.WaffleDrawing = (() => {
         D.views.push(drill);
         if (fabFull) {
           // One legend for each stack the board is made with, above the title block.
-          const several = flex && ctx.geometry(view).stacks.length > 1 ? ctx.geometry(view).stacks : [null], room = z.h - m - titleBlockSize(sh, sheetIndex).h - 40 - db[3];
-          const legs = several.map(s => ({id: newId(), sheet: sh.id, type: "stackup-legend", x: right, y: 0, scale: .85, options: {spans: true, ...(s ? {substack: s.id} : {})}}));
+          const several = flex && regions.mixed ? regions.stacks.filter(id => regions.regions.some(g => g.stack === id)) : [null], room = z.h - m - titleBlockSize(sh, sheetIndex).h - 40 - db[3];
+          const legs = several.map(s => ({id: newId(), sheet: sh.id, type: "stackup-legend", x: right, y: 0, scale: .85, options: {spans: true, ...(s ? {substack: s} : {})}}));
           const imp = {id: newId(), sheet: sh.id, type: "impedance-table", x: right, y: 0, scale: .85, options: {}};
           const stackUp = () => [...legs, imp].reduce((y, v) => { v.y = r4(y + 8); return fitRight(v, maxX)[3]; }, db[3]) - db[3];
           for (let high = stackUp(); several.length > 1 && high > room && legs[0].scale > .4; high = stackUp()) for (const v of [...legs, imp]) v.scale = r4(v.scale - .05);
