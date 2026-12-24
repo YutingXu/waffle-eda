@@ -126,6 +126,49 @@ async function answerable() {
   console.log("ok - a measured copper rule is answered before the journal has the edit, within one, during a drag and on a copy");
 }
 
+// Live pours try a rule that cannot be asked once, not again and again, and pour once it can be.
+async function tried(list) {
+  const l = board(list), listeners = [], saved = globalThis.WaffleNavHost;
+  let revision = 0, derived = 0;
+  const history = [], future = [], go = n => { assert.ok(U.jump(history, future, U.mark(l.project), n)); U.record(l.project); l.defs = defsOf(l.project); emit(); };
+  const emit = source => { revision++; for (const fn of listeners) fn({source}); }, idle = () => new Promise(done => setTimeout(done, 400));
+  refill(l); strip(l); follow(l);
+  PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");
+  try {
+    globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info() {}, on(name, fn) { if (name === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
+      edit(fn) { const mark = U.mark(l.project); fn(); U.record(l.project); U.checkpoint(history, future, mark); emit(); }, derive(fn) { derived++; fn(); U.record(l.project); emit("pours"); }};
+    PP.live.attach(globalThis.WaffleNavHost);
+    const kept = copperOf(l), move = () => globalThis.WaffleNavHost.edit(() => { l.doc.items.find(i => i.id === "t").points = [[19, 18], [23, 18]]; });
+    move(); await idle();
+    assert.equal(copperOf(l), kept); assert.deepEqual(PP.failures(l.doc).top?.reason.slice(0, 13), "a design rule");
+    const tries = derived; await idle();
+    assert.ok(tries > 0 && derived === tries, "tried again without an edit: " + tries + ", " + derived);
+    globalThis.WaffleNavHost.edit(() => { l.project.library = clone(WaffleParts.catalogue); l.defs = defsOf(l.project); });
+    for (let k = 0; k < 20 && stale(l).length; k++) await idle();
+    assert.deepEqual(stale(l), [], "poured once the part has a shape"); assert.notEqual(copperOf(l), kept);
+    // Undo of the edit that stopped the pour takes the failure back with it, Redo brings both again.
+    const row = () => { const {state, reason} = WafflePourManager.rows(l.doc, l.defs, {project: l.project})[0]; return [state, reason && reason.includes(list[0].name)]; };
+    const good = copperOf(l), warn = console.warn, warned = [];
+    assert.deepEqual(row(), ["poured", null]);
+    for (let k = 0; k < 20 && !PP.tiles.state; k++) await idle();
+    assert.ok(PP.tiles.state, "the tiles the canvas shows ahead of a refill are there");
+    console.warn = (...parts) => warned.push(parts.join(" "));
+    try { globalThis.WaffleNavHost.edit(() => { strip(l); }); await idle(); } finally { console.warn = warn; }
+    assert.deepEqual(warned, [], "the pour says which rule, the console nothing");
+    assert.deepEqual(row(), ["failed", true]); assert.deepEqual(stale(l), ["top"]);
+    go(-1); await idle();
+    assert.deepEqual(stale(l), []); assert.equal(copperOf(l), good);
+    assert.deepEqual(row(), ["poured", null], "nothing failed any more"); assert.deepEqual(PP.failures(l.doc), {});
+    go(1); await idle();
+    assert.deepEqual(row(), ["failed", true]); assert.deepEqual(stale(l), ["top"]);
+    // An undone failure is not told of a pour that waits for another one later.
+    go(-1); PP.live.setMode("manual"); await idle(); // (The refill Undo asked for is not left waiting for the next board.)
+    assert.deepEqual(PP.failures(l.doc), {});
+    PP.apply(l.doc, l.defs, {project: l.project, result: {...PP.repourAll(l.doc, l.defs, {project: l.project}), stats: {polygons: {}}, blocked: ["top"], unverified: ["top"]}});
+    assert.deepEqual(stale(l), ["top"]); assert.deepEqual(row(), ["stale", null]);
+  } finally { PP.live.setMode("manual"); PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
+}
+
 async function unanswerable() {
   // (A pour without a net asks neither how it joins nor a width: its signature holds those rules all the same.)
   for (const [type, net] of [["clearance", "GND"], ["polygonConnect", "GND"], ["width", "GND"], ["polygonConnect", ""], ["width", ""]]) {
@@ -177,42 +220,7 @@ async function unanswerable() {
   assert.match(said.at(-1), /^The GND on Top pour has no copper: a design rule could not be applied \(Wide gap[^)]*\)[^)]*\)\.$/, "no other pour was repoured, and none is said to be");
   assert.equal(WaffleCopper.regions(c.doc).length, 0);
   U.reset();
-  // Live pours try it once, not again and again, and pour once the rule can be asked.
-  const l = board([rule("width", "Local", 1, NEAR), GAPS[1]]), listeners = [], saved = globalThis.WaffleNavHost;
-  let revision = 0, derived = 0;
-  const history = [], future = [], go = n => { assert.ok(U.jump(history, future, U.mark(l.project), n)); U.record(l.project); l.defs = defsOf(l.project); emit(); };
-  const emit = source => { revision++; for (const fn of listeners) fn({source}); }, idle = () => new Promise(done => setTimeout(done, 400));
-  refill(l); strip(l); follow(l);
-  PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");
-  try {
-    globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info() {}, on(name, fn) { if (name === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
-      edit(fn) { const mark = U.mark(l.project); fn(); U.record(l.project); U.checkpoint(history, future, mark); emit(); }, derive(fn) { derived++; fn(); U.record(l.project); emit("pours"); }};
-    PP.live.attach(globalThis.WaffleNavHost);
-    const kept = copperOf(l), move = () => globalThis.WaffleNavHost.edit(() => { l.doc.items.find(i => i.id === "t").points = [[19, 18], [23, 18]]; });
-    move(); await idle();
-    assert.equal(copperOf(l), kept); assert.deepEqual(PP.failures(l.doc).top?.reason.slice(0, 13), "a design rule");
-    const tries = derived; await idle();
-    assert.ok(tries > 0 && derived === tries, "tried again without an edit: " + tries + ", " + derived);
-    globalThis.WaffleNavHost.edit(() => { l.project.library = clone(WaffleParts.catalogue); l.defs = defsOf(l.project); });
-    for (let k = 0; k < 20 && stale(l).length; k++) await idle();
-    assert.deepEqual(stale(l), [], "poured once the part has a shape"); assert.notEqual(copperOf(l), kept);
-    // Undo of the edit that stopped the pour takes the failure back with it, Redo brings both again.
-    const row = () => { const {state, reason} = WafflePourManager.rows(l.doc, l.defs, {project: l.project})[0]; return [state, reason && /Local/.test(reason)]; };
-    const good = copperOf(l);
-    assert.deepEqual(row(), ["poured", null]);
-    globalThis.WaffleNavHost.edit(() => { strip(l); }); await idle();
-    assert.deepEqual(row(), ["failed", true]); assert.deepEqual(stale(l), ["top"]);
-    go(-1); await idle();
-    assert.deepEqual(stale(l), []); assert.equal(copperOf(l), good);
-    assert.deepEqual(row(), ["poured", null], "nothing failed any more"); assert.deepEqual(PP.failures(l.doc), {});
-    go(1); await idle();
-    assert.deepEqual(row(), ["failed", true]); assert.deepEqual(stale(l), ["top"]);
-    // An undone failure is not told of a pour that waits for another one later.
-    go(-1); PP.live.setMode("manual");
-    assert.deepEqual(PP.failures(l.doc), {});
-    PP.apply(l.doc, l.defs, {project: l.project, result: {...PP.repourAll(l.doc, l.defs, {project: l.project}), stats: {polygons: {}}, blocked: ["top"], unverified: ["top"]}});
-    assert.deepEqual(stale(l), ["top"]); assert.deepEqual(row(), ["stale", null]);
-  } finally { PP.live.setMode("manual"); PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
+  await tried([rule("width", "Local", 1, NEAR), GAPS[1]]); await tried(GAPS);
   // A rule that is off stops nothing.
   const off = board([{...GAPS[0], enabled: false}, GAPS[1]]); strip(off);
   assert.deepEqual(refill(off).failed, []); assert.equal(PP.outputCopper(off.doc, off.defs, {project: off.project}).state, "current");
@@ -467,6 +475,21 @@ async function unsigned() {
       assert.deepEqual([stale(l), PP.failures(l.doc)], [[], {}], name); assert.ok(failing.every((id, k) => of(id) !== kept[k]), name);
     } finally { globalThis.WaffleRules = rules; PP.live.setMode("manual"); PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
   }
+  // Poured by hand: what was read near a pour before its rule failed is not gone on from after a later edit elsewhere.
+  const m = board(), move = (id, points) => host.edit(() => { const n = m.doc.items.findIndex(i => i.id === id); m.doc.items[n] = {...m.doc.items[n], points}; });
+  let revision = 0, breaks = false;
+  m.doc.items.push({...PP.make(rect(30, 5, 39, 25), {net: "VCC", layer: "Bottom", pourIndex: 0}), id: "low"}, {id: "odd", kind: "track", layer: "Bottom", net: "ODD", width: .2, points: [[33, 8], [36, 8]]},
+    {id: "far", kind: "track", layer: "Top", net: "FAR", width: .2, points: [[3, 25], [6, 25]]});
+  refill(m); follow(m);
+  const host = {doc: () => m.doc, project: () => m.project, defs: () => m.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); U.record(m.project); revision++; }, derive(fn) { fn(); }};
+  PP.live.reset(); PP.live.setMode("manual");
+  try {
+    globalThis.WaffleNavHost = host; PP.live.attach(host);
+    globalThis.WaffleRules = {...rules, ...failsFor(o => breaks && o.net === "ODD")};
+    assert.deepEqual(stale(m), []); move("far", [[3, 25], [6.1, 25]]); assert.deepEqual(stale(m), ["top"]);
+    breaks = true; move("odd", [[33, 9], [36, 9]]); assert.deepEqual(stale(m), ["top", "low"]);
+    breaks = false; move("far", [[3, 25], [6.2, 25]]); assert.deepEqual(stale(m), ["top", "low"], "the track under it moved");
+  } finally { globalThis.WaffleRules = rules; PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
   console.log("ok - a pour that cannot be signed fails once, with the reason, and the others are filled");
 }
 

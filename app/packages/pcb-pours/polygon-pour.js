@@ -11937,6 +11937,8 @@ globalThis.WafflePolygonPour=(()=>{
   // the exact refill lands and weigh more than the copper they redraw; drag: they also follow a drag, where
   // the preference asks for it.
   function tileUse(doc){const p=tilePref(),kept=p==="always"||pourVertices(doc)<=DRAG_DRAW_MAX;return {kept,drag:kept&&(p==="always"||p==="live")};}
+  // A lost worker and a rule that cannot be asked are not faults of the tiles (the pour itself says which rule).
+  function tileFault(e){if(!(e instanceof RuleError)&&!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e);}
   // Start (or restart) the sessions for the host's board.
   async function tileRebuild(){
     if(!editorVisible()||tiles.building)return;
@@ -11953,7 +11955,7 @@ globalThis.WafflePolygonPour=(()=>{
     const abandon=()=>{if(ownsBuild()){tiles.building=null;if(live.host&&liveEnabled()&&!mirror)scheduleTileEdit(live.host);}};
     const failed=e=>{
       if(ownsBuild()){tiles.building=null;tiles.state=null;}
-      if(!(e instanceof RuleError)&&!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e); // (The pour itself says which rule.)
+      tileFault(e);
     };
     const g=tileBuildSteps(doc,defs,{...options,slices:true});
     let r;
@@ -12239,7 +12241,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(record){st.at=record.changes.seq;st.outer=record.outer;}
       if(!publish(r))return;
       (tiles.history||(tiles.history=[])).push(tiles.last);if(tiles.history.length>200)tiles.history.shift();
-    }catch(e){tiles.state=null;clearPatches();if(!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e);}
+    }catch(e){tiles.state=null;clearPatches();tileFault(e);}
     finally{
       tiles.busy=false;
       const st=tiles.settle;if(st&&!tiles.again&&!tiles.quick&&!tiles.only&&!tiles.recorded){tiles.settle=null;tileSettled(st.doc,st.rev);}
