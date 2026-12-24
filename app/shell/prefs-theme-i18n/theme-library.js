@@ -519,34 +519,50 @@ globalThis.WaffleThemes = (() => {
 
   // ------------------------------------------------------------------ user and extension themes
   const USER = "atrium.themes.user";
-  const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
-  function loadUser() {
-    let rows = [];
-    try { rows = JSON.parse(store()?.getItem(USER) || "[]"); } catch {}
-    for (const row of Array.isArray(rows) ? rows.slice(0, MAX_USER) : []) {
-      if (!row || typeof row.id !== "string" || !/^user:[\w.-]{1,64}$/.test(row.id)) continue;
-      const v = validate(row.doc);
-      if (v.ok) add(row.id, Object.freeze(v.doc), "user");
-    }
-  }
-  function saveUserStore() {
-    const rows = [...registry.values()].filter(e => e.source === "user").map(e => ({id: e.id, doc: e.doc}));
-    try { store()?.setItem(USER, JSON.stringify(rows)); } catch {}
-  }
+  const mine = () => [...registry.values()].filter(e => e.source === "user");
+  const saved = new Set(); // the themes this window stored, as text
+  let foreign = []; // stored themes that this version cannot use, kept as they are
+  const shared = globalThis.WaffleShared(USER, {
+    read(text) {
+      const rows = JSON.parse(text || "[]"), read = [];
+      if (!Array.isArray(rows)) throw Error("These are not Waffle themes.");
+      foreign = [];
+      for (const row of rows) {
+        const v = typeof row?.id === "string" && /^user:[\w.-]{1,64}$/.test(row.id) && read.length < MAX_USER && validate(row.doc);
+        if (v?.ok) read.push([row.id, v.doc]); else foreign.push(row);
+      }
+      for (const e of mine()) { registry.delete(e.id); resolved.delete(e.id); }
+      for (const [id, doc] of read) add(id, Object.freeze(doc), "user");
+    },
+    text: () => JSON.stringify([...mine().map(e => ({id: e.id, doc: e.doc})), ...foreign]),
+    changed() { const s = T.get(); for (const id of new Set([T.effectivePreset(), s.systemLight, s.systemDark])) if (registry.get(id)?.source === "user") refreshApplied(id); }
+  });
   const slug = s => String(s || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "theme";
   // Save (or replace) a theme of the user's own; returns its id.
   function saveUser(input, id) {
     const v = validate(input);
     if (!v.ok) throw Error(v.errors.join(" "));
     if (id != null && !/^user:[\w.-]{1,64}$/.test(id)) throw Error("A user theme id starts with user:.");
-    if (!id) { const base = "user:" + slug(v.doc.name); id = base; for (let n = 2; registry.has(id); n++) id = base + "-" + n; }
-    if (!registry.has(id) && [...registry.values()].filter(e => e.source === "user").length >= MAX_USER) throw Error("At most " + MAX_USER + " themes of your own; remove one first.");
-    add(id, Object.freeze(v.doc), "user"); saveUserStore(); refreshApplied(id);
-    return id;
+    let own = id;
+    saved.add(JSON.stringify(v.doc));
+    shared.change(heard => {
+      const there = own && registry.get(own);
+      // Made again on another window's themes, a new one keeps its id, and what was changed in it since. Only when the other
+      // window gave that id to a theme of its own at the same moment does this one take the next free id.
+      if (!id && there && (heard || saved.has(JSON.stringify(there.doc)))) return;
+      if (!id && (there || !own)) {
+        const base = own = "user:" + slug(v.doc.name);
+        for (let n = 2; registry.has(own); n++) own = base + "-" + n;
+      }
+      if (!registry.has(own) && mine().length >= MAX_USER) throw Error("At most " + MAX_USER + " themes of your own; remove one first.");
+      add(own, Object.freeze(v.doc), "user");
+    });
+    refreshApplied(own);
+    return own;
   }
   function removeUser(id) {
     const e = registry.get(id); if (!e || e.source !== "user") return false;
-    registry.delete(id); resolved.delete(id); saveUserStore();
+    shared.change(() => { if (registry.get(id)?.source === "user") registry.delete(id); resolved.delete(id); });
     if (T.effectivePreset() === id) T.set({preset: e.doc.type === "light" || e.doc.type === "hc-light" ? "light" : "dark"});
     return true;
   }
@@ -657,7 +673,7 @@ globalThis.WaffleThemes = (() => {
   const familyOf = id => { const t = docOf(id)?.type; return t === "light" || t === "hc-light" ? "light" : "dark"; };
 
   // ------------------------------------------------------------------ boot
-  loadUser();
+  shared.sync();
   T.useResolver?.(entryFor);
   // Themes the settings name are registered with WaffleTheme (and cached for the next start).
   try { const s = T.get(); for (const id of new Set([T.effectivePreset(), s.preset, s.systemLight, s.systemDark])) { const e = entryFor(id); if (e) T.register(id, e); } T.apply(); } catch {}
