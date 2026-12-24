@@ -8,7 +8,7 @@
 // Run: node tests/checks/creepage.cjs   (or scripts/test-jsc.sh creepage)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules", "pcb-pours",
-  "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-pcb", "insights-intent", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-pcb", "insights-intent", "drc-findings", "erc-findings", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, K = WaffleCreepage, I = WaffleInsights, R = WaffleRules, PR = WaffleProjectRules, T = K.tables;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;

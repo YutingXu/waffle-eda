@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules",
   "stroke-font","vectorize","pcb-text-rich","pcb-text","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry",
-  "pcb-pours", "stackup", "board-shape", "pcb-appearance", "pcb-draw", "component-classes", "viastack", "polygon-pour", "net-intent-index", "erc", "drc", "checks", "drc-pours", "creepage", "drc-view", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "pcb-pours", "stackup", "board-shape", "pcb-appearance", "pcb-draw", "component-classes", "viastack", "polygon-pour", "net-intent-index", "erc", "drc", "drc-findings", "erc-findings", "checks", "drc-pours", "creepage", "drc-view", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleDRCView, R = WaffleRules, PR = WaffleProjectRules, PP = WafflePolygonPour;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const track = (id, net, points) => ({id, kind: "track", net, layer: "Top", width: .3, points});

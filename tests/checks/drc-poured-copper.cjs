@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "nav-common", "spatial", "net-ties", "connectivity", "altium-rules", "component-classes", "net-intent", "signals", "design-query-record", "rules", "project-rules", "drc", "checks", "drc-online", "drc-view",
+for (const m of ["model", "nav-common", "spatial", "net-ties", "connectivity", "altium-rules", "component-classes", "net-intent", "signals", "design-query-record", "rules", "project-rules", "drc", "drc-findings", "checks", "drc-online", "drc-view",
   "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw",
   "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "z-clearance"]) require(appFile(m + ".js"));
 const PP = WafflePolygonPour, C = WafflePCBPours, U = WaffleUndoStore, R = WaffleRules, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];

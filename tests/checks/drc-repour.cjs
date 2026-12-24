@@ -4,7 +4,7 @@
 // courtyards) are not run again; a real edit, a library edit or a layer-name edit still re-checks.
 // Node: node tests/checks/drc-repour.cjs   JSC: scripts/test-jsc.sh drc-repour
 const assert = require("node:assert/strict");
-for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes", "drc-pours", "diagnostics", "checks", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes", "drc-pours", "diagnostics", "drc-findings", "checks", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const V = WaffleDRCView, U = WaffleUndoStore, F0 = WaffleDRCFixes, scheduler = WaffleChecks.scheduler;
 // Missing Courtyard is off by default; this board's user has turned it on (Preferences › Design Checks).

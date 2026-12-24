@@ -8,8 +8,8 @@
 // Run: scripts/test-jsc.sh drc-pour-scope   (or node tests/checks/drc-pour-scope.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "query", "net-intent-index", "erc", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "undo-store", "via-fence", "si", "return-path", "impedance-checks", "ipc2152", "rigid-flex",
+for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "net-intent-index", "signals",
+  "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "undo-store", "via-fence", "si", "return-path", "impedance-checks", "ipc2152", "rigid-flex",
   "z-clearance", "creepage", "more-rules", "same-net-clearance", "dfa", "via-stubs", "board-edit", "edit-selection"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const V = WaffleDRCView, PP = WafflePolygonPour, R = WaffleRules;

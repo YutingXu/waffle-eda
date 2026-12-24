@@ -278,6 +278,13 @@ globalThis.WaffleKeymapPresets = (() => {
     ["⇧⌘1 / ⇧1 zoom to fit (Figma)","Shift+digit types a different character on each layout; ⌘0 fits."],
     ["F2 rename","Return renames, as in Finder."],["Move object, Move selection and Drag (M M, M S, M D)","No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar."],["Ctrl+W route, Ctrl+M measure, Ctrl+H select net","Altium-isms on Control; R, M and the palette replace them."]
   ];
+  // Altium's own single keys on a sheet that the Altium-style set leaves off.
+  const ALTIUM_LEFT_OFF=[
+    ["Home","Redraw with the pointer in the centre","Waffle draws continuously and zooms about the pointer. There is no command that only centres."],
+    ["Z","The Zoom menu","Waffle has no pop-up menu of zooms: the keys under View fit the document, the objects and the selection."],
+    ["O","The Options menu","There is no such menu: Preferences and the sheet's Properties hold the options."],
+    ["F3","Find the next text","Find lists every match at once, so there is no next one to go to."]
+  ];
   // The Modern palette takes focus immediately. Continue its actual key sequence in the input.
   function continuation(lead,start,state,canvas,hint){
     let table=K.table(),pending=start;
@@ -299,5 +306,5 @@ globalThis.WaffleKeymapPresets = (() => {
       pending=null;hint("");dispatch(K.firstPass(child.bindings,state,canvas));return true;
     };
   }
-  return {classic:CLASSIC,vscodeDecisions:VSCODE_DECISIONS,allegro:ALLEGRO,allegroDecisions:ALLEGRO_DECISIONS,modern:MODERN,newCommands:NEW_COMMANDS,modernWhy:MODERN_WHY,modernLeftOff:MODERN_LEFT_OFF,continuation};
+  return {classic:CLASSIC,vscodeDecisions:VSCODE_DECISIONS,allegro:ALLEGRO,allegroDecisions:ALLEGRO_DECISIONS,modern:MODERN,newCommands:NEW_COMMANDS,modernWhy:MODERN_WHY,modernLeftOff:MODERN_LEFT_OFF,altiumLeftOff:ALTIUM_LEFT_OFF,continuation};
 })();
