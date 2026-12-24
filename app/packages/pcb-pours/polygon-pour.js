@@ -11731,7 +11731,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Following a drag repaints the pours every frame. That costs about 5 ms a frame on the 25.6k
   // board (580k pour vertices), so "live" follows only while the stored copper is at most
-  // DRAG_DRAW_MAX vertices (every real board measured); "always" follows regardless.
+  // DRAG_DRAW_MAX vertices; "always" follows regardless.
   const DRAG_DRAW_MAX=200000,vertexCount=new WeakMap();
   function pourVertices(doc){
     const pours=doc?.pcbDrawing?.pours;if(!Array.isArray(pours))return 0;
@@ -11739,11 +11739,15 @@ globalThis.WafflePolygonPour=(()=>{
     if(n===undefined){n=0;for(const r of pours)n+=Math.max(0,(WafflePCBPours.dataLength(r)*3/4-4*(r.count||1))/16);vertexCount.set(pours,n);}
     return n;
   }
+  // What the vertex cap allows this board. kept: its tile sessions, which show the copper of an edit until
+  // the exact refill lands and weigh more than the copper they redraw; drag: they also follow a drag, where
+  // the preference asks for it.
+  function tileUse(doc){const p=tilePref(),kept=p==="always"||pourVertices(doc)<=DRAG_DRAW_MAX;return {kept,drag:kept&&(p==="always"||p==="live")};}
   // Start (or restart) the sessions for the host's board.
   async function tileRebuild(){
     if(!editorVisible()||tiles.building)return;
     const H=live.host,doc=H?.doc?.();if(!doc||doc.kind!=="pcb"||doc.pcbDrawing?.sourceFill){tiles.state=null;return;}
-    if(!polygons(doc).length||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
+    if(!polygons(doc).length||!tileUse(doc).kept||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
     const defs=H.defs(),rev=H.revision(),options={project:H.project?.()};
     const J=journalOf(),at=(J?.recordedChanges?.(doc)??J?.changed?.(doc))?.seq,outer=J?.outer?.();
     const pours=doc.pcbDrawing?.pours,mirror=canMirrorBoard(doc,options.project),token={doc};
@@ -11828,6 +11832,8 @@ globalThis.WafflePolygonPour=(()=>{
   function dropTileWorker(){
     forgetTilePreview();
     tiles.worker?.terminate();tiles.worker=null;tiles.bare=false;
+    // No reply comes now: a build an edit had set aside may still wait for one, and holds its board until told.
+    const waiting=[...tiles.waiters.values()];tiles.waiters.clear();for(const f of waiting)f({error:"worker"});
   }
   // Unkeyed or pour items cannot update an active tile session in place.
   function isKeyedTileItem(st,doc,id){
@@ -11836,7 +11842,7 @@ globalThis.WafflePolygonPour=(()=>{
     return !!item&&keyedItem(item)&&item.kind!=="polygon";
   }
   function mirrorTileBoard(doc,project){
-    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project))return false;
+    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project)||!tileUse(doc).kept)return false;
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null||r.polygon==null)&&
       !WaffleCopper.unverified(drawing)?.length&&!queryPending(doc,{project});
@@ -11947,8 +11953,18 @@ globalThis.WafflePolygonPour=(()=>{
     const defs=H.defs(),options={project:H.project?.()};
     let st=tiles.state;
     const mirror=tiles.recorded?.st===st&&tiles.recorded?.mirror&&tiles.recorded.current();
-    if(st&&(st.doc!==doc||!mirror&&st.gk!==globalKey(doc,defs,options))){st=tiles.state=null;clearPatches();}
-    if(!st){if(!tiles.building)tileRebuild();if(live.deferred){live.deferred=false;schedule();}return;}
+    if(st&&(st.doc!==doc||!tileUse(doc).kept||!mirror&&st.gk!==globalKey(doc,defs,options))){st=tiles.state=null;clearPatches();}
+    if(!st){
+      if(!tiles.building)tileRebuild();
+      // Refused (this board keeps no sessions): nothing is left to diff.
+      // (So what waited for a pass to end has none to wait for.)
+      if(!tiles.building){
+        tiles.quick=tiles.full=false;tiles.only=null;
+        const s=tiles.settle;if(s&&!tiles.busy){tiles.settle=null;tileSettled(s.doc,s.rev);}
+      }
+      if(live.deferred){live.deferred=false;schedule();}
+      return;
+    }
     if(tiles.recorded&&(tiles.recorded.st!==st||!tiles.recorded.current()))tiles.recorded=null;
     // Order: the quick pass, then a drag frame's items, then the full pass (idle).
     const quick=!!tiles.quick,record=!quick&&tiles.recorded?.st===st?tiles.recorded:null;
@@ -12051,6 +12067,13 @@ globalThis.WafflePolygonPour=(()=>{
       clearPatches([...tiles.patches].filter(([,pt])=>pt.doc===doc).map(([id])=>id));
       return;
     }
+    // This copper took the board over the cap: its sessions and their worker go (a pass in flight ends first;
+    // a build under way is told its worker is gone).
+    if(!tileUse(doc).kept){
+      if(tiles.busy){forgetTilePreview();tiles.settle={doc,rev};}
+      else dropTileWorker();
+      return;
+    }
     // A drag moves items in place without a new revision: the patches show the dragged copper, the stored
     // copper does not. The drop's edit (or its "no change" frame) settles them.
     if(H.drag?.()?.before)return;
@@ -12081,10 +12104,9 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(!tiles.dragging)tiles.dragRevision=H.revision?.();
     tiles.dragging=true;
-    const doc=H.doc?.(),pref=tilePref();
+    const doc=H.doc?.();
     if(dragVisible(doc)&&!tiles.busy)tileSchedule(H.selection?.()||[]);
-    else if(!tiles.off&&!tiles.state&&!tiles.building&&doc&&
-      (pref==="always"||pref==="live"&&pourVertices(doc)<=DRAG_DRAW_MAX)&&canMirrorBoard(doc,H.project?.()))tileRebuild();
+    else if(!tiles.off&&!tiles.state&&!tiles.building&&doc&&tileUse(doc).drag&&canMirrorBoard(doc,H.project?.()))tileRebuild();
     tiles.dragLoop=(globalThis.requestAnimationFrame||(f=>setTimeout(f,16)))(dragTick);
   }
   function dragWatch(){
@@ -12093,8 +12115,8 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Pours stay visible while dragging when the tiles follow the part (canvas.js asks).
   function dragVisible(doc){
-    const p=tilePref(),st=tiles.state;
-    return !tiles.off&&liveMode()==="live"&&(p==="always"||p==="live"&&pourVertices(doc)<=DRAG_DRAW_MAX)&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
+    const st=tiles.state;
+    return !tiles.off&&liveMode()==="live"&&tileUse(doc).drag&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
   }
   globalThis.WaffleNavCommon?.ready?.(attachLive);
 
@@ -12128,7 +12150,7 @@ globalThis.WafflePolygonPour=(()=>{
   return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
-      get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},
+      get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.waiters.size;},
       // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},

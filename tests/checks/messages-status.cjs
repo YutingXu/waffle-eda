@@ -33,8 +33,7 @@ let drcStatus = null;
 let startPageOpen = false;
 globalThis.WaffleChecks = {
   on(fn) { checkListeners.add(fn); return () => checkListeners.delete(fn); },
-  problemReport() { return {revision: 1, stamp: 1, active: [], waived: [], stale: []}; },
-  title: k => k
+  problemReport() { return {revision: 1, stamp: 1, active: [], waived: [], stale: []}; }
 };
 globalThis.WaffleDRCView = {status: () => drcStatus};
 globalThis.WaffleStartPage = {isOpen: () => startPageOpen};

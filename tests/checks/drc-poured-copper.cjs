@@ -44,7 +44,7 @@ test("copper of another net in a pour or in an imported region is a short, one f
     [region("A", [4, 4, 8, 6]), region("A", [10, 4, 14, 6]), region("GND", [20, 2, 28, 8], {polygon: "gnd"}), region("A", [32, 4, 36, 6])]);
   assert.deepEqual(poured(b).filter(v => v.type === "short").map(says), ["short null t A+B Top", "short null t A+B Top", "short gnd t B+GND Top"]);
   assert.deepEqual(poured(b).filter(v => v.type === "pourClearance").map(says), ["pourClearance null t A+B Top", "pourClearance null t A+B Top", "pourClearance gnd t B+GND Top"]);
-  const keys = poured(b).map(v => WaffleChecks.fromDRC(v, b.d.id).key);
+  const keys = poured(b).map(v => WaffleDRCFindings.fromDRC(v, b.d.id).key);
   assert.equal(new Set(keys).size, keys.length, "each has a key of its own");
   setRule(b, "short", {allowed: true});
   assert.deepEqual(poured(b).map(v => v.type), Array(3).fill("pourClearance"), "allowed by the Short-Circuit rule");
@@ -115,7 +115,7 @@ test("copper in one box is told apart by its outline", () => {
   assert.deepEqual(poured(board(ends, [half("", upper), half("", lower)])).filter(v => v.type === "short").map(says), ["short null a A+B Top"]);
   const b = board([track("b", "B", [[4.5, 5], [8.8, 5]])], [half("A", upper), half("A", lower)]), found = poured(b);
   assert.deepEqual(found.map(says), ["pourClearance null b A+B Top", "pourClearance null b A+B Top", "short null b A+B Top", "short null b A+B Top"]);
-  assert.equal(new Set(found.map(v => WaffleChecks.fromDRC(v, b.d.id).key)).size, 4);
+  assert.equal(new Set(found.map(v => WaffleDRCFindings.fromDRC(v, b.d.id).key)).size, 4);
 });
 
 test("a split plane keeps the clearance of the plane filled last, as its fill does", () => {
@@ -179,7 +179,7 @@ test("a waiver holds after a repour, on a pour and on copper with none, and cove
   b.d.pcbDrawing.pours = b.d.pcbDrawing.pours.filter(r => r.polygon).concat(JSON.parse(JSON.stringify(loose)));
   assert.deepEqual(split().waived.map(x => says(x.violation)), [near, first].map(says));
   assert.ok(split().active.some(v => v.copper === second.copper && v.type === "short"), "the other region's short is not waived");
-  const all = poured(b), kept = WaffleWaivers.match(b.p, all.map(v => WaffleChecks.fromDRC(v, b.d.id)));
+  const all = poured(b), kept = WaffleWaivers.match(b.p, all.map(v => WaffleDRCFindings.fromDRC(v, b.d.id)));
   assert.equal(kept.active.length + kept.waived.length, all.length);
 });
 
@@ -188,7 +188,7 @@ test("a waiver made before such copper was named still covers it, and not a pair
   const old = v => { const {copper, regions, ...rest} = v; return rest; }, is = what => poured(b).find(what);
   WaffleDRCWaivers.add(b.d, old(is(v => v.otherId === "t")));
   WaffleDRCWaivers.add(b.d, is(v => v.what === "Polygon clearance"));
-  const waived = list => list.map(x => says(x.violation || x.raw || x)).sort(), rows = poured(b).map(v => WaffleChecks.fromDRC(v, b.d.id));
+  const waived = list => list.map(x => says(x.violation || x.raw || x)).sort(), rows = poured(b).map(v => WaffleDRCFindings.fromDRC(v, b.d.id));
   assert.deepEqual(waived(WaffleDRCWaivers.split(b.d, poured(b)).waived), ["pourClearance null t A+B Top", "pourClearance p null GND Top"]);
   assert.deepEqual(WaffleDRCWaivers.split(b.d, poured(b)).active.map(v => v.regions), [true]);
   assert.equal(WaffleWaivers.match(b.p, rows).waived.length, 2);
@@ -210,11 +210,11 @@ test("a finding that only copper with no pour is in can be waived, also after sa
   const kinds = list => list.map(v => v.type + " " + v.subject.nets.join("+")).sort(), found = poured(b);
   const every = ["boardOutlineClearance A", "pourClearance A+B", "pourClearance C", "pourClearance D", "short C+D"];
   assert.deepEqual(kinds(found), every);
-  assert.ok(found.every(v => v.id == null && v.otherId == null && WaffleDRCWaivers.canWaive(v) && WaffleWaivers.canWaive(v)));
-  const [first, ...rest] = found, rows = b => poured(b).map(v => WaffleChecks.fromDRC(v, b.d.id));
+  assert.ok(found.every(v => v.id == null && v.otherId == null && WaffleDRCWaivers.canWaive(v)));
+  const [first, ...rest] = found, rows = b => poured(b).map(v => WaffleDRCFindings.fromDRC(v, b.d.id));
   WaffleDRCWaivers.add(b.d, first, {note: "intended"});
   assert.deepEqual(WaffleDRCWaivers.split(b.d, poured(b)).waived.map(x => x.violation.copper), [first.copper], "one waiver covers one finding");
-  for (const v of rest) WaffleWaivers.waive(b.p, WaffleChecks.fromDRC(v, b.d.id), {});
+  for (const v of rest) WaffleWaivers.waive(b.p, WaffleDRCFindings.fromDRC(v, b.d.id), {});
   const again = require("../support/native-cad.cjs").nativeRoundTrip(b.p), saved = {p: again, d: again.documents.find(d => d.kind === "pcb"), defs: b.defs};
   for (const x of [b, saved]) {
     assert.deepEqual(kinds(WaffleDRCWaivers.split(x.d, poured(x)).waived.map(w => w.violation)), every);

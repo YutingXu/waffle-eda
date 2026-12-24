@@ -2,7 +2,7 @@
 // DRC waivers: violations a reviewer has accepted, saved with the board (doc.drcWaivers).
 //
 // Since the unified checks (docs/design/unified-rules-and-checks.md §2.5) this is the board-side alias
-// of app/waivers.js (WaffleWaivers), which holds the model; the API below is unchanged.
+// of kernel/findings/waivers.js (WaffleWaivers), which holds the model and takes findings; this API takes DRC violations.
 // Context menu on a DRC marker › Waive… stores a waiver: the rule (type and name), the IDs of the
 // objects, an optional note, a signature of each object and, for a measured violation, the value
 // waived. It holds while the value is no worse ("while-not-worse"; one of an unmeasured violation holds
@@ -21,24 +21,27 @@
 //   stale(doc, violations?)       -> waivers that no longer hold; prune(doc, violations?) removes them (explicitly)
 //   canWaive(violation)           -> true when the violation names an object, or poured copper without a polygon
 //   reportSection(waived, unit)   -> HTML section for a DRC report
+if (!globalThis.WaffleDRCFindings && typeof require === "function") require("./drc-findings.js");
 globalThis.WaffleDRCWaivers = (() => {
   const W = () => globalThis.WaffleWaivers, NOTE = 500;
   const ids = v => [...new Set([v?.id, v?.otherId].filter(x => typeof x === "string" && x))].sort();
   function canWaive(v) {return !!v && !!v.type && (ids(v).length > 0 || !!v.copper);}
   const all = doc => Array.isArray(doc?.drcWaivers) ? doc.drcWaivers.filter(w => W().validBoard(w)) : [];
   const scope = doc => ({documents:[doc]});
+  const findings = (doc, violations) => (violations || []).map(v => globalThis.WaffleDRCFindings.fromDRC(v, doc)).filter(Boolean);
+  const matched = (doc, violations) => W().match(scope(doc), findings(doc, violations), {doc});
   // What add(), remove() and keep() write, for the edit around them: the board's list of waivers.
   const touched = doc => W().touched(null, doc);
   function add(doc, v, {note = "", holds} = {}) {
     if (!doc || doc.kind !== "pcb") throw Error("Waivers belong to a PCB layout.");
     if (!canWaive(v)) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
-    return W().waive(scope(doc), v, {note, holds, doc});
+    return W().waive(scope(doc), findings(doc, [v])[0], {note, holds, doc});
   }
   function remove(doc, which) {return Array.isArray(doc?.drcWaivers) ? W().remove(scope(doc), which) : 0;}
   // Each waiver as saved, plus current (every object unchanged), holds and state (holds / stale / unused
   // against the given violations; without them, only what the objects say).
   function list(doc, violations) {
-    const P = scope(doc), m = W().match(P, violations || [], {doc}), recs = new Map(m.records.map(r => [r.id, r]));
+    const m = matched(doc, violations), recs = new Map(m.records.map(r => [r.id, r]));
     return all(doc).map(w => {
       const r = recs.get(w.id), current = w.objects.every(id => doc.items.some(i => i.id === id && W().signatures(doc, i).includes(w.geometry[id])));
       // type and rule: what the MCP drc_waivers tool has always listed (the rule type, from the check id).
@@ -52,14 +55,14 @@ globalThis.WaffleDRCWaivers = (() => {
     // (a short also by the ids of its island's one short of earlier versions, which a waiver may name)
     const named = new Set(ws.flatMap(w => w.objects.length ? w.objects : w.copper)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId) || named.has(v.copper) || v.subject?.island?.some(id => named.has(id))));
     if (!candidates.length) return {active:violations, waived:[]};
-    const m = W().match(scope(doc), candidates, {doc}), hit = new Map(m.waived.map(x => [x.violation, x.waiver]));
+    const hit = new Map(matched(doc, candidates).waived.map(x => [x.violation.raw, x.waiver]));
     const active = [], waived = [];
     for (const v of violations) { const w = hit.get(v); if (w) waived.push({violation:v, waiver:w}); else active.push(v); }
     return {active, waived};
   }
   function stale(doc, violations) {
     if (!all(doc).length) return [];
-    const m = W().match(scope(doc), violations || [], {doc}), gone = new Set(m.stale.map(r => r.id));
+    const gone = new Set(matched(doc, violations).stale.map(r => r.id));
     return all(doc).filter(w => gone.has(w.id));
   }
   // Removes stale and malformed waivers: only on an explicit request (Remove Stale Waivers), never after an edit.
@@ -167,9 +170,9 @@ globalThis.WaffleDRCWaivers = (() => {
       const close = {label:"Close", role:"dismiss"};
       if (!rows.length) return {body:[K.empty({title:"No violations are waived on this board", text:"Right-click a DRC marker and choose Waive… to waive it."})], status:null, actions:[close]};
       const items = rows.map((w, n) => {
-        const actions = [], what = (w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", "));
+        const actions = [], what = (w.rule || globalThis.WaffleFindings.title(w.check)) + " · " + (w.title || w.objects.join(", "));
         if (w.state === "stale") actions.push(named(K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
-          const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
+          const v = findings(doc, shownNow).find(x => x.key === w.key || x.keys?.includes(w.key));
           if (!edit(() => W().keep(scope(doc), w.id, v), "Waiver kept at today's value.")) return;
           rows = rows.map(x => x === w ? {...x, state:"holds"} : x); render(n);
         }}), "Keep waiver for " + what));

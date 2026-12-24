@@ -8,7 +8,7 @@ for (const m of ["model","nav-common","spatial","connectivity","rules","drc","ch
 const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, rules = globalThis.WaffleRules;
 // The findings the view gave a Problems row.
 let rowsMade = 0;
-{const K = globalThis.WaffleChecks; globalThis.WaffleChecks = {...K, fromDRC(...args) {rowsMade++; return K.fromDRC(...args);}};}
+{const K = globalThis.WaffleDRCFindings; globalThis.WaffleDRCFindings = {...K, fromDRC(...args) {rowsMade++; return K.fromDRC(...args);}};}
 const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
 const timers = new Map(), jobs = new Map(), events = new Map(), repaints = [], camera={cx:0,cy:0,scale:12};
 const material=WaffleGeometryMaterial, certs=WaffleDRCCerts;
