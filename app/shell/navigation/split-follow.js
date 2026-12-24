@@ -432,8 +432,7 @@ globalThis.WaffleSplitFollow = (() => {
     host.registerAction("split-counterpart", counterpart);
     host.registerAction("split-follow", () => {
       if (!pair()) {
-        const key = globalThis.WaffleKeymap?.hintFor?.("split-counterpart", host.doc().kind);
-        host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with schematic or board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
+        host.info(follow ? "Follow works in a schematic and board split. [{split-counterpart} opens it.|Use Window › Split with schematic or board.]" : "Follow will show clicks in the other pane once a schematic | board split is open.");
         setFollow(!follow, true); return;
       }
       setFollow(!follow);

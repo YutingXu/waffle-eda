@@ -89,13 +89,24 @@ test("45° ray from the last anchor", () => {
   F.frame(null, false);
 });
 
-test("Space policy: Altium by default, swapped by the preference", () => {
-  assert.equal(F.spaceAction("route-bend"), "route-bend");
-  assert.equal(F.spaceAction("route-mode"), "route-mode");
-  prefs["routing.spaceCyclesCorner"] = true;
-  assert.equal(F.spaceAction("route-bend"), "route-mode");
-  assert.equal(F.spaceAction("route-mode"), "route-bend");
-  delete prefs["routing.spaceCyclesCorner"];
+// (What the two keys do then is the key map's: tests/editor/keymap.cjs.)
+test("Space three times offers to cycle the corner style, once, and only where that exchanges the two keys", () => {
+  const space = {code: "Space", key: " "}, offers = [], stored = [], set = {keymap: globalThis.WaffleKeymap, document: globalThis.document, storage: Object.getOwnPropertyDescriptor(globalThis, "localStorage")};
+  let mode = "route-mode";
+  globalThis.WaffleKeymap = {resolve: () => mode, stateOf: s => s};
+  globalThis.document = {getElementById: id => { offers.push(id); return null; }};
+  Object.defineProperty(globalThis, "localStorage", {configurable: true, writable: true, value: {getItem: () => null, setItem: (...a) => stored.push(a)}});
+  const tap = (n, action = "route-bend", e = space) => { for (; n; n--) { T += 100; F.spaceTapped(action, e); } return offers.length; };
+  try {
+    prefs["routing.spaceCyclesCorner"] = true; assert.equal(tap(4), 0, "it is on already"); delete prefs["routing.spaceCyclesCorner"];
+    mode = "route-bend"; assert.equal(tap(4), 0, "Shift+Space turns the corner in this set"); mode = "route-mode";
+    assert.equal(tap(4, "route-mode"), 0); assert.equal(tap(4, "route-bend", {...space, shiftKey: true}), 0); assert.equal(tap(4, "route-bend", {code: "Slash", key: "/"}), 0);
+    assert.equal(tap(2), 0); T += 4000; assert.equal(tap(2), 0, "three within three seconds");
+    assert.equal(tap(1), 1); assert.equal(stored.length, 1); assert.equal(tap(5), 1, "once");
+  } finally {
+    globalThis.WaffleKeymap = set.keymap; globalThis.document = set.document;
+    if (set.storage) Object.defineProperty(globalThis, "localStorage", set.storage); else delete globalThis.localStorage;
+  }
 });
 
 const preview = (pushed, extra = {}) => ({preview: [{points: [[0, -2], [2, -2]], width: .25, layer: "Top", head: true}], vias: [], pushed, hidden: pushed.map(p => p.id), corner: "45", status: "pushed", ...extra});

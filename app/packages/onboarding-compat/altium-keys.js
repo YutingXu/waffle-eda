@@ -285,8 +285,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function netClick() {
     const p = host.pointer(), d = host.doc(), hit = p && host.hitAt(p), net = hit ? X()?.targetAt(d, host.defs(), hit, p)?.net || "" : "";
     if (net) {
-      const clear = globalThis.WaffleKeymap?.hintFor("query-clear", d.kind);
-      host.setHighlight(net); host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
+      host.setHighlight(net); host.info("Net " + net + " highlighted. [{query-clear} or a click|A click] on empty canvas clears it.");
     }
     else if (hit) host.info("This object is not on a net.");
     else if (host.clearHighlight()) host.info("Net highlight cleared.");
