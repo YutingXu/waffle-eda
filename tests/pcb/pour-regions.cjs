@@ -235,6 +235,14 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   assert.match(unknown.warning, whole); near(area(of(unknown.b, "in")), 26 * 36, .02, "nor in a region of a stack the board does not have");
   assert.deepEqual(stale(unknown.b), []);
 
+  // Of regions that leave a part of the board out, one too far off to be signed does not move the copper either.
+  const far = board([pour("top", "Top", {}, rect(2, 2, 58, 11))], {lines: [[[37, 0], [21, 40]], [[0, 26], [60, 25]]], flexAt: [[55, 3]]});
+  far.d.outline = rect(0, 0, 80, 40); S.touch(far.d); fill(far);
+  const kept = JSON.stringify(of(far, "top"));
+  RF.assignStack(far.d, RF.regionsResolved(far.d).regionAt([55, 37]).id, "flex");
+  assert.deepEqual(stale(far), []); fill(far);
+  assert.equal(JSON.stringify(of(far, "top")), kept, "copper that does not read stale is the copper a repour gives");
+
   // An outline made longer after the split: the added part is in no region.
   const date = new Date("2025-01-01T00:00:00Z"), long = board([pour("in", "Inner 1", {}, rect(2, 2, 78, 38)), pour("left", "Top", {}, rect(2, 2, 12, 38))]), told = [];
   const says = () => WaffleFabOutputs.build(long.p, long.d, {date}).warnings.filter(w => whole.test(w)), rows = () => WafflePourManager.rows(long.d, long.defs, {project: long.p});

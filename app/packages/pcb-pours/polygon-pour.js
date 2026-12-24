@@ -4139,23 +4139,24 @@ globalThis.WafflePolygonPour=(()=>{
     if(B.error)return {error:"The board regions cannot be read ("+B.error+"), so the pour cannot tell where "+P.layer+" exists."};
     const W=workBox(doc,P.outline),{poly,board,work}=W,c=P.boardClearance,layer=WaffleLayers.keyed(P.layer);
     if(!(work[0]<work[2]&&work[1]<work[3]))return null;
-    const has=r=>!r.lost&&r.layers.has(layer),lacking=B.regions.filter(r=>!has(r));
+    // Only the regions in reach of the pour: they are what it signs, so one far away must not move a joined corner.
+    const reach=clipBox(work,c+1),regions=B.regions.filter(r=>areaOverlaps(boxOf(r.points.flat()),reach));
+    const has=r=>!r.lost&&r.layers.has(layer),lacking=regions.filter(r=>!has(r));
     const meets=({outline})=>meetsEdge(outline,P,W);
     let islands=lacking.map(r=>({outline:r.points,holes:[]})),doubt=[];
     // Regions that do not tile the board: what none of them covers has no layer either. Each region is
     // taken SAFE larger, so that two whose shared border was rounded apart leave no slit. The regions
     // without the layer are joined: where two of them overlap, the edge of one is no end of the layer.
     if(!B.whole){
-      const [x0,y0,x1,y1]=clipBox(work,c+1),box=[x0,y0,x1,y0,x1,y1,x0,y1],rings=(rs,d)=>rs.map(r=>offsetRing(forwards(r.points.flat()),d,P.arcApproximation)).filter(Boolean),without=rings(lacking,0);
-      const gaps=booleanMm([[box],[board||box],rings(B.regions,SAFE)],w=>w[0]!==0&&w[1]!==0&&w[2]===0).filter(wideIsland);
+      const [x0,y0,x1,y1]=reach,box=[x0,y0,x1,y0,x1,y1,x0,y1],rings=(rs,d)=>rs.map(r=>offsetRing(forwards(r.points.flat()),d,P.arcApproximation)).filter(Boolean),without=rings(lacking,0);
+      const gaps=booleanMm([[box],[board||box],rings(regions,SAFE)],w=>w[0]!==0&&w[1]!==0&&w[2]===0).filter(wideIsland);
       islands=[...union(without),...gaps];
-      doubt=[...gaps,...booleanMm([without,rings(B.regions.filter(has),0),[board||box]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).filter(wideIsland),...B.regions.filter(r=>r.lost).map(r=>({outline:r.points}))];
+      doubt=[...gaps,...booleanMm([without,rings(regions.filter(has),0),[board||box]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).filter(wideIsland),...regions.filter(r=>r.lost).map(r=>({outline:r.points}))];
     }
     islands=islands.filter(meets);
     if(!islands.length)return null;
-    const reach=clipBox(work,c+1);
     return {islands,uncertain:doubt.some(meets),signed:B.whole?islands.map(i=>i.outline):
-      B.regions.filter(r=>areaOverlaps(boxOf(r.points.flat()),reach)).map(r=>[has(r),r.points])};
+      regions.map(r=>[has(r),r.points])};
   }
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
     layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
