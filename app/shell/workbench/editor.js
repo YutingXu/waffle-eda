@@ -2293,10 +2293,6 @@
       if(openLib){libraryTarget=target;const d=A.preferredDocument(project,target,current);if(d&&d.id!==current)selectDocument(d.id);}
     }
   }
-  // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
-  // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
-  // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
-  // sameRevision: the design is as it was, only its copper refilled, as a refill in this window leaves it.
   // Layer names that no layer has, told once when a project opens.
   const layersTold=new WeakSet();
   function tellLayers(){
@@ -2304,6 +2300,10 @@
     layersTold.add(owner);
     if(notes.length)WaffleLazy.need("WaffleMessages").then(M=>{if(project===owner)M.show(navHost,{title:"Layers",group:"Layers",messages:notes.map(text=>({class:"Warning",source:"Layers",text}))});},e=>info(e.message));
   }
+  // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
+  // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
+  // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
+  // sameRevision: the design is as it was, only its copper refilled, as a refill in this window leaves it.
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,sameRevision=false,nextStarter=false}={}){
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
     // (Before the modules let go of the old project, so that what ends is named.)
