@@ -402,6 +402,9 @@ test("a query of a region's edges gives each edge near a box once, by columns", 
   assert.deepEqual(seen, ["0:0", "0:3", "0:2", "1:0", "1:3", "1:2", "1:1", "0:1"]);
   grid.query([3, 3, 4.5, 4.5], (r, i) => { seen.push(r + ":" + i); });
   assert.deepEqual(seen.slice(8), ["1:0", "1:3"]);
+  const many = Float64Array.from(Array.from({length: 700}, (_, k) => [k < 350 ? k * .02 : 7 - (k - 350) * .02, k < 350 ? 0 : 5]).flat()), all = [];
+  P.edgeGrid([many], 1).query([-1, -1, 8, 6], (r, i) => { all.push(i); });
+  assert.deepEqual(all.sort((a, b) => a - b), Array.from({length: 700}, (_, k) => k), "however many there are");
 });
 
 test("invalid matrix entries and measured zero scopes stay on the existing pair path", () => {

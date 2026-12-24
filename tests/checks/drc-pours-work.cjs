@@ -200,8 +200,8 @@ function inARow() {
     b.check("a refill", [], 40020143, .01);
   }
   // Round voids in a sheet, and objects: few on a large sheet with copper crowded near them, three among 100,000 edges,
-  // many in one cell, one that covers the board.
-  const sheet = (name, items, one, main, [edges, size] = [20000, 100]) => {
+  // many in one cell, some in two corners, one that covers the board.
+  const sheet = (name, items, one, main, [edges, size] = [20000, 100], share = 1) => {
     const n = Math.ceil(Math.sqrt(edges / 40)), pitch = size / n, voids = [], wide = size > 200;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const at = (k, near) => wide ? 400 * (k % 3) + 8 + (Math.floor(k / 3) + .5) * .6 : (k + .5) * pitch, q = wide ? .25 : pitch * .4;
@@ -212,14 +212,25 @@ function inARow() {
     b.check("the whole check", [], whole);
     assert.equal(b.check("one moved", b.move(one), single).mode, "incremental");
     pour(1)(b.doc);
-    b.check("a refill that changes the outline", [], refill);
-    assert.equal(b.check("all moved", b.moveAll(), all).objects, items.length);
+    b.check("a refill that changes the outline", [], refill, share);
+    assert.equal(b.check("all moved", b.moveAll(), all, share).objects, items.length);
+    return b;
   };
   const big = {id: "big", kind: "track", layer: "Top", net: "SIG", width: 80, points: [[0, 50], [100, 50]]}, apart = n => Array.from({length: n}, (_, k) => via("v" + k, 400 * (k % 3) + 3, 400 * Math.floor(k / 3) + 3));
-  sheet("nine objects far apart", apart(9), "v0", [621033, 114, 20066, 20066], [60000, 900]);
+  // (and the map of where they lie is no larger for it)
+  const array = globalThis.Float64Array;
+  let longest = 0;
+  globalThis.Float64Array = new Proxy(array, {construct(made, args) { const a = new made(...args); if (new Error().stack.includes("reachOf")) longest = Math.max(longest, a.length); return a; }});
+  try { sheet("nine objects far apart", apart(9), "v0", [621033, 114, 20066, 20066], [60000, 900]); } finally { globalThis.Float64Array = array; }
+  assert.ok(longest > 0 && longest < 2000, "the longest array of the map: " + longest);
   sheet("eight objects far apart", apart(8), "v0", [621031, 114, 17478, 17478], [60000, 900]);
   sheet("three objects", [via("a", 10, 10), via("b", 90, 90), via("c", 50, 50)], "a", [841282, 551, 3773, 3773], [100000, 100]);
   sheet("tiny vias in one cell", Array.from({length: 4000}, (_, k) => via("v" + k, 50 + (k % 64) * .001, 50 + (k >> 6) * .001, {diameter: .02, drill: .01})), "v7", [487974, 680, 2712002, 2712002]);
+  {
+    const corners = sheet("objects in two corners", Array.from({length: 200}, (_, k) => via("v" + k, (k < 100 ? 5 : 85) + k % 10, (k < 100 ? 5 : 85) + Math.floor(k / 10) % 10)), "v0", [206102, 1092, 239436, 239173], [20000, 100], .1);
+    corners.doc.items = corners.doc.items.map(i => i.kind === "polygon" ? i : {...i, x: 100 - i.x});
+    corners.check("all moved to the other corners", corners.doc.items.slice(1).map(i => i.id), 239173, .1);
+  }
   sheet("an object over the board", [big], "big", [188114, 50173, 50173, 50173]);
   sheet("an object over the board, and vias", [big, ...Array.from({length: 40}, (_, k) => via("v" + k, 5 + 2 * k, 50 + k % 5))], "big", [191399, 50173, 90147, 90140]);
   // A crowded board, where most of what is gained lies: at most this share of the operations before.

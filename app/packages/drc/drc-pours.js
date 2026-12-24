@@ -61,12 +61,13 @@ globalThis.WaffleDRCPours = (() => {
           grid.insert(count++, y0, x0, y1, x1);
         }
       }
-      if (seen.length < count) { seen = new Int32Array(ringOf.length); stamp = 0; }
+      if (seen.length < count) seen = new Int32Array(ringOf.length); else seen.fill(0, 0, count);
+      stamp = 0;
       return rings;
     }
     // Each edge once per query, in the cells' order (columns, then rows) and each cell's in the rings' order.
     function query(b, fn) {
-      if (++stamp === 0x7fffffff) { seen.fill(0); stamp = 1; }
+      stamp++;
       visit = fn;
       grid.walk(b[1], b[0], b[3], b[2], once);
       visit = null;
@@ -159,29 +160,28 @@ globalThis.WaffleDRCPours = (() => {
     return {start, add, answer, has, get held() { return xs.length; }, get looks() { return looks; }};
   }
   // Where the boxes of a check are, asked of each ring and edge of a region: hits(x0, y0, x1, y1), whether bounds
-  // meet the grid cells of a box. Few boxes are compared each; many are marked on a coarse map, whose sums answer
-  // for any bounds at once (and then for some bounds that only pass near a box, which costs a look at an edge no
-  // query asks for). meets() is hits() for a ring's bounds: of up to SOME boxes a coarse yes is compared with each,
-  // for it costs a look at every edge of the ring.
+  // meet the grid cells of a box. The boxes are marked on a map, whose sums answer for any bounds at once: a coarse
+  // one when they lie far apart, which also says yes of some bounds that only pass near a box (that costs a look at
+  // an edge no query asks for). meets() is hits() for a ring's bounds: of up to SOME boxes a coarse yes is compared
+  // with each, for it costs a look at every edge of the ring.
   function reachOf(cell) {
     const at = v => Math.floor(v / cell);
     let n = 0, cells = new Float64Array(64), box = [0, 0, 0, 0], unit = 1, w = 0, h = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    let sum = new Int32Array(0), looks = 0;
-    const FEW = 8, SOME = 128, SIDE = 256;
+    let sum = new Float64Array(0), looks = 0;
+    const SOME = 128, SIDE = 256;
     const column = c => Math.floor((c - x0) / unit), line = c => Math.floor((c - y0) / unit);
     function hits(a, b, c, d) {
       const ax = at(a), ay = at(b), bx = at(c), by = at(d);
       if (ax > x1 || bx < x0 || ay > y1 || by < y0) return false;
-      if (n <= FEW) return among(ax, ay, bx, by);
       looks++;
-      const i0 = column(Math.max(ax, x0)), i1 = column(Math.min(bx, x1)) + 1, j0 = line(Math.max(ay, y0)), j1 = line(Math.min(by, y1)) + 1, W = w + 1;
-      return sum[j1 * W + i1] - sum[j0 * W + i1] - sum[j1 * W + i0] + sum[j0 * W + i0] > 0;
+      const i0 = column(Math.max(ax, x0)), i1 = column(Math.min(bx, x1)) + 1, j0 = line(Math.max(ay, y0)) * w, j1 = (line(Math.min(by, y1)) + 1) * w;
+      return sum[j1 + i1] - sum[j0 + i1] - sum[j1 + i0] + sum[j0 + i0] > 0;
     }
     function among(ax, ay, bx, by) {
       for (let k = 0; k < 4 * n; k += 4) { looks++; if (ax <= cells[k + 2] && bx >= cells[k] && ay <= cells[k + 3] && by >= cells[k + 1]) return true; }
       return false;
     }
-    const meets = (a, b, c, d) => hits(a, b, c, d) && (n <= FEW || unit === 1 || n > SOME || among(at(a), at(b), at(c), at(d)));
+    const meets = (a, b, c, d) => hits(a, b, c, d) && (unit === 1 || n > SOME || among(at(a), at(b), at(c), at(d)));
     function start() { n = 0; x0 = y0 = Infinity; x1 = y1 = -Infinity; }
     function add(b, by) {
       if (4 * n + 4 > cells.length) { const c = new Float64Array(2 * cells.length); c.set(cells); cells = c; }
@@ -190,25 +190,21 @@ globalThis.WaffleDRCPours = (() => {
       if (cells[k] < x0) x0 = cells[k]; if (cells[k + 1] < y0) y0 = cells[k + 1]; if (cells[k + 2] > x1) x1 = cells[k + 2]; if (cells[k + 3] > y1) y1 = cells[k + 3];
     }
     function ready() {
-      // (the bounds of the boxes' cells, a little inside the last ones': an edge cut to them stays in its cells)
-      box = [x0 * cell, y0 * cell, (x1 + 1 - 1e-6) * cell, (y1 + 1 - 1e-6) * cell];
-      if (n <= FEW) return api;
+      box = [x0 * cell, y0 * cell, (x1 + 1) * cell, (y1 + 1) * cell];
       const side = Math.min(SIDE, 8 * Math.ceil(Math.sqrt(n)));
       unit = Math.max(1, Math.ceil(Math.max(x1 - x0 + 1, y1 - y0 + 1) / side));
-      w = column(x1) + 1; h = line(y1) + 1;
-      const W = w + 1, size = W * (h + 1);
-      if (sum.length < size) sum = new Int32Array(size); else sum.fill(0, 0, size);
-      // Corners first, then how many boxes cover each cell, then how many covered cells there are up to each.
+      w = column(x1) + 3; h = line(y1) + 3;
+      if (sum.length < w * h) sum = new Float64Array(w * h); else sum.fill(0, 0, w * h);
+      // The corners of each box, one line and column in. Summed once they say how many boxes cover each cell, and
+      // summed again how many of all cells up to each.
       for (let k = 0; k < 4 * n; k += 4) {
-        const i0 = column(cells[k]), i1 = column(cells[k + 2]) + 1, j0 = line(cells[k + 1]), j1 = line(cells[k + 3]) + 1;
-        sum[j0 * W + i0]++; sum[j0 * W + i1]--; sum[j1 * W + i0]--; sum[j1 * W + i1]++;
+        const i0 = column(cells[k]) + 1, i1 = column(cells[k + 2]) + 2, j0 = (line(cells[k + 1]) + 1) * w, j1 = (line(cells[k + 3]) + 2) * w;
+        sum[j0 + i0]++; sum[j0 + i1]--; sum[j1 + i0]--; sum[j1 + i1]++;
       }
-      for (let j = 0; j <= h; j++) for (let i = 1; i < W; i++) sum[j * W + i] += sum[j * W + i - 1];
-      for (let j = 1; j <= h; j++) for (let i = 0; i < W; i++) sum[j * W + i] += sum[(j - 1) * W + i];
-      for (let j = h; j > 0; j--) for (let i = w; i > 0; i--) sum[j * W + i] = sum[(j - 1) * W + i - 1] > 0 ? 1 : 0;
-      for (let i = 0; i < W; i++) sum[i] = 0;
-      for (let j = 1; j <= h; j++) { sum[j * W] = 0; for (let i = 1; i < W; i++) sum[j * W + i] += sum[j * W + i - 1]; }
-      for (let j = 2; j <= h; j++) for (let i = 1; i < W; i++) sum[j * W + i] += sum[(j - 1) * W + i];
+      for (let pass = 0; pass < 2; pass++) {
+        for (let k = 1; k < w * h; k++) if (k % w) sum[k] += sum[k - 1];
+        for (let k = w; k < w * h; k++) sum[k] += sum[k - w];
+      }
       return api;
     }
     const api = {start, add, ready, hits, meets, get box() { return box; }, get looks() { return looks; }};
@@ -503,8 +499,9 @@ globalThis.WaffleDRCPours = (() => {
   // Objects are keyed by item and rank among the item's copper objects (steps(): the object index),
   // and findings are ordered as steps() orders them: by their first violating region, then the first
   // grid cell of that region's scan holding the object, then the object's place on the board.
-  // keep: the longest list (edges, or cells of edges) the arrays of a run are kept with for the next run, at most 22 MB
-  // of them (two grids of 56 bytes an entry, 52 bytes an edge). Those of a board with larger regions are made once a run.
+  // keep: the longest list (edges, cells of edges, points asked) the arrays of a run are kept with for the next run, at
+  // most 20 MB of them (56 bytes a cell of the grid, 12 an edge, 53 a point, 32 a box). Those of a larger region are
+  // made once a run.
   function session({keep = 1 << 17} = {}) {
     // spare: the edge table and the map of boxes the last completed run read regions into. A run takes them, so one
     // begun while another is under way has its own. looks: the box comparisons the last completed run made to find

@@ -28,6 +28,8 @@ function between(p, q, r, s) {
 function gap(f, rings, need, cell) {
   let best = {d: Infinity, at: null};
   const covers = (x, y) => rings.reduce((odd, ring) => { for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ax, ay] = ring[i], [bx, by] = ring[j]; if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd; } return odd; }, false);
+  const inRing = (q, ring) => ring.reduce((odd, [ax, ay], i) => { const [bx, by] = ring[(i || ring.length) - 1]; return ay > q[1] !== by > q[1] && q[0] < (bx - ax) * (q[1] - ay) / (by - ay) + ax ? !odd : odd; }, false);
+  if (f.regions?.some(({outer, holes}) => inRing(rings[0][0], outer) && !holes.some(h => inRing(rings[0][0], h)))) return {d: 0, at: rings[0][0]};
   for (const p of f.pieces || [f]) {
     const [u, v] = p.boreAxis ? [p.boreAxis[0], p.boreAxis.at(-1)] : [p.at, p.at];
     const axis = q => { const dx = v[0] - u[0], dy = v[1] - u[1], l = dx * dx + dy * dy, t = l < 1e-18 ? 0 : Math.max(0, Math.min(1, ((q[0] - u[0]) * dx + (q[1] - u[1]) * dy) / l)), n = l < 1e-18 ? u : [u[0] + t * dx, u[1] + t * dy]; return {n, d: Math.hypot(q[0] - n[0], q[1] - n[1])}; };
@@ -107,14 +109,37 @@ function item(b) {
   const {r, doc} = b, id = "i" + b.n++, net = r.pick(NETS), region = r.pick(doc.pcbDrawing.pours), ring = r.pick(P0.contours(region)), i = r.int(ring.length >> 1), j = (i + 1) % (ring.length >> 1), t = r.pick([0, .5, r()]);
   // On an edge of the copper or a vertex of it, or up to a little beyond the clearance from there.
   const x = ring[2 * i] + t * (ring[2 * j] - ring[2 * i]) + r.pick([0, r.range(-1, 1)]), y = ring[2 * i + 1] + t * (ring[2 * j + 1] - ring[2 * i + 1]) + r.pick([0, r.range(-1, 1)]), layer = r.pick(["Top", "Bottom"]);
-  switch (r.int(6)) {
+  switch (r.int(8)) {
     case 0: return {id, kind: "via", layer: "Multi", net, x, y, diameter: .6, drill: r.pick([.3, .5])};
     case 1: return {id, kind: "track", layer, net, width: .2, points: [[x, y], [x + r.range(-3, 3), y + r.range(-3, 3)], [x + 1, y]]};
     case 2: return {id, kind: "track", layer, net, width: .3, points: [[x, y], [x, y]]};
     case 3: return {id, kind: "pad", number: "1", layer, net, x, y, w: r.range(.3, 2), h: r.range(.3, 2), angle: r.pick([0, 30, 45]), shape: r.pick(["rect", "round", "oval", "roundrect", "octagon"])};
     case 4: { const w = r.range(1, 3), h = r.range(1, 3); return {id, kind: "pad", number: "1", layer: "Multi", net, x, y, w, h, angle: r.pick([0, 45]), shape: r.pick(["rect", "round", "oval"]), plated: true, drill: Math.min(w, h) * r.pick([.3, .8]), ...(r() < .5 && {slotLength: Math.max(w, h) * .8, slotAngle: r.pick([0, 90])})}; }
+    case 5: return {id, kind: "track", layer, net, width: .2, points: [[x, y], [x + 2, y]], arc: true, sweep: 120, curve: 60};
+    // (an L of several convex pieces)
+    case 6: { const w = r.pick([1, -1]) * r.range(1, 3), h = r.range(1, 3); return {id, kind: "graphic", net, layer, closed: true, fill: true, width: 0, points: [[x, y], [x + w, y], [x + w, y + .4], [x + .4 * Math.sign(w), y + .4], [x + .4 * Math.sign(w), y + h], [x, y + h]]}; }
     default: return {id, kind: "part", def: "d", ref: "U" + b.n, x, y, angle: r.pick([0, 90, 45]), layer: r.pick(["Top", "Bottom"]), pinNets: {1: r.pick(NETS), 2: r.pick(NETS), 3: r.pick(NETS)}};
   }
+}
+// An edge a little nearer than the clearance, on each side of one via, wherever the cells of the search begin.
+{
+  const doc = Waffle.sheet("pcb", "sides"), rules = R.migrate({...R.defaults(), defaults: {...R.defaults().defaults, clearance: .2}});
+  let checks = 0;
+  for (let k = 0; k < 40; k++) for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const x = 20 + k * .05, y = 20 + k * .05, near = .3 + .185, at = (a, b) => [x + a * ux - b * uy, y + a * uy + b * ux];
+    doc.items = [P.make([[0, 0], [60, 0], [60, 60], [0, 60]], {id: "P", net: "GND", layer: "Top", clearance: .2}), {id: "v", kind: "via", layer: "Multi", net: "A", x, y, diameter: .6, drill: .3}];
+    doc.pcbDrawing = {...doc.pcbDrawing, pours: [P0.regionLike(null, [[at(near, -5), at(near + 9, -5), at(near + 9, 5), at(near, 5)]], "Top", "GND", {polygon: "P"})]};
+    const session = D.session(), ids = new Set(["v"]), items = new Map([["v", doc.items[1]]]);
+    let r;
+    for (let seq = 0; seq < 3; seq++) r = run(session.steps(doc, new Map(), rules, {key: "k", seq, changes: {ids, items}}));
+    assert.equal(r.mode, "incremental");
+    assert.deepEqual(text(r), plain({doc, defs: new Map(), rules}), "side " + [ux, uy] + " at " + x);
+    assert.equal(r.violations.length, 1); checks++;
+    items.set("v", {...doc.items[1], net: "GND"});
+    const own = run(session.steps({...doc, items: [doc.items[0], items.get("v")]}, new Map(), rules, {key: "k", seq: 3, changes: {ids, items}}));
+    assert.deepEqual([own.violations.length, own.checked], [0, 1], "copper of the pour's own net: the region counts as checked");
+  }
+  console.log("ok - an edge just inside the clearance is found on every side (" + checks + ")");
 }
 const totals = {findings: 0, holes: 0, full: 0, incremental: 0};
 for (let seed = 1; seed <= 90; seed++) {
