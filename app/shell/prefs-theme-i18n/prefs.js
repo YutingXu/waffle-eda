@@ -4,17 +4,16 @@
 //   WafflePrefs.get("pcb.smartGuides")      -> value (or the default)
 //   WafflePrefs.get()                       -> every value
 //   WafflePrefs.set("pcb.hud", true)        WafflePrefs.set({"general.units": "mil", ...})
-//   WafflePrefs.on(fn)                      fn({key, value, old}) after each change; returns off()
+//   WafflePrefs.on(fn)                      fn({key, value, old, remote: another window's}) after each change; returns off()
 //   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."
 //   WafflePrefs.exportJSON() / importJSON(text)   WafflePrefs.reset(keys?)
 //   WafflePrefs.registerPage({id, title, order, keywords, render(container, api)})
 //     render may return a cleanup, run when its body is discarded; a search renders into a detached one
 //   WafflePrefs.open(pageId?)               WafflePrefs.openStartPage()
 //
-// Storage: one versioned object in localStorage ("atrium.prefs"):
-//   {format:"atrium-prefs", version:1, values:{key: value}} holding only values that differ from
-//   the defaults. The first load migrates the older scattered keys it replaces (object snap,
-//   "atrium.snap.v1"); those keys are left in place for the modules that still read them.
+// Storage: one versioned object in localStorage ("atrium.prefs"), shared with the other windows:
+//   {format:"atrium-prefs", version:1, values:{key: value}} with the values that differ from the defaults. The first
+//   load migrates the object snap ("atrium.snap.v1"), which stays for the modules that still read it.
 // Secrets never enter prefs: keys that look like credentials are refused by set() and dropped
 // from exports and imports (AI and supplier keys stay with their own modules).
 // Appearance is WaffleTheme's own versioned store; the dialog shows its page and an export
@@ -55,7 +54,7 @@ globalThis.WafflePrefs = (() => {
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
   const listeners = new Set();
   let values = {};
-  // Values a newer build stored (new choices): unused, kept on save.
+  // A newer build's choices: unused, kept on save.
   let foreign = {};
 
   // ------------------------------------------------------------------ values
@@ -79,69 +78,66 @@ globalThis.WafflePrefs = (() => {
     return s;
   }
   const json = v => { try { return JSON.parse(JSON.stringify(v)); } catch { return undefined; } };
-  function get(key) {
-    if (key == null) return {...DEFAULTS, ...values};
-    return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : key.startsWith("butter.") ? GRADUATED.includes(key.slice(7)) : DEFAULTS[key];
-  }
-  const changed = () => ({...values});
-  function persist() {
-    if (!Object.keys(values).length && !Object.keys(foreign).length) storage?.removeItem?.(STORE);
-    else storage?.setItem(STORE, JSON.stringify({format: FORMAT, version: VERSION, values: {...foreign, ...values}}));
-  }
-  function save() {
+  function get(key) { return key == null ? {...DEFAULTS, ...values} : read(values, key); }
+  const read = (from, key) => Object.hasOwn(from, key) ? from[key] : key.startsWith("butter.") ? GRADUATED.includes(key.slice(7)) : DEFAULTS[key];
+  const changed = () => ({...values}), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  let shared;
+  function put(key, v) { delete foreign[key]; if (key in DEFAULTS && same(v, DEFAULTS[key])) delete values[key]; else values[key] = v; }
+  function save(change) {
     const span = storage && globalThis.WaffleDiagnostics?.performance?.begin("settings","save");
-    try { if (span) span.run(persist); else persist(); } catch {}
+    let kept = false;
+    const run = () => { kept = shared.change(change); if (!kept) throw Error("Not stored."); };
+    try { if (span) span.run(run); else run(); } catch {}
+    tell(); return kept;
   }
-  function emit(key, value, old) { for (const l of [...listeners]) if (!l.prefix || key.startsWith(l.prefix)) try { l.fn({key, value, old}); } catch (e) { globalThis.console?.warn?.(e); } }
+  // What changed since the last time.
+  let told = {};
+  function tell(remote = false) {
+    const was = told; told = changed();
+    for (const key of new Set([...Object.keys(was), ...Object.keys(told)])) {
+      const old = read(was, key), value = get(key);
+      if (!same(old, value)) for (const l of [...listeners]) if (key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
+    }
+  }
   function set(key, value) {
     if (key && typeof key === "object") { for (const [k, v] of Object.entries(key)) set(k, v); return get(); }
     if (typeof key !== "string" || !key) throw Error("A preference needs a key.");
-    const v = clean(key, json(value)), old = get(key);
-    if (JSON.stringify(v) === JSON.stringify(old) && !(key in foreign)) return v;
-    delete foreign[key];
-    if (key in DEFAULTS && JSON.stringify(v) === JSON.stringify(DEFAULTS[key])) delete values[key]; else values[key] = v;
-    save(); emit(key, v, old);
+    const v = clean(key, json(value));
+    shared.sync();
+    if (!same(v, get(key)) || key in foreign) save(() => put(key, v));
     return v;
   }
-  function reset(keys) {
-    for (const k of keys || Object.keys(values)) if (k in values) { const old = values[k]; delete values[k]; save(); emit(k, get(k), old); }
-  }
+  function reset(keys) { save(() => { for (const k of keys || Object.keys(values)) delete values[k]; }); }
   function on(prefix, fn) {
     const l = typeof prefix === "function" ? {fn: prefix, prefix: ""} : {fn, prefix: String(prefix || "")};
     listeners.add(l);
     return () => listeners.delete(l);
   }
-  // Older keys this object replaces. Read once, when no prefs object exists yet.
+  // Older keys this object replaces, read once: when there is none yet, or only an early one (theme.js).
+  const older = key => { try { return JSON.parse(storage.getItem(key)) || {}; } catch { return {}; } };
   function migrate() {
-    const out = {};
-    try {
-      const snap = JSON.parse(storage?.getItem("atrium.snap.v1") || "null");
-      if (snap && typeof snap === "object") {
-        if (typeof snap.grid === "boolean") out["pcb.snapGrid"] = snap.grid;
-        if (typeof snap.objects === "boolean") out["pcb.snapObjects"] = snap.objects;
-        if (typeof snap.radius === "number") out["pcb.snapRadius"] = snap.radius;
-      }
-    } catch {}
+    const out = {}, snap = older("atrium.snap.v1");
+    if (typeof snap.grid === "boolean") out["pcb.snapGrid"] = snap.grid;
+    if (typeof snap.objects === "boolean") out["pcb.snapObjects"] = snap.objects;
+    if (typeof snap.radius === "number") out["pcb.snapRadius"] = snap.radius;
     return out;
   }
   function load() {
-    const raw = globalThis.WafflePref.envelope(storage);
-    const own = raw?.format === FORMAT && raw.values && typeof raw.values === "object";
-    // A store WafflePref (theme.js) wrote before this file loaded still takes the migration.
-    const input = own ? (raw.migrate ? {...migrate(), ...raw.values} : raw.values) : raw ? {} : migrate();
-    values = {}; foreign = {};
-    for (const [k, v] of Object.entries(input)) try { if (SECRET.test(k)) continue; const c = clean(k, v); if (!(k in DEFAULTS) || JSON.stringify(c) !== JSON.stringify(DEFAULTS[k])) values[k] = c; } catch { if (own) foreign[k] = v; }
-    // Schematic placement kept auto-increment in its own key ("atrium-sch-place"); it moves here
-    // once (the key keeps the increment step).
-    let moved = false;
-    try {
-      const sp = JSON.parse(storage?.getItem(SCH_PLACE) || "null");
-      if (sp && typeof sp.autoIncrement === "boolean") {
-        if (!("general.autoIncrement" in values) && sp.autoIncrement !== DEFAULTS["general.autoIncrement"]) values["general.autoIncrement"] = sp.autoIncrement;
-        delete sp.autoIncrement; storage.setItem(SCH_PLACE, JSON.stringify(sp)); moved = true;
-      }
-    } catch {}
-    if ((!raw || raw.migrate || moved) && (Object.keys(values).length || raw)) save();
+    shared = globalThis.WaffleShared(STORE, {storage: () => storage, changed: () => tell(true),
+      text: () => Object.keys(values).length || Object.keys(foreign).length ? JSON.stringify({format: FORMAT, version: VERSION, values: {...foreign, ...values}}) : null,
+      read(text) {
+        const raw = globalThis.WafflePref.parse(text);
+        values = {}; foreign = {};
+        for (const [k, v] of Object.entries(raw?.values || {})) if (!SECRET.test(k)) try { put(k, clean(k, v)); } catch { foreign[k] = v; }
+      }});
+    shared.sync(); told = changed();
+    const raw = globalThis.WafflePref.envelope(storage), old = !raw || raw.migrate ? migrate() : {};
+    // Schematic placement kept auto-increment in its own key, which keeps the step; it moves here once.
+    const sp = older(SCH_PLACE), moves = typeof sp.autoIncrement === "boolean";
+    if (moves) old["general.autoIncrement"] = sp.autoIncrement;
+    if (!raw?.migrate && !Object.keys(old).length) return;
+    const kept = save(() => { for (const [k, v] of Object.entries(old)) if (!(k in values)) put(k, clean(k, v)); });
+    if (moves && kept) { delete sp.autoIncrement; try { storage.setItem(SCH_PLACE, JSON.stringify(sp)); } catch {} }
   }
   function exportJSON() {
     const out = {format: FORMAT, version: VERSION, values: {}};

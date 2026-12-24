@@ -278,13 +278,20 @@ globalThis.WaffleExtensions = (() => {
       perms: {}, modal: false, dialogs: new Set(), dismissals: [], rate: {at: 0, calls: 0, logs: 0}};
   }
   function recordOf(manifest, origin, enabled) { const e = record(manifest, origin, enabled); syncPerms(e); return e; }
-  // Installed extensions this build can't load (a newer apiVersion, permission or menu a newer Waffle
-  // installed) stay in the index unchanged, so going back to the newer build still finds them.
-  const foreignRows = [];
-  function saveIndex() {
-    const rows = [...exts.values()].filter(e => e.origin === "user").map(e => ({manifest: e.manifest, enabled: e.enabled, ...(e.manifest.contributes?.mathFunctions?.length && e.hash ? {packageDigest: e.hash} : {})}));
-    for (const row of foreignRows) if (!exts.has(row?.manifest?.id)) rows.push(row);
-    ls.set(INDEX_KEY, rows);
+  // The installed extensions. A window changes only the row of the one it installs, removes or switches, so the rows
+  // stay that another window installed or this build can't load (a newer apiVersion, permission or menu).
+  let index = [];
+  const sharedIndex = globalThis.WaffleShared(INDEX_KEY, {text: () => JSON.stringify(index), read(text) {
+    const rows = JSON.parse(text || "[]");
+    if (!Array.isArray(rows)) throw Error("This is not a list of extensions.");
+    index = rows;
+  }});
+  function saveRow(e, {install = false, remove = false} = {}) {
+    const row = {manifest: e.manifest, enabled: e.enabled, ...(e.manifest.contributes?.mathFunctions?.length && e.hash ? {packageDigest: e.hash} : {})};
+    sharedIndex.change(() => {
+      const at = index.findIndex(r => r?.manifest?.id === e.id);
+      if (at >= 0) index.splice(at, 1, ...(remove ? [] : [row])); else if (install) index.push(row);
+    });
   }
   // First-party contributions come from the manifest index. A package is kept as inert strings
   // until the extension needs it.
@@ -345,7 +352,8 @@ globalThis.WaffleExtensions = (() => {
     return load;
   }
   function loadIndex() {
-    for (const row of ls.get(INDEX_KEY, [])) {
+    sharedIndex.sync();
+    for (const row of index) {
       try {
         validateManifest(row.manifest,null,{parked:true});
         if (exts.has(row.manifest.id)) continue;
@@ -353,7 +361,7 @@ globalThis.WaffleExtensions = (() => {
         if (/^sha256:[a-f0-9]{64}$/.test(row.packageDigest || "")) e.hash = row.packageDigest;
         exts.set(e.id, e);
       }
-      catch (e) { skipped("Extension " + (row?.manifest?.id || "(no id)"), e); foreignRows.push(row); }
+      catch (e) { skipped("Extension " + (row?.manifest?.id || "(no id)"), e); }
     }
   }
   const log = (e, level, text) => {
@@ -387,10 +395,16 @@ globalThis.WaffleExtensions = (() => {
     if (e.storage) return e.storage;
     // An unpacked load's storage lives in memory for the session only (F6, F9).
     const key = STORE + dataKey(e), persist = e.origin !== "dev";
-    const map = new Map(persist ? Object.entries(ls.get(key, {})) : []);
-    let timer = null;
-    map.flush = () => { if (!persist) return; clearTimeout(timer); timer = setTimeout(() => { if (!ls.set(key, Object.fromEntries(map))) log(e, "error", "Extension storage is full."); }, 100); };
-    return e.storage = map;
+    if (!persist) return e.storage = new Map();
+    let map = new Map();
+    const shared = globalThis.WaffleShared(key, {
+      read(text) { const o = JSON.parse(text || "{}"); if (!o || typeof o !== "object") throw Error("This is not extension storage."); map = new Map(Object.entries(o)); },
+      text: () => map.size ? JSON.stringify(Object.fromEntries(map)) : null,
+      after(ok) { if (!ok) log(e, "error", "Extension storage is full."); }
+    });
+    shared.sync();
+    return e.storage = {get: k => map.get(k), keys: () => map.keys(), set: (k, v) => shared.change(() => map.set(k, v), 100),
+      delete: k => shared.change(() => map.delete(k), 100), clear: () => shared.change(() => map.clear())};
   }
 
   // ------------------------------------------------------------------- pools
@@ -2393,7 +2407,7 @@ globalThis.WaffleExtensions = (() => {
     if (hash) e.hash = hash;
     if (prior) { e.storage = prior.storage; e.logs = prior.logs; }
     exts.set(manifest.id, e);
-    saveIndex();
+    saveRow(e, {install: true});
     if (registry && e.enabled) { registerContributions(e); await admitNotebook(e); startupCheck(e); }
     log(e, "info", (prior ? "Updated to " : "Installed ") + manifest.version + ".");
     touch(e);
@@ -2409,8 +2423,8 @@ globalThis.WaffleExtensions = (() => {
     const key = "ext:" + id, owner = pools.get(key);
     if (owner?.worker) stop(owner, "Extension uninstalled.", "cancelled");
     pools.delete(key);
-    exts.delete(id); await code.delete(id); ls.del(STORE + id); ls.del(SETTINGS + id); saveGrant(id, null);
-    saveIndex(); touch(e);
+    exts.delete(id); await code.delete(id); storageOf(e).clear(); ls.del(SETTINGS + id); saveGrant(id, null);
+    saveRow(e, {remove: true}); touch(e);
   }
   async function setEnabled(id, enabled, note) {
     const e = exts.get(id);
@@ -2422,7 +2436,7 @@ globalThis.WaffleExtensions = (() => {
     if (!enabled) { e.enabled = false; if (e.manifest.contributes?.aiProviders?.length) invalidateAI(e); await deactivate(id); removeContributions(e); e.status = "disabled"; }
     else { e.enabled = true; e.strikes = 0; e.errors = []; e.status = e.origin === "project" && !trusted(e) ? "blocked" : "inactive"; if (registry && e.status !== "blocked") { registerContributions(e); await admitNotebook(e); startupCheck(e); } }
     if (note) log(e, "warn", note);
-    if (e.origin === "user") saveIndex();
+    if (e.origin === "user") saveRow(e);
     if (e.origin === "builtin") { const st = ls.get(BUILTIN_STATE, {}); st[e.id] = e.enabled; ls.set(BUILTIN_STATE, st); }
     touch(e);
   }

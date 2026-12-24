@@ -698,7 +698,7 @@ async function touchTargets(page) {
 
   // A modified shortcut puts Add and Reset in separate action groups so only Add hides on desktop.
   await page.evaluate(() => {
-    WaffleKeymap.replaceBinding("save", 0, "Mod+Alt+F7");
+    WaffleKeymap.replaceBinding("save", WaffleKeymap.bindingsFor("save")[0], "Mod+Alt+F7");
     WaffleNavHost.act("keyboard-shortcuts");
   });
   const row = page.locator('.keymap-dialog [data-command="save"]'), add = row.locator(".km-add");

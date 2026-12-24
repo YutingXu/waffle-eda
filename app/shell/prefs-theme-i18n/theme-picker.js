@@ -232,8 +232,7 @@ globalThis.WaffleThemePicker = (() => {
   }
   function revert() {
     if (!qp?.snapshot || qp.committed) return;
-    const s = qp.snapshot; qp.snapshot = null;
-    try { T.set(s, {reason: "revert"}); } catch {}
+    qp.snapshot = null; T.revert();
   }
   const act = a => { try { host()?.act?.(a); } catch {} };
 

@@ -788,9 +788,9 @@ globalThis.WaffleDock = (() => {
     }, 150);
   }
   let lastSaved = "";
-  // A layout from Import Settings (or another window) applies at once.
-  function prefChanged({key, value}) {
-    if (key === PREF && value && JSON.stringify(value) !== lastSaved) apply(value, {quiet: true});
+  // A layout from Import Settings applies at once. One that another window stored is that window's own arrangement.
+  function prefChanged({key, value, remote}) {
+    if (key === PREF && !remote && value && JSON.stringify(value) !== lastSaved) apply(value, {quiet: true});
     if (key === NAMED || key === AUTO || key === "butter.query") syncMenus();
   }
 

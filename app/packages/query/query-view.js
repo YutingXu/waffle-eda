@@ -116,7 +116,10 @@ globalThis.WaffleQueryView = (() => {
   };
   const modes = Object.assign({select:true, zoom:true, mask:true, highlight:false}, store.get(MODES_KEY, {}));
   const strList = v => Array.isArray(v) ? v.filter(x => typeof x === "string" && x.length <= MAX_LENGTH).slice(0, 50) : [];
-  let history = strList(store.get(HISTORY_KEY, [])), favourites = strList(store.get(FAV_KEY, []));
+  let history = strList(store.get(HISTORY_KEY, [])), favourites = [];
+  const sharedFavourites = globalThis.WaffleShared(FAV_KEY, {changed: () => paintLists(), text: () => JSON.stringify(favourites),
+    read(text) {const v = JSON.parse(text || "[]"); if (!Array.isArray(v)) throw Error("These are not favourites."); favourites = strList(v);}});
+  sharedFavourites.sync();
 
   function paths(shapes) {
     if (typeof Path2D === "undefined") return null;
@@ -274,8 +277,8 @@ globalThis.WaffleQueryView = (() => {
   }
   function toggleFavourite(text) {
     const t = String(text || "").trim(); if (!t) return;
-    favourites = favourites.includes(t) ? favourites.filter(f => f !== t) : [t, ...favourites].slice(0, 50);
-    store.set(FAV_KEY, favourites); paintLists();
+    const drop = favourites.includes(t);
+    sharedFavourites.change(() => {const rest = favourites.filter(f => f !== t); favourites = drop ? rest : [t, ...rest].slice(0, 50);}); paintLists();
   }
 
   // ------------------------------------------------------------------ Filter panel

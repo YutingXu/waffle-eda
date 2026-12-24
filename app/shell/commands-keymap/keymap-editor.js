@@ -208,8 +208,8 @@ globalThis.WaffleKeymapEditor = (() => {
         keys.append(WaffleShortcut.render(rec.key, {variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
         keys.title=summary+(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
-        keys.onclick=()=>record(tr,keyCell,cmd,rec.index,rec);
-        chip.append(keys,button("×",()=>{api.removeBinding(cmd.id,rec.index);status("Removed "+spoken+" from "+title+".");},"ui-chip-remove","Remove "+spoken+" for "+title));
+        keys.onclick=()=>record(tr,keyCell,cmd,rec);
+        chip.append(keys,button("×",()=>{api.removeBinding(cmd.id,rec);status("Removed "+spoken+" from "+title+".");},"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         chips.append(chip);
       });
@@ -231,12 +231,12 @@ globalThis.WaffleKeymapEditor = (() => {
       // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
       const act=el("td",null,"km-actions"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
       if(modified)act.append(K.badge("User","accent"));
-      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
+      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,null)});
       add.classList.add("km-add");reveal.append(add);act.append(reveal);
       if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
       tr.append(name,keyCell,whenCell,act);return tr;
     }
-    function record(tr,cell,cmd,index,rec){
+    function record(tr,cell,cmd,rec){
       stopRecording();
       const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
       const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
@@ -253,13 +253,13 @@ globalThis.WaffleKeymapEditor = (() => {
         try{
           if(!chords.length)return;
           const text=chords.join(" "),press=presses.join(" ");
-          if(index>=0)api.replaceBinding(cmd.id,index,text,rec?.when,press);else api.addBinding(cmd.id,text,rec?.when??"",press);
+          if(rec)api.replaceBinding(cmd.id,rec,text,rec.when,press);else api.addBinding(cmd.id,text,"",press);
           const {problems}=api.checkKey(text,rec?.when,cmd.id);
           status((problems.length?"⚠ ":"")+[title+": "+api.display(text,true)+".",...problems].join(" "));
         }catch(e){status(e.message);}
         finally{
           const current=[...body.querySelectorAll("tr[data-command]")].find(row=>row.dataset.command===cmd.id);
-          const opener=current?.querySelector(index>=0?'[data-binding="'+index+'"]':".km-add");
+          const opener=current?.querySelector(rec?'[data-binding="'+rec.index+'"]':".km-add");
           (opener||current?.querySelector(".km-add")||search).focus();
         }
       };
@@ -287,7 +287,7 @@ globalThis.WaffleKeymapEditor = (() => {
       // Leaving the field saves it, as Enter does. One that cannot be read stays open, with the reason.
       const save=()=>{
         if(input.value.trim()===rec.when){cell.replaceChildren(...shown);return;}
-        try{api.setWhen(cmd.id,rec.index,input.value.trim());status("Context updated.");}
+        try{api.setWhen(cmd.id,rec,input.value.trim());status("Context updated.");}
         catch(err){input.setAttribute("aria-invalid","true");status(err.message);}
       };
       input.onkeydown=e=>{

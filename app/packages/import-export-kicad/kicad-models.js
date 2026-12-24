@@ -3,15 +3,13 @@
 // stay on this device; neither the chosen path nor its grant is written into a project.
 globalThis.WaffleKiCadModels = (() => {
   const KEY = "atrium.kicad-model-folders.v1", VARIABLE = /^KICAD[0-9]*_3DMODEL_DIR$/, DEFAULT = "*", MAX_BYTES = 32 << 20;
-  const local = () => {
-    try {
-      const saved = JSON.parse(globalThis.localStorage?.getItem(KEY) || "{}");
-      return Object.fromEntries(Object.entries(saved || {}).filter(([key, folder]) =>
-        (key === DEFAULT || VARIABLE.test(key)) && folder?.name && (folder.kind === "native" || folder.kind === "directory")));
-    } catch { return {}; }
-  };
-  const mappings = local(), results = new Map(), pending = new Map();
-  let generation = 0;
+  const results = new Map(), pending = new Map();
+  let mappings = {}, generation = 0;
+  const shared = globalThis.WaffleShared(KEY, {changed, text: () => JSON.stringify(mappings), read(text) {
+    mappings = Object.fromEntries(Object.entries(JSON.parse(text || "{}")).filter(([key, folder]) =>
+      (key === DEFAULT || VARIABLE.test(key)) && folder?.name && (folder.kind === "native" || folder.kind === "directory")));
+  }});
+  shared.sync();
   function resolve(file) {
     const m = /^\$\{(KICAD[0-9]*_3DMODEL_DIR)\}\/(.{1,2048})$/i.exec(String(file || "").replace(/\\/g, "/"));
     if (!m || !/\.(step|stp)$/i.test(m[2]) || /[\x00-\x1f:$]/.test(m[2]) || m[2].split("/").some(p => !p || p.startsWith("."))) return null;
@@ -23,7 +21,6 @@ globalThis.WaffleKiCadModels = (() => {
     return globalThis.WaffleLibrarySources?.db;
   }
   function changed() {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(mappings));
     generation++;
     results.clear(); pending.clear();
     if (globalThis.CustomEvent) globalThis.dispatchEvent?.(new CustomEvent("atrium-kicad-models-change"));
@@ -42,7 +39,8 @@ globalThis.WaffleKiCadModels = (() => {
       picked = {name: handle.name, kind: "directory"};
     }
     const previous = mappings[variable];
-    mappings[variable] = picked; changed();
+    const kept = shared.change(() => { mappings[variable] = picked; }); changed();
+    if (!kept) throw Error("The model folder is used until Waffle closes. It could not be remembered.");
     await forgetUnused(previous);
     return true;
   }
@@ -53,7 +51,8 @@ globalThis.WaffleKiCadModels = (() => {
   }
   async function remove(variable) {
     const removed = mappings[variable];
-    delete mappings[variable]; changed();
+    const kept = shared.change(() => { delete mappings[variable]; }); changed();
+    if (!kept) throw Error("The model folder is back after a restart. Its removal could not be stored.");
     if (removed?.kind === "directory") await (await db())?.del("handles", KEY + variable);
     await forgetUnused(removed);
   }
