@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Pour clearance verification: poured copper against the
 // Clearance rules. The pour engine offsets every obstacle by the polygon's own clearance, and DRC's
 // Clearance check does not read poured copper, so a polygon whose `clearance` is below the rule, or a
@@ -324,7 +325,9 @@ globalThis.WaffleDRCPours = (() => {
   //            run ({ids, items}), or null when unknown. Nothing then says how a rule scope's answer
   //            moved, so with a scoped Clearance rule every run is a full one;
   //   key      the board's other inputs (its floor, outer, project, parameters and library versions);
-  //   seq      the journal position of the run (since() gives it back).
+  //   seq      the journal position of the run (since() gives it back);
+  //   board    the board's objects at that position (WaffleSpatial.boardObjects), of which the objects near changed
+  //            copper are asked. Without it the session keeps its own.
   // A run re-checks the copper objects of the changed items, of the items the scope table names
   // (rules.js membership), the objects within the rule's reach of copper that changed
   // (WafflePCBPours.copperChange) and every finding of a polygon whose regions were replaced,
@@ -341,40 +344,34 @@ globalThis.WaffleDRCPours = (() => {
     const cellsOf = (box, cell) => [Math.floor(box[0] / cell), Math.floor(box[1] / cell), Math.floor(box[2] / cell), Math.floor(box[3] / cell)];
     // Copper object records by item (an item's copper objects are consecutive); null when an id repeats (keys
     // would collide). A record holds what places it: its net (null: an unplated hole, checked against every
-    // net), its layers and its box, and the feature while its run is a full one, which measures nearly all of
-    // them. After it, with a feature table, the record holds the item's row and the feature is asked for when it
-    // is measured (featureOf); without one, the feature.
+    // net), its layers and its box, and the feature until its run ends. A run makes the records it reads, and the
+    // session keeps those of its findings.
     function records(K, doc, defs, items, features, project) {
       const byItem = new Map();
-      const add = (id, F, row) => {
+      const add = (id, F) => {
         if (byItem.has(id)) return false;
         let obj = null, rank = -1;
         byItem.set(id, F.map((f, seq) => {
           if (f.obj !== obj) { obj = f.obj; rank++; }
-          return {id, ref: id + "#" + rank, seq, row, f: row && items ? null : f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box};
+          return {id, ref: id + "#" + rank, seq, f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box};
         }));
         return true;
       };
       if (features) {
-        for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length && !add(item.id, F, item)) return null; }
+        for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length && !add(item.id, F)) return null; }
         return byItem;
       }
       const F = cleared(K, doc, defs, items);
       for (let from = 0, to = 0; from < F.length; from = to) {
         while (to < F.length && F[to].id === F[from].id) to++;
-        if (!add(F[from].id, F.slice(from, to), null)) return null;
+        if (!add(F[from].id, F.slice(from, to))) return null;
       }
       return byItem;
     }
-    function gridEdit(grid, rec, cell, add) {
-      const [x0, y0, x1, y1] = cellsOf(rec.box, cell);
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-        const k = fk(x, y);
-        let l = grid.get(k);
-        if (add) { if (!l) grid.set(k, l = new Set()); l.add(rec); }
-        else if (l) { l.delete(rec); if (!l.size) grid.delete(k); }
-      }
-    }
+    // Whether a box of the board's objects holds an object's copper; one it does not hold is asked of every query.
+    // (To 1e-6 mm: a finding is short of its clearance by more than EPS, ten times that, so its box is found.)
+    const holds = (b, recs) => !!b && recs.every(({box}) => b[0] - 1e-6 <= box[0] && b[1] - 1e-6 <= box[1] && b[2] + 1e-6 >= box[2] && b[3] + 1e-6 >= box[3]);
+    const around = recs => recs.reduce((b, {box}) => [Math.min(b[0], box[0]), Math.min(b[1], box[1]), Math.max(b[2], box[2]), Math.max(b[3], box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
     // Only Clearance rules, including the rules their predicates depend on, can change a pour finding.
     const SCOPES = ["clearance"];
     function byPolygon(list) {
@@ -439,36 +436,26 @@ globalThis.WaffleDRCPours = (() => {
       const narrow = !scope.all && !named.some(id => polygons.has(id));
       // The definitions are compared by the library version in o.key (the editor builds a new index
       // whenever the journal's outer count moves, with the same definitions).
-      const stack = o.features?.stack();
-      const same = !!st && st.doc === doc && st.stack === stack && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
-        st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && narrow;
+      const inputs = K.boardInputs(doc, defs, {key: o.key, layers: o.board?.layers}), moved = st?.inputs && K.inputMoved(st.inputs, inputs);
+      const same = !!st && st.doc === doc && o.key != null && !moved && st.rulesSig === rulesSig &&
+        st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && !o.board === !!st.own && narrow;
       const copper = same ? all === st.pours ? {changes: [], same: true} : P().copperChange?.(st.pours, all) : null;
       // Why this run is a full one (reported with its result).
-      const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" : st.stack !== stack ? "copper layers changed" :
-        o.key == null || st.key !== o.key ? "board dependencies changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
+      const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" :
+        o.key == null ? "board dependencies changed" : moved ? moved + " changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
         st.reach !== reach || st.planes !== planeIds.size > 0 ? "clearance reach changed" : !(ids instanceof Set) ? "change history unavailable" :
-        scope.all ? "rule scopes: " + scope.why : !narrow ? "a rule scope names a pour" : "poured copper replaced";
+        scope.all ? "rule scopes: " + scope.why : !narrow ? "a rule scope names a pour" : !same ? "the board's objects from another reader" : "poured copper replaced";
       // Everything a run reads is taken when it starts (the regions, the extracted objects, the board
       // order), so its result is the board's at its journal position o.seq even when the board changes
       // while it runs (a refill landing during the run): the next run continues from there. The board
-      // order is the online engine's at this position (o.order, which the session does not keep), else the
+      // order is the online engine's at this position (o.board, which the session does not keep), else the
       // last run's, brought to this position by the summary (the journal says whether the other objects
       // kept their places), else read from the board.
-      const kept = G.WaffleDRCOnline?.boardOrder;
-      let order = o.order || null;
-      if (!order && same && S && st.order) { order = st.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
-      else if (!order && kept) order = kept(doc);
-      const order0 = order ? null : doc.items.slice();
-      let index = order ? order.ranks() : null;
-      const itemIndex = id => (index ??= new Map(order0.map((item, k) => [item.id, k]))).get(id) ?? -1;
+      let order = o.board?.order || null;
+      if (!order && same && S && st.own) { order = st.own.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
+      else order ??= G.WaffleSpatial.boardOrder(doc);
+      const index = order.ranks(), itemIndex = id => index.get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
-      // An object on several layers is measured against the regions of each: its feature is kept for this run.
-      const through = new Map();
-      const featureOf = rec => {
-        let f = rec.f ?? through.get(rec);
-        if (!f) { f = clearedOf(doc, defs, rec.row, o.features, o.project)[rec.seq]; if (rec.span[0] !== rec.span[1]) through.set(rec, f); }
-        return f;
-      };
       // One region against feature records in the region's scan order (steps(): cells by x then y,
       // then the board order), with the whole region's edge grid (full) or one around them.
       function* region(r, recs, full, found) {
@@ -485,11 +472,11 @@ globalThis.WaffleDRCPours = (() => {
         const pour = pourOf(r), {rings, grid} = full ? {rings: copper, grid: edgeGrid(copper, gcell)} :
           localGrid(copper, gcell, near.map(({box}) => [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]));
         if (full) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
-        // (pair() measures no copper of the region's own net or of another layer: its feature is not asked for)
+        // (pair() measures no copper of the region's own net or of another layer: it is not sorted either)
         const order = near.filter(rec => rec.net !== (r.net || "") && idx >= rec.span[0] && idx <= rec.span[1]).map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
         let work = 0;
         for (const e of order) {
-          const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, featureOf(e.rec), polygons);
+          const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, e.rec.f, polygons);
           if (v === null) continue;
           if (++work % 64 === 0) yield {region: r, part: true};
           if (v) found(e, v);
@@ -502,7 +489,7 @@ globalThis.WaffleDRCPours = (() => {
         else if (v.actual < prev.v.actual) prev.v = v;
       };
       // positions: each region's place in the list, kept with the regions it was read from.
-      let checked = 0, objects = 0, mode, next, positions = null;
+      let checked = 0, objects = 0, mode, next, positions = null, own = null;
       // (the first run keeps no index: the features it reads are its own)
       const byItem0 = copper ? null : records(K, doc, defs, null, st ? o.features : null, o.project);
       if (copper) {
@@ -511,29 +498,35 @@ globalThis.WaffleDRCPours = (() => {
         // refs: objects checked against every region (the changed items' and those a scope named); again:
         // objects checked against the regions of the polygons whose regions changed (those near changed
         // copper, and those holding a finding of such a polygon). Their findings of other polygons stand.
-        const removed = new Map(), added = new Map(), refs = new Set(), again = new Set();
-        for (const id of ids) {
-          const old = st.byItem.get(id);
-          if (old) { removed.set(id, old); for (const rec of old) refs.add(rec.ref); }
-        }
-        for (const id of ids) {
-          const item = changes.items?.get(id);
-          if (!item) continue;
-          const recs = records(K, doc, defs, [item], o.features, o.project);
-          if (!recs) { st = null; return yield* run(doc, defs, rules, {...o, changes: null}); }
-          for (const [rid, list] of recs) { added.set(rid, list); for (const rec of list) refs.add(rec.ref); }
-        }
-        // An unedited item a scope let in or out keeps its copper objects: they are checked again.
-        for (const id of named) if (!ids.has(id)) for (const rec of st.byItem.get(id) || []) refs.add(rec.ref);
+        const refs = new Set(), again = new Set(), made = new Map();
+        const recordsOf = (id, item = order.get(id)) => {
+          let list = made.get(id);
+          if (!list) made.set(id, list = item && records(K, doc, defs, [item], o.features, o.project).get(id) || []);
+          return list;
+        };
+        // (An unedited item a scope let in or out has the copper objects it had: they are checked again.)
+        for (const id of ids) for (const rec of recordsOf(id, changes.items?.get(id) || null)) refs.add(rec.ref);
+        for (const id of named) if (!ids.has(id)) for (const rec of recordsOf(id)) refs.add(rec.ref);
+        const board = o.board || st.own;
+        // (found: the items with every object found by an earlier box, of a Repour All's many)
+        const found = new Set();
         for (const {layer, boxes} of copper.changes) {
           const idx = K.copperIndex(layer);
+          if (idx == null) continue;   // (region() measures nothing there)
           for (const box of boxes) {
             const q = [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach];
-            const hit = rec => (idx == null || idx >= rec.span[0] && idx <= rec.span[1]) &&
+            // (of a part of many pads, those near the change alone: the others need no measuring again)
+            const hit = rec => idx >= rec.span[0] && idx <= rec.span[1] &&
               !(rec.box[0] > q[2] || rec.box[2] < q[0] || rec.box[1] > q[3] || rec.box[3] < q[1]);
-            const [x0, y0, x1, y1] = cellsOf(q, cell);
-            for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++)
-              for (const rec of st.grid.get(fk(x, y)) || []) if (!removed.has(rec.id) && !added.has(rec.id) && hit(rec)) again.add(rec.ref);
+            for (const id of [...board.near(q), ...st.loose]) {
+              if (found.has(id)) continue;
+              // (a track on another layer has no copper here: its records are not made)
+              const item = order.get(id), on = item?.kind === "track" ? K.copperIndex(item.layer) : null;
+              if (on != null && on !== idx) continue;
+              let every = true;
+              for (const rec of recordsOf(id)) if (hit(rec)) again.add(rec.ref); else every = false;
+              if (every) found.add(id);
+            }
           }
         }
         // Findings of a polygon whose regions changed in any way are re-checked (a tie between two
@@ -548,14 +541,7 @@ globalThis.WaffleDRCPours = (() => {
         // checked against every region.)
         if (!replaced.size && again.size) { for (const ref of again) refs.add(ref); again.clear(); }
         for (const ref of refs) again.delete(ref);
-        const recsOf = set => {
-          const out = [];
-          for (const ref of set) {
-            const id = ref.slice(0, ref.lastIndexOf("#")), list = added.get(id) || (removed.has(id) ? null : st.byItem.get(id));
-            for (const rec of list || []) if (rec.ref === ref) out.push(rec);
-          }
-          return out;
-        };
+        const recsOf = set => [...new Set([...set].map(ref => ref.slice(0, ref.lastIndexOf("#"))))].flatMap(id => recordsOf(id).filter(rec => set.has(rec.ref)));
         const recs = recsOf(refs), both = again.size ? recs.concat(recsOf(again)) : recs;
         objects = both.length;
         const fresh = new Map();
@@ -564,49 +550,52 @@ globalThis.WaffleDRCPours = (() => {
           const list = replaced.has(r.polygon) ? both : recs;
           if (list.length && (yield* region(r, list, false, note(fresh, r)))) checked++;
         }
-        // Commit (no yield from here on): records, their grid, findings in steps() order.
-        const {byItem, grid} = st;
-        for (const [id, list] of removed) { for (const rec of list) gridEdit(grid, rec, cell, false); byItem.delete(id); }
-        for (const [id, list] of added) { for (const rec of list) gridEdit(grid, rec, cell, true); byItem.set(id, list); }
+        // Commit (no yield from here on): the edited objects' boxes, findings in steps() order.
+        const {loose} = st;
+        if (!o.board) own = st.own;
+        for (const id of ids) {
+          const list = made.get(id);
+          own?.set(id, list.length ? around(list) : undefined);
+          if (list.length && !holds(board.box(id), list)) loose.add(id);
+        }
         const position = keepPours && st.read.position ? st.read.position : new Map(regions.map((r, k) => [r, k])), entries = [];
         positions = position;
-        for (const [key, e] of st.entries) if (!refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.polygon)) && position.has(e.region)) entries.push([key, e]);
+        for (const [key, e] of st.entries) if (!ids.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.polygon)) && position.has(e.region)) entries.push([key, e]);
         entries.push(...fresh);
         entries.sort(([, a], [, b]) => position.get(a.region) - position.get(b.region) || scanOrder(a, b));
-        next = {byItem, grid, entries: new Map(entries)};
+        next = {loose, entries: new Map(entries)};
       } else if (byItem0) {
         // ---- full: steps()'s scan, keyed by item, recorded for the next run
         mode = "full";
-        const grid = new Map(), entries = new Map();
-        for (const list of byItem0.values()) for (const rec of list) { gridEdit(grid, rec, cell, true); objects++; }
+        const recs = [...byItem0.values()].flat(), entries = new Map(), spatial = G.WaffleSpatial.create(recs, rec => rec.box, cell);
+        objects = recs.length;
         yield {part: true};
         for (const r of regions) {
-          const b = r.bounds, list = new Set();
-          for (let x = Math.floor((b[0] - reach) / cell); x <= Math.floor((b[2] + reach) / cell); x++) for (let y = Math.floor((b[1] - reach) / cell); y <= Math.floor((b[3] + reach) / cell); y++)
-            for (const rec of grid.get(fk(x, y)) || []) list.add(rec);
-          if (yield* region(r, [...list], true, note(entries, r))) checked++;
+          const b = r.bounds;
+          if (yield* region(r, spatial.query([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]), true, note(entries, r))) checked++;
           yield {region: r};
         }
-        for (const list of byItem0.values()) for (const rec of list) if (rec.row) rec.f = null;
-        next = {byItem: byItem0, grid, entries};
+        const loose = new Set(), boxes = new Map();
+        if (st) for (const [id, list] of byItem0) { if (!o.board) boxes.set(id, around(list)); else if (!holds(o.board.box(id), list)) loose.add(id); }
+        if (st && !o.board) own = G.WaffleSpatial.boardObjects(order, boxes);
+        next = {loose, entries};
       } else {
         // Item ids repeat: the plain check, no session.
         st = null;
         const r = yield* steps(doc, defs, rules, {project: o.project, limit: cap, compiled: C});
         return {...r, mode: "full"};
       }
-      for (const e of next.entries.values()) { if (out.length >= cap) break; out.push(e.v); }
+      for (const e of next.entries.values()) { e.rec.f = null; if (out.length < cap) out.push(e.v); }
       // The first completed run of a session keeps its journal position and nothing else: a board that
-      // is opened and only looked at does not hold every copper object and the grid over them (about
-      // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
-      // exists from the first edit on and every later edit is re-checked incrementally.
+      // is opened and only looked at holds no earlier copper. The next run is then a full one that keeps its
+      // findings, so every later edit is re-checked incrementally.
       const read = {source, n: source.length, regions, polygons: board, ties, rules, position: positions};
-      st = st ? {doc, defs, stack, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: o.order ? null : order, read, ...next} :
+      st = st ? {doc, defs, inputs, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, own, read, ...next} :
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }
     return {steps: run, reset() { st = null; }, since: () => st?.seq ?? null,
-      size: () => st && !st.cold ? {items: st.byItem.size, findings: st.entries.size} : null};
+      size: () => st && !st.cold ? {items: st.own?.size() ?? 0, findings: st.entries.size} : null};
   }
 
   return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, edgeGrid, bands: bandsOf});
