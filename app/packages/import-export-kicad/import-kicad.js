@@ -1478,7 +1478,7 @@ globalThis.WaffleKiCadImport = (() => {
     const projectText = new Map(project ? [...Object.entries(project.variables), ["PROJECTNAME", project.name]] : []), used = projectReports.get(project)?.variables;
     const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
     const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), shapes = new Set();
-    const has = text => typeof text === "string" && text.includes("${");
+    const has = text => typeof text === "string" && text.includes("${"), drawn = def => [def?.footprint, def?.symbol].flatMap(art => art?.shapes || []);
     const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
     function fill(text, part, {missing = unknown, live = false} = {}) {
       if (!has(text)) return text;
@@ -1508,8 +1508,7 @@ globalThis.WaffleKiCadImport = (() => {
       // Fields also hold paths (${KIPRJMOD}), which are not text to show.
       for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
       i.value = fill(i.value, i);
-      const def = defs.get(i.def);
-      for (const s of [...def?.footprint?.shapes || [], ...def?.symbol?.shapes || []]) if (has(s.text) && !shapes.has(s)) {
+      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !shapes.has(s)) {
         shapes.add(s);
         s.text = fill(s.text, i, {live: true});
       }
@@ -1554,7 +1553,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (!/[\\^$.|?*+()[\]]/.test(text)) return {plain: true};
     const repeats = (text.match(/[*+]/g) || []).length;
     let expression;
-    try { expression = new RegExp("^" + text.replace(/[{}]/g, "\\$&") + "$"); } catch { return {}; }
+    try { expression = new RegExp("^" + text.replace(/[{}]/g, "\\$&") + "$"); } catch { return {}; } // silent: probe. What is no expression is still a wildcard.
     return repeats > 2 || /\)[*+]|\(\?|\\[1-9k]/.test(text) ? {skipped: true} : {expression, repeats};
   }
   // The board's nets of each class. A net is in every class that an assignment or a pattern gives it; both name the net

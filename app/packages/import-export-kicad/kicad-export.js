@@ -219,7 +219,7 @@ globalThis.WaffleKiCad = (() => {
     for(const [name,members] of Object.entries(classes)){
       if(/^default$/i.test(name)||/^all nets$/i.test(name))continue;
       const c=classOf(name,name);c.nets=members.slice();
-      if(ranks.has(name))c.priority=ranks.get(name);
+      if(ranks.has(name))Object.assign(c,{priority:ranks.get(name)});
       const routed=c.nets.filter(v=>onBoard.has(v)), ownWidth=classRule("width",name);
       c.track_width=ownWidth?.preferred??shared(routed.map(netWidth))??c.track_width;
       c.clearance=classRule("clearance",name)?.gap??shared(routed.map(netClearance))??c.clearance;
