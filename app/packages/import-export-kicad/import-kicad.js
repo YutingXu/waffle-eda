@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleSchCurves) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/schematic-authoring/sch-curves.js"); else if (typeof require === "function") require("../schematic-authoring/sch-curves.js"); }
+if (!globalThis.WaffleFlexTransfer) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/pcb-stackup/flex-transfer.js"); else if (typeof require === "function") require("../pcb-stackup/flex-transfer.js"); }
 // KiCad 6–9 importer: .kicad_pcb boards, .kicad_sch sheets and .kicad_pro project
 // settings, read from the publicly documented S-expression file format.
 // Coordinates are millimetres with Y down in both programs, so points carry over
@@ -245,8 +246,20 @@ globalThis.WaffleKiCadImport = (() => {
     const map = new Map([["F.Cu", "Top"], ["B.Cu", "Bottom"]]);
     inner.forEach((n, i) => map.set(n, "Inner " + (i + 1)));
     const planes = new Set(copper.filter(l => l[2] === "power").map(l => map.get(l[1])));
-    const layer = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map});
-    return {layer, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    const keyOf = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map}), read = new Map();
+    const layer = name => {
+      let key = read.get(name);
+      if (key === undefined) read.set(name, key = keyOf(name));
+      return key;
+    };
+    // The designer's names of the drawing layers, by native layer: {key: name}. Where the board reads several
+    // KiCad layers onto one native layer, all of them are named. ("hide" is an older file's hidden mark.)
+    function drawingNames() {
+      const own = new Map((one(t, "layers") || []).filter(l => isL(l) && l[2] === "user" && l[3] && l[3] !== "hide" && keyOf(l[3]) !== keyOf(l[1])).map(l => [l[1], String(l[3])])), byKey = {};
+      for (const [n, key] of read) if (/^(Mechanical|Drill drawing)/.test(key || "")) (byKey[key] ||= []).push(n);
+      return Object.fromEntries(Object.entries(byKey).filter(([, from]) => from.some(n => own.has(n))).map(([key, from]) => [key, from.map(n => own.get(n) || n).join(" + ")]).filter(([key, name]) => name !== key));
+    }
+    return {layer, keyOf, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   function stackupOf(t, L, notes) {
@@ -254,17 +267,25 @@ globalThis.WaffleKiCadImport = (() => {
     if (!st) return null;
     const layers = [];
     for (const l of all(st, "layer")) {
-      const name = l[1], type = String(val(l, "type") || "").toLowerCase(), thick = num(val(l, "thickness"), 0);
-      const material = String(val(l, "material") || ""), dk = num(val(l, "epsilon_r"), NaN), df = num(val(l, "loss_tangent"), NaN);
-      const extra = {...(dk >= 1 && dk <= 20 ? {dk} : {}), ...(df >= 0 && df <= 1 ? {df} : {})};
-      if (/silk/.test(type)) layers.push({type: "Overlay", name: /^B/.test(name) ? "Bottom Overlay" : "Top Overlay", material: "", thickness: 0});
-      else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: /^B/.test(name) ? "Bottom Solder" : "Top Solder", material: material || "Solder Resist", thickness: thick > 0 && thick < 10 ? thick : .01, ...extra});
+      const name = l[1], type = String(val(l, "type") || "").toLowerCase();
+      // A dielectric of several sheets lists them one after the other, with "addsublayer" between them.
+      const cuts = [0, ...l.flatMap((v, i) => v === "addsublayer" ? [i] : []), l.length];
+      const [sheet, ...more] = cuts.slice(1).map((end, i) => {
+        const part = l.slice(cuts[i], end), dk = num(val(part, "epsilon_r"), NaN), df = num(val(part, "loss_tangent"), NaN);
+        return {thick: num(val(part, "thickness"), 0), material: String(val(part, "material") || ""), color: String(val(part, "color") || ""),
+          extra: {...(dk >= 1 && dk <= 20 ? {dk} : {}), ...(df >= 0 && df <= 1 ? {df} : {})}};
+      });
+      const {thick, material, extra} = sheet, side = /^B/.test(name) ? "Bottom" : "Top";
+      if (/silk/.test(type)) layers.push({type: "Overlay", name: side + " Overlay", material: "", thickness: 0});
+      else if (/solder mask/.test(type) && /coverlay/i.test(material)) layers.push({type: "Coverlay", name: side + " Coverlay", material, thickness: thick > 0 && thick < 10 ? thick : .0125, ...extra});
+      else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: side + " Solder", material: material || "Solder Resist", thickness: thick > 0 && thick < 10 ? thick : .01, ...extra});
       else if (type === "copper") {
         const key = L.layer(name);
         if (!isCopper(key)) continue;
         layers.push({type: L.planes.has(key) ? "Plane" : "Signal", name: name, material: "Copper", thickness: thick > 0 && thick < 10 ? thick : .035, key});
       } else if (type === "core" || type === "prepreg") {
-        layers.push({type: "Dielectric", name: name, material: material || "FR4", thickness: thick > 0 && thick < 10 ? thick : .1, dielectric: type === "prepreg" ? "Prepreg" : "Core", ...extra});
+        [sheet, ...more].forEach((s, i) => layers.push({type: "Dielectric", name: name + (i ? " (" + (i + 1) + ")" : ""), material: s.material || "FR4", thickness: s.thick > 0 && s.thick < 10 ? s.thick : .1,
+          dielectric: type === "prepreg" ? "Prepreg" : "Core", ...s.extra, ...(s.color ? {color: s.color.slice(0, 32)} : {})}));
       } else if (!/solder paste/.test(type)) notes.add("Stackup layer " + name + " (type " + (type || "not given") + (material ? ", material " + material : "") + ") was not imported.");
     }
     const copper = layers.filter(l => l.key);
@@ -368,6 +389,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
     const stack = stackupOf(t, L, notes);
     if (stack) doc.stackup = stack;
+    else if (doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer Stack Manager");
     const nets = new Set(), {margins, fields: marginFields} = setupMargins(t);
     function edge(prim, map = p => p) {
       if (!prim) return;
@@ -656,6 +678,9 @@ globalThis.WaffleKiCadImport = (() => {
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
     if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
+    const layerNames = L.drawingNames();
+    if (Object.keys(layerNames).length) doc.layerNames = layerNames;
+    if (!libraryFootprint) for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "KiCad")) notes.add(n);
     doc.notes = notes.list();
     if (audit && !libraryFootprint) for (const n of doc.notes) if (!/^Imported \d+ footprints/.test(n)) audit.note(n);
     return {documents: [doc], library: defs.list, notes: doc.notes.slice()};
@@ -683,8 +708,8 @@ globalThis.WaffleKiCadImport = (() => {
     if (table) {
       audit.children(table, "layers");
       for (const l of table.filter(isL)) {
-        const mapped = L.layer(l[1]) || l[1] === "Edge.Cuts";
-        audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names and display settings are omitted." +
+        const mapped = L.keyOf(l[1]) || l[1] === "Edge.Cuts";
+        audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names are kept for drawing layers in use; display settings are omitted." +
           (l[2] === "mixed" ? " A mixed layer imports as a signal layer." : "") : "This KiCad layer has no native mapping.");
       }
     }
@@ -700,7 +725,7 @@ globalThis.WaffleKiCadImport = (() => {
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
         const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.layer(l[1])));
-        const colour = kept && one(l, "color") ? "The layer colour is not kept." : undefined;
+        const colour = kept && one(l, "color") && !["core", "prepreg"].includes(type) ? "The layer colour is not kept." : undefined;
         audit.record("stackup-layer", kept ? colour ? "approximated" : "kept" : "dropped", l, null, kept ? colour : "This layer was omitted from the imported stackup.");
       }
       for (const field of stack.filter(isL)) if (field[0] !== "layer") audit.record("stackup-setting", "dropped", field, null, unsupported);

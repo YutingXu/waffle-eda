@@ -507,7 +507,7 @@ globalThis.WaffleRigidFlex = (() => {
   // Flex materials on a board nobody marked as flex: [layer names], empty when it is marked or has none.
   function unmarkedFlex(doc, defs) {
     if (regionsResolved(doc, defs).flexBoard) return [];
-    return S().get(doc, defs).layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material || "")).map(l => l.name);
+    return S().flexMaterials(S().get(doc, defs));
   }
   function regionAt(doc, p, defs) {return regionsResolved(doc, defs).regionAt(p);}
   // Substacks a path runs through: [{stack, region, regionName, at, length}],

@@ -214,6 +214,7 @@ function layerRole(l) {
   if (l === 31) return {is: m => /^Top paste/i.test(m), name: "top paste"};
   if (l === 32) return {is: m => /^Bottom paste/i.test(m), name: "bottom paste"};
   if ([27, 28, 35, 36, 39, 40, 47, 48, 49, 51, 52].includes(l)) return {is: m => !!m && !/^(Top|Bottom|Inner \d+|Multi|Keepout)$|silk|mask|paste|overlay/i.test(m), name: "a documentation layer"};
+  if (l >= 100) return {is: m => /^Mechanical ([2-9]|1[0-2])$/.test(m || ""), name: "a layer of the designer's own"};
   return null;
 }
 // Does a model object on `layer` (with its keepout flags) say what Eagle layer `l` says?
@@ -712,6 +713,11 @@ rule(["board/classes/class/clearance"], {
   told: {value: /class clearance applies between the class's nets and every object/}
 });
 // Design rules: each <param> is a field of <designrules>.
+function stackHeld(v, e, ctx, type) {
+  const setup = (String(e.fields.layerSetup || "").replace(/\[\d+:|:\d+\]/g, "").match(/\d+/g) || []).map(Number), all = v.trim().split(/\s+/);
+  const want = (type === "Signal" ? setup : setup.slice(0, -1)).map(l => n(all[l - 1], NaN)), got = (ctx.byFile.get(e.file).pcb.stackup?.layers || []).filter(l => l.type === type).map(l => l.thickness);
+  return want.length && want.length === got.length && want.every((t, i) => close(t, got[i])) ? HELD : lost(type + " thicknesses are " + fmt(got) + ", source " + fmt(want));
+}
 const DR_MD = ["mdWireWire", "mdWirePad", "mdWireVia", "mdPadPad", "mdPadVia", "mdViaVia", "mdSmdPad", "mdSmdVia", "mdSmdSmd"];
 rule(["board/designrules"], {
   find: (e, ctx) => ctx.rules.length ? ctx.rules : null,
@@ -724,6 +730,9 @@ rule(["board/designrules"], {
     mdCopperDimension: (v, e, ctx) => ctx.rules.some(r => /board|edge|outline/i.test(r.type) && close(r.gap ?? r.min, n(v))) ? HELD : lost("copper to board edge " + fmt(n(v)) + " mm not in the rules"),
     mdDrill: (v, e, ctx) => ctx.rules.some(r => r.type === "holeToHole" && r.origin?.kind !== "default" && close(r.gap, n(v))) ? HELD : lost("drill to drill " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "holeToHole")?.gap)),
     mlMinStopFrame: (v, e, ctx) => ctx.rules.some(r => r.type === "solderMask" && r.origin?.kind !== "default" && close(r.expansion, n(v))) ? HELD : lost("solder-mask expansion " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "solderMask")?.expansion)),
+    // One value per copper layer number: the copper itself, and the isolation under it down to the next layer in use.
+    mtCopper: (v, e, ctx) => stackHeld(v, e, ctx, "Signal"),
+    mtIsolate: (v, e, ctx) => stackHeld(v, e, ctx, "Dielectric"),
     mlMinCreamFrame: (v, e, ctx) => ctx.rules.some(r => r.type === "pasteMask" && r.origin?.kind !== "default" && close(-r.expansion, n(v))) ? HELD : lost("paste reduction " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "pasteMask")?.expansion))
   },
   told: (e, name) => /^md(Wire|Pad|Via|Smd)/.test(name) ? /Pair-specific/ : /^r[vl]/.test(name) ? /rule itself was not retained/ : name === "layerSetup" ? /layer setup/i : name === "name" ? /design rule set name .* is not kept/ : null
