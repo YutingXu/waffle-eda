@@ -6,7 +6,9 @@
 //   - what makes a pour due: its own inputs, a chain of earlier pours, a failed or missing fill,
 //     artwork it covers, copper only its signature reads, copper of a pour that moved away;
 //   - an edit, an Undo and a cancel during a run; what the speculative run solves;
-//   - Force Repour All heals copper that is wrong although its signature is current.
+//   - much artwork under the pours is looked at in slices, once for all the pours;
+//   - Force Repour All heals copper that is wrong although its signature is current, also a wrong stored
+//     box, and fills nothing (no undo step) where every pour is shelved.
 // Run: scripts/test-jsc.sh repour-due   (ATRIUM_ENGINE=wasm|js picks the core) or node.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -196,6 +198,17 @@ async function reasons() {
     } finally { core.solve = solve; }
     assert.deepEqual((await H.repour()).filled, ["early", "direct", "tail"], "tried again");
     exact(H, "after a failure");
+    // Failed, and then an Undo takes back what made it stale: tried again, so nothing names it as failed.
+    H.edit(() => { get(H, "early").reliefAirGap = .5; });
+    core.solve = () => { throw Error("synthetic failure"); };
+    try { await H.repour(); } finally { core.solve = solve; }
+    H.jump(-1); H.jump(-1);
+    assert.deepEqual([Object.keys(PP.failures(H.doc())), PP.stale(H.doc(), defs, {project:H.project()})], [["early"], []]);
+    assert.equal(PP.current(H.doc(), defs, {project:H.project()}), false);
+    assert.deepEqual((await H.repour()).filled, ["early", "direct", "tail"], "failed, and current again");
+    assert.deepEqual(PP.failures(H.doc()), {});
+    exact(H, "a failure undone");
+    assert.deepEqual((await H.repour()).said, [CURRENT]);
     // A pour never poured, ahead of all but one of the others.
     H.edit(() => { H.doc().items.push(pour("new", "NEW", .5, [30, 10, 50, 20])); });
     assert.deepEqual((await H.repour()).filled, ["new", "direct", "tail"], "a new pour and the pours after it");
@@ -209,6 +222,14 @@ async function reasons() {
     assert.deepEqual(PP.stale(H.doc(), defs, {project:H.project()}), ["one"]);
     assert.deepEqual((await H.repour()).filled, ["one", "two"], "a pour moved away");
     exact(H, "a pour moved away");
+  }
+  // As far apart as only a signature reads (below), and the first one moves away: its old copper still counts.
+  {
+    const H = editor(sheet(via("v", 9, 5, "SIG"), pour("one", "GND", 0, [1, 1, 10, 10]), pour("two", "VCC", 1, [11.4, 1, 20, 10])));
+    await H.repour();
+    H.edit(() => { get(H, "one").points = rect(60, 20, 70, 30); });
+    assert.deepEqual((await H.repour()).filled, ["one", "two"], "a pour moved out of a signature");
+    exact(H, "a pour moved out of a signature");
   }
   // Two pours too far apart for one to clear the other, near enough for its signature to read it.
   {
@@ -241,6 +262,30 @@ async function reasons() {
     assert.equal((await H.repour()).filled.length, 4, "imported pour tracks");
     assert.equal(get(H, "hatch"), undefined);
   }
+}
+
+// Artwork under every pour: the check gives the page its turns, and looks at each piece of artwork once.
+async function manyPieces() {
+  const boxes = Array.from({length:12}, (_, k) => [1 + 7.5 * k, 1, 8 + 7.5 * k, 35]);
+  const H = editor(sheet(...boxes.map((box, k) => pour("p" + k, "N" + k, k, box))));
+  await H.repour();
+  const art = Array.from({length:240}, (_, k) => {
+    const [x, y] = boxes[k % 12], u = x + 2.5 + (k / 12 | 0) % 5 * .4, v = y + 1 + (k / 60 | 0) * 7;
+    return C.region([rect(u, v, u + .3, v + .3)], "Top", "N" + k % 12);
+  });
+  H.edit(() => { H.doc().pcbDrawing.pours.unshift(...art); });
+  // A clock on which every step fills its slice: the turns are the steps. Each turn reads the revision.
+  const clock = performance.now, {revision, info} = H;
+  let turns = 0, before = null, t = clock.call(performance);
+  Object.defineProperty(performance, "now", {value:() => t += 7, configurable:true, writable:true});
+  H.revision = () => { turns++; return revision(); };
+  H.info = message => { before ??= turns; info(message); };
+  try { assert.equal((await H.repour()).filled.length, 12, "every pour covers artwork"); }
+  finally { Object.defineProperty(performance, "now", {value:clock, configurable:true, writable:true}); Object.assign(H, {revision, info}); }
+  assert.ok(before > art.length, "a turn for each piece of artwork before the run: " + before);
+  assert.ok(turns - before > art.length, "and in the commit's plan: " + (turns - before));
+  assert.equal(artwork(H.doc().pcbDrawing.pours), 0);
+  exact(H, "many pieces of artwork");
 }
 
 // ---- a run under way
@@ -316,10 +361,21 @@ async function force(label, options) {
   H.edit(() => { get(H, "early").reliefAirGap = .12; });
   await H.repour();
   assert.deepEqual(stored(d), good, label);
+  // A stored box that is not its copper's: the pour is filled again to the same copper, and the pours after it read the right box.
+  H.edit(() => { d.pcbDrawing.pours = d.pcbDrawing.pours.map(r => r.polygon === "early" ? {...JSON.parse(JSON.stringify(r)), bounds:[80, 30, 81, 31]} : r); });
+  await H.repour({force:true});
+  exact(H, label + ": a wrong box");
+  assert.deepEqual(stored(d), good, label + ": a wrong box");
+  // Every pour shelved: nothing to fill, for either command.
+  H.edit(() => WafflePourManager.shelve(d, null, true));
+  const depth = H.undoSteps;
+  for (const options of [{force:true}, {}]) assert.deepEqual((await H.repour(options)).said, ["This board has no poured polygons (shelved and cutout polygons do not pour)."], label);
+  assert.equal(H.undoSteps, depth, label + ": no undo step");
 }
 
 async function main() {
   await reasons();
+  await manyPieces();
   await during();
   await force("Force Repour All on the pool");
   await force("Force Repour All without a pool", {pooled:false});

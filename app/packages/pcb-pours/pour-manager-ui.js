@@ -18,7 +18,7 @@
 //   WafflePourManagerUI.open({host}) / toggle(host, on) -> whether the panel shows
 globalThis.WafflePourManagerUI = (() => {
   const G = globalThis;
-  const {PP, fail, STYLES, FILLS, order, rows, find, setField, move, shelve, affected, bounds} = G.WafflePourManager;
+  const {PP, STYLES, FILLS, order, rows, find, setField, move, shelve, affected, bounds} = G.WafflePourManager;
 
   const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
@@ -148,7 +148,6 @@ globalThis.WafflePourManagerUI = (() => {
       const t0 = Date.now(), doc = boardDoc(), P = PP();
       if (!doc) return;
       host.settle?.();
-      if (!P.polygons(doc).length) fail("This board has no poured polygons (shelved and cutout polygons do not pour).");
       const only = ids ? affected(doc, ids) : undefined;
       const r = await P.repour(doc, host.defs(), {project: host.project(), only, force}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
       if (!r) return;

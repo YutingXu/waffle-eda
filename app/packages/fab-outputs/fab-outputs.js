@@ -837,7 +837,7 @@ globalThis.WaffleFabOutputs = (() => {
         let f;
         // arcs: polygon-pour.js true-arc runs [ring, first vertex, last vertex, cx, cy, ...].
         try { f = {t: "pour", rings: WafflePCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}; }
-        catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour all and try again."); }
+        catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Force repour all and try again."); }
         regions.set(f, r);
         if (!films.has(r.layer)) films.set(r.layer, []);
         films.get(r.layer).push(f);

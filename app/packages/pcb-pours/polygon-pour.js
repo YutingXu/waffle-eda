@@ -8169,34 +8169,41 @@ globalThis.WafflePolygonPour=(()=>{
     });
     return out;
   }
-  // The artwork that stays when a run's result is stored. A pour the run filled takes the place of what its copper
-  // covers, except where a pour of another net clears that artwork: without it that pour would fill the place first.
-  // So no other pour's copper or signature changes with what is replaced.
-  function keptArtwork(doc,defs,options,regions,repoured){
-    const artwork=artworkOf(doc.pcbDrawing?.pours);
-    if(!artwork.length)return artwork;
-    const list=polygons(doc),own=new Map(list.filter(p=>repoured.has(p.id)).map(p=>[p.id,p]));
+  // The artwork whose place the pours `filled` take, each with the pours whose copper in `regions` covers it,
+  // except where a pour of another net clears that artwork: without it that pour would fill the place first.
+  // So no other pour's copper or signature changes with what is replaced. Yields after each piece of artwork.
+  function* replacedArtworkSteps(doc,options,regions,filled,chunk=Infinity){
+    const artwork=artworkOf(doc.pcbDrawing?.pours),out=new Map();
+    if(!artwork.length)return out;
+    const list=polygons(doc),own=new Map(list.filter(p=>filled.has(p.id)).map(p=>[p.id,p]));
     let areas=null;
     const cleared=r=>{
       const reach=areas?null:options.ruleReach||ruleReach(pourRules(doc,options),options);
       areas||=list.map(p=>[p,settings(p).net,signatureArea(settings(p),reach)]);
       return areas.some(([p,net,area])=>p.layer===r.layer&&reachesArea(r,area)&&clearedArtwork(p,net,[r]).length>0);
     };
-    return artwork.filter(r=>!Array.isArray(r.bounds)||!regions.some(g=>{
-      const p=own.get(g.polygon);
-      return p&&p.layer===r.layer&&(p.net||"")===(r.net||"")&&Array.isArray(g.bounds)&&within(r.bounds,g.bounds)&&coversCopper(ringsNear(g,r.bounds),r);
-    })||cleared(r));
+    for(const r of artwork){
+      const over=Array.isArray(r.bounds)?regions.filter(g=>{
+        const p=own.get(g.polygon);
+        return p&&p.layer===r.layer&&(p.net||"")===(r.net||"")&&Array.isArray(g.bounds)&&within(r.bounds,g.bounds);
+      }):[];
+      const ids=over.length&&!cleared(r)?over.filter(g=>coversCopper(ringsNear(g,r.bounds),r)).map(g=>g.polygon):[];
+      if(ids.length)out.set(r,ids);
+      if(chunk!==Infinity)yield;
+    }
+    return out;
   }
   // The stored copper that pour p clears when it is poured by itself (the pour dialog's preview).
   function copperBefore(doc,p){
     const P=settings(p),regions=WaffleCopper.regions(doc),before=new Set(pourOrder(doc).filter(q=>q.id!==p.id&&settings(q).pourIndex<P.pourIndex).map(q=>q.id));
     return [...clearedArtwork(p,P.net,artworkOf(regions)),...regions.filter(r=>before.has(r.polygon))];
   }
-  // The pours that would take the place of artwork their stored copper covers, once filled again.
-  function replacesArtwork(doc,defs,options={}){
-    const pours=WaffleCopper.regions(doc),count=artworkOf(pours).length,ids=polygons(doc).map(p=>p.id);
-    const takes=ids=>keptArtwork(doc,defs,options,pours,new Set(ids)).length<count;
-    return count&&takes(ids)?ids.filter(id=>takes([id])):[];
+  // The pours to fill again although their copper reads as current: those whose last fill failed, and those
+  // that take the place of artwork their stored copper covers.
+  function* fillAgainSteps(doc,options={},chunk=Infinity){
+    const ids=new Set(polygons(doc).map(p=>p.id)),again=new Set(Object.keys(failures(doc)).filter(id=>ids.has(id)));
+    for(const owners of (yield* replacedArtworkSteps(doc,options,WaffleCopper.regions(doc),ids,chunk)).values())for(const id of owners)again.add(id);
+    return again;
   }
   // The earlier regions a pour may read, in pour order (its pourDependencies).
   function depRegions(deps,j,regionsOf){const out=[];for(const i of deps[j])for(const r of regionsOf[i]||[])out.push(r);return out;}
@@ -9130,19 +9137,23 @@ globalThis.WafflePolygonPour=(()=>{
       }catch{/* display only */}
     }};
   }
-  const UP_TO_DATE="Polygon pours are up to date. Force repour all fills them again.";
-  // The pours Repour All fills, in pour order: [] when all are current, null for every pour. They are
-  // the ones that do not read as current (stale, never poured, failed, unverified), the ones that take the
-  // place of artwork, and every later pour that may clear or sign copper one of these changes, where that
-  // copper is now or where it will be. So a pour left out keeps its inputs, its copper and its signature.
+  const nothingDue=doc=>polygons(doc).length?"Polygon pours are up to date. Force repour all fills them again.":
+    "This board has no poured polygons (shelved and cutout polygons do not pour).";
+  // The pours a run fills, in pour order: [] for none, null for every pour (always with options.force, while
+  // there is one). Repour All fills the ones that do not read as current (stale, never poured, unverified),
+  // the ones to fill again all the same (fillAgainSteps), and every later pour that may clear or sign copper
+  // one of these changes, where that copper is now or where it will be. So a pour left out keeps its inputs,
+  // its copper and its signature.
   function* dueSteps(doc,defs,options,keepBasis){
     const d=doc?.pcbDrawing;
-    if(!d||d.sourceFill||!readableVersion(d))return null;
+    // With every pour shelved there is nothing to fill, unless their copper is still to be taken away.
+    if(!d?.sourceFill&&!polygons(doc).length&&!WaffleCopper.regions(doc).some(r=>r.polygon!=null))return [];
+    if(options.force||!d||d.sourceFill||!readableVersion(d))return null;
     const basis=yield* polygonBasisSteps(doc,defs,options,SLICE_CHUNK);
     keepBasis?.(basis);
     const sigs=yield* regionSignatureSteps(basis,d.pours||[],SLICE_CHUNK);
     yield* priorSignatureSteps(doc,defs,options,sigs,SLICE_CHUNK);
-    const due=new Set([...staleFromSignatures(doc,sigs),...replacesArtwork(doc,defs,options)]);
+    const due=new Set([...staleFromSignatures(doc,sigs),...yield* fillAgainSteps(doc,options,SLICE_CHUNK)]);
     if(!due.size)return [];
     const list=polygons(doc),copper=new Map(list.map(p=>[p.id,[{bounds:clipBox(boxOf(outlineOf(p).flatMap(q=>[+q[0],+q[1]])),.01)}]]));
     for(const r of d.pours||[])copper.get(r.polygon)?.push(r);
@@ -9218,15 +9229,13 @@ globalThis.WafflePolygonPour=(()=>{
         rev=H.revision();
         const currentDefs=H.defs?.()||defs,opts={...asked,project:H.project?.()||options.project};
         let basis=null;
-        if(!force){
-          // What there is to fill, on the board as it is at this start. It also prepares the commit's board inputs.
-          const up=await driveSlices(dueSteps(doc,currentDefs,opts,value=>{basis=value;}),still);
-          if(!owned())return;
-          if(!up||!still()){restarts++;continue;}
-          main+=up.main;
-          if(up.value&&!up.value.length){info(UP_TO_DATE);return;}
-          opts.only=asked.only||up.value||undefined;
-        }
+        // What there is to fill, on the board as it is at this start. It also prepares the commit's board inputs.
+        const up=await driveSlices(dueSteps(doc,currentDefs,{...opts,force},value=>{basis=value;}),still);
+        if(!owned())return;
+        if(!up||!still()){restarts++;continue;}
+        main+=up.main;
+        if(up.value&&!up.value.length){info(nothingDue(doc));return;}
+        opts.only=asked.only||up.value||undefined;
         // A live refill beside this run would fill the same pours twice, and its commit would start this
         // run again: the live refill is stopped, none starts until this run is over (run(); a Save
         // waits for this one: pendingSave). Where every pour is filled, the refill worker lets go of what
@@ -9379,7 +9388,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function specOnChange(){stopRun(SPEC.run);}
   // Repour and store in place: doc.pcbDrawing.pours holds the artwork without a pour that stays
-  // (keptArtwork) and the poured regions; doc.sourcePourSignature is refreshed so canvas.pourState()
+  // (replacedArtworkSteps) and the poured regions; doc.sourcePourSignature is refreshed so canvas.pourState()
   // reads "source". Call inside ctx.edit() for undo. options.result: a repourAll result computed
   // earlier for this exact document state (live pours).
   function apply(doc,defs,options={},preparedSource){
@@ -9440,7 +9449,8 @@ globalThis.WafflePolygonPour=(()=>{
   // (kept), the signatures over the new copper and the board signature.
   function* storedPlanSteps(doc,defs,options,chunk,basis){
     const result=options.result,drawing=doc.pcbDrawing||{annotations:{}};
-    const kept=keptArtwork(doc,defs,options,result.regions,filledBy(doc,options,result));
+    const replaced=yield* replacedArtworkSteps(doc,options,result.regions,filledBy(doc,options,result),chunk);
+    const kept=artworkOf(drawing.pours).filter(r=>!replaced.has(r));
     const d={...drawing,pours:[...kept,...result.regions]};delete d.importedPourSignature;delete d.sourceFill;delete d.sourceHatchSignature;
     const view={...doc,pcbDrawing:d};
     const signatures=basis?yield* regionSignatureSteps(basis,d.pours,chunk):
@@ -9552,7 +9562,7 @@ globalThis.WafflePolygonPour=(()=>{
   function current(doc,defs,options){
     const d=doc?.pcbDrawing, report=inspectCopper(doc,defs,options);
     return !!d&&!report.source&&(report.state==="none"||report.state==="current")&&
-      !report.stale.length&&!replacesArtwork(doc,defs,options).length;
+      !report.stale.length&&!drain(fillAgainSteps(doc,options)).size;
   }
   // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
   // pours it fills (those named, else every pour) and the board's poured copper with its signatures.
@@ -9586,8 +9596,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return start();
     }
-    const {force,...asked}=options,due=force?null:drain(dueSteps(doc,defs,asked));
-    if(due&&!due.length)return info(UP_TO_DATE);
+    const {force,...asked}=options,due=drain(dueSteps(doc,defs,options));
+    if(due&&!due.length)return info(nothingDue(doc));
     specOnChange();if(force)forgetReuse(doc);
     const t0=now(),s0={...REUSE.stats};let res=null;
     edit(()=>{res=apply(doc,defs,{...asked,only:asked.only||due||undefined});});restamp(doc,res?.stats?.reuseSeq);

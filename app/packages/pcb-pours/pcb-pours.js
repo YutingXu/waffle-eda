@@ -69,7 +69,7 @@ globalThis.WafflePCBPours=(()=>{
     return {layer,net:packed?net:net||"",bounds,count:rings.length,data:encode(bytes),...extra};
   }
   // region()'s answer, or the region of `prior` (removed from it) with exactly that content: the same
-  // layer, net, rings (byte for byte) and other fields. A repour that leaves an island as it was then
+  // layer, net, rings (byte for byte), box and other fields. A repour that leaves an island as it was then
   // keeps its object, so nothing is encoded again and every cache of it holds. A new region holds its
   // rings as runs (withCopper): the runs it shares with the pour's earlier regions are the same objects.
   function regionLike(prior,rings,layer,net,extra,frame=null){
@@ -86,7 +86,7 @@ globalThis.WafflePCBPours=(()=>{
       const c=copperOf(p);
       if(c)for(let j=0;j<c.runs.length&&same;j++)same=sameBytes(storedBytes(c.runs[j]),bytes,fresh.runs[j].b0);
       else{const old=decode(p.data);for(let k=0;k<old.length&&same;k++)same=old[k]===bytes[k];}
-      if(!same||!sameFields(p,extra))continue;
+      if(!same||!sameValue(p.bounds,bounds)||!sameFields(p,extra))continue;
       prior.splice(i,1);
       return p;
     }

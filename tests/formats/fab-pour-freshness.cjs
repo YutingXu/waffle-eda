@@ -6,6 +6,8 @@
 //   - in the editor, Output Jobs wait for the exact fill: Repour All runs (one undo step) with its
 //     progress, then the files carry the committed copper;
 //   - a cancel during the fill rejects with no file made and nothing committed;
+//   - stored copper that cannot be read, but whose signature is current, stops the outputs, and the message names
+//     the command that heals it (Force Repour All);
 //   - imported copper without an editable pour is plotted as stored, and the report says so.
 // Node: node tests/formats/fab-pour-freshness.cjs   JSC: scripts/test-jsc.sh fab-pour-freshness
 const assert = require("node:assert/strict");
@@ -130,6 +132,21 @@ require("../support/async-suite.cjs")(() => (async () => {
       edit(fn) { fn(); revision++; H.edits++; }, derive(fn) { fn(); revision++; }};
     return H;
   };
+  {
+    const p = project(), H = editor(p), d = pcb(p), want = top(F.build(p, d, {date}).files);
+    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(H);
+    H.edit(() => {
+      const r = JSON.parse(JSON.stringify(d.pcbDrawing.pours[0]));
+      d.pcbDrawing.pours = [{...r, data: r.data.slice(0, r.data.length >> 1) + "!!"}];
+      delete d.items[0].copperBasis;
+    });
+    const repour = force => PP.repour(d, defsOf(p), {project: p, force}, fn => H.edit(fn), () => {});
+    assert.equal(await repour(false), undefined, "the signature is current");
+    assert.throws(() => F.build(p, d, {date}), /could not be decoded, so no outputs were made\. Force repour all and try again\./);
+    await repour(true);
+    assert.equal(top(F.build(p, d, {date}).files), want, "Force Repour All heals it");
+    console.log("ok - unreadable copper that reads as current: the message names the command that heals it");
+  }
   {
     const p = project(), H = editor(p);
     PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); PP.live.attach(H);
