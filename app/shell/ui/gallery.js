@@ -629,7 +629,9 @@ globalThis.WaffleUIGallery = (() => {
               const strip = dockStrip(tabs, "Via Fencing"), lead = k.el("span", "ui-tool-strip-lead"), end = k.el("span", "ui-tool-strip-end"), tail = k.el("span", "ui-gallery-strip-end");
               tail.append(end);
               if (host === "float") tail.append(k.el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"));
-              tail.append(k.iconButton("more", "Panels", {size: "sm"}));
+              const more = k.iconButton("more", "More panels", {size: "sm"});
+              more.setAttribute("aria-label", "More panels, " + (host === "float" ? "floating window" : "right side bar"));
+              tail.append(more);
               strip.append(lead, tail); frame.append(strip);
               slots = {lead: host === "float" ? lead : null, end};
             }
