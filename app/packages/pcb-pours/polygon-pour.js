@@ -7813,7 +7813,14 @@ globalThis.WafflePolygonPour=(()=>{
     const {doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
     let connect=c.connect;
     const targetKind=row=>row.kind==="part"||row.kind==="pad"||row.kind==="via";
-    for(const p of list){
+    // A rule that fails for the copper near one pour takes that pour's signature alone: the pour asks it too, and fails.
+    for(const p of list)try{yield* sign(p);}
+    catch(e){
+      if(!(e instanceof RuleError))throw e;
+      kept?.delete(p.id);basis.push({p,words:null});
+    }
+    return basis;
+    function* sign(p){
       const s=settings(p),area=signatureArea(s,reach);
       const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&s.clearance==null);
       const h=fastHasher(true);
@@ -7831,7 +7838,7 @@ globalThis.WafflePolygonPour=(()=>{
         basis.push({p,net:s.net,area,words:rec.words,regionGap});
         if(tally)tally.stood++;
         if(chunk!==Infinity)yield;
-        continue;
+        return;
       }
       const decide=connect=>function*(rows,emit){connectTargets(doc,defs,s,o=>{
         const d=connect.decide(o);emit(o.parent||o.pad,d.key);emit(o.parent||o.pad,d.style);
@@ -7910,7 +7917,6 @@ globalThis.WafflePolygonPour=(()=>{
       basis.push({p,net:s.net,area,words:signed,regionGap});
       if(chunk!==Infinity)yield;
     }
-    return basis;
   }
   // Remove Necks used to leave the necks of an island that lies in a convex hole of another island of
   // its pour. A pour that removes necks and has such an island says so in its signature, so its copper
@@ -8611,6 +8617,9 @@ globalThis.WafflePolygonPour=(()=>{
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
     try{
       if(ctx.options.connect?.unknown)throw ctx.options.connect.unknown;
+      // Nor is a pour made whose scopes cannot be signed: without a signature it would read stale as soon as it is
+      // stored, and live pours would fill it again without end.
+      if(ctx.unsigned){scopeDigest(ctx.doc,ctx.defs,ctx.options,true);ctx.unsigned=false;}
       const result=yield* pourSteps(ctx,j);
       // A cached or empty stage can finish before its prerequisites have finished.
       while(!ctx.deps[j].every(i=>ctx.regionsOf[i]!==undefined))yield WAIT;
@@ -8640,7 +8649,7 @@ globalThis.WafflePolygonPour=(()=>{
       list.forEach((p,j)=>{if(pending.has(p.id)&&!selected.has(p.id))unavailable[j]=1;});
     }
     const deps=pourDependencies(doc,defs,list,options,unverified?.length?previous:null);
-    return {doc,defs,rc,list,deps,regionsOf:new Array(list.length),options,unavailable,previous,artwork:artworkOf(previous)};
+    return {doc,defs,rc,list,deps,regionsOf:new Array(list.length),options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,artwork:artworkOf(previous)};
   }
   // A failed root can leave a later pour's old signature unchanged (it still hashes the
   // retained copper). Carry this evidence even for dependents not selected in this run.

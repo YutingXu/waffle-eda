@@ -874,8 +874,10 @@ globalThis.WaffleAutoplace = (() => {
   // feature(kind, project, docId, defs, o): edits the forked project (atrium-api change()),
   // returning a report; dryRun leaves it alone. kind: place | route | planes.
   const LABELS = {place: "Auto place (proposal)", route: "Route plan (proposal)", planes: "Power planes (proposal)"};
-  // What feature(kind) needs loaded first: the plane planner's calculators (WafflePlanePlanner.ready).
-  const ready = kind => (kind === "planes" ? globalThis.WafflePlanePlanner?.ready() : undefined);
+  // What feature(kind) needs loaded first: the plane planner's calculators (WafflePlanePlanner.ready) and, to pour the
+  // planes on `board`, the modules its copper rules need.
+  const ready = (kind, board, project) => (kind === "planes" ? Promise.resolve(globalThis.WafflePlanePlanner?.ready())
+    .then(() => board && globalThis.WafflePolygonPour?.queryReady(board, {project})) : undefined);
   function feature(kind, project, docId, defs, o = {}) {
     const doc = project.documents.find(d => d.id === docId) || fail("No board " + docId + ".");
     const opts = options(o);
@@ -895,8 +897,7 @@ globalThis.WaffleAutoplace = (() => {
     if (kind === "planes") {
       const PL = globalThis.WafflePlanePlanner || fail("Plane planning is unavailable in this build.");
       const pl = PL.plan(doc, defs, {...opts, project});
-      if (!o.dryRun) PL.apply(doc, defs, pl, {});
-      return {report: PL.summary(pl)};
+      return {report: PL.summary(pl, o.dryRun ? null : PL.apply(doc, defs, pl, {project}))};
     }
     fail("Unknown planner " + kind + ".");
   }

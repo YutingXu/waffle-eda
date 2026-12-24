@@ -644,7 +644,7 @@ globalThis.WaffleAPI = (() => {
     drc: () => globalThis.WaffleDRC?.batch || (!globalThis.WaffleLazy && globalThis.WaffleRules?.drc),
     erc: () => globalThis.WaffleERC?.run,
     annotate: () => globalThis.WaffleAnnotate?.plan,
-    pour: () => globalThis.WafflePolygonPour?.apply,
+    pour: () => globalThis.WafflePolygonPour,
     outputs: () => globalThis.WaffleFabOutputs?.build,
     length: () => globalThis.WaffleLength?.lengths,
     route: () => globalThis.WaffleAutorouter?.routeBoard,
@@ -1167,7 +1167,7 @@ globalThis.WaffleAPI = (() => {
     // AI placement, routing and plane proposals (autoplace.js): dryRun reports, else review.
     function aiPlan(kind, o, request) {
       const M = globalThis.WaffleAutoplace || globalThis.WaffleLazy?.need?.("WaffleAutoplace") || Promise.reject(Error("AI planning is unavailable in this build."));
-      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind), () => {
+      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind, o.dryRun ? null : docOf(o.doc), project()), () => {
         const denied = request.denied();
         if (denied) return denied;
         const P = globalThis.WaffleAutoplace, id = o.doc;
@@ -1581,7 +1581,12 @@ globalThis.WaffleAPI = (() => {
         const plan = f(after, o);
         return {report: toPlain(WaffleAnnotate.apply(after, plan, o)), ...(request.mode === DRAFT ? {annotation: plan.rows.filter(r => r.changed).slice(0, 200).map(r => ({id:r.id, sheet:r.sheetName, current:r.current, proposed:r.proposed}))} : {})};
       }),
-      "pour": (o, request) => writeFeature("pour", "Repour polygons", request, o.doc, (f, after, d) => ({report: toPlain(f(d, defs(), o))})),
+      "pour": (o, request) => withFeature("pour", P => {
+        const context = {project: project()}, board = docOf(o.doc);
+        // The modules the board's copper rules need are loaded first.
+        return then(P.queryPending(board, context) ? P.queryReady(board, context) : undefined, () => writeFeature("pour", "Repour polygons", request, o.doc,
+          (f, after, d) => ({report: toPlain(f.apply(d, defs(), {...o, project: after}))})));
+      }, request),
       "route": (o, request) => writeFeature("route", "Autoroute", request, o.doc, (f, after, d) => {
         const plan = f(d, defs(), {...o, project: after});
         WaffleAutorouter.apply(d, plan);

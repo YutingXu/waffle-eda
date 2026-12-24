@@ -1637,7 +1637,7 @@ Repour the board's polygons, as a proposal.
 - **Permission:** propose:edits or write:edits
 - **Parameters:**
   - `options` (object): `{doc}`: document id (default: the active document).
-- **Returns:** `{applied, report}`
+- **Returns:** `{applied, report}`; `report.failed` lists the pours that were not filled, each with its `reason`.
 
 ```js
 await api.pour();
@@ -1735,7 +1735,7 @@ Power-plane planning: a report with `dryRun`, otherwise a proposal.
 - **Permission:** propose:edits or write:edits
 - **Parameters:**
   - `options` (object): `{doc, dryRun, …}`.
-- **Returns:** The plan (dry run) or `{applied, report}`.
+- **Returns:** The plan (dry run) or `{applied, report}`; `report.failed`, if present, lists the pours that were not filled, each with its `reason`.
 
 ```js
 const plan = await api.planes({dryRun: true});

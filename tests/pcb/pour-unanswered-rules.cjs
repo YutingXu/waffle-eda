@@ -383,6 +383,79 @@ function mcp() {
   console.log("ok - an MCP client is told which rule stopped the pour");
 }
 
+// A script or an extension pours a copy of the project: its rules are read as the editor reads them, and what a rule
+// stopped is in the report.
+async function extensions() {
+  for (const m of ["ipc2152", "calculators", "plane-planner", "autoplace", "atrium-api"]) require(appFile(m + ".js"));
+  const open = c => WaffleAPI.headless(clone(c.project), {extension: {id: "script", permissions: {...WaffleAPI.SCRIPT_PERMISSIONS}}});
+  const at = h => ({project: h.project, doc: h.project.documents[0], defs: defsOf(h.project)});
+  const good = open(board()), poured = await good.api.pour({doc: "board"});
+  assert.deepEqual(poured.report.failed, []); assert.equal(area(WaffleCopper.regions(at(good).doc)), RIGHT); assert.deepEqual(stale(at(good)), []);
+  const twin = c => c.doc.items.push({...c.doc.items[0], id: "u1b", x: 32, y: 22});
+  for (const breaks of [strip, twin]) {
+    const c = board(); breaks(c);
+    const h = open(c), r = await h.api.pour({doc: "board"});
+    assert.deepEqual(r.report.failed.map(f => f.id), ["top"]); assert.match(r.report.failed[0].reason, /^a design rule could not be applied \(Wide gap/);
+    assert.equal(WaffleCopper.regions(at(h).doc).length, 0); assert.deepEqual(stale(at(h)), ["top"]);
+  }
+  const supplied = c => { c.doc.items.push({id: "c9", kind: "part", def: "std-c", ref: "C9", value: "1u", x: 10, y: 24, angle: 0, layer: "Top", pinNets: {1: "GND", 2: "VCC"}}); return c; };
+  for (const breaks of [false, true]) {
+    const c = supplied(board()); if (breaks) strip(c);
+    const h = open(c), plan = await h.api.planes({doc: "board", dryRun: true}), {report} = await h.api.planes({doc: "board"});
+    assert.ok(!("created" in plan.report) && !("failed" in plan.report)); assert.equal(report.created, 1);
+    if (!breaks) { assert.deepEqual([report.regions, report.failed], [1, undefined]); continue; }
+    assert.equal(report.regions, 0); assert.match(report.failed[0].reason, /^a design rule could not be applied \(Wide gap/);
+  }
+  // The module that measures the object is loaded first.
+  for (const [command, layer] of [["pour", "Top"], ["planes", "Bottom"]]) {
+    const dfa = globalThis.WaffleDFA, h = open(supplied(board())), asked = [];
+    globalThis.WaffleDFA = undefined; globalThis.WaffleLazy = {need: async name => { asked.push(name); globalThis.WaffleDFA = dfa; }};
+    try { await h.api[command]({doc: "board"}); } finally { globalThis.WaffleDFA = dfa; delete globalThis.WaffleLazy; }
+    assert.deepEqual(asked, ["WaffleDFA"], command); assert.ok(WaffleCopper.regions(at(h).doc).some(r => r.layer === layer), command);
+  }
+  U.reset();
+  console.log("ok - a script's pours keep the project's rules, and its report names the rule that stopped one");
+}
+
+// An error of the rules engine's own (no board is known to give one) that keeps pours from being signed. Copper made then
+// would read stale at once and be made again without end: each such pour fails, once and with the reason.
+async function unsigned() {
+  const rules = globalThis.WaffleRules, saved = globalThis.WaffleNavHost, broken = () => { throw Error("broken"); };
+  const compiled = (...a) => new Proxy(rules.compiled(...a), {get: (c, k) => k === "clearanceRule" ? (x, y) => [x, y].some(o => o?.net === "ODD") ? broken() : c.clearanceRule(x, y) : c[k]});
+  for (const [name, engine, failing] of [
+    ["the scopes of the board", {kit: {...rules.kit, membership: (...a) => ({...rules.kit.membership(...a), digest: broken})}}, ["top", "low"]],
+    ["the copper near one pour", {compiled}, ["low"]]]) {
+    const l = board(), said = [], listeners = []; let revision = 0, commits = 0;
+    l.doc.items.push({...PP.make(rect(30, 5, 39, 25), {net: "VCC", layer: "Bottom", pourIndex: 0}), id: "low"},
+      {id: "v", kind: "via", layer: "Multi", net: "VCC", x: 37, y: 22, diameter: .6, drill: .3}, {id: "odd", kind: "track", layer: "Bottom", net: "ODD", width: .2, points: [[33, 8], [36, 8]]});
+    const emit = source => { revision++; for (const fn of listeners) fn({source}); }, idle = () => new Promise(done => setTimeout(done, 400));
+    refill(l); follow(l); assert.deepEqual(stale(l), []);
+    PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");
+    try {
+      const host = globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info: m => said.push(m), on(event, fn) { if (event === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
+        edit(fn) { fn(); U.record(l.project); emit(); }, derive(fn) { commits++; fn(); U.record(l.project); emit("pours"); }};
+      PP.live.attach(host);
+      const of = id => JSON.stringify(WaffleCopper.regions(l.doc).filter(r => r.polygon === id)), kept = failing.map(of);
+      const move = y => host.edit(() => { for (const [id, x] of [["t", 19], ["odd", 33]]) l.doc.items.find(i => i.id === id).points = [[x, y], [x + 3, y]]; });
+      globalThis.WaffleRules = {...rules, ...engine};
+      move(18); await idle();
+      for (let k = 0; k < 20 && !commits; k++) await idle();
+      const tries = commits; await idle(); await idle();
+      assert.ok(tries > 0 && commits === tries, name + ": tried again without an edit: " + tries + ", " + commits);
+      assert.deepEqual(Object.entries(PP.failures(l.doc)).map(([id, f]) => [id, f.reason]).sort(), failing.map(id => [id, "a design rule could not be applied (broken)"]).sort(), name);
+      assert.deepEqual(stale(l).sort(), [...failing].sort(), name); assert.deepEqual(failing.map(of), kept, name);
+      await PP.repour(l.doc, l.defs, {project: l.project}, fn => host.edit(fn), m => said.push(m));
+      assert.match(said.at(-1), /kept (its|their) previous copper and stays? stale: .*\(broken\)/, name);
+      assert.throws(() => PP.outputCopper(l.doc, l.defs, {project: l.project}), /no outputs were made: .*\(broken\)/, name);
+      globalThis.WaffleRules = rules;
+      move(18.5);
+      for (let k = 0; k < 20 && stale(l).length; k++) await idle();
+      assert.deepEqual([stale(l), PP.failures(l.doc)], [[], {}], name); assert.ok(failing.every((id, k) => of(id) !== kept[k]), name);
+    } finally { globalThis.WaffleRules = rules; PP.live.setMode("manual"); PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
+  }
+  console.log("ok - a pour that cannot be signed fails once, with the reason, and the others are filled");
+}
+
 function savedWrong() {
   const word = B.measuredCopper, asBefore = fn => { B.measuredCopper = () => false; try { return fn(); } finally { B.measuredCopper = word; } };
   // A file whose copper was poured while the rule matched nothing, with the stamps the right copper had.
@@ -462,4 +535,4 @@ function givenRules() {
   U.reset();
   console.log("ok - a check with given rules says which one kept it from the thermal reliefs");
 }
-require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); commands(); shared(); await afterwards(); givenRules(); mcp(); });
+require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); commands(); shared(); await afterwards(); givenRules(); await extensions(); await unsigned(); mcp(); });
