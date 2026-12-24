@@ -2,7 +2,8 @@
 // A native host double for Chromium tests whose project folders live on disk: the app's folder
 // grants (open, chooser, read lease, read, commit, release) read and write real files in a temporary
 // directory, so a test can change the folder outside Waffle (an MCP server, a file edit) and tell
-// the open project with the host's folderChanged event, as the macOS, Windows and Linux hosts do.
+// the open project with the host's folderChanged event, as the macOS, Windows and Linux hosts do. A commit is
+// refused where their writers would refuse it (folder-host-rules.cjs).
 //   const host = folderHost(browser, {url});
 //   host.pick(manifest)                  the folder the next Open chooses
 //   host.create(dir => manifestPath)     what the next chooser creates (first Save, Save As)
@@ -13,9 +14,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const {createHash} = require("node:crypto");
-
-const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+const {nextFiles, sha} = require("./folder-host-rules.cjs");
 
 // path -> sha256 of every project file under a folder (the host's private .waffle state excluded).
 function snapshot(dir) {
@@ -66,21 +65,12 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
         return [{path: file, sha256: sha(data), length: data.length, data: data.toString("base64")}];
       })};
       case "commit": {
-        const hashes = {};
-        for (const item of q.plan) {
-          const f = member(q.grant, item.path), was = fs.existsSync(f) ? fs.readFileSync(f) : null;
-          assert.equal(item.expected, was ? sha(was) : null, "the app's base for " + item.path + " is the file on disk");
-          if (item.remove) { fs.unlinkSync(f); continue; }
-          let next;
-          if (item.assetToken) { next = staged.get(item.assetToken); assert.ok(next, "a staged attachment is held for " + item.path); }
-          else if (item.text != null) next = Buffer.from(item.text);
-          else if (item.data != null) next = Buffer.from(item.data, "base64");
-          else {
-            let at = 0; const pieces = [];
-            for (const e of item.splice.edits) { pieces.push(was.subarray(at, e.offset), Buffer.from(e.insert)); at = e.offset + e.remove; }
-            pieces.push(was.subarray(at)); next = Buffer.concat(pieces);
-          }
-          fs.mkdirSync(path.dirname(f), {recursive: true}); fs.writeFileSync(f, next); hashes[item.path] = sha(next);
+        const hashes = {}, read = file => { const f = member(q.grant, file); return fs.existsSync(f) ? fs.readFileSync(f) : null; };
+        const next = nextFiles({...q, manifest: path.basename(grants.get(q.grant)), read, staged: token => staged.get(token)});
+        for (const [file, bytes] of next) {
+          const f = member(q.grant, file);
+          if (!bytes) { fs.unlinkSync(f); continue; }
+          fs.mkdirSync(path.dirname(f), {recursive: true}); fs.writeFileSync(f, bytes); hashes[file] = sha(bytes);
         }
         return {saved: true, hashes, transaction: "t" + (++seq)};
       }
