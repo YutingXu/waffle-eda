@@ -664,7 +664,7 @@ globalThis.WaffleStartPage = (() => {
       thumb.append(welcomeIllustration(t.id) ?? (t.thumbnail?.layers ? sketchSvg(t.thumbnail) : preview(t.outline,t.paper)));
       const sk = t.thumbnail;
       if (sk?.layers) thumb.append(el("span", "ui-overlay-label", sk.layers + "L" + // the layer count over the artwork
-        (sk.regions?.some(g => g.flex) ? " + flex" : "") + (sk.profiles && !sk.regions?.length ? " · Z" : "")));
+        (!sk.regions?.some(g => g.flex) ? "" : sk.regions.every(g => g.flex) ? " flex" : " + flex") + (sk.profiles && !sk.regions?.length ? " · Z" : "")));
       card.append(thumb, text);
       item.append(card);
       ui.grid.append(item);

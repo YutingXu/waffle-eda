@@ -2,6 +2,7 @@
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleRegionLimits && typeof require === "function") require("./region-limits.js");
 // Length tuning and matched-length management.
 //
 //   Engine    netLength / lengths / xSignalLength: routed pad-to-pad length from the
@@ -1029,6 +1030,11 @@ globalThis.WaffleLength = (() => {
     }
     for(const poly of globalThis.WaffleBoardShape?.holes?.(board)||[]) if(poly.length>2)
       polygon("\0edge","cutout",0,127,poly,0);
+    // Board regions without a copper layer (region-limits.js) stop a track's centre line, not its width.
+    for(const {layers,region,points} of globalThis.WaffleRegionLimits.of(board,defs)?.tracks||[]) for(const l of layers.map(layerIndex)) {
+      if(points.length>2)polygon("\0region",region,l,l,points,0);
+      else capsule("\0region",region,-1,l,l,...points[0],...points[1],0);
+    }
     let stamp = 1, seen = new Int32Array(list.length + 16);
     function visit(x0, y0, x1, y1, layer, fn) {
       stamp++;
@@ -1080,6 +1086,7 @@ globalThis.WaffleLength = (() => {
         if(rules?.spatialClearance)Object.assign(subject,kit.feature({},[[ax,ay],[bx,by]],hw));
         return visit(Math.min(ax, bx) - m, Math.min(ay, by) - m, Math.max(ax, bx) + m, Math.max(ay, by) + m, layer, ob => {
           if (skip.get(ob.id)?.has(ob.seg)) return true;
+          if(ob.net==="\0region")return distance(ob,ax,ay,bx,by)>=globalThis.WaffleRegionLimits.CLEAR;
           let req;
           if(ob.net==="\0keepout")req=0;
           else if(ob.net===net||ob.net===o.partner||!ob.subject||!rules?.typedClearance)req=required(ob.net);
