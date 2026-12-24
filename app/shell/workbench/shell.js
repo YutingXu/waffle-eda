@@ -155,6 +155,24 @@ globalThis.WaffleShell = (() => {
     if (available(surface)) surface.focus({preventScroll:true});
   }
   setupDialogs(focusEditor);
+  // The frame stands around the drawing: a click on one of its controls gives the keyboard to the drawing before the
+  // control does its work, so what that opens (a menu, a dialog, a search field) can take it and gives it back there.
+  // A control reached with the keyboard or pressed by a screen reader (detail 0) keeps it, and so does an open menu.
+  const FRAME = ".appbar,.editor-tabbar,.pane-tabs,.dock-tabs,.active-bar,.v3d-bar,.layer-bar,.statusbar";
+  const inFrame = node => !!node?.closest?.(FRAME) && !node.closest("dialog,[role=dialog],[role=menu]");
+  function onFrameClick(event) {
+    const real = event.type === "contextmenu" ? event.button === 2 || event.ctrlKey || event.pointerType === "touch"
+      : event.detail && (event.type === "click" || event.button === 1);
+    const control = real && event.target.closest?.("button,summary,[role=tab]");
+    if (inFrame(control) && !control.matches("[aria-haspopup][aria-expanded=true]")) focusEditor();
+  }
+  for (const type of ["click", "auxclick", "contextmenu"]) winOf(doc).addEventListener?.(type, onFrameClick, true);
+  // Who has the keyboard back when the menu of a control closes: the control, or the drawing if a click left it there.
+  function opener(control) {
+    if (!inFrame(control)) return control;
+    const at = docOf(control).activeElement;
+    return at && at !== doc.body && at !== control ? {focus: focusEditor} : control;
+  }
 
   // ------------------------------------------------- Roving focus (toolbars, Projects)
   // Each toolbar and the Projects tree is one Tab stop; arrow keys move inside it.
@@ -389,6 +407,6 @@ globalThis.WaffleShell = (() => {
     return Promise.all([L.need("WaffleDock"), L.need("WaffleToolSurface")]).then(([, T]) => T.open(spec));
   }
 
-  return { decorateInspector, dialog, confirm, adoptDialog, openDialog, openTool, focusEditor, browserShortcut };
+  return { decorateInspector, dialog, confirm, adoptDialog, openDialog, openTool, focusEditor, opener, browserShortcut };
   } catch (error) { globalThis.console?.warn?.("Waffle shell enhancements unavailable", error); return {}; }
 })();

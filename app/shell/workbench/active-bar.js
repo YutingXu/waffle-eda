@@ -47,7 +47,7 @@ globalThis.WaffleActiveBar = (() => {
   function cancel(refocus = true) {
     const b = want; want = null;
     b?.setAttribute("aria-expanded", "false");
-    if (refocus) b?.focus();
+    if (refocus && b) G.WaffleShell.opener(b).focus();
   }
   function open(button) {
     if (M()) return M().open(button);
@@ -91,7 +91,7 @@ globalThis.WaffleActiveBar = (() => {
       const b = e.target.closest?.(".tool.has-flyout");
       if (!b || e.button !== 0) return;
       clearTimeout(pressTimer);
-      pressTimer = setTimeout(() => {suppress = true; open(b);}, 380);
+      pressTimer = setTimeout(() => {suppress = true; G.WaffleShell.focusEditor(); open(b);}, 380);
     });
     for (const t of ["pointerup", "pointerleave", "pointercancel"]) bar.addEventListener(t, () => clearTimeout(pressTimer));
     bar.addEventListener("click", e => {if (suppress) {suppress = false; e.preventDefault(); e.stopPropagation();}}, true);

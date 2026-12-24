@@ -2352,7 +2352,7 @@
     const field=document.activeElement, session=fileSession, documentId=current;
     const pending=session.imported;
     if(pending)o={...o,anchor:o.anchor||field};
-    field?.blur?.();
+    if(field?.tagName!=="CANVAS")field?.blur?.(); // a field commits; the drawing keeps the keyboard
     const numeric=globalThis.WaffleNumericFields;
     const commit=field?.waffleNumericWaiting ? WaffleLazy.need("WaffleNumericFields").then(ui=>ui.commitField(field)) :
       numeric?.draft?.(field) ? numeric.commitField(field) : null;
@@ -2790,9 +2790,7 @@
     default:if(navActions.has(a))navActions.get(a)();else if(globalThis.WaffleSchObjects?.handles?.(a))schObjects(a);
   }}
   document.addEventListener("click",e=>{const b=e.target.closest("[data-action]");if(b&&!b.disabled&&b.dataset.action&&!e.target.closest("[data-extension]")){
-    act(b.dataset.action);syncChecks();
-    // A pointer click on a tool or status button leaves the keys with the drawing; reached by keyboard, the button keeps them.
-    if(e.detail&&document.activeElement===b&&b.closest("#tools, .statusbar"))canvas.focus();}});
+    act(b.dataset.action);syncChecks();}});
   $("file-input").onchange=onFileInput;
   // Net highlight (Ctrl/⌘+click on board copper, Alt+click, context menu, Nets panel). altium-keys.js
   // (lazy) dims everything else, names the net in the status bar and owns the Altium pick tools.

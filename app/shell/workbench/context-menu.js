@@ -684,7 +684,7 @@ globalThis.WaffleContextMenu = (() => {
     const active = host.project() === project;
     const isOpen = active || !!host.projects?.().some(p => p.project === project);
     if (!isOpen || !trigger.isConnected || !trigger.getClientRects().length) return;
-    if (root && back === trigger) {close(); return;}
+    if (hangs(trigger)) {close(); return;}
     const pid = projectId ?? (active ? host.activeProjectId?.() : host.projects?.().find(p => p.project === project)?.id);
     const starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
     const ctx = {host, project, projectId:pid, doc:active ? host.doc() : project.documents[0], item:null};
@@ -907,7 +907,7 @@ globalThis.WaffleContextMenu = (() => {
     }
     fitMenu(root); // menu-fit: a menu taller than the window scrolls
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
-    back = focus;
+    back = globalThis.WaffleShell.opener(focus);
     lastCtx = ctx;
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.holdDraft(ctx.host, ctx.projectId);
     const menu = root;
@@ -944,8 +944,7 @@ globalThis.WaffleContextMenu = (() => {
       const menu = e.key === "Escape" && !root && d.querySelector(".work-menu[open] > .menu-items:not([inert])")?.parentElement;
       if (!menu || menu.contains(e.target) || e.target.closest?.("dialog[open]")) return;
       e.preventDefault(); e.stopPropagation();
-      globalThis.WaffleWorkbench?.dismiss?.();
-      menu.querySelector(":scope > summary")?.focus();
+      globalThis.WaffleWorkbench?.dismiss?.(true);
     };
     d.addEventListener("pointerdown", onDown, true);
     d.addEventListener("click", onClick, true);
@@ -959,6 +958,7 @@ globalThis.WaffleContextMenu = (() => {
     });
   });
   // A menu that hangs from a button: the button shows it as expanded and a second press closes it.
+  const hangs = button => !!root && trigger === button;
   function hang(button) {
     trigger = button;
     button.setAttribute("aria-haspopup", "menu");
@@ -1111,7 +1111,7 @@ globalThis.WaffleContextMenu = (() => {
   // inset pills) clears the bar's top edge by the gap a bar's menu keeps.
   const MENU_GAP = 2; // var(--s-2), as the Grid menu (style.css #status-grid-menu)
   function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false, heading} = {}) {
-    if (root && back === trigger) {close(); return;}
+    if (hangs(trigger)) {close(); return;}
     const box = trigger.getBoundingClientRect(), label = heading || trigger.getAttribute("aria-label") || trigger.textContent.trim();
     const commands = entries.map(command), bar = above && trigger.closest("footer");
     const y = !above ? box.bottom : bar ? Math.min(box.top, bar.getBoundingClientRect().top - MENU_GAP) : box.top;

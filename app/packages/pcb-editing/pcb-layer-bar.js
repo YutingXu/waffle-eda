@@ -219,11 +219,7 @@ globalThis.WafflePCBLayerBar = (() => {
         if (wasHidden && wasActive) actions.visibilityChanged();
       };
       const addTab = (key, isCopper) => {
-        const button = ui.button(null, event => {
-          activateTab(key, isCopper);
-          // A pointer click hands the keys back to what is being drawn; by keyboard the focus stays on the tab.
-          if (event?.detail) host.canvas?.()?.focus();
-        },
+        const button = ui.button(null, () => activateTab(key, isCopper),
           "layer-tab ui-chrome-action ui-layer-action" + (isCopper ? " copper" : ""));
         button.dataset.layer = key;
         button.addEventListener?.("contextmenu", async event => {
