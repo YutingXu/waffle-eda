@@ -79,6 +79,26 @@ globalThis.WaffleDRCOnline = (() => {
     pairOfId?.get(v.id) ?? pairOfId?.get(v.otherId) ?? compiled?.pairOfNet?.get?.(netById?.get(v.id) ?? netById?.get(v.otherId))?.name;
   const runPairWide = ({doc, scopeDoc = doc, defs, rules, compiled, project, items, limit = Infinity}) =>
     items.length && compiled.pairs?.size ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc, project, types: [PAIRS], checkMode: "online", limit}).violations.filter(pairWideFinding) : [];
+  // Stacked traces in flex (flex-drc.js, check "stack") run on from track to track, past the objects near an edit.
+  // The nets an edit touched have their stacks measured again, from all of their copper in flex and what lies
+  // over it. flexBoxes: the flex regions' boxes, or null on a board that has no such check.
+  const stackFinding = v => v.type === "flexRouting" && v.check === "stack";
+  const isStroke = i => i?.kind === "track" || i?.kind === "graphic" && !i.fill;
+  const meetsAny = (box, boxes) => !!box && boxes.some(b => C.overlaps(box, b));
+  function flexBoxes(doc, defs, compiled) {
+    if (doc.stackup == null || !compiled.byType.flexRouting?.some(r => r.staggerLayers)) return null;
+    const boxes = (R().flexModel?.(doc, defs)?.regions || []).filter(g => g.flex).map(g => g.box);
+    return boxes.length ? boxes : null;
+  }
+  // live: an object as it is now, or null; box: its extent; near(boxes, ids): the objects there and the named ones, in board order.
+  function stacksOf({doc, defs, rules, compiled, project, flex, nets, netIdx, added = [], live, box, near, limit}) {
+    const ids = new Set(), boxes = [];
+    const put = i => { const now = i && live(i); if (!isStroke(now) || ids.has(now.id) || !nets.has(now.net || "")) return; const b = box(now); if (meetsAny(b, flex)) { ids.add(now.id); boxes.push(b); } };
+    for (const n of nets) for (const i of (n ? netIdx.itemsByNet.get(n) : netIdx.unassigned) || []) put(i);
+    added.forEach(put);
+    return ids.size ? R().drc({...doc, items: near(boxes, ids).filter(isStroke)}, defs, rules, {compiled, scopeDoc: doc, project, types: ["flexRouting"], checkMode: "online", limit, stackNets: nets}).violations.filter(stackFinding) : [];
+  }
+  const ofNets = (v, nets) => v.subject.nets.some(n => nets.has(n));
   // Shared local-neighborhood rule evaluation for BOTH incremental committed updates and pre-commit drag previews.
   // The features the edited objects produce now or produced before the edit (rules.js featuresOf), or
   // null when an object's state on either side is unknown (every feature).
@@ -97,7 +117,7 @@ globalThis.WaffleDRCOnline = (() => {
     const kinds = !hasDeletion && R().rulesReadingKinds && items.length ? new Set(items.map(i => i?.kind).filter(Boolean)) : null;
     const effective = R().rulesReadingKinds && (kinds?.size || features) ? R().rulesReadingKinds(runTypes, kinds?.size ? kinds : null, features) : runTypes;
     const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
-    const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys}) : {violations: []};
+    const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys, stackNets: null}) : {violations: []};
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet: new Set(effective), touches};
   }
@@ -213,8 +233,18 @@ globalThis.WaffleDRCOnline = (() => {
         pairViolations = runPairWide({doc, defs, rules: rulesObj, compiled, project, items: pairTracksOf(doc, compiled, touchedPairs, overlayMap, hiddenSet, opts, netIdx), limit: opts.limit ?? Infinity});
       }
     }
-    const freshLocal = ev.fresh.concat(pairViolations);
-    const touches = v => isPourFinding(v) ? false
+    // A net's stacks change with any of its own strokes, as they were and as they are now.
+    const flex = allTypes.includes("flexRouting") ? flexBoxes(doc, defs, compiled) : null, stackNets = new Set();
+    let stackViolations = [];
+    if (flex && nearBoxes.some(b => meetsAny(b, flex))) {
+      for (const id of partIds) for (const i of [placed(id), overlayMap.get(id)]) if (isStroke(i)) stackNets.add(i.net || "");
+      netIdx ??= stackNets.size ? opts.getNetIndex?.() ?? R().itemNetIndex(doc) : null;
+      if (stackNets.size) stackViolations = stacksOf({doc, defs, rules: rulesObj, compiled, project, flex, nets: stackNets, netIdx, added: [...overlayMap.values()],
+        live: i => liveItem(i, overlayMap, hiddenSet), box: i => (overlayMap.has(i.id) ? null : opts.boxes?.get?.(i.id)) ?? itemExtent(i, doc, defs),
+        near: (boxes, ids) => previewNeighbors(doc, defs, boxes, ids, overlayMap, hiddenSet, {boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink}), limit: opts.limit ?? Infinity});
+    }
+    const freshLocal = ev.fresh.concat(pairViolations, stackViolations);
+    const touches = v => isPourFinding(v) ? false : stackFinding(v) ? ofNets(v, stackNets)
       : pairWideFinding(v) ? !!(touchedPairs?.size && touchedPairs.has(pairOfFinding(v, compiled, overlayMap, opts.pairTracks?.of, netIdx?.byId)))
       : (ev.touches(v) && (ev.runSet.has(v.type) || v.type === "clearance"));
     const kept = (opts.baseViolations || []).filter(v => !touches(v));
@@ -298,9 +328,11 @@ globalThis.WaffleDRCOnline = (() => {
   function reachOf(rules) {
     let gap = 0, maskExpansion = 0, list = rules?.list || [];
     const maskReach = list.some(r => (r.type === "silkToMask" || r.type === "solderMaskSliver") && r.enabled !== false);
+    // (Bend Zone Components' keepouts are measured to the board's own bends, not to another object.)
     for (const r of list) if (r.enabled !== false) {
-      for (const k of ["gap", "clearance", "distance", "defaultGap", "keepout", "bendKeepout", "minStagger"])
+      for (const k of ["gap", "clearance", "distance", "defaultGap", "bendKeepout", "minStagger"])
         if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
+      if (r.type === "flexBuild" && Number.isFinite(r.minWeb)) gap = Math.max(gap, r.minWeb + 2 * (r.coverlayExpansion || 0));
       if (r.type === "dfaSpacing" && Array.isArray(r.matrix))
         for (const row of r.matrix) if (Number.isFinite(row?.gap)) gap = Math.max(gap, row.gap);
       if (r.type === "solderMaskSliver" && Number.isFinite(r.min)) gap = Math.max(gap, r.min);
@@ -884,6 +916,14 @@ globalThis.WaffleDRCOnline = (() => {
         const fresh = ids.size ? runPairWide({doc, defs, rules, compiled: c, project: hint?.project, items: state.order.pick(ids), limit: LIMIT}) : [];
         return violations.filter(v => { const pn = pairWideFinding(v) ? pairOfFinding(v, c, null, P.of) : true; return pn === true || (pn != null && !due.has(pn)); }).concat(fresh);
       };
+      // The stacks of the nets whose strokes changed in flex (regions: each changed object's extents, before and after).
+      const stackNets = new Set(state.stackDue || []);
+      const stackWide = violations => {
+        const flex = flexBoxes(doc, defs, state.compiled), {boxes} = state;
+        if (!flex || !stackNets.size) return violations;
+        return violations.filter(v => !stackFinding(v) || !ofNets(v, stackNets)).concat(stacksOf({doc, defs, rules, compiled: state.compiled, project: hint?.project, flex, nets: stackNets,
+          netIdx: state.netIndex ?? R().itemNetIndex(doc), live: i => state.order.get(i.id), box: i => boxes.get(i.id), near: (near, ids) => state.order.pick(queryBoxes(doc, boxes, near, unchanged, null, null, null, ids)), limit: LIMIT}));
+      };
       // The types with a rule past the limit, on the whole board: those known, then any the edits took there.
       // (Polygon Connect is not among them: thermalChecks checks it polygon by polygon, every polygon after a seed.)
       const boardWide = violations => {
@@ -949,6 +989,9 @@ globalThis.WaffleDRCOnline = (() => {
       const due = dueOf(dirty, S, changedItems, state.thermalDue ? {polygons: new Set(state.thermalDue.polygons), nets: new Set(state.thermalDue.nets)} : undefined);
       const regions = extentsOf(dirty,changedItems,delta,physical);
       if (!regions) return rebuild("geometry unavailable");
+      const flexNear = dirty.size && kinds.includes("flexRouting") ? flexBoxes(doc, defs, state.compiled) : null;
+      if (flexNear) for (const [id, bs] of regions) if (bs.some(b => meetsAny(b, flexNear)))
+        for (const i of [S.objects?.get?.(id)?.was?.item, changedItems?.get?.(id) ?? state.order.get(id)]) if (isStroke(i)) stackNets.add(i.net || "");
       const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations, noneDue());
@@ -1003,7 +1046,7 @@ globalThis.WaffleDRCOnline = (() => {
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
         violations = violations.filter(v => !ev.touches(v) || !ev.runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance") || pairWideFinding(v)).concat(ev.fresh);
+          (skip && v.type === "clearance") || pairWideFinding(v) || stackFinding(v)).concat(ev.fresh);
         checked += items.length;
         partMs = Math.max(partMs * .5, now() - tp);
       }
@@ -1022,6 +1065,7 @@ globalThis.WaffleDRCOnline = (() => {
       }
       if (!left) violations = copperChanged ? refreshCopper(violations, due) : thermalChecks(violations, due);
       if (all.includes(PAIRS) && !state.capped.has(PAIRS)) violations = pairWide(violations, dirty);
+      if (!left && stackNets.size && !state.capped.has("flexRouting")) violations = stackWide(violations);
       if (!left) violations = boardWide(violations);
       let netWide = state.netWide || [], checkedNets = null;
       if (!left && hint?.netWide !== false && touchedNets.size) {
@@ -1043,7 +1087,7 @@ globalThis.WaffleDRCOnline = (() => {
           netWide = spliceNetWide(doc, netWide, nw.violations, expanded, null, prevNetIndex, state.compiled, hint?.project);
         }
       }
-      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, netWide, pendingPrevNet: left ? prevNetDiff : null, pendingNets: left ? touchedNets : null, thermalDue: left ? due : null, at, issues:state.compiled.measurementIssues.size,
+      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, netWide, pendingPrevNet: left ? prevNetDiff : null, pendingNets: left ? touchedNets : null, thermalDue: left ? due : null, stackDue: left ? stackNets : null, at, issues:state.compiled.measurementIssues.size,
         copper:left ? state.copper : deps.copper, pending:left, certs:store, revision:geometry?.revision, floor:hint?.floor};
       advance(); keepScan();
       const ms = now() - t0;

@@ -315,6 +315,10 @@
         "bendStatic": {"v": [6, 12, 15], "src": "fpcBend", "q": "Static (multilayer), 2+ layers: 12x total flex thickness", "note": "For 1, 2 and 3 or more copper layers. JLCPCB's capabilities page says 10× for multi-layer; the stricter value is used. For 3 or more layers Waffle's 15× (IPC-2223) is kept."},
         "bendDynamic": {"v": [100, 150, 200], "src": "fpcBend", "q": "Dynamic (multilayer), 2+ layers: 100-150x total flex thickness", "note": "For 1, 2 and 3 or more copper layers. JLCPCB's capabilities page says only 10-15×; the stricter value is used. For 3 or more layers Waffle's 200× (IPC-2223) is kept."},
         "viaToBend": {"v": 1, "src": "fpcBend", "q": "Via-to-bend-zone clearance | 1.0 mm min | 1.5 mm min", "note": "The columns are static and dynamic bends. Raise the Flex Via Keepout rule to 1.5 mm for a dynamic bend."},
+        "partToBend": {"v": 2.5, "src": "fpcBend", "q": "A minimum of 2.5 mm should be the clearance between any rigid component and the beginning of the bend region"},
+        "stiffenerToBend": {"v": 2.5, "src": "fpcBend", "q": "Rigid points are formed by components and stiffeners", "note": "The page asks for 2.5 mm from any rigid point to the bend."},
+        "padToBend": {"v": 1.5, "src": "fpcBend", "q": "not to place vias, pads, or plated through-holes within 1.5 mm of the boundary of the bend zone", "note": "The page's table gives 1.0 mm for vias at static bends, which the Flex Via Keepout rule uses."},
+        "stiffenerBeyondPad": {"v": 1, "src": "fpcClear", "q": "The stiffener area must extend at least 1.0 mm beyond the pad"},
         "impedanceTolerance": {"v": 10, "unverified": true, "note": "JLCPCB does not control impedance on flexible boards; this is Waffle's default tolerance."}
       },
       "board": {

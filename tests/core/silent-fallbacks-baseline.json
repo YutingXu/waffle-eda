@@ -116,7 +116,6 @@
   "packages/drc/drc-view.js|catch": 10,
   "packages/drc/drc-view.js|dependency": 17,
   "packages/drc/drc.js|.catch": 1,
-  "packages/drc/flex-drc.js|catch": 1,
   "packages/drc/parallel-segment.js|catch": 1,
   "packages/drc/rule-groups.js|catch": 3,
   "packages/drc/rule-lint.js|dependency": 1,

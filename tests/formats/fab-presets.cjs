@@ -205,7 +205,7 @@ for (const p of FPC) {
 assert.equal(two.dataVersion, json.dataVersion, "the rigid presets keep their own data version");
 assert.equal(FP.get("jlcpcb-4l-fpc").retrieved, "2026-12-23");
 assert.match(FP.sourceOf(FPC[0], FPC[0].limits.edgeClearance).note, /stricter/);
-const flexRules = (p, doc) => Object.fromEntries(WaffleRules.stored(doc, p).list.filter(r => ["flexVias", "bendRadius", "flexBuild"].includes(r.type)).map(r => [r.type, r]));
+const flexRules = (p, doc) => Object.fromEntries(WaffleRules.stored(doc, p).list.filter(r => ["flexVias", "bendRadius", "bendKeepout", "stiffener", "flexBuild"].includes(r.type)).map(r => [r.type, r]));
 const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90, radius: 2, dynamic: false};
 {
   // A flexible board with a bend line, one region, a material and a stiffener takes the stack and keeps them.
@@ -224,6 +224,9 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   assert.ok(doc.stackup.layers.some(l => l.type === "Coverlay"));
   const r = flexRules(p, doc);
   assert.deepEqual([r.flexBuild.coverlayExpansion, r.flexBuild.minWeb, r.flexVias.bendKeepout, r.bendRadius.static1, r.bendRadius.static2, r.bendRadius.staticMulti], [.1, .5, 1, 6, 12, 15]);
+  // Distances to the bend, and the stiffener beyond the pads, each with the page it came from.
+  assert.deepEqual([r.bendKeepout.keepout, r.bendKeepout.padKeepout, r.flexBuild.stiffenerGap, r.stiffener.padMargin], [2.5, 1.5, 2.5, 1]);
+  for (const k of ["partToBend", "padToBend", "stiffenerToBend", "stiffenerBeyondPad"]) { const l = FP.get("jlcpcb-2l-fpc").limits[k]; assert.ok(l.q && FP.get("jlcpcb-2l-fpc").sources[l.src], k); }
   assert.equal(FP.plan(p, doc, "jlcpcb-2l-fpc", {defs}).noop, true, "re-applying changes nothing");
   Waffle.validate(JSON.parse(JSON.stringify(p)));
   // The rules reach the check: a 0.8 mm bend is under 12 x 0.104 mm.
@@ -252,7 +255,7 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   FP.apply(p, doc, back, {defs});
   assert.ok(!doc.stackup.main?.flex); assert.equal(doc.stackup.bends.length, 1);
   const r = flexRules(p, doc), std = Object.fromEntries(WaffleRules.create().list.map(x => [x.type, x]));
-  assert.equal(r.flexBuild.minWeb, std.flexBuild.minWeb); assert.equal(r.flexVias.allowInFlex, false); assert.ok(!/JLCPCB/.test(r.flexBuild.name));
+  assert.equal(r.flexBuild.minWeb, std.flexBuild.minWeb); assert.equal(r.bendKeepout.keepout, std.bendKeepout.keepout); assert.equal(r.bendKeepout.padKeepout, undefined); assert.equal(r.stiffener.padMargin, undefined); assert.equal(r.flexVias.allowInFlex, false); assert.ok(!/JLCPCB/.test(r.flexBuild.name));
   assert.equal(FP.plan(p, doc, "jlcpcb-2l", {defs}).noop, true);
   // The user's own name for the stack stays through both turns.
   FP.apply(p, doc, "jlcpcb-2l-fpc", {defs}); doc.stackup = {...doc.stackup, main: {name: "Tail", flex: true}};

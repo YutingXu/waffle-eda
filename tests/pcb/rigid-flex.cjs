@@ -100,11 +100,13 @@ const doc=board(),defs=new Map();
     {id:"v2",kind:"via",x:10,y:17,diameter:.6,drill:.3,layer:"Multi",net:"S",fromLayer:"Top",toLayer:"Inner 1"}, // blind via in rigid: fine
     {id:"pp",kind:"polygon",layer:"Bottom",net:"GND",points:[[22,1],[38,1],[38,4],[22,4]],closed:true});
   const fp={id:"fp",name:"Conn",footprint:{shapes:[],pads:[{x:0,y:0,w:.6,h:1.2,number:"1",shape:"rect",layer:"Top"},{x:1,y:0,w:.6,h:1.2,number:"2",shape:"rect",layer:"Top"}]}};
-  const lib=new Map([["fp",fp]]);
+  // A part on the bottom takes the mirrored footprint, with its pads on Bottom.
+  const under={...fp,id:"fpBottom",footprint:{shapes:[],pads:fp.footprint.pads.map(p=>({...p,x:-p.x,layer:"Bottom"}))}};
+  const lib=new Map([["fp",fp],["fpBottom",under]]);
   doc.items.push({id:"U1",kind:"part",def:"fp",ref:"U1",value:"",x:29.8,y:8,angle:0,pinNets:{}},  // in the bend zone
     {id:"J1",kind:"part",def:"fp",ref:"J1",value:"",x:26,y:16,angle:0,pinNets:{}},                // connector in flex, no stiffener
     {id:"J2",kind:"part",def:"fp",ref:"J2",value:"",x:50,y:10,angle:0,pinNets:{}},                // backed by the bottom stiffener
-    {id:"J3",kind:"part",def:"fp",ref:"J3",value:"",x:50,y:14,angle:0,pinNets:{},layer:"Bottom"}); // on the stiffener side
+    {id:"J3",kind:"part",def:"fpBottom",ref:"J3",value:"",x:50,y:14,angle:0,pinNets:{},layer:"Bottom"}); // on the stiffener side
   const t0=now(),out=R.drc(doc,lib,flexRules,{types:["flexLayers","flexVias","bendKeepout","bendCrossing","bendRadius","flexCopper","stiffener"]}),ms=now()-t0;
   const by=t=>out.violations.filter(v=>v.type===t);
   assert.deepEqual(by("flexLayers").map(v=>v.id),["inner"]);
