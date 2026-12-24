@@ -703,7 +703,7 @@ globalThis.WaffleRules = (() => {
       }
       const entry = result?.ok && result.plan ? {plan:result.plan, diagnostics:[]} : {plan:null,
         unavailable,
-        diagnostics:result?.diagnostics?.length ? result.diagnostics : [{message:"The rule scope could not be compiled.", span:[0,(scope.source || "").length]}]};
+        diagnostics:result?.diagnostics?.length ? result.diagnostics : [{...(unavailable&&{code:"unavailable"}),message:"The rule scope could not be compiled.", span:[0,(scope.source || "").length]}]};
       plans.set(key, entry);
       return entry;
     };
@@ -1273,8 +1273,8 @@ globalThis.WaffleRules = (() => {
     try{at=E.cursor(board,env);}catch{at=null;}
     if(!at?.stamp)return fresh();
     const dragging=!!globalThis.WaffleNavHost?.drag?.(),kept=compiledAt.get(board)||[];
-    // (A compile made with the query compiler is not one made without it.)
-    const query=!!globalThis.WaffleDesignQuery;
+    // (A compile made with the query compiler, or with dfa.js, which measures the objects of a "near", is not one made without it.)
+    const query=globalThis.WaffleDesignQuery?globalThis.WaffleDFA?2:1:0;
     const old=kept.find(e=>e.store===storeKey&&e.defs===options.defs&&e.project===options.project&&e.query===query);
     if(old){
       let stands=old.seq===at.seq&&old.stamp===at.stamp.text;
@@ -2767,8 +2767,10 @@ globalThis.WaffleRules = (() => {
           // (in pour order, as thermals() walks the board's polygons)
           const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
           for(const [,polygon] of order){
+            cx??=P.connectContext(doc,defs,{project:options.project,compiled});
+            if(cx.unknown){notes.push("Thermal relief connections were not checked: "+cx.unknown.message);break;}
             const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
-            for(const t of P.thermals(view,defs,{project:options.project,compiled,connect:cx??=P.connectContext(doc,defs,{project:options.project,compiled})})){
+            for(const t of P.thermals(view,defs,{project:options.project,compiled,connect:cx})){
               const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
               if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
                 detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});

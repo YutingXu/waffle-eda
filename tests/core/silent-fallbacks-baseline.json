@@ -398,7 +398,7 @@
   "packages/pcb-pours/polygon-pour-ui.js|catch": 1,
   "packages/pcb-pours/polygon-pour-ui.js|dependency": 1,
   "packages/pcb-pours/polygon-pour.js|.catch": 5,
-  "packages/pcb-pours/polygon-pour.js|catch": 71,
+  "packages/pcb-pours/polygon-pour.js|catch": 65,
   "packages/pcb-pours/pour-anim.js|catch": 10,
   "packages/pcb-pours/pour-anim.js|dependency": 5,
   "packages/pcb-pours/pour-manager-ui.js|catch": 5,

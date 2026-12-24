@@ -1,0 +1,200 @@
+"use strict";
+// A pour never takes a default for a copper rule that cannot be asked. Rules measured from an object ("near U1") are
+// answered in the middle of an edit and before the journal has recorded one; where the object has no geometry the
+// pour fails, keeps its copper, is not signed as current, and the outputs refuse. A board whose measured copper rules
+// were poured by a version that took the default is filled once more, and no other board is.
+// Run: node tests/pcb/pour-unanswered-rules.cjs
+if (!globalThis.process?.versions?.node) return;
+const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "rooms", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip",
+  "vectorize", "pcb-text-rich", "pcb-text", "query-exchange", "altium-rules", "pcb-draw", "component-classes", "query", "net-intent", "signals", "rules", "length-tuning", "design-query-record",
+  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "pour-manager", "connectivity", "drc", "drc-pours", "checks",
+  "import-link", "source-file", "sch-import", "pcb-import", "io", "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "geometry", "land-contours", "edit-summary",
+  "dfa", "project-session", "proposal"]) require(appFile(m + ".js"));
+const {nativeRoundTrip} = require("../support/native-cad.cjs");
+const A = Waffle, R = WaffleRules, U = WaffleUndoStore, PP = WafflePolygonPour, B = WafflePCBPours, F = WaffleFabOutputs, clone = v => JSON.parse(JSON.stringify(v));
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], tpl = R.create().list;
+const all = {languageVersion: 1, source: "object"}, NEAR = "object near U1 within 3 mm";
+const rule = (type, id, priority, source, more) => ({...tpl.find(t => t.type === type), id, name: id, enabled: true, priority, scope: {languageVersion: 1, source}, ...(type === "clearance" ? {scope2: all} : {}), ...more});
+const GAPS = [rule("clearance", "Wide gap", 1, NEAR, {gap: .9}), rule("clearance", "Gap", 2, "object", {gap: .2})];
+const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+
+function board(list = GAPS, ruleSets) {
+  const doc = A.sheet("pcb", "B"), project = A.project("P");
+  doc.id = "board"; doc.outline = rect(0, 0, 40, 30);
+  doc.items = [{id: "u1", kind: "part", def: "std-r", ref: "U1", value: "1k", x: 20, y: 15, angle: 0, layer: "Top", pinNets: {}},
+    {id: "t", kind: "track", layer: "Top", net: "OTHER", width: .3, points: [[19, 17], [23, 17]]}, {id: "g", kind: "via", layer: "Multi", net: "GND", x: 5, y: 5, diameter: .6, drill: .3},
+    {...PP.make(rect(1, 1, 39, 29), {net: "GND", layer: "Top", pourIndex: 0}), id: "top"}];
+  project.documents = [doc]; project.library = clone(WaffleParts.catalogue); WaffleSignals.attach(project);
+  R.store(doc, project, {...R.create(), netClasses: {}, diffPairs: [], list: clone(list), ...(ruleSets && {ruleSets})});
+  return {doc, project, defs: defsOf(project)};
+}
+const area = regions => +regions.flatMap(r => PP.rings(r)).reduce((n, ring) => n + PP._internal.area2(ring) / 2, 0).toFixed(3);
+const copperOf = ({doc}) => JSON.stringify(WaffleCopper.regions(doc));
+const refill = (c, options) => PP.apply(c.doc, c.defs, {project: c.project, ...options});
+const stale = c => PP.stale(c.doc, c.defs, {project: c.project});
+const stamped = c => B.matchesSignature(c.doc, c.defs, c.project);
+const follow = c => { U.reset(); U.mark(c.project); U.record(c.project); };
+function films(c) {
+  const m = F.analyse(c.project, c.doc), plan = F.plan(m, {date: new Date(Date.UTC(2026, 10, 20, 12))}), top = plan.files.find(f => f.kind === "gerber" && /\.GTL$/.test(f.name));
+  return F.generate(m, plan, top).content;
+}
+// The copper there would be with the wide gap (right) and without it (the default a broken rule left).
+const right = board(), wrong = board([GAPS[1]]);
+U.reset(); refill(right); refill(wrong);
+const RIGHT = area(WaffleCopper.regions(right.doc)), WRONG = area(WaffleCopper.regions(wrong.doc));
+assert.ok(WRONG > RIGHT + 5, "the rule shapes the copper: " + RIGHT + " and " + WRONG);
+
+// The part's footprint is empty: nothing says where the part is.
+const strip = c => { c.project.library.find(x => x.id === "std-r").footprint = {name: "Empty", pads: [], shapes: []}; c.defs = defsOf(c.project); };
+
+async function answerable() {
+  // An edit the journal has not recorded yet: the outputs, Repour All and settle give the copper of the rule.
+  for (const [name, get] of Object.entries({
+    "the outputs": c => PP.outputCopper(c.doc, c.defs, {project: c.project}).regions,
+    "Repour All": c => PP.repourAll(c.doc, c.defs, {project: c.project, reuse: false}).regions,
+    "settle": async c => { await PP.settle(c.doc, c.defs, {project: c.project}); return PP.outputCopper(c.doc, c.defs, {project: c.project}).regions; }
+  })) {
+    const c = board(); refill(c); follow(c);
+    c.doc.items.push({id: "late", kind: "via", layer: "Bottom", net: "GND", x: 6, y: 6, diameter: .6, drill: .3});
+    U.touch(c.project);
+    assert.equal(U.unrecorded(), true);
+    const got = await get(c);
+    assert.ok(Math.abs(area(got) - RIGHT) < 1, name + " before the journal has the edit: " + area(got) + ", right " + RIGHT);
+  }
+  // The films of a board whose copper is made for them.
+  const c = board(); follow(c);
+  U.touch(c.project);
+  const fresh = films(c); follow(c);
+  assert.equal(fresh, films(c), "the film of an unrecorded board is the film of the board at rest");
+  // A pour made within the edit that places it.
+  const d = board(); follow(d);
+  const host = globalThis.WaffleNavHost, mark = U.mark(d.project);
+  d.doc.items.find(i => i.id === "u1").x = 21; U.touch(d.project);
+  const r = refill(d);
+  U.record(d.project);
+  assert.deepEqual(r.failed, []); assert.deepEqual(stale(d), [], "copper poured within an edit is current after it"); assert.ok(mark); assert.equal(globalThis.WaffleNavHost, host);
+  assert.equal(area(WaffleCopper.regions(d.doc)), area(PP.repourAll(d.doc, d.defs, {project: d.project, reuse: false}).regions));
+  U.reset();
+  console.log("ok - a measured copper rule is answered before the journal has the edit, and within one");
+}
+
+async function unanswerable() {
+  for (const type of ["clearance", "polygonConnect", "width"]) {
+    const c = board([...(type === "clearance" ? GAPS : [rule(type, "Local", 1, NEAR), GAPS[1]])]);
+    refill(c); follow(c);
+    assert.deepEqual(stale(c), []);
+    const before = copperOf(c);
+    strip(c); follow(c);
+    assert.deepEqual(stale(c), ["top"], type + ": copper of a rule that cannot be asked is not current");
+    assert.equal(stamped(c), false, type);
+    assert.throws(() => PP.outputCopper(c.doc, c.defs, {project: c.project}), /no outputs were made: a design rule could not be applied .*(Wide gap|Local)/, type);
+    assert.throws(() => films(c), /no outputs were made/, type);
+    const r = refill(c);
+    assert.deepEqual(r.failed.map(f => f.id), ["top"], type); assert.match(r.failed[0].reason, /design rule could not be applied/);
+    assert.equal(copperOf(c), before, type + ": it keeps the copper it had");
+    assert.ok(WaffleCopper.unverified(c.doc.pcbDrawing).includes("top"), type); assert.deepEqual(stale(c), ["top"], type);
+    // Saved and reopened it is still not current.
+    const p = nativeRoundTrip(c.project), again = {project: p, doc: p.documents.find(d => d.id === c.doc.id), defs: defsOf(p)};
+    assert.deepEqual(stale(again), ["top"], type + ", reopened");
+    // With the footprint back it pours, and is current.
+    c.project.library = clone(WaffleParts.catalogue); c.defs = defsOf(c.project); follow(c);
+    assert.deepEqual(refill(c).failed, [], type); assert.deepEqual(stale(c), [], type); assert.equal(stamped(c), true, type);
+  }
+  // The command says why.
+  const c = board(), said = []; strip(c); follow(c);
+  await PP.repour(c.doc, c.defs, {project: c.project}, fn => { fn(); U.record(c.project); }, m => said.push(m));
+  assert.match(said.at(-1), /design rule could not be applied \(Wide gap/);
+  assert.equal(WaffleCopper.regions(c.doc).length, 0);
+  U.reset();
+  // Live pours try it once, not again and again, and pour once the rule can be asked.
+  const l = board([rule("width", "Local", 1, NEAR), GAPS[1]]), listeners = [], saved = globalThis.WaffleNavHost;
+  let revision = 0, derived = 0;
+  const emit = source => { revision++; for (const fn of listeners) fn({source}); }, idle = () => new Promise(done => setTimeout(done, 400));
+  refill(l); strip(l); follow(l);
+  PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");
+  try {
+    globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info() {}, on(name, fn) { if (name === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
+      edit(fn) { fn(); U.record(l.project); emit(); }, derive(fn) { derived++; fn(); U.record(l.project); emit("pours"); }};
+    PP.live.attach(globalThis.WaffleNavHost);
+    const kept = copperOf(l), move = () => globalThis.WaffleNavHost.edit(() => { l.doc.items.find(i => i.id === "t").points = [[19, 18], [23, 18]]; });
+    move(); await idle();
+    assert.equal(copperOf(l), kept); assert.deepEqual(PP.failures(l.doc).top?.reason.slice(0, 13), "a design rule");
+    const tries = derived; await idle();
+    assert.ok(tries > 0 && derived === tries, "tried again without an edit: " + tries + ", " + derived);
+    globalThis.WaffleNavHost.edit(() => { l.project.library = clone(WaffleParts.catalogue); l.defs = defsOf(l.project); });
+    for (let k = 0; k < 20 && stale(l).length; k++) await idle();
+    assert.deepEqual(stale(l), [], "poured once the part has a shape"); assert.notEqual(copperOf(l), kept);
+  } finally { PP.live.setMode("manual"); PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
+  // The module that measures the object is asked for before the rule is, also where the rules were compiled without it.
+  const dfa = globalThis.WaffleDFA, m = board(); globalThis.WaffleDFA = undefined; follow(m);
+  try {
+    assert.equal(R.compiled(m.doc, {project: m.project, defs: m.defs}).diagnostics[0].code, "geometry");
+    assert.equal(PP.inspectCopper(m.doc, m.defs, {project: m.project}).reason, "WaffleDFA");
+    globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleDFA"); globalThis.WaffleDFA = dfa; }};
+    await PP.repour(m.doc, m.defs, {project: m.project}, fn => { fn(); U.record(m.project); }, () => {});
+    assert.equal(area(WaffleCopper.regions(m.doc)), RIGHT);
+  } finally { globalThis.WaffleDFA = dfa; delete globalThis.WaffleLazy; U.reset(); }
+  // A rule that is off stops nothing.
+  const off = board([{...GAPS[0], enabled: false}, GAPS[1]]); strip(off);
+  assert.deepEqual(refill(off).failed, []); assert.equal(PP.outputCopper(off.doc, off.defs, {project: off.project}).state, "current");
+  // A host without the rules module goes by 0.2 mm, as documented.
+  const rules = globalThis.WaffleRules; globalThis.WaffleRules = undefined;
+  try { const bare = board0(); assert.deepEqual(PP.repourAll(bare.doc, bare.defs, {}).failed, []); } finally { globalThis.WaffleRules = rules; }
+  console.log("ok - a pour whose rule cannot be asked fails, keeps its copper and is not current; the outputs refuse");
+}
+function board0() { const {doc, defs} = right, d = clone(doc); delete d.pcbDrawing; delete d.rules; return {doc: d, defs}; }
+
+function mcp() {
+  require("../../mcp/headless.js");
+  const call = (op, args, body) => { const r = JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n", 1)[0]); if (r.error) throw Error(r.error); return r.result ?? r; };
+  const c = board(), good = call("load", {digest: "near-a"}, JSON.stringify(c.project)) && call("pour", {document_id: c.doc.id});
+  assert.ok(!good.failed); assert.ok(Math.abs(good.pours[0].area - RIGHT) < .01);
+  strip(c);
+  call("load", {digest: "near-b"}, JSON.stringify(c.project));
+  const bad = call("pour", {document_id: c.doc.id});
+  assert.match(bad.failed[0].reason, /design rule could not be applied/); assert.equal(bad.regions, 0); assert.notEqual(bad.pours[0].state, "current");
+  console.log("ok - an MCP client is told which rule stopped the pour");
+}
+
+function savedWrong() {
+  const word = B.measuredCopper, asBefore = fn => { B.measuredCopper = () => false; try { return fn(); } finally { B.measuredCopper = word; } };
+  // A file whose copper was poured while the rule matched nothing, with the stamps the right copper had.
+  const c = board();
+  asBefore(() => {
+    refill(c); assert.deepEqual(stale(c), []);
+    const pour = b => b.doc.items.find(i => i.id === "top");
+    c.doc.pcbDrawing.pours = clone(wrong.doc.pcbDrawing.pours); pour(c).copperBasis.contours = pour(wrong).copperBasis.contours;
+    assert.equal(area(WaffleCopper.regions(c.doc)), WRONG); assert.deepEqual(stale(c), [], "it read current");
+  });
+  const p = asBefore(() => nativeRoundTrip(c.project)), open = {project: p, doc: p.documents.find(d => d.id === c.doc.id), defs: defsOf(p)};
+  U.reset();
+  assert.equal(area(WaffleCopper.regions(open.doc)), WRONG);
+  assert.deepEqual(stale(open), ["top"]); assert.equal(stamped(open), false, "the board's stamp agrees");
+  assert.equal(area(PP.outputCopper(open.doc, open.defs, {project: p}).regions), RIGHT, "the outputs fill it");
+  refill(open);
+  assert.equal(area(WaffleCopper.regions(open.doc)), RIGHT); assert.deepEqual(stale(open), []); assert.equal(stamped(open), true);
+  const q = nativeRoundTrip(p), once = {project: q, doc: q.documents.find(d => d.id === c.doc.id), defs: defsOf(q)};
+  assert.deepEqual(stale(once), [], "once"); assert.equal(stamped(once), true);
+
+  // Which boards that is: the stamps of every other one are what they were.
+  const same = (list, sets) => { const b = board(list, sets), now = refill(b).signatures, stamp = b.doc.sourcePourSignature, o = board(list, sets); const old = asBefore(() => refill(o).signatures);
+    return now.top === old.top && stamp === o.doc.sourcePourSignature; };
+  const gap = source => [rule("clearance", "Wide gap", 1, source, {gap: .9}), GAPS[1]];
+  assert.equal(same(GAPS), false); assert.equal(same([rule("polygonConnect", "Joint", 1, NEAR), GAPS[1]]), false); assert.equal(same([rule("width", "Width", 1, "track near origin of U1 within 3 mm"), GAPS[1]]), false);
+  assert.equal(same([{...rule("clearance", "Wide gap", 1, "object", {gap: .9}), scope2: {languageVersion: 1, source: NEAR}}, GAPS[1]]), false, "the other side");
+  assert.equal(same([{...GAPS[0], enabled: false}, GAPS[1]]), true, "a disabled rule");
+  assert.equal(same([{...GAPS[0], set: "Lab"}, GAPS[1]], [{name: "Lab", enabled: false}]), true, "a rule of a disabled set");
+  assert.equal(same([rule("viaStyle", "Vias", 1, NEAR), GAPS[1]]), true, "a rule that shapes no copper");
+  assert.equal(same(gap("object")), true); assert.equal(same(gap('net "A near U1 within 3 mm"')), true, "a name"); assert.equal(same(gap("net where length > 1 mm")), true, "a net length is in the digest as it was answered");
+
+  // Copper that came with the board was not poured here.
+  const own = board(); refill(own);
+  for (const r of own.doc.pcbDrawing.pours) r.source = "artwork";
+  const sums = () => [PP.polygonSignatures(own.doc, own.defs, {project: own.project}).top, B.signature(own.doc, own.defs, own.project), B.artworkSignature(own.doc, own.defs, own.project)];
+  assert.deepEqual(sums(), asBefore(sums), "imported copper keeps its stamps");
+  U.reset();
+  console.log("ok - copper saved with a measured rule is filled once more, every other stamp stays");
+}
+require("../support/async-suite.cjs")(async () => { savedWrong(); await answerable(); await unanswerable(); mcp(); });
