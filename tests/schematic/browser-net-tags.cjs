@@ -140,8 +140,8 @@ async function netTags(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.allowsHover(WaffleNavHost.canvas())), false, "Space with nothing selected holds the pan");
     await page.keyboard.up("Space");
 
-    // A sheet placed twice: a tab, a return to the sheet, a jump, Back, a workspace window's refresh and an edit that
-    // ends a channel each leave every view on one channel.
+    // A sheet placed twice: a tab, a return to the sheet, a jump, Back, a workspace window's refresh, another open
+    // project and an edit that ends a channel each leave every view on one channel.
     await page.evaluate(async () => {
       await WaffleLazy.need("WaffleCalculationSheet");
       const {draw} = WaffleCalculationDisplay;
@@ -208,16 +208,24 @@ async function netTags(browser) {
       await back();
       if (step !== "second") await showsChannel(page, "CH2", "Back to the sheet, the " + step + " step");
     }
-    await page.evaluate(async () => {
+    const refresh = () => page.evaluate(async () => {
       const host = WaffleNavHost;
       await host.replaceProject(structuredClone(host.project()), {force:true, dirty:false, workspaceMirror:true, document:"channel"});
       host.select(["part-r"], "part-r");
     });
-    await showsChannel(page, "CH2", "a workspace window's refresh");
+    await refresh(); await showsChannel(page, "CH2", "a workspace window's refresh");
+    await page.evaluate(async () => {
+      const host = WaffleNavHost, first = host.activeProjectId();
+      if (!await host.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false})) throw Error("open refused");
+      if (!await host.activateProject(first)) throw Error("switch refused");
+      host.select(["part-r"], "part-r");
+    });
+    await showsChannel(page, "CH2", "another open project and back");
     await ends();
     await activate("CH2"); await ends();
     for (const channel of ["CH2", "CH1"]) { await activate(channel); await showsChannel(page, channel, "a jump to " + channel + " with no tab chosen", null); }
     await jump(); await back(); await showsChannel(page, "CH1", "Back to a jump with no tab chosen", null);
+    await refresh(); await showsChannel(page, "CH1", "a workspace window's refresh after a jump with no tab chosen", null);
     await page.evaluate(() => { WaffleNavHost.act("nets-panel"); WafflePCBList.toggle(false); });
     await tab("CH2");
 

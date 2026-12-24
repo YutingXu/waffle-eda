@@ -371,7 +371,7 @@ globalThis.WaffleConnectionPreview = (() => {
     // Inspector and the active sheet instance, which are ids; the Inspector builds its connections again.
     h.on("replace", detail => {
       close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = pendingProbe = null; T.reset();
-      if (!detail?.sameProject) focusEntry = occurrence = null;
+      if (!detail?.sameProject) { focusEntry = null; setOccurrence(h.currentId()); }
     });
     h.on("change", () => { if (occurrence) setOccurrence(occurrence.docId, occurrence.instanceId); close(); cancelPreparation(); if (!current()) { updateLists(); prepare(!!pinned?.root.isConnected); } });
     h.on("move-end", () => { if (!current()) prepare(!!pinned?.root.isConnected); });
