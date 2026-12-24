@@ -1311,7 +1311,7 @@ globalThis.WaffleRules = (() => {
   // them alone that builds no overlay: overlay ink, legend ink (a part's text and footprint, text, or an
   // object on an overlay layer) and pad mask openings. Vias give no opening: no check measures one.
   function featuresOf(doc,defs,items){
-    const geo=extract({...doc,items},defs,{silk:false}),out=new Set();
+    const geo=extract(WaffleCopper.part(doc,items),defs,{silk:false}),out=new Set();
     if(geo.overlay)out.add("silk");
     if(items.some(i=>i.kind==="part"||i.kind==="label"||i.kind==="text"||SILK.has(i.layer)))out.add("legend");
     if(geo.pads.length)out.add("openings");
@@ -2448,7 +2448,7 @@ globalThis.WaffleRules = (() => {
       else if(defs?.size)for(const d of defs.values())if(d?.footprint?.pads?.some(p=>p.net&&netSet.has(p.net))){for(const i of netIndex.parts||[])push(i);break;}
       if(netIndex.rank&&items.length>1)items.sort((a,b)=>(netIndex.rank.get(a.id)??Infinity)-(netIndex.rank.get(b.id)??Infinity));
     }else for(const i of doc?.items||[])if(i&&(i.kind==="part"||(i.net&&netSet.has(i.net))||(keepUnassigned&&!i.net)))push(i);
-    return {...doc,items};
+    return WaffleCopper.part(doc,items);
   }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
@@ -2742,7 +2742,7 @@ globalThis.WaffleRules = (() => {
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
     if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
-    if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&(doc.pcbDrawing?.pours||[]).some(r=>r.polygon!=null)){
+    if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Polygon connect checks need the polygon pour module.");
       else{
@@ -2756,7 +2756,7 @@ globalThis.WaffleRules = (() => {
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
           // these; options.thermalsBy (a Map): each checked polygon's findings.
           const regions=new Map(),only=options.thermalPolygons;let cx=null;
-          for(const g of doc.pcbDrawing.pours)if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          for(const g of WaffleCopper.regions(doc))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
           const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
           // (in pour order, as thermals() walks the board's polygons)
           const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
@@ -3035,6 +3035,16 @@ globalThis.WaffleRules = (() => {
     else for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
     return [...s].sort((a,b)=>copperIndex(a)-copperIndex(b));
   }
+  // What a check kept between edits (the online engine and its boxes, the pour clearance session, the track end
+  // checks) reads that no edited row says: by name, for a comparison at every update. One that moved is a whole pass.
+  //   copper layers: those in use and their order, from the stored stack or, without one, from every object,
+  //     footprint and pour. They say which lands a stacked via or pad has, however far away the edit is.
+  //   lettering: the glyph source and the module that draws it. A text's box and copper follow it.
+  //   board dependencies (key): what the journal counts (the library, the project, the board's own fields).
+  // layers: the board's, where a caller keeps them (drc-online.js layerKeeper).
+  const boardInputs=(doc,defs,{key=null,layers=boardLayers(doc,defs)}={})=>
+    ({"copper layers":String(layers),"lettering":globalThis.WafflePCBText?.lettering()??null,"board dependencies":key});
+  const inputMoved=(last,key)=>Object.keys(key).find(k=>last[k]!==key[k])??null;
 
   // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
@@ -3407,15 +3417,13 @@ globalThis.WaffleRules = (() => {
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
   // whole board goes through its features without holding them all; the thread lets them go after each request
   // (release()). layers(s): the board's copper layers as the online engine keeps them, {layers}; another list lets
-  // them go too, and stack() names it: a stacked via or pad has a land on each, so a place in an item's list holds
-  // while the item's row and stack() are the same. The features are shared: a consumer writes to none.
+  // them go too. The features are shared: a consumer writes to none.
   const FEATURE_ITEMS=8192;
   function featureTable(){
     let stackKeys={};
     const held=new Map(),NONE=Object.freeze([]),release=()=>held.clear();
     return Object.freeze({
       layers(s){if(String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
-      stack:()=>String(stackKeys.layers),
       of(doc,defs,item,project){
         let e=held.get(item);
         if(e)return e;
@@ -3429,7 +3437,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

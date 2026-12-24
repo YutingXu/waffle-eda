@@ -20,8 +20,13 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
+// The tests run as three suites, each within a suite's time limit: this file's own, tests/pcb/pour-area-kept.cjs
+// for the one that goes through a holder kept as the refill worker keeps one, and tests/pcb/pour-area-solvers.cjs for
+// the one whose solves are answered by solve workers.
+const part = process.env.POUR_AREA_PART || "area", walk = part === "solvers" ? require("../support/freed-rings.cjs") : null;
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "undo-store"]) require(P.appFile(m + ".js"));
+walk?.loaded();
 require("../pcb/dense-board.js");
 const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
 const quick = process.argv.includes("--quick"), large = process.argv.includes("--large");
@@ -189,29 +194,37 @@ const regionKey = r => JSON.stringify(r);
 // The worker solves its own mirror of the board (`mirror`), whose rows are replaced for every item the
 // journal names, as live-pour-worker.js patch() replaces them; the editor's items are edited in place
 // here and Undo restores them in place, so the worker must not see the editor's objects.
-function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend, hold) {
+async function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend, hold, pool = null) {
   const defs = defsOf(ed.project), polygons = {};let jobs = 0, v;
   // A board sent whole again (resend) gives every job new rows and no list of changed items.
-  for (let useArea = area; ; useArea = {sessions: area.sessions, dirtyBoxes: [], changedItems: resend ? null : new Set()}) {
+  for (let useArea = area; ;) {
     if (resend && jobs) mirror = resend();
     const project = {...ed.project, documents: ed.project.documents.map(d => d === doc ? mirror : d)};
     mirror.pcbDrawing = doc.pcbDrawing; if (doc.sourcePourSignature) mirror.sourcePourSignature = doc.sourcePourSignature; else delete mirror.sourcePourSignature;
     // A mirror kept as the worker keeps it (hold): what its refill adds to each job's area state.
     if (hold) hold(useArea, mirror, defs, project);
-    const g = I.liveWorkerSteps(mirror, defs, {project, known: new Set(), failed: {}, area: useArea, mirrorSignatures: resend ? new WeakMap() : mirrorSignatures});
-    let x = g.next();
-    while (!x.done) x = x.value?.task ? g.next(I.core.solve(x.value.task)) : g.next();
-    v = x.value; jobs++;
+    const g = I.liveWorkerSteps(mirror, defs, {project, known: new Set(), failed: {}, area: useArea, mirrorSignatures: resend ? new WeakMap() : mirrorSignatures, parallel: !!pool});
+    if (pool) {
+      v = await pool.refill(g, mirror, defs, pool.stop()); jobs++;
+      walk.check({area, doc, mirror, mirrorSignatures, kept: I.keptState()}, "job " + jobs);
+      // Stopped by a newer edit: the worker forgets the sessions and refills the board (live-pour-worker.js forget).
+      if (!v) { area.sessions.clear(); area.basis?.clear(); useArea = {...area, dirtyBoxes: null, changedItems: null}; continue; }
+    } else {
+      let x = g.next();
+      while (!x.done) x = x.value?.task ? g.next(I.core.solve(x.value.task)) : g.next();
+      v = x.value; jobs++;
+    }
     assert.ok(!v.unsupported, "the worker path supports the board");
     if (v.drawing) ed.derive(() => {
       const drawing = doc.pcbDrawing ||= {annotations: {}};
       for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"]) if (Object.hasOwn(v.drawing, key)) drawing[key] = v.drawing[key]; else delete drawing[key];
-      WafflePourMarker.write(drawing, v.unverified);
+      WaffleCopper.setUnverified(drawing, v.unverified);
       if (v.drawing.pours) drawing.pours = v.drawing.pours; else delete drawing.pours;
       if (v.stamp) doc.sourcePourSignature = v.stamp; else delete doc.sourcePourSignature;
     });
     Object.assign(polygons, v.stats?.polygons || {});
     if (!v.next?.length) break;
+    useArea = {sessions: area.sessions, dirtyBoxes: [], changedItems: resend ? null : new Set()};
     assert.ok(jobs < 12, "the dependency chain ends");
   }
   return {jobs, polygons, failed: v.failed || []};
@@ -273,7 +286,7 @@ function keptMirror() {
     forget() { basis.clear(); }
   };
 }
-function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null, island = false}) {
+async function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null, island = false, pool = null}) {
   const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf, island).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
   let lastCopper = null;
   // The worker's area state (live-pour-worker.js): sessions, the changed items and their old and new boxes.
@@ -288,7 +301,7 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
   })});
   let at = U.changed(docOf(ed)).seq, boxes = new Map(), pendingKinds = [];
   const snapshot = () => { const defs = defsOf(ed.project); boxes = new Map(docOf(ed).items.map(i => [i.id, I.itemBox(i, defs)])); };
-  const refill = step => {
+  const refill = async step => {
     const doc = docOf(ed), defs = defsOf(ed.project), ch = U.changed(doc, at);
     if (!area.sessions.size || !ch.ids && !resend) { area.dirtyBoxes = null; area.changedItems = null; }
     // The whole board sent again while the sessions are kept (live-pour-worker.js, a board whose rules
@@ -303,8 +316,8 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
     // repourAll with the sessions (every pour), or the worker's own choice of pours and follow-up jobs.
     let inc, regions, signatures;
     if (worker) {
-      const w = keeper ? workerRefill(ed, doc, keeper.of(doc, area.changedItems), area, mirrorSignatures, null, keeper.hold) :
-        workerRefill(ed, doc, mirrorOf(doc, area.changedItems), area, mirrorSignatures, resend ? () => mirrorOf(doc, null) : null);
+      const w = keeper ? await workerRefill(ed, doc, keeper.of(doc, area.changedItems), area, mirrorSignatures, null, keeper.hold, pool) :
+        await workerRefill(ed, doc, mirrorOf(doc, area.changedItems), area, mirrorSignatures, resend ? () => mirrorOf(doc, null) : null, undefined, pool);
       // The worker bounds its sessions after every refill (live-pour-worker.js SESSION_BYTES).
       if (bound != null) {
         const before = [...area.sessions], refilled = Object.keys(w.polygons);
@@ -347,7 +360,7 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
         if (worker) {
           const copy = A.clone(ed.project), d2 = docOf({project: copy});
           d2.pcbDrawing = {annotations: {}}; delete d2.sourcePourSignature;
-          const w2 = workerRefill({project: copy, derive: fn => fn()}, d2, {...d2, items: d2.items.map(i => JSON.parse(JSON.stringify(i)))}, {sessions: new Map(), dirtyBoxes: null, changedItems: null}, new WeakMap());
+          const w2 = await workerRefill({project: copy, derive: fn => fn()}, d2, {...d2, items: d2.items.map(i => JSON.parse(JSON.stringify(i)))}, {sessions: new Map(), dirtyBoxes: null, changedItems: null}, new WeakMap());
           assert.equal(w2.failed.length, 0);
           assert.deepEqual(savedPours(ed.project), savedPours(copy), label + " seed " + seed + " step " + step + ": saved pour records differ from a full refill's");
           islandStats.saved++;
@@ -365,13 +378,13 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
     area.dirtyBoxes = []; area.changedItems = new Set();
     snapshot();
   };
-  snapshot(); refill(0);
+  snapshot(); await refill(0);
   for (let s = 1; s <= steps; s++) {
     let kind, guard = 0;
     do kind = pick(r, list); while (!kind[1](ed, r) && ++guard < 20);
     pendingKinds.push(kind[0]);
     // Sometimes the worker is still busy: the next edits land before its refill.
-    if (s === steps || r() < .8) refill(s);
+    if (s === steps || r() < .8) await refill(s);
   }
   console.log("  " + label + " seed " + seed + ": " + steps + " steps byte-identical" + (worker ? " through the worker's jobs (" + chained + " follow-up jobs for dependent pours)" : ""));
 }
@@ -379,38 +392,35 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
 let passed = 0;
 // ONLY_TEST=text runs the tests whose name holds it (and skips the summary's own check).
 const only = process.env.ONLY_TEST || "";
-// The tests run as two suites, each within a suite's time limit: this file's own, and
-// tests/pcb/pour-area-kept.cjs for the one that goes through a holder kept as the refill worker keeps one.
-const part = process.env.POUR_AREA_PART === "kept" ? "kept" : "area";
-const test = (name, fn, group = "area") => { if (group !== part || only && !name.includes(only)) return; fn(); passed++; console.log("ok - " + name); };
+const tests = [], test = (name, fn, group = "area") => { if (group === part && (!only || name.includes(only))) tests.push([name, fn]); };
 // SEEDS=n extra seeds per board, from 100, 200, ... plus SEED_BASE.
 const more = (from, n = +(process.env.SEEDS || 0)) => Array.from({length: n}, (_, i) => from + (+process.env.SEED_BASE || 0) + i);
-test("netted board with ten pours (1,600 objects): every refill equals a full repour", () => {
-  for (const seed of [1, 2, 3, 4, ...(quick ? [] : [5, 6, 7, 8]), ...more(100)]) run("board 40", bench(40), {seed, steps: quick ? 10 : 25});
+test("netted board with ten pours (1,600 objects): every refill equals a full repour", async () => {
+  for (const seed of [1, 2, 3, 4, ...(quick ? [] : [5, 6, 7, 8]), ...more(100)]) await run("board 40", bench(40), {seed, steps: quick ? 10 : 25});
 });
-test("board of tests/pcb/pour-area.cjs (vias, relief, Remove Necks): every refill equals a full repour", () => {
-  for (const seed of process.env.VIA_SEED ? [+process.env.VIA_SEED] : [11, 12, 13, ...(quick ? [] : [14, 15, 16]), ...more(300)]) run("via grid", viaGrid(), {seed, steps: +process.env.STEPS || (quick ? 12 : 30)});
+test("board of tests/pcb/pour-area.cjs (vias, relief, Remove Necks): every refill equals a full repour", async () => {
+  for (const seed of process.env.VIA_SEED ? [+process.env.VIA_SEED] : [11, 12, 13, ...(quick ? [] : [14, 15, 16]), ...more(300)]) await run("via grid", viaGrid(), {seed, steps: +process.env.STEPS || (quick ? 12 : 30)});
 });
-test("the worker's own jobs (its choice of stale pours, then the dependent pours it names): stored copper equals a full repour", () => {
-  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [41, 42, ...(quick ? [] : [43, 44]), ...more(500)]) run("board 40, worker", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true});
-  for (const seed of [51, ...(quick ? [] : [52]), ...more(600)]) run("via grid, worker", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true});
+test("the worker's own jobs (its choice of stale pours, then the dependent pours it names): stored copper equals a full repour", async () => {
+  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [41, 42, ...(quick ? [] : [43, 44]), ...more(500)]) await run("board 40, worker", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true});
+  for (const seed of [51, ...(quick ? [] : [52]), ...more(600)]) await run("via grid, worker", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true});
 });
-test("the board sent whole before every job, the sessions kept: stored copper equals a full repour", () => {
-  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [61, 62, ...(quick ? [] : [63, 64]), ...more(700)]) run("board 40, resent", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true, resend: true});
-  for (const seed of [71, ...(quick ? [] : [72]), ...more(800)]) run("via grid, resent", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, resend: true});
-  for (const seed of [81, ...more(900)]) run("board 40, resent, every pour", bench(40), {seed, steps: quick ? 10 : 20, resend: true});
+test("the board sent whole before every job, the sessions kept: stored copper equals a full repour", async () => {
+  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [61, 62, ...(quick ? [] : [63, 64]), ...more(700)]) await run("board 40, resent", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true, resend: true});
+  for (const seed of [71, ...(quick ? [] : [72]), ...more(800)]) await run("via grid, resent", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, resend: true});
+  for (const seed of [81, ...more(900)]) await run("board 40, resent, every pour", bench(40), {seed, steps: quick ? 10 : 20, resend: true});
 });
-test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced in place, the log, the signing's table of rows)", () => {
+test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced in place, the log, the signing's table of rows)", async () => {
   const before = {...prepared};
-  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [131, 132, ...(quick ? [] : [133, 134]), ...more(1400)]) run("board 40, kept mirror", bench(40), {seed, steps: +process.env.STEPS || (quick ? 12 : 25), worker: true, kept: true});
-  for (const seed of [141, ...(quick ? [] : [142]), ...more(1500)]) run("via grid, kept mirror", viaGrid(), {seed, steps: quick ? 12 : 25, worker: true, kept: true});
+  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [131, 132, ...(quick ? [] : [133, 134]), ...more(1400)]) await run("board 40, kept mirror", bench(40), {seed, steps: +process.env.STEPS || (quick ? 12 : 25), worker: true, kept: true});
+  for (const seed of [141, ...(quick ? [] : [142]), ...more(1500)]) await run("via grid, kept mirror", viaGrid(), {seed, steps: quick ? 12 : 25, worker: true, kept: true});
   const moves = /^(move|rotate|bend|track width|undo|redo|net change)/;
-  for (const seed of [151, ...(quick ? [] : [152]), ...more(1600)]) run("board 40, kept mirror, moves", bench(40), {seed, steps: quick ? 16 : 40, worker: true, kept: true, kinds: moves});
+  for (const seed of [151, ...(quick ? [] : [152]), ...more(1600)]) await run("board 40, kept mirror, moves", bench(40), {seed, steps: quick ? 16 : 40, worker: true, kept: true, kinds: moves});
   console.log("  preparations: " + JSON.stringify(Object.fromEntries(Object.entries(prepared).map(([k, n]) => [k, n - (before[k] || 0)]))));
   assert.ok(prepared.mended - before.mended > 10 && prepared.stands - before.stands > 10 && prepared.full - before.full > 5,
     "the worker's jobs mended and kept preparations, and prepared in full where they could not: " + JSON.stringify(prepared));
 }, "kept");
-test("which sessions the bound drops: the last refill's stay first, the largest of them first, then the newest of the others", () => {
+test("which sessions the bound drops: the last refill's stay first, the largest of them first, then the newest of the others", async () => {
   const kept = (sizes, bytes, refilled) => {
     const sessions = new Map(Object.entries(sizes).map(([id, n]) => [id, {bytes: n}]));
     I.boundSessions(sessions, bytes, refilled);
@@ -427,33 +437,56 @@ test("which sessions the bound drops: the last refill's stay first, the largest 
   assert.equal(kept(sizes, 35, []), "de", "a refill of no pour keeps the newest");
   assert.equal(kept({}, 10, ["a"]), "", "no session");
 });
-test("the worker's sessions bounded to a few pours' (live-pour-worker.js SESSION_BYTES): stored copper equals a full repour", () => {
+test("the worker's sessions bounded to a few pours' (live-pour-worker.js SESSION_BYTES): stored copper equals a full repour", async () => {
   const before = bounded.dropped;
-  for (const seed of [161, ...(quick ? [] : [162]), ...more(1700)]) run("board 40, bounded sessions", bench(40), {seed, steps: quick ? 10 : 20, worker: true, kept: true, bound: 600000});
-  for (const seed of [171, ...more(1800)]) run("via grid, bounded sessions", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, bound: 0});
+  for (const seed of [161, ...(quick ? [] : [162]), ...more(1700)]) await run("board 40, bounded sessions", bench(40), {seed, steps: quick ? 10 : 20, worker: true, kept: true, bound: 600000});
+  for (const seed of [171, ...more(1800)]) await run("via grid, bounded sessions", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, bound: 0});
   console.log("  sessions dropped: " + (bounded.dropped - before));
   assert.ok(bounded.dropped - before > 10, "the bound dropped sessions");
 });
-test("island settings (remove dead copper, min island area, min primitive) alone, together and beside other edits: every refill equals a full repour, the saved pour records too", () => {
-  for (const seed of [181, ...(quick ? [] : [182, 183]), ...more(1900)]) run("board 40 + netless, islands", islandBench(), {seed, steps: quick ? 12 : 25, island: true});
-  for (const seed of [191, ...(quick ? [] : [192, 193]), ...more(2000)]) run("board 40 + netless, islands, kept mirror", islandBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
-  for (const seed of [201, ...(quick ? [] : [202]), ...more(2100)]) run("via grid, islands, kept mirror", viaGrid(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
+test("island settings (remove dead copper, min island area, min primitive) alone, together and beside other edits: every refill equals a full repour, the saved pour records too", async () => {
+  for (const seed of [181, ...(quick ? [] : [182, 183]), ...more(1900)]) await run("board 40 + netless, islands", islandBench(), {seed, steps: quick ? 12 : 25, island: true});
+  for (const seed of [191, ...(quick ? [] : [192, 193]), ...more(2000)]) await run("board 40 + netless, islands, kept mirror", islandBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
+  for (const seed of [201, ...(quick ? [] : [202]), ...more(2100)]) await run("via grid, islands, kept mirror", viaGrid(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
   console.log("  island-setting refills " + islandStats.refills + ": the changed pour kept its preparation " + islandStats.kept + " times, prepared in full " + JSON.stringify(islandStats.full) +
     "; later pours' copper changed with an earlier one's island tests " + islandStats.dependents + " times; saved records compared " + islandStats.saved + " times");
   assert.ok(islandStats.kept >= (quick ? 4 : 15), "island-setting changes kept their preparations");
   assert.ok(islandStats.dependents > 0, "an earlier pour's island tests changed a later pour's copper");
   assert.ok(islandStats.saved > 5, "saved records compared");
 });
-test("larger board (6,400 objects)", () => {
-  for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) run("board 80", bench(80), {seed, steps: quick ? 5 : 10});
+// The solves answered as the live refill's workers answer them (tests/support/solve-pool.cjs), whose buffers are freed
+// when nothing kept lies in them. A ring read after that throws in one run and reads as empty in the other, as in the
+// app; after every job nothing kept may still reach a freed ring (tests/support/freed-rings.cjs). Some jobs are
+// stopped at an answer, and some answers are said to have needed snap rounding.
+test("the worker's jobs answered by solve workers: stored copper equals a full repour, and no freed ring is kept", async () => {
+  const loud = require("../support/loud-rings.cjs"), solvePool = require("../support/solve-pool.cjs"), counts = {freed: 0, answers: 0, stopped: 0};
+  const go = async (label, project, seed, steps, view) => {
+    const pool = solvePool(I, view), r = rng(seed + 7);
+    pool.rounded = () => r() < .2;
+    pool.stop = () => { if (r() >= .1) return Infinity; counts.stopped++; return 1 + Math.floor(r() * 5); };
+    await run(label + (view ? ", freed rings throw" : ", freed rings read as empty"), project, {seed, steps, worker: true, kept: true, pool});
+    counts.answers += pool.answers; counts.freed += pool.sent.filter(b => b.detached).length;
+  };
+  for (const view of [loud, undefined]) {
+    for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [221, ...(quick ? [] : [222]), ...more(2200)]) await go("board 40, solve workers", bench(40), seed, +process.env.STEPS || (quick ? 10 : 20), view);
+    for (const seed of [231, ...(quick ? [] : [232]), ...more(2300)]) await go("via grid, solve workers", viaGrid(), seed, quick ? 10 : 20, view);
+  }
+  console.log("  " + JSON.stringify(counts) + "; freed rings were met at: " + [...walk.met].map(([where, n]) => where + " " + n).join("; "));
+  assert.ok(counts.freed > 10 && counts.stopped > 0 && walk.met.size, "solutions were freed, jobs stopped");
+}, "solvers");
+test("larger board (6,400 objects)", async () => {
+  for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) await run("board 80", bench(80), {seed, steps: quick ? 5 : 10});
 });
-if (large) test("benchmark board with pours (25,600 objects)", () => {
-  for (const seed of [31, 32, ...more(400)]) run("perf board", perfBoard(), {seed, steps: 8});
+if (large) test("benchmark board with pours (25,600 objects)", async () => {
+  for (const seed of [31, 32, ...more(400)]) await run("perf board", perfBoard(), {seed, steps: 8});
 });
-// The arc scan of an island the area patch changed tests the runs near the rings that changed and keeps
-// the verdicts of the others (polygon-pour.js trueArcSteps): the arcs above equal a full repour's.
-console.log("arc runs tested again: " + arcRuns.tested + " of " + arcRuns.found);
-if (!only && part === "area") assert.ok(arcRuns.found > 0 && arcRuns.tested < arcRuns.found, "a local refill keeps arc verdicts");
-console.log("how each kind of edit reached the solver (stage: modes):");
-for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(40) + JSON.stringify(h));
-console.log(passed + " pour-area-random tests passed");
+require("../support/async-suite.cjs")(async () => {
+  for (const [name, fn] of tests) { await fn(); passed++; console.log("ok - " + name); }
+  // The arc scan of an island the area patch changed tests the runs near the rings that changed and keeps
+  // the verdicts of the others (polygon-pour.js trueArcSteps): the arcs above equal a full repour's.
+  console.log("arc runs tested again: " + arcRuns.tested + " of " + arcRuns.found);
+  if (!only && part === "area") assert.ok(arcRuns.found > 0 && arcRuns.tested < arcRuns.found, "a local refill keeps arc verdicts");
+  console.log("how each kind of edit reached the solver (stage: modes):");
+  for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(40) + JSON.stringify(h));
+  console.log(passed + " pour-area-random tests passed");
+});

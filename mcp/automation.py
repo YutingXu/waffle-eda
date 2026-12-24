@@ -2724,7 +2724,8 @@ class Automation:
         from board_runner import ToolLimit
         from project_archive import install
         modules = ("folder-project-mcp", "format-2-models", "translator-provenance", "revision-store")
-        if b'"pourSignatures":' in data or b'"sourceFill":true' in data:
+        # The boards whose copper a save certifies with the pour engine (app/kernel/geometry/copper.js savedByEngine).
+        if any(key in data for key in (b'"pourSignatures":', b'"sourcePourSignature":', b'"sourceFill":true')):
             modules += ("polygon-pour",)
         originals = [base64.b64decode(file["data"]) for file in files]
         runner = self.runner()
@@ -3091,7 +3092,7 @@ class Automation:
         return self.edited("stackup_propose", dict(a, mode=mode), result)
 
     def tool_pour_polygons(self, a):
-        result = self.js("pour", self.args(a), modules=("polygon-pour", "pour-manager"))[0]
+        result = self.js("pour", self.args(a), modules=("polygon-pour", "pour-manager", "board-edit"))[0]
         if a.get("action") == "list":
             return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("pour_polygons", a, result)

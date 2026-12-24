@@ -183,6 +183,8 @@ interface WaffleModelAPI {
   withRevisionIds<T>(digest: string, read: () => T): T;
   /** A deep copy through JSON (drops undefined, functions, Maps). */
   clone<T>(value: T): T;
+  /** Gives a buffer's memory back now; every view of it has length 0 afterwards. */
+  freeBuffer(buffer: ArrayBuffer): void;
   /** Compare authored geometry independently of the native record identities used by links. */
   terminalGeometry<T extends object>(terminal: T): Omit<T, "nativeId" | "nativeIdOwner">;
   terminalId(owner: string, pin: {id?: unknown}, number: string, occurrence: number): string;
@@ -791,6 +793,7 @@ declare var WaffleConnectivityLive: WaffleGen<"WaffleConnectivityLive">; // app/
 declare var WaffleConnectorGen: WaffleGen<"WaffleConnectorGen">; // app/connector-gen.js
 declare var WaffleConstraints: WaffleGen<"WaffleConstraints">; // app/constraints.js
 declare var WaffleContextMenu: WaffleGen<"WaffleContextMenu">; // app/context-menu.js
+declare var WaffleCopper: WaffleGen<"WaffleCopper">; // app/kernel/geometry/copper.js
 declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
 declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
 declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
@@ -1088,7 +1091,6 @@ declare var WafflePlaceholders: WaffleGen<"WafflePlaceholders">; // app/placehol
 declare var WafflePlaceholderUI: WaffleGen<"WafflePlaceholderUI">; // app/placeholder-ui.js
 declare var WafflePlanePlanner: WaffleGen<"WafflePlanePlanner">; // app/plane-planner.js
 declare var WafflePolygonPour: WaffleGen<"WafflePolygonPour">; // app/polygon-pour.js
-declare var WafflePourMarker: WaffleGen<"WafflePourMarker">; // app/pour-marker.js
 declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
