@@ -69,7 +69,7 @@ MODULES = ModuleTable({
     "revision-store": _app("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades"),  # proposals judge revision edits with it
     "project-session": _app("kernel/runtime/project-session", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
-    "format-2-model": _app("kernel/format2/format-2-model", "revision-record", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("kernel/format2/format-2-model", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
@@ -86,8 +86,8 @@ MODULES = ModuleTable({
                       "rigid-flex", "starter-library", "sch-place", "erc"),
     # The format registry and native editor validation are shared with the desktop.
     "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
-    "pour-marker": _app("kernel/geometry/pour-marker"),
-    "model": _app("kernel/model/model", "uuid-v7", "revision-record", "packed-board"),
+    "copper": _app("kernel/geometry/copper"),
+    "model": _app("kernel/model/model", "uuid-v7", "revision-record", "copper", "packed-board"),
     "packed-board": _app("kernel/model/packed-board"),
     "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
     "placement": _app("packages/pcb-placement/placement", "model"),
@@ -186,7 +186,7 @@ MODULES = ModuleTable({
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
-    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
     "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "flex-transfer", "rigid-flex", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants", "sexpr"),
@@ -241,7 +241,9 @@ MODULES = ModuleTable({
     "extension-host-worker": _app("kernel/runtime/extension-host-worker"),
     "extension-palette-declarations": _app("shell/extension-host/extension-palette-declarations"),
     "extension-notebook-host": _app("shell/extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
-    "extensions": _app("shell/extension-host/extensions", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "theme": _app("shell/prefs-theme-i18n/theme"),
+    "keymap": _app("shell/commands-keymap/keymap", "theme"),
+    "extensions": _app("shell/extension-host/extensions", "keymap", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
     "extension-manifests": _app("extensions/manifests", optional=True),
     "extension-bundled": _app("extensions/bundled", optional=True),
     "table-data": _app("kernel/records/table-data", "source-file"),
@@ -296,7 +298,7 @@ MODULES = ModuleTable({
     "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
     "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records"),
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
-    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "pour-marker"),
+    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
     "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
@@ -347,7 +349,7 @@ MODULES = ModuleTable({
     "waivers": _app("kernel/records/waivers", "geometry", "model", optional=True),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
-    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
+    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),

@@ -423,7 +423,7 @@ globalThis.WaffleCreepage = (() => {
     const P = G.WafflePCBPours, out = [];
     if (!P?.contours) return out;
     const polys = new Map(doc.items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
-    for (const region of doc.pcbDrawing?.pours || []) {
+    for (const region of WaffleCopper.regions(doc)) {
       if (!region?.net || !region.count || !keep(region)) continue;
       const idx = K.copperIndex(region.layer); if (idx == null) continue;
       let rings; try { rings = P.contours(region); } catch { continue; }
@@ -653,11 +653,11 @@ globalThis.WaffleCreepage = (() => {
     let geo = o.geo;
     if (!geo) {
       const items = (o.partners || doc.items).filter(i => netsOf(i).some(n => usable(n, base)));
-      if (!items.some(i => netsOf(i).some(n => isHighV(usable(n, base)))) && !(doc.pcbDrawing?.pours || []).some(r => isHighV(usable(r.net, base)))) {
+      if (!items.some(i => netsOf(i).some(n => isHighV(usable(n, base)))) && !WaffleCopper.regions(doc).some(r => isHighV(usable(r.net, base)))) {
         stats = {...stats, runs: stats.runs + 1, ms: now() - t0, last: {pairs: 0, measured: 0, features: 0, high: 0}};
         return {findings: out, stats: {pairs: 0, features: 0, high: 0}};
       }
-      geo = K.extract({...doc, items}, defs);
+      geo = K.extract(WaffleCopper.part(doc, items), defs);
     }
     let F = geo.copper.filter(f => f.net);
     // Poured copper (Waffle polygon pours) near the window.

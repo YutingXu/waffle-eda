@@ -180,22 +180,23 @@ globalThis.WafflePCBPours=(()=>{
     for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
     hashWords[0]=a;hashWords[1]=b;
   }
-  // The memo's texts are kept as bytes in one buffer (pool.bytes; a kept text is the number
-  // start*TEXT_SPAN+length), not as strings: a board of 70,000 items has some 28 MB of them, which
-  // as strings is 28 MB of the JavaScript heap. A text with a character past 255, or too long for
-  // the number, stays a string.
-  const TEXT_SPAN=65536;
+  // The memo's texts are kept as bytes in pages of one size (pool.pages; a kept text is the number
+  // start*TEXT_SPAN+length, and lies in one page), not as strings: a board of 70,000 items has some
+  // 28 MB of them, which as strings is 28 MB of the JavaScript heap. A full page is followed by another,
+  // and nothing is copied. A text with a character past 255, or too long for the number, stays a string.
+  const TEXT_SPAN=65536,TEXT_PAGE=1<<18;
   function keepText(memo,t){
     const n=t.length;if(n>=TEXT_SPAN)return t;
-    const pool=memo.pool||(memo.pool={bytes:new Uint8Array(1<<16),used:0});
-    if(pool.used+n>pool.bytes.length){const more=new Uint8Array(Math.max(2*pool.bytes.length,pool.used+n));more.set(pool.bytes.subarray(0,pool.used));pool.bytes=more;}
-    const u=pool.bytes,o=pool.used;
+    const pool=memo.pool||(memo.pool={pages:[],used:0});
+    let o=pool.used%TEXT_PAGE,page=(pool.used-o)/TEXT_PAGE;
+    if(o+n>TEXT_PAGE){page++;o=0;}
+    const u=pool.pages[page]||(pool.pages[page]=new Uint8Array(TEXT_PAGE)),start=page*TEXT_PAGE+o;
     for(let i=0;i<n;i++){const c=t.charCodeAt(i);if(c>255)return t;u[o+i]=c;}
-    pool.used=o+n;
-    return o*TEXT_SPAN+n;
+    pool.used=start+n;
+    return start*TEXT_SPAN+n;
   }
-  function hashKeptBytes(u,at){
-    const n=at%TEXT_SPAN,o=(at-n)/TEXT_SPAN,end=o+n;let a=hashWords[0],b=hashWords[1];
+  function hashKeptBytes(pool,at){
+    const n=at%TEXT_SPAN,start=(at-n)/TEXT_SPAN,o=start%TEXT_PAGE,u=pool.pages[(start-o)/TEXT_PAGE],end=o+n;let a=hashWords[0],b=hashWords[1];
     for(let i=o;i<end;i++){const c=u[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
     hashWords[0]=a;hashWords[1]=b;
     return n;
@@ -304,9 +305,9 @@ globalThis.WafflePCBPours=(()=>{
       const object=key!==null&&typeof key==="object";
       let s=object?map.get(key):undefined;
       if(s===undefined){sink=[];write(key);s=sink.join("");sink=null;if(object){s=keepText(memo,s);map.set(key,s);}}
-      const bytes=typeof s==="number"?memo.pool.bytes:null;
-      hashWords[0]=H[0];hashWords[1]=H[1];if(bytes)live+=hashKeptBytes(bytes,s);else hashKept(s);H[0]=hashWords[0];H[1]=hashWords[1];
-      if(published){hashWords[0]=published[0];hashWords[1]=published[1];if(bytes)hashKeptBytes(bytes,s);else hashKept(s);published[0]=hashWords[0];published[1]=hashWords[1];}
+      const pool=typeof s==="number"?memo.pool:null;
+      hashWords[0]=H[0];hashWords[1]=H[1];if(pool)live+=hashKeptBytes(pool,s);else hashKept(s);H[0]=hashWords[0];H[1]=hashWords[1];
+      if(published){hashWords[0]=published[0];hashWords[1]=published[1];if(pool)hashKeptBytes(pool,s);else hashKept(s);published[0]=hashWords[0];published[1]=hashWords[1];}
     };
     for(const i of doc.items){
       if(++n>=chunk){n=0;yield;}
@@ -324,6 +325,9 @@ globalThis.WafflePCBPours=(()=>{
     if(publication)publication.sig=published?digest(...published):stamp;
     return stamp;
   }
+  // The signature of the board without its pours, which the artwork of an import is held against once a repour has
+  // written the board's own (pcbDrawing.importedPourSignature).
+  const artworkSignature=(doc,defs,project,rules)=>api.signature({...doc,items:doc.items.filter(i=>i.kind!=="polygon")},defs,project,false,rules);
   // The board's stored copper was poured on exactly this board (its signature still holds).
   function matchesSignature(doc,defs,project,rules,publication){
     const saved=doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature;
@@ -1389,7 +1393,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,artworkSignature,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

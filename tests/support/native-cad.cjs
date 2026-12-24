@@ -32,7 +32,7 @@ function nativeRecords(name) {
 function encodeEditor(input) {
   for(const name of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models"]) require(require("./app-source-paths.cjs").appFile(name+".js"));
   const project=input.model ?? input;
-  if(!globalThis.WafflePolygonPour && project.documents.some(d=>d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatures)) {
+  if(!globalThis.WafflePolygonPour && project.documents.some(WaffleCopper.savedByEngine)) {
     require("../../app/translator-worker-modules.js");
     for(const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("./app-source-paths.cjs").appFile(file));
   }

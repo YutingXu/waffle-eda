@@ -244,8 +244,8 @@ globalThis.WaffleViaFence = (() => {
   // parity) and by cell (for the distance to the boundary).
   const pourCache = new WeakMap();
   function pourIndexes(board) {
-    const pours = board.pcbDrawing?.pours;
-    if (!Array.isArray(pours) || !pours.length) return {byLayer:new Map(), get:() => null};
+    const pours = WaffleCopper.regions(board);
+    if (!pours.length) return {byLayer:new Map(), get:() => null};
     let c = pourCache.get(pours); if (c) return c;
     const P = globalThis.WafflePolygonPour, byLayer = new Map(), built = new Map();
     for (const r of pours) {
@@ -448,7 +448,7 @@ globalThis.WaffleViaFence = (() => {
       if (i.net) s.add(i.net);
       if (i.pinNets) for (const v of Object.values(i.pinNets)) if (v) s.add(v);
     }
-    for (const r of board.pcbDrawing?.pours || []) if (r.net) s.add(r.net);
+    for (const r of WaffleCopper.regions(board)) if (r.net) s.add(r.net);
     return [...s].sort();
   }
   function classMembers(board, cls, project) {
@@ -474,7 +474,7 @@ globalThis.WaffleViaFence = (() => {
   }
   // The default stitch net: the user's, a ground-like pour net near the source, any ground net, else GND.
   function defaultNet(board, defs, box, exclude = []) {
-    const pours = board.pcbDrawing?.pours || [], skip = new Set(exclude), score = new Map();
+    const pours = WaffleCopper.regions(board), skip = new Set(exclude), score = new Map();
     for (const r of pours) {
       if (!r.net || skip.has(r.net)) continue;
       const b = r.bounds, near = !box || !b || !(b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1]);
@@ -682,7 +682,7 @@ globalThis.WaffleViaFence = (() => {
     if (!it) throw Error("The polygon or region this fence follows is no longer on the board.");
     if (src.poured) {
       const C = globalThis.WafflePCBPours?.contours || globalThis.WafflePolygonPour?.rings, loops = [];
-      for (const reg of board.pcbDrawing?.pours || []) {
+      for (const reg of WaffleCopper.regions(board)) {
         if (reg.polygon !== id || !C) continue;
         let rings; try { rings = C(reg); } catch { continue; }
         rings.forEach((ring, k) => {
@@ -810,9 +810,9 @@ globalThis.WaffleViaFence = (() => {
     const S = globalThis.WaffleStackup, layers = S.get(board, defs).layers, layerByKey = new Map(layers.filter(l => l.key).map(l => [l.key, l]));
     // (poured copper alone: an unpoured polygon on a Signal layer is no plane yet; with no outline, a pour
     // of refNets of any size, as a stitching via joins any of them)
-    const copper = S.referenceCopper(board.pcbDrawing?.pours, null, n => refNets.has(n));
+    const copper = S.referenceCopper(WaffleCopper.regions(board), null, n => refNets.has(n));
     const poursByLayer = new Map(), pouredPolys = new Set();
-    for (const r of board.pcbDrawing?.pours || []) {
+    for (const r of WaffleCopper.regions(board)) {
       if (!r?.layer) continue;
       let list = poursByLayer.get(r.layer);
       if (!list) poursByLayer.set(r.layer, list = []);
@@ -968,15 +968,15 @@ globalThis.WaffleViaFence = (() => {
       for (const t of sourceTracks(board, src, project).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) { h.text(String(t.id)); h.value(t.points); h.value([t.width, t.layer, t.net]); }
     } else if (def.kind === "edge") {
       const it = src.polygonId || src.regionId ? (board.items || []).find(i => i.id === (src.polygonId || src.regionId)) : null;
-      if (it) { h.value([it.points || it.outline || null, it.layer, it.net]); if (src.poured) for (const r of board.pcbDrawing?.pours || []) if (r.polygon === it.id) { h.text(r.layer); h.text(r.data || ""); } }
+      if (it) { h.value([it.points || it.outline || null, it.layer, it.net]); if (src.poured) for (const r of WaffleCopper.regions(board)) if (r.polygon === it.id) { h.text(r.layer); h.text(r.data || ""); } }
       else { h.value(board.outline || null); h.value(board.boardShape || null); }
     }
     else if (def.kind === "area") {
       const poly = (board.items || []).find(i => i.id === src.polygonId);
       h.value(poly ? [poly.points, poly.layer, poly.net] : src.outline || board.outline || null);
-      for (const r of board.pcbDrawing?.pours || []) if (r.net === def.net) { h.text(r.layer); h.text(r.data || ""); }
+      for (const r of WaffleCopper.regions(board)) if (r.net === def.net) { h.text(r.layer); h.text(r.data || ""); }
     } else if (def.kind === "return") {
-      h.value([board.stackup || null, board.layerNames || null, (board.pcbDrawing?.pours || []).map(r => [r.layer, r.net || ""])]);
+      h.value([board.stackup || null, board.layerNames || null, WaffleCopper.regions(board).map(r => [r.layer, r.net || ""])]);
       for (const i of board.items || []) {
         if ((i.kind === "via" && fenceOfItem(i) !== def.id) || (i.kind === "track" && i.net !== def.net)) h.value([i.kind, i.x, i.y, i.net, i.layer, i.fromLayer || null, i.toLayer || null, i.points]);
         else if (i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && i.net) h.value([i.kind, i.layer, i.net]);

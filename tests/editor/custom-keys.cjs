@@ -5,12 +5,17 @@
 // and with presses as German and French keyboards send them. Run: node tests/editor/custom-keys.cjs
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm"), zlib = require("node:zlib");
 const KEY = "atrium-keymap-v1", X = "Ctrl+Alt+Shift+F20", Y = "Ctrl+Alt+Shift+F19", app = path.join(__dirname, "../../app/shell/commands-keymap");
-const NOW = ["keymap.js", "keymap-presets.js", "editor-keys.js"].map(f => fs.readFileSync(path.join(app, f), "utf8"));
+const NOW = [["../prefs-theme-i18n/theme.js", "keymap.js"], ["keymap-presets.js"], ["editor-keys.js"]].map(list => list.map(f => fs.readFileSync(path.join(app, f), "utf8")).join("\n"));
 const OLD = [String(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, "../fixtures/compat/keymap-0.8.7.js.gz"))))];
 function load(sources, store = new Map()) {
   const g = {console, navigator: {platform: "Win32"}, writes: 0, localStorage: {getItem: k => store.get(k) ?? null, setItem: (k, v) => { g.writes++; store.set(k, String(v)); }}};
   g.globalThis = g; vm.createContext(g); for (const s of sources) vm.runInContext(s, g);
-  const K = g.WaffleKeymap;
+  let K = g.WaffleKeymap;
+  // A binding is named by what it is; 0.8.7 and the edits below number them.
+  if (sources !== OLD) {
+    const whole = K;
+    K = Object.create(whole, Object.fromEntries(["replaceBinding", "removeBinding", "setWhen"].map(f => [f, {value: (id, i, ...rest) => whole[f](id, whole.bindingsFor(id)[i] || {}, ...rest)}])));
+  }
   return {g, K, store, read: text => { store.set(KEY, text); K.useStorage(g.localStorage); }, text: () => store.get(KEY)};
 }
 const now = load(NOW), old = load(OLD), N = now.K, O = old.K, same = (a, b, m) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), m);

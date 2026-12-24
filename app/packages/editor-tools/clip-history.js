@@ -13,7 +13,7 @@
 // Storage. An entry keeps the copy once, as the "Waffle-Selection/1" JSON the clipboard wrote
 // (data); it is decoded (and so validated again) only when it is recopied, pasted or drawn.
 // Pinned entries are saved per user in localStorage ("atrium.clipboard.v1"), never in the
-// project; the rest of the history lives for the session, or also across restarts when the
+// project, and show in every window; the rest of the history lives for the session, or also across restarts when the
 // "clipboard.keepHistory" preference is on. Saved entries are untrusted when read back: shape
 // and size checks here, the full selection validator when one is used, textContent only.
 // Memory. The history holds at most "clipboard.historySize" unpinned entries (default 20) and
@@ -38,7 +38,7 @@ globalThis.WaffleClipHistory = (() => {
   const NOUN = new Map(NOUNS.map(n => [n[0], n]));
 
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
-  let entries = [], currentId = null, serial = 0, saveTimer = 0, notice = "";
+  let entries = [], currentId = null, serial = 0, notice = "";
   const listeners = new Set();
   const butter = () => globalThis.WaffleLabs?.butterEnabled("visualHistory") === true;
   const imageEntry = e => (typeof e.media === "string" && e.media.includes("Image")) || e.counts?.image > 0;
@@ -144,7 +144,8 @@ globalThis.WaffleClipHistory = (() => {
   const view = e => ({id: e.id, name: nameOf(e), custom: !!e.name, kind: e.kind, source: e.source, time: e.time, pinned: e.pinned,
     media:e.media||"", keywords:e.terms||"", counts: {...e.counts}, summary: describe(e.counts), size: e.data.length, current: e.id === currentId, thumb: !!e.thumb});
   const find = id => entries.find(e => e.id === id) || null;
-  const newId = () => "c" + Date.now().toString(36) + (++serial).toString(36);
+  // Two windows may copy at the same moment.
+  const newId = () => "c" + Date.now().toString(36) + (++serial).toString(36) + Math.random().toString(36).slice(2, 8);
 
   function recordSelection(job, source, session=host?.folderProject?.()) {
     const entry=record({data:job.packet.data,kind:job.clip.kind,cut:!!job.cut,source:String(source||""),items:job.clip.items});
@@ -189,27 +190,25 @@ globalThis.WaffleClipHistory = (() => {
   }
   function setMediaSize(id,bytes){
     const entry=find(id);if(!entry)return;
-    entry.mediaBytes=bytes;
-    mediaChanged=true;trim();schedule();
+    mediaChanged=true;shared.change(()=>{entry.mediaBytes=bytes;},LATER);trim();
   }
   function record(input) {
     const data = input?.data;
+    shared.sync();
     if (typeof data !== "string" || !data || data.length > ENTRY_MAX || !KINDS.has(input.kind)) return null;
     const key = body(data);
     let e = entries.find(x => x.kind === input.kind && Math.abs(x.data.length - data.length) <= 128 && body(x.data) === key);
-    if (e) {
-      e.time = Date.now(); e.data = data;
-      entries.splice(entries.indexOf(e), 1); entries.unshift(e);
-    } else {
+    if (!e) {
       let items = input.items;
       if (!Array.isArray(items)) try { items = JSON.parse(data).items; } catch { items = []; }
       const counts = countItems(items);
       e = {id: newId(), data, kind: input.kind, source: str(input.source, 120), time: Date.now(), name: "", auto: str(autoName(items, counts), 80),
         ...content(items), counts, pinned: false, cut: !!input.cut, thumb: null};
-      entries.unshift(e);
     }
+    const time = Date.now(), put = () => { const own = held(e); own.time = time; own.data = data; entries.splice(entries.indexOf(own), 1); entries.unshift(own); };
+    if (e.pinned || keep()) shared.change(put, LATER); else put();
     currentId = e.id;
-    trim(); changed(true);
+    trim(); changed();
     return view(e);
   }
   // Unpinned entries over the size limit go first, oldest first; then the oldest unpinned
@@ -224,14 +223,14 @@ globalThis.WaffleClipHistory = (() => {
       if (!e.pinned) { total -= cost(e); drop(e); }
     }
   }
-  function drop(e) {
+  function drop(e) { const i = entries.indexOf(e); if (i >= 0) entries.splice(i, 1); forget(e); }
+  // Lets go of what an entry had beside its copy, once it has left the history.
+  function forget(e) {
     searchIndex = undefined;
     if(imageEntry(e) && (butter() || mediaReady || persistedImages.includes(e.id))) {
       const media=globalThis.WaffleClipboardMedia;
       (media ? media.forget(e.id) : mediaModule().then(m=>m?.forget(e.id))).catch(error=>say(error.message));
     }
-    const i = entries.indexOf(e);
-    if (i >= 0) entries.splice(i, 1);
     release(e);
     if (currentId === e.id) currentId = null;
   }
@@ -239,29 +238,31 @@ globalThis.WaffleClipHistory = (() => {
   // Pinned clips are never trimmed, so pinning has its own ceiling: the same data budget and at most
   // SIZE.max pins. A pin over it is refused with a note (unpin or delete one first).
   function pin(id, on) {
+    shared.sync();
     const e = find(id); if (!e) return null;
     const want = on == null ? !e.pinned : !!on;
     if (want && !e.pinned) {
       const pinned = entries.filter(x => x.pinned), bytes = pinned.reduce((n, x) => n + x.data.length, 0);
       if (pinned.length >= SIZE.max || bytes + e.data.length > BUDGET) {
         notice = "Pinned clips are limited to " + SIZE.max + " and " + Math.round(BUDGET / 1048576) + " MB of copies; unpin or delete one to pin this.";
-        changed(false); return view(e);
+        changed(); return view(e);
       }
     }
-    e.pinned = want;
-    trim(); changed(true);
+    shared.change(() => { held(e).pinned = want; }, LATER);
+    trim(); changed();
     return view(e);
   }
   function rename(id, name) {
     const e = find(id); if (!e) return null;
     const n = str(String(name ?? "").trim(), 80);
-    e.name = n && n !== e.auto ? n : "";
-    changed(true);
+    shared.change(() => { const own = find(id); if (own) own.name = n && n !== e.auto ? n : ""; }, LATER);
+    changed();
     return view(e);
   }
   // Named pins are snippets. Use the same selection packets and storage as the
   // clipboard history, but report a failed write before calling a snippet saved.
   function saveSnippet(id, name) {
+    shared.sync();
     const e = find(id), next = str(String(name ?? "").trim(), 80).trim();
     if (!e) throw Error("This clipboard entry is no longer available.");
     if (!next) throw Error("Enter a snippet name.");
@@ -270,17 +271,23 @@ globalThis.WaffleClipHistory = (() => {
     if (e.data.length > SAVE_ENTRY) throw Error("This selection exceeds the 2 MB limit for saved snippets.");
     if (!e.pinned && entries.filter(x => x.pinned).length >= SIZE.max) throw Error("Unpin a clipboard entry before saving another snippet.");
     const before = {name:e.name, pinned:e.pinned};
-    e.name = next; e.pinned = true;
-    if (!serialise().out.some(x => x.id === id) || !save()) {
-      Object.assign(e, before);
-      save();
+    shared.change(() => { Object.assign(held(e), {name:next, pinned:true}); }, 0);
+    if (kept.get(id) !== mark(e)) {
+      shared.change(() => { const own = find(id); if (own) Object.assign(own, before); }, 0);
       throw Error("There is not enough room to save this snippet.");
     }
-    changed(false);
+    changed();
     return view(e);
   }
-  function remove(id) { const e = find(id); if (!e) return false; drop(e); changed(true); return true; }
-  function clear(all = false) { for (const e of [...entries]) if (all || !e.pinned) drop(e); changed(true); }
+  function remove(id) { return discard(e => e.id === id); }
+  function clear(all = false) { discard(e => all || !e.pinned); }
+  function discard(which) {
+    shared.sync();
+    const gone = entries.filter(which), ids = new Set(gone.map(e => e.id));
+    shared.change(() => { entries = entries.filter(e => !ids.has(e.id)); }, LATER);
+    gone.forEach(forget); changed();
+    return gone.length > 0;
+  }
   function list(query="",pinned=false) { return filter(query,pinned).map(view); }
   function stats() {
     const mediaBytes=globalThis.WaffleClipboardMedia?.bytes()||0;
@@ -292,21 +299,37 @@ globalThis.WaffleClipHistory = (() => {
     return {entries: entries.length, pinned: entries.filter(e => e.pinned).length, limit: limit(), budget: BUDGET, dataBytes,mediaBytes, thumbs, thumbBytes, totalBytes: dataBytes + thumbBytes + mediaBytes};
   }
   function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-  function changed(persist) {
+  function changed() {
     searchIndex = undefined;
-    if (persist) schedule();
     for (const fn of [...listeners]) try { fn(); } catch (e) { globalThis.console?.warn?.(e); }
     paint();
   }
 
   // ------------------------------------------------------------------ persistence
-  function schedule() { if (!storage) return; clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+  // Every window has its own session's entries, and all have the stored ones (`kept`: what each of those is there).
+  const LATER = 400, mark = e => e.pinned + " " + e.name;
+  let kept = new Map(), written = {out: [], skipped: []}, gone = [], pinnedOnly = false;
+  const shared = globalThis.WaffleShared(STORE, {storage: () => storage, read: merge,
+    text() { written = serialise(); return written.out.length ? JSON.stringify({format: FORMAT, version: VERSION, entries: written.out}) : null; },
+    changed() { gone.splice(0).filter(e => !find(e.id)).forEach(forget); trim(); changed(); },
+    after(ok) {
+      if (ok) { kept = new Map(written.out.map(e => [e.id, mark(e)])); mediaSaved(written.out); }
+      if (pinnedOnly) return;
+      notice = !ok ? "The clipboard history is too large to keep after a restart." :
+        written.skipped.some(e => e.pinned) ? "Some pinned clips are too large to keep after a restart; they stay pinned until Waffle closes." : "";
+      // Over the storage quota: keep the pinned entries only.
+      if (!ok) try { pinnedOnly = true; save(0); } finally { pinnedOnly = false; }
+    }});
+  const save = ms => shared.change(() => {}, ms);
+  // An entry of this window, back in the history if another window's change took it out meanwhile.
+  function held(e) { const own = find(e.id); if (!own) entries.unshift(e); return own || e; }
   function serialise() {
     const out = [], skipped = [];
     let total = 0;
-    const ordered = [...entries.filter(e => e.pinned), ...entries.filter(e => !e.pinned)];
+    // What is stored keeps its room.
+    const pinned = entries.filter(e => e.pinned), ordered = [...pinned.filter(e => kept.has(e.id)), ...pinned.filter(e => !kept.has(e.id)), ...entries.filter(e => !e.pinned)];
     for (const e of ordered) {
-      if (!e.pinned && !keep()) continue;
+      if (!e.pinned && (pinnedOnly || !keep())) continue;
       if (e.data.length > SAVE_ENTRY || total + e.data.length > SAVE_TOTAL) { skipped.push(e); continue; }
       total += e.data.length;
       out.push({media:e.media,mediaBytes:e.mediaBytes,terms:e.terms,id: e.id, name: e.name, auto: e.auto, kind: e.kind, source: e.source, time: e.time, pinned: e.pinned, counts: e.counts, data: e.data});
@@ -325,27 +348,6 @@ globalThis.WaffleClipHistory = (() => {
         say("Local storage could not retain every original clipboard image. The image clips remain available for this session.");
     }).catch(error=>say(error.message));
   }
-  function save() {
-    clearTimeout(saveTimer); saveTimer = 0;
-    if (!storage) return false;
-    const {out, skipped} = serialise();
-    notice = skipped.some(e => e.pinned) ? "Some pinned clips are too large to keep after a restart; they stay pinned until Waffle closes." : "";
-    try {
-      if (!out.length) storage.removeItem(STORE);
-      else storage.setItem(STORE, JSON.stringify({format: FORMAT, version: VERSION, entries: out}));
-      mediaSaved(out);
-      return true;
-    } catch {
-      // Over the storage quota: keep the pinned entries only.
-      try {
-        const pinned=out.filter(e=>e.pinned);
-        storage.setItem(STORE, JSON.stringify({format: FORMAT, version: VERSION, entries: pinned}));
-        mediaSaved(pinned);
-      } catch {}
-      notice = "The clipboard history is too large to keep after a restart.";
-      return false;
-    }
-  }
   function valid(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     if (typeof raw.id !== "string" || !/^[\w-]{1,64}$/.test(raw.id) || !KINDS.has(raw.kind)) return null;
@@ -356,25 +358,34 @@ globalThis.WaffleClipHistory = (() => {
     return {mediaBytes:Number.isSafeInteger(raw.mediaBytes)&&raw.mediaBytes>0?raw.mediaBytes:0,id: raw.id, data: raw.data, kind: raw.kind, source: str(raw.source, 120), time, name: str(raw.name, 80), auto: str(raw.auto, 80) || describe(counts, 2),
       counts, pinned: raw.pinned === true, cut: false, thumb: null};
   }
-  function restore() {
-    let raw = null;
-    try { raw = JSON.parse(storage?.getItem(STORE) || "null"); } catch {}
-    if (raw?.format !== FORMAT || raw.version !== VERSION || !Array.isArray(raw.entries)) return 0;
-    const seen = new Set(entries.map(e => e.id)), back = [];
+  function merge(text) {
+    const raw = text == null ? {format: FORMAT, version: VERSION, entries: []} : JSON.parse(text);
+    if (raw?.format !== FORMAT || raw.version !== VERSION || !Array.isArray(raw.entries)) throw Error("This is not a clipboard history of this version.");
+    const rows = new Map(), known = new Set(entries.map(e => e.id));
     persistedImages=[];
     for (const r of raw.entries.slice(0, SIZE.max * 2)) {
       const e = valid(r);
-      if (!e) continue;
+      if (!e || rows.has(e.id)) continue;
       if (imageEntry(r)) persistedImages.push(e.id);
-      if (seen.has(e.id) || (!e.pinned && !keep())) continue;
+      rows.set(e.id, e);
+      if (known.has(e.id) || (!e.pinned && !keep())) continue;
       if(typeof r.terms==="string")Object.assign(e,{terms:str(r.terms,1500),media:str(r.media,50)});
       else try { Object.assign(e,content(JSON.parse(e.data).items)); } catch { /* Older malformed packets are rejected on use. */ }
-      seen.add(e.id); back.push(e);
+      entries.push(e);
     }
-    entries = [...entries, ...back].sort((a, b) => b.time - a.time);
-    searchIndex = undefined;
-    trim();
-    return back.length;
+    entries = entries.filter(e => {
+      const now = rows.get(e.id);
+      if (now) Object.assign(e, {name: now.name, pinned: now.pinned, time: now.time});
+      // Another window unpinned it or, where the whole history is kept, removed it.
+      else if (kept.has(e.id)) { e.pinned = false; if (keep()) { gone.push(e); return false; } }
+      return true;
+    }).sort((a, b) => b.time - a.time);
+    kept = new Map([...rows].map(([id, e]) => [id, mark(e)]));
+  }
+  function restore() {
+    const had = entries.length;
+    shared.sync(); searchIndex = undefined; trim();
+    return entries.length - had;
   }
 
   // ------------------------------------------------------------------ editor glue
@@ -386,7 +397,7 @@ globalThis.WaffleClipHistory = (() => {
   function decoded(e) {
     try { return globalThis.WaffleSelectionClipboard.decode(e.data); }
     catch (error) {
-      drop(e); changed(true);
+      remove(e.id);
       say("This clip can no longer be read and was removed from the history" + (error?.message ? ": " + error.message : "."));
       return null;
     }
@@ -859,7 +870,7 @@ globalThis.WaffleClipHistory = (() => {
       detail.id = box.id + "-help"; box.setAttribute("aria-describedby", detail.id); k.append(kl, detail);
       g.append(k);
     }});
-    P.on?.("clipboard.", ({key}) => { if (key === PREF_SIZE) { trim(); changed(false); } schedule(); });
+    P.on?.("clipboard.", ({key}) => { if (key === PREF_SIZE) { trim(); changed(); } save(LATER); });
   }
 
   // ------------------------------------------------------------------ install
@@ -892,7 +903,6 @@ globalThis.WaffleClipHistory = (() => {
     });
     globalThis.addEventListener?.("atrium-theme", staleThumbs);
     globalThis.addEventListener?.("atrium-pcb-appearance", staleThumbs);
-    globalThis.addEventListener?.("pagehide", () => { if (saveTimer) save(); });
     globalThis.WaffleNavCommon?.ready(attach);
     if (globalThis.WafflePrefs?.registerPage) prefsPage(WafflePrefs);
     else globalThis.WaffleLazy?.need?.("WafflePrefs").then(prefsPage, () => {});

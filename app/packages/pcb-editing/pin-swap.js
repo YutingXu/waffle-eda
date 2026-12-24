@@ -559,12 +559,11 @@ globalThis.WafflePinSwap = (() => {
     host.info(what + (describe(res) ? " · " + describe(res) : ""));
     return res;
   }
-  const mode = {name: "swap", mode: true, live: () => !!tool, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
+  const mode = {name: "swap", mode: true, edits: true, live: () => !!tool, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
   function startTool(kind) {
     if (!board()) { host.info("Open a PCB layout to swap pins or gates."); return; }
-    stopTool();
+    if (host.addLiveTool?.(mode) === false) return;
     tool = {kind, first: null, hover: null};
-    host.addLiveTool?.(mode);
     host.info(kind === "gate" ? "Gate swap: click a pin of the first gate, then the matching pin of another gate of the same part. Escape ends."
       : "Pin swap: click the first pad, then a swap-equivalent pad of the same part (highlighted). Escape ends.");
     host.redraw();
@@ -754,6 +753,7 @@ globalThis.WafflePinSwap = (() => {
     host.registerAction("swap-optimise", openOptimiser);
     host.addRenderer(d => (tool || proposal) && d.kind === "pcb" ? {overlay} : null);
     host.on?.("document", () => { stopTool(); });
+    host.on?.("tool", t => { if (t !== "select") stopTool(); });
     if (typeof window === "undefined") return;
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);

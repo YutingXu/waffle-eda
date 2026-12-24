@@ -149,7 +149,7 @@ globalThis.WaffleFolderProject = (() => {
   }
   async function conversionWorker(project) {
     if (globalThis.WaffleHost || globalThis.location?.protocol !== "file:") return workerIO();
-    const needsCopper = project.documents.some(doc => doc.pcbDrawing?.sourceFill === true || doc.pcbDrawing?.pourSignatures);
+    const needsCopper = project.documents.some(WaffleCopper.savedByEngine);
     const [,copperSource] = await Promise.all([globalThis.WaffleLazy.need("WaffleFolderProjectWorkerSource"),
       needsCopper ? globalThis.WaffleLazy.need("WaffleFolderCopperWorkerSource") : ""]);
     return workerIO(copperSource);
@@ -1099,7 +1099,7 @@ globalThis.WaffleFolderProject = (() => {
       for (const row of changes) {
         const doc = owners.get(row.id), drawing = doc?.pcbDrawing;
         if (doc?.kind !== "pcb" || row.deleted || row.owner || drawing?.sourceFill) continue;
-        const unverified = globalThis.WafflePourMarker.read(drawing);
+        const unverified = WaffleCopper.unverified(drawing);
         const stamp = [drawing?.pours,drawing?.pourSignatures,unverified,doc.sourcePourSignature];
         if (!row.settings && savedCopper.get(doc)?.every((value,i)=>value===stamp[i])) continue;
         const ids = Object.keys(drawing?.pourSignatures || {});
@@ -1113,7 +1113,7 @@ globalThis.WaffleFolderProject = (() => {
         // Tie the accepted fill to this authored save before another edit can land.
         const snapshot = JSON.parse(JSON.stringify(settings));
         const pending = new Set([...(unverified || []),...ids.filter(id=>stale.has(id))]);
-        if (pending.size) globalThis.WafflePourMarker.write(snapshot.pcbDrawing,[...pending]);
+        if (pending.size) WaffleCopper.setUnverified(snapshot.pcbDrawing,[...pending]);
         const copperBases = current.length ? [...engine.copperBases(doc,drawing.pourSignatures,current)] : [];
         captured.set(doc.id,{doc,stamp,change:{settings:snapshot,copperBases}});
       }

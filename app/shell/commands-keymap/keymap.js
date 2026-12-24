@@ -2,6 +2,7 @@
 
 // Resolve keys through a trie of key indices and modifier masks, without allocating
 // on keydown. Presets and user overrides replace defaults by command.
+if(!globalThis.WaffleShared&&typeof require==="function")require("../prefs-theme-i18n/theme.js");
 globalThis.WaffleKeymap = (() => {
   const CTRL=1,SHIFT=2,ALT=4,META=8,MODS=CTRL|ALT|META,MODIFIER=-2;
   const platform=globalThis.navigator?.platform||"";
@@ -231,6 +232,12 @@ globalThis.WaffleKeymap = (() => {
     if(!e)return "";
     if(e.name!==undefined)return VARS[e.name]||WHEN_WORDS[e.name]||Object.hasOwn(contexts()[0],e.name.split(".")[0])?"":"Unknown context “"+e.name+"”.";
     return (e.or||e.and||[e.not,e.left,e.right]).map(strangeName).find(Boolean)||"";
+  }
+  // What cannot be read in a context, or names nothing the editor knows; "" when it is right.
+  function whenProblem(src){try{return strangeName(parseWhen(src));}catch(e){/* silent: probe: the reason is the answer */return e.message;}}
+  // A key and its context as written, normalized: `problem` says what is wrong, and without `key` it cannot be used.
+  function readKey(text,when=""){
+    try{const key=normalize(text);return {key,problem:strangeName(parseWhen(when))};}catch(e){/* silent: probe: the reason is the answer */return {key:"",problem:e.message};}
   }
   function compileWhen(src){
     src=String(src??"").trim();if(!src)return null;
@@ -552,7 +559,7 @@ globalThis.WaffleKeymap = (() => {
     const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
-      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,keysFrom:spec.keysFrom,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,keysFrom:spec.keysFrom,owner:spec.owner||"",palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
     cmd.reach=REACH[spec.reach||"lists"];cmd.needs=typeof spec.needs==="string"?SELECTION[spec.needs]:spec.needs;
     if(cmd.reach===undefined||spec.needs&&!cmd.needs)throw Error("Command "+spec.id+" names an unknown reach or need.");
     cmd.whenTest=compileWhen(cmd.when);
@@ -789,15 +796,19 @@ globalThis.WaffleKeymap = (() => {
   // A removed row has `at` when it was removed here, where the gained keys show too; builds from before them keep `at`.
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
-  function load(){
-    newer=false;
-    try{const raw=storage?.getItem(STORE);if(raw){const d=JSON.parse(raw);newer=d?.version>VERSION;applyData(d,false);}}catch{}
+  const share=()=>globalThis.WaffleShared(STORE,{storage:()=>storage,changed,text:()=>newer?undefined:JSON.stringify(data()),
+    read(text){
+      const d=text==null?{}:JSON.parse(text);if(!isMap(d))throw Error("This is not a Waffle key map.");
+      newer=d.version>VERSION;applyData(d);
+    }});
+  let shared=share();
+  // Every change the user makes to the key map.
+  function commit(change=()=>{}){
+    shared.change(()=>{change();bindingRevision++;});
+    if(newer)say(Error("These shortcuts were saved by a newer Waffle. Changes made here last until Waffle closes."));
+    changed();
   }
-  function save(){
-    if(newer)return say(Error("These shortcuts were saved by a newer Waffle. Changes made here last until Waffle closes."));
-    try{storage?.setItem(STORE,JSON.stringify(data()));}catch{}
-  }
-  function changed(persist=true){compiled=null;if(persist){bindingRevision++;save();}for(const fn of [...listeners]){try{fn();}catch(e){globalThis.console?.error?.(e);}}}
+  function changed(){compiled=null;for(const fn of [...listeners]){try{fn();}catch(e){globalThis.console?.error?.(e);}}}
   // `bindings` is what 0.8.7 reads: each changed command's whole list in the chosen set, in the words that release knows.
   // `changes` is what this version reads while its copy of the list still matches; otherwise an older version or a
   // person edited `bindings`, and that counts.
@@ -820,24 +831,29 @@ globalThis.WaffleKeymap = (() => {
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
   }
-  // Validates imported data; keys that cannot be read are dropped and reported, and doubtful ones are kept and reported.
-  function applyData(d,notify=true){
-    if(!d||typeof d!=="object"||Array.isArray(d))throw Error("This is not a Waffle key map.");
-    if(d.format!=null&&d.format!=="atrium-keys")throw Error("This is not a Waffle key map.");
-    if(notify&&d.version>VERSION)throw Error("This key map was saved by a newer Waffle.");
+  const isRecord=d=>!!d&&typeof d==="object"&&!Array.isArray(d);
+  const isMap=d=>isRecord(d)&&(d.format==null||d.format==="atrium-keys"); // the oldest files have no format
+  // A key map from outside, checked before anything changes. (The stored one is read with what it has.)
+  function readMap(text){
+    let d=text;
+    if(typeof text==="string")try{d=JSON.parse(text);}catch{/* silent: probe: refused below */d=null;}
+    if(isMap(d)&&d.version>VERSION)throw Error("This key map was saved by a newer Waffle.");
+    if(!isMap(d)||!isRecord(d.bindings))throw Error("This is not a Waffle key map.");
+    return d;
+  }
+  // Applies a key map; keys that cannot be read are dropped and reported, and doubtful ones are kept and reported.
+  function applyData(d){
     const problems=[],next=new Map(),isSet=id=>Object.hasOwn(PRESETS,id)||Object.hasOwn(LAZY_PRESETS,id),preset=isSet(d.preset)?d.preset:"altium";
     if(d.preset!=null&&preset!==d.preset)problems.push("“"+d.preset+"” is not a key set of this version; "+presetTitle(preset)+" is used.");
-    const raw=d.bindings&&typeof d.bindings==="object"&&!Array.isArray(d.bindings)?d.bindings:{};
+    const raw=isRecord(d.bindings)?d.bindings:{};
     for(const id of Object.keys(raw)){
       const rows=raw[id];
       if(!Array.isArray(rows)){problems.push(id+": its keys are not a list.");continue;}
       const read=rows=>rows.flatMap(x=>{
         const k=typeof x==="string"?x:x?.key,when=typeof x==="object"&&x?String(x.when||"").replaceAll(CARRYING,"carrying"):"";
-        try{
-          const key=normalize(k),strange=strangeName(parseWhen(when));
-          if(strange)problems.push(id+": "+strange+" The key is kept.");
-          return [{key,when,...(x.press?{press:normalize(x.press)}:{}),...(x.at>=0?{at:x.at}:{})}];
-        }catch(e){problems.push(id+": "+e.message);return [];}
+        const {key,problem}=readKey(k,when);
+        if(problem)problems.push(id+": "+problem+(key&&" The key is kept."));
+        return key?[{key,when,...(x.press?{press:readKey(x.press).key||key}:{}),...(x.at>=0?{at:x.at}:{})}]:[];
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
       if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined,edited:change.edited===true||undefined});
@@ -850,10 +866,9 @@ globalThis.WaffleKeymap = (() => {
       bindings.push(...without(next.get(alias).list,bindings));
       next.set("calculators",own);next.delete(alias);
     }
-    presetName=preset;user=next;
-    if(notify)for(const id of next.keys())if(!commands.has(id)&&!/^(?:menu|power):/.test(id))problems.push(id+": no command of this name is loaded. Its keys are kept.");
+    presetName=preset;user=next;bindingRevision++;
+    for(const id of next.keys())if(!commands.has(id)&&!/^(?:menu|power):/.test(id))problems.push(id+": no command of this name is loaded. Its keys are kept.");
     if(!PRESETS[presetName])loadPresets();
-    if(notify)changed();
     return problems;
   }
 
@@ -908,9 +923,10 @@ globalThis.WaffleKeymap = (() => {
   const effective=id=>rowsOf(id).filter(x=>x.key);
   const chords=x=>{try{return expand(parse(x.key),x.anyShift);}catch{/* silent: probe: build() reports a key that cannot be read */return [];}};
   let system=null;
+  // Which key of a sequence the system takes: its place, or -1.
   const taken=x=>{
     system??=new Set((RESERVED[mac?"mac":linux?"linux":""]||[]).map(key=>expand(parse(key))[0][0]));
-    return !!chords(x)[0]?.some(chord=>system.has(chord));
+    return (chords(x)[0]||[]).findIndex(chord=>system.has(chord));
   };
   // The keys a set gives a command, before the user's changes, with the rows that only say which key 0.8.7 had here.
   function base(id,preset=presetName){
@@ -919,7 +935,7 @@ globalThis.WaffleKeymap = (() => {
     let list=P.lists.get(id);
     if(!list){
       list=given(id,P);
-      if(list.length>1)list=[...list].sort((a,b)=>taken(a)-taken(b));
+      if(list.length>1)list=[...list].sort((a,b)=>(taken(a)>=0)-(taken(b)>=0));
       P.lists.set(id,list);
     }
     return list;
@@ -963,7 +979,7 @@ globalThis.WaffleKeymap = (() => {
   }
   function definePreset(id,spec){
     addSet(id,spec);
-    if(id===presetName){bindingRevision++;changed(false);}
+    if(id===presetName){bindingRevision++;changed();}
   }
   // A module's command came or went: its keys, and with a row of its own in a set, those of the others there.
   function renew(id){for(const P of Object.values(PRESETS))if(P.own.has(id)){P.lists.clear();P.claims=null;}else P.lists.delete(id);}
@@ -976,7 +992,7 @@ globalThis.WaffleKeymap = (() => {
     if(presetsLoading)return presetsLoading;
     return presetsLoading=L.need("WaffleKeymapPresets").then(()=>{
       if(!PRESETS[presetName])throw Error("Couldn't load the selected keyboard preset.");
-      changed(false);return true;
+      changed();return true;
     }).catch(e=>{presetsLoading=null;say(e);return false;});
   }
   const pendingPreset=()=>PRESETS[presetName]?null:loadPresets();
@@ -995,16 +1011,18 @@ globalThis.WaffleKeymap = (() => {
     return out;
   }
   function node(chord,depth,path){return {chord,depth,path,kids:[],children:null,bindings:[],any:[],desc:[]};}
+  function record(cmd,x,i,uid){
+    const spec=parse(x.key),cw=cmd.whenTest,bw=compileWhen(x.when),test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
+    return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",label:x.label,anyShift:!!x.anyShift,
+      source:x.source,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+  }
   function build(){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
     for(const cmd of commands.values()){
       const out=[];byCommand.set(cmd.id,out);
       effective(cmd.id).forEach((x,i)=>{
-        let spec,bw;
-        try{spec=parse(x.key);bw=compileWhen(x.when);}catch(e){errors.push(cmd.id+": "+e.message);return;}
-        const cw=cmd.whenTest,test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
-        const rec={uid:all.length,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",label:x.label,anyShift:!!x.anyShift,
-          source:x.source,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+        let rec;
+        try{rec=record(cmd,x,i,all.length);}catch(e){errors.push(cmd.id+": "+e.message);return;}
         all.push(rec);out.push(rec);
         if(!byAction.has(cmd.action))byAction.set(cmd.action,[]);
         byAction.get(cmd.action).push(rec);
@@ -1107,25 +1125,43 @@ globalThis.WaffleKeymap = (() => {
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
   // shorter binding is a shadow warning. A focused list's keys meet only that list's keys.
   const apart=(a,b)=>a.command.focus!==b.command.focus;
+  const clash=(a,b)=>a.id!==b.id&&!apart(a,b)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
+  const hides=(a,b)=>!b.lead&&!apart(a,b)&&overlap(a,b); // sequence `a` starts with the key of `b`
   function conflicts(){
     const t=table(),out=[],seen=new Set();
     function walk(n){
       if(n.bindings.length>1)for(let i=0;i<n.bindings.length;i++)for(let j=i+1;j<n.bindings.length;j++){
-        const a=n.bindings[i],b=n.bindings[j];
-        if(a.id===b.id||apart(a,b)||a.source!=="user"&&b.source!=="user"&&a.command.priority!==b.command.priority)continue;
-        const tag="c"+Math.min(a.uid,b.uid)+"/"+Math.max(a.uid,b.uid);
-        if(seen.has(tag)||!overlap(a,b))continue;seen.add(tag);
+        const a=n.bindings[i],b=n.bindings[j],tag="c"+Math.min(a.uid,b.uid)+"/"+Math.max(a.uid,b.uid);
+        if(seen.has(tag)||!clash(a,b))continue;seen.add(tag);
         out.push({type:"conflict",key:a.key,a:brief(a),b:brief(b),message:display(a.key,true)+" runs "+a.command.title+" and "+b.command.title+" in the same context."});
       }
       if(n.bindings.length&&n.desc.length)for(const a of n.bindings)for(const b of n.desc){
-        if(a.lead||apart(a,b))continue;
         const tag="s"+a.uid+"/"+b.uid;
-        if(seen.has(tag)||!overlap(a,b))continue;seen.add(tag);
+        if(seen.has(tag)||!hides(b,a))continue;seen.add(tag);
         out.push({type:"shadow",key:a.key,a:brief(a),b:brief(b),message:display(a.key,true)+" ("+a.command.title+") is hidden by the sequence "+display(b.key,true)+" ("+b.command.title+")."});
       }
       for(const k of n.kids)walk(k);
     }
     walk(t.rootNode);return out;
+  }
+  // The one check of a key that the user, a macro or an extension gives command `id`, before or after it has it. `key` is
+  // "" for one that cannot be used, `clashes` the commands whose keys it meets, and `problems` says all of it in words.
+  function checkKey(text,when="",id=""){
+    const {key,problem}=readKey(text,when),problems=problem?[problem]:[];
+    if(!key)return {key,clashes:[],problems};
+    const t=table(),mine=t.byCommand.get(id)?.find(r=>r.key===key&&r.when===when)||record(commands.get(id)||{id,focus:"",priority:false},{key,when,source:"user"},0,-1);
+    const same=[],longer=[],shorter=[];
+    for(const r of t.all)if(r!==mine&&mine.seqs.some(p=>r.seqs.some(q=>starts(p,q)))){
+      const more=r.seqs[0].length-mine.seqs[0].length;
+      if(more?more>0?hides(r,mine):hides(mine,r):clash(mine,r))(more?more>0?longer:shorter:same).push(r);
+    }
+    const title=r=>r.command.title.replace(/…$/,""),row=r=>display(r.key,true)+" ("+title(r)+")";
+    const name=display(key,true),at=taken(mine),titles=[...new Set(same.map(title))],more=titles.length-1;
+    if(at>=0)problems.push((mac?"macOS":"The Linux desktop")+" keeps "+displayParts(key,true)[at]+" for itself.");
+    if(titles.length)problems.push(name+" also runs "+titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"")+".");
+    if(longer.length)problems.push(name+" is hidden by "+(longer.length>1?longer.length+" sequences, such as ":"the sequence ")+row(longer[0])+".");
+    if(shorter.length)problems.push(name+" hides "+row(shorter[0])+(shorter.length>1?" and "+(shorter.length-1)+" more":"")+".");
+    return {key,clashes:[...same,...longer,...shorter].map(brief),problems};
   }
 
   // ---------------------------------------------------------------- queries
@@ -1232,11 +1268,13 @@ globalThis.WaffleKeymap = (() => {
   }
   // Only what differs from the keys shown is a change. A key added after it was removed is in both lists: it works, and
   // removing it again leaves the first removal standing.
-  function setBindings(id,list){
+  function setBindings(id,list){commit(()=>setKeys(id,list));}
+  function setKeys(id,list){
     if(list==null)user.delete(id);
     else{
-      const now=current(id),next=list.map(x=>{const press=x.press&&normalize(x.press),key=normalize(typeof x==="string"?x:x.key);return {key,when:String(x.when||""),...(press&&press!==key?{press}:{})};});
-      for(const x of without(next,now)){const strange=strangeName(parseWhen(x.when));if(strange)throw Error(strange);}
+      const now=current(id),given=list.map(x=>{const press=x.press&&normalize(x.press),key=normalize(typeof x==="string"?x:x.key);return {key,when:String(x.when||""),...(press&&press!==key?{press}:{})};});
+      const next=given.filter((x,i)=>given.findIndex(y=>sameKey(x,y))===i);
+      for(const x of without(next,now)){const problem=whenProblem(x.when);if(problem)throw Error(problem);}
       const own=known(id)&&changeOf(id);
       if(own){
         const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).some(x=>x.was!==undefined));
@@ -1247,27 +1285,40 @@ globalThis.WaffleKeymap = (() => {
         if(!change.add.length&&!change.remove.length&&!change.clear&&!older)user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
-    changed();
   }
   const current=id=>effective(id).map(x=>({key:x.key,when:x.when||"",press:x.press}));
   // `press`: the same keys as 0.8.7 reads them (chordFromEvent), where that differs.
-  function addBinding(id,key,when,press){setBindings(id,[...current(id),{key,when:when??"",press}]);}
-  function replaceBinding(id,index,key,when,press){const list=current(id);if(index<0||index>=list.length)return addBinding(id,key,when,press);list[index]={key,when:when??list[index].when,press};setBindings(id,list);}
-  function removeBinding(id,index){const list=current(id);list.splice(index,1);setBindings(id,list);}
-  function setWhen(id,index,when){const list=current(id);if(!list[index])return;list[index].when=String(when||"");setBindings(id,list);}
+  function addBinding(id,key,when,press){commit(()=>setKeys(id,[...current(id),{key,when:when??"",press}]));}
+  // `row` is one of the command's bindings, {key, when}. False, and nothing changes, when it has none like it now: another
+  // window may have taken it away. (Made again on that window's map, a new key is added all the same.)
+  function editBinding(id,row,edit){
+    let found;
+    commit(()=>{const list=current(id),i=list.findIndex(x=>sameKey(x,row));found??=i>=0;if(found){edit(list,i<0?list.length:i,list[i]);setKeys(id,list);}});
+    return found;
+  }
+  function replaceBinding(id,row,key,when,press){return editBinding(id,row,(list,i)=>{list[i]={key,when:when??row.when,press};});}
+  function removeBinding(id,row){return editBinding(id,row,(list,i)=>list.splice(i,1));}
+  function setWhen(id,row,when){return editBinding(id,row,(list,i,own)=>{if(own)own.when=String(when||"");});}
   // `keysFrom` says whose keys the command brings, where they are not Waffle's own: those of the "user" (a macro's shortcut)
   // win over a set's, as any key the user set, and those of an "extension" stay beside a set's, listed as a clash.
+  // `owner` names the extension or macros it comes from: they cannot take a command that is not theirs. A key that cannot
+  // be read is left out. `problems` says what is wrong with the command's context and its keys, as they are when it is asked.
   function registerCommand(spec){
     if(!spec||typeof spec.id!=="string"||!spec.id)throw Error("A command needs an id.");
-    if(commands.get(spec.id)?.builtin)throw Error("Command "+spec.id+" is built in.");
-    addCommand({...spec,category:spec.category||"Extensions"},false);
+    const prior=commands.get(spec.id);
+    if(prior?.builtin)throw Error("Command "+spec.id+" is built in.");
+    if(prior&&spec.owner&&prior.owner!==spec.owner)throw Error("Command "+spec.id+" belongs to "+(prior.owner||"Waffle")+".");
+    const cmd=addCommand({...spec,category:spec.category||"Extensions"},false),lost=[];
     const keys=spec.defaultKeys==null?[]:Array.isArray(spec.defaultKeys)?spec.defaultKeys:[spec.defaultKeys];
-    const list=keys.map((k,i)=>({key:k.key??k,when:k.when||"",order:1e5+i}));
+    const list=keys.flatMap((k,i)=>{const row={key:k.key??k,when:k.when||"",order:1e5+i},{key,problem}=readKey(row.key,row.when);if(key)return [row];lost.push(problem);return [];});
     defaults.set(spec.id,list);renew(spec.id);
-    changed(false);
-    return {dispose(){unregisterCommand(spec.id);}};
+    changed();
+    return {
+      get problems(){return [whenProblem(spec.when),...lost,...(commands.get(spec.id)===cmd?effective(spec.id).flatMap(x=>checkKey(x.key,x.when,spec.id).problems):[])].filter(Boolean);},
+      dispose(){if(commands.get(spec.id)===cmd)unregisterCommand(spec.id);}
+    };
   }
-  function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);renew(id);changed(false);return true;}
+  function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);renew(id);changed();return true;}
   // Run a resolved binding: extension commands run themselves; editor commands go through
   // the editor's action switch.
   function invoke(rec,run){const c=rec.command;if(c.run)c.run(c.param);else run(c.action,c.param);}
@@ -1283,7 +1334,7 @@ globalThis.WaffleKeymap = (() => {
     return null;
   }
 
-  load();
+  shared.sync();
 
   // The native host reads the same command projection once its editor page is loaded.
   function documentFitRegistration(){
@@ -1297,20 +1348,20 @@ globalThis.WaffleKeymap = (() => {
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
     needs,refusal,
-    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,contextOf,describeWhen,
+    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){for(const c of commands.values())if(c.edits&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),
-    resetAll(){user=new Map();changed();},
+    resetAll(){commit(()=>{user=new Map();});},
     presets:()=>ORDER.filter(id=>PRESETS[id]||LAZY_PRESETS[id]).concat(Object.keys(PRESETS).filter(id=>!ORDER.includes(id))).map(id=>({id,title:presetTitle(id)})),preset:()=>presetName,
-    setPreset(name){if(!Object.hasOwn(PRESETS,name)&&!Object.hasOwn(LAZY_PRESETS,name))throw Error("Unknown preset "+name+".");presetName=name;changed();if(!PRESETS[name])loadPresets()?.then(ok=>{if(ok)changed();});},
+    setPreset(name){if(!Object.hasOwn(PRESETS,name)&&!Object.hasOwn(LAZY_PRESETS,name))throw Error("Unknown preset "+name+".");commit(()=>{presetName=name;});if(!PRESETS[name])loadPresets()?.then(ok=>{if(ok)commit();});},
     definePreset,pendingPreset,leadOf,stateOf,contexts,RESERVED,
     sharedGroups:G,arrows,NUDGE,
     isModified:id=>user.has(id),
     unregisteredBindings:()=>[...user.keys()].filter(id=>{const own=user.get(id);return !commands.has(id)&&(own.add||own.list).length;}),
     exportJSON:()=>JSON.stringify(data(),null,2),
-    importJSON(text){return applyData(typeof text==="string"?JSON.parse(text):text);},
+    readMap,importJSON(text){const map=readMap(text);let problems;commit(()=>{problems=applyData(map);});return problems;},
     conflicts,kinds,cheatSheet,hintKey,hintFor,menuHintKey,applyMenuHints,resolve,focusBinding,
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Drops what was compiled, such as sequence hints in another language. Tests: choose the platform ("mac" or true,
@@ -1319,7 +1370,7 @@ globalThis.WaffleKeymap = (() => {
       if(name!==undefined){const was=mac;mac=name===true||name==="mac";if(mac!==was)bindingRevision++;linux=name==="linux";system=null;for(const P of Object.values(PRESETS))P.lists.clear();}
       compiled=null;markPlatform();
     },
-    useStorage(s){bindingRevision++;storage=s;user=new Map();presetName="altium";load();changed(false);},
+    useStorage(s){storage=s;applyData({});newer=false;shared=share();shared.sync();changed();},
     get mac(){return mac;},
     open
   };

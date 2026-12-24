@@ -1949,7 +1949,7 @@ globalThis.WaffleBusRoute = (() => {
     tunePreview = null; tuneDoc = null;
     if (had) host?.redraw?.();
   }
-  const tuneMode = {name: "bus tuning", mode: true, live: () => !!tunePreview, cancel() { clearTunePreview(); host.info("Tuning discarded."); }}; // editor.js liveTools
+  const tuneMode = {name: "bus tuning", mode: true, edits: true, live: () => !!tunePreview, cancel() { clearTunePreview(); host.info("Tuning discarded."); }}; // editor.js liveTools
   const HINT_KEY = "atrium.busRoute.hint";
   function busShortcut(action) {
     const K = globalThis.WaffleKeymap, id = "bus:" + action;
@@ -2434,6 +2434,7 @@ globalThis.WaffleBusRoute = (() => {
     const hops = rec?.hops?.length > 1 ? rec.hops.map(h => h.filter(id => d.items.some(i => i.id === id))) : null;
     try { r = tuneGroup(d, host.defs(), nets, {project: host.project(), ...(hops ? {hops} : {})}); } catch (e) { host.info(e.message); return; }
     if (!r.plan.modify.length) { host.info(r.ok ? "Every member is already within ±" + r.tolerance + " mm" + (r.hops ? " on every hop." : " of " + r.target.toFixed(3) + " mm.") : "Nothing to tune: " + r.report + "."); return; }
+    if (host.addLiveTool?.(tuneMode) === false || !valid()) return;
     clearTunePreview();
     const byId = new Map(d.items.map(i => [i.id, i]));
     tunePreview = {tracks: r.plan.modify.map(m => ({points: m.points, width: byId.get(m.id)?.width || 0.15}))};
@@ -2453,7 +2454,6 @@ globalThis.WaffleBusRoute = (() => {
     box.append(document.createTextNode(summary + ". "), b("Accept", accept, "primary"), b("Discard", tuneMode.cancel));
     tuneBanner = box;
     document.getElementById("status").after(box);
-    host.addLiveTool?.(tuneMode);
     host.info(summary + " (preview).");
   }
   function attach(h) {

@@ -884,7 +884,7 @@ globalThis.WaffleAltiumExport = (() => {
         report("Pour connect styles and clearances come from Altium's design rules. Per-pour overrides require review after repouring in Altium.");
     }
     const drawing = doc.pcbDrawing, P = globalThis.WafflePolygonPour, archive = globalThis.WafflePCBPours;
-    let saved = drawing?.pours || [], replaced = new Set();
+    let saved = WaffleCopper.regions(doc), replaced = new Set();
     if (saved.length || drawing?.sourceHatchSignature || Object.keys(drawing?.pourSignatures || {}).length || doc.items.some(i => i.sourcePour != null)) {
       if (P && archive) {
         const current = P.outputCopper(doc, defs, {project, evaluatedOnly:true});

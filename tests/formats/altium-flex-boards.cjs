@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs"), oracle = require("../support/pour-oracle.cjs");
 for (const name of ["altium-ids", "pcb-draw", "pcb-text", "zip", "rigid-flex", "flex-fold", "fab-outputs", "altium-export", "ipc2581",
-  "sch-patch", "pcb-patch", "pour-marker", "source-copy"]) require(appFile(name + ".js"));
+  "sch-patch", "pcb-patch", "source-copy"]) require(appFile(name + ".js"));
 const A = Waffle, S = WaffleStackup, R = WaffleRigidFlex;
 const root = process.env.WAFFLE_ALTIUM_FLEX || path.join(os.homedir(), ".cache/waffle/permissive-corpus/altium");
 

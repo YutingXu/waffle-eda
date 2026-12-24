@@ -244,6 +244,7 @@ for step in $steps; do
              run "build-mac.sh (universal, ad hoc)" build_app
              for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
              run "Linux host window router without a display" python3 -B tests/native-bridge/window-workspace-gtk-routing.py
+             run "Linux host shortcut offer without a display" python3 -B tests/native-bridge/gtk-shortcut-offer.py
              run "History source revisions through the native reader" python3 -B tests/real-history/source_test.py ;;
     windows) run "Windows host: core tests + cross-built package" windows_build
              run "host conformance: Windows host" windows_conformance ;;

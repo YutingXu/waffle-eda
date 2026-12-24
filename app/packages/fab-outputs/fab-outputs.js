@@ -339,12 +339,12 @@ globalThis.WaffleFabOutputs = (() => {
   // component placement data. Independent of output units and expansions.
   const PLOT_ORDER = ["Top", "Bottom", "Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste"];
   function pourStatus(doc, defs, project) {
-    const pours = doc.pcbDrawing?.pours;
-    // The pour engine checks its own regions per polygon and imported ones by the board signature.
+    const pours = WaffleCopper.regions(doc);
+    // The pour engine checks its own regions per polygon. Imported artwork does not go stale; an import not adopted yet has the board signature.
     if (globalThis.WafflePolygonPour?.inspectCopper) return WafflePolygonPour.inspectCopper(doc, defs, {project}).state;
-    if (!pours?.length) return "none";
+    if (!pours.length) return "none";
     if (!globalThis.WafflePCBPours || pours.some(r => r.polygon != null)) return "unknown";
-    return WafflePCBPours.matchesSignature(doc, defs, project) ? "current" : "stale";
+    return WaffleCopper.isArtwork(doc) || WafflePCBPours.matchesSignature(doc, defs, project) ? "current" : "stale";
   }
   // The copper pours the outputs plot (polygon-pour.js outputCopper): the stored copper when it is
   // the exact fill for the board, else the exact fill made for these outputs (the document is not
@@ -352,7 +352,7 @@ globalThis.WaffleFabOutputs = (() => {
   // pour (noneditable artwork) are plotted as stored and reported. defer: report the pours that need
   // the fill ("pending", no regions) instead of solving here (the dialog settles them in the editor).
   function copperFor(doc, defs, project, defer) {
-    const P = globalThis.WafflePolygonPour, stored = doc.pcbDrawing?.pours || [];
+    const P = globalThis.WafflePolygonPour, stored = WaffleCopper.regions(doc);
     // "stored": the poured copper the design holds, as the editor draws it (the 3D view). Never fills.
     if (defer === "stored") return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: null};
     if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer});

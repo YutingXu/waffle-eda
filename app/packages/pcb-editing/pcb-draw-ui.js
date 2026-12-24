@@ -149,7 +149,7 @@ globalThis.WafflePCBDrawUI = (() => {
       if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
     // The tool first: it ends what was under way (a drag, another shape), which resets this module.
-    if (H.setTool("pcb-draw") === false) return;
+    if (H.setTool("pcb-draw", {reads: def.kind === "measure"}) === false) return;
     if (def.group === "flex") globalThis.WaffleRigidFlex.setPlanning(true);
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
     H.inspect?.();
@@ -159,7 +159,7 @@ globalThis.WafflePCBDrawUI = (() => {
   }
   function stop() { session = null; vdrag = null; hover = null; clearHandleCursor(); dialog?.close?.(); if (H.tool() === "pcb-draw") H.setTool("select"); H.redraw(); }
   // Polygon Pour by vertices (Place → Polygon pour with nothing selected).
-  function drawPour() { if (!H) return false; start("pcb-polygon"); return !!active(); }
+  function drawPour() { start("pcb-polygon"); }
 
   // ---------- snapping
   function snapped(p) { try { return H.snapAt(p); } catch { return p; } }
@@ -1707,7 +1707,7 @@ globalThis.WafflePCBDrawUI = (() => {
     install, drawPour, setContextTarget(id) { pendingContextTarget = id || null; }, startAt(id, point, net) {
       if (!TOOLS[id] || !isPcb()) return;
       run(id);
-      if (!active()) return;
+      if (active()?.id !== id) return;
       const at = snapped(point);
       click(at);
       if (net && session) session.net = net;

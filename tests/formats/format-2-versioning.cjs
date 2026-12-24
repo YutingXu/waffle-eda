@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 for (const name of ["model", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values",
   "format-2-model", "format-2-closure", "import-sidecars", "folder-project-engine", "proposal", "atrium-api",
-  "extensions", "sexpr", "zip", "format-2-models", "folder-project"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "theme", "extensions", "sexpr", "zip", "format-2-models", "folder-project"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../mcp/folder-project.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, C = WaffleFormat2Closure, E = WaffleFolderProjectEngine, H = WaffleMCPFolder;
 const base = path.join(__dirname, "../fixtures/format-2");

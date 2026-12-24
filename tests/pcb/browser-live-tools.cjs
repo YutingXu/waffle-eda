@@ -885,11 +885,11 @@ module.exports = async function liveTools(browser) {
     assert.deepEqual(await after(true), ["abc", true]); assert.deepEqual(await after(false), ["", false], "control: the same key, not composing");
   });
 
-  // Modes over Select: Escape asks the newest, whichever module loaded first.
+  // Modes over Select: one at a time, whichever module loaded first (every command: tests/editor/browser-live-commands.cjs).
   const lassoOn = () => inPage(() => WaffleLasso.active()), annotateOn = () => inPage(() => WaffleReviewAnnotate.isOn());
-  for (const [first, second] of [["lasso-select", "comment-mode"], ["comment-mode", "lasso-select"]]) await check("escape: " + first + ", then " + second + ": the newest ends first", async () => {
-    await setup([VIA]); await act(first, 150); await act(second, 150); assert.deepEqual([await lassoOn(), await annotateOn()], [true, true], "control: both are on");
-    await key("Escape", 120); assert.deepEqual([await lassoOn(), await annotateOn()], [first === "lasso-select", first !== "lasso-select"], "one press ends the newest only");
+  for (const [first, second] of [["lasso-select", "comment-mode"], ["comment-mode", "lasso-select"]]) await check("escape: " + second + " ends " + first + ", and one press ends it", async () => {
+    await setup([VIA]); await act(first, 150); assert.deepEqual([await lassoOn(), await annotateOn()], [first === "lasso-select", first !== "lasso-select"], "control: the first is on");
+    await act(second, 150); assert.deepEqual([await lassoOn(), await annotateOn()], [second === "lasso-select", second !== "lasso-select"], "only the second is on");
     await key("Escape", 120); assert.deepEqual([await lassoOn(), await annotateOn()], [false, false]);
   });
   await check("escape: a cancelled pointer ends Annotate's area, and the next press is the palette's", async () => {

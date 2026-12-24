@@ -935,8 +935,7 @@ globalThis.WaffleRigidFlex = (() => {
       const report = (r, id, title, why, at) => flag(r, {id, title, detail:"Warning: " + why + advice, at, severity:"warning", warning:true});
       // A hatched pour that was poured solid (too many hatch openings) is
       // solid copper: check the poured regions, not only the setting.
-      const pours = Array.isArray(doc.pcbDrawing?.pours) ? doc.pcbDrawing.pours : [];
-      const fellBack = new Set(pours.filter(p => p?.hatchSkipped && p.polygon != null).map(p => p.polygon));
+      const fellBack = new Set(WaffleCopper.regions(doc).filter(p => p?.hatchSkipped && p.polygon != null).map(p => p.polygon));
       for (const poly of polygons()) {
         if (poly.fillMode === "hatched" && !fellBack.has(poly.id)) continue;
         const li = S().copperIndex(poly.layer), r = first("flexCopper", {net:poly.net || "", layer:poly.layer, span:[li, li]});

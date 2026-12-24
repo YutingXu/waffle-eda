@@ -16,7 +16,7 @@ globalThis.WaffleRouteSuggestWorker = (() => {
   function load() {
     if (loaded) return;
     importScripts("../query/design-query-worker-modules.js");
-    importScripts("../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../shared/geometry-graphics/geometry.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
+    importScripts("../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../shared/geometry-graphics/geometry.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
       ...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
       "../drc/rules.js", "../pcb-stackup/rigid-flex.js", "./region-limits.js", "./router.js", "./route-suggest-engine.js");
     loaded = true;
@@ -32,7 +32,7 @@ globalThis.WaffleRouteSuggestWorker = (() => {
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
       const E = globalThis.WaffleRouteSuggestEngine, q = msg.query, C = globalThis.WaffleRouter.core;
       // A live query: under the router's real-time backstop, which marks a result it stopped timeout:true.
-      const result = C.realtime(() => E.suggest({...board, items: msg.items}, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})}));
+      const result = C.realtime(() => E.suggest(WaffleCopper.part(board, msg.items), defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})}));
       self.postMessage({type: "result", id: msg.id, result, capped: !!result?.timeout});
       busy = false; run();
     } catch (e) {
