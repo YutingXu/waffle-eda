@@ -9,7 +9,7 @@
 //   node tests/pcb/copper-truth.cjs                  the default boards, about a minute
 //   node tests/pcb/copper-truth.cjs --long[=600]     more boards
 //   node tests/pcb/copper-truth.cjs --from=1000      other boards: seeds 1001 and up
-//   node tests/pcb/copper-truth.cjs --seed=17        one board, every failure of it shrunk and printed
+//   node tests/pcb/copper-truth.cjs --seed=17        one board, every failure of it shrunk and printed (after the --from it was found with)
 //   node tests/pcb/copper-truth.cjs --corpus         the downloaded public boards too, damaged by seed (support/copper-truth/corpus.cjs)
 const D = "./support/copper-truth/", B = require(D + "boards.cjs"), R = require(D + "relations.cjs"), V = require(D + "variants.cjs"), O = require(D + "others.cjs"), C = require(D + "corpus.cjs");
 const {faults} = require(D + "known-faults.json");
@@ -43,12 +43,15 @@ async function shrink(b, f) {
 // The board of a listed fault, {scene: its choices}, and for relation 5 the way it is said again.
 async function shows(k) {
   const b = B.recipe(k.seed || 1, Object.keys(k.board), undefined, k.board), list = k.way ? V.ways(b).filter(w => w.way === k.way[0] && w.kind === k.way[1]).slice(0, 1) : [];
+  b.of = `${k.id} (${k.consumer})`;
   return {b, fails: await check(b, list, k)};
 }
+// The command that makes a board again: its scenes follow from the seeds before it.
+const replay = b => b.of ? "the board of " + b.of + " in known-faults.json" : `node tests/pcb/copper-truth.cjs${FROM ? " --from=" + FROM : ""} --seed=${b.seed}`;
 const sketch = b => [...b.items, ...b.regions.map(r => ({region: r.layer, ...r})), ...b.steps].map(o => "      " + JSON.stringify(o, (k, v) => typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v)).join("\n");
 
 async function main() {
-  const met = new Map(), turns = new Map(), used = new Map(), states = new Map(), pairs = new Set(), seen = new Map(), failing = new Set();
+  const met = new Map(), turns = new Map(), used = new Map(), states = new Map(), pairs = new Set(), seen = new Map(), failing = new Set(), elsewhere = new Map();
   const record = (fails, b) => { for (const f of fails) { const s = seen.get(id(f)); if (s) s.count++; else seen.set(id(f), {f, b, count: 1}); } };
   const count = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   const wayKey = w => w.way + (w.kind ? " " + w.kind : "");
@@ -70,14 +73,17 @@ async function main() {
 
   let bad = 0; const complain = text => { bad++; console.log("FAIL " + text); };
   for (const [name, s] of seen) {
-    const list = known(s.f); for (const k of list) if (!k.board && !s.b) failing.add(k);
+    const list = known(s.f); for (const k of list) if (!k.board && !s.b) failing.add(k); else if (s.b && !s.b.of) elsewhere.set(k, s.b);
     if (list.length && !ONE) continue;
     if (!s.b) { complain(`relation ${name} (${s.count} times)\n    ${s.f.detail}`); continue; }
     const small = s.f.relation ? await shrink(s.b, s.f) : s;
-    (list.length ? t => console.log("known " + list.map(k => k.id) + " " + t) : complain)(`relation ${name} (${s.count} times)\n    seed ${s.b.seed}: ${small.f.detail}${small.f.at ? ` at ${small.f.at.map(x => +x.toFixed(2))}` : ""}\n    smallest board, ${small.b.items.length + small.b.regions.length} objects:\n${sketch(small.b)}`);
+    (list.length ? t => console.log("known " + list.map(k => k.id) + " " + t) : complain)(`relation ${name} (${s.count} times)\n    ${replay(s.b)}: ${small.f.detail}${small.f.at ? ` at ${small.f.at.map(x => +x.toFixed(2))}` : ""}\n    smallest board, ${small.b.items.length + small.b.regions.length} objects:\n${sketch(small.b)}`);
   }
   if (!ONE) {
-    for (const k of faults) if (!failing.has(k)) complain(`${k.id} no longer fails (${k.fault}). Remove it from known-faults.json: relation ${k.relation}, ${k.says}`);
+    // A consumer that sees less copper may stop failing too: an entry goes only when nothing else says otherwise.
+    const news = bad;
+    for (const k of faults) if (!failing.has(k)) complain(`${k.id} (${k.fault}): relation ${k.relation}, ${k.says}\n    ` + (elsewhere.has(k) ? `its own board no longer fails, but another does (${replay(elsewhere.get(k))}): it is not fixed, or its board no longer shows it`
+      : news ? "no longer fails, but the failures above are new: settle them before this entry goes" : "no longer fails: remove it from known-faults.json"));
     for (const s of B.STATES) if ((states.get(s) || 0) < (s.startsWith("beside ") ? 2 : 1)) complain(`${states.get(s) || 0} boards reached the state: ${s}`);
     const names = Object.keys(B.SCENES), missed = names.flatMap((a, i) => names.slice(i + 1).map(c => B.pairOf(a, c))).filter(k => !met.has(k));
     if (missed.length) complain("scenes that never met on a board: " + missed.join(", "));

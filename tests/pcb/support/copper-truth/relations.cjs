@@ -11,7 +11,7 @@ const TOUCH = .055;                      // mm: copper nearer than this may join
 function outputs(p) {
   const d = H.boardOf(p), model = F.analyse(p, d, {}), plan = F.plan(model, {date: new Date(0)});
   const files = plan.files.map(f => ({name: f.name, kind: f.kind, content: F.generate(model, plan, f)?.content})).filter(f => typeof f.content === "string");
-  return {files, warnings: [...new Set([...(plan.warnings || []), ...(model.warnings || []), ...[...model.notes.entries()].map(([k, n]) => k + (n > 1 ? " x" + n : ""))])]};
+  return {files, pourClearance: model.pourClearance, warnings: [...new Set([...(plan.warnings || []), ...(model.warnings || []), ...[...model.notes.entries()].map(([k, n]) => k + (n > 1 ? " x" + n : ""))])]};
 }
 function drc(p) {
   const d = H.boardOf(p), defs = H.defsOf(p), rules = G.WaffleRules.stored(d, p) || G.WaffleRules.defaults();
@@ -48,10 +48,10 @@ const taken = (v, t) => t.what.startsWith("region") && !v.stored.some(r => r.id 
 
 // Blobs of an image that are not a sliver along an edge: [{at, points, size}], those with a pixel that `solid` accepts.
 function blobs(image, film, least = 12, solid = null) {
-  const {w, h} = film.grid; if (!image.some(v => v)) return [];
-  const labels = new Int32Array(w * h); Ref.pieces(image, w, h, labels, 1);
-  const seen = new Map(); for (let k = 0; k < labels.length; k++) if (labels[k]) { const s = seen.get(labels[k]); if (s) s.pixels.push(k); else seen.set(labels[k], {pixels: [k]}); }
-  return [...seen.values()].filter(s => s.pixels.length >= least && (!solid || s.pixels.some(k => solid(k, image)))).map(s => ({at: film.point(s.pixels[s.pixels.length >> 1]), points: [0, .25, .5, .75].map(f => film.point(s.pixels[Math.floor(f * s.pixels.length)])), size: s.pixels.length * film.grid.s ** 2}));
+  const {w, h} = film.grid; if (!image.includes(1)) return [];
+  const labels = new Int32Array(w * h), seen = Array.from({length: Ref.pieces(image, w, h, labels, 1) - 1}, () => ({pixels: []}));
+  for (let k = 0; k < labels.length; k++) if (labels[k]) seen[labels[k] - 1].pixels.push(k);
+  return seen.filter(s => s.pixels.length >= least && (!solid || s.pixels.some(k => solid(k, image)))).map(s => ({at: film.point(s.pixels[s.pixels.length >> 1]), points: [0, .25, .5, .75].map(f => film.point(s.pixels[Math.floor(f * s.pixels.length)])), size: s.pixels.length * film.grid.s ** 2}));
 }
 // Where an image of a layer lacks copper of the things in `must`, and where it has copper that none in `may` makes.
 function differences(film, layer, image, must, may) {
@@ -122,7 +122,8 @@ const NEAR = 3;
 function dated(v) {
   const fails = [], before = new Map(v.b.items.map(i => [i.id, i])), touched = v.b.steps.flatMap(s => s.item ? [s.item] : [s.id, ...(s.ids || [])].flatMap(id => [before.get(id), v.wanted.find(i => i.id === id)])).filter(Boolean);
   const spot = i => ({k: "poly", rings: [i.points || [[i.x - 1, i.y - 1], [i.x + 1, i.y - 1], [i.x + 1, i.y + 1], [i.x - 1, i.y + 1]]]});
-  for (const id of v.late) { const i = v.wanted.find(i => i.id === id); if (!v.stale.has(id) && !(i && touched.some(o => Ref.gapOf([spot(o)], [spot(i)], NEAR) < NEAR))) fails.push({relation: 4, consumer: "pour engine", says: "takes a pour that no edit came near to need a fill", at: i?.points[0], detail: id}); }
+  const level = (a, b) => a.kind !== "polygon" || [b.layer, "Multi"].includes(a.layer);
+  for (const id of v.late) { const i = v.wanted.find(i => i.id === id); if (!v.stale.has(id) && !(i && touched.some(o => level(o, i) && Ref.gapOf([spot(o)], [spot(i)], NEAR) < NEAR))) fails.push({relation: 4, consumer: "pour engine", says: "takes a pour that no edit came near to need a fill", at: i?.points[0], detail: id}); }
   for (const id of v.stale) if (!v.late.has(id)) fails.push({relation: 4, consumer: "pour engine", says: "takes a pour whose board was edited for filled", detail: id});
   return fails;
 }
@@ -196,9 +197,9 @@ function clearances(v) {
     const nets = [...new Set(all.filter(o => o.net && meets(t, o)).map(o => o.net))]; if (nets.length > 1) bridges.push(t);
     if (nets.length > 1 && !report.violations.some(f => f.type === "short" && nets.filter(n => f.subject?.nets?.includes(n)).length > 1)) fails.push({relation: 2, consumer: "DRC", says: `does not call two nets joined by a ${t.what} a short`, at: t.at, detail: `${key(t)} joins ${nets}`});
   }
-  // The outputs check the fill they plot against the same rule.
-  const tight = [...expected.values()].filter(e => !e.a.owner !== !e.b.owner && !e.a.what.startsWith("region") && !e.b.what.startsWith("region"));
-  if (tight.length && !v.stale.size && !v.out.warnings.some(w => /Poured copper is closer/.test(w))) fails.push({relation: 2, consumer: "output check", says: `misses a ${tight[0].kind.name} of ${names([tight[0].a.what, tight[0].b.what])}`, at: tight[0].a.at, detail: `${tight[0].g.toFixed(3)} mm; warnings: ${v.out.warnings.join(" | ") || "none"}`});
+  // The outputs check the fill they plot against the same rule, each object near a fill by its own finding.
+  const checked = new Set((v.out.pourClearance || []).map(f => pair(f.id, f.otherId))), area = t => t.n != null;
+  if (!v.stale.size) for (const [k, e] of expected) if (area(e.a) !== area(e.b) && !checked.has(k)) fails.push({relation: 2, consumer: "output check", says: `misses a ${e.kind.name} of ${names([e.a.what, e.b.what])}`, at: e.a.at, detail: `${key(e.a)} and ${key(e.b)}: ${e.g.toFixed(3)} mm; warnings: ${v.out.warnings.join(" | ") || "none"}`});
   // Each piece of copper that touches an object is a finding of its own, also when the pieces have no pour to name them.
   const pieces = new Map();
   for (const t of all) if (t.id === null) for (const o of v.items) if (o.net !== t.net && Object.keys(t.layers).some(l => o.layers[l] && Ref.gapOf(t.layers[l], o.layers[l], 1) === 0)) pieces.set(o, [...(pieces.get(o) || []), t]);
@@ -240,7 +241,7 @@ function joins(v) {
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) for (const l of Object.keys(list[i].layers)) if (list[j].layers[l]) {
     const g = Ref.gapOf(list[i].layers[l], list[j].layers[l], 1); if (g > 1e-6 && g < TOUCH) { touching.add(list[i].net); touching.add(list[j].net); }
   }
-  const waits = v.waits ? " while a pour needs a fill" : "", missing = new Set([...v.lost, ...v.wanted.filter(i => v.stale.has(i.id)).map(i => i.net)]);
+  const waits = v.waits ? " while a pour needs a fill" : "", missing = new Set([...v.lost, ...v.wanted.filter(i => v.stale.has(i.id) || v.late.has(i.id)).map(i => i.net)]);
   for (const [net, m] of nets) {
     if (touching.has(net) || missing.has(net)) continue;
     const row = c.nets.find(n => n.name === net), ends = [...m.values()].flat(), via = names([...v.copper, ...v.gone].filter(t => t.net === net && t.n != null).map(t => t.what));
@@ -254,6 +255,9 @@ function joins(v) {
     }
     if (!others.size && shorted && ![...touching].length) fails.push({relation: 3, consumer: "connectivity", says: "calls a short on a net of " + names(ends.map(t => t.what)) + " that touches no other", at: ends[0].at, detail: net});
   }
+  // A short is of two objects that touch, or of the copper of no net that joins their nets.
+  const called = id => v.copper.filter(t => t.id === id);
+  for (const s of c.shorts) if (!s.bridge && !called(s.fromId).some(a => called(s.toId).some(b => meets(a, b)))) fails.push({relation: 3, consumer: "connectivity", says: `calls a short of ${names([...called(s.fromId), ...called(s.toId)].map(t => t.what))} that are apart`, at: s.from, detail: `${s.fromId} and ${s.toId}: ${s.nets}`});
   return fails;
 }
 

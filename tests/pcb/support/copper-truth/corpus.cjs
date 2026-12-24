@@ -17,11 +17,6 @@ function open(file) {
 }
 // A copy of the board after a change to its document.
 function changed(p, change) { const q = JSON.parse(JSON.stringify(p)); G.WaffleSignals?.attach(q); change(H.boardOf(q), q); return q; }
-// One pour becomes copper without a pour, as an import that keeps no polygon leaves it, on another net.
-const orphan = (d, id, net) => {
-  d.items = d.items.filter(i => i.id !== id);
-  d.pcbDrawing.pours = d.pcbDrawing.pours.map(r => { if (r.polygon !== id) return r; const {polygon, links, ...o} = r; return {...o, net}; });
-};
 
 // The pairs of boards that must look the same: {says, a, b, relation}.
 function* pairs(p, r) {
@@ -29,7 +24,7 @@ function* pairs(p, r) {
   if (pours.length) {
     const id = r.pick(pours).id, doc = H.boardOf(p).id;
     yield {relation: 4, says: "differ between a pour that is deleted and one that is shelved", a: H.mcp(p, "pour", {action: "shelve", polygon_ids: [id]}).project, b: H.mcp(p, "delete_items", {document_id: doc, ids: [id]}).project};
-    const alone = net => changed(p, (d, q) => { d.items = d.items.filter(i => i.kind !== "polygon" || i.cutout); H.keepCopper(d, x => x.polygon === id); orphan(d, id, net); G.WafflePCBPours.storeSignature(d, H.defsOf(q), q); });
+    const alone = net => changed(p, (d, q) => { d.items = d.items.filter(i => i.kind !== "polygon" || i.cutout); H.keepCopper(d, x => x.polygon === id); H.orphan(d, () => true, net); G.WafflePCBPours.storeSignature(d, H.defsOf(q), q); });
     yield {relation: 4, says: "differ between copper of no net and of a net nothing else has", a: alone("ALONE"), b: alone("")};
   }
   const kinds = [...new Set(H.boardOf(p).items.map(V.kindOf))].filter(k => k && k !== "via"), kind = r.pick(kinds);

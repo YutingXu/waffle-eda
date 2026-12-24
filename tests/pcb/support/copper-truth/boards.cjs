@@ -132,10 +132,11 @@ const SCENES = {
     c.say("pour of no net"); c.say("track over copper of no net"); track(c, c.net("S"), [[4, 6], [8, 6]]);
     c.pour(rect(3, 3, 9, 9), {net: "", layer: "Bottom", clearance: .3, pourIndex: 0}); c.pour(rect(1, 1, 11, 11), {net: "GND", layer: "Bottom", clearance: .3, pourIndex: 1});
   },
-  // Two pads joined by nothing but a pour.
+  // Two pads joined by nothing but a pour, on an inner layer through a via in each pad.
   "joined by a pour"(c) {
-    const layer = c.turn(["Top", "Bottom"]), how = c.turn(["direct", "relief", "hatched"]); c.say("joined by a pour"); if (how === "hatched") c.say("hatched pour on its own");
-    joined(c, c.net("A"), layer); c.pour(rect(1, 3, 11, 9), {net: c.net("A"), layer, clearance: .3, ...(how === "hatched" ? {fillMode: "hatched", hatchWidth: .3, hatchPitch: 1, connectStyle: "direct"} : {connectStyle: how})});
+    const side = c.turn(["Top", "Bottom", "Inner"]), layer = c.on(side), how = c.turn(["direct", "relief", "hatched"]); c.say("joined by a pour on " + side); if (how === "hatched") c.say("hatched pour on its own");
+    joined(c, c.net("A"), side === "Inner" ? "Top" : layer); if (side === "Inner") for (const x of [3, 9]) OBSTACLES.via(c, c.net("A"), x, 6);
+    c.pour(rect(1, 3, 11, 9), {net: c.net("A"), layer, clearance: .3, ...(how === "hatched" ? {fillMode: "hatched", hatchWidth: .3, hatchPitch: 1, connectStyle: "direct"} : {connectStyle: how})});
   },
   // Two pads joined by a filled drawing, and perhaps a track of another net over it.
   "joined by a drawing"(c) {
@@ -143,9 +144,10 @@ const SCENES = {
     c.add({kind: "graphic", net: c.net("A"), layer: "Top", closed: true, fill: true, width: 0, points: rect(c.x + 2.5, c.y + 5, c.x + 9.5, c.y + 7)});
     if (crossed) track(c, c.net("B"), [[6, 2], [6, 10]]);
   },
-  // Two parts joined by a pour that is shelved: its copper is taken off.
+  // Two parts joined by a pour that is shelved: its copper is taken off, and another pour of its net keeps its own.
   "shelved"(c) {
-    c.say("shelved pour"); joined(c, c.net("A")); track(c, c.net("S"), [[2, 10], [10, 10]], "Bottom"); const id = c.pour(rect(1, 3, 11, 9), {net: c.net("A"), clearance: .3});
+    const other = c.turn([true, false]), net = other ? "GND" : c.net("A"); c.say(other ? "one of two pours of a net shelved" : "shelved pour"); joined(c, net); track(c, c.net("S"), [[2, 10], [10, 10]], other ? "Top" : "Bottom");
+    const id = c.pour(rect(1, 3, 11, 9), {net, clearance: .3}); if (other) c.pour(rect(1, 1, 11, 11), {net, layer: "Bottom", clearance: .3});
     c.later({do: "shelve", ids: [id]});
   },
   // The same, deleted, by a tool or in the editor, and perhaps brought back.
@@ -160,11 +162,11 @@ const SCENES = {
     c.pour(rect(1, 1, 11, 11), {net: c.net("B"), clearance: .3, pourIndex: 0});
     c.pour(rect(2, 3, 10, 9), {net: c.net("A"), clearance: .3, pourIndex: 1, islandAreaThreshold: 30});
   },
-  // An internal plane, live or shelved, with a via and a track of another net on its layer.
+  // An internal plane, live or shelved, that joins two vias, with a via and a track of another net on its layer.
   "plane"(c) {
     const shelved = c.turn([true, false]); c.say(shelved ? "shelved plane" : "plane layer");
     c.add({kind: "via", net: c.net("S"), layer: "Multi", x: c.x + 4, y: c.y + 4, diameter: .9, drill: .4});
-    c.add({kind: "via", net: "GND", layer: "Multi", x: c.x + 8, y: c.y + 8, diameter: .9, drill: .4});
+    for (const [x, y] of [[8, 8], [3, 9]]) c.add({kind: "via", net: "GND", layer: "Multi", x: c.x + x, y: c.y + y, diameter: .9, drill: .4});
     if (shelved) track(c, c.net("S"), [[4, 4], [9, 4]], "Inner 1");
     c.pour(rect(1, 1, 11, 11), {net: "GND", layer: "Inner 1", powerPlane: {sourceLayer: "PLANE1"}, ...(shelved ? {shelved: true} : {})});
   },
@@ -209,7 +211,7 @@ const SCENES = {
 // Every state a scene can say. The suite fails when one was never reached, or when a scene says one that is not here.
 const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap bridge", "pour on Top", "pour on Bottom", "pour on Inner", "pour with a net", "pour of no net", ...Object.keys(OBSTACLES).map(o => "beside " + o), "own clearance below the rule", "own clearance above the rule",
   "stale pour", "stale pour of no net", "pour with its net cleared", "pour with its net changed", "pour with an object moved", "edit left unfilled", "edit filled again", "set by script", "set by editor", "region without a pour", "region of no net", "region crossed", "region near", "region keep-out", "region second", "region bridge", "region on Top", "region on Bottom", "region on Inner", "joined by a region", "region with an opening", "sliver of copper", "pour of no net round parts", "region of no net round parts", "never poured", "pour over a region",
-  "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "delete undone", "deleted pour",
+  "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour on Top", "joined by a pour on Bottom", "joined by a pour on Inner", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "one of two pours of a net shelved", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",
   "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
 
@@ -233,7 +235,6 @@ function deal(r, met, count = r.pick([2, 5, 5, 6])) {
 // given: {scene: its choices, in the order it asks} in place of the least used ones; such a board gets no steps but its scenes'.
 function recipe(seed, hand, turns = new Map(), given = null) {
   const r = random(seed), states = new Set(), items = [], regions = [], steps = [];
-  const plane = hand.includes("plane"), inner = ["plane", "blind via", "pour beside", "imported region"].some(s => hand.includes(s)) ? 2 : r.pick([0, 0, 2]);
   let n = 0;
   // The least used of some choices, over all the boards that share `turns`.
   const least = (list, at) => {
@@ -253,13 +254,14 @@ function recipe(seed, hand, turns = new Map(), given = null) {
       region(points, fields, holes = []) { regions.push({layer: "Top", net: "", rings: [points, ...holes].map(g => g.map(([x, y]) => [c.x + x, c.y + y])), ...fields}); }};
     SCENES[name](c);
   });
+  const inner = /"Inner \d/.test(JSON.stringify([items, regions])) ? 2 : r.pick([0, 0, 2]);
   // Every pour of the recipe fills first, then the steps run.
   const noise = given ? [] : NOISE.filter(() => r() < .4), after = steps.slice();
   for (const s of noise) after.splice(Math.floor(r() * (after.length + 1)), 0, s);
   for (const s of after) if (s.do === "set") { s.how = least(["script", "editor"], "set"); states.add("set by " + s.how); }
     else if (s.do === "add") { s.how = s.item.kind === "polygon" ? least(["mcp", "editor"], "add a pour") : least(["mcp", "script", "editor"], "add"); states.add("added by " + s.how); } else if (["reopen", "undone", "script"].includes(s.do)) states.add("step " + s.do);
   for (const s of states) if (!STATES.includes(s)) throw Error("A scene says a state that is not listed: " + s);
-  return {seed, hand, states, inner, plane, outline: rect(0, 0, ...SIZE), library: LIBRARY, items, regions, steps: after};
+  return {seed, hand, states, inner, plane: hand.includes("plane"), outline: rect(0, 0, ...SIZE), library: LIBRARY, items, regions, steps: after};
 }
 
 // ---------------------------------------------------------------- running one

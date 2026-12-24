@@ -24,6 +24,10 @@ function keepCopper(doc, test) {
   doc.pcbDrawing.pours = doc.pcbDrawing.pours.filter(test);
   if (!doc.pcbDrawing.pours.length) { delete doc.pcbDrawing.pours; delete doc.sourcePourSignature; }
 }
+// Stored copper a test accepts becomes copper without a pour, as an import that keeps no polygon leaves it.
+function orphan(doc, test, net = null) {
+  doc.pcbDrawing.pours = doc.pcbDrawing.pours.map(r => { if (!test(r)) return r; const {polygon, links, ...o} = r; return {...o, net: net ?? o.net}; });
+}
 
 // The project as its files say it, read again. rewrite(record) may change a stored record on the way, as another
 // program that writes the format could.
@@ -66,4 +70,4 @@ function editor(project) {
   };
 }
 
-module.exports = {root, boardOf, defsOf, keepCopper, reopen, session, mcp, script, editor};
+module.exports = {root, boardOf, defsOf, keepCopper, orphan, reopen, session, mcp, script, editor};

@@ -17,9 +17,11 @@ const ANALYSES = {
   "temperature map": p => ["thermal_map", {power: Object.fromEntries(H.boardOf(p).items.filter(i => i.def === "one").map(i => [i.ref, .5])), pitch: 1}],
 };
 const VOLATILE = new Set(["ms", "context_ms", "document_id", "elapsed", "examined", "stats", "phases", "iterations", "total"]);
+const answers = new WeakMap(); // one answer for a board, however many boards it is held against
 function ask(p, name) {
-  const [op, args] = ANALYSES[name](p);
-  return args.setups?.length === 0 ? {} : H.mcp(p, op, args).result;
+  if (!answers.has(p)) answers.set(p, {});
+  const [op, args] = ANALYSES[name](p), all = answers.get(p);
+  return all[name] ??= args.setups?.length === 0 ? {} : H.mcp(p, op, args).result;
 }
 // Where two answers differ, or null: numbers within 1 % (or 0.01) are the same.
 function differ(a, b, at = "") {
@@ -48,34 +50,47 @@ function equals(v) {
   if (plane) list.push(["a cutout on every layer is written on the plane's own", ["signal integrity"], cut(plane.layer), cut("Multi")]);
   const empty = d.items.filter(i => live(i) && !i.powerPlane && !v.stale.has(i.id) && !filled.has(i.id));
   if (empty.length && !v.waits) list.push(["a pour that filled to nothing is taken away", all, without(new Set(empty.map(i => i.id)))]);
+  const owned = new Set(d.items.filter(i => live(i) && !i.powerPlane && filled.has(i.id)).map(i => i.id));
+  if (owned.size && !empty.length && !v.waits) {
+    const q = without(new Set()), e = H.boardOf(q); e.items = e.items.filter(i => !owned.has(i.id)); H.orphan(e, r => owned.has(r.polygon));
+    list.push(["poured copper is kept without its pour", ["drop analysis", "signal integrity", "manufacturing check", "temperature map"], q]);
+  }
   const none = d.items.filter(i => live(i) && !i.net);
   if (none.length && !v.waits) list.push(["a pour of no net is taken away", ["signal integrity"], without(new Set(none.map(i => i.id)))]);
   // (a fill that takes copper without a pour off the board makes another board: relation 1 says that)
   if (v.waits) { const q = H.mcp(p, "pour", {action: "repour_stale"}).project, loose = d => (d.pcbDrawing?.pours || []).filter(r => r.polygon == null).length; if (loose(H.boardOf(q)) === loose(d)) list.push(["a pour that needs a fill is filled", all, q]); }
   return list;
 }
-// Boards that are not the same as p, and the analyses that have to see it: [what was done, the analyses, the board].
+// Boards that are not the same as p, and the analyses that have to see it: [what was done, the analyses, the board, p when it is another].
 function unequals(v) {
   const list = [], {p, d} = v; if (v.waits) return list;
-  const change = edit => { const q = copyOf(p); edit(H.boardOf(q)); return q; }, without = n => change(e => { const r = e.pcbDrawing.pours[n]; H.keepCopper(e, x => x !== r); });
-  const warm = d.items.filter(i => i.def === "one"), fed = new Set(ends(d).map(([n]) => n));
-  for (const t of v.stored) if (t.id === null) {
-    const [layer, [s]] = Object.entries(t.layers)[0], box = Ref.boxOf(s);
-    if (fed.has(t.net) && warm.some(i => i.pinNets[1] === t.net && i.layer === layer && Ref.pointGap(i.x, i.y, s) === 0)) {
-      list.push(["a region without a pour that joins two parts is taken away", ["drop analysis", "temperature map"], without(t.n)]);
-      if (s.rings.length > 1) list.push(["the opening of a region without a pour is filled", ["drop analysis", "temperature map"], change(e => { e.pcbDrawing.pours[t.n] = G.WafflePCBPours.region([s.rings[0]], layer, t.net, {}); })]);
-      if (!v.b.inner && d.items.some(i => i.kind === "track" && i.layer !== layer && i.net && i.net !== t.net && i.points.every(q => Ref.inRings(...q, [s.rings[0]])))) list.push(["a region without a pour under a track is taken away", ["signal integrity"], without(t.n)]);
+  const change = edit => { const q = copyOf(p); edit(H.boardOf(q)); return q; }, lives = new Map(d.items.filter(live).map(i => [i.id, i]));
+  // The board with only the poured copper (and the pours) a test accepts.
+  const keep = (copper, pour) => change(e => { e.items = e.items.filter(i => i.kind !== "polygon" || i.cutout || pour(i)); let n = 0; H.keepCopper(e, r => copper(r, n++)); });
+  const ask = (what, names, q, of) => { if (!list.some(x => x[0] === what)) list.push([what, names, q(), of?.()]); };
+  const warm = d.items.filter(i => i.def === "one"), fed = new Set(ends(d).map(([n]) => n)), tracks = d.items.filter(i => i.kind === "track" && i.net), vias = v.items.filter(t => t.what.endsWith("via"));
+  for (const t of v.stored) if (t.id === null || lives.has(t.id)) {
+    const [layer, [s]] = Object.entries(t.layers)[0], box = Ref.boxOf(s), what = t.id === null ? "a region without a pour" : "a pour", within = (x, y) => Ref.inRings(x, y, [s.rings[0]]);
+    const mine = t.id === null ? (r, n) => n === t.n : r => r.polygon === t.id, gone = () => keep((r, n) => !mine(r, n), i => i.id !== t.id);
+    const on = i => within(i.x, i.y) && (i.layer === layer || vias.some(h => h.net === t.net && h.layers[layer] && h.at[0] === i.x && h.at[1] === i.y));
+    if (fed.has(t.net) && warm.filter(i => i.pinNets[1] === t.net && on(i)).length === 2) {
+      ask(what + " that joins two parts is taken away", ["drop analysis", "temperature map"], gone);
+      if (t.id === null && s.rings.length > 1) ask("the opening of a region without a pour is filled", ["drop analysis", "temperature map"], () => change(e => { e.pcbDrawing.pours[t.n] = G.WafflePCBPours.region([s.rings[0]], layer, t.net, {}); }));
     }
-    if (!t.net && warm.some(i => i.layer === layer && Ref.inRings(i.x, i.y, [s.rings[0]]))) list.push(["a region of no net round a warm part is taken away", ["temperature map"], without(t.n)]);
-    if (Math.min(box[2] - box[0], box[3] - box[1]) < .06) list.push(["a sliver of copper without a pour is taken away", ["manufacturing check"], without(t.n)]);
+    const under = tracks.some(i => i.layer !== layer && i.net !== t.net && i.points.every(q => Ref.inRings(...q, s.rings)));
+    if (under && t.net === "GND" && !v.b.inner) ask(what + " under a track is taken away", ["signal integrity"], gone);
+    // Any other copper area hides what one does to the heat a track sheds.
+    if (under && !v.b.plane) ask(what + " under a track, the only one, is taken away", ["current capacity"], () => keep(() => false, () => false), () => keep(mine, i => i.id === t.id));
+    if (t.id !== null && t.net && vias.some(h => h.net === t.net && h.hole.layers.includes(layer) && within(...h.at) && !v.items.some(o => o !== h && o.net === t.net && Ref.gapOf(o.layers[layer] || [], [h.hole.shape], 1) === 0)))
+      ask("the pours that join a via are taken away", ["via stubs"], () => keep(r => r.net !== t.net || r.layer !== layer, i => i.net !== t.net || i.layer !== layer));
+    if (!t.net && warm.some(i => i.layer === layer && within(i.x, i.y))) ask(what + " of no net round a warm part is taken away", ["temperature map"], gone);
+    if (t.id === null && Math.min(box[2] - box[0], box[3] - box[1]) < .06) ask("a sliver of copper without a pour is taken away", ["manufacturing check"], gone);
   }
-  const round = d.items.filter(i => live(i) && !i.net && warm.some(o => o.layer === i.layer && Ref.inRings(o.x, o.y, [i.points])));
-  if (round.length) list.push(["a pour of no net round a warm part is taken away", ["temperature map"], change(e => { const ids = new Set(round.map(i => i.id)); e.items = e.items.filter(i => !ids.has(i.id)); H.keepCopper(e, r => !ids.has(r.polygon)); })]);
   return list;
 }
 function analyses(v) {
   const fails = [], still = (k, x) => VOLATILE.has(k) ? undefined : x;
-  for (const [what, names, q] of unequals(v)) for (const name of names) if (JSON.stringify(ask(v.p, name), still) === JSON.stringify(ask(q, name), still)) fails.push({relation: 4, consumer: name, says: "stays as it was when " + what, detail: ""});
+  for (const [what, names, q, p = v.p] of unequals(v)) for (const name of names) if (JSON.stringify(ask(p, name), still) === JSON.stringify(ask(q, name), still)) fails.push({relation: 4, consumer: name, says: "stays as it was when " + what, detail: ""});
   for (const [what, names, q, p = v.p] of equals(v)) for (const name of names) {
     const a = ask(p, name), detail = differ(a, ask(q, name));
     if (detail && !(what.includes("needs a fill") && /pour|copper|fill/i.test(said(a)))) fails.push({relation: 4, consumer: name, says: "changes when " + what, detail});
@@ -86,9 +101,9 @@ function analyses(v) {
 // ---------------------------------------------------------------- the picture, the exports and the comparison
 function drawn(v) {
   const {result, body} = H.mcp(v.p, "render", {format: "svg", airwires: false, width: 400}), rings = list => list.reduce((n, t) => n + Object.values(t.layers)[0][0].rings.length, 0);
-  const paths = body.match(/<path[^>]*evenodd[^>]*>/g) || [], shown = v.stored.filter(t => t.id === null || v.copper.some(c => c.n === t.n && c.owner)), sure = shown.filter(t => !v.stale.has(t.id));
+  const paths = body.match(/<path[^>]*evenodd[^>]*>/g) || [], shown = v.stored.filter(t => t.id === null || v.copper.some(c => c.n === t.n && c.owner)), sure = shown.filter(t => !v.stale.has(t.id) && !v.late.has(t.id));
   const areas = paths.length, holes = paths.join("").match(/M/g)?.length || 0, waits = v.waits ? " while one needs a fill" : "";
-  const says = areas < sure.length ? (areas ? "lacks some" : "lacks every") + " pour" + waits : areas > shown.length ? "shows the copper of a " + R.names(v.gone.map(t => t.what)) : holes < rings(sure) ? "lacks openings of poured copper" : holes > rings(shown) ? "shows more openings than poured copper has" : null;
+  const says = areas < sure.length ? (areas ? "lacks some" : "lacks every") + " pour" + waits : areas > shown.length || v.gone.length && holes > rings(shown) ? "shows the copper of a " + R.names(v.gone.map(t => t.what)) : holes < rings(sure) ? "lacks openings of poured copper" : holes > rings(shown) ? "shows more openings than poured copper has" : null;
   if (!says || /pour|copper/i.test(JSON.stringify([result.notes, result.warnings]))) return [];
   return [{relation: 4, consumer: "picture", says, detail: `${areas} of ${sure.length} to ${shown.length} areas drawn with ${holes} of ${rings(sure)} to ${rings(shown)} outlines; ${JSON.stringify(result).slice(0, 200)}`}];
 }
@@ -104,7 +119,7 @@ function exported(v, names = Object.keys(FORMATS)) {
     const refused = i => (out.report.kinds || []).some(k => k.references.some(r => r.status === "dropped" && r.source?.object?.includes(i.id)));
     const back = G.WaffleTranslators.import(out.files.map(f => ({name: f.name, bytes: f.bytes || new TextEncoder().encode(f.text)})), {name: "Back", source_rules: "use"}).model;
     const d = back.documents.find(x => x.kind === "pcb"), [ax, ay] = least(v.b.outline), [bx, by] = least(d.outline), here = ([x, y]) => [x - ax + bx, y - ay + by];
-    const holds = (i, q) => i.points && Ref.inRings(...q, [i.points]), on = (i, l) => i.layer === l || i.layer === "Multi";
+    const holds = (i, q) => i.points && Ref.inRings(...q, [i.points]), on = (i, l) => i.layer === l || i.layer === "Multi" || [i.layer, l].every(x => /^Inner/.test(x)); // (a reader may number the inner layers from 1)
     const areas = d.items.filter(i => live(i) || i.kind === "graphic" && i.fill && !i.keepout && i.layer !== "Keepout"), voids = d.items.filter(i => i.cutout || i.keepout || i.layer === "Keepout");
     const pieces = [...Ref.storedAreas(d, r => G.WafflePCBPours.contours(r)), ...areas.filter(i => i.kind === "graphic").map(i => ({net: i.net || "", layers: {[i.layer]: [{k: "poly", rings: [i.points]}]}}))];
     const has = (l, net, q) => areas.some(i => i.layer === l && (i.net || "") === net && holds(i, q)) || pieces.some(t => t.layers[l] && t.net === net && Ref.inRings(...q, t.layers[l][0].rings));
@@ -113,7 +128,7 @@ function exported(v, names = Object.keys(FORMATS)) {
       const q = here(Ref.insideOf({rings: [i.points]})), l = Ref.keyOf(i.layer), hit = areas.some(a => live(a) && on(a, l) && (a.net || "") === (i.net || "") && holds(a, q));
       if (i.cutout) { if (!voids.some(a => holds(a, q)) && !/cutout|void|opening/i.test(notes)) fail("loses a pour cutout", i.id); }
       else if (i.shelved) { if (hit && !/shelv/i.test(notes)) fail("writes a shelved pour as a live one", i.id); }
-      else if (!hit && !/poly|pour|zone/i.test(notes)) fail("lacks a pour", i.id);
+      else if (!hit) fail("lacks a pour", i.id);
     }
     if (/region|poured copper/i.test(notes)) continue;
     for (const t of v.regions) if (!R.taken(v, t)) {
@@ -123,9 +138,9 @@ function exported(v, names = Object.keys(FORMATS)) {
       else if (!FILLS.has(name)) fail("lacks a " + t.what, t.net || "no net");
     }
     // The copper that is read back, on the films' grid: all of the board's, and nothing in its openings. (Altium's reader
-    // fills every pour by the rules when one has no copper yet, so then only copper without a pour is judged.)
+    // fills every pour by the rules when one has no copper, so then only copper without a pour is judged.)
     if (FILLS.has(name)) for (const l of v.film.copper) {
-      const {film} = v, back = film.blank(), refilled = v.stale.size > 0 && name === "Altium", poured = v.copper.filter(t => t.n != null && R.settled(t) && !R.taken(v, t) && !(refilled && t.owner)), may = [...poured, ...v.filled, ...v.pours.filter(t => v.stale.has(t.id)), ...v.items.filter(t => t.what === "copper drawing")];
+      const {film} = v, back = film.blank(), refilled = name === "Altium" && v.d.items.some(i => live(i) && (v.stale.has(i.id) || !v.pours.some(t => t.id === i.id))), poured = v.copper.filter(t => t.n != null && R.settled(t) && !R.taken(v, t) && !(refilled && t.owner)), may = [...poured, ...v.filled, ...v.pours.filter(t => v.stale.has(t.id)), ...v.items.filter(t => t.what === "copper drawing")];
       film.paint(back, pieces.flatMap(t => t.layers[l] || []).map(s => ({k: "poly", rings: s.rings.map(g => g.map(([x, y]) => [x + ax - bx, y + ay - by]))})));
       const {lost, extra} = R.differences(film, l, back, poured, may);
       for (const m of lost) fail("lacks a " + R.names(R.covering(poured, l, m.points).map(t => R.lostHow(v, t, l))), `${l}: ${m.size.toFixed(2)} mm2 at ${m.at.map(x => x.toFixed(1))}`);
