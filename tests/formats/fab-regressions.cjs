@@ -330,6 +330,12 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.ok(Math.abs(covered(out, "Bottom coverlay") - 1200) < 1e-6);
   assert.ok(out.warnings.some(w => /^The coverlay stays closed under 1 shape drawn on a solder mask layer.*To open the coverlay, use a pad, or a footprint/.test(w)), out.warnings.join("\n"));
   assert.ok(!out.warnings.some(w => /remove most of the coverlay/.test(w)));
+  // A rigid stack that names neither mask nor coverlay gets the usual solder mask, so the answer is the same.
+  const named = pcb.stackup;
+  pcb.stackup = S.normalize({...named, layers: named.layers.filter(l => l.type !== "Solder Mask")});
+  const implied = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(implied, "Top coverlay") - (1200 - 1.2 * 1.2 - 4)) < 1e-6, "a solder mask the stack does not name keeps the coverlay closed too");
+  assert.ok(implied.warnings.some(w => /^The coverlay stays closed under 1 shape/.test(w)), implied.warnings.join("\n"));
   // The same shape on a flexible board without a solder mask opens the coverlay. The film is written all the same, with a warning.
   pcb.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], cu.slice(0, 1).concat(cu.at(-1)))});
   pcb.items[0] = shape("off", rect(-1, -1, 51, 41));

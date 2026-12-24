@@ -385,11 +385,11 @@ const doc=board(),defs=new Map();
   const d=board(),none=new Map(),ringArea=r=>Math.abs(r.reduce((a,v,i)=>i%2?a:a+v*r[(i+3)%r.length]-r[(i+2)%r.length]*r[i+1],0)/2);
   for(const x of [20,40])RF.splitRegion(d,{a:[x,0],b:[x,20]},{defs:none});
   for(const x of [30,50])RF.assignStack(d,RF.regionAt(d,[x,10],none).id,"flex",none);
-  // Artwork drawn on the board opens a coverlay where no stack names a solder mask.
-  d.stackup.layers=d.stackup.layers.filter(l=>l.type!=="Solder Mask");S.touch(d);
   const left=(lib=none)=>RF.fabLayers(d,lib).layers.find(l=>l.key==="Top coverlay").features.reduce((s,f)=>s+ringArea(f.rings[0])-f.rings.slice(1).reduce((t,h)=>t+ringArea(h),0),0);
   for(const [x0,x1,open] of [[35,46,55],[12,26,30]]){
-    d.items=[{id:"o",kind:"graphic",layer:"Top mask",fill:true,closed:true,points:[[x0,5],[x1,5],[x1,10],[x0,10]]}];close(left(),800-open,1e-3,x0+" to "+x1);
+    // Beside a solder mask, a coverlay opening is drawn in a footprint.
+    const lib=new Map([["w",{id:"w",name:"W",footprint:{pads:[],shapes:[{kind:"path",layer:"Top mask",fill:true,closed:true,points:[[x0,5],[x1,5],[x1,10],[x0,10]]}]}}]]);
+    d.items=[{id:"o",kind:"part",def:"w",ref:"W1",x:0,y:0,angle:0,pinNets:{}}];close(left(lib),800-open,1e-3,x0+" to "+x1);
   }
   const lib=new Map([["fp",{id:"fp",name:"T",footprint:{pads:[],shapes:[{kind:"path",layer:"Top mask",fill:true,closed:true,points:[[-2,-1],[2,-1],[2,1],[-2,1]]}]}}]]);
   d.items=[{id:"J1",kind:"part",def:"fp",ref:"J1",x:50,y:10,angle:90,pinNets:{}}];close(left(lib),800-8,1e-3,"a footprint's own opening");

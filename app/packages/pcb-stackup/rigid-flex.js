@@ -1016,7 +1016,7 @@ globalThis.WaffleRigidFlex = (() => {
   // The openings in one side's coverlay: every pad and every via that is not covered, grown by the rule, and the
   // artwork on that side's solder mask layer (a filled shape makes a custom or ganged opening, a line is cut in
   // pieces along its length). Artwork in a footprint always opens the coverlay. Artwork drawn on the board does
-  // where no stack in use names a solder mask on that side, so the layer has only the coverlay to describe; beside
+  // where no region gets a solder mask on that side (`masked`), so the layer has only the coverlay to describe; beside
   // a solder mask it describes that mask, which is often opened over the whole flex to keep it off.
   // [{poly, at, id, label, region, drawn}]: region is the one with coverlay under its centre, or else one it reaches
   // into. An opening cuts every coverlay it covers. `options.skipped(id)` hears of the text that is not cut into a
@@ -1025,7 +1025,7 @@ globalThis.WaffleRigidFlex = (() => {
     const R = regionsResolved(doc, defs), regs = R.regions.filter(g => g.coverlay[side]), out = [];
     if (!regs.length) return out;
     const grow = options.expansion ?? coverlayGrowth(doc, options.project), L = WaffleResolvedLand, PCB = WafflePCBAppearance, M = WaffleMaskOpenings, film = side + " mask";
-    const rules = M.rulesFor(doc, options.project), solder = R.regions.some(g => namesMask(g, side));
+    const rules = M.rulesFor(doc, options.project), solder = R.regions.some(g => masked(g, side));
     const add = (poly, at, id, label, drawn = false, cuts = true) => {
       const b = box(poly), near = regs.filter(g => boxesMeet(b, g.box)), region = near.find(g => inside(at, g.points)) || near.find(g => areaOverlap(poly, g.points));
       if (region) if (cuts) out.push({poly, at, id, label, region, drawn}); else options.kept(id);
