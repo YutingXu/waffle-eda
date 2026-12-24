@@ -261,7 +261,12 @@ function cases(page) {
       async open() {
         const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
         await button(target, "Templates…").click();
-        await dialog(/via templates/i).waitFor();
+        // A template of the board's own with the longest name and stage badge, and the pad table open.
+        const library = dialog(/via templates/i);
+        await library.getByRole("treeitem", {name:/filled\+capped/}).click();
+        await button(library, "Duplicate to edit").click();
+        await library.getByRole("radio", {name:"Full stack", exact:true}).click();
+        await library.locator(".vs-table input").first().waitFor();
       },
     },
     {
@@ -312,6 +317,9 @@ function cases(page) {
       async open() {
         const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
+        // The preset with the widest dimensions, so the tolerance fields show whether they have room for them.
+        await family.fill("PLCC-52");
+        await target.getByRole("option", {name:/^PLCC-52/}).click();
         await family.press("ArrowDown");
         await target.getByRole("option").first().waitFor();
         await assertMeasures(target);
