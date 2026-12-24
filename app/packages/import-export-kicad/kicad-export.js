@@ -36,27 +36,46 @@ globalThis.WaffleKiCad = (() => {
     const allOf=t=>byType(t).find(r=>scopes.isAll(r.scope)&&(!r.scope2||scopes.isAll(r.scope2)));
     const sq=s=>/['"\\]/.test(s)?null:"'"+s+"'";
     const pairNets=name=>{const p=pairs.find(x=>x.name===name);return p?[p.positive,p.negative]:[];};
-    const netsCond=(nets,X)=>nets.length&&nets.every(sq)?"("+nets.map(v=>X+".NetName == "+sq(v)).join(" || ")+")":null;
+    // What the KiCad condition being written holds beyond Waffle's scope.
+    const beyond=new Set();
+    // KiCad compares a net's name without case, and reads * and ? in it as wildcards.
+    function isNet(value,X){
+      if(!sq(value))return null;
+      const like=RegExp("^"+value.replace(/[\\^$.|+()[\]{}]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".")+"$","i");
+      for(const net of netNames)if(net!==value&&like.test(net))beyond.add("nets "+value+" and "+net);
+      return X+".NetName == "+sq(value);
+    }
+    const netsCond=(nets,X)=>nets.length&&nets.every(sq)?"("+nets.map(v=>isNet(v,X)).join(" || ")+")":null;
     // One membership or name as a KiCad test of side X ("" for everything), or null where KiCad has none.
     function test(kind,value,X){
       if(kind==="all")return "";
-      if(kind==="net")return sq(value)?X+".NetName == "+sq(value):null;
+      if(kind==="net")return isNet(value,X);
       if(kind==="netclass")return /^all nets$/i.test(value)&&!classes[value]?X+".NetName != ''":sq(value)?X+".NetClass == "+sq(value):null;
       if(kind==="diffpair")return netsCond(pairNets(value),X);
       if(kind==="diffpairclass")return netsCond((pairClasses[value]||[]).flatMap(pairNets),X);
       return null;
     }
-    const OBJECTS={via:"Via",track:"Track",arc:"Track",pad:"Pad",polygon:"Zone"};
+    // KiCad's tracks include the arcs, which have no type of their own.
+    const OBJECTS={via:"Via",track:"Track",pad:"Pad",polygon:"Zone"},hasArcs=doc.items.some(i=>i.kind==="track"&&i.arc);
+    const kindOf=node=>node.type==="compare"&&node.op==="="&&String(node.field).toLowerCase()==="kind"&&node.value.toLowerCase();
+    function objects(kind,X){
+      if(kind==="track"&&hasArcs)beyond.add("arcs and tracks");
+      return OBJECTS[kind]?X+".Type == '"+OBJECTS[kind]+"'":null;
+    }
     // KiCad 10 binds || before &&, its manual gives both one precedence: every group stands in brackets.
     function expression(node,X){
       const group=op=>{const parts=[...new Set(node.args.map(arg=>expression(arg,X)))];return parts.some(v=>!v)?null:parts.length>1?"("+parts.join(op)+")":parts[0];};
+      if(node.type==="or"&&["track","arc"].every(kind=>node.args.some(arg=>kindOf(arg)===kind))){
+        const rest=node.args.filter(arg=>!["track","arc"].includes(kindOf(arg))).map(arg=>expression(arg,X)),tracks=X+".Type == 'Track'";
+        return rest.length?rest.some(v=>!v)?null:"("+[tracks,...rest].join(" || ")+")":tracks;
+      }
       if(node.type==="or")return group(" || ");
       if(node.type==="and")return group(" && ");
       if(node.type==="not"){const arg=expression(node.arg,X);return arg?named(node.arg,X,arg[0]==="("?"!"+arg:/^\w\.\w+ == /.test(arg)?arg.replace(" == "," != "):"!("+arg+")"):null;}
       if(node.type==="relation")return test(node.family,node.name,X);
       if(node.type!=="compare"||!["=","!="].includes(node.op)||!["text","word"].includes(node.right.type))return null;
-      const field=String(node.field).toLowerCase(),object=field==="kind"&&OBJECTS[node.value.toLowerCase()];
-      const is=field==="net.name"?test("net",node.value,X):object?X+".Type == '"+object+"'":null;
+      const field=String(node.field).toLowerCase();
+      const is=field==="net.name"?test("net",node.value,X):field==="kind"?objects(node.value.toLowerCase(),X):null;
       return is&&node.op==="!="?named(node,X,is.replace(" == "," != ")):is;
     }
     // An object without a net has no name to differ from another (design-query.js), where KiCad's is empty.
@@ -69,7 +88,7 @@ globalThis.WaffleKiCad = (() => {
       if(one)return test(one.kind,one.value,X);
       const query=scope.bindings?.length?null:WaffleDesignQueryParser.parse(scope.source);
       if(!query?.ok||query.kind!=="object"&&!OBJECTS[query.kind])return null;
-      const where=query.ast?expression(query.ast,X):"",type=query.kind==="object"?"":X+".Type == '"+OBJECTS[query.kind]+"'";
+      const where=query.ast?expression(query.ast,X):"",type=query.kind==="object"?"":objects(query.kind,X);
       return where==null?null:[type,where].filter(Boolean).join(" && ");
     }
     // KiCad has one hole clearance for the board. A rule whose only cells are one gap for every Hole pair states it.
@@ -148,14 +167,19 @@ globalThis.WaffleKiCad = (() => {
       const side1=scopes.toSelector(firstScope);
       const layer=side1?.kind==="layer"?layerName(side1.value):null;
       if(side1?.kind==="layer"&&!layer){skip(r,"rules scoped to non-copper layers");continue;}
+      beyond.clear();
       const a=side1?.kind==="layer"?"":condition(firstScope,"A"),b=r.scope2?condition(r.scope2,"B"):"";
       if(a==null||b==null){skip(r,"rules scoped to what a KiCad condition cannot say (components, component classes, layers with other terms, geometry or names with quotes)");continue;}
       const via=viaHole||r.type==="viaStyle"&&body.some(x=>x.startsWith("(constraint hole_size"))?"A.Type == 'Via'":"";
       // A KiCad track_width constraint binds every track it matches: a pair rule not scoped to a pair's
-      // nets binds pair members only.
-      const pair=r.type==="diffPairsRouting"&&side1?.kind!=="diffpair"&&side1?.kind!=="diffpairclass"?"A.inDiffPair('*')":"";
+      // nets names the members of Waffle's pairs.
+      const anyPair=r.type==="diffPairsRouting"&&side1?.kind!=="diffpair"&&side1?.kind!=="diffpairclass";
+      if(anyPair&&!pairs.length){skip(r,"differential pair rules on a board without a pair");continue;}
+      const pair=anyPair?netsCond([...new Set(pairs.flatMap(p=>[p.positive,p.negative]))],"A"):"";
+      if(pair==null){skip(r,"differential pair rules where a net has quotes in its name");continue;}
       const cond=[a,b,via,pair].filter(Boolean).join(" && ");
       let name=String(r.name||r.type).replace(/["\\\n]/g,"_");while(seen.has(name))name+="_";seen.add(name);
+      if(beyond.size)notes.push("In KiCad the rule "+name+" cannot tell apart: "+[...beyond].slice(0,6).join(", ")+(beyond.size>6?" and "+(beyond.size-6)+" more":"")+".");
       observer?.observed(doc,r,"Design rule",noteAt===notes.length?"kept":"approximated",notes[noteAt]);
       rules.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
     }
@@ -188,10 +212,10 @@ globalThis.WaffleKiCad = (() => {
     };
     const netResolve=resolveFor("");
     const sameVia=(a,b)=>a.via_diameter===b.via_diameter&&a.via_drill===b.via_drill;
-    const classOf=(name,net)=>({name,nets:[],clearance:valueFor("clearance",net,"gap",.2),track_width:(()=>{const w=valueFor("width",net,"preferred",null);return w??valueFor("width",net,"min",.25);})(),
+    const classOf=(name,net)=>({name,nets:[],clearance:valueFor("clearance",net,"gap",0),track_width:(()=>{const w=valueFor("width",net,"preferred",null);return w??valueFor("width",net,"min",.25);})(),
       ...viaFor(resolveFor(net),PROBE),
-      diff_pair_width:valueFor("diffPairsRouting",net,"widthPreferred",null)??valueFor("diffPairsRouting",net,"widthMin",.2),diff_pair_gap:valueFor("diffPairsRouting",net,"gapPreferred",null)??valueFor("diffPairsRouting",net,"gapMin",.25),
-      microvia_diameter:.3,microvia_drill:.1,wire_width:6,bus_width:12,line_style:0,pcb_color:"rgba(0, 0, 0, 0.000)",schematic_color:"rgba(0, 0, 0, 0.000)"});
+      diff_pair_width:valueFor("diffPairsRouting",net,"widthPreferred",null)??valueFor("diffPairsRouting",net,"widthMin",.2),diff_pair_gap:valueFor("diffPairsRouting",net,"gapPreferred",null)??valueFor("diffPairsRouting",net,"gapMin",0),
+      wire_width:6,bus_width:12,line_style:0,pcb_color:"rgba(0, 0, 0, 0.000)",schematic_color:"rgba(0, 0, 0, 0.000)"});
     const def=classOf("Default",""),assigned=new Set(),patterns=[],kicadClasses=[def];
     const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
     const netWidth=net=>netValue("width",net,"preferred")??netValue("width",net,"min");
@@ -238,9 +262,9 @@ globalThis.WaffleKiCad = (() => {
     }
     if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+[...own.values()].reduce((s,c)=>s+c.nets.length,0)+" nets).");
     const rule0=t=>allOf(t);
-    const minimum=(t,key,fallback)=>{const v=byType(t).map(r=>r[key]).filter(x=>Number.isFinite(x)&&x>0);return v.length?Math.min(...v):fallback;};
-    // The board minimum holds every track, so a rule that allows any width leaves none.
-    const widthFloor=Math.min(...byType("width").map(r=>r.min??0),byType("width").length?Infinity:0);
+    // KiCad's board minimum holds every object: only a rule for all of them sets one, no higher than any other rule
+    // allows, and it is 0 without one, where KiCad would take a limit of its own.
+    const floor=(t,key)=>allOf(t)?Math.min(...byType(t).map(r=>r[key]??0)):0;
     // A gap of a micrometre is how the KiCad import writes KiCad's 0: it still finds an overlap.
     const silkGap=rule0("silkToSilk")?.gap;
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
@@ -250,8 +274,9 @@ globalThis.WaffleKiCad = (() => {
     const paste=inRange(rawPaste)?rawPaste:(notes.push("Paste mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
     out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
-    const pro={board:{design_settings:{defaults:{},rules:{min_clearance:minimum("clearance","gap",0),min_track_width:widthFloor,...(holeClearance==null?{}:{min_hole_clearance:holeClearance}),
-        min_via_diameter:viaFloor,min_through_hole_diameter:rule0("holeSize")?minimum("holeSize","min",0):0,min_hole_to_hole:rule0("holeToHole")?.gap??0,
+    const pro={board:{design_settings:{defaults:{},rules:{min_clearance:floor("clearance","gap"),min_track_width:floor("width","min"),min_hole_clearance:holeClearance??0,
+        min_via_diameter:viaFloor,min_through_hole_diameter:floor("holeSize","min"),min_microvia_diameter:0,min_microvia_drill:0,
+        min_text_height:0,min_text_thickness:0,min_resolved_spokes:floor("polygonConnect","minEntries"),min_hole_to_hole:rule0("holeToHole")?.gap??0,
         min_copper_edge_clearance:rule0("boardOutlineClearance")?.gap??0,min_via_annular_width:rule0("annularRing")?.min??0,min_silk_clearance:silkGap>.001?silkGap:0,
         solder_mask_clearance:mask},
       track_widths:[],via_dimensions:[],diff_pair_dimensions:[]}},
@@ -340,10 +365,12 @@ globalThis.WaffleKiCad = (() => {
     }
     // Solder mask over a via: KiCad before 9 has one setting for the board, which covers them (the plotter's default too).
     const M=globalThis.WaffleMaskOpenings,maskRules=M.rulesFor(doc,project);
-    const viaFaces=o=>M.FACES.map(face=>M.via(o,null,face,maskRules)).map(c=>c&&!M.decide(c,M.DEFAULTS).covered?c:null);
+    const opened=(o,parent,face)=>{const c=(o.kind==="via"?M.via:M.pad)(o,parent,face,maskRules);return c&&!M.decide(c,M.DEFAULTS).covered?c:null;};
+    const viaFaces=o=>M.FACES.map(face=>opened(o,null,face));
     // The records of one footprint or board drawing (kicad-footprint.js), over what only a board has.
     const target={note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
       layer:raw=>technical?fieldLayer(raw):standardLayer(raw),netId:net=>netId.get(net),padNet,netCopper,
+      planes:WaffleCopper.planeLayers(doc),covered:(o,parent,face)=>!opened(o,parent,face),
       // The board's mask and paste margins: the rules for no object in particular, KiCad's setup values in designRules.
       film:{mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0}};
     const {pad,viaStack,graphic,text,zone,ruleArea,attributes,netTies}=globalThis.WaffleKiCadFootprint.writer(target);
@@ -351,8 +378,8 @@ globalThis.WaffleKiCad = (() => {
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
     const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
     const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>opening(o,standardLayer(o.layer))!==undefined));
-    target.modern=openVias||stacks||openLines;
-    if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing"].filter(Boolean).join(", ")+".");
+    target.modern=openVias||stacks||openLines||users.size>0;
+    if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing",users.size&&"drawings on User.10 or above"].filter(Boolean).join(", ")+".");
     function segments(points,width,layer,net,key,locked="",source,open){
       if(!isCu(layer)||!(width>0)){addNote("Tracks with an unresolved copper layer or zero width omitted.");return;}
       for(let i=1,first=true;i<points.length;i++){
@@ -376,14 +403,17 @@ globalThis.WaffleKiCad = (() => {
     }
     function via(o,p,key){
       if(o.backdrill||(o.ipc4761&&o.ipc4761!=="none"))addNote("Via back-drill and IPC-4761 protection are not transferred. Recreate them in KiCad.");
-      if(!(o.diameter>0)||!(o.drill>0)||o.drill>=o.diameter){addNote("Vias without a valid drill and annular ring omitted.");return;}
+      const where=n(p[0])+", "+n(p[1])+" mm";
+      if(!(o.diameter>0)||!(o.drill>0)){addNote("Vias without a land or a drill omitted.",where);return;}
+      if(o.drill>=o.diameter)addNote("Vias whose hole is as large as their land were kept: they have no annular ring.",where);
       const hasSpan=o.fromLayer!=null||o.toLayer!=null;
       let a=hasSpan?standardLayer(o.fromLayer):"F.Cu",b=hasSpan?standardLayer(o.toLayer):"B.Cu";
       if(!isCu(a)||!isCu(b)||a===b){addNote("Vias with ambiguous layer spans omitted.");return;}
       const ord=l=>l==="F.Cu"?0:l==="B.Cu"?31:+l.slice(2,-3);
       if(ord(a)>ord(b))[a,b]=[b,a];const blind=a!=="F.Cu"||b!=="B.Cu";
       if(blind)addNote("Blind or buried via spans are preserved. Confirm via construction and drill technology.");
-      boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+")"+(openVias?tenting(o):"")+" (net "+(netId.get(o.net)||0)+")"+viaStack(o)+" "+own(o,key)+")");counts.vias++;
+      const {size,stack}=viaStack(o);
+      boardObjects.push("(via"+(blind?o.microvia?" micro":" blind":"")+lock(o)+" "+at(p)+" (size "+n(size)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+")"+(openVias?tenting(o):"")+" (net "+(netId.get(o.net)||0)+")"+stack+" "+own(o,key)+")");counts.vias++;
     }
     // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
     // The copper a zone is saved with is what the fabrication outputs plot (polygon-pour.js
