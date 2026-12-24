@@ -11808,6 +11808,8 @@ globalThis.WafflePolygonPour=(()=>{
   function dropTileWorker(){
     forgetTilePreview();
     tiles.worker?.terminate();tiles.worker=null;tiles.bare=false;
+    // No reply comes now: a build an edit had set aside may still wait for one, and holds its board until told.
+    const waiting=[...tiles.waiters.values()];tiles.waiters.clear();for(const f of waiting)f({error:"worker"});
   }
   // Unkeyed or pour items cannot update an active tile session in place.
   function isKeyedTileItem(st,doc,id){
@@ -11931,7 +11933,11 @@ globalThis.WafflePolygonPour=(()=>{
     if(!st){
       if(!tiles.building)tileRebuild();
       // Refused (this board keeps no sessions): nothing is left to diff.
-      if(!tiles.building){tiles.quick=tiles.full=false;tiles.only=null;}
+      // (So what waited for a pass to end has none to wait for.)
+      if(!tiles.building){
+        tiles.quick=tiles.full=false;tiles.only=null;
+        const s=tiles.settle;if(s&&!tiles.busy){tiles.settle=null;tileSettled(s.doc,s.rev);}
+      }
       if(live.deferred){live.deferred=false;schedule();}
       return;
     }
@@ -12037,9 +12043,10 @@ globalThis.WafflePolygonPour=(()=>{
       clearPatches([...tiles.patches].filter(([,pt])=>pt.doc===doc).map(([id])=>id));
       return;
     }
-    // This copper took the board over the cap: its sessions and their worker go (a pass in flight ends first).
+    // This copper took the board over the cap: its sessions and their worker go (a pass in flight ends first;
+    // a build under way is told its worker is gone).
     if(!tileUse(doc).kept){
-      if(tiles.busy||tiles.building){forgetTilePreview();tiles.settle={doc,rev};}
+      if(tiles.busy){forgetTilePreview();tiles.settle={doc,rev};}
       else dropTileWorker();
       return;
     }
@@ -12119,7 +12126,7 @@ globalThis.WafflePolygonPour=(()=>{
   return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
-      get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},
+      get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.waiters.size;},
       // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},

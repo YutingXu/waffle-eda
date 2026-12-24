@@ -59,7 +59,7 @@ async function run({host, settled, defs, options, holdTiles = null, tileWorkers 
   } else await edit(add, "over the cap");
   await until(settled, "the crossing settles");
   assert.ok(vertices(doc()) > CAP, "the board is over the cap: " + vertices(doc()));
-  assert.equal(T.state, null, "crossing the cap lets the sessions go");
+  assert.ok(T.state === null, "crossing the cap lets the sessions go");
   assert.equal(T.patches.size, 0, "and leaves no patch");
   if (tileWorkers) assert.equal(tileWorkers(), 0, "nor a tile worker");
   exact("over the cap: exact copper");
@@ -68,9 +68,9 @@ async function run({host, settled, defs, options, holdTiles = null, tileWorkers 
   assert.equal(await edit(nudge(.05), "an edit over the cap"), false, "no patch is shown over the cap");
   assert.equal(staged?.(), before, "and none takes a turn of the edit");
   await wait(200);
-  assert.equal(T.state, null, "and no session is built");
+  assert.ok(T.state === null, "and no session is built");
   await T.rebuild();
-  assert.equal(T.state, null, "not even when one is asked for");
+  assert.ok(T.state === null, "not even when one is asked for");
   if (tileWorkers) assert.equal(tileWorkers(), 0, "no tile worker starts");
 
   T.setPref("always");
@@ -79,7 +79,7 @@ async function run({host, settled, defs, options, holdTiles = null, tileWorkers 
   assert.ok(await edit(nudge(.05), "the next one"), "and shows their patch");
   T.setPref("drop");
   assert.equal(await edit(nudge(.05), "drop, over the cap"), false, "drop shows no patch over the cap");
-  assert.equal(T.state, null, "and keeps no session there");
+  assert.ok(T.state === null, "and keeps no session there");
   T.setPref("live");
 
   assert.equal(await edit(drop, "back under the cap"), false, "the edit that crosses back has no session to show");
@@ -94,5 +94,50 @@ async function run({host, settled, defs, options, holdTiles = null, tileWorkers 
   await until(() => T.state && settled(), "and keeps the sessions");
   assert.equal(T.dragVisible(doc()), false, "but hides the pours during a drag");
   T.setPref("live");
+
+  if (holdTiles && tileWorkers) {
+    // (assert.ok, not equal, wherever a session may be there: a failure would print the whole of it.)
+    const gone = async label => {
+      await until(settled, label + ": settles");
+      await wait(50);
+      assert.ok(vertices(doc()) > CAP, label + ": the board is over the cap");
+      assert.ok(T.state === null, label + ": no session is left");
+      assert.equal(T.patches.size, 0, label + ": nor a patch");
+      assert.equal(tileWorkers(), 0, label + ": nor a tile worker");
+      assert.equal(T.waiting, 0, label + ": and nothing waits for a reply that cannot come");
+      exact(label + ": exact copper");
+    };
+    const under = async label => {
+      await edit(drop, label + ": back under the cap");
+      await edit(nudge(.05), label + ": an edit under it");
+      await until(() => T.state && settled(), label + ": sessions under the cap");
+    };
+    // A second edit while a pass is out, so the pass ends with another asked for; its refill crosses the cap.
+    {
+      const label = "an edit behind a pass in flight", release = holdTiles();
+      host.edit(() => nudge(.05)(doc()));
+      await until(() => T.pending, label + ": the pass is out");
+      host.edit(() => add(doc()));
+      await until(() => vertices(doc()) > CAP, label + ": the copper crosses the cap");
+      await wait(30);
+      release();
+      await gone(label);
+    }
+    await under("after it");
+    // The refill that crosses the cap lands while the sessions are being built: the build waits for its worker.
+    {
+      const label = "a crossing during a build";
+      T.enable(false);T.enable(true);
+      const release = holdTiles();
+      T.rebuild();
+      await until(() => T.waiting > 0, label + ": the build waits for its worker");
+      host.edit(() => add(doc()));
+      await until(() => vertices(doc()) > CAP, label + ": the copper crosses the cap");
+      await wait(30);
+      release();
+      await gone(label);
+    }
+    await under("at the end");
+  }
 }
 module.exports = {board, run};
