@@ -763,7 +763,7 @@
   // the inactive pane renders only when its own inputs change (see renderOther).
   let activeDirty=false, viewportVisible=globalThis.WafflePower?.visible?.()!==false;
   // The commands that wait for their code (waitForAction), the one that runs after its wait, and when the tool in hand
-  // was asked for.
+  // was asked for, or the drag took hold.
   const lazyWaiting=new Map();let commandsAsked=0,replaying=null,startedAt=0;
   const modalDialog=()=>!!document.querySelector("dialog:modal");
   // Whether a command that has waited must leave the canvas alone: a tool was taken up, or a dialog opened, since it
@@ -1009,6 +1009,8 @@
     panelAct=null;
     const edits=globalThis.WaffleKeymap?.edits(a),live=edits&&liveTool();
     if(!live||live===held&&edits==="turn"||edits==="setting")return true;
+    // (Begun while the command loaded, so the command goes, not this.)
+    if(late()){info("The command that was loading did not start: the "+live.name+" goes on.");return false;}
     if(live===held){if(drag||movingObject)noteEnded(held.cancel());return true;}
     submitted=null;settle();
     submitted?.then(made=>made.held&&run?.());
@@ -2553,7 +2555,7 @@
     const free=drag.segment?A.locks.group([drag.item]):unlocked(drag.ids);if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;drag.designators=designatorFollow&&pcb();
     if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
-    drag.before=snapshot();
+    drag.before=snapshot();noteStart();
     if(drag.segment)drag.originalPoints=drag.item.points;
     else {
       // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
@@ -3114,7 +3116,7 @@
     else if(drag.kind==="text")textDrag(p,e);
   }
   function resizeDrag(p,e){
-    if(!drag.before){if(readOnly()){drag=null;clearCursor("editor-gesture");return;}if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
+    if(!drag.before){if(readOnly()){drag=null;clearCursor("editor-gesture");return;}if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();noteStart();}
     const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
     const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
     drag.resize.move(p,step);
@@ -3128,7 +3130,7 @@
   function liftText(){
     if(readOnly()){drag=null;return;}
     if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
-    drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);
+    drag.before=snapshot();noteStart();drag.session=SF().session(doc(),defs,drag.t);
     if(drag.session)navEmit("move-intent",drag);else drag=null;
   }
   function textDrag(p,e){

@@ -153,7 +153,7 @@ module.exports = async function liveCommands(browser) {
   });
   for (const kind of ["pcb", "schematic"]) for (const some of [true, false]) await table(kind + ": a released board refuses, and says so last" + (some ? "" : ", with nothing selected"), async () => {
     const {refused, bad} = await inPage(async ({kind, some, picks}) => {
-      const H = WaffleNavHost, bad = [], rest = [], refused = [], ids = !some ? [] : kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
+      const H = WaffleNavHost, bad = [], rest = [], refused = [], opened = new Set(), ids = !some ? [] : kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
       await T.setup(kind); const rows = (await T.commands(kind)).filter(c => !/^(?:undo|redo)$/.test(c.action));
       const each = async (rows, released, seen) => {
         let was = null;
@@ -165,17 +165,21 @@ module.exports = async function liveCommands(browser) {
           if (changed || begun || T.modes().length || T.dialog() || H.tool() !== "select" || String(H.selection()) !== String(ids) || H.doc().kind !== kind || H.in3D()) was = null;
         }
       };
+      let before = rows[0];
       await each(rows, true, (c, changed, begun) => {
         const tool = H.tool(), text = T.status();
         if (changed) bad.push(c.action + " changed the design");
         if (begun || !/^(?:select|pan|measure)$/.test(tool) && c.action !== "measure-primitives" && !(tool === "pick-point" && picks.includes(c.action))) bad.push(c.action + " began: " + tool + " " + begun + " " + text);
-        if (/read-only/.test(text)) { refused.push(c.action); if (T.dialog() && c.action !== "revision-release") bad.push(c.action + " was refused and opened a dialog"); } else rest.push(c);
+        if (/read-only/.test(text)) { refused.push(c.action); if (T.dialog()) opened.add(before).add(c); } else rest.push(c);
+        before = c;
       });
       // What was not refused does not edit a draft either.
       const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return [T.design() !== was, T.status()]; };
       await each(rest, false, (c, changed) => { if (changed) edits.push(c); });
       // (Those are asked again, each at rest: a check or a pour still running reports, or lands, after the next command.)
       for (const c of edits) { const [changed] = await ask(c, false), [, said] = await ask(c, true); if (changed && !/read-only/.test(said)) bad.push(c.action + " changes a draft, and on a released one says: " + said); }
+      // (So are those that found a dialog open: it may be the one of a command before them.)
+      for (const c of opened) { await ask(c, true); await T.wait(300); if (T.dialog() && refused.includes(c.action) && c.action !== "revision-release") bad.push(c.action + " was refused and opened a dialog"); }
       await T.setup(kind);
       return {refused, bad};
     }, {kind, some, picks:PICKS});
@@ -281,6 +285,15 @@ module.exports = async function liveCommands(browser) {
   await check("a pour that loads leaves the tool taken up meanwhile", async () => {
     await inPage(() => T.setup("pcb")); await slow("WafflePCBDrawUI"); await act("polygon-pour"); assert.equal(await status(), "Loading…", "control: it loads"); await act("measure");
     await loaded("WafflePCBDrawUI"); await wait(100); assert.deepEqual(await inPage(() => [WaffleNavHost.tool(), T.dialog()]), ["measure", false]);
+  });
+  for (const [command, state] of [["unroute-connection", "route"], ["route-gloss", "move"], ["lasso-select", "move"]]) await table(command + " that loads leaves a " + state + " begun meanwhile" + (command === "lasso-select" ? "" : ", and says so"), async () => {
+    const names = await inPage(async a => { await T.setup("pcb"); return WaffleLazy.forAction(a, "pcb").filter(n => globalThis[n] == null); }, command);
+    assert.ok(names.length, "control: it has code to load"); await slow(...names); await act(command); assert.equal(await status(), "Loading…", "control: it loads");
+    if (state === "route") { await act("route"); await inPage(() => { T.click([40, 30]); T.click([44, 34]); }); } else { await move([10, 10]); await page.mouse.down(); await move([13, 13]); await move([14, 14]); }
+    const was = await inPage(() => T.live()); assert.match(was, new RegExp(state), "control: it is live");
+    for (const n of names) await loaded(n); await wait(150);
+    assert.equal(await inPage(() => T.live()), was); if (command === "lasso-select") assert.deepEqual(await inPage(() => T.modes()), []); else assert.match(await status(), new RegExp("^The command that was loading did not start: the " + state + " goes on\\."));
+    if (state === "move") { await page.mouse.up(); await wait(150); assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "it landed"); }
   });
   await check("Tune Bus Group with nothing to tune leaves the tool", async () => {
     await inPage(async () => { await T.setup("pcb"); await WaffleLazy.need(["WaffleMultiRoute", "WaffleLength"]); const H = WaffleNavHost; H.edit(() => { H.doc().items.push(...[0, 1].map(n => ({id:"b" + n, kind:"track", layer:"Top", width:.15, net:"D" + n, points:[[10, 30 + n * 3], [40, 30 + n * 3]]}))); }); H.select(["b0", "b1"]); });
