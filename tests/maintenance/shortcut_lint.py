@@ -38,16 +38,21 @@ MENU_ADVICE = ("a menu command names its own key. Give it the keymap `action` in
                "(register a list's keys with WaffleKeymap.registerCommand `focus`, as app/lazy.js LIST_COMMANDS does)")
 
 # A sentence that names a key the user can move: in a chord, after "press", before what it does, or as a sequence or a
-# function key in parentheses. "Tab width", "(A)" and "R and C" name no key.
+# function key in parentheses. A letter alone in parentheses is a key after what a control does, as in "Fit view (F)", and a
+# unit or a name elsewhere, as in "Voltage (V)" and "Target (B)". "Tab width" and "R and C" name no key.
 NAMED = r"F(?:[1-9]|1\d|2[0-4])|Space(?:bar)?|Tab|Backspace|Delete|Home|End|Page ?(?:Up|Down)|[A-Z](?:,? [A-Z\d])+"
 MOVABLE = rf"(?:{NAMED}|[A-Z\d*+\[\],./])"
 DOES = (r"(?:accept|add|change|clear|close|cycle|delete|draw|drop|edit|end|finish|fit|flip|go|hide|keep|mirror|move|name|open|pan|"
         r"pick|place|remove|restore|reverse|rotate|route|select|show|splits?|start|step|stop|switch(?:e)?|take|toggle|turn|undo|undoe|zoom)s")
+DO = (r"(?:Accept|Add|Change|Choose|Clear|Close|Copy|Cycle|Delete|Draw|Edit|End|Find|Finish|Fit|Flip|Go|Hide|Hold|Keep|Lock|Measure|Mirror|"
+      r"Move|Open|Pan|Paste|Pick|Pin|Place|Remove|Rename|Reset|Reverse|Rotate|Route|Select|Show|Start|Step|Stop|Swap|Switch|Toggle|Turn|"
+      r"Undo|Unlock|Unpin|Use|Zoom)")
 SENTENCE_KEY = re.compile(
     rf"(?<![\w{{+-])(?:{MOD}|[⌘⌃⌥⇧])(?:\s*[+/]\s*(?:{MOD}|[⌘⌃⌥⇧]))*\s*\+\s*(?:{MOVABLE}|[a-z])(?![\w}}])|[⌘⌃⌥⇧]+{MOVABLE}(?!\w)"
     rf"|\b(?:[Pp]ress(?:es|ing)?|[Hh]it|[Tt]ap|[Hh]old|key)\s+{MOVABLE}(?![\w'’}}-])"
     rf"|(?<![\w{{.+(-])(?:{NAMED}|[A-Z*+])(?: key)? (?:again )?{DOES}\b"
-    r"|\((?:F(?:[1-9]|1\d|2[0-4])|[A-Z](?:,? [A-Z\d])+)\)")
+    r"|\((?:F(?:[1-9]|1\d|2[0-4])|[A-Z](?:,? [A-Z\d])+)\)"
+    rf"|(?:^|[.!?\[] ?){DO}\b[^.()\"“]*\([A-Z*/]\)")
 SLOT = re.compile(r"\{([\w:.-]+)\}")
 SECTION = re.compile(r"\[([^\[\]]*\{[\w:.-]+\}[^\[\]]*)\]")
 SENTENCE_ADVICE = "a sentence names a key that the user can move. Name the command: {command-id} (WaffleKeymap.parts)"
@@ -55,8 +60,11 @@ PRESETS = "app/shell/commands-keymap/keymap-presets.js"  # Its notes on each set
 # Texts about keys that no command has, or about another program or key set than the one in use: so many in each file.
 OWN_TEXT = {
     "app/packages/eco-netlist/netlist-view.js": (1, "Tab moves the focus"),
-    "app/packages/editor-tools/clip-history.js": (1, "the clipboard history's own keys"),
-    "app/packages/history-diff-merge/diff-view.js": (2, "the comparison's own keys"),
+    "app/packages/editor-tools/clip-history.js": (3, "the clipboard history's own keys"),
+    "app/packages/fab-outputs/gerber-diff.js": (1, "the Gerber comparison's own keys"),
+    "app/packages/fab-outputs/gerber-view.js": (2, "the Gerber viewer's own keys"),
+    "app/packages/history-diff-merge/diff-view.js": (11, "the comparison's own keys"),
+    "app/packages/history-diff-merge/merge-ui.js": (3, "the merge's own keys"),
     "app/packages/notebook-authoring/sheet-overview.js": (1, "Tab moves the focus"),
     "app/packages/onboarding-compat/tutorial.js": (1, "a key of KiCad"),
     "app/packages/pcb-editing/component-classes-ui.js": (1, "the + button"),
@@ -281,6 +289,7 @@ def self_test():
       const query = document.querySelector("kbd");
       if (event.key === "Enter") cancel();
       node.textContent = "Ctrl+drag copies, Shift+click adds. Press Enter to finish or Escape to cancel. Tab width, current (A).";
+      pane.append("Voltage (V)", "Load Baseline (A) and Target (B)", 'Add "Power" (W) to parts', "4 × 5.4 (B)");
       host.info("Click to start.[ {route-bend} changes the corner.][ ({undo})]");
       node.setAttribute("aria-keyshortcuts", "Control+S");
       button.append(WaffleShortcut.render("Escape"));
@@ -294,8 +303,10 @@ def self_test():
       host.info("Placed. " + "Q switches the units.");
       note(`Run the check (T, D) first`);
       note("F8 or Page Up");
+      tool.title = "Place a line (L)";
+      node.textContent = "Two parts. Show on {doc} (G).";
     """
-    assert sentence_keys("app/example.js", said) == [2, 3, 4, 5]
+    assert sentence_keys("app/example.js", said) == [2, 3, 4, 5, 7, 8]
     assert sentence_keys("app/index.html", '<b title="Place via (P, V)">x</b><p>Press Q to go on.</p>') == [1, 1]
     assert not sentence_keys("app/example.js", good)
     ids = command_ids(['K.registerCommand({id: "route-bend"}); K.registerCommand({id: "undo", key: "bus-next"});'])
