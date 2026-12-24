@@ -92,8 +92,8 @@ for (const [id, row, breakIt, before] of CASES) {
   const after = rowsOf(id, broken).get(row);
   assert.ok(after && !after.pass && after.metric.lost > 0, id + " " + row + " rejects the broken value: " + JSON.stringify(after?.metric) + " " + breakIt);
 }
-// The translator gives every object its lasting id after the sheets are linked. A part below a sheet that is itself
-// placed twice names its placements by whole paths of ids, which must follow.
+// Imported again, a project keeps the ids it had, given after its sheets are linked. A part below a sheet that is
+// itself placed twice names its placements by whole paths of ids, which must follow.
 {
   const id = n => "dddddddd-0000-4000-8000-00000000000" + n;
   const sheet = (n, file) => `(sheet (at ${40 * n} 50) (size 20 20) (uuid "${id(n)}") (property "Sheetname" "S${n}" (at 0 0 0)) (property "Sheetfile" "${file}" (at 0 0 0)))`;
@@ -102,8 +102,12 @@ for (const [id, row, breakIt, before] of CASES) {
       (path "/${id(5)}/${id(1)}/${id(3)}" (reference "R1") (unit 1)) (path "/${id(5)}/${id(2)}/${id(3)}" (reference "R2") (unit 1)))))`})
     .map(([name, body], n) => ({name: name + ".kicad_sch", bytes: new TextEncoder().encode(`(kicad_sch (version 20250114) (uuid "${id(5 + n)}") (lib_symbols (symbol "T:R" (symbol "R_1_1"
       (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))))) ${body})`)}));
-  const {model} = WaffleTranslators.import(files, {name: "nested", source_rules: "use"}), placed = WaffleHierarchy.instances(model).instances.filter(i => i.doc.name === "leaf");
-  assert.deepEqual(placed.map(i => part(model, "R1").instanceRefs[i.id]), ["R1", "R2"]);
+  const read = identityBindings => WaffleTranslators.import(files, {name: "nested", source_rules: "use", identityBindings}), first = read(), again = read(first.provenance.identityBindings);
+  assert.equal(part(again.model, "R1").id, part(first.model, "R1").id);
+  for (const {model} of [first, again]) {
+    const placed = WaffleHierarchy.instances(model).instances.filter(i => i.doc.name === "leaf");
+    assert.deepEqual(placed.map(i => part(model, "R1").instanceRefs[i.id]), ["R1", "R2"]);
+  }
 }
 
 console.log("PASS KiCad schematic census rules: every row accounted for; " + CASES.length + " rules each reject a broken value");
