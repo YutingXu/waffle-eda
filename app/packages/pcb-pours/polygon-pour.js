@@ -7396,9 +7396,9 @@ globalThis.WafflePolygonPour=(()=>{
     return [pb[0]-margin,pb[1]-margin,pb[2]+margin,pb[3]+margin];
   }
   const SIGNATURE_VERSION=5,regionHashes=new WeakMap();
-  // Per-item signature cache (object -> its hash words, box and layer), checked against a content
-  // print of every geometry field (arrays and objects by content hash), so a hit always equals a
-  // fresh hash, also after an in-place change. Undo's new objects simply miss.
+  // Per-item signature cache (object -> its hash words, box and layer), checked against one number
+  // of the content of every geometry field (rowWord), so a hit equals a fresh hash, also after an
+  // in-place change. Undo's new objects simply miss.
   const itemSigs=new WeakMap(),signatureCerts=new WeakMap();
   // The undo journal certifies a board (what it records changed since a point is all that changed) only
   // when the board, as it is now, is a committed member of the chain it records: a document of the
@@ -7437,28 +7437,29 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return out.length?out:null;
   }
-  function sigEntry(i,fpw,box,layer,w){
-    const fields=[];
+  // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature
+  // words cannot stand for it: they are the same for an object at (x, y) and at (-x, -y), whose boxes
+  // differ, and they round. The shifts carry a number's sign and high bits down before the next one enters.
+  function rowWord(i){
+    const A=2654435761,B=1540483477;let a=1,b=2;
     for(let k=0;k<geometryFields.length;k++){
-      const x=i[geometryFields[k]];
+      const x=i[geometryFields[k]],text=typeof x==="string",number=typeof x==="number";
       if(x===undefined)continue;
-      // A negative index marks a content hash, so a scalar equal to that hash still differs.
-      if(x!==null&&typeof x==="object")fields.push(~k,contentWord(x));
-      else fields.push(k,x);
+      // ~k marks what is no number, so a number equal to a content hash still differs. A text's length goes in
+      // as ~length, below zero: "" would otherwise be the same as false.
+      F64[0]=number?x:text?~x.length:x===null?2:typeof x==="object"?contentWord(x):+x;
+      const low=U32[0],high=U32[1];
+      a=Math.imul(a^(number?k:~k),A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+      b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+      if(text)for(let j=0;j<x.length;j++){const c=x.charCodeAt(j);a=Math.imul(a^c,A);a^=a>>>15;b=Math.imul(b^c,B);b^=b>>>13;}
     }
-    return {fields,f0:fpw?fpw[0]:0,f1:fpw?fpw[1]:0,box,layer,w0:w[0],w1:w[1]};
+    return (a>>>0)*2097152+((b>>>0)&2097151);
+  }
+  function sigEntry(i,fpw,box,layer,w){
+    return {word:rowWord(i),f0:fpw?fpw[0]:0,f1:fpw?fpw[1]:0,box,layer,w0:w[0],w1:w[1]};
   }
   function sigValid(e,i,fpw){
-    if((fpw?fpw[0]:0)!==e.f0||(fpw?fpw[1]:0)!==e.f1)return false;
-    const fields=e.fields;let at=0;
-    for(let k=0;k<geometryFields.length;k++){
-      const x=i[geometryFields[k]];
-      if(x===undefined)continue;
-      const key=fields[at++],value=fields[at++];
-      if(x!==null&&typeof x==="object"){if(key!==~k||contentWord(x)!==value)return false;}
-      else if(key!==k||x!==value&&!(x!==x&&value!==value))return false;
-    }
-    return at===fields.length;
+    return (fpw?fpw[0]:0)===e.f0&&(fpw?fpw[1]:0)===e.f1&&rowWord(i)===e.word;
   }
   function missesSignatureArea(boxes,k,area){
     return boxes[k]>area[2]||boxes[k+2]<area[0]||boxes[k+1]>area[3]||boxes[k+3]<area[1];
@@ -11446,7 +11447,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(Array.isArray(v)&&v.length&&Array.isArray(v[0])&&v[0].length===2){
       let i=0;
       for(;i<v.length;i++){
-        const q=v[i];if(!Array.isArray(q)||q.length!==2)break;
+        const q=v[i];if(!Array.isArray(q)||q.length!==2||typeof q[0]!=="number"||typeof q[1]!=="number")break;
         F64[0]=q[0];a=Math.imul(a^U32[0],16777619);b=(Math.imul(b,33)^U32[1])|0;
         F64[0]=q[1];a=Math.imul(a^U32[1],16777619);b=(Math.imul(b,33)^U32[0])|0;
       }
