@@ -22,6 +22,22 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   const dataOf = globalThis.WaffleBase64.encode;
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
+  // A step names what only an earlier worker held (folder-project.js lastingWorker). worker-restarted: its operation has
+  // to begin again. worker-outdated: the window has already gone on from there, so this worker starts from it again.
+  const replaced = code => Object.assign(Error("The project worker restarted during this step. Your changes are still open. Try again."),{code});
+  function spliced(current, edits) {
+    let offset = 0;
+    const parts = [];
+    for (const edit of edits) {
+      parts.push(current.subarray(offset,edit.offset),utf8.encode(edit.insert));
+      offset = edit.offset + edit.remove;
+    }
+    parts.push(current.subarray(offset));
+    const bytes = new Uint8Array(parts.reduce((n,part) => n + part.length,0));
+    let at = 0;
+    for (const part of parts) { bytes.set(part,at); at += part.length; }
+    return bytes;
+  }
   const basename = path => path.split("/").at(-1);
   const stem = path => basename(path).replace(/\.[^.]+$/, "");
   // The reader's portable path rule decides, so a name it refuses is never written.
@@ -79,7 +95,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
     upgrades = globalThis.WaffleFormat2Upgrades?.current) {
     const saved = new Map(), drafts = new Map(), external = new Map(), grantedAssets = new Map();
     const tableAssetIndexes = new WeakMap(), pendingReads = new Map();
-    let manifest, members, follow, conversion, seq = 0;
+    let manifest, members, follow, conversion, seq = 0, outdated = false;
+    const outdate = () => { outdated = true; return replaced("worker-outdated"); };
     const itemAssets = item => item ? (model.ownerDependencies?.(item,{purpose:"save"}) || references(item,members).assets) : [];
     function countTableAsset(index, table, ref, delta) {
       const key=tableAssetKey(table,ref), metadata=assetMetadata(ref);
@@ -174,6 +191,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       pendingReads.get(token).items.set(id, item);
     }
     function readOwner(record, ref, {install = true, stage, readToken} = {}) {
+      if (stage && !follow) throw replaced("worker-restarted");
       const item = parsedMember(record, codec, model, {kind:ref.kind, id:ref.id});
       const target = stage ? follow : null;
       codec.checkMemberVersion((target?.manifest ?? manifest).file, item.file);
@@ -187,7 +205,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return result;
     }
     function resolveExternal({id, choice, change}) {
-      const incoming = external.get(id), previous = saved.get(id);
+      const incoming = external.get(id), base = saved.get(id);
       if (!incoming) throw Error("Read the changed file again.");
       const {ref,item} = incoming;
       const inline = new Map(), refused = "Resolve this structural change by accepting the disk version.";
@@ -195,13 +213,17 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
-        const own = change.put.map(editItem), put = change.owner ? wholeDocument(change,own).items : own, state = {payloads:new Map(),models:new Map()};
-        const patch = editDocument(previous, change, state, put);
+        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = {payloads:new Map(),models:new Map()};
+        // With no saved copy (restore) nothing tells who changed a record that differs here and on disk: it is a conflict.
+        // Nor who added or took out one that only the disk has: it stays.
+        const text = JSON.stringify, disk = id => item.file.get(id);
+        const moved = base ? id => text(base.file.get(id)) !== text(disk(id)) : (id,row) => disk(id) && text(row) !== text(disk(id));
+        const patch = base ? editDocument(base, change, state, put) :
+          editDocument(item, {...change,...(whole && {owner:undefined,settings:{...whole,items:undefined}})}, state, put);
         if (state.models.size) throw Error(refused);
         for (const row of put) if (row.kind === "image" && !row.asset) inline.set(row.id,row);
-        const conflicts = [...patch.put.map(r => r.id), ...patch.remove].filter(id =>
-          JSON.stringify(previous.file.get(id)) !== JSON.stringify(item.file.get(id)));
-        if (patch.header && JSON.stringify(previous.file.header) !== JSON.stringify(item.file.header))
+        const conflicts = [...patch.put.filter(row => moved(row.id,row)).map(row => row.id), ...patch.remove.filter(id => moved(id))];
+        if (patch.header && text(base ? base.file.header : patch.header) !== text(item.file.header))
           conflicts.push(item.file.header.id);
         if (choice === "merge" && conflicts.length) return {conflicts};
         file = codec.applyDelta(item.file, patch).file;
@@ -247,7 +269,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const factory = change.kind === "library" ? model.createLibrary : model.createDocument;
       if (typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
       if (change.kind === "library") return factory(change.owner,{state});
-      if (!change.owner) throw Error("Read the new document before saving it.");
+      // (An edit of a listed document names the saved copy the worker held when it was captured.)
+      if (!change.owner) throw members.has(change.id) ? replaced("worker-restarted") : Error("Read the new document before saving it.");
       return factory(wholeDocument(change,put),{state});
     }
     function appendOrder(tail) { return (tail || "") + "V"; }
@@ -287,7 +310,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (draft) draft.drawn = [...drawn.keys()];
       // A snapshot plans the whole design: a scope it did not draw is a record the design no longer has.
       if (message.snapshot) for (const scope of [...newIds.keys()]) if (!drawn.has(scope)) newIds.delete(scope);
-      return out;
+      return {...out,newIds:[...newIds]};
     }
     function planDraft(message) {
       const repairedBefore = codec.textRepairs();
@@ -331,8 +354,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           throw new codec.FormatError("read-only-format", "Save " + ref.name + " on its own to upgrade its native format.");
         if (change.deleted) {
           if (ref) {
-            // (A snapshot may leave out a member this window never read: m.omit, folder-project.js designFiles.)
-            if (!base && message.snapshot && (message.omit || []).includes(change.id)) { dropped.push(change.id); continue; }
+            // (A snapshot or a draft may leave out a member this window never read, or has no base of: m.omit, folder-project.js.)
+            if (!base && (message.omit || []).includes(change.id)) { dropped.push(change.id); continue; }
             if (!base) throw Error("Read " + ref.name + " before removing it.");
             if (change.copyProof && change.copyProof.sha256 !== base.sha256)
               throw Error(ref.name + " has changed on disk. It could not be removed by Undo.");
@@ -630,18 +653,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           throw Error(change.path + " changed on disk. Review it before saving a copy.");
         if (change.remove) { rows.delete(change.path); continue; }
         if (change.splice) {
-          const current = bytesOf(previous);
-          let offset = 0;
-          const parts = [];
-          for (const edit of change.splice.edits) {
-            parts.push(current.subarray(offset,edit.offset),utf8.encode(edit.insert));
-            offset = edit.offset + edit.remove;
-          }
-          parts.push(current.subarray(offset));
-          const bytes = new Uint8Array(parts.reduce((n,part) => n + part.length,0));
-          let at = 0;
-          for (const part of parts) { bytes.set(part,at); at += part.length; }
-          rows.set(change.path,{path:change.path,bytes});
+          rows.set(change.path,{path:change.path,bytes:spliced(bytesOf(previous),change.splice.edits)});
         } else rows.set(change.path,change);
       }
       const manifestRow = rows.get(original);
@@ -659,8 +671,24 @@ globalThis.WaffleFolderProjectEngine = (() => {
       for (const {path,bytes,raw} of models) rows.push({path,bytes:bytes || loadModelCodec().encode(raw)});
       return rows;
     }
+    // This worker takes the place of a lost one, or starts again from the window (folder-project.js restoreWorker): first
+    // the project file, as last read and with the saves since (its digest is checked here), then each member read again.
+    // What the lost worker had staged is gone, and an attachment it had verified is verified again by the save that needs it.
+    function restore(m) {
+      if (m.record) { readOwner(m.record,m.ref,m); return true; }
+      const [first,...saves] = m.manifest;
+      const bytes = saves.reduce((bytes,save) => save.splice ? spliced(bytes,save.splice.edits) : bytesOf(save),bytesOf(first));
+      if (codec.sha256(bytes) !== m.sha256) throw Error("The project worker could not be restarted from this window. Reopen the folder to continue editing.");
+      outdated = false; follow = null; seq = Math.max(seq,m.tokens);
+      saved.clear(); external.clear(); grantedAssets.clear();
+      for (const [scope,ids] of m.newIds) if (!newIds.has(scope)) newIds.set(scope,ids);
+      applyManifest({path:first.path,bytes,sha256:m.sha256});
+      return true;
+    }
     async function run({op, ...m}) {
+      if (outdated && op !== "restore") throw replaced("worker-outdated");
       switch (op) {
+        case "restore": return restore(m);
         case "manifest": {
           const root = applyManifest(m.record, m.install !== false, undefined, m.stage);
           if (m.held) root.removed = m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key));
@@ -671,6 +699,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         // Unread members must never make an outgoing snapshot look redundant.
         case "followDesign": {
           const source = m.previous ? {manifest,members,saved} : follow;
+          if (!source) throw replaced("worker-restarted");
           const root = source.manifest, files = [{path:root.path, bytes:codec.serialize(model.designManifest(root.file))}];
           for (const ref of source.members.values()) {
             if (!isDoc(ref.kind) && !["library","block","opaque"].includes(ref.kind)) continue;
@@ -682,6 +711,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         case "endFollow":
           if (m.accept) {
+            if (!follow) throw outdate();
             ({members, manifest} = follow);
             for (const [id, item] of follow.saved) saved.set(id, item);
             if (m.switched) external.clear();
@@ -692,6 +722,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i],m));
         case "finishRead": {
           const pending = pendingReads.get(m.readToken), ref = m.conflict;
+          if ([...m.installed,...(ref ? [ref.id] : [])].some(id => !pending?.items.has(id))) throw m.review ? replaced("worker-restarted") : outdate();
           // A disk review can go stale while this reply is in flight. Keep
           // references to the previous cursors until the editor acknowledges it.
           if (m.review) {
@@ -716,6 +747,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         case "settleRead": {
           if (!m.accept) pendingReads.get(m.readToken)?.rollback?.();
+          else if (!pendingReads.has(m.readToken)) throw outdate();
           return pendingReads.delete(m.readToken);
         }
         case "workspaceReferences": {
@@ -741,7 +773,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "forget": for (const id of m.ids) { saved.delete(id); external.delete(id); } return true;
         case "asset": {
           const bytes = bytesOf(m.record);
-          if (codec.sha256(bytes) !== m.asset.sha256 || bytes.length !== m.asset.byteLength) throw Error("The attachment has changed on disk.");
+          if (codec.sha256(bytes) !== m.asset.sha256 || bytes.length !== m.asset.byteLength)
+            throw Object.assign(Error("The attachment has changed on disk."),{path:m.record.path});
           if (m.persisted !== false) {
             const old=grantedAssets.get(m.asset.sha256);
             if (old && !sameAsset(old,m.asset)) assetConflict();
@@ -756,7 +789,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         // written, every member as it would be written (the edited ones) or as saved (the others), and the manifest as a
         // snapshot holds it (format-2-model.js designManifest). {manifestPath, files: [{path, bytes}], payloads}.
         case "designFiles": {
-          const omitted = (m.omit || []).map(id => ({id, deleted: true, put: [], remove: []}));
+          const omitted = (m.omit || []).filter(id => !m.changes.some(change => change.id === id)).map(id => ({id, deleted: true, put: [], remove: []}));
           const planned = plan({...m, changes: [...m.changes, ...omitted], revisions: null, snapshot: true});
           const draft = drafts.get(planned.token);
           drafts.delete(planned.token);
@@ -782,7 +815,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           }
           if (unread.length) return {unread};
           for (const [path, record] of opaque) files.push({path, bytes: bytesOf({path, ...record})});
-          return {manifestPath: manifest.path, files, payloads: model.heldBytes(draft.encoded)};
+          return {manifestPath: manifest.path, files, payloads: model.heldBytes(draft.encoded), newIds: planned.newIds};
         }
         // The saved bytes of these documents, as a revision's snapshot reuses them (revision-store.js): {id: {bytes, refs}}.
         case "savedOwners": {
@@ -855,7 +888,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
                 deps:projectedOwner.deps,newer:!!next.file.newer,assetRefs:binaries};
             });
             const held = model.heldBytes(candidate.encoded).map(({path,mediaType,bytes}) => ({path,mediaType,data:dataOf(bytes)}));
-            return {rows,held,verify:staged.existingAssets.map(a => a.sha256)};
+            return {rows,held,verify:staged.existingAssets.map(a => a.sha256),newIds:staged.newIds};
           } finally { drafts.delete(staged.token); }
         }
         case "validateNativeCopy": return validateNativeCopy(m,m.read);
@@ -865,7 +898,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (!base || !ref || !isDoc(ref.kind) || change.owner || change.deleted || change.name && change.name !== ref.name) return false;
           return codec.applyDelta(base.file, editDocument(base, change)).file === base.file;
         }
-        case "accepted": return accepted(m.token, m.hashes || {});
+        case "accepted": {
+          const known = accepted(m.token, m.hashes || {});
+          if (!m.held) return known;
+          // What a worker that replaces this one starts from (restore): the project file as this save left it.
+          if (!known) throw outdate();
+          return {newIds:[...newIds],manifest:m.hashes?.[manifest.path] && {path:manifest.path,sha256:manifest.sha256,bytes:physical(manifest.file)}};
+        }
         case "aborted": return drafts.delete(m.token);
         case "closure": return readClosure(m);
         case "probeRecords": return probeRecords(m);
@@ -873,6 +912,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         // The images and 3D models the files of a plan name (those only a revision names are optional: the
         // manifest, planned last, gives way to the other files).
         case "planBinaries": {
+          if (!drafts.has(m.token)) throw replaced("worker-restarted");
           const refs = [...drafts.get(m.token).updates.values()].reverse().flatMap(({file}) => model.dependencies(file));
           return [...new Map(refs.filter(ref => ref.kind === "asset" || ref.kind === "model").map(ref => [ref.path,ref])).values()];
         }
