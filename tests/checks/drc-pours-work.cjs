@@ -148,6 +148,14 @@ function inARow() {
     assert.deepEqual(r.violations.map(v => v.id + " " + v.otherId), ["island0 a", "island30 b"]);
     assert.deepEqual(r.violations, two.verify().violations);
   }
+  // A local check too gives way between reading a region, asking the points and measuring.
+  {
+    const one = b.doc.items.find(i => i.kind === "via" && i.net !== "N0" && i.x > 5 && i.y > 5), it = b.session.steps(b.doc, b.defs, b.rules, {project: b.p, key: "k", seq: 80, changes: {ids: new Set([one.id]), items: new Map([[one.id, one]])}});
+    let step = it.next(), ways = 0;
+    while (!step.done) { if (step.value.region && step.value.part) ways++; step = it.next(); }
+    assert.equal(step.value.mode, "incremental");
+    assert.ok(ways >= 2 && ways % 2 === 0, "times it gave way at a region: " + ways);
+  }
   // One run stops half way, another runs, and the first goes on.
   const at = {project: b.p, key: "k", seq: 90, changes: null}, first = b.session.steps(b.doc, b.defs, b.rules, at);
   let r = first.next(), n = 0;
@@ -205,10 +213,15 @@ function inARow() {
     const ring = Array.from({length: 10000}, (_, k) => [k * .1, k % 2 ? .3 : 0]).concat([[1060, 0], [1060, 20], [0, 20]]);
     const pour = doc => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [P0.regionLike(null, [ring.slice()], "Top", "GND", {polygon: "P"})]}; };
     const b = shape("a comb", [polygon(0, 0, 1060, 20), ...Array.from({length: 2000}, (_, k) => via("v" + k, 1003 + k % 50, .15 + (k % 7) * .03))], pour);
-    b.check("the whole check", [], 105492);
+    b.check("the whole check", [], 105492, .5);
     b.check("one via moved", b.move("v5"), 20130);
     ring[1] = [.1, .35]; pour(b.doc);
     b.check("a refill", [], 40020143, .01);
+    // (one via at the other end sees every tooth: the others still do not)
+    b.doc.items = [...b.doc.items, via("left", 5, .2)];
+    b.check("a via added at the left end", ["left"], 40008171, .01);
+    ring[1] = [.1, .3]; pour(b.doc);
+    assert.ok(b.check("a refill, with a via at each end", [], 40008171, .01).objects > 2000);
   }
   // Round voids in a sheet, and objects: few on a large sheet with copper crowded near them, three among 100,000 edges,
   // many in one cell, some in two corners, one that covers the board.

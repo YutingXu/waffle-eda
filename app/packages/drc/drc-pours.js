@@ -97,11 +97,8 @@ globalThis.WaffleDRCPours = (() => {
     const row = y => Math.min(rows - 1, Math.floor((y - y0) * scale));
     // The largest x at which a ray may still meet an edge (past rounding).
     const right = (ax, bx) => (ax > bx ? ax : bx) + 1e-9 * (1 + Math.abs(ax) + Math.abs(bx));
-    // (a point at no place is in no copper)
-    const placed = (x, y) => Number.isFinite(x) && Number.isFinite(y);
     function start() { n = rows = 0; }
     function add(x, y) {
-      if (!placed(x, y)) return;
       if (n === xs.length) { xs = more(xs, n + 1); ys = more(ys, n + 1); }
       xs[n] = x; ys[n++] = y;
     }
@@ -127,7 +124,7 @@ globalThis.WaffleDRCPours = (() => {
       const end = right(ax, bx);
       if (by < y0 || ay > y1 || end < x0) return false;
       if (n === 1) return true;
-      for (let k = full[row(ay > y0 ? ay : y0)], last = row(by); k <= last; k = full[k + 1])
+      for (let k = row(ay > y0 ? ay : y0), last = row(by); k <= last; k = full[k + 1])
         for (let p = from[k], stop = from[k + 1]; p < stop && X[p] <= end; p++) { looks++; if (Y[p] >= ay && Y[p] <= by) return true; }
       return false;
     }
@@ -140,16 +137,17 @@ globalThis.WaffleDRCPours = (() => {
       for (const ring of read) for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
         const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1], lo = ay < by ? ay : by, hi = ay < by ? by : ay;
         looks++;
-        if (lo === hi || hi < y0 || lo > y1) continue;
+        if (hi < y0 || lo > y1) continue;
         const end = right(ax, bx);
         if (end < x0) continue;
-        for (let k = full[row(lo > y0 ? lo : y0)], last = row(hi); k <= last; k = full[k + 1])
+        for (let k = row(lo > y0 ? lo : y0), last = row(hi); k <= last; k = full[k + 1]) {
+          looks++;
           for (let p = from[k], stop = from[k + 1]; p < stop && X[p] <= end; p++) { looks++; if (crosses(X[p], Y[p], ax, ay, bx, by)) ODD[p] ^= 1; }
+        }
       }
     }
     // The answer for a point given.
     function has(x, y) {
-      if (!placed(x, y)) return false;
       let k = rows && y >= y0 && y <= y1 ? row(y) : -1, a = k < 0 ? 0 : from[k], b = k < 0 ? 0 : from[k + 1];
       const end = b;
       while (a < b) { k = (a + b) >> 1; if (X[k] < x) a = k + 1; else b = k; }
