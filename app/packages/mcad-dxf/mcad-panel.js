@@ -283,7 +283,7 @@ globalThis.WaffleMCADPanel = (() => {
           ctx.strokeStyle = acc; poly(a.outline); ctx.stroke(); for (const c of a.cutouts || []) { poly(c); ctx.stroke(); }
         } else if ((x.kind === "hole-add" || x.kind === "hole-change") && a) {
           ctx.strokeStyle = x.kind === "hole-add" ? ok : acc;
-          if (a.slot) poly(G.WaffleBoardShape.flattenContour(M().slotContour(a.slot[0], a.slot[1], a.d), .01));
+          if (a.slot) poly(G.WaffleBoardShape.flattenContour(MC().slotContour(a.slot[0], a.slot[1], a.d), .01));
           else { ctx.beginPath(); ctx.arc(a.x, a.y, a.d / 2, 0, 2 * Math.PI); }
           ctx.stroke();
         } else if ((x.kind === "keepout-add" || x.kind === "keepout-change") && a) {
@@ -291,7 +291,7 @@ globalThis.WaffleMCADPanel = (() => {
         } else if (b && (x.kind === "hole-remove" || x.kind === "keepout-remove")) {
           ctx.strokeStyle = bad;
           if (b.points) poly(b.points);
-          else if (b.slot) poly(G.WaffleBoardShape.flattenContour(M().slotContour(b.slot[0], b.slot[1], b.d), .01));
+          else if (b.slot) poly(G.WaffleBoardShape.flattenContour(MC().slotContour(b.slot[0], b.slot[1], b.d), .01));
           else { ctx.beginPath(); ctx.arc(b.x, b.y, b.d / 2, 0, 2 * Math.PI); }
           ctx.stroke();
         }

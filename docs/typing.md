@@ -40,7 +40,7 @@ on Linux (`scripts/ci-linux.sh static`). A check takes about 3 seconds.
 | `types/globals.d.ts` | Every `globalThis.WaffleX` global, the native bridge `WaffleHostAPI`, the hand-typed core APIs (`WaffleModelAPI`, `WaffleLazyAPI`, `WaffleIOAPI`, `WaffleConnectivityAPI`) |
 | `types/model.d.ts` | The data model: `Project`, documents (schematic, pcb, panel, drawing), every item kind, library definitions, nets, `Rules`, `Stackup` |
 | `types/gen-globals.py` | Reads each module's exported member names; writes them to a temporary `.d.ts` on every check |
-| `types/typecheck.py` | Runs tsc and judges the output against the baseline |
+| `types/typecheck.py` | Runs tsc over the checked modules and judges the output against the baseline, then runs it over every script for [undefined names](#undefined-names-in-every-script) |
 | `scripts/typecheck.sh` | Finds or installs Node and TypeScript, then runs `types/typecheck.py` |
 | `tests/maintenance/types-model.py` | `model.d.ts` agrees with `app/kernel/model/model.js` and `integrations/vscode/schema/waffle.schema.json` |
 | `tests/maintenance/typing-regressions.cjs` | Tests for the bugs the type check found |
@@ -101,6 +101,25 @@ depend on which file defines a global or when it loads. Each global is declared 
   when a file left `checked` or an `expected` count grew. Without git, or without the file at
   that ref, the comparison is skipped with a note.
 
+## Undefined names, in every script
+
+A name that is not declared in its scope, or is read before it is initialised, stops the code that
+reads it. So `types/typecheck.py` runs tsc a second time over every script in `app/` and `mcp/`
+that Git tracks or would add (`.js`, `.mjs` and `.cjs`, without `vendor/` and `pdfjs/`). It keeps
+only the error codes for such names (`UNDEFINED` in the script). **None is allowed.** The baseline
+is neither read nor written for these codes, also under `--update`, and they no longer count in
+the first pass.
+
+- Each file is its own module here (`moduleDetection: force`), so a top-level function of one
+  script is unknown in the next. The globals in `types/globals.d.ts` and the generated list are
+  known.
+- `HOST_NAMES` in the script lists what a host supplies, by the files that run in it: the browser's
+  file pickers, Node in `mcp/`, the `jsc` helper's shell functions. Add a name there only when
+  that host really has it. Do not declare it in `globals.d.ts`: a common word such as `load`
+  would then pass in every file.
+- The pass cannot see a misspelt name that is also a browser global (`name`, `status`, `open`),
+  a missing member (`WaffleX.typo`), or whether a module has loaded yet.
+
 ## Adding types to a module
 
 1. **Check it.** Add the file to `checked` in `types/baseline.json` and to `files` in
@@ -132,6 +151,7 @@ Conventions:
 
 ## Not checked yet
 
-Mostly the DOM-heavy UI modules (`editor.js`, `workbench.js`, `shell.js`, `print-ui.js`, `dock.js`,
-`palette.js`...). They build objects incrementally and pass DOM nodes through untyped helpers,
-so most of their reports are false positives until helpers like `el()` are typed.
+The files outside `checked` are only searched for undefined names. They are mostly the DOM-heavy
+UI modules (`editor.js`, `workbench.js`, `shell.js`, `print-ui.js`, `dock.js`, `palette.js`...).
+They build objects incrementally and pass DOM nodes through untyped helpers, so most of their
+reports are false positives until helpers like `el()` are typed.
