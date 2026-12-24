@@ -143,8 +143,9 @@ globalThis.WaffleDRCCerts = (() => {
       return p;
     }
     // Takes the dead pairs out of the lists, CHUNK features at a time. The store is whole after each step, so it may be
-    // edited between two, or the rest left for another sweep.
-    const sweepDue = () => dead >= 4096 && dead > PA.n / 8;
+    // edited between two, or the rest left for another sweep. It is due, in idle time, when over an eighth of the rows
+    // are dead. Edits that leave no idle time let go more: update() sweeps when over half are, so the rows stay bounded.
+    const deadOver = part => dead >= 4096 && dead > PA.n * part, sweepDue = () => deadOver(1 / 8);
     function* sweep() {
       for (let f = 0; f < HEAD.n && dead; f++) {
         for (let p = HEAD.at(f), last = -1, next; p >= 0; p = next) {
@@ -340,6 +341,7 @@ globalThis.WaffleDRCCerts = (() => {
     let tiesChanged = false;
     function update(changed, items) {
       const t = performance.now(), was = {...stats};
+      if (deadOver(1 / 2)) for (const _ of sweep());
       tiesChanged = false;
       lettering = T?.lettering();
       for (const id of changed) {

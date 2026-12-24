@@ -8,7 +8,7 @@
 // holds the pairs whose boxes are nearer than the largest gap a rule has asked for, no more and no fewer: counted
 // against every pair of the board, and seen by raising every gap to the most it answers after a run of edits. The
 // rows an edit of vias through a plane reads and writes are counted, not timed. Pairs let go are swept between and
-// during the edits; a pair takes 31 bytes; more gaps than a 16-bit place holds are each kept.
+// during the edits, and by the edits when no idle time comes; a pair takes 31 bytes; more gaps than a 16-bit place holds are each kept.
 // Then the real Altium board (PiDP-11) with its imported rules.
 // Run: scripts/test-jsc.sh drc-certs   (or node tests/checks/drc-certs.cjs [edits=240])
 const assert = require("node:assert/strict");
@@ -332,6 +332,8 @@ console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, 
   moves();
   assert.ok(store.pairs() <= grown + 64, "the rows swept are used again: " + store.pairs() + " of " + grown);
   assert.equal(store.size(), features);
+  // (a pair measured again keeps the place of its distance, and so does its row when another pair takes it)
+  assert.ok(store.memory().bytes <= 31 * store.pairs() + 4 * features, "bytes held for " + store.pairs() + " rows after the moves: " + store.memory().bytes);
   assert.ok(store.memory().gaps <= 1 + rules.list.length, "the gaps of the rules in force only: " + store.memory().gaps);
   same(store, doc, defs, rules, "after 400 moves and rule edits");
   console.log("ok - moves and rule edits between sweeps leave the store its size, and its columns are not copied as it is built");
@@ -359,6 +361,28 @@ console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, 
   }
   assert.ok(steps > 3, "steps of the sweeps: " + steps);
   console.log("ok - a sweep in steps, with edits between them or left partway, changes no result");
+}
+
+{
+  // A sweep is due when over an eighth of the rows are dead, not at 4,096 of them on a large board. Without one, edits
+  // sweep by themselves and the rows stay bounded. Each via of a row has a pair with the next; an edit moves one in 32,
+  // the same each time, so no edit takes the dead pairs out of the lists of those beside them.
+  const N = 40000, doc = Waffle.sheet("pcb", "Let go"), defs = new Map(), rules = R.defaults();
+  doc.items = Array.from({length: N}, (_, i) => ({id: "v" + i, kind: "via", x: i * .5, y: 0, diameter: .4, drill: .2, layer: "Multi", net: "N" + i % 3}));
+  const store = C.create(doc, defs, rules), live = store.pairs(), moved = new Map(doc.items.filter((_, i) => i % 32 === 1).map(i => [i.id, i]));
+  let early = 0, rows = 0;
+  const edit = () => {for (const i of moved.values()) i.y = i.y ? 0 : .01; store.update(moved.keys(), moved); return store.memory().dead;};
+  for (let dead = 0; !store.sweepDue();) {
+    dead = edit();
+    assert.equal(store.sweepDue(), dead > store.pairs() / 8, dead + " dead of " + store.pairs() + " rows");
+    if (dead >= 4096 && !store.sweepDue()) early++;
+  }
+  assert.ok(early > 0, "4,096 dead pairs before a sweep is due");
+  for (let n = 0; n < 60; n++) {edit(); rows = Math.max(rows, store.pairs());}
+  assert.ok(rows <= 2 * live + 2 * moved.size, "rows held after edits without idle time: " + rows + " for " + live + " pairs");
+  assert.equal(store.memory().live, live);
+  same(store, doc, defs, rules, "edits without idle time");
+  console.log("ok - edits without idle time hold at most " + rows + " rows for " + live + " pairs, and a sweep is due at an eighth");
 }
 
 {
