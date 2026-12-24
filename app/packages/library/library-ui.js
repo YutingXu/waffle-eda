@@ -1168,7 +1168,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     noticeSlot.hidden = true;
 
     const searchWrap = k.search({
-      placeholder: "Search families, components, packages",
+      placeholder: "Search the library",
       label: "Search the library",
       onInput: () => { cancelIntent(); P.selected = null; render("results"); }
     });

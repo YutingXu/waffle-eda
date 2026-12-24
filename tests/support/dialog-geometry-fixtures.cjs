@@ -312,6 +312,9 @@ function cases(page) {
       async open() {
         const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
+        // The preset with the widest dimensions, so the tolerance fields show whether they have room for them.
+        await family.fill("PLCC-52");
+        await target.getByRole("option", {name:/^PLCC-52/}).click();
         await family.press("ArrowDown");
         await target.getByRole("option").first().waitFor();
         await assertMeasures(target);

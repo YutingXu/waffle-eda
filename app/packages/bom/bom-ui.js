@@ -20,7 +20,7 @@ globalThis.WaffleBOMUI = (() => {
     catch { return {}; }
   }
   function savePrefs(v) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(v)); } catch {} }
-  const DEFAULT_WIDTH = {line: 54, status: 110, comment: 150, description: 220, designator: 170, footprint: 150, libref: 120, quantity: 72,
+  const DEFAULT_WIDTH = {line: 58, status: 110, comment: 150, description: 220, designator: 170, footprint: 150, libref: 120, quantity: 72,
     manufacturer: 130, mpn: 180, supplier: 110, supplierPn: 140, stock: 80, price: 80, lifecycle: 90, dnp: 56, document: 150};
   const SEVERE = new Set(["duplicate", "out-of-stock", "obsolete", "eol"]);
   const DNP_HELP = "DNP means do not populate: the part stays in the design but is not fitted on the assembled board, so it is left out of the lines. " +

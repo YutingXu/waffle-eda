@@ -194,9 +194,9 @@ globalThis.WafflePartChoices = (() => {
 
     const form = el("form", null, "pc-add-form");
     const fields = [
-      ["mpn", "pc-in-mpn", "MPN (e.g. RC0603FR-0710KL)", "Manufacturer part number", "120"],
+      ["mpn", "pc-in-mpn", "MPN", "Manufacturer part number", "120"],
       ["manufacturer", "pc-in-mfr", "Manufacturer", "Manufacturer", "120"],
-      ...(compact ? [] : [["supplier", "pc-in-sup", "Supplier", "Supplier", "80"], ["supplierPn", "pc-in-sku", "Supplier SKU", "Supplier part number", "120"]])
+      ...(compact ? [] : [["supplier", "pc-in-sup", "Supplier", "Supplier", "80"], ["supplierPn", "pc-in-sku", "SKU", "Supplier part number", "120"]])
     ];
     const inputs = Object.fromEntries(fields.map(([k, cls, placeholder, aria, maxlength]) =>
       [k, el("input", null, "ui-field " + cls, {type: "text", placeholder, "aria-label": aria, maxlength})]));

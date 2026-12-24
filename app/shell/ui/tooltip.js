@@ -16,7 +16,7 @@ globalThis.WaffleTooltip = (() => {
   const labels = new WeakMap(), descriptions = new WeakMap(), boxes = new WeakMap(), cleanups = new WeakMap();
   // Controls, and the hosts whose text cut short shows in full when they have no tooltip of their own (lazy.js).
   const {interactive, controls, hosts, quiet, held} = G.WaffleLazy.tooltipTargets;
-  const unseen = "svg, .ui-shortcut, .visually-hidden, .sr-only, [hidden]", unread = unseen + ", [aria-hidden=true]";
+  const unseen = "svg, .visually-hidden, .sr-only, [hidden]", unread = unseen + ", [aria-hidden=true]:not(.ui-shortcut-step)";
   const disabled = ":disabled, [aria-disabled=true]", lettering = /[\p{L}\p{N}]/u;
   const halo = 8, slop = 4;
   let trigger, visible, timer, warmUntil = 0, touch, spatial, following;
@@ -63,22 +63,33 @@ globalThis.WaffleTooltip = (() => {
   function label(element) {
     return element.getAttribute("data-tooltip-label") || element.getAttribute("data-tooltip") || "";
   }
+  const keycap = node => node.parentElement?.closest(".ui-shortcut-cap");
   // The boxes a text node is drawn in, or null when it is not drawn (hidden, display:none) or sits inside `skip`.
+  // The Mac app draws a keycap's glyph over its hidden text, so a key is drawn when its cap is.
   function drawn(node, skip) {
-    const parent = node.parentElement, d = docOf(node) || doc, css = winOf(d).getComputedStyle || getComputedStyle;
+    const parent = keycap(node) || node.parentElement, d = docOf(node) || doc, css = winOf(d).getComputedStyle || getComputedStyle;
     if (!parent || parent.closest(skip) || css(parent).visibility !== "visible") return null;
     const range = d.createRange();
     range.selectNodeContents(node);
     const rects = [...range.getClientRects()].filter(rect=>rect.width && rect.height);
     return rects.length ? rects : null;
   }
+  // The text nodes of root that are drawn, in order, with their boxes. A key that stands in a sentence reads with it;
+  // the shortcut that ends a control's label (a menu entry, a button) does not.
+  function runs(root, element, skip) {
+    const walker = (docOf(root) || doc).createTreeWalker(root,NodeFilter.SHOW_TEXT), found = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const rects = drawn(node,skip);
+      if (rects) found.push({node,rects,cap:keycap(node)});
+    }
+    if (element.matches(controls)) while (found.at(-1)?.cap) found.pop();
+    return found;
+  }
   // Each word of element's text that is drawn, with the box that cuts it short (null while it shows whole).
   function words(element) {
-    const d = docOf(element) || doc, w = winOf(d), css = w.getComputedStyle || getComputedStyle;
-    const walker = d.createTreeWalker(element,NodeFilter.SHOW_TEXT), found = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const rects = lettering.test(node.textContent) && drawn(node,unseen);
-      if (!rects) continue;
+    const css = winOf(element).getComputedStyle || getComputedStyle, found = [];
+    for (const {node,rects} of runs(element,element,unseen)) {
+      if (!lettering.test(node.textContent)) continue;
       const parent = node.parentElement;
       let cut = null;
       for (let clip = parent; !cut && element.contains(clip); clip = clip.parentElement) {
@@ -101,11 +112,10 @@ globalThis.WaffleTooltip = (() => {
   let ink;
   function clipped(element) {
     if (!element.matches(hosts) || element.matches("input, textarea, [contenteditable]") || element.closest(quiet)) return "";
-    const d = docOf(element) || doc;
     if (element.localName === "select") {
       const text = element.multiple || element.size > 1 ? "" : element.selectedOptions[0]?.label.trim() || "";
       if (!lettering.test(text) || !element.clientWidth) return "";
-      const css = (winOf(d).getComputedStyle || getComputedStyle)(element);
+      const css = (winOf(element).getComputedStyle || getComputedStyle)(element);
       ink ||= doc.createElement("canvas").getContext("2d");
       ink.font = [css.fontStyle, css.fontWeight, css.fontSize, css.fontFamily].join(" ");
       const room = element.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
@@ -118,12 +128,9 @@ globalThis.WaffleTooltip = (() => {
       if (title && !boxes.includes(title)) boxes.push(title);
       boxes.push(box);
     }
-    return boxes.map(box => {
-      const walker = d.createTreeWalker(box,NodeFilter.SHOW_TEXT);
-      let text = "";
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (drawn(node,unread)) text += node.textContent;
-      return text.replace(/\s+/g," ").trim();
-    }).filter(Boolean).join(" · ");
+    // A key reads as it is drawn, its caps one space apart.
+    const said = ({node,cap}) => (cap && (cap.previousElementSibling || cap.parentElement.previousElementSibling) ? " " : "") + node.textContent;
+    return boxes.map(box => runs(box,element,unread).map(said).join("").replace(/\s+/g," ").trim()).filter(Boolean).join(" · ");
   }
   // What the tooltip says for element: its own tooltip unless its label already shows whole, else its cut text.
   // A tooltip that only repeats a fully visible label stays hidden. A menu entry's title (context-menu.js marks it

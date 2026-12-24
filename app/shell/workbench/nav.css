@@ -136,6 +136,10 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nets-table th.nets-col-nodes {width:52px}
 .nets-table th.nets-col-length {width:58px}
 .nets-table th.nets-col-unrouted {width:68px}
+/* On a board in a narrow panel the class gives its room to the net's name; Net class above still filters by it. The
+   column stays in the table, 0 px wide, so rows that span the table keep their span. */
+.nets-scroll {container-type:inline-size}
+@container (max-width:280px) {.nets-table:has(th.nets-col-length:not([hidden])) :is(th,td).nets-col-cls {visibility:hidden;width:0;padding:0}}
 .nets-table tbody tr:hover td {background:var(--hover)}
 .nets-table tbody tr[aria-selected=true] td {background:var(--selection);color:var(--selection-ink)}
 .nets-table tbody tr.is-lit td.nets-col-name {font-weight:600;color:var(--accent-text)}

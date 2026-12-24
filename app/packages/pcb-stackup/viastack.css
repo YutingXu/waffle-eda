@@ -7,6 +7,7 @@
 .vs-msgs {display:flex;flex-direction:column;gap:var(--s-6)}
 .vs-title-row {display:flex;align-items:center;gap:var(--s-8);margin-block-end:var(--s-12)}
 .vs-title-row > .ui-field {flex:1 1 auto;min-width:0}
+.vs-title-row > .ui-button {flex:none}
 .vs-svg {display:block;width:100%;height:auto;max-height:300px}
 /* "Top-Mid-Bot" is one word: its segment keeps it on one line. */
 .vs-modes {white-space:nowrap}
@@ -21,6 +22,10 @@
 .vs-svg .vs-open {fill:var(--sheet)}
 .vs-svg .vs-legend {fill:var(--sheet-ink);font:var(--fs-10) var(--font-ui)}
 .vs-metrics {--ui-stat-cols:3}
+/* Beside the template tree, the stack's fields leave the drawing room for its title and stats; the pad stack's
+   segments share their narrower row by their words. */
+.vs-lib {--ui-workspace-side:364px}
+.vs-lib .vs-modes > .ui-segment {flex-basis:auto}
 /* The template tree resizes from the side list's edge. */
 .vs-nav {position:relative}
 .vs-splitter {position:absolute;inset-block:0;inset-inline-end:-1px}

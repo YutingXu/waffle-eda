@@ -122,7 +122,7 @@ globalThis.WaffleConstraintsView = (() => {
         if (p.sort.key === c.key) b.dataset.dir = p.sort.dir < 0 ? "▼" : "▲";
         const rs = el("span", null, "ui-sheet-resize"); rs.dataset.key = c.key;
         th.append(b, rs); tr.append(th);
-        const fth = el("th"), input = el("input", null, "ui-sheet-filter ui-field"); input.dataset.key = c.key; input.value = p.filters[c.key] || ""; input.placeholder = c.key === "status" ? "Fail / pass" : "Filter";
+        const fth = el("th"), input = el("input", null, "ui-sheet-filter ui-field"); input.dataset.key = c.key; input.value = p.filters[c.key] || ""; input.placeholder = "Filter";
         input.setAttribute("aria-label", "Filter " + c.label); fth.append(input); fr.append(fth);
       }
       thead.replaceChildren(tr, fr);

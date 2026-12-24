@@ -199,7 +199,7 @@ async function preferences(page, session, profile, report, save) {
       const items = await G.fields(page, session, scope), geometry = await G.preferenceGeometry(page);
       const fieldText = await G.measureFieldText(page, session, scope);
       const {census, metrics:coverage} = await fieldCoverage(scope,fieldText);
-      const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...geometry.result, ...await G.keyListGeometry(scope), ...await G.viewportGeometry(dialog)];
+      const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...geometry.result, ...await G.keyListGeometry(scope), ...await G.viewportGeometry(dialog), ...await G.cutText(scope)];
       const visit = repeat ? (report.preferenceStates ||= []) : report.preferences;
       visit.push({id:entry.id, name:entry.title, state, fields:items.length, rows:geometry.rows, groups:geometry.groups,
         renderProblems, fieldText, census, measurements, failures:G.failures(measurements)});
@@ -640,7 +640,7 @@ async function auditDialogs(page, session, report, action, context, original) {
       const fieldText = await G.measureFieldText(page, session, locator);
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
       const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
-      measurements.push(...await G.sectionHeads(locator), ...await G.tableGeometry(locator));
+      measurements.push(...await G.sectionHeads(locator), ...await G.tableGeometry(locator), ...await G.cutText(locator));
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});
@@ -904,7 +904,7 @@ async function run(browser, options = {}) {
   let failures = 0, firstFailure;
   for (const report of reports) {
     const metrics = [...report.preferences, ...(report.preferenceStates || []), ...(report.narrowPreferences || []), ...report.dialogs]
-      .flatMap(row => row.failures.filter(metric => !G.allowedClip(row.name, metric))
+      .flatMap(row => row.failures.filter(metric => !G.allowedCut("dialogs", row.name, metric))
         .map(metric => ({...metric, surface:row.name, action:row.action, context:row.context})));
     const [metric] = [...metrics, ...report.shortcutFailures, ...report.strays];
     const [unreached] = exhaustive ? report.unreachedSites : [];
@@ -925,14 +925,14 @@ async function run(browser, options = {}) {
         `${site.source}:${site.line}`).join(", ")}`);
     }
   }
-  // Clipped field allow-list (#528): an exhaustive run fails on an entry that no longer clips, so the list shrinks.
+  // Cut-text leftovers (#528): an exhaustive run fails on an entry that is no longer cut, so the list shrinks.
   if (exhaustive) {
-    const stale = G.staleClippedFields(reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
+    const stale = G.staleCuts("dialogs", reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
       ...(report.narrowPreferences || []), ...report.dialogs]));
     if (stale.length) {
-      console.error(`Clipped fields no longer clipped; remove them from CLIPPED_FIELDS: ${JSON.stringify(stale)}`);
+      console.error(`No longer cut; remove them from CUT_LEFTOVERS: ${JSON.stringify(stale)}`);
       failures += stale.length;
-      firstFailure ||= `stale clipped field ${stale[0].join(" / ")}`;
+      firstFailure ||= `stale cut-text leftover ${stale[0].join(" / ")}`;
     }
   }
   assert.equal(failures, 0, `dialog geometry ${firstFailure || "shortcuts and inventory coverage"}`);

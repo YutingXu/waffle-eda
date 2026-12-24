@@ -262,29 +262,91 @@ function fieldClipResults(items) {
     value:item.value, text:item.text.width, room:item.valueWidth}));
 }
 
-// Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
-// as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
-const CLIPPED_FIELDS = [
-  ["Bill of materials · Reference", "Filter Line #"],
-  ["Bill of materials · Sensor interface", "Filter Line #"],
-  ["Bill of materials · Sensor interface", "Manufacturer part number"],
-  ["Bill of materials · Sensor interface", "Supplier part number"],
-  ["Constraint manager", "Filter Status"],
-  ["Panelize", "Check against"],
-  ["To-do list", "Linked object"],
-];
-const clipKey = (surface, label) => JSON.stringify([surface, label]);
-const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));
+// Text still cut for other causes (issue 528), as [surface, field, box or cut text, reason], for each walk. The lists
+// can only shrink: a full run fails on an entry that it no longer sees cut.
+const CUT_LEFTOVERS = {
+  dialogs:[
+    ["Apply fab profile · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
+    ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
+    ["Extensions", ".ui-row-detail / Waffle samples · 1.0.0", "the unpacked extension's own tooltip hides the cut text"],
+    ["Panelize", "Check against", "a long option; its tooltip shows it in full"],
+    ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],
+  ],
+  docks:[
+    ["Dock · calculators at 1024", "Layer", "a long option; its tooltip shows it in full"],
+    ["Drawing · sheet and title block", "Sheet 1 orientation", "two selects share the row; the tooltip shows the option in full"],
+    ["Panel · selected board cell", "Board in this cell", "a long board name; its tooltip shows it in full"],
+    ["Schematic · generic resistor", "E-series", "a long option at 1280 px; its tooltip shows it in full"],
+    ["Schematic · generic resistor", "Description value", "a long value scrolls inside its field"],
+  ],
+};
+const CUT_KINDS = new Set(["field value clipped", "cut text missing from its tooltip", "cut text squeezed out of view"]);
+const cutEntry = (surface, metric) => entry => CUT_KINDS.has(metric.kind) && metric.actual > TOLERANCE &&
+  entry[0] === surface && [metric.box, metric.label].includes(entry[1]);
 
-function allowedClip(surface, metric) {
-  return metric.kind === "field value clipped" && clippedAllowed.has(clipKey(surface, metric.label));
+function allowedCut(walk, surface, metric) {
+  return CUT_LEFTOVERS[walk].some(cutEntry(surface, metric));
 }
 
-// The allow-list entries that no surface in these rows measured as clipped.
-function staleClippedFields(rows) {
-  const seen = new Set(rows.flatMap(row => (row.measurements || []).filter(metric => metric.kind === "field value clipped" &&
-    metric.actual > TOLERANCE).map(metric => clipKey(row.name, metric.label))));
-  return CLIPPED_FIELDS.filter(([surface, label]) => !seen.has(clipKey(surface, label)));
+// The leftovers that no surface in these rows measured as cut.
+function staleCuts(walk, rows) {
+  return CUT_LEFTOVERS[walk].filter(entry => !rows.some(row => row.measurements?.some(metric => cutEntry(row.name, metric)(entry))));
+}
+
+// Cut text (#528). Text that its box cuts short in the inline direction shows in full on hover: the tooltip owner
+// returns all of it, with the keys that stand in it as they are drawn. It also keeps 24 px of itself in view, except
+// in a dialog's status line, which gives way to the actions down to nothing (docs/ui-library.md, Dialogs). A box at
+// most 1 px wide hides its text for good, and a field's own text belongs to the clipped-field measurement above.
+const CUT_TEXT_ROOM = 24;
+
+function measureCutText(root, room) {
+  const {hosts, controls, quiet} = WaffleLazy.tooltipTargets, own = "[title],[data-tooltip],[data-tooltip-label]";
+  const plain = text => text.replace(/\s+/g, " ").trim();
+  // The drawn text of a box, with the keys in it: one space between the caps of a key sequence.
+  const drawn = (box, keys) => {
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let text = "";
+    while (walker.nextNode()) {
+      const parent = walker.currentNode.parentElement;
+      if (parent.closest("svg,[hidden],.visually-hidden,.sr-only,[aria-hidden=true]:not(.ui-shortcut-step)") || !parent.checkVisibility({visibilityProperty:true})) continue;
+      const cap = parent.closest(".ui-shortcut-cap");
+      if (!cap) text += walker.currentNode.data;
+      else if (keys) text += (cap.previousElementSibling || cap.parentElement.previousElementSibling ? " " : "") + walker.currentNode.data;
+    }
+    return plain(text);
+  };
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), seen = new Set(), result = [];
+  while (walker.nextNode()) {
+    const run = walker.currentNode, parent = run.parentElement;
+    if (!/[\p{L}\p{N}]/u.test(run.data) || parent.closest(`${quiet},svg,script,style,option,textarea,[hidden],.visually-hidden,.sr-only`) ||
+        !parent.checkVisibility({visibilityProperty:true, opacityProperty:true})) continue;
+    const range = document.createRange(); range.selectNodeContents(run);
+    const rects = [...range.getClientRects()].filter(rect => rect.width && rect.height);
+    for (let box = parent; rects.length && root.contains(box); box = box.parentElement) {
+      const overflow = getComputedStyle(box).overflowX, left = box.getBoundingClientRect().left + box.clientLeft;
+      if (overflow === "visible" || !box.clientWidth) continue;
+      if (!rects.some(rect => rect.left < left - 1 || rect.right > left + box.clientWidth + 1)) continue;
+      // Text beyond a scrolling box is a scroll away, not cut.
+      if (/auto|scroll/.test(overflow) || box.clientWidth <= 1 || seen.has(box)) break;
+      seen.add(box);
+      const host = parent.closest(own) || parent.closest(hosts), said = host ? plain(WaffleTooltip.text(host)) : "";
+      const says = text => said.toLowerCase().includes(text.toLowerCase());
+      // A key at the end of a control's label is its shortcut, not a part of the label.
+      const text = drawn(box, true), full = says(text) || !!host?.matches(controls) && says(drawn(box, false));
+      const where = box.className ? "." + box.classList[0] : `${box.parentElement.className ? "." + box.parentElement.classList[0] + " " : ""}${box.localName}`;
+      const label = `${where} / ${text}`;
+      result.push({kind:"cut text missing from its tooltip", label, box:where, said, actual:Number(!full), expected:0});
+      if (!box.closest(".ui-dialog-status")) result.push({kind:"cut text squeezed out of view", label, box:where, room:box.clientWidth,
+        actual:Math.max(0, room - box.clientWidth), expected:0});
+      break;
+    }
+  }
+  return result;
+}
+
+async function cutText(scope) {
+  await scope.evaluate(() => WaffleLazy.need("WaffleTooltip"));
+  return scope.evaluate(measureCutText, CUT_TEXT_ROOM);
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {
@@ -721,4 +783,4 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, tableGeometry, allowedClip, staleClippedFields};
+  sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts};
