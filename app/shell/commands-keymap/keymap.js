@@ -922,9 +922,10 @@ globalThis.WaffleKeymap = (() => {
   const effective=id=>rowsOf(id).filter(x=>x.key);
   const chords=x=>{try{return expand(parse(x.key),x.anyShift);}catch{/* silent: probe: build() reports a key that cannot be read */return [];}};
   let system=null;
+  // Which key of a sequence the system takes: its place, or -1.
   const taken=x=>{
     system??=new Set((RESERVED[mac?"mac":linux?"linux":""]||[]).map(key=>expand(parse(key))[0][0]));
-    return !!chords(x)[0]?.some(chord=>system.has(chord));
+    return (chords(x)[0]||[]).findIndex(chord=>system.has(chord));
   };
   // The keys a set gives a command, before the user's changes, with the rows that only say which key 0.8.7 had here.
   function base(id,preset=presetName){
@@ -933,7 +934,7 @@ globalThis.WaffleKeymap = (() => {
     let list=P.lists.get(id);
     if(!list){
       list=given(id,P);
-      if(list.length>1)list=[...list].sort((a,b)=>taken(a)-taken(b));
+      if(list.length>1)list=[...list].sort((a,b)=>(taken(a)>=0)-(taken(b)>=0));
       P.lists.set(id,list);
     }
     return list;
@@ -1154,8 +1155,8 @@ globalThis.WaffleKeymap = (() => {
       if(more?more>0?hides(r,mine):hides(mine,r):clash(mine,r))(more?more>0?longer:shorter:same).push(r);
     }
     const title=r=>r.command.title.replace(/…$/,""),row=r=>display(r.key,true)+" ("+title(r)+")";
-    const name=display(key,true),first=displayParts(key,true)[0],titles=[...new Set(same.map(title))],more=titles.length-1;
-    if(taken(mine))problems.push((mac?"macOS":"The Linux desktop")+" keeps "+first+" for itself.");
+    const name=display(key,true),at=taken(mine),titles=[...new Set(same.map(title))],more=titles.length-1;
+    if(at>=0)problems.push((mac?"macOS":"The Linux desktop")+" keeps "+displayParts(key,true)[at]+" for itself.");
     if(titles.length)problems.push(name+" also runs "+titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"")+".");
     if(longer.length)problems.push(name+" is hidden by "+(longer.length>1?longer.length+" sequences, such as ":"the sequence ")+row(longer[0])+".");
     if(shorter.length)problems.push(name+" hides "+row(shorter[0])+(shorter.length>1?" and "+(shorter.length-1)+" more":"")+".");
@@ -1287,11 +1288,16 @@ globalThis.WaffleKeymap = (() => {
   const current=id=>effective(id).map(x=>({key:x.key,when:x.when||"",press:x.press}));
   // `press`: the same keys as 0.8.7 reads them (chordFromEvent), where that differs.
   function addBinding(id,key,when,press){commit(()=>setKeys(id,[...current(id),{key,when:when??"",press}]));}
-  // `row` is one of the command's bindings, {key, when}. Another window may have taken it away meanwhile.
-  function editBinding(id,row,edit){commit(()=>{const list=current(id),i=list.findIndex(x=>sameKey(x,row));edit(list,i<0?list.length:i,list[i]);setKeys(id,list);});}
-  function replaceBinding(id,row,key,when,press){editBinding(id,row,(list,i)=>{list[i]={key,when:when??row.when,press};});}
-  function removeBinding(id,row){editBinding(id,row,(list,i)=>list.splice(i,1));}
-  function setWhen(id,row,when){editBinding(id,row,(list,i,own)=>{if(own)own.when=String(when||"");});}
+  // `row` is one of the command's bindings, {key, when}. False, and nothing changes, when it has none like it now: another
+  // window may have taken it away. (Made again on that window's map, a new key is added all the same.)
+  function editBinding(id,row,edit){
+    let found;
+    commit(()=>{const list=current(id),i=list.findIndex(x=>sameKey(x,row));found??=i>=0;if(found){edit(list,i<0?list.length:i,list[i]);setKeys(id,list);}});
+    return found;
+  }
+  function replaceBinding(id,row,key,when,press){return editBinding(id,row,(list,i)=>{list[i]={key,when:when??row.when,press};});}
+  function removeBinding(id,row){return editBinding(id,row,(list,i)=>list.splice(i,1));}
+  function setWhen(id,row,when){return editBinding(id,row,(list,i,own)=>{if(own)own.when=String(when||"");});}
   // `keysFrom` says whose keys the command brings, where they are not Waffle's own: those of the "user" (a macro's shortcut)
   // win over a set's, as any key the user set, and those of an "extension" stay beside a set's, listed as a clash.
   // `owner` names the extension or macros it comes from: they cannot take a command that is not theirs. A key that cannot

@@ -572,7 +572,7 @@ reg.dispose();assert.equal(KM.resolve("Alt+H",pcb),null);
   const one=KM.registerCommand({id:"ext.own",title:"One",owner:"acme.ext"}),two=KM.registerCommand({id:"ext.own",title:"Two",owner:"acme.ext"});
   assert.throws(()=>KM.registerCommand({id:"ext.own",title:"Mine",owner:"other.ext"}),/belongs to acme\.ext/);
   one.dispose();assert.equal(KM.command("ext.own").title,"Two");two.dispose();assert.equal(KM.command("ext.own"),null);
-  for(const [name,key,text] of [["mac","Mod+Q",/^macOS keeps Command\+Q for itself\./],["linux","Alt+F8",/^The Linux desktop keeps Alt\+F8 for itself\./],["","Alt+F8",/^(?!.*keeps)/]]){KM.setPlatform(name);assert.match(KM.checkKey(key).problems.join(" "),text);}
+  for(const [name,key,text] of [["mac","Mod+Q",/^macOS keeps Command\+Q for itself\./],["mac","Mod+K Mod+H",/^macOS keeps Command\+H for itself\./],["mac","Ctrl+Alt+9 F11",/^macOS keeps F11 for itself\./],["linux","Alt+F8",/^The Linux desktop keeps Alt\+F8 for itself\./],["","Alt+F8",/^(?!.*keeps)/]]){KM.setPlatform(name);assert.match(KM.checkKey(key).problems.join(" "),text);}
   KM.setPlatform("");
   // checkKey and the list of clashes agree on every key that the user gives a command.
   for(const p of KM.presets())for(const key of ["P","Mod+Z","Mod+K","Delete","Tab","Space","X X","Mod+Z Y"]){KM.setPreset(p.id);KM.setBindings("toggle-units",[{key}]);

@@ -78,6 +78,36 @@ const {pathToFileURL} = require("node:url");
       assert.equal(await row("toggle-units").locator(".km-when input").inputValue(), "pbc"); assert.match(await status(), /Unknown context “pbc”/); assert.ok((await keys("toggle-units")).includes("F9"));
     });
 
+    // One press of the mouse on another control ends the field, saves it, and does what that control says to the row as it is now.
+    const press = async (target, delay) => { await target.scrollIntoViewIfNeeded(); const b = await target.boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, {delay}); };
+    const typed = async text => { await page.evaluate(() => WaffleKeymap.setBindings("save", [{key: "F9"}])); await page.waitForTimeout(100); await row("save").locator(".km-ctx").click(); await page.keyboard.type(text); };
+    for (const delay of [0, 110]) {
+      const how = delay ? ", with a slow press" : ", with a quick press";
+      await test("a typed context, then × on its key" + how, async () => {
+        await typed("pcb"); await press(row("save").locator(".ui-chip-remove"), delay); await page.waitForTimeout(150);
+        assert.deepEqual(await keys("save"), []); assert.match(await status(), /^Removed F9 from Save/);
+      });
+      await test("a typed context, then a new key" + how, async () => {
+        await typed("pcb"); await press(row("save").locator(".ui-shortcut-edit"), delay); await page.keyboard.press("F8"); await page.keyboard.press("Enter"); await page.waitForTimeout(150);
+        assert.deepEqual(await keys("save"), ["F8 [pcb]"]);
+      });
+      await test("a typed context, then another and back" + how, async () => {
+        await typed("pcb"); await press(row("undo").locator(".km-ctx").first(), delay); assert.equal(await row("undo").locator(".km-when input").count(), 1);
+        await press(row("save").locator(".km-ctx"), delay); const field = row("save").locator(".km-when input"); assert.equal(await field.inputValue(), "pcb");
+        await page.keyboard.press("End"); await page.keyboard.type(" && !placing"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("save"), ["F9 [pcb && !placing]"]);
+      });
+      await test("a typed context, then + of another command" + how, async () => {
+        await typed("pcb"); await press(row("undo").locator(".km-add"), delay); assert.equal(await row("undo").locator(".ui-shortcut-recorder").count(), 1); assert.deepEqual(await keys("save"), ["F9 [pcb]"]);
+      });
+      await test("a typed context, then a category" + how, async () => {
+        await typed("pcb"); const edit = page.locator('.km-cat[data-key="Edit"]'); await press(edit, delay); await page.waitForTimeout(100); assert.equal(await edit.getAttribute("aria-checked"), "true"); assert.deepEqual(await keys("save"), ["F9 [pcb]"]);
+      });
+    }
+    await test("a key that another window took away meanwhile is not changed, and the dialog says so", async () => {
+      await typed(""); await page.keyboard.press("Escape"); await row("save").locator(".ui-shortcut-edit").click(); await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));
+      await page.keyboard.press("F8"); await page.keyboard.press("Enter"); await page.waitForTimeout(100); assert.deepEqual(await keys("save"), ["F7"]); assert.match(await status(), /changed meanwhile/);
+    });
+
     const said = async (id, ...presses) => { await record(id); for (const k of presses) await page.keyboard.press(k); await page.keyboard.press("Enter"); await page.waitForTimeout(80); return status(); };
     await test("a key that starts many sequences is one sentence", async () => {
       const text = await said("toggle-units", "p"); assert.match(text, /\d+ sequences/); assert.ok(text.length < 160, text.length + " characters");
