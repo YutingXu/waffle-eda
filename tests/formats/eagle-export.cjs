@@ -664,3 +664,14 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.deepEqual(imported, reopened, "an EAGLE board reads back from its first save as imported");
 }
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");
+
+// A shelved pour has no copper and EAGLE would fill it, a shelved cutout still cuts the pours, and filled copper that no pour makes is reported.
+{
+  const p = Waffle.project("Pours"), d = p.documents.find(d=>d.kind === "pcb"), ring = x => [[x,0],[x+5,0],[x+5,5],[x,5]];
+  d.items = [{id:"live",x:0},{id:"shelved",x:10,shelved:true},{id:"cutout",x:30,shelved:true,cutout:true}].map(({x,...fields})=>({kind:"polygon",layer:"Top",net:"GND",closed:true,points:ring(x),...fields}));
+  d.pcbDrawing = {annotations:{},pours:[WafflePCBPours.region([ring(20)],"Top","GND")]};
+  const {files,rows} = write(p,undefined,{scope:"document",documentId:d.id});
+  assert.deepEqual(files[0].text.match(/<polygon [^>]*layer="1"[^>]*>/g).map(tag=>/pour="(\w+)"/.exec(tag)[1]).sort(),["cutout","solid"]);
+  assert.deepEqual(rows.filter(r=>r.source.object === "shelved" || r.kind === "Filled copper region").map(r=>[r.kind,r.status,r.count]),
+    [["polygon","dropped",1],["Filled copper region","dropped",1]]);
+}

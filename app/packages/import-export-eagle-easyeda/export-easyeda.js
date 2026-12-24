@@ -111,6 +111,12 @@ globalThis.WaffleEasyEDAExport = (() => {
       names.add(name.toLowerCase());stems.set(d.id,name);
     }
     const add=(kind,status,doc,item,reason,count)=>fidelity?.add(kind,status,{file:doc.sourceName || doc.name || project.name,object:item?.sourceRecord || item?.id || doc.id},reason,count);
+    for (const [n,d] of docs.entries()) {
+      const shelved=d.items.filter(i=>i.kind==="polygon" && i.shelved && !i.cutout), unowned=(d.pcbDrawing?.pours || []).filter(r=>r.polygon==null).length;
+      for (const i of shelved) add(i.kind,"dropped",d,i,"A shelved pour has no copper. EasyEDA has no shelving and would fill it.");
+      if (shelved.length) docs[n]={...d,items:d.items.filter(i=>!shelved.includes(i))};
+      if (unowned) add("Filled copper region","dropped",d,null,"EasyEDA pours are filled again, so filled copper that no polygon pour makes is not written.",unowned);
+    }
     if (scope!=="document") for (const d of project.documents) if (!design(d)) add("Document "+d.kind,"dropped",d,null,"EasyEDA design files contain schematics and boards.");
     const groups=(Array.isArray(options.provenance)?options.provenance:[options.provenance]).filter(Boolean);
     const observed=new Set(groups.flatMap(g=>(g.classRuleDefaults || []).map(r=>r.documentId)));
