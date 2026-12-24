@@ -1,6 +1,8 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
+if (!globalThis.WaffleFormat2Units && typeof require === "function") require("../../kernel/format2/format-2-units.js");
+if (!globalThis.WaffleFormat2Values && typeof require === "function") require("../../kernel/format2/format-2-values.js");
 // The live editor owns visited document projections. The worker owns canonical saved cursors.
 // Native hosts own permissions, coherent read leases and durable multi-file transactions.
 globalThis.WaffleFolderProject = (() => {
@@ -22,6 +24,12 @@ globalThis.WaffleFolderProject = (() => {
     if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x,i) => same(x,b[i]));
     return !Array.isArray(b) && Object.keys({...a,...b}).every(key => same(a[key],b[key]));
   }
+  // A field as the file gives it back. Its writer alone knows the lengths, the angles (rounded, within one turn) and how
+  // an arc is kept.
+  function kept(key, value) {
+    const V = globalThis.WaffleFormat2Values;
+    try { return V.decode(V.encode({[key]:value}))[key]; } catch { return value; }   // (No file holds such a value.)
+  }
   // Puts the fields read from disk into the live object. What is equal stays, and what differs is written where the
   // undo store records it (a field, an object of a list with IDs, a field of a container down to depth), so a step
   // meets only the changes the file really has.
@@ -29,7 +37,7 @@ globalThis.WaffleFolderProject = (() => {
     for (const [key,value] of Object.entries(fields)) {
       const now = live[key];
       if (same(now,value)) continue;
-      if (!depth || !now || !value || typeof now !== "object" || typeof value !== "object" || Array.isArray(now) !== Array.isArray(value)) live[key] = value;
+      if (!depth || !now || !value || typeof now !== "object" || typeof value !== "object" || Array.isArray(now) !== Array.isArray(value)) { if (!same(kept(key,now),value)) live[key] = value; }
       else if (!Array.isArray(value)) update(now,value,depth-1);
       else {
         const held = new Map(now.map(item => [item?.id,item]));
