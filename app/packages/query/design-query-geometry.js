@@ -443,8 +443,9 @@ globalThis.WaffleDesignQueryGeometry = (() => {
         return {item, basis:"placement-origin", features:[K().feature({}, [[item.x, item.y]], 0)]};
       }
       if (mode !== "body") return null;
-      const value = physical(item, {...target, kind:item.kind});
-      return value && {...value, item};
+      // A free pad that is only a hole (a mounting hole) has no land: it is where its hole is.
+      const value = physical(item, {...target, kind:item.kind}) || item.kind === "pad" && physical(item, {...target, kind:"hole"});
+      return value ? {...value, item} : null;
     }
 
     function distance(subject, anchor, limit = Infinity) {

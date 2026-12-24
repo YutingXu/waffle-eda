@@ -68,6 +68,21 @@ async function answerable() {
   U.touch(c.project);
   const fresh = films(c); follow(c);
   assert.equal(fresh, films(c), "the film of an unrecorded board is the film of the board at rest");
+  // A mounting hole placed on its own has no land, only a hole: the rule is measured from the hole.
+  const FROM_HOLE = [rule("clearance", "Wide gap", 1, "object near MH1 within 3 mm", {gap: .9}), GAPS[1]];
+  for (const hole of [{plated: false, holeOnly: true}, {plated: true}]) {
+    const [m, wide] = [FROM_HOLE, [{...GAPS[1], gap: .9}]].map(list => {
+      const b = board(list);
+      b.doc.items.unshift({id: "mh1", name: "MH1", number: "MH1", kind: "pad", layer: "Multi", net: "", x: 30, y: 8, angle: 0, w: 3.2, h: 3.2, shape: "circle", drill: 3.2, ...hole});
+      A.validate(b.project); follow(b); return b;
+    });
+    assert.deepEqual(refill(m).failed, []); refill(wide);
+    // (The pour lies over the hole, so it is itself near it: all it clears, it clears by the wide gap.)
+    assert.equal(area(WaffleCopper.regions(m.doc)), area(WaffleCopper.regions(wide.doc)));
+    assert.deepEqual(stale(m), []); assert.ok(films(m));
+    const checked = R.drc(m.doc, m.defs, R.stored(m.doc, m.project), {project: m.project});
+    assert.equal(checked.complete, true); assert.deepEqual(checked.violations.filter(v => v.type === "clearance"), []);
+  }
   // A pour made within the edit that places it.
   const d = board(); follow(d);
   const host = globalThis.WaffleNavHost, mark = U.mark(d.project);
@@ -227,4 +242,41 @@ function savedWrong() {
   U.reset();
   console.log("ok - copper saved with a measured rule is filled once more, every other stamp stays");
 }
-require("../support/async-suite.cjs")(async () => { savedWrong(); await answerable(); await unanswerable(); mcp(); });
+// Repour All on a worker pool prepares the board's stamp while the pours are solved, before the board has any copper.
+async function pooledStamp() {
+  const saved = {host: globalThis.WaffleNavHost, pools: globalThis.WaffleWorkerPool}, core = PP._internal.core;
+  let jobs = 0;
+  const pool = {size: 2, available: true, run(task) { jobs++; return new Promise((ok, no) => setTimeout(() => { try { ok(core.solve(task)); } catch (e) { no(e); } })); }, stats: () => ({workerMs: 0})};
+  const c = board(); follow(c);
+  let revision = 0;
+  PP.live.reset(); PP.reuse.clear(); PP.live.setMode("manual");
+  try {
+    globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
+    globalThis.WaffleNavHost = {doc: () => c.doc, project: () => c.project, defs: () => c.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); revision++; U.record(c.project); }, derive(fn) { this.edit(fn); }};
+    PP.live.attach(globalThis.WaffleNavHost);
+    const {doc, defs, project} = c, edit = fn => globalThis.WaffleNavHost.edit(fn);
+    const current = (b, when) => { assert.deepEqual(stale(b), [], when); assert.equal(stamped(b), true, when + ": the board's stamp says what the pours' say"); };
+    await PP.repour(doc, defs, {project}, edit, () => {});
+    assert.ok(jobs > 0, "solved on the pool"); assert.equal(area(WaffleCopper.regions(doc)), RIGHT);
+    current(c, "the first Repour All");
+    const p = nativeRoundTrip(project);
+    current({project: p, doc: p.documents.find(d => d.id === doc.id), defs: defsOf(p)}, "reopened");
+  } finally { PP.live.reset(); globalThis.WaffleNavHost = saved.host; if (saved.pools) globalThis.WaffleWorkerPool = saved.pools; else delete globalThis.WaffleWorkerPool; U.reset(); }
+  console.log("ok - Repour All on a pool stamps the board and its pours alike");
+}
+
+// A rule set handed to the check need not be the board's own. The copper is current by the board's rules.
+function givenRules() {
+  const joint = {...tpl.find(t => t.type === "polygonConnect"), id: "joint", name: "Joint", enabled: true, priority: 5, minEntries: 4};
+  const c = board([GAPS[1], joint]);
+  c.doc.items.push({id: "p1", kind: "pad", layer: "Multi", net: "GND", x: 1.6, y: 10, w: 1.6, h: 1.6, drill: .8, shape: "circle", number: "1"});
+  strip(c); refill(c); follow(c); assert.deepEqual(stale(c), []);
+  const own = R.stored(c.doc, c.project), check = rules => R.drc(c.doc, c.defs, rules, {project: c.project}), starved = r => r.violations.filter(v => /^Starved/.test(v.detail || "")).length;
+  assert.equal(starved(check(own)), 1, "the pad at the pour's edge");
+  const given = check({...own, list: [rule("polygonConnect", "Local", 1, NEAR), ...own.list]});
+  assert.equal(given.complete, false); assert.equal(starved(given), 0);
+  assert.ok(given.notes.some(n => /^Thermal relief connections were not checked: Local .*no available geometry/.test(n)), given.notes.join(" "));
+  U.reset();
+  console.log("ok - a check with given rules says which one kept it from the thermal reliefs");
+}
+require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); givenRules(); mcp(); });
