@@ -38,7 +38,7 @@ globalThis.WaffleWorkbench = (() => {
   const wholePixels=(box,label)=>{if(!roundsInCSS)WaffleLazy.need("WaffleWholePixels").then(w=>w.observe(box,label));};
   for(const m of menus)wholePixels(m.firstElementChild);
   const tabs=new Map();
-  let currentId=null, selectDocument=null, activeMenu=null;
+  let currentId=null, selectDocument=null, activeMenu=null, menuBack=null;
   // WebKit forwards a label's click with detail 0; after a press it is still a pointer action.
   const pointerAt=new WeakMap();
   function motionInput(event, targetDoc = document){
@@ -208,14 +208,17 @@ globalThis.WaffleWorkbench = (() => {
   }
   function dismiss(focus=false,instant=false){
     if(!activeMenu)return;
-    const menu=activeMenu;activeMenu=null;menuState(menu,false,instant);
-    if(focus)menu.querySelector("summary").focus();
+    const menu=activeMenu,back=menuBack,at=document.activeElement;activeMenu=menuBack=null;menuState(menu,false,instant);
+    // Opened with a click, the menu gives the keyboard back to the drawing, also when one of its items was chosen.
+    if(focus||back&&(at===document.body||menu.contains(at)))(back||menu.querySelector("summary")).focus();
   }
   function openMenu(menu){
     syncMenuScopes(document.body.dataset.kind);
     const entering=menu!==activeMenu,switching=entering&&!!activeMenu;
-    if(entering)dismiss(false,switching);
-    activeMenu=menu;menuState(menu,true,switching);for(const f of opened)try{f(menu);}catch{}
+    const trigger=menu.querySelector("summary"),opener=globalThis.WaffleShell.opener(trigger);
+    const back=activeMenu?menuBack:opener===trigger?null:opener;
+    menuBack=null;if(entering)dismiss(false,switching);
+    activeMenu=menu;menuBack=back;menuState(menu,true,switching);for(const f of opened)try{f(menu);}catch{}
     if(entering)menuHints(document.body.dataset.kind);
     for (const item of menu.querySelectorAll('[role^="menuitem"]')) item.tabIndex = -1;
     fit(menu.querySelector(".menu-items"));
@@ -695,5 +698,5 @@ globalThis.WaffleWorkbench = (() => {
     if (side && document.body.classList.contains("hide-" + side)) globalThis.WaffleNavHost?.act?.("toggle-" + side);
     return !!side;
   }
-  return {sync,syncExplorer,wholePixels,consumeContextRequest,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  return {sync,syncExplorer,wholePixels,consumeContextRequest,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss,onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

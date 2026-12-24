@@ -1,6 +1,6 @@
 # Getting started with Waffle EDA
 
-This guide takes you from an empty project to fabrication files. Menu paths are shown as **Menu → Item**. Key sequences such as `P` `W` are pressed one key at a time. `Mod` means Ctrl on Windows and Linux and ⌘ on macOS. The full list of keys is in [shortcuts.md](shortcuts.md).
+This guide takes you from an empty project to fabrication files. Menu paths are shown as **Menu → Item**. Key sequences such as `P` `W` are pressed one key at a time. `Mod` means Ctrl on Windows and Linux and ⌘ on macOS. The keys named here are those of the Altium-style set, the default; **Help → Keyboard shortcuts** lists yours if you chose another set or moved a key. The full list of keys is in [shortcuts.md](shortcuts.md).
 
 **Prefer to learn by doing?** **Help → Your first board tutorial** (also on Welcome under **Learn → Your first board · 10 min** and in Quick search) builds the same kind of board interactively in about 10 minutes: an LED, a resistor and a connector, wired with GND and VCC, through ERC, Update PCB, board shape, placement, routing, a GND pour, DRC and fabrication files.
 

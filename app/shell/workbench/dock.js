@@ -1161,9 +1161,8 @@ globalThis.WaffleDock = (() => {
       }
       return true;
     };
-    const key = globalThis.WaffleKeymap?.hintKey("focus-part-next", host?.doc?.()?.kind);
-    const note = el("p", null, "Drag a tab or a panel's title bar to do the same with the mouse.");
-    if (key) note.append(" ", WaffleShortcut.render(key, {variant:"inline"}), " moves focus between panels.");
+    const note = el("p");
+    note.append(...WaffleNavCommon.shortcutParts("Drag a tab or a panel's title bar to do the same with the mouse.[ {focus-part-next} moves focus between panels.]"));
     const rows = el("div");
     rows.append(K.propRow("Panel", which), K.propRow("Move to", where));
     const d = dialog({title: "Move panel", body: [rows, note],
@@ -1245,8 +1244,7 @@ globalThis.WaffleDock = (() => {
     D.body.classList.toggle("dock-zen", now);
     syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
-    const KM = globalThis.WaffleKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
-    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen mode") + " again restores the panels." : "Zen mode off.");
+    info(now ? "Zen mode: [{zen-mode}|Window › Zen mode] again restores the panels." : "Zen mode off.");
     if (now) (host?.canvas?.() || D.getElementById("canvas"))?.focus();
   }
 

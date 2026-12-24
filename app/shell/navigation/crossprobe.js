@@ -661,8 +661,7 @@ globalThis.WaffleCrossProbe = (() => {
         }
       }
       host.setHighlight(net, resolved?.scope || null);
-      const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
-      host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
+      host.info("Net " + net + " highlighted. [{query-clear} or a click|A click] on empty canvas clears it.");
       return true;
     });
   }

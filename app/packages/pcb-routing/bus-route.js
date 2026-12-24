@@ -1380,7 +1380,7 @@ globalThis.WaffleBusRoute = (() => {
         const placedViaCount = placed.mp.reduce((s, p) => s + (p.parts?.length || 1), 0);
         return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + " vias · " + next};
       },
-      addVia() { return {ok: false, message: "Change layer" + layerKeys(" (", " / ", ")") + " to drop a via array under the bus."}; },
+      addVia() { return {ok: false, message: "Change layer[ ({layer-next} / {layer-prev})] to drop a via array under the bus."}; },
       // Ctrl+click: connect the ribbon to the destination pads nearest p, spreading to them; swaps pins to remove crossings.
       complete(p, opt = {}) {
         if (st.done) return {ok: true, done: true};
@@ -1405,8 +1405,8 @@ globalThis.WaffleBusRoute = (() => {
           const multiLoad = loads().length > 1;
           const plans = opt.swap === false || multiLoad ? null : swapPlans(dest, want.map(d => d.pad));
           if (!plans) return {ok: false, crossing: true, message: multiLoad
-            ? "The destination pins on " + (dest[0].ref || "this load") + " are in a different order; intermediate fly-by loads do not swap pins because later loads share the nets. Reorder the bus (Alt+/) at its start."
-            : "The destination pins are in a different order; the bus would cross. Reorder the bus (Alt+/) at its start, or allow pin swaps (Swap group) on " + (dest[0].ref || "the part") + "."};
+            ? "The destination pins on " + (dest[0].ref || "this load") + " are in a different order; intermediate fly-by loads do not swap pins because later loads share the nets. Reorder the bus at its start."
+            : "The destination pins are in a different order; the bus would cross. Reorder the bus at its start, or allow pin swaps (Swap group) on " + (dest[0].ref || "the part") + "."};
           swaps = plans;
           want2pads = want.map(d => ({part: d.part, pad: d.pad}));
           starts = want.map(d => ({at: d.at, r: d.r}));
@@ -1422,7 +1422,7 @@ globalThis.WaffleBusRoute = (() => {
           if (side(sp[sp.length - 1]) < need) {
             let i = sp.length - 2;
             while (i >= 0 && side(sp[i]) < need) i--;
-            if (i < 0) { st.undo.pop(); return {ok: false, message: "The bus is too close to the destination to fan into it; Backspace and finish from further away."}; }
+            if (i < 0) { st.undo.pop(); return {ok: false, message: "The bus is too close to the destination to fan into it; take back a corner and finish from further away."}; }
             const a = sp[i], b = sp[i + 1], t = (side(a) - need) / (side(a) - side(b));
             L.spine = C.simplify([...sp.slice(0, i + 1), [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]]);
             if (L.spine.length < 2) { const u0 = L.u; L.spine = [sp[0], [sp[0][0] + u0[0] * 1e-3, sp[0][1] + u0[1] * 1e-3]]; }
@@ -1431,7 +1431,7 @@ globalThis.WaffleBusRoute = (() => {
         if (swaps.length) swapWorld(want2pads);
         const r = compute(T, true);
         const reachedT = r.spine.length > 1 && dist(r.spine[r.spine.length - 1], T) < 1e-6 && r.status !== "blocked" && r.status !== "violation";
-        if (!reachedT) { restore(st.undo.pop()); restoreScene(); unswapWorld(); return {ok: false, message: r.status === "ok" ? "The bus is too close to the destination to fan into it; Backspace and finish from further away." : "The bus can't reach the destination from here (" + r.status + "). Route closer first."}; }
+        if (!reachedT) { restore(st.undo.pop()); restoreScene(); unswapWorld(); return {ok: false, message: r.status === "ok" ? "The bus is too close to the destination to fan into it; take back a corner and finish from further away." : "The bus can't reach the destination from here (" + r.status + "). Route closer first."}; }
         const spine = C.simplify([...r.spine, g.L]);
         const lines = memberLines(r.L, spine, r.cfg).map(m => ({...m, pts: C.simplify([...m.pts, ...g.paths[m.k].slice().reverse().slice(1)])}));
         const finalRes = {...r, spine, lines};
@@ -1951,29 +1951,16 @@ globalThis.WaffleBusRoute = (() => {
   }
   const tuneMode = {name: "bus tuning", mode: true, edits: true, live: () => !!tunePreview, cancel() { clearTunePreview(); host.info("Tuning discarded."); }}; // editor.js liveTools
   const HINT_KEY = "atrium.busRoute.hint";
-  function busShortcut(action) {
-    const K = globalThis.WaffleKeymap, id = "bus:" + action;
-    const state = K?.stateOf({kind: host.doc().kind, tool: host.tool(), canvas: true, bus: !!host.routeSessionNow?.()?.bus || !!host.liveRoute?.()?.preview?.bus});
-    return K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
-  }
-  // The keys that change the layer of a route, as the active key map has them.
-  function layerKeys(before, between, after) {
-    const keys = ["layer-next", "layer-prev"].map(a => globalThis.WaffleKeymap?.hintFor?.(a, "pcb")).filter(Boolean);
-    return keys.length ? before + keys.join(between) + after : "";
-  }
+  const ROUTING_BUS = {tool: "route", count: 0, bus: true}, busShortcut = action => WaffleKeymap.hintKey("bus:" + action, "pcb", ROUTING_BUS);
   function coach() {
     if (hintShown || typeof document === "undefined") return;
     hintShown = true;
     try { if (globalThis.localStorage?.getItem(HINT_KEY)) return; globalThis.localStorage?.setItem(HINT_KEY, "shown"); } catch { /* private mode */ }
     const anchor = document.getElementById("status"); if (!anchor) return;
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-    const hint = binding => WaffleShortcut.render(binding, {variant:"inline"});
-    box.append("Bus routing: the ribbon follows the cursor. Click anchors · ", hint("Backspace"), " undoes · ", hint("+"), " / ", hint("-"), " change layer with a via array");
-    for (const [action, label] of [["neck", " necks down"], ["via-pattern", " changes the via pattern"], ["reverse", " reverses the order"]]) {
-      const key = busShortcut(action);
-      if (key) box.append(" · ", hint(key), label);
-    }
-    box.append(" · Ctrl+click reaches the next load or finishes · ", hint("Escape"), " ends.");
+    box.append(...WaffleNavCommon.shortcutParts("Bus routing: the ribbon follows the cursor. Click anchors[ · {route-back} undoes][ · {layer-next} / {layer-prev} change layer with a via array]" +
+      "[ · {bus:neck} necks down][ · {bus:via-pattern} changes the via pattern][ · {bus:reverse} reverses the order] · Ctrl+click reaches the next load or finishes · {escape} ends.",
+      {escape:"Escape"}, {kind: "pcb", facts: ROUTING_BUS}));
     const x = uiBtn("Got it", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
     box.append(x); anchor.after(box);
     setTimeout(() => box.remove(), 20000);
