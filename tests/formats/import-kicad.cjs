@@ -907,15 +907,17 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.ok(nearP(arc.arc.c, [3, 5]) && near(arc.arc.r, 3) && arc.arc.ccw === false && near(A.arcSweep(arc.arc), -180), "start, mid, end through the top");
   assert.ok(nearP(arc.points[0], [0, 5]) && nearP(arc.points.at(-1), [6, 5]) && arc.points.some(p => nearP(p, [3, 2])));
   // E: a paste-only pad is an aperture on the paste film, not a copper pad or a pin.
-  const aperture = pads("U1").find(p => p.layer === "Top paste");
+  // Pad 1's paste, grown by a share of each side, is an aperture too: 1 + 2(0.01 + 0.025) by 2 + 2(0.01 + 0.05).
+  const [grown, aperture] = pads("U1").filter(p => p.layer === "Top paste");
+  assert.deepEqual([grown.number, grown.shape, grown.w, grown.h, grown.roundrectRadiusRatio, u1("1").noPaste], ["", "roundrect", 1.07, 2.12, .3, true]);
   assert.deepEqual([aperture.number, aperture.shape, aperture.w, aperture.h, aperture.maskExpansion, aperture.pasteExpansion], ["", "roundrect", .5, .8, undefined, undefined]);
   assert.equal(pads("U1").filter(p => p.layer === "Top").length, 4, "pads 1, 2, 3 and 5 are top copper");
   // Layers: no F.Mask tents the opening; no F.Paste shrinks the paste to nothing.
-  assert.deepEqual([u1("2").tent, u1("2").noPaste, u1("3").tent, u1("3").noPaste, u1("1").tent, u1("1").noPaste], [undefined, true, {top: true}, true, undefined, undefined]);
+  assert.deepEqual([u1("2").tent, u1("2").noPaste, u1("3").tent, u1("3").noPaste, u1("1").tent, u1("1").noPaste], [undefined, true, {top: true}, true, undefined, true]);
   // F: Resolve both the absolute margin and the paste ratio independently at each tier.
-  // The ratio is scaled by the pad's short side (0.05 - 0.1 x 1 = -0.05 for pad 5).
+  // On a square pad the ratio of each side is one margin (0.05 - 0.1 x 1 = -0.05 for pad 5).
   assert.deepEqual(["1", "2", "3", "4", "5"].map(n => u1(n).maskExpansion), [.1, .2, .1, .1, .1]);
-  assert.deepEqual([u1("1").pasteExpansion, u1("5").pasteExpansion, pads("U2")[0].maskExpansion, pads("U2")[0].pasteExpansion], [.035, -.05, .05, .005]);
+  assert.deepEqual([u1("5").pasteExpansion, pads("U2")[0].maskExpansion, pads("U2")[0].pasteExpansion], [-.05, .05, .005]);
   // Before KiCad 9 a local 0 inherits; from KiCad 9 it is an override.
   assert.equal(load(20240108, 0).u1("1").maskExpansion, .05);
   assert.equal(load(20241229, 0).u1("1").maskExpansion, 0);
@@ -934,6 +936,163 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // The pad turns 90 degrees, so the slot runs along the board's X axis: 1.2 long overall, 0.6 wide.
   assert.ok(near(len, .6) && near(slot.a[1], slot.b[1]) && nearP([(slot.a[0] + slot.b[0]) / 2, slot.a[1]], [18, 10]) && near(slot.d, .6), "a horizontal slot at the pad");
   console.log("PASS KiCad roundrect ratios, arc tracks, paste-only pads, mask and paste margins and oval slots");
+}
+
+// ------------------------------------------------------------------ 5c. copper, mask, paste and stackup as KiCad plots them
+// Lands off their hole, holes with a mask opening only, custom pads, pad and via stacks, drawings that open the
+// mask, zone cutouts and zones off copper. With KICAD_CLI set, KiCad's own Gerbers of the board are the judge.
+{
+  const C = require("./gerber-compare.cjs"), os = require("node:os"), cp = require("node:child_process");
+  let serial = 0;
+  const id = () => `(uuid "71000000-0000-4000-8000-${String(++serial).padStart(12, "0")}")`;
+  const part = (ref, x, y, pads, extra = "") => `(footprint "T:${ref}" (layer "F.Cu") ${id()} (at ${x} ${y}) (property "Reference" "${ref}" (at 0 -3 0) (layer "F.Fab") ${id()}) ${extra}
+    ${pads.map(p => `(pad ${p} ${id()})`).join("\n    ")})`;
+  const line = 'stroke (width 0.2) (type solid)';
+  const zone = (layer, net, outlines, fills, extra = "") => `(zone (net ${net}) (net_name "${["", "A", "B"][net]}") (layer "${layer}") ${id()} (hatch edge 0.5) ${extra} (connect_pads ${net === 2 ? "no " : ""}(clearance 0.2)) (min_thickness 0.2)
+    (filled_areas_thickness no) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3) (island_removal_mode 1)) ${outlines.map(o => `(polygon (pts ${o}))`).join(" ")} ${fills.map(o => `(filled_polygon (layer "${layer}") (pts ${o}))`).join(" ")})`;
+  const box = (a, b, c, d) => `(xy ${a} ${b}) (xy ${c} ${b}) (xy ${c} ${d}) (xy ${a} ${d})`;
+  const text = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (paper "A4")
+ (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" power) (2 "B.Cu" signal) (13 "F.Paste" user) (15 "B.Paste" user) (5 "F.SilkS" user) (7 "B.SilkS" user) (1 "F.Mask" user) (3 "B.Mask" user)
+  (17 "Dwgs.User" user) (25 "Edge.Cuts" user) (35 "F.Fab" user) (39 "User.1" user) (57 "User.10" user))
+ (setup (pad_to_mask_clearance 0.05) (tenting (front yes) (back yes)))
+ (net 0 "") (net 1 "A") (net 2 "B")
+ ${part("OFF", 5, 5, ['"1" smd rect (at 0 0 30) (size 3 2) (drill (offset 0.8 0.3)) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "A")', '"2" thru_hole oval (at 5 0 30) (size 3 2) (drill 1 (offset 0.8 0.3)) (layers "*.Cu" "*.Mask") (net 2 "B")'])}
+ ${part("HOLE", 17, 5, ['"" np_thru_hole circle (at 0 0) (size 3 3) (drill 1.5) (layers "*.Mask")', '"" np_thru_hole circle (at 4 0) (size 3 3) (drill 1.5) (layers "F.Mask")', '"" np_thru_hole rect (at 9 0) (size 4 3) (drill 1.5) (layers "*.Mask")',
+    '"9" thru_hole circle (at 14 0) (size 2 2) (drill 1) (layers "*.Mask") (net 1 "A")'])}
+ ${part("PASTE", 5, 11, ['"1" smd rect (at 0 0) (size 3 1) (layers "F.Cu" "F.Mask" "F.Paste") (solder_paste_margin_ratio -0.1)', '"2" thru_hole oval (at 5 0) (size 2 3) (drill oval 1 2) (layers "*.Cu" "*.Mask" "F.Paste") (solder_paste_margin -0.1)',
+    '"" smd rect (at 9 0) (size 2 1) (layers "F.Mask" "F.Paste")', '"4" smd trapezoid (at 13 0) (size 2 1) (rect_delta 0 0.6) (layers "F.Cu" "F.Mask" "F.Paste") (solder_paste_margin_ratio -0.1)'])}
+ ${part("CUSTOM", 25, 11, [`"1" smd custom (at 0 0 45) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "A") (options (clearance outline) (anchor circle)) (primitives (gr_line (start 0 0) (end 2 0) (width 0.4)) (gr_line (start 0 0) (end 0 2) (width 0.4)))`,
+    `"2" smd custom (at 5 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 2 "B") (options (clearance outline) (anchor rect)) (primitives (gr_poly (pts ${box(-1, -1, 1, 1)}) (width 0.2) (fill yes)) (gr_poly (pts ${box(2, -1, 3, 1)}) (width 0) (fill yes)))`])}
+ ${part("LAYERS", 5, 17, ['"1" smd rect (at 0 0) (size 3 2) (layers "F.Cu" "B.Cu" "F.Mask") (net 1 "A")',
+    `"2" thru_hole circle (at 5 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask") (net 2 "B") (padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 1.2 1.2)) (layer "B.Cu" (shape rect) (size 2.5 1.5)))`])}
+ ${part("TIE", 17, 17, ['"1" smd circle (at -0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "A")', '"2" smd circle (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "B")'],
+    `(net_tie_pad_groups "1, 2") (fp_poly (pts ${box(-.5, -.15, .5, .15)}) (stroke (width 0) (type solid)) (fill yes) (layer "F.Cu") ${id()}) (fp_text user "TIE" (at 0 2 0) (layer "F.SilkS" knockout) ${id()} (effects (font (size 1 1) (thickness 0.15))))`)}
+ (gr_line (start 22 17) (end 26 18) (${line}) (layers "F.Cu" "F.Mask") (solder_mask_margin 0.1) ${id()})
+ (gr_poly (pts ${box(28, 16, 31, 18)}) (${line}) (fill yes) (layers "F.Cu" "F.Mask") ${id()})
+ (segment (start 22 20) (end 26 21) (width 0.4) (layers "F.Cu" "F.Mask") (net 1) ${id()})
+ (gr_rect (start 28 20) (end 32 23) (${line}) (radius 1) (fill yes) (layer "F.Cu") ${id()})
+ (gr_line (start 1 39) (end 3 39) (${line}) (layer "Dwgs.User") ${id()}) (gr_line (start 4 39) (end 6 39) (${line}) (layer "User.1") ${id()}) (gr_line (start 7 39) (end 9 39) (${line}) (layer "User.10") ${id()})
+ (via (at 3 22) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (tenting (front no) (back yes)) (net 1) ${id()})
+ (via blind (at 5 22) (size 0.6) (drill 0.3) (layers "F.Cu" "In1.Cu") (net 1) ${id()})
+ (via buried (at 7 22) (size 0.6) (drill 0.3) (layers "In1.Cu" "In2.Cu") (net 1) ${id()})
+ (via micro (at 9 22) (size 0.4) (drill 0.15) (layers "F.Cu" "In1.Cu") (net 1) ${id()})
+ (via (at 11 22) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (filling yes) (capping yes) (net 1) ${id()}
+  (padstack (mode front_inner_back) (layer "Inner" (size 0.5)) (layer "B.Cu" (size 1.2))) (backdrill (size 0.5) (layers "B.Cu" "In2.Cu")))
+ ${zone("F.Cu", 1, [box(2, 26, 18, 37), box(5, 29, 9, 32)], ["(xy 2 26) (xy 18 26) (xy 18 37) (xy 2 37) (xy 2 29) (xy 5 29) (xy 5 32) (xy 9 32) (xy 9 29) (xy 2 29)"], "(priority 1)")}
+ ${zone("F.Cu", 2, [box(4, 28, 28, 34)], [box(18.2, 28, 28, 34), box(5.2, 29.2, 8.8, 31.8)])}
+ ${zone("F.SilkS", 0, [box(30, 26, 38, 30)], [box(30, 26, 38, 30)])}
+ ${zone("F.Mask", 0, [box(30, 32, 38, 34)], [box(30, 32, 33, 34), box(35, 32, 38, 34)])}
+ ${zone("F.Paste", 0, [box(30, 35, 38, 36)], [])}
+ (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1) (type solid)) (radius 2) (fill no) (layer "Edge.Cuts") ${id()}))`;
+  const [read] = I.readSet([file("films.kicad_pcb", text)]), project = projectOf([read]), board = project.documents.find(d => d.kind === "pcb"), defs = defsOf(project);
+  const pads = ref => defs.get(board.items.find(i => i.ref === ref).def).footprint.pads, one = (ref, number, layer) => pads(ref).filter(p => p.number === number && (!layer || p.layer === layer));
+  const size = p => [p.shape, p.w, p.h], c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6), turn = [.8 * c + .3 * s, -.8 * s + .3 * c];
+  // A pad without a hole is where its copper is; a hole stays, and its lands move.
+  const [moved] = one("OFF", "1"), [drilled] = one("OFF", "2");
+  assert.ok(nearP([moved.x, moved.y], turn, 1e-5), "an offset surface pad");
+  assert.deepEqual([drilled.x, drilled.y, drilled.drill], [5, 0, 1]);
+  for (const layer of ["Top", "Mid", "Bottom"]) assert.ok(nearP([drilled.padStack[layer].x - 5, drilled.padStack[layer].y], turn, 1e-5), "the land beside its hole on " + layer);
+  // A hole whose pad names mask layers only has no copper: its size is the opening.
+  const [round, front, square, , ...rest] = pads("HOLE").filter(p => p.number === "" && p.layer === "Multi");
+  assert.equal(rest.length, 0);
+  assert.deepEqual([round, front].map(p => [p.plated, p.w, p.drill, p.maskExpansion, p.tent]), [[false, 1.5, 1.5, .75, undefined], [false, 1.5, 1.5, .75, {bottom: true}]]);
+  assert.deepEqual([square.w, square.tent, ...pads("HOLE").filter(p => / mask$/.test(p.layer)).map(p => [p.layer, ...size(p)])], [1.5, {top: true, bottom: true}, ["Top mask", "rect", 4, 3], ["Bottom mask", "rect", 4, 3]]);
+  assert.deepEqual([one("HOLE", "9")[0].w, one("HOLE", "9")[0].maskExpansion], [2, .05], "a plated hole has copper whichever layers its pad names");
+  // Paste: a share of each side, on a drilled pad, and one opening for each film a pad without copper names.
+  assert.deepEqual(pads("PASTE").filter(p => p.layer === "Top paste").map(size), [["rect", 2.4, .8], ["oval", 1.8, 2.8], ["rect", 2, 1]]);
+  assert.deepEqual(pads("PASTE").filter(p => p.layer === "Top mask").map(size), [["rect", 2, 1]]);
+  assert.equal(one("PASTE", "4")[0].pasteExpansion, -.2, "a trapezoid shrinks all round, by a share of its width");
+  // A custom pad is the copper its anchor and primitives make together, not their hull.
+  const [ell] = one("CUSTOM", "1"), [body, island] = one("CUSTOM", "2"), area = p => Math.abs(p.poly.reduce((sum, q, i) => { const r = p.poly[(i + 1) % p.poly.length]; return sum + q[0] * r[1] - r[0] * q[1]; }, 0) / 2);
+  assert.ok(area(ell) > 2 && area(ell) < 2.4, "two strokes from a round anchor: " + area(ell));
+  assert.ok(near(area(body), 4 + 4 * 2 * .1 + Math.PI * .01, 5e-3) && near(area(island), 2, 1e-6) && nearP([island.x, island.y], [7.5, 0]), "an outline with its line, and a piece apart from the anchor");
+  assert.deepEqual(one("LAYERS", "1").map(p => [p.layer, p.tent]), [["Top", undefined], ["Bottom", {bottom: true}]]);
+  assert.deepEqual(["Top", "Inner 1", "Inner 2", "Bottom"].map(l => size(one("LAYERS", "2")[0].padStack[l])), [["round", 2, 2], ["round", 1.2, 1.2], ["round", 1.2, 1.2], ["rect", 2.5, 1.5]]);
+  const tie = defs.get(board.items.find(i => i.ref === "TIE").def).footprint;
+  assert.deepEqual([tie.netTie, tie.netTieGroups, tie.shapes.find(x => x.kind === "text").inverted], [true, [["1", "2"]], true]);
+  // Drawings and tracks on a mask layer as well open it.
+  const drawn = (kind, layer) => board.items.filter(i => i.kind === kind && i.layer === layer);
+  assert.deepEqual(drawn("track", "Top").map(i => i.maskExpansion).sort(), [.05, .1], "a track by the board's margin, a line by its own");
+  assert.ok(drawn("graphic", "Top mask").some(i => near(i.width, .3) && i.strokeOutline), "a filled drawing opens the mask past its line");
+  const rounded = drawn("graphic", "Top").find(i => i.points.some(p => nearP(p, [28, 21])));
+  assert.ok(rounded.points.length > 8 && !rounded.points.some(p => nearP(p, [28, 20])), "a rectangle with rounded corners");
+  assert.deepEqual(["Mechanical", "Mechanical 32", "Mechanical 10"].map(l => drawn("graphic", l).length), [1, 1, 1], "Dwgs.User, User.1 and User.10 stay apart");
+  // Vias: span, opening, a land and a backdrill of their own.
+  const [open, blind, buried, micro, stack] = board.items.filter(i => i.kind === "via");
+  assert.deepEqual([open, blind, buried, micro].map(v => [v.fromLayer, v.toLayer, v.microvia]), [[undefined, undefined, undefined], ["Top", "Inner 1", undefined], ["Inner 1", "Inner 2", undefined], ["Top", "Inner 1", true]]);
+  assert.deepEqual([open.tent, blind.tent], [{top: false, bottom: true}, {top: true, bottom: true}]);
+  assert.deepEqual([stack.padStack.Bottom.diameter, stack.padStack["Inner 1"].diameter, stack.backdrill.diameter, !!stack.ipc4761], [1.2, .5, .5, true]);
+  // No stackup in the file: KiCad's own, with every copper layer of the board.
+  assert.deepEqual(board.stackup.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Signal"], ["Inner 2", "Plane"], ["Bottom", "Signal"]]);
+  assert.ok(near(board.stackup.layers.reduce((sum, l) => sum + l.thickness, 0), 1.6, 1e-5));
+  // A cutout is its zone's alone: the pour of the other zone fills it.
+  const pours = board.items.filter(i => i.kind === "polygon"), copper = WafflePolygonPour.repourAll(board, defs, {reuse: false, project}).regions;
+  const covers = (net, p) => copper.some(r => r.net === net && WafflePCBPours.contours(r).reduce((odd, xy) => WaffleGeometry.inRing(p, Array.from({length: xy.length / 2}, (_, i) => [xy[2 * i], xy[2 * i + 1]])) ? !odd : odd, false));
+  assert.deepEqual(pours.map(i => [i.net, i.connectStyle, i.viaConnectStyle]), [["A", "relief", "direct"], ["B", "none", "direct"]], "KiCad joins vias to a zone whose pads stay apart");
+  assert.deepEqual([covers("A", [7, 30.5]), covers("B", [7, 30.5]), covers("A", [12, 30.5]), covers("B", [12, 30.5])], [false, true, true, false]);
+  // Zones off copper are their stored fill, as artwork.
+  assert.deepEqual([drawn("graphic", "Silk").length, drawn("graphic", "Top mask").filter(i => !i.strokeOutline).length], [1, 2]);
+  assert.ok(board.notes.some(n => /^3 stored zone fill\(s\) on non-copper layers imported as artwork \(Top Solder 2, Top Overlay 1\)|^3 stored zone fill\(s\).*\(Top Overlay 1, Top Solder 2\)/.test(n)), "the kept fills, per layer");
+  assert.ok(board.notes.some(n => /Zones on F\.Paste without a stored fill were omitted/.test(n)));
+  if (process.env.KICAD_CLI) {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-films-")), source = path.join(temp, "films.kicad_pcb");
+    try {
+      fs.writeFileSync(source, text);
+      const films = {"F.Cu": "GTL", "In1.Cu": "G1", "In2.Cu": "G2", "B.Cu": "GBL", "F.Mask": "GTS", "B.Mask": "GBS", "F.Paste": "GTP", "B.Paste": "GBP"};
+      const run = cp.spawnSync(process.env.KICAD_CLI, ["pcb", "export", "gerbers", "--no-protel-ext", "-l", Object.keys(films).join(","), "-o", temp + "/", source], {encoding: "utf8"});
+      assert.equal(run.status, 0, run.stderr);
+      const fab = WaffleFabOutputs.build(project, board.id, {date: new Date("2025-01-01T00:00:00Z"), origin: "absolute"}), px = .02;
+      for (const [layer, suffix] of Object.entries(films)) {
+        const ours = fab.files.find(f => f.name.endsWith("." + suffix));
+        assert.ok(ours || layer === "B.Paste", "a film for " + layer);
+        const [a, b] = [fs.readFileSync(path.join(temp, "films-" + layer.replace(".", "_") + ".gbr"), "latin1"), ours?.content ?? ""].map(C.parseGerber);
+        const grid = C.gridFor([a.bbox, b.bbox], px), kicad = C.rasterize(a.shapes, grid), waffle = C.rasterize(b.shapes, grid);
+        let missing = 0, added = 0;
+        for (let i = 0; i < kicad.length; i++) if (kicad[i] !== waffle[i]) kicad[i] ? missing++ : added++;
+        // KiCad plots the lands that a backdrill removes, 1.2 mm on the bottom and 0.5 mm on In2; Waffle leaves them out.
+        const removed = {"In2.Cu": Math.PI * .25 ** 2, "B.Cu": Math.PI * .6 ** 2}[layer] ?? 0;
+        assert.ok(Math.abs(missing * px * px - removed) < .1 && added * px * px < .1, layer + " as KiCad plots it: missing " + missing * px * px + " mm², added " + added * px * px + " mm²");
+      }
+    } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+  }
+  console.log("PASS KiCad lands, openings, custom pads, stacks, vias, zone cutouts and zones off copper" + (process.env.KICAD_CLI ? ", as KiCad plots them" : ""));
+}
+
+// ------------------------------------------------------------------ 5d. smaller board records, and what the report names
+{
+  const layers = '(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user))';
+  const read = (version, body, setup = "") => {
+    const rows = [], [result] = I.readSet([file("small.kicad_pcb", `(kicad_pcb (version ${version}) (general (thickness 1.6)) ${layers} (setup (pad_to_mask_clearance 0) ${setup}) ${body})`)],
+      {fidelity: {add: (kind, status, source, reason) => rows.push({kind, status, reason}), track: (kind, status, source, target, reason) => rows.push({kind, status, reason}), produced() {}, note() {}}});
+    return {doc: result.documents[0], library: result.library, rows};
+  };
+  const nets = doc => doc.items.filter(i => i.kind === "track").map(i => i.net);
+  const box5 = "(xy 0 0) (xy 5 0) (xy 5 5) (xy 0 5)";
+  // A file with a net table names nets by number; one without names them outright, and a net can be called 5.
+  const track = net => `(segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu") (net ${net}))`;
+  assert.deepEqual(nets(read(20240108, '(net 0 "") (net 5 "VCC")' + track(5)).doc), ["VCC"]);
+  assert.deepEqual(nets(read(20260206, track('"5"') + track('"VCC"')).doc), ["5", "VCC"]);
+  // Before KiCad 9 the plot settings open every via, or none.
+  const via = '(via (at 1 1) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu"))', tent = (version, setup) => read(version, via, setup).doc.items.find(i => i.kind === "via").tent;
+  assert.deepEqual([tent(20240108, "(pcbplotparams (viasonmask true))"), tent(20240108, "(pcbplotparams (viasonmask false))")], [{top: false, bottom: false}, undefined], "an unset opening is a tented via");
+  const settings = read(20260206, via, "(tenting (front no) (back yes)) (filling no) (aux_axis_origin 1 1)");
+  assert.deepEqual(settings.rows.filter(r => r.kind === "board-setting").map(r => r.status), ["kept", "kept", "kept", "dropped"], "the via settings that are applied are not reported as lost");
+  // One pad number, two nets: the placement holds one, and the report names the pad.
+  const shared = read(20240108, `(net 0 "") (net 1 "A") (net 2 "B") (footprint "T:X" (layer "F.Cu") (at 5 5) (property "Reference" "X1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "A")) (pad "1" smd rect (at 2 0) (size 1 1) (layers "F.Cu") (net 2 "B")))`);
+  assert.ok(shared.doc.notes.some(n => /different nets.*X1 pad 1/.test(n)), shared.doc.notes.join("\n"));
+  const field = read(20240108, `(footprint "T:K" (layer "F.Cu") (at 5 5) (property "Reference" "K1" (at 0 0) (layer "F.SilkS" knockout) (effects (font (size 1 1) (thickness 0.15)))))`);
+  assert.equal(JSON.stringify([field.doc.items, field.library]).match(/"inverted":true/g)?.length, 1, "a knockout designator");
+  // Back to KiCad: a user layer past the ninth is declared, and a via connect style KiCad lacks is named.
+  const back = read(20240108, '(gr_line (start 0 0) (end 5 0) (stroke (width 0.2) (type solid)) (layer "User.12"))' + `(zone (net 0) (net_name "") (layer "F.Cu") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes) (polygon (pts ${box5})))`);
+  const written = pour => { const doc = {...back.doc, items: back.doc.items.map(i => i.kind === "polygon" ? {...i, ...pour} : i)}; return WaffleKiCad.exportBoard({...projectOf([{documents: [doc], library: []}]), documents: [doc]}, doc.id); };
+  assert.match(written({}).content, /\(\d+ "User\.12" user\)/);
+  assert.deepEqual([{}, {viaConnectStyle: "relief"}].map(p => written(p).diagnostics.some(n => /another via connect style was not transferred/.test(n))), [false, true]);
+  const reasons = rows => rows.map(r => r.kind + ": " + (r.reason || "")).join("\n");
+  assert.match(reasons(read(20250114, `(zone (net 0) (net_name "") (layer "F.Cu") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+    (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (placement (enabled yes) (sheetname "/power/")) (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))`).rows), /placement link is not kept \(sheetname \/power\/\)/);
+  assert.match(reasons(read(20260206, '(gr_rect (start 0 0) (end 5 5) (stroke (width 0.1) (type solid)) (fill hatch) (layer "F.SilkS"))').rows), /hatched fill is left out/);
+  console.log("PASS KiCad net names, via openings of older boards, shared pad numbers and reported losses");
 }
 
 // ------------------------------------------------------------------ 6. KiCad import regressions (one block per finding)
