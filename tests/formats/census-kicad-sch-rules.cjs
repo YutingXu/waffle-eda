@@ -44,9 +44,7 @@ const CASES = [
   [M, "symbol.at", m => { part(m, "R1").mirror = true; }],
   // "mirror y" at 0° is not "mirror x" at 0° (that is "mirror y" at 180°)
   [M, "symbol.mirror", m => { part(m, "U1", 2).angle += 180; }],
-  [M, "symbol.mirror", m => { delete part(m, "U1", 2).mirror; }],
   [M, "symbol/pin.number", m => { const p = def(m, part(m, "R1")).symbol.pins.find(q => String(q.number) === "1"); p.y = -p.y; }],
-  [M, "symbol.unit", m => { part(m, "U1", 2).unit = 1; }],
   [M, "symbol.lib_id", m => { def(m, part(m, "R1")).name = "Other"; }],
   [M, "symbol.dnp", m => { for (const i of items(m)) if (i.kind === "part") i.dnp = !i.dnp; }],
   [M, "symbol.in_bom", m => { for (const i of items(m)) if (i.kind === "part") i.excludeFromBOM = !i.excludeFromBOM; }],

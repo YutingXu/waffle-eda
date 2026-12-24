@@ -1,5 +1,5 @@
 "use strict";
-// KiCad 6–9 import (app/packages/import-export-kicad/import-kicad.js, app/shared/parsers/sexpr.js).
+// KiCad 6–10 import (app/packages/import-export-kicad/import-kicad.js, app/shared/parsers/sexpr.js).
 // 1. Round trip: the built-in example project -> kicad-export.js / kicad-schematic.js ->
 //    import -> compare pad, track, via, outline and pin-net geometry with the original.
 // 2. Hand-written KiCad 8 fixtures in tests/fixtures/import (synthetic, written for this
@@ -585,10 +585,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.equal(vccWires().length, 1, "deleting U1A removes only its lone VCC implicit wire");
     assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1b.id + "/8"), "VCC");
   }
-  // Gates survive the gate-aware KiCad schematic export and a second import.
-  // (Power ports are left out: their export is checked by importers-followups.py's fix.)
-  const plainRoot = {...root, items: root.items.filter(i => i.kind !== "power")}, gp = {...project, documents: project.documents.map(d => d === root ? plainRoot : d)};
-  const again = WaffleKiCadSchematic.exportSheet(gp, plainRoot), [back] = I.readSet([file("again.kicad_sch", again.content)]);
+  // Gates and power ports survive the KiCad schematic export and a second import.
+  const again = WaffleKiCadSchematic.exportSheet(project, root), [back] = I.readSet([file("again.kicad_sch", again.content)]);
+  assert.deepEqual(back.documents[0].items.filter(i => i.kind === "power").map(p => p.text).sort(), ["+3V3", "GND"]);
   const bd = new Map(back.library.map(d => [d.id, d])), us = back.documents[0].items.filter(i => i.kind === "part" && i.ref === "U1");
   // kicad-schematic bakes a mirrored placement into its own library symbol, so the two
   // units may arrive as two gated definitions; each keeps both gates.
@@ -619,6 +618,15 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const t = WaffleSexpr.parse('(a "b \\"q\\" (x)" (c 1.5 -2) (d (hide yes)) hide)');
   assert.deepEqual(t, ["a", 'b "q" (x)', ["c", "1.5", "-2"], ["d", ["hide", "yes"]], "hide"]);
   assert.ok(WaffleSexpr.flag(t, "hide") && WaffleSexpr.flag(t[3], "hide"));
+  // Strings, comments and hidden fields as KiCad reads them (kicad-cli 10.0.9, netlist export).
+  const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Users\\q" b"c" #d\n  # a line (of comment\n "#e")');
+  assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Users\\q", 'b"c"', "#d", "#e"]);
+  assert.throws(() => WaffleSexpr.parse('(a "b\\'), /truncated/);
+  const named = '(kicad_sch (version 20231120) (lib_symbols (symbol "x:R" (symbol "R_1_1" (text "hide" (at 0 0 0)) (pin input line (at 0 0 0) (length 1) (name "hide") (number "1") hide))))' +
+    '(symbol (lib_id "x:R") (at 10 10 0) (unit 1) (property "Reference" "R1" (at 0 0 0) (hide yes)) (property "Value" "hide" (at 0 0 0))))';
+  const [{documents: [sheet], library: [symbol]}] = I.readSet([file("hide.kicad_sch", named)]), placed = sheet.items.find(i => i.kind === "part");
+  assert.deepEqual([placed.value, placed.showValue, placed.showRef, symbol.symbol.pins[0].hidden, !!symbol.symbol.pins[0].hideName, symbol.symbol.shapes.filter(s => s.kind === "text").map(s => s.text)],
+    ["hide", true, false, true, false, ["hide"]], "a text that says hide is not hidden");
   console.log("PASS KiCad 6 symbol_instances, error reporting and the S-expression reader");
 }
 
@@ -678,60 +686,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   console.log("PASS hostile input: nesting, truncation, prototype keys, entity expansion, wildcards, endless paths and ZIP bombs");
 }
 
-// ------------------------------------------------------------------ 5. shared-file follow-ups (importers-followups.py)
-{
-  const fs2 = require("node:fs"), src = n => fs2.readFileSync(require("../support/app-source-paths.cjs").appFile(n), "utf8");
-  const files = ["demo.kicad_pro", "root.kicad_sch", "child.kicad_sch", "demo.kicad_pcb"].map(n => file(n, fixture(n)));
-  // The import worker parses whole selections ("foreign-set").
-  if (!/foreign-set/.test(src("import-worker.js"))) console.log("SKIP worker parsing (apply importers-followups.py)");
-  else {
-    require("../../app/packages/import-export-altium/io.js");
-    const sent = [], g = globalThis;
-    g.self = {postMessage: m => sent.push(m)};
-    const workerDir = path.dirname(require("../support/app-source-paths.cjs").appFile("import-worker.js"));
-    g.importScripts = (...names) => {
-      for (const name of names) {
-        const module = require(path.resolve(workerDir, name));
-        if (name.endsWith("/cfb.min.js")) g.CFB = module;
-      }
-    };
-    new Function(src("import-worker.js"))();
-    const ready = sent.shift();
-    assert.equal(ready.type, "ready");
-    g.self.onmessage({data: {id: 7, operation: "foreign-set", files: files.map(f => ({name: f.name, buffer: f.bytes.buffer}))}});
-    const progress = sent.filter(m => m.type === "progress"), reply = sent.filter(m => m.type !== "progress")[0];
-    sent.length = 0;
-    assert.equal(reply.type, "result"); assert.equal(reply.id, 7);
-    assert.deepEqual(reply.value.map(r => r.documents.length), [0, 1, 1, 1]);
-    g.self.onmessage({data: {id: 8, operation: "foreign-set", files: [{name: "bad.kicad_pcb", buffer: enc.encode("(kicad_pcb").buffer}]}});
-    const err = sent.filter(m => m.type !== "progress")[0];
-    assert.deepEqual([err.type, err.id, /bad\.kicad_pcb/.test(err.message)], ["parse-error", 8, true]);
-    if (/progress/.test(src("import-worker.js"))) assert.deepEqual(progress.map(p => p.done), [0, 1, 2, 3, 4], "per-file progress");
-    assert.ok(/sexpr\.js/.test(src("worker-source.js")), "bundled worker includes the parsers");
-    console.log("PASS import worker parses KiCad, Eagle and EasyEDA selections");
-  }
-  // Custom polygon pads and power symbols survive a KiCad export and re-import.
-  const project = projectOf(I.readSet(files)), board = project.documents.find(d => d.kind === "pcb");
-  const k = WaffleKiCad.exportBoard(project, board);
-  if (!/primitives \(gr_poly/.test(k.content.split("PadShapes")[1] || "")) console.log("SKIP custom pad export (apply importers-followups.py)");
-  else {
-    const [b] = I.readSet([file("again.kicad_pcb", k.content)]), d2 = new Map(b.library.map(d => [d.id, d]));
-    const U2 = b.documents[0].items.find(i => i.ref === "U2"), pads = d2.get(U2.def).footprint.pads;
-    assert.deepEqual(pads.map(p => p.shape).sort(), ["custom", "custom", "custom", "roundrect"]);
-    assert.deepEqual(pads.find(p => p.number === "1").poly, [[-.6, -.3], [-.3, -.6], [.6, -.6], [.6, .6], [-.6, .6]]);
-    console.log("PASS custom polygon pads round-trip through KiCad");
-  }
-  const root = project.documents.find(d => d.sourceName === "root.kicad_sch"), sch = WaffleKiCadSchematic.exportSheet(project, root);
-  let parsed = null;
-  try { parsed = WaffleSexpr.parse(sch.content); } catch { /* unbalanced power symbols before the fix */ }
-  if (!parsed) console.log("SKIP power symbol export (apply importers-followups.py)");
-  else {
-    const [r] = I.readSet([file("power.kicad_sch", sch.content)]);
-    assert.deepEqual(r.documents[0].items.filter(i => i.kind === "power").map(p => p.text).sort(), ["+3V3", "GND"]);
-    console.log("PASS power ports round-trip through KiCad");
-  }
-}
-
+// ------------------------------------------------------------------ 5. boards as KiCad draws them
 {
   for (const module of ["pcb-appearance","pcb-text","fab-outputs","format-2-units","format-2-values"])
     require(require("../support/app-source-paths.cjs").appFile(module+".js"));
@@ -871,7 +826,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 }
 
 // ------------------------------------------------------------------ 5b. parametric pads, arc tracks, paste-only pads, margins, slots
-// End-to-end suite findings (tests/e2e): KiCad's corner ratio and arcs stay parametric; a pad's
+// KiCad's corner ratio and arcs stay parametric; a pad's
 // layers decide its copper, mask opening and paste; solder mask and paste margins resolve pad,
 // then footprint, then board; oval drills are slots in the drill file.
 {
@@ -1149,28 +1104,25 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   console.log("PASS KiCad net names, via openings of older boards, shared pad numbers and reported losses");
 }
 
-// ------------------------------------------------------------------ 6. KiCad import regressions (one block per finding)
-// Repros from the review live in tests/fixtures/import/review (small ones verbatim, large ones
-// are regenerated here at the size that triggered the finding).
+// ------------------------------------------------------------------ 6. damaged, oversized and unusual files (all formats)
+// Small files live in tests/fixtures/import/review; large ones are generated here.
 {
   require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
-  for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* optional */ } }
-  try { const cfb = require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); globalThis.CFB ??= cfb?.read ? cfb : globalThis.CFB; } catch { /* optional */ }
+  for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   const rv = n => path.join(__dirname, "../fixtures/import/review", n);
   const bin = n => new Uint8Array(fs.readFileSync(rv(n)));
   const txt = n => fs.readFileSync(rv(n), "utf8");
   const timed = (what, fn, limit = 4000) => { const t0 = Date.now(); const r = fn(); assert.ok(Date.now() - t0 < limit, what + " took " + (Date.now() - t0) + " ms"); return r; };
   const valid = rs => { const p = projectOf(rs); A.validate(p); return p; };
-  const status = [];
 
-  // 1 (High) geometry amplification: an import-wide point budget, clean errors.
+  // geometry amplification: an import-wide point budget, clean errors.
   const eagleWires = Array.from({length: 20000}, (_, i) => '<wire x1="' + i + '" y1="0" x2="' + i + '" y2="1" width="0.1" layer="21" curve="359.9"/>').join("");
   timed("Eagle curve amplification", () => assert.throws(() => I.read("amp.brd", enc.encode('<?xml version="1.0"?><eagle><drawing><board><plain>' + eagleWires + "</plain></board></drawing></eagle>")), /more geometry/));
   const kicadArcs = Array.from({length: 30000}, (_, i) => '(gr_arc (start ' + i + ' 0) (mid ' + (i + 4e5) + ' 4e5) (end ' + i + ' 8e5) (stroke (width 0.1)) (layer "F.SilkS"))').join("\n");
   timed("KiCad arc amplification", () => assert.throws(() => I.read("amp.kicad_pcb", enc.encode('(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (37 "F.SilkS" user))\n' + kicadArcs + ")")), /more geometry/));
-  status.push(1);
 
-  // 3 (High) Eagle MR90 / MR270: rotate, then mirror. Pads and pins land where Eagle draws them,
+  // Eagle MR90 / MR270: rotate, then mirror. Pads and pins land where Eagle draws them,
   // and net wires that end on the true pin positions connect.
   {
     const [b] = I.readSet([{name: "eagle-mr90.brd", bytes: bin("eagle-mr90.brd")}]), defs = new Map(b.library.map(d => [d.id, d]));
@@ -1187,10 +1139,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const c = A.connectivity(doc, sd);
     assert.equal(c.byPin.get(doc.items.find(i => i.ref === "R2").id + "/1"), "A2");
     assert.equal(c.byPin.get(doc.items.find(i => i.ref === "R3").id + "/1"), "A3");
-    status.push(3);
   }
 
-  // 4 (High) a sheet used twice imports as two channels of one child sheet.
+  // a sheet used twice imports as two channels of one child sheet.
   {
     const files = ["root.kicad_sch", "child.kicad_sch"].map(n => ({name: n, bytes: bin("kicad-multi/" + n)}));
     const fpUuid = "e0000000-0000-4000-8000-0000000000r3";
@@ -1208,29 +1159,24 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.deepEqual(fps.map(f => f.link).sort(), syms.map(x => r.link + "@" + root.id + "/" + x.id).sort());
     assert.ok(fps.every(f => f.sourceLink === r.link && f.channel === f.link.split("@")[1]));
     assert.ok(root.notes.some(n => /used more than once.*channels/.test(n)));
-    if (globalThis.WaffleMultichannel && globalThis.WaffleHierarchy) {
-      const ch = WaffleMultichannel.channels(p);
-      assert.equal(ch.length, 2); assert.deepEqual(ch.map(c => c.id).sort(), fps.map(f => f.channel).sort());
-    }
-    status.push(4);
+    const ch = WaffleMultichannel.channels(p);
+    assert.equal(ch.length, 2); assert.deepEqual(ch.map(c => c.id).sort(), fps.map(f => f.channel).sort());
   }
 
-  // 5 (Medium) one bad value skips that object, not the import; Altium results are scrubbed too.
+  // one bad value skips that object, not the import; Altium results are scrubbed too.
   for (const n of ["kicad-width-huge.kicad_pcb", "kicad-width-negative.kicad_pcb", "m01988-demo-eagle.brd", "m01313-demo-eagle.sch", "eagle-smd-zero.brd", "eagle-textsize-huge.brd", "eagle-bad-charref.brd"])
     valid(I.readSet([{name: n, bytes: bin(n)}]));
-  if (globalThis.WaffleSCH && globalThis.WaffleIO) valid(I.readSet([{name: "altium-ascii-1e308.SchDoc", bytes: bin("altium-ascii-1e308.SchDoc")}]));
-  status.push(5);
+  valid(I.readSet([{name: "altium-ascii-1e308.SchDoc", bytes: bin("altium-ascii-1e308.SchDoc")}]));
 
-  // 6 (Medium) the outline fallback is linear: 20,000 shuffled edges with a gap.
+  // the outline fallback is linear: 20,000 shuffled edges with a gap.
   {
     const n = 20000, pts = Array.from({length: n}, (_, i) => [50 + 40 * Math.cos(2 * Math.PI * i / n), 50 + 40 * Math.sin(2 * Math.PI * i / n)].map(v => v.toFixed(5)));
     const lines = pts.map((p, i) => '(gr_line (start ' + p.join(" ") + ') (end ' + pts[(i + 1) % n].join(" ") + ') (layer "Edge.Cuts"))').slice(1);
     for (let i = lines.length - 1; i > 0; i--) { const j = (i * 7919) % (i + 1); [lines[i], lines[j]] = [lines[j], lines[i]]; }
     timed("20,000 edges", () => I.read("edges.kicad_pcb", enc.encode('(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user))\n' + lines.join("\n") + ")")), 6000);
-    status.push(6);
   }
 
-  // 7 (Medium) net-class patterns have a total cost cap.
+  // net-class patterns have a total cost cap.
   {
     const pro = JSON.stringify({net_settings: {classes: [{name: "Default", clearance: .2, track_width: .2, via_drill: .3}, {name: "P", clearance: .3}],
       netclass_patterns: Array.from({length: 1000}, () => ({netclass: "P", pattern: "*a".repeat(60) + "*b"}))}});
@@ -1239,10 +1185,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const brd = '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) (net 0 "") ' + nets + " " + segs + ")";
     const rs = timed("pattern matching", () => I.readSet([file("w.kicad_pro", pro), file("w.kicad_pcb", brd)]));
     assert.ok(rs[1].documents[0].notes.some(n => /too costly/.test(n)));
-    status.push(7);
   }
 
-  // 8 (Medium) an archive inside an .epro is refused, never unpacked with fresh limits.
+  // an archive inside an .epro is refused, never unpacked with fresh limits.
   {
     const u16 = n => [n & 255, n >> 8 & 255], u32 = n => [n & 255, n >> 8 & 255, n >> 16 & 255, n >>> 24];
     const stored = (name, data) => {
@@ -1254,10 +1199,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.throws(() => I.read("nest.epro", outer), /contains another archive/);
     assert.equal(I.read("one.epro", inner).documents.length, 1);
     assert.throws(() => I.read("zip-prealloc.epro", bin("zip-prealloc.epro")), /ZIP bomb|expands beyond|ratio/);
-    status.push(8);
   }
 
-  // 10 (Low) missing required values skip the object with a note.
+  // missing required values skip the object with a note.
   {
     const [k] = I.readSet([{name: "kicad-segment-no-start.kicad_pcb", bytes: bin("kicad-segment-no-start.kicad_pcb")}]);
     valid([k]); assert.ok(k.notes.some(n => /missing or malformed/.test(n)));
@@ -1266,40 +1210,34 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     for (const bad of ['(kicad_sch (version 20231120) (junction) (no_connect) (wire (pts)) (label "x") (bus_entry) (sheet (at 1 1)))',
       '(kicad_pcb (version 20240108) (arc (start 0 0) (end 1 1) (width 0.1) (layer "F.Cu")) (via) (gr_text "t") (zone (polygon)))'])
       valid(I.readSet([file(bad.startsWith("(kicad_sch") ? "m.kicad_sch" : "m.kicad_pcb", bad)]));
-    status.push(10);
   }
 
-  // 11 (Low) damaged Altium compound files give a readable error.
-  if (globalThis.WaffleIO && globalThis.CFB) {
-    assert.throws(() => I.readSet([{name: "altium-cfb-recursion.PcbDoc", bytes: bin("altium-cfb-recursion.PcbDoc")}]), e => /damaged/.test(e.message) && !/evaluating|stack size/.test(e.message));
-    status.push(11);
-  }
+  // damaged Altium compound files give a readable error.
+  assert.throws(() => I.readSet([{name: "altium-cfb-recursion.PcbDoc", bytes: bin("altium-cfb-recursion.PcbDoc")}]), e => /damaged/.test(e.message) && !/evaluating|stack size/.test(e.message));
 
-  // 12 (Low) SQLite .eprj files say what to do.
+  // SQLite .eprj files say what to do.
   assert.throws(() => I.read("easyeda-pro-sqlite.eprj", bin("easyeda-pro-sqlite.eprj")), /SQLite.*not supported.*\.epro/);
   assert.throws(() => I.read("easyeda-pro-sqlite.eprj2", bin("easyeda-pro-sqlite.eprj")), /SQLite.*not supported.*\.epro2/);
-  status.push(12);
 
-  // 13 (Low) newer KiCad formats are flagged.
+  // newer KiCad formats are flagged.
   const future = text => I.read("kicad-future-version.kicad_pcb", enc.encode(text)).notes.filter(n => /newer KiCad \(format 20991231\).*hologram\./.test(n)).length;
   const known = new TextDecoder().decode(bin("kicad-future-version.kicad_pcb"));
   assert.deepEqual([future(known), future(known.replace("(gr_rect", "(hologram (at 1 1))\n(gr_rect"))], [0, 1], "only when a record is not recognised");
-  status.push(13);
 
-  // Fixed during the review: unterminated end tag, SVG "Z n" loops, ZIP pre-allocation, prototype keys.
+  // Unterminated end tag, SVG "Z n" loops, ZIP pre-allocation, prototype keys.
   timed("unclosed end tag", () => assert.throws(() => I.read("eagle-unclosed-endtag.brd", bin("eagle-unclosed-endtag.brd")), /Malformed|truncated/));
   for (const n of ["easyeda-svg-z.json", "easyeda-svg-z-pcb.json"]) timed(n, () => valid(I.readSet([{name: n, bytes: bin(n)}])));
   for (const n of ["p-eagle.brd", "p-easy.json"]) { try { I.readSet([{name: n, bytes: bin("proto/" + n)}]); } catch { /* an error is fine; pollution is not */ } }
   try { I.readSet(["p.kicad_pro", "p.kicad_pcb"].map(n => ({name: n, bytes: bin("proto/" + n)}))); } catch { /* as above */ }
   assert.equal(({}).polluted, undefined); assert.equal([].polluted, undefined);
-  // The review's orientation check (KiCad 9 file): U2 at 30 degrees on B.Cu puts pad 1 at (32.2321, 9.8660).
+  // KiCad 9: U2 at 30 degrees on B.Cu puts pad 1 at (32.2321, 9.8660).
   {
     const [o] = I.readSet([{name: "kicad9-orient.kicad_pcb", bytes: bin("kicad9-orient.kicad_pcb")}]), od = new Map(o.library.map(d => [d.id, d]));
     const U2 = o.documents[0].items.find(i => i.ref === "U2");
     assert.ok(nearP(A.pins(U2, od.get(U2.def), "pcb").find(q => q.number === "1").at, [32.2321, 9.866]));
   }
 
-  // 1, 2 and 9 in the shared files (importers-review-fixes.py): the worker client never retries on
+  // The worker client never retries on
   // this thread once a worker started, times out stuck jobs, restarts afterwards and reports progress.
   const clientSrc = fs.readFileSync(path.join(__dirname, "../../app/packages/translator-worker/import-worker-client.js"), "utf8");
   {
@@ -1331,8 +1269,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
         console.log("PASS worker client: no UI-thread retry, watchdog, cancel, restart and progress");
       } finally { I.readSet = realReadSet; Object.assign(g, saved); }
     });
-    status.push(9);
   }
-  console.log("PASS KiCad import regressions for cases " + [...new Set(status)].sort((a, b) => a - b).join(", ") + " (2 is in tests/automation/mcp.py)");
+  console.log("PASS geometry budgets, damaged records, archives, repeated sheets, pattern cost and unknown KiCad versions");
 }
 

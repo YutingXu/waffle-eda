@@ -315,19 +315,10 @@ for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium
   assert.equal(siblingOut.rows.find(r => r.kind === "track" && r.status === "kept").source.object, other.id + "/P2");
   assert.equal(altiumTracks(siblingOut.rows).count, 1);
   const textOf = result => result.out.files.find(f => f.name.endsWith(".kicad_pcb")).text;
-  const emitted = [];
   for (let i = 1; i < poly.points.length; i++) {
-    const stamp = WaffleKiCad.uid(doc.id + "\u001fP1/segment/" + i);
+    const stamp = WaffleKiCadRecords.uid(doc.id + "\u001fP1/segment/" + i);
     assert.ok(textOf(board).includes(stamp) && textOf(project).includes(stamp));
-    emitted.push({id:"T" + i, sourcePolyline:"P1"});
   }
-  const owned = (document, list) => {
-    const polylines = new Set(document.items.filter(i => i.kind === "track").map(item => item.id));
-    for (const track of list) if (!polylines.has(track.sourcePolyline)) throw Error("mixed ownership: board.kicad_pcb track " + track.id + " source polyline " + track.sourcePolyline + " is not a polyline of document " + document.id + " (" + [...polylines].join(",") + "); document provenance still records " + document.id);
-  };
-  owned(doc, emitted);
-  owned(other, [{id:"U1", sourcePolyline:"P2"}]);
-  assert.throws(() => owned(doc, emitted.map((track, index) => index === 1 ? {id:"T2", sourcePolyline:"P2"} : track)), /mixed ownership: board\.kicad_pcb track T2 source polyline P2/);
 }
 
 if (process.argv[2] === "--corne") {

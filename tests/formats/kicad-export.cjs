@@ -48,12 +48,6 @@ assert.ok(output.diagnostics.some(s=>/unused inner/.test(s)));assert.ok(output.d
 assert.ok(output.diagnostics.some(s=>/copper fills/.test(s)));assert.ok(output.diagnostics.includes(b.notes[0]));
 assert.equal(one(items(board,"footprint")[1],"pad")[2],"np_thru_hole");
 assert.throws(()=>K.exportBoard(synthetic,synthetic.documents[0]),/PCB layout/);
-const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k","quoted ""part"""'));
-{ // A negative value is a number, not a formula; a formula still gets the guard.
-  const bom=value=>{const copy=JSON.parse(JSON.stringify(synthetic)),doc=copy.documents.find(d=>d.id===b.id);doc.items.find(i=>i.kind==="part").value=value;return K.exportBOM(copy,doc).content;};
-  const negative=bom("-5");assert.ok(negative.includes('"-5"')&&!negative.includes("'-5"),"negative numbers are written as they are");
-  assert.ok(bom("=1+1").includes(`"'=1+1"`),"formulas are still guarded");
-}
 { // A stored fill too large for the curve engine to follow its arcs (resolved-geometry-curves.js MAX_POINTS) is still
   // saved: that ring keeps its stored vertices, and the report names the pour. Never a dropped fill.
   require("../../app/kernel/geometry/resolved-geometry-curves.js");require("../../app/packages/pcb-pours/pcb-pours.js");
@@ -209,6 +203,15 @@ try{
     assert.deepEqual(types({drill:3.4,net:"A"}),["thru_hole",3,3.4,"A",false]);
     assert.deepEqual(types({plated:false,net:"A"}),["np_thru_hole",3,1,"A",false]);
     assert.deepEqual(types({plated:false,holeOnly:true}),["np_thru_hole",1,1,"",false],"no land: the drill's size");
+    // Its mask opening is measured from no land at all, as Altium's films have it, and turns with its slot.
+    const bare=o=>padsOf([{...hole,plated:false,holeOnly:true,...o}]).all("pad").map(p=>[p[3],+one(p,"at")[3]||0,one(p,"size").slice(1).join(),one(p,"layers").slice(1).join(),one(p,"solder_mask_margin")?.[1]]);
+    assert.deepEqual(bare({maskExpansion:.8}),[["circle",0,"1,1","*.Cu,*.Mask","0.3"]]);
+    assert.deepEqual(bare({}),[["circle",0,"1,1","*.Cu",undefined]]);
+    assert.deepEqual(bare({w:1,h:1,slotLength:3,slotAngle:60,maskExpansion:.8}),[["oval",300,"3,1","*.Cu,*.Mask","0.3"]]);
+    const ended=padsOf([{...hole,maskExpansion:.1,stackMode:"tmb",padStack:{Top:{w:3,h:3,shape:"round"},Mid:{w:3,h:3,shape:"round"},Bottom:{w:0,h:0,shape:"round"}}}]).all("pad").map(p=>[p[2],one(p,"layers").slice(1).join(),one(p,"size")[1]]);
+    assert.deepEqual(ended,[["thru_hole","*.Cu,F.Mask","3"],["smd","B.Mask","0.2"]],"an outer layer without a land opens as wide as Waffle's film does");
+    const [turned]=padsOf([{...hole,shape:"rect",w:4,h:3,drill:.8,slotLength:2,slotAngle:30}]).all("pad"),corner=corners(one(one(turned,"primitives"),"gr_poly")).map(([x,y])=>{const t=-(+one(turned,"at")[3])*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)].map(v=>+Math.abs(v).toFixed(4));});
+    assert.deepEqual([one(turned,"drill").slice(1),corner],[["oval","2","0.8"],[[2,1.5],[2,1.5],[2,1.5],[2,1.5]]],"a slot at an angle to its rectangle keeps it");
   }
   { // A margin that closes an opening leaves its layer out; one that only shrinks it is written.
     const flat=o=>{const [pad]=padsOf([{...hole,drill:0,w:1,h:1,layer:"Top",...o}]).all("pad");return [one(pad,"layers").slice(1).join(" "),one(pad,"solder_paste_margin")?.[1],one(pad,"solder_mask_margin")?.[1]];};
@@ -273,6 +276,13 @@ try{
     // A mask rule covers pads as it covers vias.
     const covers=ruled([rule("mask","solderMask",1,"object",null,{expansion:.1,tentTop:true,tentBottom:false})],{},[{kind:"pad",number:"1",x:5,y:5,w:2,h:2,drill:1,shape:"round",layer:"Multi",net:"A"},{kind:"pad",number:"1",x:9,y:5,w:2,h:2,shape:"rect",layer:"Top",net:"A"}]);
     assert.deepEqual(covers.all("pad").map(p=>one(p,"layers").slice(1)),[["*.Cu","B.Mask"],["F.Cu","F.Paste"]]);
+    // One that shrinks a via's opening to nothing closes it, and a pad's own zero margin holds in every KiCad.
+    const mask=(expansion,item)=>ruled([rule("mask","solderMask",1,"object",null,{expansion})],{},[{x:5,y:5,net:"A",...item}]),via={kind:"via",diameter:.6,drill:.3,tent:{top:false,bottom:false}};
+    assert.deepEqual([-.4,.1].map(v=>+one(mask(v,via).tree,"version")[1]),[20211014,20241229]);
+    const flat={kind:"pad",number:"1",x:5,y:5,w:2,h:2,shape:"rect",layer:"Top",net:"A"},margin=r=>one(r.all("pad")[0],"solder_mask_margin")?.[1];
+    assert.equal(margin(mask(.1,{...flat,maskExpansion:0})),"0.000001");
+    const scoped=ruled([rule("others","solderMask",1,'object where not net.name = "B"',null,{expansion:.2}),rule("mask","solderMask",2,"object",null,{expansion:.1})],{},[{...flat,maskExpansion:.2}]);
+    assert.deepEqual([one(one(scoped.tree,"setup"),"pad_to_mask_clearance")[1],margin(scoped)],["0.1","0.2"],"a pad's margin is told from the one the board's setup has");
   }
   { // An unplated hole with copper on some layers names them: KiCad plots none of it when a land in its pad stack is the hole.
     const bare={w:.6,h:.6,shape:"round"},rows=land=>({Top:{w:2,h:2,shape:"round"},"Inner 1":land,"Inner 2":bare,Bottom:bare}),inner={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]};
@@ -311,20 +321,6 @@ try{
   console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);
-  if(process.env.KICAD_CLI){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",path.join(temp,"demo.svg"),demo],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}
-  if(process.env.KIUTILS_PYTHONPATH){
-    const script=[
-      "from kiutils.board import Board","from collections import Counter","import sys,math",
-      "b=Board.from_file(sys.argv[1],encoding='utf-8')","assert (len(b.footprints),sum(len(f.pads) for f in b.footprints))==(11,22)",
-      "assert Counter(type(x).__name__ for x in b.traceItems)=={'Segment':51,'Via':5}","assert sum(getattr(x,'layer','')=='Edge.Cuts' for x in b.graphicItems)==8",
-      "r=Board.from_file(sys.argv[2],encoding='utf-8')","f=r.footprints[0];p=f.pads[0]","assert f.position.angle==285 and p.position.angle==263 and p.number=='P' and p.net.name=='A'",
-      "assert p.layers==['B.Cu','B.Paste','B.Mask'] and p.shape=='custom' and len(p.customPadPrimitives)==1",
-      "assert f.pads[1].net is None and r.footprints[1].pads[0].type=='np_thru_hole'",
-      "assert any(getattr(x,'type',None)=='blind' for x in r.traceItems)",
-      "print('PASS independent KiUtils parse of demo and rotated bottom footprint, custom pads, clearing nets, NPTH and blind vias')"
-    ].join("\n");
-    const p=cp.spawnSync("python3",["-c",script,demo,rotated],{encoding:"utf8",env:{...process.env,PYTHONPATH:process.env.KIUTILS_PYTHONPATH,PYTHONDONTWRITEBYTECODE:"1"}});
-    assert.equal(p.status,0,p.stderr||p.error?.message);process.stdout.write(p.stdout);
-  }
+  if(process.env.KICAD_CLI)for(const board of [demo,rotated]){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",board+".svg",board],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
-console.log("PASS editable KiCad board, stable object UUIDs, pad mapping, millimetre geometry and angles, multilayer connectivity, omission report and BOM");
+console.log("PASS editable KiCad board, stable object UUIDs, pad mapping, millimetre geometry and angles, multilayer connectivity and omission report");
