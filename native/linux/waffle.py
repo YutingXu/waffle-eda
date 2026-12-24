@@ -3859,7 +3859,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     window_handlers.append(window.connect("destroy", destroyed))
     def open_recent_menu(event=None):
-        # Linux has no menu bar here: Ctrl+Shift+O shows Open Recent as a popup menu.
+        # Linux has no menu bar here: Ctrl+Shift+O shows Open Recent as a popup menu, unless the editor's key map uses it.
         menu = Gtk.Menu()
         entries = recent.listing()
         for entry in entries:
@@ -3887,14 +3887,44 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # The same route as a project named on the command line: the page asks for "open".
         editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))", None, None, None)
 
+    held_key = None
+
+    def offer_editor_shortcut(event, fields, fallback):
+        """Give the key to the page first, as the Windows host does, and run `fallback` when nothing there used it."""
+        nonlocal held_key
+        repeat, held_key = held_key == event.keyval, event.keyval
+        key = event.copy()  # GTK reuses the event once this handler returns
+
+        def offered(view, result, _unused=None):
+            nonlocal held_key
+            try:
+                used = view.run_javascript_finish(result).get_js_value().to_boolean()
+            except GLib.Error:
+                used = False
+            if not used and not repeat and window in windows:
+                held_key = None  # a menu takes the keyboard, so the release may never reach this window
+                fallback(key)
+
+        editor.run_javascript(
+            "(() => { const target = document.activeElement || document.body; "
+            "return !!target && !target.dispatchEvent(new KeyboardEvent('keydown', "
+            + json.dumps({**fields, "repeat": repeat, "bubbles": True, "cancelable": True}) + ")); })()", None, offered, None)
+
+    def key_released(_widget, _event):
+        nonlocal held_key
+        held_key = None
+        return False
+    window_handlers.append(window.connect("key-release-event", key_released))
+    window_handlers.append(window.connect("focus-out-event", key_released))
+
     def pause_extensions(_widget, event):
         control = event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK
         # Ctrl+Shift+Escape: pause every extension, even while an extension dialog is open.
         if event.keyval == Gdk.KEY_Escape and control:
             editor.run_javascript("globalThis.WaffleExtensions?.pauseAll?.(); void 0", None, None, None)
             return True
-        if event.keyval in (Gdk.KEY_O, Gdk.KEY_o) and control:
-            open_recent_menu(event)
+        if event.keyval in (Gdk.KEY_O, Gdk.KEY_o) and control and not event.state & Gdk.ModifierType.MOD1_MASK:
+            offer_editor_shortcut(event, {"key": "O", "code": "KeyO", "ctrlKey": True, "shiftKey": True}, open_recent_menu)
             return True
         return False
     window_handlers.append(window.connect("key-press-event", pause_extensions))
