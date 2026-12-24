@@ -17,7 +17,8 @@ globalThis.WaffleHDI = (() => {
   const WaffleI18n = globalThis.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
   WaffleI18n.scope(".hdi-dialog", ["hdi"]);
   const t = WaffleI18n.define({
-    "hdi.diagram_label": "{buildup}, {layers} copper layers, {pairs} drill pairs",
+    "hdi.diagram_label_one": "{buildup}, {layers} copper layers, {pairs} drill pair",
+    "hdi.diagram_label_other": "{buildup}, {layers} copper layers, {pairs} drill pairs",
     "hdi.buildup_named": "{name} build-up",
     "hdi.no_buildup": "No build-up", // i18n-ignore
     "hdi.stage_core": "core", "hdi.stage": "build-up {n}",
@@ -34,7 +35,7 @@ globalThis.WaffleHDI = (() => {
     "hdi.vip_one": "{count} via in SMD pads", "hdi.vip_other": "{count} vias in SMD pads",
     "hdi.vip_open": ", {count} not filled (IPC-4761 V–VII)", "hdi.vip_filled": ", all filled",
     "hdi.stacks_one": "{count} stacked via site", "hdi.stacks_other": "{count} stacked via sites",
-    "hdi.stacks_tall": ", up to {count} microvias high",
+    "hdi.stacks_tall_one": ", up to {count} microvia high", "hdi.stacks_tall_other": ", up to {count} microvias high",
     "hdi.set": "{name} build-up set",
     "hdi.removed": "HDI build-up removed", // i18n-ignore
     "hdi.pairs_one": "{count} drill pair in the layer stack", "hdi.pairs_other": "{count} drill pairs in the layer stack",
@@ -90,7 +91,7 @@ globalThis.WaffleHDI = (() => {
   function diagram(doc, defs, c, pairs) {
     const keys = c?.keys || VS().keysOf(doc, null, defs), n = keys.length, box = el("div", null, "hdi-diagram", {role:"img"});
     const st = H().stages(doc, defs, c), core = st[0];
-    box.setAttribute("aria-label", t("hdi.diagram_label", {buildup: c ? t("hdi.buildup_named", {name: H().name(c)}) : t("hdi.no_buildup"), layers: n, pairs: pairs.length}));
+    box.setAttribute("aria-label", t(pairs.length === 1 ? "hdi.diagram_label_one" : "hdi.diagram_label_other", {buildup: c ? t("hdi.buildup_named", {name: H().name(c)}) : t("hdi.no_buildup"), layers: n, pairs: pairs.length}));
     box.style.setProperty("--hdi-rows", String(n));
     box.style.setProperty("--hdi-cols", String(Math.max(1, pairs.length)));
     keys.forEach((k, i) => {
@@ -214,7 +215,7 @@ globalThis.WaffleHDI = (() => {
       const open = s.vip.filter(e => !e.filled).length;
       if (s.vip.length) finding(t(s.vip.length === 1 ? "hdi.vip_one" : "hdi.vip_other", {count: s.vip.length}) + (open ? t("hdi.vip_open", {count: open}) : t("hdi.vip_filled")), open);
       const tall = s.stacks.reduce((m, x) => Math.max(m, x.microvias), 0);
-      if (s.stacks.length) finding(t(s.stacks.length === 1 ? "hdi.stacks_one" : "hdi.stacks_other", {count: s.stacks.length}) + (tall ? t("hdi.stacks_tall", {count: tall}) : ""));
+      if (s.stacks.length) finding(t(s.stacks.length === 1 ? "hdi.stacks_one" : "hdi.stacks_other", {count: s.stacks.length}) + (tall ? t(tall === 1 ? "hdi.stacks_tall_one" : "hdi.stacks_tall_other", {count: tall}) : ""));
       stage.replaceChildren(K.section("Layers and drill pairs", {actions:[legend]}, diagram(b, defs, c, pairs), table),
         K.section("On this board", {}, found.length ? K.list(found, {role:"list", label:"On this board"}) : K.empty({text:"No vias on this board yet."})));
       return !on && preset.value !== "none" && preset.value !== "custom" ? "This stack has too few copper layers for that build-up." : null;
