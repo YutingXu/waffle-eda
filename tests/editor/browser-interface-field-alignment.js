@@ -96,6 +96,12 @@ async function surfaces(page, sample, profile) {
   await page.keyboard.press("Escape");
   await snap.waitFor({state:"hidden"});
 
+  // The longest status message: a tool's whole instruction.
+  await openAction(page,"board-cutout-poly");
+  await page.waitForFunction(() => /Click to add vertices/.test(document.querySelector("#status").textContent));
+  await sample("Workbench · status bar",page.locator(".statusbar"),[]);
+  await page.keyboard.press("Escape");
+
   await openAction(page,"view-config");
   const view = page.getByRole("dialog",{name:"View configuration",exact:true});
   await click(view.getByRole("tab",{name:"View options"}));
