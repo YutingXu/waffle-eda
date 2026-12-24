@@ -1011,7 +1011,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (!at || !size) return [];
     const w = num(size[1]), h = num(size[2], w), layers = (one(k, "layers") || []).slice(1).flatMap(l => KR.expandLayerWildcard(String(l), table.copperNames));
     const [x, y] = requiredPoint(at), angle = r4(norm(fpAngle - num(at[3])));
-    const {rest = [], ...land} = landOf(k, shape, w, h);
+    const {rest = [], ...land} = /** @type {Record<string, any>} */ (landOf(k, shape, w, h));
     if (land.shape === "custom" && val(one(k, "options"), "clearance") === "convexhull" && Math.abs(G().area(G().hull(land.poly))) - Math.abs(G().area(land.poly)) > 1e-4)
       notes.add("Polygon pours keep clear of a custom pad's own outline, not of its convex hull");
     const drill = one(k, "drill"), throughHole = type === "thru_hole" || type === "np_thru_hole", unplated = type === "np_thru_hole";
@@ -1037,7 +1037,7 @@ globalThis.WaffleKiCadImport = (() => {
       const offset = xy(node, "offset"), [dx, dy] = offset ? A.rotate(offset, angle) : [0, 0];
       return offset ? {x: G().r6(x + dx), y: G().r6(y + dy)} : {x, y};
     };
-    const placed = {...land, ...centre(drill)};
+    const placed = /** @type {Record<string, any>} */ ({...land, ...centre(drill)});
     const own = localMargins(k, version), margin = key => own[key] ?? fpMargins[key] ?? boardMargins[key];
     const paste = margin("paste"), ratio = margin("ratio") ?? 0;
     // The paste ratio is of each side. A shape KiCad offsets all round takes it of one: a custom pad of its anchor's short side.
@@ -1074,6 +1074,7 @@ globalThis.WaffleKiCadImport = (() => {
     const tented = {...(layers.includes("F.Mask") ? {} : {top: true}), ...(layers.includes("B.Mask") ? {} : {bottom: true})};
     const margins = mask === undefined ? {} : {maskExpansion: G().r6(mask)};
     if (throughHole) {
+      /** @type {Record<string, any>} */
       const pad = {number: unplated ? "" : String(k[1] ?? ""), ...land, x, y, ...hole, ...common, ...margins, layer: "Multi", ...(Object.keys(tented).length ? {tent: tented} : {})};
       if (unplated) pad.plated = false;
       // A slot, and an unnumbered hole the writers would otherwise take for a mechanical one, say they are plated.
@@ -1098,6 +1099,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (type === "connect") notes.add("Connector pads import as surface pads");
     return names.flatMap(name => {
       const side = name === "F.Cu" ? "F" : name === "B.Cu" ? "B" : "", film = side + ".Paste", opened = side && layers.includes(side + ".Mask"), layer = table.key(name) || "Top";
+      /** @type {Record<string, any>} */
       const pad = {number: String(k[1] ?? ""), ...placed, ...hole, ...common, ...margins, layer, ...(side && !opened ? {tent: {[side === "F" ? "top" : "bottom"]: true}} : {})};
       const flat = side && layers.includes(film);
       // No paste: a stencil opening shrunk to nothing, for readers that know the margin alone.
