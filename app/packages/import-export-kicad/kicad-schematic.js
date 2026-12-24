@@ -157,8 +157,9 @@ globalThis.WaffleKiCadSchematic = (() => {
     const strict = scope === "strict-hierarchical", hier = strict || scope === "hierarchical";
     const at = (map, k, make) => map.get(k) ?? map.set(k, make()).get(k);
     // Each sheet's names, with the kinds of tag that write them and their nets; the nets each name is on, with the
-    // number of placed sheets where it is; the sheets with a net label of a name; the sheet net of each pin.
-    const sheets = new Map(), users = new Map(), labelled = new Map(), pins = new Map();
+    // number of placed sheets where it is; the sheets with a net label of a name; the sheet net of each pin; the net
+    // of each sheet entry whose wire has no name.
+    const sheets = new Map(), users = new Map(), labelled = new Map(), pins = new Map(), unnamed = new Map();
     for (const {doc, symbol} of compiled.instances) {
       const sheet = at(sheets, doc.id, () => ({doc, placed: 0, entries: new Set(), names: new Map(), written: new Map()}));
       sheet.placed++;
@@ -173,6 +174,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     for (const n of compiled.nets) for (const {inst, net} of n.local) {
       for (const s of net.sources) use(inst, s.name, s.type, n, false);
       for (const {i, pin} of net.pins) pins.set(inst.doc.id + "/" + i.id + "/" + pin.number, net);
+      if (!net.sources.length) for (const {entry} of net.entries) at(unnamed, entry, () => n);
     }
     const byKey = new Map(compiled.nets.map(n => [n.key, n]));
     for (const {inst, item, entry, keys} of compiled.busLinks) if (!entry) {
@@ -232,7 +234,13 @@ globalThis.WaffleKiCadSchematic = (() => {
       }
       return {named: !/\s/.test(pin.name) && sources.some(s => s.name === pin.name && (users.get(pin.name).size === 1 || s.type === "power" && tags(id, "power", pin.name, report)[0].text === pin.name))};
     }
-    return {tags, hiddenPin};
+    // KiCad joins a sheet pin on a wire with no name to a net that has the pin's name as a second one. Returns the
+    // label that keeps such a pin on its own net.
+    function entryLabel(id, entry) {
+      const sheet = sheets.get(id), net = unnamed.get(entry);
+      return net && sheet.doc.netNaming !== "kicad" && [...sheet.names.get(entry.name)?.nets || []].some(n => n !== net) ? {kind: "label", text: ownName(net)} : null;
+    }
+    return {tags, hiddenPin, entryLabel};
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
@@ -487,7 +495,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(size[0]>i.w&&i.entries.some(e=>e.side==="right")||size[1]>i.h&&i.entries.some(e=>e.side==="bottom"))
           report("Sheet symbol "+(i.name||"without a name")+" has entries beyond its edge. Check its sheet pins in KiCad.");
         const pins=(plan?[]:i.entries||[]).map((e,j)=>{
-          const pt=anchor(ends[j]);
+          const pt=anchor(ends[j]),own=shared.connections.entryLabel(doc.id,e);
+          if(own)addLabel(own.text,pt,undefined,0,own);
           const angle={left:180,right:0,top:90,bottom:270}[e.side]??180;
           return "(pin "+q(e.name)+" "+labelShape(e.io)+" "+pos(pt,angle)+" "+effects(1.27,e.side==="right"?"right":"left")+" "+stamp(KR.keyOf(i,repeated)+"/entry/"+e.name+"/"+j)+")";
         });

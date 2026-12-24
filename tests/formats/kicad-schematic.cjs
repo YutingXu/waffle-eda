@@ -738,6 +738,15 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
       }
     }
     {
+      // A sheet entry on a wire with no name, beside a net that has the entry's name as its second one.
+      const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, at = place(p, top, "R1", 20)[0];
+      tag(top, at, "power", "VCC"); tag(top, at, "netlabel", "EN");
+      const s = symbol(top, low, 60, 100, ["EN"]);
+      top.items.push({id: id(), kind: "wire", points: [place(p, top, "R2", 40, 105.08)[1], WaffleSchObjects.entryPoint(s, s.entries[0])]});
+      tag(low, place(p, low, "R3", 20)[0], "port", "EN", {io: "input"});
+      same("a sheet entry named as another net's second name", p);
+    }
+    {
       // A hidden power pin whose net has a space joins the power symbol of that net, and no label of another.
       const p = project("global", "Top"), [top] = p.documents;
       p.library.push({id: "ic", name: "IC", prefix: "U", value: "IC", category: "x", description: "", parameters: {}, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1", name: "V X", hidden: true, electrical: 7}, {x: 10.16, y: 0, number: "2", name: "A", electrical: 4}]}});
