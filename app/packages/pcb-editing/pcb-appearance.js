@@ -369,6 +369,14 @@ globalThis.WafflePCBAppearance = (() => {
   const footprintPlacement=part=>Waffle.placement(part,true);
   const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);
   const padDrillCore=(p,parent,at=padCenter(p,parent))=>Waffle.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
+  // The drilled hole of a pad, for a track to keep clear of: its axis `from` `to` (one point when round), its radius
+  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: not one land covers it on all of them, so
+  // the barrel of a plated one is copper of its net there. null without a drill.
+  function padHole(p,parent){
+    if(!(p.drill>0))return null;
+    const axis=padDrillCore(p,parent);
+    return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||padLayer(parent,p)!=="Multi"};
+  }
   const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
   function padPlated(p,parent,layer=padLayer(parent,p)){
     const hole=p.drill>0 && p.drill>=Math.min(p.w||0,p.h||0)-1e-6;
@@ -564,7 +572,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

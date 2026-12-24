@@ -86,7 +86,7 @@ globalThis.WaffleFanout = (() => {
     AU.eachCopper(doc, defs, o => {
       const lm = AU.copperMask(o.layers, layers, bit, all);
       if (!lm) return;
-      index.add({k: o.shape.k, c: o.shape.c, r: o.shape.r, lm, net: o.kind === "keepout" || o.kind === "hole" ? "" : o.net, kind: o.kind, keepout: o.kind === "keepout", item: o.item});
+      index.add({k: o.shape.k, c: o.shape.c, r: o.shape.r, lm, net: o.kind === "keepout" ? "" : o.net, kind: o.kind, keepout: o.kind === "keepout", item: o.item});
     });
     const outline = AU.outlineOf(doc, defs);
     const edge = Number.isFinite(options.edgeClearance) ? options.edgeClearance : Math.max(style.baseClr, 0.25);
