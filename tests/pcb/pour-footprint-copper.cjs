@@ -156,6 +156,18 @@ test("copper that came with the board stays current, films are made of it, and a
   }
 });
 
+test("the joins read while an edit of the footprint is not yet recorded are not kept once it is put back", () => {
+  const b = board("tab", "A"), [part] = b.doc.items.filter(i => i.id === "part"), [shape] = b.project.library.at(-1).footprint.shapes, points = shape.points, tracker = globalThis.WaffleUndoStore;
+  let editing = true;
+  globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => editing};
+  try {
+    const net = () => WaffleLandContours.partShapes(part, b.defs, b.doc)[0].net || null;
+    shape.points = rect(2, -.4, 3, .4);
+    assert.equal(net(), null);
+    shape.points = points;editing = false;
+    assert.equal(net(), "A");
+  } finally { globalThis.WaffleUndoStore = tracker; }
+});
 test("a saved board's joined tab is current, and a pad that changes net makes its tab's pour stale", () => {
   const b = board("chain", "A");fill(b);
   const saved = nativeRoundTrip(b.project), doc = saved.documents.find(d => d.kind === "pcb"), again = {...b, project: saved, doc, defs: new Map(saved.library.map(d => [d.id, d]))};

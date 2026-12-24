@@ -218,9 +218,12 @@ globalThis.WaffleLandContours=(()=>{
   function joinsOf(fp, part, doc, defs, on = "") {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.(), layer = part.layer || "Top", copper = copperLookup(doc,defs);
     if (version !== joinsVersion) {joinsVersion = version;footprintJoins = new WeakMap();}
-    let sides = store?.unrecorded?.() ? null : footprintJoins.get(fp);
+    const unrecorded = store?.unrecorded?.();let sides = unrecorded ? null : footprintJoins.get(fp);
     if (sides && (sides.pads !== fp.pads || sides.shapes !== fp.shapes)) sides = null;
-    if (!sides) footprintJoins.set(fp,sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(takesNet),on:new Map()});
+    if (!sides) {
+      sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(takesNet),on:new Map()};
+      if (!unrecorded) footprintJoins.set(fp,sides); // (an edit not yet recorded can be put back, and no version tells)
+    }
     if (!on && !sides.takes) return null;
     const side = layer+"/"+on;let hit = sides.on.get(side);
     if (!hit || hit.layers && hit.layers !== copper().join()) {
