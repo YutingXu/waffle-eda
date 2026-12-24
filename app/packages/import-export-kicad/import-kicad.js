@@ -2222,22 +2222,19 @@ globalThis.WaffleKiCadImport = (() => {
     }
     if(!board)return;
     board.notes.push(...notes.list());
-    putFirst(board,set,list,set.list.filter(rule=>!raised.has(rule.id)));
-  }
-  // Rules with the priorities 1 to list.length, before the board's others.
-  function putFirst(board,set,list,others=set.list) {
-    if(!list.length)return;
-    const rules=[...list,...others.map(rule=>({...rule,priority:rule.priority+list.length}))];
-    board.rules=restoreRuleOrigins(globalThis.WaffleRules.normalize({...set,list:rules}),[...rules,...board.rules.list]);
+    // The pads' own rules, then the custom ones, before the board's others.
+    const first=[...padClearanceRules(board,project?.limits,ruleName),...list];
+    if(!first.length)return;
+    const rules=[...first.map((rule,i)=>({...rule,priority:i+1})),...set.list.filter(rule=>!raised.has(rule.id)).map(rule=>({...rule,priority:rule.priority+first.length}))];
+    board.rules=restoreRuleOrigins(R.normalize({...set,list:rules}),[...rules,...board.rules.list]);
   }
   // A pad's clearance, or its footprint's, comes before every class and custom rule; of two such pads the larger
   // counts, and the board's minimum holds. A rule names pads by designator and number.
   const padClearances=new WeakMap();
-  function padClearanceRules(board,limits={}) {
-    const Q=globalThis.WaffleDesignQueryRecord, own=padClearances.get(board), scopes=new Map(), unclear=[];
-    if(!own?.size)return;
+  function padClearanceRules(board,limits={},ruleName) {
+    const Q=globalThis.WaffleDesignQueryRecord, own=padClearances.get(board)??new Map(), scopes=new Map(), unclear=[], list=[];
     const twins=new Map(), same=part=>JSON.stringify(own.get(part));
-    for(const part of partsOf(board)){const key=part.ref;twins.set(key,twins.has(key)&&twins.get(key)!==same(part)?null:same(part));}
+    if(own.size)for(const part of partsOf(board)){const key=part.ref;twins.set(key,twins.has(key)&&twins.get(key)!==same(part)?null:same(part));}
     for(const [part,pads] of own){
       const gaps=Object.entries(pads), whole=gaps.every(([,gap])=>gap===gaps[0][1]);
       for(const [number,gap] of whole?gaps.slice(0,1):gaps){
@@ -2249,15 +2246,14 @@ globalThis.WaffleKiCadImport = (() => {
       }
     }
     if(unclear.length)board.notes.push("Clearances of single pads were not imported where a designator and pad number do not name the pad alone: "+named(unclear));
-    const set=globalThis.WaffleRules.migrate(board.rules), ruleName=ruleNames(set.list), list=[];
     for(const [gap,terms] of [...scopes].sort(([a],[b])=>b-a)){
       // (A query holds 2,000 characters and 600 words.)
       const texts=[];
       for(const term of terms)if(texts.length&&texts.at(-1).length+term.length<=1500)texts.push(texts.pop()+" or "+term);else texts.push(term);
-      for(const text of texts)list.push(makeRule("KiCadPad-clearance-"+(list.length+1),ruleName("KiCad pad clearance "+gap+" mm"),"clearance",list.length+1,Q.create("pad where "+text),
+      for(const text of texts)list.push(makeRule("KiCadPad-clearance-"+(list.length+1),ruleName("KiCad pad clearance "+gap+" mm"),"clearance",0,Q.create("pad where "+text),
         {gap,objects:holeCells(Math.max(gap,limits.holeClearance??0))}));
     }
-    putFirst(board,set,list);
+    return list;
   }
 
   // ------------------------------------------------------------ entry points
@@ -2585,8 +2581,7 @@ globalThis.WaffleKiCadImport = (() => {
       const own = projectBoards.includes(board) ? project : null;
       textVariables(board, byName(partsOf(board)), defs, own);
       boardLimits(board, own);
-      if (customFor.has(board)) applyCustomRules(board, customFor.get(board), own);
-      padClearanceRules(board, own?.limits);
+      applyCustomRules(board, customFor.get(board), own);
     }
     for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
