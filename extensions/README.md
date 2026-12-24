@@ -100,14 +100,14 @@ The install dialog lists the permissions requested. Code is stored in IndexedDB,
 | `permissions` | See below. Nothing is granted without being declared. |
 | `contributes.commands` | `[{command, title, when}]`. Needs `ui:command`. |
 | `contributes.menus` | `{tools: [...], reports: [...], view, place, edit, project, file, help, panels, activeBar}`. Each entry is `{command, title?, when?, icon?}`. `icon` names a built-in icon such as `via`. Needs `ui:command`. |
-| `contributes.keybindings` | `[{command, key: "ctrl+alt+r", when}]`. Keys need Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them in Keyboard Shortcuts. |
+| `contributes.keybindings` | `[{command, key: "ctrl+alt+r", when}]`. Keys need Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them in Keyboard Shortcuts. A key that cannot be read is refused at install, and one that is taken is reported with the command that has it. |
 | `contributes.panels` | `[{id, title, location: "right" \| "dialog"}]`. Needs `ui:panel`. |
 | `contributes.settings` | `[{key, type: "string" \| "number" \| "boolean" \| "enum", default, title, description, options}]`. Users edit these in the manager. Read them with `api.settings.get()`. |
 | `timeoutMs` | Per-command limit: 100–120 000 ms, or up to 600 000 with `"worker": "dedicated"`. |
 | `worker` | `"shared"` (default) or `"dedicated"`. Every extension has its own worker either way; `"dedicated"` only allows the longer `timeoutMs` (up to 10 min) for long-running work such as simulation. |
 | `builtin`, `enabledByDefault` | Only first-party extensions bundled in `app/extensions/` may set `builtin`. |
 
-`when` clauses use `pcb`, `schematic` and `selection`, combined with `!` and `&&`.
+`when` clauses are the contexts of **Keyboard shortcuts**, for a command, its keys and its menu items alike: `pcb`, `schematic`, `selection`, `placing`, `view3d`, `tool == route` and so on, combined with `!`, `&&`, `||` and parentheses. An unknown name is reported in the extension's log and status.
 
 ### Permissions
 

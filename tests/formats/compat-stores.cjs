@@ -65,7 +65,7 @@ function load(files, extra = {}) {
 
 // ---- key maps: *.waffle-keys version 1, and an older file with no format or version -----------------------
 {
-  const {WaffleKeymap: K} = load(["keymap.js"], {localStorage: storage()});
+  const {WaffleKeymap: K} = load(["theme.js", "keymap.js"], {localStorage: storage()});
   same(K.importJSON(fixture("keymap-v1.atrium-keys")), []);
   const out = JSON.parse(K.exportJSON());
   assert.equal(out.format, "atrium-keys"); assert.equal(out.version, 1);
@@ -77,7 +77,7 @@ function load(files, extra = {}) {
 // A rejected binding must leave the preset in effect across import and reload.
 {
   const local = storage(), state = {kind: "schematic", canvas: true, tool: "select"};
-  const fresh = () => load(["keymap.js"], {localStorage: local}).WaffleKeymap;
+  const fresh = () => load(["theme.js", "keymap.js"], {localStorage: local}).WaffleKeymap;
   const keymap = fresh(), importKeys = save => keymap.importJSON({format: "atrium-keys", version: 1, bindings: {save}});
   const stored = () => JSON.parse(local.getItem("atrium-keymap-v1")).bindings;
   same(importKeys(["Ctrl+NotAKey"]), ["save: Unknown key “NotAKey”."]);
@@ -120,7 +120,7 @@ function load(files, extra = {}) {
   // The key carries the version, so a newer Waffle's history (another key) is never overwritten.
   const local = storage({"atrium.clipboard.v1": fixture("clip-history-v1.json"), "atrium.clipboard.v2": "{\"from\":\"a newer Waffle\"}"});
   const {webcrypto} = require("node:crypto");
-  const ctx = load(["uuid-v7.js", "model.js", "parts.js", "edit-selection.js", "selection-clipboard.js", "clip-history.js"],
+  const ctx = load(["theme.js", "uuid-v7.js", "model.js", "parts.js", "edit-selection.js", "selection-clipboard.js", "clip-history.js"],
     {localStorage: local, document: {querySelector: () => null, addEventListener: () => {}}, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}});
   const H = ctx.WaffleClipHistory;
   assert.equal(H.restore(), 1, "a pinned version 1 entry is restored");

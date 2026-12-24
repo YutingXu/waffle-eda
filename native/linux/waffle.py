@@ -1648,6 +1648,38 @@ class ToolWindowGate:
         return clamped_x, clamped_y, clamped_w, clamped_h
 
 
+def editor_shortcuts(editor, is_open, script_error):
+    """The keys that the page may use before the window does, as in the Windows host."""
+    held = None
+
+    def offer(event, fields, fallback):
+        """Give the key to the page first, and run `fallback` when nothing there used it."""
+        nonlocal held
+        repeat, held = held == event.keyval, event.keyval
+        key = event.copy()  # GTK reuses the event once this handler returns
+
+        def offered(view, result, _unused=None):
+            nonlocal held
+            try:
+                used = view.run_javascript_finish(result).get_js_value().to_boolean()
+            except script_error:
+                used = False
+            if not used and not repeat and is_open():
+                held = None  # a menu takes the keyboard, so the release may never reach this window
+                fallback(key)
+
+        editor.run_javascript(
+            "(() => { const target = document.activeElement || document.body; "
+            "return !!target && !target.dispatchEvent(new KeyboardEvent('keydown', "
+            + json.dumps({**fields, "repeat": repeat, "bubbles": True, "cancelable": True}) + ")); })()", None, offered, None)
+
+    def released(_widget, _event):
+        nonlocal held
+        held = None
+        return False
+    return offer, released
+
+
 def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
@@ -3859,7 +3891,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     window_handlers.append(window.connect("destroy", destroyed))
     def open_recent_menu(event=None):
-        # Linux has no menu bar here: Ctrl+Shift+O shows Open Recent as a popup menu.
+        # Linux has no menu bar here: Ctrl+Shift+O shows Open Recent as a popup menu, unless the editor's key map uses it.
         menu = Gtk.Menu()
         entries = recent.listing()
         for entry in entries:
@@ -3887,14 +3919,18 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # The same route as a project named on the command line: the page asks for "open".
         editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))", None, None, None)
 
+    offer_editor_shortcut, release_key = editor_shortcuts(editor, lambda: window in windows, GLib.Error)
+    window_handlers.append(window.connect("key-release-event", release_key))
+    window_handlers.append(window.connect("focus-out-event", release_key))
+
     def pause_extensions(_widget, event):
         control = event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK
         # Ctrl+Shift+Escape: pause every extension, even while an extension dialog is open.
         if event.keyval == Gdk.KEY_Escape and control:
             editor.run_javascript("globalThis.WaffleExtensions?.pauseAll?.(); void 0", None, None, None)
             return True
-        if event.keyval in (Gdk.KEY_O, Gdk.KEY_o) and control:
-            open_recent_menu(event)
+        if event.keyval in (Gdk.KEY_O, Gdk.KEY_o) and control and not event.state & Gdk.ModifierType.MOD1_MASK:
+            offer_editor_shortcut(event, {"key": "O", "code": "KeyO", "ctrlKey": True, "shiftKey": True}, open_recent_menu)
             return True
         return False
     window_handlers.append(window.connect("key-press-event", pause_extensions))

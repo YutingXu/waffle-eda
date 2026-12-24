@@ -183,13 +183,15 @@ globalThis.WaffleRulesEditor = (() => {
       while(names.has(name.toLowerCase()))name=base+"_"+(n++);return name;
     }
     const place=(r,position)=>placeRule(working.list,r,position);
-    function select(s,focus){
+    // The keyboard goes to what is chosen: the pane now shows another thing than the button that chose it was in.
+    function select(s){
       sel=s;feedback.textContent="";paintTree();paintPane();
-      if(focus)[...tree.querySelectorAll(".rules-node")].find(row=>row.dataset.key===keyOf(s))?.focus();
+      [...tree.querySelectorAll(".rules-node")].find(row=>row.dataset.key===keyOf(s))?.focus();
     }
 
     // Tree of categories, rule types and rules, then definitions and source rules.
-    function paintTree(){
+    const paintTree=()=>K.keepFocus(tree,drawTree);
+    function drawTree(){
       tree.replaceChildren();
       const q=treeQuery.trim().toLowerCase();
       const matches=t=>!q||String(t||"").toLowerCase().includes(q);
@@ -204,7 +206,7 @@ globalThis.WaffleRulesEditor = (() => {
         if(opts.warn){const w=K.count("!",{tone:"warning",label:"Warning: "+opts.warn});w.classList.add("rules-node-warn");w.title=opts.warn;meta.append(w);}
         if(opts.count)meta.append(K.count(opts.count));
         if(meta.childNodes.length)row.append(meta);
-        row._sel=s;row.onclick=()=>select(s,true);tree.append(row);
+        row._sel=s;row.onclick=()=>select(s);tree.append(row);
       };
       if(subject&&matches("Rules for this…"))add("Rules for this…",{kind:"for"},1);
       if(!q||matches("Design rules"))add("Design rules",{kind:"root"},1,{count:working.list.length});
@@ -247,10 +249,10 @@ globalThis.WaffleRulesEditor = (() => {
       }
     }
     treeSearch.oninput=()=>{treeQuery=treeSearch.value;paintTree();};
-    function toggle(key){if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key);paintTree();[...tree.querySelectorAll(".rules-node")].find(r=>r.dataset.key===key)?.focus();}
+    function toggle(key){if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key);paintTree();}
     tree.onkeydown=e=>{
       const rows=[...tree.querySelectorAll(".rules-node")],i=rows.indexOf(document.activeElement);if(i<0)return;
-      const row=rows[i],go=n=>{if(rows[n]){e.preventDefault();select(rows[n]._sel,true);}};
+      const row=rows[i],go=n=>{if(rows[n]){e.preventDefault();select(rows[n]._sel);}};
       if(e.key==="ArrowDown")go(i+1);else if(e.key==="ArrowUp")go(i-1);else if(e.key==="Home")go(0);else if(e.key==="End")go(rows.length-1);
       else if(e.key==="ArrowRight"&&row.hasAttribute("aria-expanded")){
         if(row.getAttribute("aria-expanded")==="false"){e.preventDefault();toggle(row.dataset.key);}
@@ -259,12 +261,13 @@ globalThis.WaffleRulesEditor = (() => {
       else if(e.key==="ArrowLeft"){
         e.preventDefault();
         if(row.getAttribute("aria-expanded")==="true")toggle(row.dataset.key);
-        else{const level=Number(row.dataset.level);for(let n=i-1;n>=0;n--)if(Number(rows[n].dataset.level)<level){select(rows[n]._sel,true);break;}}
+        else{const level=Number(row.dataset.level);for(let n=i-1;n>=0;n--)if(Number(rows[n].dataset.level)<level){select(rows[n]._sel);break;}}
       }
-      else if(e.key==="Enter"||e.key===" "){e.preventDefault();select(row._sel,true);}
+      else if(e.key==="Enter"||e.key===" "){e.preventDefault();select(row._sel);}
     };
 
-    function paintPane(){
+    const paintPane=()=>K.keepFocus(pane,drawPane);
+    function drawPane(){
       disposeScopes();
       pane.replaceChildren();units.paint();
       paintStatus();
@@ -294,7 +297,8 @@ globalThis.WaffleRulesEditor = (() => {
       }
       thead.append(hr);table.append(thead,tbody);
       for(const r of rules.slice().sort((a,b)=>ORDER.indexOf(a.type)-ORDER.indexOf(b.type)||a.priority-b.priority)){
-        const tr=el("tr",null,r.enabled?"":"is-muted"),cell=(...n)=>{const td=el("td");td.append(...n);tr.append(td);return td;};
+        const tr=el("tr",null,r.enabled?"":"is-muted");tr.dataset.key=r.id;
+        const cell=(...n)=>{const td=el("td");td.append(...n);tr.append(td);return td;};
         const nameCell=cell(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));
         nameCell.className="rules-name-col";
         const prioCell=cell(String(r.priority));
@@ -333,7 +337,7 @@ globalThis.WaffleRulesEditor = (() => {
       const list=el("ul",null,"rules-hints");
       for(const hint of hints){
         const li=el("li"),title=el("strong",hint.title);
-        li.append(title,button(byId(hint.rule).name,()=>select({kind:"rule",id:hint.rule},true),"rules-link"),el("p",hint.explanation));
+        li.append(title,button(byId(hint.rule).name,()=>select({kind:"rule",id:hint.rule}),"rules-link"),el("p",hint.explanation));
         list.append(li);
       }
       if(hints.length)pane.append(list);
@@ -389,7 +393,7 @@ globalThis.WaffleRulesEditor = (() => {
             }
           }
         }else{
-          nameCell.append(button(title,()=>select({kind:"type",type},true),"rules-link"));
+          nameCell.append(button(title,()=>select({kind:"type",type}),"rules-link"));
         }
         const activeCell=el("td",builtin?"Built-in":String(rulesOf(type).filter(r=>ruleActive(working,r)&&extras.get(r.id)?.severity!=="off").length),"rules-col-center rules-priority-col");
         const onlineCell=el("td",null,"rules-col-center");
@@ -485,7 +489,7 @@ globalThis.WaffleRulesEditor = (() => {
         const msg=onlineOff&&batchOff?"Online and Batch DRC are off for "+t.title+" on this board."
           :onlineOff?"Online DRC is off for "+t.title+" on this board."
           :"Batch DRC is off for "+t.title+" on this board.";
-        const actions=el("div",null,"ui-notice-actions"),jump=button("Check selection",()=>select({kind:"checks"},true));
+        const actions=el("div",null,"ui-notice-actions"),jump=button("Check selection",()=>select({kind:"checks"}));
         jump.dataset.variant="quiet";jump.dataset.size="sm";actions.append(jump);
         notice.append(dot,el("div",msg,"ui-notice-text"),actions);
         pane.append(notice);
@@ -852,12 +856,13 @@ globalThis.WaffleRulesEditor = (() => {
       search.type="search";search.placeholder="Find by name, kind or scope";search.setAttribute("aria-label","Find Altium rules");search.value=sourceQuery;
       search.oninput=()=>{sourceQuery=search.value;paintSources();};
       pane.append(tools,WaffleUI.searchField(search,{cls:"rules-find",type:true}),list);
-      function paintSources(){
+      const paintSources=()=>K.keepFocus(list,drawSources);
+      function drawSources(){
         list.replaceChildren();const needle=sourceQuery.trim().toLowerCase();
         const rows=sources.map((line,i)=>({line,i,r:D.describe(line)})).filter(({r})=>[r.name,r.kind,r.first,r.second].join(" ").toLowerCase().includes(needle));
         for(const {i,r} of rows.slice(0,100)){
           const card=disclosure(r.name+(r.enabled?"":" · Disabled"),"source-rule"),scopeText=r.first+(r.second&&r.second!=="All"?" ↔ "+r.second:"");
-          card.append(el("p",r.kind+" · "+(scopeText||"Unspecified scope")+(r.priority?" · Priority "+r.priority:"")));
+          card.dataset.key=String(i);card.append(el("p",r.kind+" · "+(scopeText||"Unspecified scope")+(r.priority?" · Priority "+r.priority:"")));
           const actions=el("div",null,"rules-toolbar"),converted=conversions[i];
           if(r.candidate&&converted.rule&&!converted.warning){const c=r.candidate;
             actions.append(button("Use "+formatLength(c.value,unit)+" for "+c.label.toLowerCase(),safe(()=>{

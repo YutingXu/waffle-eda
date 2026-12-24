@@ -53,7 +53,7 @@ globalThis.WaffleThemeEditor = (() => {
   function open(id = T.effectivePreset()) {
     if (!doc?.body) return null;
     if (ui?.d.open) { render(); preview(); return ui.d; }
-    state = {snapshot: T.get(), ...startFrom(id === Lib().PREVIEW_ID ? "dark" : id), dirty: false};
+    state = {...startFrom(id === Lib().PREVIEW_ID ? "dark" : id), dirty: false};
     build(); render(); preview();
     return ui.d;
   }
@@ -191,7 +191,7 @@ globalThis.WaffleThemeEditor = (() => {
       try { host()?.info?.(t("themes.theme_saved_name", {name: state.doc.name})); } catch {}
     } catch (e) { status(e.message, true); return false; }
   }
-  function cancel() { try { T.set(state.snapshot, {reason: "revert"}); } catch {} }
+  function cancel() { T.revert(); }
   function exportTheme() {
     try {
       const text = JSON.stringify(Lib().flatten(tidy(state.doc)), null, 2) + "\n", name = (state.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";
