@@ -1359,7 +1359,7 @@ void main(){
       }, error => {
         if (current()) {
           endOpening("failed");
-          hud.textContent = "3D geometry could not be prepared: " + error.message;
+          failure = "3D geometry could not be prepared: " + error.message; hudText();
         }
       });
       return null;
@@ -1402,12 +1402,12 @@ void main(){
         span?.end(e.code === "STALE_GEOMETRY" ? "cancelled" : "failed");
         if (e.code === "STALE_GEOMETRY") { if (!fallback) waitForJournal(); return; }
         endOpening("failed");
-        hud.textContent = "3D build failed: " + e.message; return;
+        failure = "3D build failed: " + e.message; hudText(); return;
       }
       try {
         const layers = wantLayers() ? c.layers || c.staleLayers : c.layers;
         const unchanged = built.mesh === c && built.layers === layers && built.bodyRevision === c.bodyRevision;
-        built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision};
+        built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision}; failure = "";
         if (wantLayers() && !layersCurrent(c)) layersSoon(c, d, project);
         if (d.stackup && toldStack !== d.stackup) {
           toldStack = d.stackup;
@@ -1684,6 +1684,7 @@ void main(){
     }
     function updateHover() {
       hoverPending = false;
+      if (!scene) return;
       if (measure) {
         measure.hover = pointer && !drag ? snapAt(pointer[0], pointer[1], {freePick: measureAlt}) : null;
         hudText();
@@ -1696,7 +1697,9 @@ void main(){
         hudText();
       }
     }
+    let failure = ""; // Why the board as it is now has no model: shown until one is built.
     function hudText() {
+      if (failure) { hud.textContent = failure; return; }
       const editHud = editCtrl?.hudText?.();
       if (editHud) { hud.textContent = editHud; return; }
       if (measure) {
@@ -1891,6 +1894,7 @@ void main(){
       } else if (!drag.held) moveDrag(p);
     }
     canvas.addEventListener("pointermove", e => {
+      if (!scene) return;
       const p = pos(e);
       if (e.pointerType === "touch") {
         if (touches.has(e.pointerId)) { e.preventDefault(); moveTouch(e.pointerId, p); }
@@ -2039,7 +2043,7 @@ void main(){
     const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
     // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {
-      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.("The 3D view is still opening."), true);
+      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.(failure || "The 3D view is still opening."), true);
       if (EDIT.test(a)) {
         if (ctx.refused(a)) return true;
         const ctrl = attachEdit(globalThis.WaffleView3DEdit);

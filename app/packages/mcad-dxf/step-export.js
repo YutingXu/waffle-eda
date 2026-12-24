@@ -150,6 +150,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }));
   }
   const resolvedPrisms = (p, index) => areaPrisms(resolvedArea(p.loops), index, [p.z0, p.z1], p);
+  const CROSSED = "The board outline crosses itself. The model fills everything inside it, and the outline on the board stays as it is. Redraw the outline to clear this note.";
+  // Can faces be made of these contours, the outer one first?
+  function builds(contours) {
+    try { triangulate(contours.map((c, i) => flattenLoop(orient(shapeLoop(c), i === 0), 0.02)), true); return true; }
+    catch (e) { if (!(e instanceof TriangulationError)) throw e; return false; }
+  }
   function boardShape(doc, notes) {
     const BS = globalThis.WaffleBoardShape;
     let shape = null;
@@ -158,21 +164,30 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const cutouts = [], islands = [];
     if (shape?.contour?.length) {
       // A cutout meeting the edge or another cutout has no face boundary of its own: the material merges them.
-      const regions = [...BS.profileCutouts(shape)], [board, ...pieces] = WaffleGeometryMaterial.profile(shape.contour, regions.map(r => r.contour));
+      const regions = [...BS.profileCutouts(shape)], [board, ...pieces] = WaffleGeometryMaterial.profile(shape.contour, regions.map(r => r.contour), builds);
       const merged = regions.length - board.holes.length;
+      if (WaffleGeometryMaterial.crossed([shape.contour, ...regions.map(r => r.contour)], builds)) notes.add(CROSSED);
       if (merged > 0) notes.push(merged + " cutout" + (merged === 1 ? " meets" : "s meet") + " the board edge or another cutout and " + (merged === 1 ? "was" : "were") + " merged with it.");
       const holesOf = area => area.holes.map(shapeLoop).filter(Boolean).map(h => orient(h, false));
       outer = shapeLoop(board.outer); exact = true;
       cutouts.push(...holesOf(board));
       // The cutouts as drawn: a region is a polygon of the outline, without the notches merged into outer.
-      cuts = merged > 0 ? regions.map(r => shapeLoop(r.contour)).filter(Boolean) : cutouts;
-      for (const piece of pieces) { const o = shapeLoop(piece.outer); if (o) islands.push({outer: orient(o, true), cutouts: holesOf(piece)}); }
+      cuts = merged > 0 ? WaffleGeometryMaterial.simple(regions.map(r => ({outer: r.contour, holes: []}))).map(a => shapeLoop(a.outer)).filter(Boolean) : cutouts;
+      for (const piece of pieces) { const o = shapeLoop(piece.outer); if (o) islands.push({outer: orient(o, true), cutouts: holesOf(piece), piece: true}); }
       for (const {cutouts: materialIslands} of regions) for (const contour of materialIslands) {
         const island = shapeLoop(contour);
         if (island) islands.push({outer: orient(island, true), cutouts: []});
       }
     }
-    if (!outer && Array.isArray(doc.outline) && doc.outline.length >= 3) outer = polyLoop(doc.outline.map(up));
+    if (!outer && Array.isArray(doc.outline) && doc.outline.length >= 3) {
+      outer = polyLoop(doc.outline.map(up));
+      const drawn = outer && resolvedArea([outer]), area = drawn && WaffleGeometryMaterial.simple(drawn, builds);
+      if (area !== drawn) {
+        notes.add(CROSSED);
+        const [board, ...pieces] = area.map(i => ({outer: orient(shapeLoop(i.outer), true), cutouts: i.holes.map(h => orient(shapeLoop(h), false)), piece: true}));
+        if (board) { outer = board.outer; cutouts.push(...board.cutouts); islands.push(...pieces); }
+      }
+    }
     if (!outer) {
       notes.push("The board has no closed outline; a rectangle around the design extents was used.");
       const b = globalThis.Waffle?.docBounds?.(doc, new Map()) || [0, 0, 50, 50];
@@ -598,9 +613,13 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex});
         for (const [j, st] of r.stiffeners.entries()) addBody(name + " stiffener " + (j + 1), areaPrisms(drilled, null, [st.z0, st.z1]), own, {stiffener: true, color: COLORS.grey});
       }
-      const contours = cuts.map(contourOf);
-      for (const r of regions) addRegion(r, r.name, material.carve(resolvedArea([r.loop]), contours), byBody[0]);
-      for (const [i, island] of islands.entries()) {
+      // A region holds every piece of the board inside it; what stands in a cutout is added to it.
+      const contours = cuts.map(contourOf), drills = byBody.filter((hs, i) => !i || islands[i - 1].piece).flat();
+      for (const r of regions) {
+        const area = material.simple(resolvedArea([r.loop]), builds);
+        if (area.length) addRegion(r, r.name, material.carve(area, contours), drills);
+      }
+      for (const [i, island] of islands.entries()) if (!island.piece) {
         const area = resolvedArea([island.outer, ...island.cutouts]);
         for (const r of regions) {
           const [part] = material.split(area, [r.points]);
@@ -683,8 +702,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           if (b.contour?.length && rings.length) rings[0] = shapeLoop(b.contour);
           if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { note("A 3D body without a closed outline or positive thickness was omitted."); continue; }
           const pl = placement([owner.x, -owner.y, originZ], [0, 0, 1], dir(theta));
-          parts.push({...common, source: envelope ? "envelope" : "extruded", height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
-            body: {loops: rings.map((r, j) => orient(r, j === 0)), z0: bottom ? -b.maxZ : b.minZ, z1: bottom ? -b.minZ : b.maxZ}});
+          const drawn = resolvedArea(rings), area = material.simple(drawn, builds), pieces = area === drawn ? [rings] : area.map(i => [i.outer, ...i.holes].map(shapeLoop));
+          if (area !== drawn) note("The outline of a 3D body of " + common.ref + " crosses itself. The model fills everything inside it.");
+          for (const loops of pieces) parts.push({...common, source: envelope ? "envelope" : "extruded", height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
+            body: {loops: loops.map((r, j) => orient(r, j === 0)), z0: bottom ? -b.maxZ : b.minZ, z1: bottom ? -b.minZ : b.maxZ}});
           continue;
         }
         if (b.type !== "step" || o.models === false) continue;

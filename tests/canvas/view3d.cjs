@@ -412,7 +412,9 @@ async function viewerLifetime(){
     append(...children){this.children.push(...children);},insertBefore(){},setAttribute(k,v){this.attributes.set(k,v);},
     getAttribute(k){return this.attributes.get(k)??null;},hasAttribute(k){return this.attributes.has(k);},removeAttribute(k){this.attributes.delete(k);},
     querySelector(s){return s===":scope > canvas[tabindex]"?covered:null;},
-    addEventListener(){},removeEventListener(){},remove(){this.isConnected=false;},focus(){},contains(){return false;},
+    listeners:{},addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);},
+    removeEventListener(){},remove(){this.isConnected=false;},focus(){},contains(){return false;},
+    getBoundingClientRect(){return {left:0,top:0,width:500,height:360};},
     getContext:k=>k==="webgl2"?gl:null});
   // Copper and silk build in time slices (one timer each): drain the timers a slice schedules.
   const run=jobs=>{for(let n=0;n<200&&jobs.size;n++)for(const [id,fn] of [...jobs])if(jobs.delete(id))fn();};
@@ -680,6 +682,27 @@ async function viewerLifetime(){
       assert.ok(v.closed&&!V.isOpen(pane)&&deferred.log.lost);
       assert.equal(deferred.live.size,0,"the deferred opening releases allocated GL objects");
       assert.deepEqual([frames.size,timers.size,powerListeners.size,observers.size],[0,0,0,0]);
+    }
+    // A board that cannot be built says why until it can, and the pointer has nothing to act on meanwhile.
+    {
+      gl=mockGL(2).gl;
+      const working=globalThis.WaffleSTEP, board=JSON.parse(JSON.stringify(doc));let edition=1;
+      install("WaffleSTEP",{...working,model(){throw Error("no board here");}});
+      const failed=V.open({doc:board,stage:elt(),project:{...project,documents:[board]},revision:()=>edition});
+      const hud=failed.root.children.find(c=>c.className==="v3d-hud"), said="3D build failed: no board here";
+      const send=(type,more={})=>{for(const fn of failed.canvas.listeners[type]||[])
+        fn({type,pointerType:"mouse",pointerId:1,button:0,clientX:200,clientY:150,deltaX:0,deltaY:40,deltaMode:0,key:"ArrowLeft",preventDefault(){},stopPropagation(){},...more});};
+      assert.equal(hud.textContent,said);
+      run(timers);run(frames);
+      assert.equal(hud.textContent,said,"the progress line does not replace the reason");
+      for(const type of ["pointermove","pointerdown","pointermove","pointerup","wheel","dblclick","keydown","pointerleave"]){send(type);run(frames);}
+      send("pointerdown",{pointerType:"touch"});send("pointermove",{pointerType:"touch"});send("pointerup",{pointerType:"touch"});run(frames);
+      assert.equal(hud.textContent,said,"moving the mouse does not clear it");
+      globalThis.WaffleSTEP=working;edition++;board.items.pop();
+      failed.refresh();run(timers);run(frames);
+      assert.ok(failed.scene(),"a later edit builds the board");
+      assert.doesNotMatch(hud.textContent,/failed/);
+      failed.close();run(timers);
     }
     const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;

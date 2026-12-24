@@ -67,7 +67,7 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return false;
   }
-  const {inRing, crosses} = globalThis.WaffleGeometry;
+  const {inRing, crosses, selfCrossing} = globalThis.WaffleGeometry;
   // inRing, asking only the edges level with the point.
   function inside(p, poly) {
     const g = grids && gridOf(poly);
@@ -133,14 +133,6 @@ globalThis.WaffleRigidFlex = (() => {
     return ts;
   }
   const cutsNear = (a, b, poly, ts) => near(poly, box([a, b]), 1e-5, (j, i) => {const c = cross(a, b, poly[j], poly[i]); if (c) ts.push(Math.min(1, Math.max(0, c.t)));});
-  // Does a closed outline cross itself? Edges that only touch do not count.
-  function crossesItself(poly) {
-    const n = poly.length;
-    return poly.some((q, i) => {
-      const p = poly[(i || n) - 1];
-      return near(poly, box([p, q]), 0, (l, k) => k > i && globalThis.WaffleGeometry.strictCrossing(p, q, poly[l], poly[k]));
-    });
-  }
   // First point of segment ab strictly inside poly (a stretch of positive
   // length, not a touch or a run along the boundary), or null.
   function segInside(a, b, poly) {
@@ -478,7 +470,7 @@ globalThis.WaffleRigidFlex = (() => {
   // A refusal the user is told about; the editor does not count it as a failure (quiet).
   const refusal = text => Object.assign(Error(text), {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
   // Why a bend line or stiffener of this shape does not belong on the board, or "".
-  const misplaced = ({a, b, points}, o) => indexed(() => points && crossesItself(points) ? "its outline crosses itself" : o && !(points ? areaOverlap(points, o) : segInside(a, b, o)) ? "it lies off the board" : "");
+  const misplaced = ({a, b, points}, o) => indexed(() => points && selfCrossing(points) ? "its outline crosses itself" : o && !(points ? areaOverlap(points, o) : segInside(a, b, o)) ? "it lies off the board" : "");
   // One object of doc.stackup[list], added or changed, checked by the stack's own schema (stackup.js).
   function put(doc, list, name, fields, defs) {
     const st = storedStack(doc, defs), next = {...doc, stackup:{...st}};

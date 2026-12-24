@@ -208,3 +208,42 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   };
   const few=tests(300),many=tests(2400);assert.ok(many<few*1.5,"point tests per drill: "+few+" with 300 drills, "+many+" with 2400");
 }
+
+// An outline that crosses itself, as some imported ones do: the board holds everything the outline goes round, counted
+// here line by line, with a note, as a contour, as plain points and as regions; the stored outline stays as it is.
+{
+  const crossed=/^The board outline crosses itself\..*stays as it is/;let seed=0;
+  const R=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+  // The area of everything a ring goes round, from the stretches of 4000 lines across it.
+  const ground=P=>{
+    const ys=P.map(p=>p[1]),y0=Math.min(...ys),h=(Math.max(...ys)-y0)/4000;let sum=0;
+    for(let k=0;k<4000;k++){
+      const y=y0+(k+.5)*h,at=[];P.forEach((a,i)=>{const b=P[(i+1)%P.length];if(a[1]>y!==b[1]>y)at.push([a[0]+(y-a[1])/(b[1]-a[1])*(b[0]-a[0]),b[1]>a[1]?1:-1]);});
+      at.sort((a,b)=>a[0]-b[0]);let w=0;at.forEach(([x,d],i)=>{if(w)sum+=(x-at[i-1][0])*h;w+=d;});
+    }
+    return sum;
+  };
+  const rings=[[[0,0],[40,0],[40.0004,20],[39.9996,19.99],[40.0006,19.995],[40.0002,20.01],[0,20]],[[0,0],[40,20],[40,0],[0,20]],
+    ...Array.from({length:25},()=>Array.from({length:5+Math.floor(R()*5)},()=>[+(R()*60).toFixed(3),+(R()*40).toFixed(3)]))];
+  let found=0;
+  for(const [n,ring] of rings.entries())for(const plain of [false,true]){
+    const {project:p,doc}=project([]);doc.items=[];doc.outline=ring;
+    if(n%2)delete doc.stackup;else doc.stackup.regions=[{...doc.stackup.regions[1],points:ring}];
+    if(!plain)doc.boardShape={version:1,contour:ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]})),cutouts:[],source:"test",sig:WaffleBoardShape.signature(ring)};
+    const kept=JSON.stringify(doc),m=S.model(p,doc,{}),out=S.build(p,doc,{deterministic:true});
+    const crosses=ring.some((a,i)=>ring.some((c,j)=>WaffleGeometry.strictCrossing(a,ring[(i+1)%ring.length],c,ring[(j+1)%ring.length])));
+    assert.equal(WaffleGeometry.selfCrossing(ring)>0,crosses,"outline "+n);if(crosses)found++;
+    checkStepShell(S.parse(out.text),{folded:true});
+    const area=l=>{const q=S.flattenLoop(l,.001);let v=0;for(let i=0;i<q.length;i+=2){const j=(i+2)%q.length;v+=(q[i]*q[j+1]-q[j]*q[i+1])/2;}return v;};
+    assert.ok(S.mesh(m,{}).parts.length&&SI.tessellate(out.text).stats.solids>=m.board.bodies.length);
+    assert.equal(out.notes.some(x=>crossed.test(x)),crosses,"outline "+n+": "+out.notes);
+    near(m.board.bodies.reduce((v,b)=>v+b.prism.loops.reduce((w,l)=>w+area(l),0),0)/ground(ring),1,.002,"outline "+n+" holds all it goes round");
+    assert.equal(JSON.stringify(doc),kept,"the stored outline");
+  }
+  assert.ok(found>40,found+" crossing outlines");
+  // A cutout from edge to edge leaves two pieces: each region has its share of them once.
+  const {project:p,doc}=project([]),line=P=>P.map((a,i)=>({kind:"line",a,b:P[(i+1)%P.length]}));
+  doc.boardShape={version:1,contour:line(doc.outline),cutouts:[line([[70,-2],[80,-2],[80,32],[70,32]])],source:"test",sig:WaffleBoardShape.signature(doc.outline)};
+  const out=SI.tessellate(S.build(p,doc,{deterministic:true}).text);doc.boardShape=undefined;
+  const whole=SI.tessellate(S.build(p,doc,{deterministic:true}).text);assert.ok(vol(out)<vol(whole)-10*30,vol(out)+" of "+vol(whole));
+}
