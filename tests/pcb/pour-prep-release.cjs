@@ -6,9 +6,10 @@
 // a full repour.
 const assert = require("node:assert/strict");
 require("node:v8").setFlagsFromString("--expose-gc");
-const gc = require("node:vm").runInNewContext("gc");
+const gc = require("node:vm").runInNewContext("gc"), walk = require("../support/freed-rings.cjs");
 for (const f of ["model", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "net-intent", "signals", "query", "rules",
   "project-rules", "viastack", "polygon-pour", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+walk.loaded();
 const P = WafflePolygonPour, I = P._internal, A = Waffle;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], tick = () => new Promise(r => setImmediate(r));
 const project = A.project("Release"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map();
@@ -48,20 +49,8 @@ const exact = label => assert.equal(copper(), JSON.stringify(P.repourAll(doc, de
 const collect = async () => { for (let k = 0; k < 3; k++) { await tick(); gc(); } };
 const boxOf = id => [I.itemBox(doc.items.find(i => i.id === id), defs)];
 
-// Solve workers as the live refill has them (live-pour-worker.js solverPool): an answer comes as a message does,
-// every ring and edge tag of it a view of one buffer, as the engine gives them; reading one after its buffer
-// is freed throws. Answers of one turn come together.
-const sent = [], loud = require("../support/loud-rings.cjs");
-// rounded(stage): whether an answer is said to have needed snap rounding, so the next refill cannot build on it (areaPatch).
-let rounded = () => false;
-const pool = {size: 4, available: true, busy: true, slotFor: () => -1, free: () => true, left: () => 0, cost: () => null,
-  run: (task, transfer, progress, retry, route) => Promise.resolve().then(() => {
-    const {islands, stats} = I.core.solve(task), rings = islands.flatMap(i => [i, ...i.holes]), all = new Int32Array(rings.reduce((n, r) => n + r.ring.length + (r.tags?.length || 0), 0));
-    let end = 0;
-    const put = a => { if (!a) return a; all.set(a, end); return all.subarray(end, end += a.length); }, view = r => ({...r, ring: put(r.ring), tags: put(r.tags)});
-    if (all.length) sent.push(all.buffer);
-    return loud({stats: rounded(route?.stage) ? {...stats, passes: 3} : stats, islands: islands.map(i => ({...view(i), holes: i.holes.map(view)}))});
-  })};
+// Solve workers as the live refill has them; reading a ring after its buffer is freed throws.
+const pool = require("../support/solve-pool.cjs")(I, require("../support/loud-rings.cjs")), {sent} = pool;
 // Every buffer that what is kept of the board between refills has a view in.
 function reached(root) {
   const seen = new Set(), found = new Set(), stack = [root];
@@ -78,19 +67,15 @@ function reached(root) {
 async function sentSolutions() {
   // stop: cancelled at that answer. keep: false where the result never reaches the board.
   const refill = async (ids, boxes, {stop = Infinity, keep = true} = {}) => {
-    const g = steps(ids, boxes, true), asked = sent.length;
-    let x = g.next();
-    while (!x.done) {
-      const value = x.value?.repour ? await P._internal.repourParallel(doc, defs, {...x.value.repour, active: () => sent.length - asked < stop}, pool) : undefined;
-      // (live-pour-worker.js forget)
-      if (value === null) { area.sessions.clear(); area.basis?.clear(); return false; }
-      x = g.next(value);
-    }
-    const {drawing, stamp, failed} = x.value;
+    const value = await pool.refill(steps(ids, boxes, true), doc, defs, stop);
+    // (live-pour-worker.js forget)
+    if (value === null) { area.sessions.clear(); area.basis?.clear(); return false; }
+    walk.check({area, doc, mirror, kept: I.keptState()}, "a refill");
+    const {drawing, stamp, failed} = value;
     assert.deepEqual(Object.values(failed || {}), [], "no solve failed");
     if (!keep) return true;
     if (drawing) { for (const k of ["pourSignatures", "pourSignatureVersion", "pours"]) if (drawing[k]) doc.pcbDrawing[k] = drawing[k]; if (stamp) doc.sourcePourSignature = stamp; }
-    if (x.value.next?.length) await refill([], []);
+    if (value.next?.length) await refill([], []);
     return true;
   };
   // A changed row is another object, as in the worker's mirror.
@@ -109,7 +94,7 @@ async function sentSolutions() {
     ["v137", () => ({drill: .29})], ["v137", () => ({drill: .31})], ["q", () => ({neckWidth: .4})], ["v137", () => ({drill: .32})], ["v137", () => ({drill: .33})], ["q", () => ({neckWidth: 0})], ["q", () => ({neckWidth: .4})]];
   const rounds = [() => false, () => true, stage => stage === 1, stage => stage === 2], undone = [];
   for (const [k, round] of rounds.entries()) {
-    rounded = round;
+    pool.rounded = round;
     const was = {kept: 0, freed: 0};
     for (const [n, change1] of edits.entries()) {
       // Every pour solved for the first time.
@@ -158,9 +143,10 @@ async function sentSolutions() {
     reached(area.sessions);
   }
   // Answers of a pool that may keep them for another pour are left alone.
-  sent.length = 0; rounded = () => true; delete pool.slotFor;
+  sent.length = 0; pool.rounded = () => true; delete pool.slotFor;
   for (let k = 0; k < 3; k++) { await edit("v137", v => ({x: v.x + .3})); exact("another pool"); }
   assert.ok(sent.length && sent.every(b => !b.detached), "a solution that others may read is not freed");
+  assert.equal([...walk.met.keys()].filter(w => / asks\)/.test(w)).length, 2, "freed rings are met in each place that asks: " + [...walk.met.keys()].join("; "));
 }
 
 require("../support/async-suite.cjs")(async () => {

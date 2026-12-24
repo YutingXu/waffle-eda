@@ -5647,6 +5647,11 @@ globalThis.WafflePolygonPour=(()=>{
   // islands maps an outer entry to its island. A patch copies the cell lists it changes and the island
   // map, so the previous layout stays valid for the solution it describes.
   const areaEntries=new WeakMap(),areaDerived=new WeakMap();
+  // areaDerived: the island a patched one came from and the holes it lost and gained, for the next keep (areaKeep).
+  // from holds nothing: the island is only looked up in what the last keep kept, which holds it as long as it can
+  // be found there. Held, it would keep the one it came from, and so on back through every edit. Of a hole that went or
+  // came only its place is kept: its rings may be freed before the island is let go.
+  const placeOf=({box,area})=>({box,area});
   function areaEntry(r,outer){
     let e=areaEntries.get(r.ring);
     if(!e||e.tags!==r.tags){e={ring:r.ring,tags:r.tags,box:areaRingInfo(r.ring).box,area:areaRingArea(r.ring),outer};areaEntries.set(r.ring,e);}
@@ -5727,7 +5732,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(const h of isl.holes){const k=retag(h);if(k!==h)moved=true;holes.push(k);}
         if(!moved){islands0.push(isl);continue;}
         const next={ring:o.ring,tags:o.tags,links:[],holes};
-        areaDerived.set(next,{from:isl,lost:[],gained:[]});retagged.add(next);
+        areaDerived.set(next,{from:new WeakRef(isl),lost:[],gained:[]});retagged.add(next);
         islands0.push(next);
       }
       L0=null;
@@ -5848,13 +5853,13 @@ globalThis.WafflePolygonPour=(()=>{
       for(const e of add)list.push({ring:e.ring,tags:e.tags});
       const isl={ring:o.ring,tags:o.tags,links:[],holes:list};
       if(old){
-        const base=retagged.has(old)?areaDerived.get(old).from:old;
+        const base=retagged.has(old)?areaDerived.get(old).from.deref():old;
         if(from){
           // Holes it did not carry over count as lost (a hole lost and found again is tested again).
           const carry=carried.get(o),lostHoles=[];
           for(const h of old.holes){const he=areaEntry(h,false);if(!carry?.has(he))lostHoles.push(he);}
-          areaDerived.set(isl,{from:base,lost:lostHoles,gained:add,outerBox:regionBox});
-        }else areaDerived.set(isl,{from:base,lost:[...drop],gained:add});
+          areaDerived.set(isl,{from:new WeakRef(base),lost:lostHoles.map(placeOf),gained:add.map(placeOf),outerBox:regionBox});
+        }else areaDerived.set(isl,{from:new WeakRef(base),lost:Array.from(drop,placeOf),gained:add.map(placeOf)});
       }
       E.islands.set(o,isl);
     }
@@ -5918,7 +5923,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const byIsland=new WeakMap(),out=[];let dead=0,local=0;
     for(const isl of solved.islands){
-      const c=same?cache.byIsland.get(isl):null,d=!c&&same?areaDerived.get(isl):null,c0=d?cache.byIsland.get(d.from):null;
+      const c=same?cache.byIsland.get(isl):null,d=!c&&same?areaDerived.get(isl):null,c0=d?cache.byIsland.get(d.from.deref()):null;
       let links,area;
       if(c||c0){
         const base=c||c0,retest=new Set(fresh);
@@ -6118,7 +6123,7 @@ globalThis.WafflePolygonPour=(()=>{
     const c=clearance(r.net||"","poly",r),b=r.bounds;
     if(!near([b[0]-c,b[1]-c,b[2]+c,b[3]+c]))return;
     const tag=r.polygon??"imported",reach=c+Math.max(SAFE,2e-4)+tol;
-    const cached=areaRegionContours.get(r),prepared=cached&&cached.data===dataKey(r)&&cached.count===r.count&&cached.rings.every(ring=>ring.buffer?.byteLength!==0)?cached:null;
+    const cached=areaRegionContours.get(r),prepared=cached&&cached.data===dataKey(r)&&cached.count===r.count&&!cached.rings.some(freed)?cached:null;
     const one=(k,rb,held,j,read,frame=null)=>{
       if(near([rb[0]-reach,rb[1]-reach,rb[2]+reach,rb[3]+reach]))visit(tag,k,c,rb,held,j,frame,read);
     };
@@ -6327,7 +6332,9 @@ globalThis.WafflePolygonPour=(()=>{
       const here=new Set(source),gone=[],came=[];
       for(const ring of family.rings)if(!here.has(ring))gone.push(ring);
       for(let k=0;k<N;k++)if(!memo[k])came.push(rs[k].ring);
-      if(gone.length+came.length<=ARC_DIRTY_MAX)dirty=changedEdgeBoxes(gone,came);
+      // (A ring that went may have been freed since that scan, where a refill in between left the island out: which
+      // edges went is then unknown, and every run is tested.)
+      if(gone.length+came.length<=ARC_DIRTY_MAX&&!gone.some(freed))dirty=changedEdgeBoxes(gone,came);
     }
     // need: [ring, run] pairs to test. outs[k][2c], outs[k][2c+1]: run c's centre in mm (NaN: no arc).
     const outs=new Array(N),need=[];
@@ -8040,14 +8047,26 @@ globalThis.WafflePolygonPour=(()=>{
   // stage 2 that are stage 1's islands (cls 0; the others are made here), and what the pour was finished from.
   // Not the rings stage 3 was asked with (refs): they are compared, never read.
   function sessionArrays({stage1,stage2,stage3,kept,final,last},visit){
-    for(const islands of [stage1?.solved.islands,stage2?.solved.islands,kept?.islands,final,last.solved.islands])eachArray(islands,visit);
+    for(const islands of [stage1?.solved.islands,stage2?.solved.islands,kept?.islands,final,last?.solved.islands])eachArray(islands,visit);
     for(const {shape} of stage2?.inputs?.records||[])if(!shape.cls){visit(shape.ring);visit(shape.tags);}
     for(const s of stage3||[])eachArray(s.solved?.islands,visit);
+  }
+  // Whether a ring or tag list lies in a buffer that was freed: it has length 0 and no error, so a reader would take it
+  // for an empty ring. Whatever reads rings an earlier refill left asks first: a pour's session (wholeSession), the
+  // arc scan (trueArcSteps: the rings that went) and a region's remembered rings (earlierRingsOf).
+  const freed=a=>a?.buffer?.byteLength===0;
+  // A pour's session, or none where a ring it would read again is gone: the pour is then solved in full.
+  // sessionArrays names every ring a session keeps, so this is not expected to happen, and is reported.
+  function wholeSession(session){
+    let whole=true;
+    if(session)sessionArrays(session,a=>{if(freed(a))whole=false;});
+    if(!whole)globalThis.WaffleDiagnostics?.record?.("pour-session-freed","A kept solution was freed; the pour is solved in full.");
+    return whole?session:undefined;
   }
   // The pour is finished, and `session` is what its next refill builds on, in place of `previous`: frees the
   // buffers of the solutions it was sent now (`replies`) or held till now that nothing kept lies in. Left to the
   // collector they are much of what the refill worker holds between two full collections. Stored copper has bytes
-  // of its own; what is remembered of a region's rings (areaRegionContours) is not read once one is gone.
+  // of its own; what is remembered of rings by the rings that are left (freed) is not read once one is gone.
   function releaseSolutions(replies,session,previous){
     const held=new Set(),free=new Set(),drop=a=>{if(a&&arrived.has(a.buffer)&&!held.has(a.buffer))free.add(a.buffer);};
     sessionArrays(session,a=>{if(a)held.add(a.buffer);});
@@ -8133,7 +8152,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function* pourSteps(ctx,j){
     const {doc,defs,rc,list,deps,regionsOf}=ctx,o=ctx.options,p=list[j],slices=!!o.slices;
-    const area=o.area?.sessions?o.area:null,previousArea=area?.sessions.get(p.id);
+    const area=o.area?.sessions?o.area:null,previousArea=wholeSession(area?.sessions.get(p.id));
     // Until this refill has finished the pour holds no session: its preparation may be mended in
     // place (prepareSteps), and what was solved from the one before must not outlive a refill that
     // fails or waits. A pour that stands keeps its session as it is.
@@ -11938,5 +11957,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
