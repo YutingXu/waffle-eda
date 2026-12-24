@@ -20,7 +20,7 @@ assert.equal(F.check("layout.size").source, "size");
 
 // ---- a list that grows after the engine registered, and titles
 const names = ["layout.fit"];
-F.provide(engine("fit", () => names.map(id => ({id, ...(id === "layout.fit" ? {into: "layout.size"} : {})})), {order: 1, title: rest => rest === "late" ? "Came late" : "", label: "Fit",
+F.provide(engine("fit", () => names.map(id => ({id, ...(id === "layout.fit" ? {into: "layout.size"} : {})})), {order: 1, grows: /^layout\./, title: rest => rest === "late" ? "Came late" : "", label: "Fit",
   wanted: request => !request.quick, run: (c, d) => d.name === "bad" ? (() => { throw Error("no fit"); })() : {raw: [{check: "layout.fit", id: "a", severity: "warning"}], notes: [d.name + " fitted"]}}));
 assert.equal(F.check("layout.late"), null);
 names.push("layout.late", "not a check id", "layout.size");

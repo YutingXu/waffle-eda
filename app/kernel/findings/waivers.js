@@ -33,7 +33,7 @@
 //   signature(item)  diff(before, after)
 if (!globalThis.WaffleFindings && typeof require === "function") require("./findings.js");
 globalThis.WaffleWaivers = (() => {
-  const G = globalThis, F = G.WaffleFindings;
+  const G = globalThis, {hash, engine} = G.WaffleFindings;
   const HOLDS = Object.freeze(["while-not-worse", "until-changed", "always"]), STORE_VERSION = 1, MAX = 5000, NOTE = 500;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
@@ -45,7 +45,7 @@ globalThis.WaffleWaivers = (() => {
     "side", "mirror", "closed", "fill", "keepout", "keepoutRestrictions", "plated", "stackMode", "padStack", "template", "backdrill", "text", "size"];
   const SCH_FIELDS = ["kind", "def", "ref", "unit", "part", "text", "net", "pinNets", "noConnect", "hidden"];
   // Waiver signatures are saved: the digest must not change.
-  function signature(item, kind = "pcb") { return item ? F.hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
+  function signature(item, kind = "pcb") { return item ? hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort();
   const holdsFor = v => v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed";
 
@@ -175,7 +175,7 @@ globalThis.WaffleWaivers = (() => {
     const v = finding?.member || finding;
     if (!v?.key) throw Error("This problem cannot be waived.");
     const holds = HOLDS.includes(o.holds) ? o.holds : holdsFor(v), note = String(o.note || "").slice(0, NOTE), date = o.date || stamp();
-    const own = F.engine(v.source)?.waive;
+    const own = engine(v.source)?.waive;
     if (own) return {id: own(project, v, {note, date}), store: v.source};
     const ids = idsOf(v);
     if (!ids.length) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");

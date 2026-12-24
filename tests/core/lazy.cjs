@@ -230,7 +230,7 @@ async function main() {
         failNext = failedStyle = null; node.onerror(); return;
       }
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
-      else if (node.src && defines[node.src]) globalThis[defines[node.src]] = {from: node.src};
+      else if (node.src && defines[node.src] && (!readsAtLoad[node.src] || globalThis[readsAtLoad[node.src]])) globalThis[defines[node.src]] = {from: node.src};
       for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
       (node.onload || (() => {}))();
     }, 0);
@@ -238,6 +238,7 @@ async function main() {
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
   const alsoDefines = {};
+  const readsAtLoad = {}; // a script that stops, defining nothing, unless this global is there when it runs
   const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "packages/connectivity/connectivity.js": "WaffleConnectivity",
     "shared/parsers/altium-records.js": "WaffleAltiumRecords", "packages/drc/altium-rules.js": "WaffleAltiumRules", "kernel/records/design-query-record.js":"WaffleDesignQueryRecord", "packages/pcb-placement/designator-place.js": "WaffleDesignators",
@@ -372,6 +373,13 @@ async function main() {
   await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), /WaffleNope is not available in this build/);
   assert.equal(loadCounts().failed,1,"a successful retry preserves the earlier failure");
   session.stop();
+  // A script that reads its dependency when it runs stops when that one failed; both run again for the next need().
+  L.register("WaffleBase", {scripts: ["base.js"]}); defines["base.js"] = "WaffleBase";
+  L.register("WaffleOnBase", {scripts: ["on-base.js"], deps: ["WaffleBase"]}); defines["on-base.js"] = "WaffleOnBase"; readsAtLoad["on-base.js"] = "WaffleBase";
+  failNext = "base.js";
+  await assert.rejects(L.need("WaffleOnBase"), /Couldn't load base\.js/);
+  await tick(); await tick();
+  assert.equal((await L.need("WaffleOnBase")).from, "on-base.js");
   assert.equal(D.performance,null);
   // An engine and its UI in one entry: a file loaded by hand (a Node harness) is not loaded again.
   {

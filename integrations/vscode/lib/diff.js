@@ -26,7 +26,7 @@
   // ---------------------------------------------------------------- the engine
   // waivers.js: the engine lists waivers (added, removed, changed, stale) in their own category.
   // net-intent.js + signals.js: signals and tags (format 1.4) compare as models, as in the app.
-  const GLOBALS = {"shared/encoding-crypto/base64.js": "WaffleBase64", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/model/model.js": "Waffle", "packages/schematic-authoring/sch-objects.js": "WaffleSchObjects", "kernel/model/hierarchy.js": "WaffleHierarchy", "kernel/records/waivers.js": "WaffleWaivers",
+  const GLOBALS = {"shared/encoding-crypto/base64.js": "WaffleBase64", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/model/model.js": "Waffle", "packages/schematic-authoring/sch-objects.js": "WaffleSchObjects", "kernel/model/hierarchy.js": "WaffleHierarchy", "kernel/findings/waivers.js": "WaffleWaivers",
     "packages/insights/net-intent.js": "WaffleNetIntent", "kernel/model/signals.js": "WaffleSignals", "packages/library/component-match.js": "WaffleComponentMatch", "packages/history-diff-merge/diff.js": "WaffleDiff"};
   function engine() {
     if (globalThis.WaffleDiff && typeof globalThis.WaffleDiff.compare === "function") return globalThis.WaffleDiff;

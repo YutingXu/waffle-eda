@@ -17,7 +17,8 @@
 //   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several
 //
 // provide({id, finding, checks, ...}): one engine.
-//   checks    its checks, or a function that lists them (asked again for an id nobody has yet)
+//   checks    its checks, or a function that lists them
+//   grows     (pattern) the ids that function may add later: it is asked again for one nobody has yet
 //   finding   (raw, doc, result) → finding or null; doc: the document, or its id
 //   run       ({project, defs, request, env}, document or documents) → {raw, notes?, diagnostics?, ...}, or null when it did
 //             not check. order, reads (document kinds) and per ("document" | "project") say when run() calls it on what
@@ -82,10 +83,10 @@ globalThis.WaffleFindings = (() => {
     return engine;
   }
   // The checks an engine learned of after it registered (another module's insight ...).
-  function late() {
-    for (const e of ordered) if (typeof e.checks === "function") for (const c of e.checks()) if (!CHECKS.has(c.id) && ID.test(c.id)) own(e, c);
+  function late(id) {
+    for (const e of ordered) if (e.grows && (id === undefined || e.grows.test(id))) for (const c of e.checks()) if (!CHECKS.has(c.id) && ID.test(c.id)) own(e, c);
   }
-  const check = id => CHECKS.get(id) || (late(), CHECKS.get(id)) || null;
+  const check = id => CHECKS.get(id) || (late(id), CHECKS.get(id)) || null;
   const checks = f => (late(), [...CHECKS.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain)));
   // Display title of a check: the engine's own when it is loaded.
   function title(id) {

@@ -141,7 +141,7 @@ globalThis.WaffleChecks = (() => {
     }});
   F.provide({id: "insights", label: "insights", order: 40, reads: ["schematic", "pcb"], finding: fromInsight,
     // (with the checks other modules add to Design Insights: placeholder-parts.js ...)
-    checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c), tiers: ["hint"], module: "WaffleInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"}))
+    grows: /\.hint\./, checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c), tiers: ["hint"], module: "WaffleInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"}))
       .filter(c => !HINT_CHECKS.some(h => h.id === c.id))],
     title: rest => G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5),
     wanted: request => request.hints !== false,
