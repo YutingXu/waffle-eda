@@ -286,11 +286,11 @@ globalThis.WaffleExtensions = (() => {
     if (!Array.isArray(rows)) throw Error("This is not a list of extensions.");
     index = rows;
   }});
-  function saveRow(e, {install = false, remove = false} = {}) {
-    const row = {manifest: e.manifest, enabled: e.enabled, ...(e.manifest.contributes?.mathFunctions?.length && e.hash ? {packageDigest: e.hash} : {})};
+  // `edit` makes the new row from the stored one: none removes it.
+  function saveRow(id, edit) {
     sharedIndex.change(() => {
-      const at = index.findIndex(r => r?.manifest?.id === e.id);
-      if (at >= 0) index.splice(at, 1, ...(remove ? [] : [row])); else if (install) index.push(row);
+      const at = index.findIndex(r => r?.manifest?.id === id), row = edit(index[at]);
+      if (at >= 0) index.splice(at, 1, ...(row ? [row] : [])); else if (row) index.push(row);
     });
   }
   // First-party contributions come from the manifest index. A package is kept as inert strings
@@ -1416,8 +1416,10 @@ globalThis.WaffleExtensions = (() => {
   }
   function when(expr, state) {
     if (!expr) return true;
-    try { return WaffleKeymap.compileWhen(expr)(state ?? whenState(), true); }
-    catch { /* silent: probe: registerContributions reports a context that cannot be read */ return false; }
+    const {compileWhen} = globalThis.WaffleKeymap;
+    let test;
+    try { test = compileWhen(expr); } catch { /* silent: probe: registerContributions reports a context that cannot be read */ return false; }
+    return test(state ?? whenState(), true);
   }
   // The project, its draft and (from the editor's own capture) its session, through a refresh to a new object: what
   // waits on it reads the project again. A host that cannot say more is captured by the kernel from what it does say.
@@ -2407,7 +2409,8 @@ globalThis.WaffleExtensions = (() => {
     if (hash) e.hash = hash;
     if (prior) { e.storage = prior.storage; e.logs = prior.logs; }
     exts.set(manifest.id, e);
-    saveRow(e, {install: true});
+    const row = {manifest: e.manifest, enabled: e.enabled, ...(e.manifest.contributes?.mathFunctions?.length && e.hash ? {packageDigest: e.hash} : {})};
+    saveRow(e.id, () => row);
     if (registry && e.enabled) { registerContributions(e); await admitNotebook(e); startupCheck(e); }
     log(e, "info", (prior ? "Updated to " : "Installed ") + manifest.version + ".");
     touch(e);
@@ -2424,7 +2427,7 @@ globalThis.WaffleExtensions = (() => {
     if (owner?.worker) stop(owner, "Extension uninstalled.", "cancelled");
     pools.delete(key);
     exts.delete(id); await code.delete(id); storageOf(e).clear(); ls.del(SETTINGS + id); saveGrant(id, null);
-    saveRow(e, {remove: true}); touch(e);
+    saveRow(e.id, () => null); touch(e);
   }
   async function setEnabled(id, enabled, note) {
     const e = exts.get(id);
@@ -2436,7 +2439,8 @@ globalThis.WaffleExtensions = (() => {
     if (!enabled) { e.enabled = false; if (e.manifest.contributes?.aiProviders?.length) invalidateAI(e); await deactivate(id); removeContributions(e); e.status = "disabled"; }
     else { e.enabled = true; e.strikes = 0; e.errors = []; e.status = e.origin === "project" && !trusted(e) ? "blocked" : "inactive"; if (registry && e.status !== "blocked") { registerContributions(e); await admitNotebook(e); startupCheck(e); } }
     if (note) log(e, "warn", note);
-    if (e.origin === "user") saveRow(e);
+    // Only the switch: another window may have stored a newer version of the extension.
+    if (e.origin === "user") { const on = e.enabled; saveRow(id, row => row && {...row, enabled: on}); }
     if (e.origin === "builtin") { const st = ls.get(BUILTIN_STATE, {}); st[e.id] = e.enabled; ls.set(BUILTIN_STATE, st); }
     touch(e);
   }
