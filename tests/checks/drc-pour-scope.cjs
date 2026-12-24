@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "undo-store", "ipc2152", "via-fence", "si", "return-path", "board-edit", "edit-selection"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "undo-store", "ipc2152", "via-fence", "si", "return-path", "board-edit", "edit-selection"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const V = WaffleDRCView, PP = WafflePolygonPour, R = WaffleRules;
 const defs = new Map(WaffleParts.catalogue.map(p => [p.id, p]));

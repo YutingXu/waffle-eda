@@ -9,7 +9,7 @@ for (const m of [
   "design-query-geometry", "design-query", "impedance", "stackup-materials", "stackup",
   "viastack", "land-contours", "rules", "timing-vision", "xsignals", "length-tuning",
   "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
-  "checks", "waivers", "drc-waivers"
+  "drc-findings", "checks", "waivers", "drc-waivers"
 ]) {
   require(appFile(m + ".js"));
 }
