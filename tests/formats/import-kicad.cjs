@@ -433,7 +433,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const rules = WaffleRules.stored(board, project);
   // The board's min_track_width is the limit; a class's track width is what new tracks get.
   assert.deepEqual(rules.defaults, {clearance: .2, trackWidth: .15});
-  assert.deepEqual(rules.nets, {GND: {clearance: .3, trackWidth: .15}, VCC: {clearance: .3, trackWidth: .15}});
+  assert.deepEqual(["GND", "VCC", "SIG"].map(net => WaffleRules.query(board, "clearance", {net}, {project}).gap), [.3, .3, .2]);
   assert.deepEqual(["GND", "SIG"].map(net => WaffleRules.query(board, "width", {net}, {project}).preferred), [.5, .25]);
   const limits = WaffleRules.resolver(board,{project}).viaLimits;
   assert.deepEqual([limits("GND").diameter,limits("GND").drill,limits("GND").minDrill],[.8,.4,0]);

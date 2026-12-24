@@ -206,13 +206,22 @@ globalThis.WaffleKiCad = (() => {
     // Only members on this board count: a schematic net class directive can name a net the board
     // does not have, and that net has no routing rule of its own.
     const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null,onBoard=new Set(netNames);
+    // The rule a class has to itself, as a KiCad import writes one: without the classes that come before it, and with a
+    // clearance below Default's only among the classes that have one.
+    const classRule=(type,name)=>{
+      const own=scopes.selector("netclass",name).source.replace(/^object /,"");
+      return byType(type).find(r=>(r.scope.source==="object "+own||r.scope.source.startsWith("object where "+own+" and not "))&&
+        (!r.scope2||scopes.isAll(r.scope2)||r.gap<def.clearance&&r.scope2.source.includes(own)));
+    };
+    const ranks=new Map(byType("width").map((r,i)=>[scopes.toSelector(r.scope),i]).filter(([s])=>s?.kind==="netclass").reverse().map(([s,i])=>[s.value,i]));
     for(const [name,members] of Object.entries(classes)){
       if(/^default$/i.test(name)||/^all nets$/i.test(name))continue;
-      const nets=members.slice();
-      const c=classOf(name,name);c.nets=nets.filter(v=>!assigned.has(v));
-      const routed=c.nets.filter(v=>onBoard.has(v));
-      c.track_width=shared(routed.map(netWidth))??c.track_width;c.clearance=shared(routed.map(netClearance))??c.clearance;
-      const sizes=routed.map(net=>viaFor(netResolve,net));
+      const c=classOf(name,name);c.nets=members.slice();
+      if(ranks.has(name))c.priority=ranks.get(name);
+      const routed=c.nets.filter(v=>onBoard.has(v)), ownWidth=classRule("width",name);
+      c.track_width=ownWidth?.preferred??shared(routed.map(netWidth))??c.track_width;
+      c.clearance=classRule("clearance",name)?.gap??shared(routed.map(netClearance))??c.clearance;
+      const ownVia=classRule("viaStyle",name), sizes=ownVia?.diameterPreferred!=null||ownVia?.holePreferred!=null?[]:routed.map(net=>viaFor(netResolve,net));
       if(sizes.length&&sizes.every(size=>sameVia(size,sizes[0])))Object.assign(c,sizes[0]);
       else if(sizes.some(size=>!sameVia(size,c)))notes.push("Net-specific via preferences inside "+name+" are carried by the custom rules.");
       for(const v of c.nets){assigned.add(v);patterns.push({netclass:name,pattern:v});}

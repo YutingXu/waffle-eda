@@ -551,7 +551,9 @@ const ZONE = {
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
     connect_pads:{held:every((v, t) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : false), reason:/through-hole pads only are not kept/i},
-    "connect_pads.clearance":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)))},
+    // KiCad fills at the larger of the zone's clearance and its net class's.
+    "connect_pads.clearance":{outside:ruleArea, held:every((v, t, e, ctx) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)) ||
+      t.clearance > +N(v) && rule(ctx, "clearance", r => near(r.gap, t.clearance)))},
     min_thickness:{outside:ruleArea, held:every((v, t) => t.kind === "graphic" || near(t.neckWidth, N(v)))},
     filled_areas_thickness:{outside:ruleArea, held:(v, ts) => v === "no"},
     fill:{held:(v, ts, e, ctx) => yes(v) === fillOf(ts, ctx, e).length > 0},
@@ -774,9 +776,17 @@ const PROJECT = {
     min_track_width:{held:(v, t, e, ctx) => rule(ctx, "width", r => scopeAll(r) && near(r.min, v))},
     min_hole_clearance:{held:(v, t, e, ctx) => rule(ctx, "clearance", r => scopeAll(r) && near(r.objects?.["poly-hole"], v))},
     min_via_diameter:{held:(v, t, e, ctx) => rule(ctx, "viaStyle", r => scopeAll(r) && near(r.diameterMin, v))},
-    min_copper_edge_clearance:{held:(v, t, e, ctx) => ctx.pcb.every(d => d.items.filter(i => i.kind === "polygon").every(i => near(i.boardClearance, v)))}
+    min_clearance:{held:(v, t, e, ctx) => rule(ctx, "clearance", r => scopeAll(r) && r.gap >= v)},
+    min_copper_edge_clearance:{held:(v, t, e, ctx) => boardLimit(ctx, "boardOutlineClearance", "gap", v) && ctx.pcb.every(d => d.items.filter(i => i.kind === "polygon").every(i => near(i.boardClearance, v)))},
+    min_through_hole_diameter:{held:(v, t, e, ctx) => boardLimit(ctx, "holeSize", "min", v)},
+    min_hole_to_hole:{held:(v, t, e, ctx) => boardLimit(ctx, "holeToHole", "gap", v)},
+    min_via_annular_width:{held:(v, t, e, ctx) => boardLimit(ctx, "annularRing", "min", v)},
+    // KiCad reports silkscreen that crosses silkscreen at a clearance of 0 too.
+    min_silk_clearance:{held:(v, t, e, ctx) => rule(ctx, "silkToSilk", r => scopeAll(r) && near(r.gap, Math.max(v, .001)))}
   }}
 };
+// A limit of 0 is no limit: no rule.
+const boardLimit = (ctx, type, field, v) => v ? rule(ctx, type, r => scopeAll(r) && near(r[field], v)) : !rule(ctx, type, r => scopeAll(r));
 function classMembers(name, ctx) {
   const nets = ctx.model.signals?.nets || {};
   return Object.keys(nets).filter(n => (nets[n].tags || []).includes(name));

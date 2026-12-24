@@ -101,9 +101,9 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.deepEqual(statuses(sink, "via"), ["approximated"]);
   assert.deepEqual(statuses(sink, "pour-fill"), ["kept", "dropped"]);
   assert.deepEqual(statuses(sink, "netclass"), ["kept", "kept", "dropped"]);
-  assert.deepEqual(statuses(sink, "netclass-assignment"), ["approximated"]);
+  assert.deepEqual(statuses(sink, "netclass-assignment"), ["kept"]);
   assert.deepEqual(statuses(sink, "netclass-pattern"), ["approximated", "dropped"]);
-  assert.deepEqual(statuses(sink, "board-rule"), ["dropped"]);
+  assert.deepEqual(statuses(sink, "board-rule"), ["kept"]);
   const plotSettings = ofKind(sink, "board-setting").filter(row => row.source.file === board.name);
   assert.deepEqual(plotSettings.map(row => [row.source.object.split("/").at(-1).split(" ")[0], row.status]),
     [["pad_to_mask_clearance", "kept"], ["pad_to_paste_clearance", "kept"], ["solder_mask_min_width", "dropped"]]);
@@ -259,7 +259,7 @@ if (globalThis.WaffleTranslators) {
   assert.ok(!sink.rows.some(r => r.kind === "footprint-setting" && /locked/.test(r.source.object)), "a footprint's own lock is not a dropped setting");
   const childRows = sink.rows.filter(r => /inside a footprint has no lock/.test(r.reason || ""));
   assert.deepEqual(childRows.map(r => [r.kind, r.status]), [["pad", "approximated"], ["graphic", "approximated"]]);
-  assert.ok(Waffle.validate({...Waffle.project("Locks"), documents: [doc], library: result.library}), "the model accepts every kept lock");
+  assert.ok(Waffle.validate({...Waffle.project("Locks"), documents: [{...doc, rules: undefined}], library: result.library}), "the model accepts every kept lock");
 }
 console.log("PASS KiCad source identities, hierarchical links, project rules, real conversion branches and paired library origins");
 // An import holds what its first save reads back (format-2-model.js quantize): the sampled points of an arc

@@ -535,19 +535,11 @@ globalThis.WaffleImportFormats = (() => {
     if(audit && globalThis.WaffleRules)classDefaults.set(doc,classRuleEvidence(doc.rules,defaults));
   }
 
-  function sourceClassDefaults(doc) {
-    const evidence = classDefaults.get(doc);
-    const R = globalThis.WaffleRules;
-    if (!R) return evidence;
-    const derived = new Set((doc?.rules?.list || []).filter(rule =>
-      rule.origin?.kind === "default" && rule.origin.key === rule.id && !R.kit.allScope(rule.scope)).map(rule => rule.id));
-    if (!derived.size) return evidence;
-    // Use the final imported rule. A linked source can raise the priority of
-    // its own constraint while keeping the generated pad-only limit as a fallback.
-    const baselines = R.migrate(doc.rules).list.filter(rule => derived.has(rule.id)).map(rule =>
-      ({id:rule.id, type:rule.type, explicit:false, baseline:rule}));
-    return [...(evidence || []), ...baselines];
+  // Rules an importer sets in place of Waffle's stock ones: until someone edits them, no export counts them as the design's.
+  function importerRules(doc, rules) {
+    classDefaults.set(doc, [...(classDefaults.get(doc) || []), ...rules.map(rule => ({id: rule.id, type: rule.type, explicit: false, baseline: {...rule}}))]);
   }
+  const sourceClassDefaults = doc => classDefaults.get(doc);
 
   // ------------------------------------------------------------ hostile-input guards
   // Dictionaries keyed by file content: no prototype, so "__proto__" or "constructor"
@@ -710,5 +702,5 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
+    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();
