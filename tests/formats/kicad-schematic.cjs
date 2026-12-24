@@ -569,7 +569,7 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   const pin = (shape, x, y, angle, length, name, number) => `(pin input ${shape} (at ${x} ${y} ${angle}) (length ${length}) (name "${name}" ${font}) (number "${number}" ${font}))`;
   const source = `(kicad_symbol_lib (version 20231120) (generator test) (symbol "GATE" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
     (symbol "GATE_1_1" (arc (start -3.81 3.81) (mid -2.589 0) (end -3.81 -3.81) ${line} ${none}) (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) ${line} ${none})
-      (polyline (pts (xy -3.81 3.81) (xy 3 1) (xy -3.81 -3.81)) (stroke (width -25.4) (type default)) (fill (type background))) (text "Hi" (at 1 2 900) (effects (font (size 1 1)) (justify left bottom)))
+      (polyline (pts (xy -3.81 3.81) (xy 3 1) (xy -3.81 -3.81)) (stroke (width -25.4) (type default)) (fill (type background))) (text "Hi" (at 1 2 900) (effects (font (size 1 1)) (justify left)))
       ${pin("line", -7.62, 2.54, 0, 4.318, "~{A}", 1)} ${pin("inverted", 7.62, 0, 180, 3.81, "Y", 2)} ${pin("clock", 0, -7.62, 90, 2.54, "CK", 3)} ${pin("line", 0, 7.62, 270, 2.54, "V", 4)} ${pin("line", 0, 7.62, 270, 2.54, "V", 5)})
     (symbol "GATE_1_2" (rectangle (start -3.81 3.81) (end 3.81 -3.81) ${line} (fill (type background)))
       ${pin("inverted", -7.62, 2.54, 0, 3.81, "~{A}", 1)} ${pin("line", 7.62, 0, 180, 3.81, "Y", 2)} ${pin("clock", 0, -7.62, 90, 2.54, "CK", 3)} ${pin("line", 0, 7.62, 270, 2.54, "V", 4)} ${pin("line", 0, 7.62, 270, 2.54, "V", 5)})))`;
@@ -584,6 +584,22 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   const want = drawn(child(parse(source), "symbol")).map(list => list.map(s => s.replace(/^polyline (-3.81 3.81 3 1 -3.81 -3.81)  /, "polyline $1 -3.81 3.81  ")));
   assert.deepEqual(drawn(child(parse(LE.exportSymLib(read).content), "symbol")), want, "library");
   assert.deepEqual(drawn(child(child(parse(K.exportSheet(project, sheet).content), "lib_symbols"), "symbol")), want, "sheet");
+  // Texts of each justification, at two heights and angles: KiCad's letters stand -0.127, 0.458 or 1.043 heights below the
+  // point (kicad-cli 10), which is Waffle's anchor. Written about their middle they stand there again, however often.
+  const cases = [1.27, 2.54].flatMap(size => [0, 90].flatMap(angle => [["bottom", -.127], ["", .458], ["top", 1.043]].map(([vertical, below]) => ({size, angle, vertical, below}))));
+  let text = `(kicad_symbol_lib (version 20231120) (generator test) (symbol "TEXTS" (in_bom yes) (on_board yes) (symbol "TEXTS_1_1"
+    ${cases.map((c, i) => `(text "T${i}" (at ${10 * i} 5 ${c.angle * 10}) (effects (font (size ${c.size} ${c.size})) (justify right ${c.vertical})))`).join(" ")})))`;
+  for (let trip = 0; trip < 4; trip++) {
+    const defs = WaffleLibraryImportKiCad.pair([{name: "t.kicad_sym", text}]).library, near = (got, want, what) => got.forEach((v, k) => assert.ok(Math.abs(v - want[k]) < .001, `${what}, trip ${trip}: ${got} for ${want}`));
+    text = LE.exportSymLib(defs).content;
+    const written = children(child(parse(text), "symbol"), "symbol").flatMap(u => children(u, "text"));
+    cases.forEach(({size, angle, vertical, below}, i) => {
+      const shape = defs[0].symbol.shapes.find(s => s.text === "T" + i), out = written.find(t => t[1] === "T" + i), toMiddle = (below - .458) * size;
+      near([shape.x, shape.y], angle ? [10 * i + below * size, -5] : [10 * i, -5 + below * size], "drawn " + (vertical || "middle"));
+      near(child(out, "at").slice(1).map(Number), angle ? [10 * i + toMiddle, 5, 900] : [10 * i, 5 - toMiddle, 0], "written " + (vertical || "middle"));
+      assert.deepEqual(child(child(out, "effects"), "justify"), ["justify", "right"]);
+    });
+  }
   console.log("PASS a library and a sheet write a KiCad symbol as it was read: arcs, pin shapes and lines of each body style, fills and text");
 }
 {
@@ -635,7 +651,7 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.equal(def("Gate").symbol.pins.filter(p => p.number === "2").length, 1, "a pin both styles share is one pin");
   assert.deepEqual(A.shownPinText(def("Stack")).map(t => [t.name, t.number]), [["G\\N\\D\\", "1-3,5"], ["A", "7"]], "names and numbers are the sheet's own pin text");
   assert.deepEqual(def("Stack").symbol.pins.at(-1).alternates, ["SDA"]);
-  assert.deepEqual(def("Stack").symbol.shapes.filter(s => s.kind === "text").map(s => [s.text, s.x, s.y, s.align]), [["Out", 0, -2, "left"]], "private text stays in KiCad's symbol editor");
+  assert.deepEqual(def("Stack").symbol.shapes.filter(s => s.kind === "text").map(s => [s.text, s.x, s.y, s.align]), [["Out", 0, -2.127, "left"]], "private text stays in KiCad's symbol editor");
   if (process.env.KICAD_CLI) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-pins-")), file = path.join(dir, "pins.kicad_sch"), out = path.join(dir, "pins.net");
     try {

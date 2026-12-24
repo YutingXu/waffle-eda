@@ -1458,9 +1458,8 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text is omitted."); continue; }
-        // KiCad centres a text on its point unless it says otherwise; Waffle's stands on its baseline.
         const a = num(at[3]) / 10, size = textSize(k), justify = one(one(k, "effects"), "justify") || [];
-        const drop = size * (justify.includes("bottom") ? 0 : justify.includes("top") ? .7 : .35), [dx, dy] = A.rotate([0, drop], -a);
+        const [dx, dy] = A.rotate([0, size * KR.textBaseline(justify)], -a);
         const p = map([num(at[1]), num(at[2])]), align = justify.includes("left") ? "left" : justify.includes("right") ? "right" : "center";
         shapes.push({kind: "text", x: r4(p[0] + dx), y: r4(p[1] + dy), text: plain(k[1]), size, style: "body", align, ...(a ? {angle: r4(-a)} : {}), ...tag});
       } else if (head === "pin") {

@@ -74,6 +74,8 @@ globalThis.WaffleKiCadRecords = (() => {
     return ["solid", "yes", "background", "outline", "color"].includes(t);
   }
   const textSize = nd => numOf(oneOf(oneOf(oneOf(nd, "effects"), "font"), "size")?.[1], 1.27);
+  // How far below a text's anchor KiCad stands its letters, in text heights (kicad-cli 10); Waffle's anchor is that line.
+  const textBaseline = justify => justify.includes("bottom") ? -.127 : justify.includes("top") ? 1.043 : .458;
   // A bare "hide" stands after the record's first list; before it "hide" is a name or a text.
   function hidden(nd) {
     const first = isL(nd) ? nd.findIndex(isL) : -1;
@@ -370,7 +372,7 @@ globalThis.WaffleKiCadRecords = (() => {
   return Object.freeze({
     KICAD_MAX,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, lockFields, strokeWidth, fillOn, textSize, hidden, unescapeString, plain,
+    lockedOf, lockFields, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain,
     n360, normAngle, waffleAngleToKiCadStr, symPointFromKiCad, symPointToKiCad,
     uid,
     TECH_LAYERS, TECH_FROM_KICAD, PAD_FILMS_FROM_KICAD,

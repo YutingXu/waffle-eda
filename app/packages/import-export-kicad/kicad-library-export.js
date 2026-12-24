@@ -214,9 +214,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         add("(circle (center " + point4(local([s.x, s.y])) + ") (radius " + r4(s.r) + ")" + ink);
       } else if (s.kind === "text" && s.text) {
         if (!okPt([s.x, s.y])) { note("Symbol text with non-finite or out-of-range coordinates was omitted."); continue; }
-        // Waffle's text stands on its baseline.
-        const [p, along] = [[s.x, s.y], [s.x + 1, s.y]].map(local), angle = n360(Math.round(Math.atan2(along[1] - p[1], along[0] - p[0]) * 180 / Math.PI - finOr(s.angle, 0)));
-        add("(text " + q(s.text) + " " + at(p, angle * 10, ANGLED) + " " + effects({size: posOr(s.size, 1.27), justify: s.align === "center" ? "bottom" : s.align === "right" ? "right bottom" : "left bottom", precision: 4}) + ")");
+        // Anchored at its middle: a part's turn moves only such a text in KiCad as Waffle does, box and all.
+        const size = posOr(s.size, 1.27), turn = finOr(s.angle, 0), [dx, dy] = A.rotate([0, -size * KR.textBaseline([])], turn), anchor = [s.x + dx, s.y + dy];
+        const [p, along] = [anchor, [anchor[0] + 1, anchor[1]]].map(local), angle = n360(Math.round(Math.atan2(along[1] - p[1], along[0] - p[0]) * 180 / Math.PI - turn));
+        add("(text " + q(s.text) + " " + at(p, angle * 10, ANGLED) + " " + effects({size, justify: s.align === "center" ? "" : s.align === "right" ? "right" : "left", precision: 4}) + ")");
       } else if (s.kind && s.kind !== "text") note("Unsupported symbol shape " + s.kind + " omitted.");
     }
     // An empty unit is still one of the part's.

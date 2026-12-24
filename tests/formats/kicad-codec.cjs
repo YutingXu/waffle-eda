@@ -135,6 +135,14 @@ const S = globalThis.WaffleSexpr;
     ["a.*b[0]+$", "A.*B[0]+$", true], ["a.*b", "axxb", false], ["***", "anything", true], ["Package_SO:SOIC*8*", "Package_SO:SOIC-8", true]
   ]) assert.equal(fits(pattern, name), want, pattern + " on " + name);
 
+  // An empty filter, or none, chooses no footprint.
+  for (const filters of ["", "   ", null]) {
+    const symbol = `(kicad_symbol_lib (version 20231120) (generator test) (symbol "Bare" (property "Reference" "U" (at 0 0 0)) ${filters == null ? "" : `(property "ki_fp_filters" "${filters}" (at 0 0 0))`} (symbol "Bare_1_1" (pin passive line (at 0 0 0) (length 1) (name "A") (number "1")))))`;
+    const def = LI.pair([{name: "bare.kicad_sym", text: symbol}, {name: "One.kicad_mod", text: '(footprint "One" (layer "F.Cu") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))'}]).library.find(d => d.name === "Bare");
+    assert.ok(def && !def.footprint, "filter " + JSON.stringify(filters));
+  }
+  assert.equal(fits("", "x"), false);
+
   // A pattern that costs a backtracking matcher exponential time, then a filter over 256 characters and one past the 64th, which are not read.
   const evilPattern = "*a".repeat(25) + "*b", evilText = "a".repeat(100) + "c";
   const longFilter = "A".repeat(300);
