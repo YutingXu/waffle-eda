@@ -119,7 +119,7 @@ async function main() {
     const afterSettings = await bytes(one.id);
     checkSaved(afterSettings,one,.28,packed(one.pcbDrawing.pours),stale);
     const drawing = M.document(M.parse(afterSettings)).pcbDrawing;
-    assert.deepEqual(WafflePourMarker.read(drawing),stale,"a settings Save retains recorded stale copper");
+    assert.deepEqual(WaffleCopper.unverified(drawing),stale,"a settings Save retains recorded stale copper");
     console.log("Native pour Save retains a coherent revision, writes only selected boards, and keeps quiet saves byte-identical.");
   } finally {await session.close();}
 }

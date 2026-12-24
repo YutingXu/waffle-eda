@@ -266,6 +266,7 @@ test("shared writers declare what they change, in random sequences", () => {
       dimensions() { const part = pick(parts); part.x += 1 + rnd(3); E.settle(b, p, defs(), {touched: [part]}); return [part]; },
       rules() { R.edit(p, book => { const set = Waffle.clone(R.forBoard(p, b, book)); set.list.find(r => r.type === "clearance").gap += .01; R.setBoard(book, p, b, set); }); return {fields: ["rules"]}; },
       pour() { cut.points[1][1] += .5; P.apply(b, defs(), {project: p}); return {doc: b, items: [cut], fields: ["pcbDrawing"]}; },
+      shelve() { const pour = b.items.find(i => i.id === "pour"); pour.shelved = !pour.shelved; if (!pour.shelved) P.apply(b, defs(), {project: p}); E.settle(b, p, defs(), {touched: [pour]}); return [pour]; },
       symbol() { S.resizeBox(s, defs(), symbol, "w", symbol.w + 2.54 * (1 + rnd(3))); return {doc: s, items: [symbol]}; },
       channels() { C.prepareSettle(s); master.value = "v" + rnd(1e6); C.settle(p, s, defs()); return {doc: s, items: [master]}; },
       settle() { const pad = land.footprint.pads[0]; pad.x = pad.x < 0 ? .5 : -.5; const {teardrops, mirrors} = E.settle(b, p); assert.deepEqual([teardrops.length, mirrors.length], [1, 1]); return {library: [land]}; },

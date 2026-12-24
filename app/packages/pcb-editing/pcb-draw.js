@@ -646,7 +646,7 @@ globalThis.WafflePCBDraw = (() => {
   function keepoutCopper(i, defs, doc, wanted) {
     if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
     if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
-    if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
+    if (i.kind === "polygon" && (i.cutout || i.shelved || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
     const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
     for (const f of i.kind === "polygon" ? pourFeatures(doc, i, wanted) : itemFeatures(i, defs, doc)) {
       if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;

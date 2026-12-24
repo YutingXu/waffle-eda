@@ -265,7 +265,7 @@ globalThis.WaffleKiCad = (() => {
       for(const s of g?.shapes||[]){if(s.net)nets.add(s.net);markLayer(s.layer);}
       for(const labels of [item.boardLabels,item.hiddenBoardLabels])for(const label of labels||[])markLayer(label.layer);
     }
-    for(const r of doc.pcbDrawing?.pours||[])if(r.net)nets.add(r.net);
+    for(const r of WaffleCopper.regions(doc))if(r.net)nets.add(r.net);
     const names=["",...[...nets].sort()],netId=new Map(names.map((s,i)=>[s,i]));
     // A stored layer stack sets the copper count, plane layers, thickness and (setup (stackup)).
     const stack=doc.stackup!=null&&globalThis.WaffleStackup?.stored(doc)?WaffleStackup.kicad(doc,defs):null;
@@ -365,7 +365,7 @@ globalThis.WaffleKiCad = (() => {
     // outputCopper), as the Altium writer saves it: the stored fill when it is the exact fill for the
     // board as it stands, else that fill made on a copy. A zone never poured stays unfilled.
     const pours=(()=>{
-      const drawing=doc.pcbDrawing,stored=drawing?.pours||[],engine=globalThis.WafflePolygonPour,archive=globalThis.WafflePCBPours;
+      const drawing=doc.pcbDrawing,stored=WaffleCopper.regions(doc),engine=globalThis.WafflePolygonPour,archive=globalThis.WafflePCBPours;
       if(!stored.length&&!drawing?.sourceHatchSignature&&!Object.keys(drawing?.pourSignatures||{}).length&&!doc.items.some(i=>i.sourcePour!=null))return stored;
       if(engine&&archive)return engine.outputCopper(doc,defs,{project,evaluatedOnly:true}).regions;
       if(archive?.matchesSignature(doc,defs,project))return stored;

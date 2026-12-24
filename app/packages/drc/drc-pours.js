@@ -248,7 +248,7 @@ globalThis.WaffleDRCPours = (() => {
   function* steps(doc, defs, rules, o = {}) {
     const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000;
     if (!K || !P()?.contours || doc?.kind !== "pcb") return {violations: out, checked: 0, ms: 0};
-    const regions = (o.regions || doc.pcbDrawing?.pours || []).filter(r => poured(r) && (!o.polygons || o.polygons.has(r.polygon)));
+    const regions = (o.regions || WaffleCopper.regions(doc)).filter(r => poured(r) && (!o.polygons || o.polygons.has(r.polygon)));
     const polygons = new Map();
     for (const item of doc.items) if (item.kind === "polygon" && (regions.length || item.clearance > 0)) polygons.set(item.id, item);
     if (!regions.length && !polygons.size) return {violations: out, checked: 0, ms: 0};
@@ -394,7 +394,7 @@ globalThis.WaffleDRCPours = (() => {
       const kinds = new Set();
       if (S) for (const x of S.objects.values()) { if (x.was) kinds.add(x.was.kind); if (x.now) kinds.add(x.now.kind); }
       const held = !!S?.outside && !!st?.read && st.doc === doc && st.defs === defs;
-      const source = doc.pcbDrawing?.pours || [];
+      const source = WaffleCopper.regions(doc);
       const keepPours = held && !S.outside.pours && st.read.source === source && st.read.n === source.length;
       const all = keepPours ? st.pours : source.slice(), regions = keepPours ? st.read.regions : all.filter(poured);
       const keepPolygons = held && !kinds.has("polygon");
