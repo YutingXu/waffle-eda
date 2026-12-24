@@ -871,7 +871,7 @@ globalThis.WafflePCBEdit = (() => {
         drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
         return;
       }
-      const free = unlocked(ctx.selection()); if (!free) return;
+      const free = unlocked(mode === "drag" ? drag.ids : ctx.selection()); if (!free) return;
       const ids = free.items.map(i => i.id);
       let plan = transformPlan(d, ctx.defs(), ids, op);
       if (plan.problem || !plan.steps.length) { ctx.info(transformText(d, plan)); return; }
@@ -924,9 +924,9 @@ globalThis.WafflePCBEdit = (() => {
       if (plan.dropped) ctx.info(A().lostMeanders(plan.dropped));
       return [hint];
     }
-    // Whether R would turn anything: of what is in the hand, else of the selection.
+    // Whether R would turn anything: of what is in the hand, of what a move holds, else of the selection.
     function turns() {
-      const hand = ctx.mode() === "hand", items = hand ? ctx.inHand().items : ctx.selectedItems(), ids = new Set(items.map(i => i.id));
+      const mode = ctx.mode(), hand = mode === "hand", items = hand ? ctx.inHand().items : mode === "drag" ? ctx.held() : ctx.selectedItems(), ids = new Set(items.map(i => i.id));
       return items.some(i => !keptFor(hand && ctx.inHand().about ? {items} : ctx.doc(), ctx.defs(), i, ids, false));
     }
     // keep: a turn that stays in the hand (the next copy of a rubber stamp).
