@@ -66,7 +66,7 @@ const board = file("main.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "
  (net 1 "VCC") (net 2 "GND") (net 3 "Unused")
  (footprint "S:Pkg" (at 1 2) (layer F.Cu) (uuid face) (pad 1 smd rect (at 1 1) (size 1 1) (layers F.Cu) (net 1 VCC))
   (pad 2 thru_hole oval (at 1 3) (size 3 2) (layers "*.Cu") (drill oval 2 1 (offset .1 0)))
-  (pad 3 smd rect (at 3 3) (size 1 1) (layers F.Cu) (clearance .5)) (model "missing.step"))
+  (pad 3 smd rect (at 3 3) (size 1 1) (layers F.Cu) (thermal_gap .5)) (model "missing.step"))
  (segment (start 1 1) (end 2 2) (width .25) (layer F.Cu) (net 2) (uuid d001))
  (segment (start 2 2) (end 3 3) (width .25) (layer "Unknown") (uuid d002))
  (segment (end 3 3) (width .25) (layer F.Cu) (uuid d003))

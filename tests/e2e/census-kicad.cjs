@@ -486,6 +486,14 @@ function joinsOf(e, ctx) {
     .map(pour => ({pour, style:pour.connectOverrides?.[id + "#" + padsOf(e, ctx).indexOf(pad)] ?? pour.connectOverrides?.[id + pad.number] ?? pour.connectStyle}));
 }
 const joinedBy = (code, pads, ctx) => { const all = pads.flatMap(e => joinsOf(e, ctx).map(j => j.style === joinStyle(e, code))); return all.length > 0 && all.every(Boolean); };
+// A clearance of its own is a rule for the pad, or for its whole footprint, no smaller than the board's minimum.
+function clearanceHeld(v, pads, ctx) {
+  const least = +(ctx.entries.find(x => x.kind === "kicad_pro/board/design_settings/rules")?.fields.min_clearance ?? 0);
+  return +N(v) === 0 || pads.length > 0 && pads.every(e => {
+    const part = "component.designator = " + JSON.stringify(ctx.target.get(footprintOf(e))?.ref), pad = part + " and pin.number = " + JSON.stringify(e.fields.type === "np_thru_hole" ? "" : e.fields.number);
+    return rule(ctx, "clearance", r => near(r.gap, Math.max(+N(v), least)) && /^pad where /.test(r.scope.source) && r.scope.source.slice(10).split(" or ").some(t => t === part || t === pad));
+  });
+}
 const PAD = {
   locate:padTarget,
   fields:{
@@ -535,6 +543,7 @@ const PAD = {
     primitives:{held:primitivesHeld},
     zone_connect:{held:(v, t, e, ctx) => joinedBy(v, [e], ctx), outside:e => !boardNet([].concat(e.fields.net ?? "").at(-1)) && "A pad without a net joins no zone.",
       note:e => new RegExp("zone connections without a zone of the pad's net are not kept.* pad " + e.fields.number + "[,) ]", "i")},
+    clearance:{held:(v, t, e, ctx) => clearanceHeld(v, [e], ctx), note:/Clearances of single pads were not imported/i},
     solder_mask_margin:{held:(v, t) => near(t.maskExpansion, N(v), 1e-6)},
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
@@ -674,6 +683,7 @@ const FOOTPRINT = {
     "attr.allow_missing_courtyard":{reason:/DRC exemptions are not kept \([^)]*allow_missing_courtyard/i},
     "attr.allow_soldermask_bridges":{reason:/DRC exemptions are not kept \([^)]*allow_soldermask_bridges/i},
     zone_connect:{held:(v, t, e, ctx) => joinedBy(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.zone_connect === undefined), ctx)},
+    clearance:{held:(v, t, e, ctx) => clearanceHeld(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.clearance === undefined), ctx), note:/Clearances of single pads were not imported/i},
     solder_mask_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_mask_margin", p => near(p.t.maskExpansion, N(v), 1e-6))},
     solder_paste_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_margin", p => pasteHeld(p.t, p.e, ctx))},
     solder_paste_ratio:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_ratio", p => pasteHeld(p.t, p.e, ctx))},

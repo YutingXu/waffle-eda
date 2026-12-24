@@ -135,12 +135,13 @@ globalThis.WaffleKiCadImport = (() => {
   const roughOpening = "The mask opening is larger than its negative margin makes it.";
   const curved = n => /(?:^|_)(?:bezier|curve|arc)$/.test(n[0]) || !!one(one(n, "pts"), "arc");
   const PAD_FIELDS = new Set(["at", "size", "drill", "layers", "net", "uuid", "tstamp", "roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta", "options", "primitives",
-    "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio", "zone_connect", "padstack", "backdrill", "tertiary_drill",
+    "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio", "zone_connect", "clearance", "padstack", "backdrill", "tertiary_drill",
     // The symbol's pin name and type, which KiCad copies to the pad, and the settings of pads that keep every land.
     "pinfunction", "pintype"]);
   const UNUSED_LANDS = new Set(["remove_unused_layers", "keep_end_layers", "zone_layer_connections"]);
-  // (A library footprint has no zones to hold a pad's zone_connect.)
-  const unreadFields = (k, library) => k.filter(n => isL(n) && (!PAD_FIELDS.has(n[0]) || library && n[0] === "zone_connect") && !(UNUSED_LANDS.has(n[0]) && !flag(k, "remove_unused_layers")));
+  // What a placed pad or footprint sets for its board: a library footprint has no zones or rules to hold it.
+  const PLACED_ONLY = new Set(["zone_connect", "clearance"]);
+  const unreadFields = (k, library) => k.filter(n => isL(n) && (!PAD_FIELDS.has(n[0]) || library && PLACED_ONLY.has(n[0])) && !(UNUSED_LANDS.has(n[0]) && !flag(k, "remove_unused_layers")));
   function padReason(k, pad, issues, library) {
     if (issues?.length) return issues.join(". ");
     if (!Object.hasOwn(PAD_SHAPES, k[3])) return "The unknown pad shape uses a rectangle.";
@@ -650,8 +651,8 @@ globalThis.WaffleKiCadImport = (() => {
     if (stack) doc.stackup = stack;
     if (!saved && doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer Stack Manager");
     const nets = new Set(), {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);
-    // The pads of each net, as joinPads reads them.
-    const padsOf = new Map(), zoneConnect = node => { const v = val(node, "zone_connect"); return v == null ? undefined : num(v); };
+    // The pads of each net, as joinPads reads them, and the clearances of each part's pads (padClearanceRules).
+    const padsOf = new Map(), clearances = new Map(), zoneConnect = node => { const v = val(node, "zone_connect"); return v == null ? undefined : num(v); };
     function edge(prim, map = p => p) {
       if (!prim) return;
       if (prim.circle) edges.push({kind: "circle", c: map(prim.circle.c), r: prim.circle.r});
@@ -677,7 +678,7 @@ globalThis.WaffleKiCadImport = (() => {
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
       if (lockedOf(fp, 2)) item.locked = true;
-      const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp);
+      const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       const pathV = val(fp, "path");
       const identity = sourceIdentity(fp, pathV);
@@ -721,6 +722,8 @@ globalThis.WaffleKiCadImport = (() => {
             if (!padsOf.has(pad.net)) padsOf.set(pad.net, []);
             padsOf.get(pad.net).push({part: item, index: pads.length + i, number: pad.number, layer: pad.layer, drilled: k[2] === "thru_hole", own: zoneConnect(k) !== undefined, connect: zoneConnect(k) ?? fpConnect});
           }
+          const clearance = localMargins(k, version).clearance ?? fpMargins.clearance ?? 0;
+          for (const pad of read) if (pad.layer === "Multi" || isCopper(pad.layer)) ownClearances[pad.number] = (ownClearances[pad.number] ?? clearance) === clearance ? clearance : NaN;
           pads.push(...read);
           if (net) nets.add(net);
           // A placed pad's net is its number's.
@@ -790,7 +793,7 @@ globalThis.WaffleKiCadImport = (() => {
               audit.record("component-field", why ? "approximated" : "kept", k, null, why);
             }
             else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
-          } else if (Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "") || k[0] === "zone_connect" && !libraryFootprint) audit.record("footprint-setting", "kept", k, null);
+          } else if ((Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "") || k[0] === "zone_connect") && !(libraryFootprint && PLACED_ONLY.has(k[0]))) audit.record("footprint-setting", "kept", k, null);
           else if (!FP_META.has(k[0])) audit.record("footprint-setting", "dropped", k, null, unsupported);
         }
       }
@@ -807,6 +810,7 @@ globalThis.WaffleKiCadImport = (() => {
       const shared = defs.add({...def, footprint: geometry}, JSON.stringify([libraryFootprint ? fpName : fpId, about, geometry]));
       item.def = shared.id;
       doc.items.push(item);
+      if (Object.values(ownClearances).some(gap => gap !== 0)) clearances.set(item, ownClearances);
       if (audit) {
         if (!libraryFootprint) {
           // What a placed footprint says that the model does not hold, named on its own record.
@@ -954,6 +958,7 @@ globalThis.WaffleKiCadImport = (() => {
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
     joinPads(L.pours, padsOf, notes);
+    padClearances.set(doc, clearances);
     if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
     const layerNames = L.drawingNames();
     if (Object.keys(layerNames).length) doc.layerNames = layerNames;
@@ -1042,9 +1047,10 @@ globalThis.WaffleKiCadImport = (() => {
       audit.record("pour-fill", !target ? "dropped" : reason ? "approximated" : "kept", f, target, reason);
     }
   }
-  // KiCad's solder mask and paste margins resolve pad, then footprint, then board (setup). Before
-  // KiCad 9 a local 0 means "inherit"; from KiCad 9 (format 20241229) a written local value overrides.
-  const MARGINS = {mask: ["solder_mask_margin"], paste: ["solder_paste_margin"], ratio: ["solder_paste_margin_ratio", "solder_paste_ratio"]};
+  // KiCad's solder mask and paste margins resolve pad, then footprint, then board (setup), and a clearance of
+  // its own pad, then footprint. Before KiCad 9 a local 0 means "inherit"; from KiCad 9 (format 20241229) a
+  // written local value overrides.
+  const MARGINS = {clearance: ["clearance"], mask: ["solder_mask_margin"], paste: ["solder_paste_margin"], ratio: ["solder_paste_margin_ratio", "solder_paste_ratio"]};
   const MARGIN_KEY = Object.assign(Object.create(null), ...Object.entries(MARGINS).flatMap(([key, names]) => names.map(n => ({[n]: key}))));
   function localMargins(node, version) {
     const out = {};
@@ -2220,10 +2226,42 @@ globalThis.WaffleKiCadImport = (() => {
     }
     if(!board)return;
     board.notes.push(...notes.list());
+    putFirst(board,set,list,set.list.filter(rule=>!raised.has(rule.id)));
+  }
+  // Rules with the priorities 1 to list.length, before the board's others.
+  function putFirst(board,set,list,others=set.list) {
     if(!list.length)return;
-    const existing=set.list.filter(rule=>!raised.has(rule.id));
-    for(const rule of existing)rule.priority+=priority;
-    board.rules=restoreRuleOrigins(R.normalize({...set,list:[...list,...existing]}),[...list,...existing,...board.rules.list]);
+    const rules=[...list,...others.map(rule=>({...rule,priority:rule.priority+list.length}))];
+    board.rules=restoreRuleOrigins(globalThis.WaffleRules.normalize({...set,list:rules}),[...rules,...board.rules.list]);
+  }
+  // A pad's clearance, or its footprint's, comes before every class and custom rule; of two such pads the larger
+  // counts, and the board's minimum holds. A rule names pads by designator and number.
+  const padClearances=new WeakMap();
+  function padClearanceRules(board,limits={}) {
+    const Q=globalThis.WaffleDesignQueryRecord, own=padClearances.get(board), scopes=new Map(), unclear=[];
+    if(!own?.size)return;
+    const twins=new Map(), same=part=>JSON.stringify(own.get(part));
+    for(const part of partsOf(board)){const key=part.ref;twins.set(key,twins.has(key)&&twins.get(key)!==same(part)?null:same(part));}
+    for(const [part,pads] of own){
+      const gaps=Object.entries(pads), whole=gaps.every(([,gap])=>gap===gaps[0][1]);
+      for(const [number,gap] of whole?gaps.slice(0,1):gaps){
+        if(gap===0)continue;
+        if(!part.ref||!twins.get(part.ref)||!(gap>0)){unclear.push((part.ref||"?")+(whole?"":" pad "+(number||"without a number")));continue;}
+        const value=Math.max(gap,limits.minimumClearance??0);
+        if(!scopes.has(value))scopes.set(value,new Set());
+        scopes.get(value).add("component.designator = "+Q.quote(part.ref)+(whole?"":" and pin.number = "+Q.quote(number)));
+      }
+    }
+    if(unclear.length)board.notes.push("Clearances of single pads were not imported where a designator and pad number do not name the pad alone: "+named(unclear));
+    const set=globalThis.WaffleRules.migrate(board.rules), ruleName=ruleNames(set.list), list=[];
+    for(const [gap,terms] of [...scopes].sort(([a],[b])=>b-a)){
+      // (A query holds 2,000 characters and 600 words.)
+      const texts=[];
+      for(const term of terms)if(texts.length&&texts.at(-1).length+term.length<=1500)texts.push(texts.pop()+" or "+term);else texts.push(term);
+      for(const text of texts)list.push(makeRule("KiCadPad-clearance-"+(list.length+1),ruleName("KiCad pad clearance "+gap+" mm"),"clearance",list.length+1,Q.create("pad where "+text),
+        {gap,objects:holeCells(Math.max(gap,limits.holeClearance??0))}));
+    }
+    putFirst(board,set,list);
   }
 
   // ------------------------------------------------------------ entry points
@@ -2554,6 +2592,7 @@ globalThis.WaffleKiCadImport = (() => {
       textVariables(board, byName(board.items.filter(i => i.kind === "part")), defs, own);
       boardLimits(board, own);
       if (customFor.has(board)) applyCustomRules(board, customFor.get(board), own);
+      padClearanceRules(board, own?.limits);
     }
     for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);

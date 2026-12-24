@@ -4569,8 +4569,8 @@ globalThis.WafflePolygonPour=(()=>{
         const drill=drilledShape(p,pc),c=clearance("","hole",p,parent,pc.center,drill.core,drill.radius);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
-        // optional): the pour keeps clear of it. Another net's pour keeps the DRC's gap to the land's net.
-        if(!hole)obstacle(pc.core,pc.radius,itemNet&&!samePolygonNet(itemNet)?clearance(itemNet,"th",p,parent,pc.center,pc.core,pc.radius):clearance(""));
+        // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
+        if(!hole)obstacle(pc.core,pc.radius,clearance(samePolygonNet(itemNet)?"":itemNet||"","th",p,parent,pc.center,pc.core,pc.radius));
         return;
       }
       const isVia=p.kind==="via";

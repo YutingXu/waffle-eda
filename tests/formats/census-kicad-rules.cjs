@@ -89,6 +89,8 @@ const CASES = [
   ["kicad-census", "zone.connect_pads", m => { for (const i of pcb(m).items) delete i.connectOverrides; }],
   ["kicad-census", "footprint.zone_connect", m => { for (const i of pcb(m).items) delete i.connectOverrides; }],
   ["kicad-census", "footprint/pad.zone_connect", m => { for (const i of pcb(m).items) delete i.connectOverrides; }],
+  ["kicad-census", "footprint.clearance", m => { m.rules.list = m.rules.list.filter(r => r.gap !== 0.18); }],
+  ["kicad-census", "footprint/pad.clearance", m => { m.rules.list.find(r => /pin.number = "1"/.test(r.scope.source)).gap = 0.12; }],
   ["kicad-census", "zone/polygon.pts", m => { for (const i of pcb(m).items) if (i.kind === "polygon" && i.name === "GND planes") i.points = [[1, 1], [49, 1], [49, 39], [1, 39]]; }],
   ["kicad-census", "zone.fill.mode", m => { for (const i of pcb(m).items) if (i.kind === "polygon" && i.fillMode === "hatched") i.fillMode = "solid"; }],
   ["kicad-census", "zone.fill.hatch_thickness", m => { for (const i of pcb(m).items) if (i.kind === "polygon" && i.hatchWidth) i.hatchWidth += 0.1; }],

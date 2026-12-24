@@ -1201,8 +1201,20 @@ if (at >= 0) {
       (segment (start 25 25) (end 45 25) (width 0.2) (layer "B.Cu") (net 1)) (segment (start 25 30) (end 45 30) (width 0.2) (layer "B.Cu") (net 3)) ${hole(35, 40, 1)}`});
   PP.apply(o.doc, defsOf(o.p), {project: o.p});
   // The height of each opening in the zone: the object's and twice its gap.
-  const openings = o.doc.pcbDrawing.pours.flatMap(r => PP.rings(r).slice(1)).map(ring => { const ys = ring.filter((_, i) => i % 2); return +(Math.max(...ys) - Math.min(...ys)).toFixed(2); });
-  assert.deepEqual(openings.sort(), [.2 + 2 * .3, .2 + 2 * .6, 1 + 2 * .5], "a class below the zone's own, class HV, and the board's hole clearance");
+  const openingsOf = o => o.doc.pcbDrawing.pours.flatMap(r => PP.rings(r).slice(1)).map(ring => { const ys = ring.filter((_, i) => i % 2); return +(Math.max(...ys) - Math.min(...ys)).toFixed(1); }).sort();
+  assert.deepEqual(openingsOf(o), [.2 + 2 * .3, .2 + 2 * .6, 1 + 2 * .5], "a class below the zone's own, class HV, and the board's hole clearance");
+  // A pad's clearance, or its footprint's, comes before class and custom rules, and the board's minimum holds (KiCad's refill gives
+  // the same gaps). Before KiCad 9 a pad's 0 takes the footprint's. Pads that a rule cannot tell apart are named.
+  const fitted = (ref, x, own, pads) => `(footprint "M:P" (layer "B.Cu") (at ${x} 25) ${own} (property "Reference" "${ref}" (at 0 0) (layer "B.SilkS")) ${pads})`;
+  const land = (number, y, own = "") => `(pad "${number}" smd rect (at 0 ${y}) (size 1 1) (layers "B.Cu") ${own})`;
+  o = open(["Y"], rules, {limits: {min_clearance: .15, min_hole_clearance: .25}, dru: `(rule "far" (condition "A.Type == 'Pad'") (constraint clearance (min 0.3mm)))`,
+    extra: `(zone (net 1) (net_name "Y") (layer "B.Cu") (name "P") (connect_pads (clearance 0.1)) (min_thickness 0.2) (fill yes (island_removal_mode 1)) (polygon (pts (xy 20 20) (xy 50 20) (xy 50 50) (xy 20 50))))
+      ${fitted("U1", 23, "", land(1, 0, "(clearance 0.7)") + land(2, 5) + land(3, 10, "(clearance 0.1)"))}
+      ${fitted("U2", 30, "(clearance 0.6)", land(1, 0, "(clearance 0)") + '(pad "" np_thru_hole circle (at 0 5) (size 1 1) (drill 1) (layers "*.Cu")) (pad "" np_thru_hole circle (at 0 10) (size 1 1) (drill 0.5) (layers "*.Cu"))')}
+      ${fitted("U3", 36, "(clearance 0.5)", land(1, 0)) + fitted("U3", 42, "", land(1, 0)) + fitted("", 48, "(clearance 0.5)", land(1, 0))}`});
+  PP.apply(o.doc, defsOf(o.p), {project: o.p});
+  assert.deepEqual(openingsOf(o), [1.3, 1.6, 1.6, 1.6, 1.6, 2.2, 2.2, 2.2, 2.4]);
+  assert.equal(o.notes.filter(n => /Clearances of single pads were not imported.*: U3, \?$/.test(n)).length, 1, o.notes.join("\n"));
   // A via diameter rule below the board minimum applies, as KiCad does with it.
   o = open(["X"], rules, {limits: {min_via_diameter: .5}, dru: `(rule "small" (constraint via_diameter (min 0.3mm)))`});
   assert.equal(R.resolver(o.doc, {project: o.p}).viaLimits("X").minDiameter, .3);
