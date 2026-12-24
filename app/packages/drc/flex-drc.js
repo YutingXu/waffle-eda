@@ -69,21 +69,22 @@ globalThis.WaffleFlexDRC = (() => {
       }
       return via.diameter || 0;
     };
-    const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at)).map((a, k) => ({...a, k, box:pointBox(a.at, a.size / 2)})), ends = [];
+    const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at)).map((a, k) => ({a, k, box:pointBox(a.at, a.size / 2)})), ends = [];
     if (lands.length) for (const t of geo.tracks) {
       if (t.points.length < 2 || !t.span || t.span[0] !== t.span[1]) continue;
       const r = first("flexRouting", t);
       if (r?.requireTeardrops) for (const at of [t.points[0], t.points.at(-1)]) ends.push({t, r, at, box:pointBox(at), land:null});
     }
     if (ends.length) {
-      pairs(ends.concat(lands), EPS, (e, a) => {
-        const {t} = e, li = t.span[0];
-        if (li < a.span[0] || li > a.span[1] || e.land && e.land.k < a.k) return;
+      pairs(ends.concat(lands), EPS, (e, land) => {
+        const {t} = e, {a} = land, li = t.span[0];
+        if (li < a.span[0] || li > a.span[1] || e.land && e.land.k < land.k) return;
         const size = a.via ? viaSizeOn(a.item, li, a.span) : a.size;
         if (!(size > 0) || dist(e.at, a.at) > size / 2 + EPS || (a.net && t.net && a.net !== t.net)) return;
-        if (t.width < size - EPS && !drops.has(t.id + "|" + a.id)) e.land = a;
+        if (t.width < size - EPS && !drops.has(t.id + "|" + a.id)) e.land = land;
       }, ends.length);
-      for (const {t, r, land:a} of ends) if (a) {
+      for (const {t, r, land} of ends) if (land) {
+        const {a} = land;
         const g = flexAt(a.at);
         flag(r, {id:t.id, title:t.label + " at " + a.label + " in " + g.name, detail:"No teardrop where the track meets the " + (a.via ? "via" : "pad") + " in flex region " + g.name + "; add one (Tools › Teardrops…)", at:a.at});
       }
