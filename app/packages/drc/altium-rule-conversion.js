@@ -385,7 +385,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     const P=globalThis.WafflePolygonPour;
     if(defs&&P)return P.adoptRuleTransition(doc,defs,{project,...options},commit);
     commit();
-    return {kept:0,repoured:0,failed:[]};
+    return {kept:0,repoured:0};
   }
 
   return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions});

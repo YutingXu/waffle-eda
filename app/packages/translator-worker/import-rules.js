@@ -17,7 +17,7 @@
 // source records and no such rule is pending.
 //
 //   WaffleImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
-//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept}; the board's rules in the
+//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, why?}; the board's rules in the
 //                                                project rule book (headless).
 //                                                With defs, Altium's stored pour fill is kept (it was poured under
 //                                                these rules; `kept` pours); pours edited since import are repoured.
@@ -28,6 +28,8 @@ globalThis.WaffleImportRules = (() => {
   const MODES = ["ask", "use", "keep"];
   const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
 
+  // The pours the change of rules could not fill again, for the message that tells of it.
+  const unfilled = done => done.map(x => x.why || "").join("");
   const converted = (project, d) => !!d.appliedSourceRuleRecords?.length || !!globalThis.WaffleProjectRules?.book(project).list.some(r => r.origin?.kind === "import" && r.origin.board === d.id);
   function pending(project, documentIds) {
     const selected = documentIds && new Set(documentIds), list = [];
@@ -92,7 +94,7 @@ globalThis.WaffleImportRules = (() => {
       [...list.map(x => ({doc: x.doc, items: [], fields: true})), {fields: true}]);
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
-      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") + done.map(x => x.why || "").join(""));
+      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") + unfilled(done));
     return row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
       (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : "."));
   }
@@ -221,7 +223,7 @@ globalThis.WaffleImportRules = (() => {
       actions:[{label:"Review…", title:"Open Design › Rules on the board's converted and source-only rules", run:() => review(host, done[0], project)}]});
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
       (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") +
-      (failed.length ? " · " + plural(failed.length, "board") + " could not convert source rules" : ""));
+      (failed.length ? " · " + plural(failed.length, "board") + " could not convert source rules" : "") + unfilled(done));
     return "use";
   }
 

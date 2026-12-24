@@ -8592,9 +8592,9 @@ globalThis.WafflePolygonPour=(()=>{
   function repouredText(result,text){
     const f=result?.failed||[];
     if(!f.length)return result?.blocked?.length?"Dependent pours kept their previous copper while an earlier pour needs a refill.":text;
-    const name=x=>x.name||((x.net||"no net")+" on "+x.layer),one=f.length===1,had=new Set((result.regions||[]).map(r=>r.polygon));
+    const name=x=>x.name||((x.net||"no net")+" on "+x.layer),one=f.length===1,regions=new Set((result.regions||[]).map(r=>r.polygon)),had=f.filter(x=>regions.has(x.id)).length;
     return (one?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
-      (f.some(x=>had.has(x.id))?" kept "+(one?"its":"their")+" previous copper and stay"+(one?"s":"")+" stale: ":(one?" has":" have")+" no copper: ")+f[0].reason+
+      (!had?(one?" has":" have")+" no copper: ":had<f.length?" were not filled: ":" kept "+(one?"its":"their")+" previous copper and stay"+(one?"s":"")+" stale: ")+f[0].reason+
       (result.blocked?.length?". Dependent pours kept their previous copper too.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".");
   }
   const seconds=ms=>ms>=1000?Math.round(ms/1000)+" s":Math.round(ms)+" ms";
@@ -10088,7 +10088,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Applying the source tool's rules can re-certify artwork authored under
   // those rules. Keep the decision and both stamps with the pour authority.
   function adoptRuleTransition(doc,defs,options,commit){
-    if(!rulesReadyForEdit(doc,options)){commit();return {kept:0,repoured:0,failed:[]};}
+    if(!rulesReadyForEdit(doc,options)){commit();return {kept:0,repoured:0};}
     if(sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,defs,options,false);
     const drawing=doc.pcbDrawing, project=copperProject(doc,options);
     const hasPours=doc.items.some(i=>i.kind==="polygon");
@@ -10097,7 +10097,7 @@ globalThis.WafflePolygonPour=(()=>{
     const {sourcePourSignature:boardStamp}=doc,importStamp=drawing?.importedPourSignature;
     const boardHeld=hasPours&&WafflePCBPours.heldStamp(boardStamp,doc,defs,project),importHeld=WafflePCBPours.heldArtwork(importStamp,doc,defs,project);
     commit();
-    if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0,failed:[]};
+    if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
 
     const after=inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)});
     const edited=new Set(before.stale),generated=new Set((drawing?.pours||[])
@@ -10118,7 +10118,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(bare)poured=repourWithin(doc,defs,rest,options);
       if(!bare||poured.regions&&downstream.length>rest.length)poured=repourWithin(doc,defs,downstream,options);
     }
-    return {kept:keep.length,repoured:poured.regions,failed:poured.failed,why:poured.why};
+    return {kept:keep.length,repoured:poured.regions,...(poured.why&&{failed:poured.failed,why:poured.why})};
   }
 
   function pendingPlanes(doc){

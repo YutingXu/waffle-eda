@@ -261,7 +261,8 @@ function commands() {
     assert.deepEqual(out.repoured, [], name + ": nothing was filled"); assert.equal(out.regions, 0, name);
     assert.ok(out.failed.length && out.failed.every(f => /^a design rule could not be applied \(Wide gap/.test(f.reason)), name);
     assert.match(text, /a design rule could not be applied \(Wide gap/, name); assert.doesNotMatch(text, /repoured/, name);
-    assert.equal(/previous copper/.test(text), out.failed.some(f => kept.has(f.id)), name + ": only a pour that had copper keeps some: " + text);
+    const had = out.failed.filter(f => kept.has(f.id)).length;
+    assert.match(text, !had ? / no copper: / : had < out.failed.length ? / were not filled: / : / previous copper and stays? stale: /, name + ": only a pour that had copper keeps some: " + text);
     assert.deepEqual(out.failed.map(f => f.id).filter(id => !stale(c).includes(id)), [], name);
   }
   // The command stands where its pours cannot be run at all, and says so.
@@ -270,6 +271,10 @@ function commands() {
   let r; try { r = D.modifyOutline(c.doc, c.defs, c.doc.items.find(i => i.id === "top"), rect(2, 2, 38, 28), {project: c.project}); } finally { globalThis.WaffleRules = rules; }
   assert.deepEqual([r.repoured, r.touched, r.points[0]], [[], ["top"], [2, 2]]);
   assert.equal(r.said, ". The GND on Top pour kept its previous copper and stays stale: Load the design rules before repouring polygons");
+  // The rules a board came with: the pours they stop are told of.
+  const i = board([GAPS[1]]); refill(i); i.doc.items.find(x => x.id === "t").points[1][0] = 24; strip(i); follow(i);
+  const used = PP.adoptRuleTransition(i.doc, i.defs, {project: i.project}, () => R.store(i.doc, i.project, {...R.stored(i.doc, i.project), list: clone(GAPS)}));
+  assert.equal(used.repoured, 0); assert.deepEqual(used.failed.map(f => f.id), ["top"]); assert.match(used.why, /kept its previous copper .*Wide gap/);
   U.reset();
   console.log("ok - a command that pours within its edit tells what was filled and what was not");
 }
