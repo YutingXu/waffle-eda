@@ -1,8 +1,9 @@
 "use strict";
 // What an online check takes off its list is what it measures again (app/packages/drc/drc-online.js
 // evaluateLocalRegion). A finding is marked at a place that may lie far from its objects (midway to a pad with a
-// wide mask opening, at the centre of a large land): an edit beside the mark, that touches neither object, keeps it.
-// So no edit looks farther for the sake of one wide opening elsewhere: counted here in objects checked, not in time.
+// wide mask opening, at the centre of a large land), and may depend on an object it does not name (the track that
+// turns a corner): an edit beside the mark measures it again, with its objects wherever they lie. So no edit looks
+// farther for the sake of one wide opening elsewhere: counted here in objects checked, not in time.
 // Run: node tests/checks/drc-measured-again.cjs [seed]
 const assert = require("node:assert/strict"), root = require("node:path").resolve(__dirname, "../..");
 require(root + "/tests/e2e/modules.cjs").load(root);
@@ -82,21 +83,119 @@ for (const w of [7, 40]) for (const stored of [false, true]) {
   b.doc.items.push({id: "line", kind: "graphic", layer: "Silk", width: .15, points: [[w / 2 + .1, -1], [w / 2 + .1, 1]]}, {id: "pad", kind: "pad", layer: "Top", net: "N", number: "1", x: 0, y: 0, w, h: 4, shape: "rect"});
   const E = open(b, stored), [v] = E.violations().filter(v => v.type === "silkToMask");
   assert.deepEqual([v.id, v.otherId, v.otherAt], ["line", "pad", [0, 0]]);
-  assert.ok(E.preview(b.doc, b.defs, rules, {items: [by]}, {project: b.p}).violations.includes(v), "the preview keeps it");
-  assert.ok(commit(b, E, "by", by).violations.includes(v), "and so does the edit");
+  const has = list => list.map(fact).includes(fact(v));
+  assert.ok(has(E.preview(b.doc, b.defs, rules, {items: [by]}, {project: b.p}).violations), "the preview finds it again");
+  assert.ok(has(commit(b, E, "by", by).violations), "and so does the edit");
 }
 console.log("ok - a finding marked at a pad's centre stays through an edit there");
 
-// Whichever of its objects lies out of the edit's sight; one that names no object, or none of the board's, is
-// measured with whatever lies near its mark.
+// The objects such a finding names are measured with the edit, and no others that lie out of its sight.
 {
   const b = board(), pad = (id, x) => ({id, kind: "pad", layer: "Top", number: "1", net: "N", x, y: 0, w: .4, h: .4, shape: "rect"});
-  b.doc.items.push(pad("a", 1), pad("b", 1.5), pad("far", 40));
-  const at = [0, 0], finding = (id, otherId) => ({type: "clearance", ruleId: "clearance-1", id, otherId, actual: 0, required: .2, at, otherAt: at});
-  const held = [["far", "a"], ["a", "far"], ["far", undefined], ["a", "b"], [undefined, undefined], ["a", "no object"], ["moved", "far"]].map(x => finding(...x));
-  const left = O.preview(b.doc, b.defs, rules, {items: [pad("moved", 0)]}, {project: b.p, baseViolations: held}).violations;
-  assert.deepEqual(held.map(v => left.includes(v)), [true, true, true, false, false, false, false]);
-  console.log("ok - a finding stays when either of its objects is out of the edit's sight");
+  b.doc.items.push(pad("far", 40), pad("a", 1), pad("b", 1.5), pad("farther", 60), pad("last", 80));
+  const at = [0, 0], away = [70, 0], finding = (id, otherId, more = {}) => ({type: "clearance", ruleId: "clearance-1", id, otherId, actual: 0, required: .2, at, otherAt: at, ...more});
+  // (the last three: marked elsewhere, and of two checks that read whole nets and are not made here)
+  const held = [finding("far", "a"), finding("a", "far"), finding("farther"), finding("a", "no object"), finding(undefined, undefined), finding("moved", "far", {at: away, otherAt: away}), finding("a", "b", {at: null}),
+    finding("a", "last", {at: away, otherAt: away}), finding("a", "last", {type: "unrouted"}), finding("a", "last", {type: "diffPairsRouting"})];
+  for (const [how, given1] of [["shown", {baseViolations: held}], ["waived", {baseViolations: [], waived: held}]]) {
+    given = [];
+    const res = O.preview(b.doc, b.defs, rules, {items: [pad("moved", 0)]}, {project: b.p, ...given1});
+    assert.deepEqual(given.map(list => list.map(i => i.id)), [["far", "a", "b", "farther", "moved"]], how + ": in the board's order");
+    assert.deepEqual(held.map(v => res.touches(v)), [...Array(7).fill(true), false, false, false], how);
+  }
+  console.log("ok - the objects of a finding marked beside an edit are measured with it, those of no other");
+}
+
+// A corner made by a track its finding does not name (pad and first track): that track edited, the pad out of sight.
+const cornerRules = limits => { const list = R.migrate(R.defaults()); R.placeRule(list.list, R.make("smtToCorner", "Corner", {id: "corner", ...limits}), 1); return list; };
+const corners = list => list.filter(v => v.type === "smtToCorner").map(v => [v.id, v.otherId, +v.actual.toFixed(3), ...v.at.map(x => +x.toFixed(3))].join(" "));
+const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, width: .2, points}), land = (id, net, x, y) => ({id, kind: "pad", layer: "Top", number: "1", net, x, y, w: 1, h: 1, shape: "rect"});
+for (const stored of [false, true]) for (const [limits, way, was] of [
+  [{min: 6}, [track("a", "A", [0, 0], [5.5, 0])], "a p 5 5.5 0"],
+  [{min: .1, max: 5}, [track("a", "A", [0, 0], [10, 0]), track("m", "A", [10, 0], [20, 0])], "a p 19.5 20 0"]
+]) {
+  const end = +was.split(" ")[3], bend = track("c", "A", [end, 0], [end + 1, 3]);
+  for (const [what, id, item, now] of [
+    ["the bending track goes", "c", null, null],
+    ["it goes straight on", "c", track("c", "A", [end, 0], [end + 9, 0]), null],
+    ["a via comes beside the corner", "v", {id: "v", kind: "via", layer: "Multi", net: "Z", x: end, y: -1, diameter: .6, drill: .3}, was],
+    ...(way[1] ? [["the way there is made shorter", "m", track("m", "A", [10, 0], [18, 0]), null]] : [])
+  ]) {
+    const b = board(), own = cornerRules(limits), name = JSON.stringify(limits) + ", " + what + (stored ? ", with the store" : "");
+    b.doc.items.push(land("p", "A", 0, 0), ...way, bend);
+    const E = O.create(), h = {...hint(b.p)};
+    E.update(b.doc, b.defs, own, {...h, from: null, to: 1, ids: null, items: null}); if (stored) { drain(E.buildStore()); assert.ok(E.store()); }
+    assert.deepEqual(corners(E.violations()), [was], name);
+    if (item) assert.deepEqual(corners(E.preview(b.doc, b.defs, own, {items: [item]}, {project: b.p}).violations), now ? [now] : [], name + ": the preview");
+    const k = b.doc.items.findIndex(i => i.id === id); if (!item) b.doc.items.splice(k, 1); else if (k < 0) b.doc.items.push(item); else b.doc.items[k] = item;
+    const r = E.update(b.doc, b.defs, own, {...h, from: 1, to: 2, ids: new Set([id]), items: new Map(item ? [[id, item]] : [])});
+    assert.equal(r.mode, "incremental", name);
+    assert.deepEqual(corners(r.violations), now ? [now] : [], name);
+    assert.deepEqual(corners(R.drc(b.doc, b.defs, own, {project: b.p, types: ["smtToCorner"], limit: Infinity, checkMode: "online"}).violations), now ? [now] : [], name + ": a fresh check");
+  }
+}
+console.log("ok - a corner is measured again when the track that makes it is edited");
+
+// Edits of objects a finding beside them does not name, with every check on whose findings such an object can make or
+// unmake: a corner, a teardrop, a slot in a creepage path, a stub, a stack of microvias, a neck. What the update lists
+// is what a fresh check finds. A corner comes back but for a way there of three pieces or more, counted. (Not here: the
+// return path via and the summed parallel run, whose third objects may lie anywhere along the two they name; the
+// finding of a stale teardrop, which stays when the teardrop is deleted and the store is on; and which of two places
+// with one gap between a pad and its teardrop is named.)
+{
+  for (const m of ["teardrops", "creepage", "via-stubs"]) require(appFile(m + ".js"));
+  const own = R.migrate(R.defaults()), limits = {smtToCorner: {min: 2, max: 2}, solderMaskSliver: {min: .25}, viaStub: {max: .1}, zClearance: {gap: .4}, smtNeckDown: {minPercent: 50, maxPercent: 80}, hdiVias: {maxStacked: 1, minStagger: .6}, boardOutlineClearance: {gap: .5}};
+  for (const t of R.checkedTypes) if (!O.NET_WIDE.has(t) && !["short", "polygonConnect", "viasUnderSmd", "returnPathVia", "parallelSegment"].includes(t) && !own.list.some(r => r.type === t)) R.placeRule(own.list, R.make(t, t, {id: "x-" + t, ...limits[t]}), 1);
+  const say = v => fact(v.type === "sameNetClearance" ? {...v, at: null, otherAt: null} : v) + (v.detail || ""), tally = {steps: 0, changed: 0, lost: 0, corners: 0};
+  for (const seed of only || [1, 2, 3, 4]) for (const stored of [true, false]) {
+    const r = rng(seed * 77 + 5), b = board(), {p, doc, defs} = b; let serial = 0;
+    doc.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
+    p.signals = {version: 1, signals: [], tags: [{name: "HV", params: {voltage: 400}}], nets: {HV: {tags: ["HV"]}}}; WaffleSignals.attach(p);
+    const add = o => { o.id = o.kind[0] + serial++; doc.items.push(o); return o; }, line = (net, layer, ...points) => add({kind: "track", net, layer, width: .2, points});
+    const via = (net, x, y, more) => add({kind: "via", layer: "Multi", net, x, y, diameter: .6, drill: .3, ...more}), padAt = (net, x, y, w, h, more) => add({kind: "pad", layer: "Top", number: "1", net, x, y, w, h, shape: "rect", ...more});
+    ["corner", "tear", "creep", "stub", "stack", "neck", "corner", "hole", "corner", "same", "acute", "over"].forEach((kind, n) => {
+      const x = n % 4 * 12 + 2 + r() * .3, y = Math.floor(n / 4) * 9 + 2 + r() * .3, net = "S" + n;
+      if (kind === "corner") { const l = 2 + r() * 5; padAt(net, x, y, .9, .9); line(net, "Top", [x, y], [x + 1, y]); line(net, "Top", [x + 1, y], [x + 1 + l, y]); line(net, "Top", [x + 1 + l, y], [x + 2 + l, y + 1.5]); }
+      if (kind === "tear") { via(net, x, y, {diameter: .9}); line(net, "Top", [x, y], [x + 4, y]); line(net, "Top", [x + 4, y], [x + 6, y + 2]); }
+      if (kind === "creep") { padAt("HV", x, y, 1, 1); padAt("GND", x + 4.2 + r(), y, 1, 1); padAt("", x + 2.4, y, 1, 4, {layer: "Multi", number: "", drill: 1, slotLength: 4, slotAngle: 90, plated: false}); }
+      if (kind === "stub") { via(net, x, y); line(net, "Top", [x - 2, y], [x, y]); line(net, "Inner 1", [x, y], [x + 3, y]); line(net, "Bottom", [x, y], [x, y + 3]); }
+      if (kind === "stack") for (const [fromLayer, toLayer] of [["Top", "Inner 1"], ["Inner 1", "Inner 2"], ["Inner 2", "Bottom"]]) via(net, x, y, {fromLayer, toLayer, microvia: true, diameter: .35, drill: .12});
+      if (kind === "neck") { padAt(net, x, y, 2, .4); line(net, "Top", [x, y], [x + 4, y]).width = .35; line(net, "Top", [x + 4, y], [x + 4, y + 3]).width = .35; }
+      if (kind === "hole") { via(net, x, y); via(net + "b", x + .4, y); via(net + "c", x + .2, y + .4); }
+      if (kind === "same") { line(net, "Top", [x, y], [x + 3, y]); line(net, "Top", [x, y + .3], [x + 3, y + .3]); line(net, "Top", [x + 3, y], [x + 3.4, y + .15]); line(net, "Top", [x + 3.4, y + .15], [x + 3, y + .3]); }
+      if (kind === "acute") { line(net, "Top", [x, y], [x + 3, y]); line(net, "Top", [x, y], [x + 3, y + 1]); line(net, "Top", [x + 1.5, y], [x + 1.5, y + 3]); }
+      if (kind === "over") { line(net, "Top", [x, y], [x + 4, y]); line(net + "b", "Inner 1", [x, y + .1], [x + 4, y + .1]); line(net + "c", "Inner 2", [x + 1, y - 2], [x + 1, y + 2]); }
+    });
+    WaffleTeardrops.apply(doc, WaffleTeardrops.plan(doc, defs, {})); for (const i of doc.items) i.id ??= "drop" + serial++;
+    const E = O.create(), h = hint(p); let at = 1;
+    const start = () => { E.reset(); E.update(doc, defs, own, {...h, from: null, to: at, ids: null, items: null}); if (stored) drain(E.buildStore()); };
+    start();
+    const types = E.types(doc).filter(t => t !== "short" && t !== "polygonConnect"), found = () => R.drc(doc, defs, own, {project: p, types, limit: Infinity, checkMode: "online"}).violations, past = [];
+    let now = found();
+    for (let step = 0; step < 60; step++) {
+      const v = now[Math.floor(r() * now.length)], [x, y] = r() < .5 && v.otherAt || v.at, near = doc.items.filter(i => { const e = E.extents().get(i.id); return i.id !== v.id && i.id !== v.otherId && e && e[0] < x + 3 && e[2] > x - 3 && e[1] < y + 3 && e[3] > y - 3; });
+      let id, item = null;
+      if (past.length && r() < .25) [id, item] = past.pop();
+      else if (near.length && r() < .85) {
+        const it = near[Math.floor(r() * near.length)], q = r(), far = r() < .5 ? .2 : 3, dx = (r() - .5) * far, dy = (r() - .5) * far;
+        id = it.id; past.push([id, it]);
+        if (q < .3) item = null;
+        else if (q < .6 || !it.points) item = it.points ? {...it, points: it.points.map(([x, y]) => [x + dx, y + dy])} : {...it, x: it.x + dx, y: it.y + dy};
+        else item = q < .7 ? {...it, net: it.net + "z"} : {...it, points: [it.points[0], [it.points[1][0] + dx, it.points[1][1] + dy], ...it.points.slice(2)]};
+      } else { id = "new" + serial++; past.push([id, null]); item = r() < .5 ? {id, kind: "via", layer: "Multi", net: "GND", x: x + r() - .5, y: y + r() - .5, diameter: .5, drill: .25} : {id, kind: "track", layer: "Top", net: v.net || "S1", width: .2, points: [[x, y], [x + r() - .5, y + r() - .5]]}; }
+      const k = doc.items.findIndex(i => i.id === id); if (!item) { if (k >= 0) doc.items.splice(k, 1); } else if (k < 0) doc.items.push(item); else doc.items[k] = item;
+      const got = E.update(doc, defs, own, {...h, from: at, to: ++at, ids: new Set([id]), items: new Map(item ? [[id, item]] : [])}), was = new Set(now.map(say)); now = found();
+      const third = list => list.filter(v => v.id !== id && v.otherId !== id && types.includes(v.type) && v.what !== "Stale teardrop"), listed = third(got.violations), want = third(now), has = new Set(listed.map(say)), due = new Set(want.map(say)), name = "seed " + seed + (stored ? " with" : " without") + " the store, step " + step;
+      assert.deepEqual(listed.map(say).filter(v => !due.has(v)), [], name + ": listed and not so");
+      assert.equal(listed.length, has.size, name + ": none twice");
+      const lost = want.filter(v => !has.has(say(v)));
+      assert.deepEqual(lost.filter(v => v.type !== "smtToCorner").map(say), [], name + ": not listed");
+      tally.steps++; tally.lost += lost.length; tally.changed += [...due].filter(v => !was.has(v)).length + [...was].filter(v => !due.has(v)).length; tally.corners += want.filter(v => v.type === "smtToCorner").length;
+      if (lost.length) start();
+    }
+  }
+  assert.ok(tally.changed > 500 && tally.corners > 500 && tally.lost <= 2, JSON.stringify(tally));
+  console.log("ok - edits of objects that a finding does not name: " + JSON.stringify(tally));
 }
 
 // One pad with a wide opening costs an edit elsewhere nothing, and an edit of it what lies within the opening.
@@ -123,5 +222,8 @@ console.log("ok - a finding marked at a pad's centre stays through an edit there
     commit(b, E, "wide", null); const without = counted(b, E, near);
     assert.ok(without[0] < counted(plain, P, near)[0] + 1);
   }
+  // What an edit costs: 19.4 objects on average.
+  const spread = plain.doc.items.filter((i, k) => k % 80 === 2).map(i => counted(plain, P, i.id));
+  assert.deepEqual([0, 1].map(k => spread.reduce((n, c) => n + c[k], 0)), [388, 388], "objects checked by " + spread.length + " edits, and by their previews");
   console.log("ok - a wide mask opening is looked for where it lies, and only there");
 }

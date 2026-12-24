@@ -72,7 +72,7 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // The Altium board's one netless object is now checked for clearance; its note says so (before: d606e55dc45a2fb2).
 // Clearance rows of the Altium board stand in board order, not in the order the search met them: 20 of the 54 moved,
 // no value or place did (before: 0f8f5e0ac2bde179). The order was Waffle's own: Altium's report of this board
-// (altium-reports-reva.json) lists no Clearance row.
+// (altium-reports-reva.json) lists the Clearance rule with 0 violations.
 const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "30fd5e70bce13501", connectivity: "7c701882ebcd83c1"},
   altium: {violations: 54, total: 54, drc: "f0a51eb8bc281645", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }

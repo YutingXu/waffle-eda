@@ -105,18 +105,21 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return R().featuresOf(doc, defs, items);
   }
-  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, stackKeys, hasDeletion = false, features = null, limit = Infinity, onBoard}) {
-    if (!partIds.size || !runTypes.length) return {fresh: [], runSet: new Set(), touches: () => false};
+  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, stackKeys, hasDeletion = false, features = null, limit = Infinity, listed, withThose}) {
+    if (!partIds.size || !runTypes.length) return {fresh: [], runSet: new Set(), touches: () => false, checked: items.length};
     const kinds = !hasDeletion && R().rulesReadingKinds && items.length ? new Set(items.map(i => i?.kind).filter(Boolean)) : null;
     const effective = R().rulesReadingKinds && (kinds?.size || features) ? R().rulesReadingKinds(runTypes, kinds?.size ? kinds : null, features) : runTypes;
-    const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
+    const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b)), runSet = new Set(effective);
+    // The findings this measures again, which go for the fresh ones: an edited object's, and those marked near the edit
+    // (one may depend on what lies there and is not named: the track that turns a corner). So the objects they name are
+    // measured here however far they lie from the edit, and what lies at their marks (that track, when a piece of the
+    // way to the corner is edited).
+    const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
+    const here = new Set(items.map(i => i.id)), marks = [];
+    for (const v of listed) if (runSet.has(v.type) && touches(v)) { here.add(v.id).add(v.otherId); if (v.at) marks.push([...v.at, ...v.at]); }
+    if (marks.length) items = withThose(here, marks);
     const r = effective.length ? R().drc(WaffleCopper.part(doc, items), defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys}) : {violations: []};
-    // The findings this measures again, which go for the fresh ones: an edited object's, and those marked near the
-    // edit (some depend on what lies beside them) between objects that are all here. One between others, which may
-    // lie far from its mark, stays.
-    const here = new Set(items.map(i => i.id)), measured = id => here.has(id) || !onBoard(id);
-    const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || (inDrop(v.at) || inDrop(v.otherAt)) && measured(v.id) && measured(v.otherId);
-    return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet: new Set(effective), touches};
+    return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet, touches, checked: items.length};
   }
   const orderPick = (order, wanted, overlayMap, hiddenSet) =>
     order.pick(wanted).filter(i => !hiddenSet?.has(i.id) || overlayMap.has(i.id))
@@ -213,14 +216,17 @@ globalThis.WaffleDRCOnline = (() => {
       if (oldBox) nearBoxes.push(oldBox);
       if (live) { const cur = itemExtent(live, doc, defs); if (cur) nearBoxes.push(cur); }
     }
-    const items = previewNeighbors(doc, defs, regionBoxes(nearBoxes, 2 * reachOf(rulesObj)), partIds, overlayMap, hiddenSet, {
-      boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink
+    let index = dragInfo.boxIndex;
+    const neighbors = search => previewNeighbors(doc, defs, search, partIds, overlayMap, hiddenSet, {
+      boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: index, boxIndexSink: made => { index = made; opts.boxIndexSink?.(made); }
     });
-    let byId = null;
-    const placed = id => opts.order?.get?.(id) ?? (byId ??= new Map(doc.items.map(i => [i.id, i]))).get(id);
+    const items = neighbors(regionBoxes(nearBoxes, 2 * reachOf(rulesObj)));
+    let own = null;
+    const order = () => opts.order ?? index?.order ?? (own ??= globalThis.WaffleSpatial.boardOrder(doc)), placed = id => order().get(id);
     const features = editFeatures(doc, defs, partIds, id => [placed(id) ?? null, overlayMap.get(id) ?? null]);
     const ev = evaluateLocalRegion({doc, defs, rules: rulesObj, compiled, project, nearBoxes, partIds, items, runTypes: allTypes.filter(t => t !== PAIRS),
-      stackKeys: opts.stackKeys ?? lazyStack(doc, defs), hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity, onBoard: placed});
+      stackKeys: opts.stackKeys ?? lazyStack(doc, defs), hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity,
+      listed: (opts.baseViolations || []).concat(opts.waived || []), withThose: (ids, marks) => { for (const i of neighbors(marks)) ids.add(i.id); return orderPick(order(), ids, overlayMap, hiddenSet); }});
     let pairViolations = [], touchedPairs = null, netIdx = opts.netIndex || null;
     if (allTypes.includes(PAIRS) && !opts.capped?.has?.(PAIRS) && compiled.pairs?.size) {
       touchedPairs = new Set();
@@ -1022,13 +1028,13 @@ globalThis.WaffleDRCOnline = (() => {
         });
         const ev = evaluateLocalRegion({
           doc, defs, rules, compiled: state.compiled, project: hint?.project, nearBoxes: near, partIds: part, items,
-          runTypes: skip ? noClear : local, stackKeys: state.stackKeys, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT, onBoard: id => state.order.has(id)
+          runTypes: skip ? noClear : local, stackKeys: state.stackKeys, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT, listed: violations, withThose: (ids, marks) => state.order.pick(queryBoxes(doc, boxes, marks, k ? unchanged : dirty, null, null, null, ids))
         });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
         violations = violations.filter(v => !ev.touches(v) || !ev.runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
           (skip && v.type === "clearance") || pairWideFinding(v)).concat(ev.fresh);
-        checked += items.length;
+        checked += ev.checked;
         partMs = Math.max(partMs * .5, now() - tp);
       }
       if (store && all.includes("clearance")) {
