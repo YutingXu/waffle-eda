@@ -32,7 +32,7 @@ const missing = result => result.nets.find(n => n.name === "GND").missing;
   Archive.storeSignature(doc,defs,project);
   assert.equal(Archive.matchesSignature(doc,defs,foreign), false);
   assert.equal(F.pourStatus(doc,defs,project), "current");
-  assert.equal(F.pourStatus(doc,defs,foreign), "stale");
+  assert.equal(F.pourStatus(doc,defs,foreign), "current", "artwork without a pour does not go stale");
   const plotted = P.outputCopper(doc,defs,{project:foreign,solve:false});
   assert.equal(plotted.regions[0], imported);
   assert.deepEqual(plotted.imported, {count:1,fresh:false}, "preserve imported metal and report its true provenance");

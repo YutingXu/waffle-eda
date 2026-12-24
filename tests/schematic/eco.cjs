@@ -520,7 +520,7 @@ console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse u
 // write stores the scope it compared, a dry run does not, All schematics removes it, and it is part of the
 // ECO's undo step. A plan without a scope compares the stored one. Format 2 keeps it with the board.
 {
-  for(const m of ["shared/encoding-crypto/uuid-v7","undo-store","source-file","pour-marker","format-2-codec","format-2-units","format-2-values","format-2-model"])
+  for(const m of ["shared/encoding-crypto/uuid-v7","undo-store","source-file","copper","format-2-codec","format-2-units","format-2-values","format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   const {declared}=require("../support/declared-edit.cjs");
   const p=A.project("Two boards",WaffleParts.catalogue),[sch,pcb]=p.documents;

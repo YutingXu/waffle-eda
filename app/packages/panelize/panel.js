@@ -1116,7 +1116,7 @@ globalThis.WafflePanel = (() => {
         try { current = F()?.pourStatus?.(inst.board, defs, project) === "current"; } catch { /* unavailable copper */ }
         currentPours.set(inst.board, current);
       }
-      if (currentPours.get(inst.board) && globalThis.WafflePCBPours) for (const r of inst.board.pcbDrawing.pours) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
+      if (currentPours.get(inst.board) && globalThis.WafflePCBPours) for (const r of WaffleCopper.regions(inst.board)) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
     }
     items.push(...panelItems(G));
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
