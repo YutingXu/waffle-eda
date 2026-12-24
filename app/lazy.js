@@ -519,7 +519,7 @@ globalThis.WaffleLazy = (() => {
   // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.
   register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance"]});
   // Thermal (docs/thermal.md).
-  register("WaffleIPC2152", {scripts: ["packages/thermal/ipc2152.js"], deps: ["WaffleRules", "WaffleCopperSolver", "WafflePDN"]});
+  register("WaffleIPC2152", {scripts: ["packages/thermal/ipc2152.js"], deps: ["WaffleRules", "WaffleJobs", "WaffleCopperSolver", "WafflePDN"]});
   register("WaffleThermal", {scripts: ["packages/thermal/thermal.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WafflePDN", "WaffleStackup", "WaffleVariants"]});
   register("WaffleThermalView", {scripts: ["packages/thermal/thermal-view.js"], css: ["shell/ui/analysis-panels.css", "packages/thermal/thermal.css"], deps: ["WaffleIPC2152", "WaffleThermal", "WaffleJobHost", "WaffleMessages", "WaffleMotion", "WaffleUIKit"]}, ["thermal-current-check", "thermal-map", "rules-current-capacity"]);
   // File › Import › Altium project / document… (altium-bridge.js) and schematic Find Similar

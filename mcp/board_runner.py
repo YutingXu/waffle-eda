@@ -328,7 +328,7 @@ MODULES = ModuleTable({
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", "land-contours", optional=True),
     "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "stackup", "pcb-pours", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
-    "ipc2152": _app("packages/thermal/ipc2152", "rules", "stackup", "copper-solver", "pdn", optional=True),
+    "ipc2152": _app("packages/thermal/ipc2152", "rules", "jobs", "stackup", "copper-solver", "pdn", optional=True),
     "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),

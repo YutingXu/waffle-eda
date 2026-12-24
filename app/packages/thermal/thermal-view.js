@@ -400,6 +400,7 @@ globalThis.WaffleThermalView = (() => {
         text: "Click Analyse current capacity to evaluate every track, pad and via carrying a net or PDN current against IPC-2152."}));
     } else {
       const resBox = el("div", null, "thm-res-body");
+      if (R.revision !== H.revision()) resBox.append(el("p", "Board changed since the analysis; analyse again.", "thm-readout"));
       resBox.append(table(["Object", "Net", "Size", "Current", "Allowed", "Rise", ""], R.res.rows.slice(0, 500).map(x => ({id: x.id, at: x.at, status: x.ok ? "ok" : "fail",
         cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? r2(x.drill) + " mm hole" : r2(x.width) + " mm",
           fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
@@ -416,15 +417,15 @@ globalThis.WaffleThermalView = (() => {
     checkBtn.dataset.variant = "primary";
     ui.footEnd.append(checkBtn);
   }
-  function runCheck() {
+  async function runCheck() {
     const doc = board();
     if (!doc) return;
-    try {
-      const res = CC().check(doc, H.defs(), state.opts, H.project());
-      state.check = {docId: doc.id, res};
-      say("Checked " + res.summary.checked + " conductors in " + res.summary.ms + " ms" + (res.summary.failing ? " · " + res.summary.failing + " over the allowed rise" : ""), res.summary.failing ? "warn" : "ok");
-      currentMessages(false);
-    } catch (e) { say(e.message, "error"); }
+    const out = await analyse("thermal.capacity", {doc, opts: {...state.opts}, project: H.project()});
+    if (!out) return;
+    const s = out.value.summary;
+    state.check = {docId: doc.id, revision: out.revision, res: out.value};
+    say((s.railsNotSolved ? notSolved(s) + " · " : "") + "Checked " + s.checked + " conductors in " + s.ms + " ms" + (s.failing ? " · " + s.failing + " over the allowed rise" : ""), s.failing || s.railsNotSolved ? "warn" : "ok");
+    currentMessages(false);
     paint(); H.invalidate();
   }
   function currentMessages(show) {
@@ -432,6 +433,7 @@ globalThis.WaffleThermalView = (() => {
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
     const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + v.detail, document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
+    list.unshift(...notSolvedMessage(R.res.summary, "Current Capacity", name, R.docId));
     list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + R.res.summary.checked + " conductors checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
     if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
   }

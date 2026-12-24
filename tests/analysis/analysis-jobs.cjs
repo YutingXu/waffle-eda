@@ -9,9 +9,9 @@ for (const m of ["model", "stackup", "pcb-pours", "board-shape-core", "net-inten
 let here = false;
 const CS = WaffleCopperSolver, now = (kind, input) => { here = true; try { return WaffleJobs.runNow(kind, input); } finally { here = false; } };
 globalThis.WaffleCopperSolver = {...CS, core: {...CS.core, pcg: (...a) => { if (!here) throw Error("The page solved."); return CS.core.pcg(...a); }}};
-for (const m of ["pdn", "variants", "thermal"]) require(appFile(m + ".js"));
-globalThis.WaffleDiagnostics = {performance: {queue: () => ({start() {}, ready() {}, end() {}})}};
-require("../../app/shell/loader-workers/job-host.js");
+for (const m of ["pdn", "variants", "thermal", "rules", "ipc2152"]) require(appFile(m + ".js"));
+globalThis.WaffleDiagnostics = {performance: null}; // as in the page: the recorder is not loaded
+require("../../app/shell/loader-workers/worker-pool.js"); require("../../app/shell/loader-workers/job-host.js");
 const P = WafflePDN, S = WaffleStackup, T = WaffleTrace, H = WaffleJobHost;
 
 // Three rails: 5V and 3V3 share GND; 1V8 returns over AGND, whose source pad has no copper, so that return is a note.
@@ -27,6 +27,7 @@ function board() {
     part("u" + net, "U" + net, "ic", 85, y, {1: net, 2: ret}, {parameters: {"Power Dissipation": "1 W"}}), {id: "t" + net, kind: "track", net, layer: "Top", width: 1, points: [[10, y], [85, y]]});
   items.push({id: "g", kind: "track", net: "GND", layer: "Bottom", fill: true, closed: true, width: 0, points: [[2, 2], [98, 2], [98, 60], [2, 60]]});
   for (const x of [10, 85]) for (const y of [16, 46]) items.push({id: "v" + x + y, kind: "via", net: "GND", x, y, diameter: .6, drill: .3});
+  items.push({id: "sig", kind: "track", net: "SIG", layer: "Top", width: .2, points: [[10, 85], [30, 85], [30, 80]]}); // its current is an option of the check, not the PDN's
   return {kind: "pcb", id: "b", name: "b", grid: .25, outline: [[0, 0], [100, 0], [100, 90], [0, 90]], notes: [], items, stackup: {version: 1, layers: S.build(["Signal", "Signal"]).layers},
     pdn: P.normalize({temperature: 25, minPitch: .25, nets: RAILS.map(([net, , returnNet, current], i) => ({id: "p" + i, net, voltage: parseFloat(net.replace("V", ".")), source: {ref: "J" + net}, loads: [{ref: "U" + net, current}], returnNet}))})};
 }
@@ -40,11 +41,14 @@ function edit(doc) {
   doc.items.length = 4; doc.outline = [[0, 0], [30, 0], [30, 30], [0, 30]]; doc.pdn.nets.length = 1; doc.pdn.nets[0].voltage = 1; doc.stackup.layers.forEach(l => { l.thickness = 1; });
 }
 
+const capacityRules = () => { const set = WaffleRules.create(); set.list.push({id: "cc", type: "currentCapacity", name: "Capacity", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("net", "GND"), maxRise: 1, current: 1, method: "ipc2152", source: "both", checkVias: true, checkPads: true}); return set; };
 const RUNS = [
   ["pdn.rail", d => ({doc: d, defs, net: d.pdn.nets[0], setup: P.read(d), opts: {includeAC: true}}), 2],
   ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5],
   ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 6],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 18]
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 18],
+  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 6],
+  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 6]
 ];
 async function check([kind, input, requests]) {
   const want = same(now(kind, input(board())));
@@ -80,6 +84,40 @@ async function check([kind, input, requests]) {
   refuse = false; quiet("packaged workers");
   const system = () => [RUNS[1][0], RUNS[1][1](board())];
   assert.match(same(now(...system())), /Return net AGND not analysed: No source pin carries copper of this net\./, "a return that cannot be solved is a note");
+  { // a rail that cannot be solved is named, and adds no current: the answer is that of the board without the rail
+    const layerless = d => { d.items.find(i => i.id === "j3V3").layer = "Inner 9"; return "No source pin carries copper of this net."; }; // the solver's error
+    const sourceless = d => { d.pdn.nets[1].source.ref = "J9"; return "No component J9 on the board."; }; // the plan's
+    const fed = () => { // 5V feeds the 3V3 regulator, so 3V3's current is in 5V and in GND
+      const d = board(); defs.set("reg", def("reg", [rect(1, 0, 0, 2, 2), rect(2, 0, 6, 2, 2), rect(3, 6, 0, 2, 2)]));
+      Object.assign(d.items.find(i => i.id === "j3V3"), {def: "reg", pinNets: {1: "3V3", 2: "GND", 3: "5V"}}); d.items.push({id: "in", kind: "track", net: "5V", layer: "Top", width: 1, points: [[16, 40], [16, 10]]}); return d;
+    };
+    const bare = r => { const {railsNotSolved, ...summary} = (r.report || r).summary; return same(r.report ? {layers: r.result.layers.map(l => l.t), pdn: r.pdn?.map(p => [p.meta.net, p.power]), summary} : {rows: r.rows, summary}); };
+    const maps = [false, true].map(coupled => ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled, maxCoupledIter: 2, coupledTolC: .01})})]);
+    for (const [name, doc, spoil] of [["shared return", board, layerless], ["fed rail", fed, sourceless]]) for (const [kind, input] of [...maps, RUNS[4]]) {
+      const spoilt = doc(), off = doc(), reason = spoil(spoilt); spoil(off); off.pdn.nets[1].enabled = false;
+      const label = kind + ", " + name + ": ", all = now(kind, input(doc())), left = now(kind, input(off)), lost = await H.run(kind, input(spoilt)).done.then(r => r.value), summary = (lost.report || lost).summary;
+      assert.equal(same(lost), same(now(kind, input(spoilt))), label + "the page answers what MCP answers");
+      assert.notEqual(bare(left), bare(all), label + "the rail counts when it is solved");
+      assert.equal(bare(lost), bare(left), label + "a rail that is not solved adds nothing");
+      assert.deepEqual(summary.railsNotSolved, [{net: "3V3", reason}]);
+      assert.ok((lost.report || lost).notes.includes("PDN 3V3: " + reason), label + "the reason is a note");
+      assert.equal((all.report || all).summary.railsNotSolved, undefined, label + "nothing is said when all rails are solved");
+    }
+    const none = board(); for (const net of ["5V", "3V3", "1V8"]) none.items.find(i => i.id === "j" + net).layer = "Inner 9";
+    assert.deepEqual(now(...[maps[0][0], maps[0][1](none)]).report.summary.railsNotSolved.map(r => r.net).sort(), ["1V8", "3V3", "5V"], "a board on which no rail is solved still has its parts' heat");
+    quiet("rails not solved");
+  }
+  { // what a run makes of the solver's own refusals
+    const drive = (kind, input, solve) => { let act = WaffleJobs.start(kind, input); here = true; try { while (act.do === "ask") { let reply; try { reply = {value: solve(act.request)}; } catch (error) { reply = {error}; } act = WaffleJobs.answer(act.id, act.request.id, reply); } } finally { here = false; } if (act.state !== "done") throw act.error; return act.value; };
+    const cores = {"pdn.solve": P.core, "thermal.solve": WaffleThermal.core()};
+    let k = 0;
+    const map = drive("thermal.map", RUNS[2][1](board()), r => { if (++k === 2) throw Error("Too many cells."); return cores[r.work].compute(r.input); });
+    assert.deepEqual([map.report.summary.pdnPower, map.report.summary.railsNotSolved.map(r => r.net + ": " + r.reason).sort()], [0, ["1V8: Too many cells.", "3V3: Too many cells.", "5V: Too many cells."]], "a supply the solver refuses: the other rails' currents include its own, so none is used");
+    let read = 0;
+    const rail = drive("pdn.rail", RUNS[0][1](board()), r => { const value = P.core.compute(r.input), {power} = value; return Object.defineProperty(value, "power", {enumerable: true, get() { if (!read++) throw Error("no sweep"); return power; }}); });
+    assert.equal(rail.ac, null); assert.ok(rail.report.notes.includes("AC analysis not completed: no sweep"), "an AC sweep that fails is a note, and the drop stands");
+    quiet("refusals");
+  }
   { // every solve of the PDN dies: the run fails, and does not finish without its losses
     const run = H.run(...system());
     run.subscribe(() => page.started.at(-1).asked.length && page.started.at(-1).onerror?.({}));
