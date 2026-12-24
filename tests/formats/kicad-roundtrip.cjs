@@ -760,7 +760,9 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.deepEqual([uuidOf(fp), uuidOf(kids(t, "segment")[0]), ...kids(t, "arc").map(uuidOf), uuidOf(kids(t, "via")[0])],
     [id(1), id(7), id(8), id(9), id(10), id(11)], "the footprint, track, arcs and via keep their UUIDs");
   // A pair rule for every net binds pair members only: KiCad's track_width binds every track it matches.
-  const pairRules = kids(parse("(rules " + first.kicad_dru + ")"), "rule").filter(r => kids(r, "constraint").some(c => c[1] === "diff_pair_gap"));
+  const native = A.project("pairs"), plain = A.sheet("pcb", "pairs");
+  native.documents = [plain]; plain.outline = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const pairRules = kids(parse("(rules " + K.exportBoard(native, plain).files.find(f => f.name.endsWith(".kicad_dru")).content + ")"), "rule").filter(r => kids(r, "constraint").some(c => c[1] === "diff_pair_gap"));
   assert.ok(pairRules.length && pairRules.every(r => /A\.inDiffPair\('\*'\)/.test(kids(r, "condition")[0]?.[1] || "")), "a board-wide pair rule binds pair members");
   const hole = kids(t, "footprint").find(f => uuidOf(f) === id(12));
   assert.deepEqual(kids(hole, "attr")[0].slice(1), ["dnp"], "do not populate");
@@ -1153,6 +1155,12 @@ if (at >= 0) {
   assert.deepEqual(o.drc(...limits).map(v => [v.type, v.required]).sort(), [["annularRing", .1], ["boardOutlineClearance", .5], ["holeSize", 1.2], ["holeSize", 1.2], ["holeSize", 1.2], ["holeToHole", .3]]);
   const again = JSON.parse(K.exportBoard(o.p, o.doc).files.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
   assert.deepEqual([again.min_through_hole_diameter, again.min_hole_to_hole, again.min_via_annular_width, again.min_copper_edge_clearance], [1.2, .3, .1, .5], "the limits are written back");
+  // A limit of 0 comes back as 0, and Waffle's stock rules are not added to the project.
+  o = open(["X"], rules, {limits: {min_silk_clearance: 0, min_hole_to_hole: 0}, extra: "(setup (solder_mask_min_width 0.09))"});
+  const back = K.exportBoard(o.p, o.doc).files, limited = JSON.parse(back.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
+  assert.deepEqual([limited.min_silk_clearance, limited.min_hole_to_hole, o.all("diffPairsRouting").length], [0, 0, 0]);
+  assert.doesNotMatch(back.find(f => f.name.endsWith(".kicad_dru")).content, /silk_clearance|diff_pair/);
+  assert.equal(o.notes.filter(n => /minimum solder mask web \(0\.09 mm\)/.test(n)).length, 1);
 
   // A zone below its class clearance fills at the class's, so the pour check has nothing to report.
   const zone = `(zone (net 1) (net_name "X") (layer "B.Cu") (name "P") (connect_pads (clearance 0.4)) (min_thickness 0.2) (fill yes) (polygon (pts (xy 20 20) (xy 28 20) (xy 28 28) (xy 20 28))))`;

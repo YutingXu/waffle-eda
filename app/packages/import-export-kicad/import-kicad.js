@@ -458,7 +458,7 @@ globalThis.WaffleKiCadImport = (() => {
   function boardLimits(board, project) {
     const R = globalThis.WaffleRules, previous = R.migrate(board.rules), limits = project?.limits ?? {};
     const origins = board.rules?.list ?? previous.list.map(r => ({id: r.id, origin: {kind: "default", key: r.id}}));
-    const list = previous.list.filter(r => !["holeSize", "holeToHole", "annularRing"].includes(r.type) || !R.kit.allScope(r.scope)).map(r =>
+    const list = previous.list.filter(r => !["holeSize", "holeToHole", "annularRing", "diffPairsRouting"].includes(r.type) || !R.kit.allScope(r.scope)).map(r =>
       r.type === "silkToMask" ? {...r, gap: SILK_CONTACT} : r.type === "silkToSilk" ? {...r, gap: Math.max(limits.silkClearance ?? 0, SILK_CONTACT)} : r);
     const add = (type, name, fields) => {
       if (Object.values(fields).some(v => v > 0)) list.push(makeRule("KiCadBoard-" + type, name, type, 1e4, {kind: "all"}, fields));
@@ -487,6 +487,8 @@ globalThis.WaffleKiCadImport = (() => {
     doc.sourceName = name;
     const L = layerTable(t), netOf = netTable(t), edges = [];
     storedNets.set(doc, netOf.stored);
+    const maskWeb = num(val(one(t, "setup"), "solder_mask_min_width"), 0);
+    if (maskWeb > 0) notes.add("The minimum solder mask web (" + maskWeb + " mm) was not imported. KiCad joins mask openings that are closer; Waffle plots each one");
     titleBlocks.set(doc, titleBlock(t));
     const edgeSources = audit && [], storedFills = audit && new WeakMap();
     const thickness = num(val(one(t, "general"), "thickness"), NaN);

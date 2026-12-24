@@ -145,6 +145,8 @@ globalThis.WaffleKiCad = (() => {
         }
         continue;
       }
+      // The project file holds the board-wide silkscreen gap. As a custom rule KiCad would also hold silkscreen to copper.
+      if(r.type==="silkToSilk"&&r===allOf(r.type)){observer?.observed(doc,r,"Design rule","kept","Board-wide silkscreen setting.");continue;}
       const noteAt=notes.length,clipped={value:false},body=constraints(r,clipped);
       if(!body.length){
         notes.length=noteAt;
@@ -247,6 +249,8 @@ globalThis.WaffleKiCad = (() => {
     const minimum=(t,key,fallback)=>{const v=byType(t).map(r=>r[key]).filter(x=>Number.isFinite(x)&&x>0);return v.length?Math.min(...v):fallback;};
     // The board minimum holds every track, so a rule that allows any width leaves none.
     const widthFloor=Math.min(...byType("width").map(r=>r.min??0),byType("width").length?Infinity:0);
+    // A gap of a micrometre is how the KiCad import writes KiCad's 0: it still finds an overlap.
+    const silkGap=rule0("silkToSilk")?.gap;
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
     const viaFloor=viaBounds.some(r=>scopes.isAll(r.scope))?Math.min(...viaBounds.map(r=>r.diameterMin??0)):0;
     const rawMask=rule0("solderMask")?.expansion??0,rawPaste=rule0("pasteMask")?.expansion??0;
@@ -255,8 +259,8 @@ globalThis.WaffleKiCad = (() => {
     out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
     const pro={board:{design_settings:{defaults:{},rules:{min_clearance:minimum("clearance","gap",0),min_track_width:widthFloor,...(holeClearance==null?{}:{min_hole_clearance:holeClearance}),
-        min_via_diameter:viaFloor,min_through_hole_diameter:rule0("holeSize")?minimum("holeSize","min",0):0,min_hole_to_hole:rule0("holeToHole")?.gap??.25,
-        min_copper_edge_clearance:rule0("boardOutlineClearance")?.gap??0,min_via_annular_width:rule0("annularRing")?.min??0,min_silk_clearance:rule0("silkToSilk")?.gap??0,
+        min_via_diameter:viaFloor,min_through_hole_diameter:rule0("holeSize")?minimum("holeSize","min",0):0,min_hole_to_hole:rule0("holeToHole")?.gap??0,
+        min_copper_edge_clearance:rule0("boardOutlineClearance")?.gap??0,min_via_annular_width:rule0("annularRing")?.min??0,min_silk_clearance:silkGap>.001?silkGap:0,
         solder_mask_clearance:mask},
       track_widths:[],via_dimensions:[],diff_pair_dimensions:[]}},
       meta:{filename:base+".kicad_pro",version:1},
