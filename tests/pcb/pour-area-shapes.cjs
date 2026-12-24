@@ -115,9 +115,15 @@ const keep = (s, before = 3) => {
     const j = [0, s.tags.length - 1, int(s.tags.length)][k % 3];
     assert.ok(!same(a.records[k], one(put(s, s.ring, s.tags.map((t, q) => q === j ? (t < 0 ? 3 : -1) : t)))), "one tag");
   }
+  // Whether an edge of a ring meets a box, edge by edge.
+  const meets = (ring, [x, y, X, Y]) => ring.some((ax, i) => {
+    if (i & 1) return false;
+    const ay = ring[i + 1], bx = ring[(i + 2) % ring.length], by = ring[(i + 3) % ring.length];
+    return ax >= x && ax <= X && ay >= y && ay <= Y || [[x, y, X, y], [X, y, X, Y], [X, Y, x, Y], [x, Y, x, y]].some(side => C.segmentsTouch(ax, ay, bx, by, ...side));
+  });
   for (let k = 0; k < kept.length; k++) for (let q = 0; q < 4; q++) {
     const x = int(5000) - 2500, y = int(5000) - 2500, box = [x, y, x + int(400), y + int(400)], s0 = stats(), s1 = stats();
-    assert.equal(I.areaShapeTouches(kept[k], box, s0), I.areaShapeTouches(own[k], box, s1), "whether it meets a box");
+    assert.equal(I.areaShapeTouches(kept[k], box, s0), meets(list[k].ring, box), "whether it meets a box"); I.areaShapeTouches(own[k], box, s1);
     assert.deepEqual(s0, s1, "with as many edges read");
     assert.equal(I.areaWinding(kept[k], x + .5, y + .5), I.areaWinding(own[k], x + .5, y + .5), "its winding at a point");
   }
@@ -125,6 +131,22 @@ const keep = (s, before = 3) => {
   assert.ok(edges(kept) === edges(own), "their edges");
   // (a ring of over 256 vertices has a grid of its edges, found by the ring)
   kept.forEach(s => assert.equal(s.r !== null, s.n > 512, "a ring is held for a long one alone"));
+  // A solve on this thread: the engine is sent the words in one array, no ring is made of a shape for it. To find
+  // the groups that solve apart a ring is made for its box, and two of one shape a group for the winding outside it.
+  {
+    const get = Object.getOwnPropertyDescriptor(C.KeptShape.prototype, "ring"), engine = globalThis.WaffleEngine; let reads = 0, sent = null;
+    Object.defineProperty(C.KeptShape.prototype, "ring", {...get, get() { reads++; return get.get.call(this); }});
+    try {
+      globalThis.WaffleEngine = {pourSolve: t => { sent = t; return {islands: [], stats: {}}; }};
+      C.solve({shapes: kept, K: 6, anchors: []});
+      assert.ok(sent.packed === 1 && reads === 0, "the engine is sent packed words");
+      assert.deepEqual(sent.data, C.pack({shapes: own, anchors: []}).task.data);
+      globalThis.WaffleEngine.components = true;
+      const apart = Array.from({length: 300}, (_, k) => keep({ring: [k * 40000, 0, k * 40000 + 5000, 0, k * 40000 + 5000, 5000, k * 40000, 5000], tags: null}));
+      const steps = C.partitionSteps({shapes: apart, K: 6, anchors: []}, 4, true); let x = steps.next(); while (!x.done) x = steps.next();
+      assert.equal(x.value.reduce((n, b) => n + b.groups.length, 0), 300); assert.equal(reads, 900);
+    } finally { Object.defineProperty(C.KeptShape.prototype, "ring", get); globalThis.WaffleEngine = engine; }
+  }
   // The values of the arcs are part of an input's key: with others under the same numbers the key is made again, and
   // arcs added after them change nothing.
   const keys = i => [...i.groups.keys()], more = Float64Array.from([...arcs, 1, 2, 3, 4, 5, 6]), other = arcs.map(v => v + 1);
@@ -145,7 +167,7 @@ require("../support/async-suite.cjs")(async () => {
   doc.items.push({id: "big", kind: "via", layer: "Multi", net: "S2", x: doc.items.find(i => i.id === "v200").x + 1, y: doc.items.find(i => i.id === "v200").y, diameter: 1.1, drill: .3});
   // Pads of the later pour's net, by relief spokes, each with a via over a spoke.
   for (let k = 0; k < 6; k++) doc.items.push({id: "g" + k, kind: "pad", layer: "Top", net: "GND", x: 3 + k * 8, y: 38 - .7, w: 1, h: .6, angle: 0, shape: "rect"},
-    {id: "s" + k, kind: "via", layer: "Multi", net: "S1", x: 4.3 + k * 8, y: 38 - .7, diameter: .6, drill: .3});
+    {id: "s" + k, kind: "via", layer: "Multi", net: "S1", x: 4.2 + k * 8, y: 38 - .7, diameter: .6, drill: .3});
   const area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, mirrorSignatures = new WeakMap(), table = I.scopeTable(), hold = {log: null, unlisted: false};
   let jobs = 0;
   const refill = async (label, ids, dirtyBoxes) => {
@@ -168,9 +190,16 @@ require("../support/async-suite.cjs")(async () => {
   const viewed = () => [...shapesOf()].filter(([e]) => e.r).map(([, name]) => name);
   const words = e => [e.n, ...e.ring, ...e.tags || []].join();
   // What can cut a spoke is held as the shapes the task has.
-  const around = () => { const {task, spokes} = area.sessions.get("q").prepared.kept; return spokes.env.every(e => task.shapes.includes(e)) && spokes.env.length; };
+  const around = () => {
+    const {task, spokes} = area.sessions.get("q").prepared.kept, rings = spokes.rings.map(k => C.boxOf(k.ring));
+    const over = e => { const b = C.boxOf(e.ring); return rings.some(a => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]); };
+    const want = task.shapes.filter(e => e.cls < 2 || e.cls === 2 && !e.hatch && over(e));
+    assert.ok(spokes.env.length === want.length && want.every(e => spokes.env.includes(e)), "what can cut a spoke: the shapes over one");
+    return want.length;
+  };
+  const pieces = () => area.sessions.get("q").stage3[0].solved;
   await refill("first", null, null);
-  assert.ok(around() > 1, "obstacles over a spoke are held as they are");
+  assert.equal(around(), 8, "the outlines and an obstacle over a spoke of each pad are held as they are");
   assert.ok(shapesOf().size > 600); assert.deepEqual(viewed(), [], "first: no ring is left on a kept shape");
   assert.ok([...shapesOf().keys()].every(e => e.info), "what is remembered is on the shape");
   // (words of 32 bits took one for each coordinate and each tag, in pages that had to be filled as these are)
@@ -185,13 +214,15 @@ require("../support/async-suite.cjs")(async () => {
   const first = new Map([...shapesOf().keys()].map(e => [e, words(e)])), gone = [];
   const goes = id => { const n = gone.length; for (const [e, name] of shapesOf()) if (name.endsWith("/" + id)) { gone.push(new WeakRef(e)); first.delete(e); } assert.ok(gone.length > n); };
   let local = 0;
-  for (let k = 0; k < 6; k++) {
-    // (a via in both pours, then one of the pads and a via over a spoke: the spokes' surroundings are listed again)
+  for (let k = 0; k < 7; k++) {
+    // (a via in both pours; then one of the pads; then a via over a spoke that stays over it, and that leaves it)
     const id = k < 4 ? "v" + (200 + 3 * k) : k < 5 ? "g2" : "s3";
-    goes(id);
-    const p = await edit("edit " + k, id, {x: doc.items.find(i => i.id === id).x + .07});
+    goes(id); const before = new WeakRef(pieces());
+    const p = await edit("edit " + k, id, {x: doc.items.find(i => i.id === id).x + (k === 5 ? -.03 : k === 6 ? .2 : .07)});
     for (const x of Object.values(p)) for (const s of [x.area?.stage1, x.area?.stage2]) if (s?.mode === "local") local++;
-    assert.deepEqual(viewed(), [], "edit " + k + ": no ring is left on a kept shape"); assert.ok(around() > 1);
+    assert.deepEqual(viewed(), [], "edit " + k + ": no ring is left on a kept shape"); assert.equal(around(), k < 6 ? 8 : 7);
+    // (stage 3 is not solved again where nothing it reads has changed)
+    assert.equal(pieces() === before.deref(), k < 4, "edit " + k + ": the spokes' pieces");
   }
   assert.ok(local > 6, "the refills were local solves");
   // The shapes of rows that stay are the ones they were, and a page is not written again, by whatever the
