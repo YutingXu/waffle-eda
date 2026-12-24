@@ -32,6 +32,8 @@ module.exports = async function denseEditRefresh(browser) {
       h.act("toggle-right");h.redraw();await h.prepareLaunch();
       const controls=!!panel.querySelector("#selection-filter"), board=panel.textContent.includes("Board"), copper=hasCopper();
       const visible=WafflePower.visible();
+      // Lazy scripts run in the order they are asked for, and a visible board asks for the held one when idle.
+      await WaffleLazy.need(["WaffleUndoStore","WaffleSyncStatus","WaffleNavigator","WaffleDock"]);
       WafflePower.host({occluded:false});
       return {before,closed,controls,board,paintedBefore,copper,visible};
     });
@@ -39,7 +41,6 @@ module.exports = async function denseEditRefresh(browser) {
       "the first native paint prepares the board and visible Properties dock while the window is still occluded");
     await page.evaluate(async()=>{
       const h=WaffleNavHost, A=Waffle, p=h.project(), d=h.doc();
-      await WaffleLazy.need(["WaffleUndoStore","WaffleSyncStatus","WaffleNavigator","WaffleDock"]);
       WafflePower.setMode("always");
       const [left,top,right,bottom]=A.bounds(d.outline)||[0,0,36,22];
       const def=p.library.find(item=>item.footprint?.pads?.length);
