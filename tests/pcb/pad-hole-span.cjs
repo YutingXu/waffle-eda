@@ -143,6 +143,11 @@ ok("an unplated pad on one layer is an optional terminal, as one on Multi is");
   const seen = form => { const b = board(form, [], {plated: false}), out = []; WaffleAutorouter.eachCopper(b.d, b.defs, s => out.push([s.kind, s.layers, s.net, s.shape.r])); return out; };
   assert.deepEqual(seen("top"), [["hole", "all", "", .4]]); assert.deepEqual(seen("top"), seen("removed"));
   for (const part of [false, true]) for (const form of ["top", "removed"]) { const b = board(form, [track("A", "Bottom", [[10, 10], [17, 10]]), mate], {part}), t = WaffleTopology.analyze(b.d, b.defs, "A"); assert.deepEqual([t.shape, t.loads.length], ["chain", 1]); }
+  // The topology joins a drilled pad on every layer, also one that names a layer that is no copper.
+  for (const part of [false, true]) for (const plated of [true, false]) for (const layer of ["Mechanical", "Top mask"]) {
+    const b = board("top", [track("A", "Bottom", [[10, 10], [17, 10]]), mate], {part, plated, layer}), [net] = H.mcp(H.reopen(b.p), "topology", {nets: ["A"]}).result.nets;
+    assert.deepEqual([net.shape, net.loads.length, net.unconnected], ["chain", 1, []], `a ${part ? "part's" : "free"} drilled pad on ${layer}`);
+  }
   ok("the routers and the net's topology see the hole on every layer");
 }
 

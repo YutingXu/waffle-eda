@@ -37,7 +37,7 @@ globalThis.WaffleTopology = (() => {
   function padsOf(board, defs, net) {
     const out = [];
     for (const i of board.items || []) {
-      if (i.kind === "pad" && i.net === net && Number.isFinite(i.x)) out.push({ref: "", pin: String(i.number ?? i.id), at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2 || .3, layer: WaffleLayers.holeSpan(i) ? "Multi" : i.layer || "Top", id: i.id, pins: 1});
+      if (i.kind === "pad" && i.net === net && Number.isFinite(i.x)) out.push({ref: "", pin: String(i.number ?? i.id), at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2 || .3, layer: i.drill > 0 ? "Multi" : i.layer || "Top", id: i.id, pins: 1});
       else if (i.kind === "part" && i.pinNets) {
         const hit = Object.entries(i.pinNets).filter(([, n]) => n === net); if (!hit.length) continue;
         const def = defs?.get ? defs.get(i.def) : defs?.[i.def]; let pins = [];
@@ -46,7 +46,7 @@ globalThis.WaffleTopology = (() => {
         for (const [num] of hit) {
           const p = pins.find(q => String(q.number) === String(num));
           if (!p) continue;
-          out.push({ref: i.ref || "", pin: String(num), at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3, layer: WaffleLayers.holeSpan(p, i) ? "Multi" : p.layer || i.layer || "Top", id: i.id, pins: count, part: i});
+          out.push({ref: i.ref || "", pin: String(num), at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3, layer: p.drill > 0 ? "Multi" : p.layer || i.layer || "Top", id: i.id, pins: count, part: i});
         }
       }
     }

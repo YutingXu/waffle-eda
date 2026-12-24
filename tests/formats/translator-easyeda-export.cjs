@@ -76,6 +76,23 @@ let checks=0;assert.throws(()=>save(standard,{signal:{get aborted(){return ++che
   const once=save(open(sf.files)), twice=save(open(once.files));
   assert.deepEqual(twice.files.map(f=>f.text),once.files.map(f=>f.text),"a second save of a reopened Standard file writes the same bytes");
 }
+// Standard drills pads on Multi-Layer only: a drilled pad with its land on one layer goes there, free or a part's, so
+// that its hole is in the file, and the report says that the land is on every layer. A surface pad keeps its layer.
+{
+  const p=Waffle.project("Holes"),d={...Waffle.sheet("pcb","Board"),items:[]},pad={number:"1",angle:0,w:1.6,h:1.6,shape:"round"};
+  p.documents=[d];
+  const layers=["Top","Inner 1","Bottom","Multi"];
+  layers.forEach((layer,k)=>{
+    p.library.push({id:"h"+k,name:"H"+k,prefix:"H",category:"Test",symbol:{pins:[],shapes:[]},footprint:{shapes:[],pads:[{...pad,layer,x:0,y:0,drill:.8}]}});
+    d.items.push({...pad,id:"F"+k,kind:"pad",layer,x:4*k,y:0,drill:.8,plated:k%2===0,net:"A"},{id:"P"+k,kind:"part",def:"h"+k,ref:"H"+k,value:"",x:4*k,y:5,angle:0,layer:"Top",pinNets:{1:"A"}});
+  });
+  d.items.push({...pad,id:"S",kind:"pad",layer:"Bottom",x:0,y:10,drill:0,net:"A"});
+  const out=save({model:p},{edition:"standard"}),back=open(out.files).model,free=board(back).items.filter(i=>i.kind==="pad");
+  assert.deepEqual(free.map(i=>[i.layer,i.drill,i.plated!==false]),[...layers.map((_,k)=>["Multi",.8,k%2===0]),["Bottom",0,true]]);
+  assert.deepEqual(board(back).items.filter(i=>i.kind==="part").map(i=>back.library.find(q=>q.id===i.def).footprint.pads.map(q=>[q.layer,q.drill])),layers.map(()=>[["Multi",.8]]));
+  assert.deepEqual(out.report.filter(r=>r.kind==="Layer-specific pad shape").map(r=>[r.status,r.ref.object]).sort(),
+    [["approximated","F0"],["approximated","F1"],["approximated","F2"],["approximated","P0"],["approximated","P1"],["approximated","P2"]]);
+}
 console.log("PASS edited Standard PCB/schematic, pin positions, origin/drill/slot/rule units, retained original, deleted feature, source loss, source authentication, scoped output, project ZIP and cancellation");
 
 function proGraph(bytes) {
