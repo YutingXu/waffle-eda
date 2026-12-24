@@ -414,7 +414,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         bus: new Set(["points", "width", "schPaint"]),
         graphic: new Set(["points", "width", "arc", "closed", "fill", "strokeOutline", "regionShape", "teardrop", "teardropTrack", "teardropAnchor",
           "teardropStyle", "sourcePour", "fillRect", "r", "style", "schPaint"]),
-        polygon: new Set(["points", "width", "outline", "name", "clearance", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
+        polygon: new Set(["points", "width", "outline", "name", "clearance", "clearanceMode", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
           "reliefConductorWidth", "reliefEntries", "reliefAirGap", "reliefAngle", "minPrimLength", "arcApproximation", "islandAreaThreshold",
           "boardClearance", "pourIndex", "priority", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "neckWidth",
           "connectOverrides", "sourcePourOver", "powerPlane", "regionShape", "closed", "poured", "regions", "islands", "pourSignature"]),

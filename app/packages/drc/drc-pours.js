@@ -388,7 +388,7 @@ globalThis.WaffleDRCPours = (() => {
   function settings(K, C, polygons, emit) {
     for (const p of polygons) {
       // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (pair()).
-      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.cutout || p.keepout || p.powerPlane) continue;
+      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.clearanceMode === "minimum" || p.cutout || p.keepout || p.powerPlane) continue;
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
       const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");

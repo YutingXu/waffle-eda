@@ -115,7 +115,7 @@ globalThis.WaffleKiCadImport = (() => {
         rows.length = 0;
       }};
   }
-  const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module", "embedded_fonts"]);
+  const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module", "embedded_fonts", "property"]);
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
     "property", "fp_text", "tags", "descr", "attr", "placed", "locked", "net_tie_pad_groups"]);
@@ -349,15 +349,24 @@ globalThis.WaffleKiCadImport = (() => {
   // The board's nets by Waffle name, as KiCad stores them ("/A{slash}B"): net classes and custom rules name those.
   // ownClasses: the boards that hold their net classes themselves (KiCad 5).
   const storedNets = new WeakMap(), ownClasses = new WeakSet();
-  function netTable(t) {
+  function netTable(t, notes) {
     const byId = new Map(), stored = new Map();
+    let written;
+    const isWritten = name => (written ??= new Set([...all(t, "net"), ...t.filter(isL).flatMap(k => [one(k, "net"), ...all(k, "pad").map(pad => one(pad, "net"))])]
+      .map(n => String(n?.at(-1))))).has(name);
     // Names are unescaped like label text. KiCad gives each unconnected pad its own
     // "unconnected-(U1-Pad3)" net; those pads have no net in Waffle, as in the schematic.
     const name = v => {
-      const t = unescape(v);
-      if (/^unconnected-\(/.test(t)) return "";
-      if (!stored.has(t)) stored.set(t, String(v));
-      return t;
+      const own = String(v);
+      let net = unescape(v);
+      if (/^unconnected-\(/.test(net)) return "";
+      // Two nets can differ in an escape alone, "/A{slash}B" and "/A/B": the escaped one keeps its stored name.
+      if (net !== own && (stored.has(net) ? stored.get(net) !== own : isWritten(net))) {
+        notes.add("Net " + JSON.stringify(own) + " keeps its name as KiCad stores it: " + JSON.stringify(net) + " is another net");
+        net = own;
+      }
+      if (!stored.has(net)) stored.set(net, own);
+      return net;
     };
     for (const n of all(t, "net")) byId.set(String(n[1]), name(n[2] ?? ""));
     return Object.assign(n => {
@@ -421,15 +430,32 @@ globalThis.WaffleKiCadImport = (() => {
       return name;
     };
   }
+  // Waffle's class names are unique whatever their case; KiCad's are not. members: the board's nets of each class.
+  // Returns the classes by Waffle name; `members` changes to those names, and the board keeps them by KiCad's (storedClasses).
+  const storedClasses = new WeakMap();
+  function distinctClasses(board, classes, members, note) {
+    const unique = ruleNames([]), names = new Map(), own = F().dict();
+    for (const name of Object.keys(classes)) {
+      const taken = Object.hasOwn(members, name) ? unique(name) : name, nets = members[name];
+      own[taken] = classes[name];
+      if (taken === name) continue;
+      names.set(name, taken);
+      delete members[name];
+      members[taken] = nets;
+      note("Net class " + JSON.stringify(name) + " is named " + JSON.stringify(taken) + ": another class has its name in other letter case");
+    }
+    storedClasses.set(board, names);
+    return own;
+  }
   // One rule per net class and value. KiCad takes each value of a net from the first of its classes that sets it: the
-  // lowest priority number, then the name; a class without a priority counts as 0. members: the board's nets of each class.
+  // lowest priority number, then the name; a class without a priority comes before 0. members: the board's nets of each class.
   // limits: the board-wide minimums its file or project states, which raise every class.
   function setClassRules(doc, classes, members, audit, limits = {}) {
     const R = globalThis.WaffleRules, Q = globalThis.WaffleDesignQueryRecord, defaults = classes.Default;
     const set = R.migrate(F().rulesFrom(defaults, {})), named = ruleNames(set.list), notes = [];
     for (const rule of set.list) rule.origin = {kind: "default", key: rule.id};
     set.netClasses = members;
-    const ranked = Object.keys(members).sort((a, b) => (classes[a].priority ?? 0) - (classes[b].priority ?? 0) || (a < b ? -1 : 1));
+    const ranked = Object.keys(members).sort((a, b) => (classes[a].priority ?? -1) - (classes[b].priority ?? -1) || (a < b ? -1 : 1));
     const own = name => Q.selector("netclass", name);
     const classRules = (type, label, names, fields) => names.map((name, i) =>
       makeRule("KiCadClass-" + type + "-" + (i + 1), named((label + "_" + name).slice(0, 120).trim()), type, i + 1, own(name), fields(name)));
@@ -458,10 +484,6 @@ globalThis.WaffleKiCadImport = (() => {
       notes.push("The clearance of net class " + JSON.stringify(name) + " (" + rule.gap + " mm) was not imported: it meets too many other classes.");
       return false;
     });
-
-    // KiCad fills a zone at the larger of its own clearance and its net's.
-    for (const zone of doc.items) if (zone.kind === "polygon" && zone.clearance != null)
-      zone.clearance = Math.max(zone.clearance, held.has(zone.net) ? gaps.get(held.get(zone.net)[0]) : base.gap);
 
     // A class track width is the width new tracks get, which KiCad's DRC never checks: the preferred value.
     // The minimum is the board's own. Without a source width the board-wide rule keeps the importer's default.
@@ -591,7 +613,7 @@ globalThis.WaffleKiCadImport = (() => {
     noteUnknown(t, head => BOARD_META.has(head) || BOARD_KINDS.has(head) || BOARD_GRAPHIC.test(head), version, notes);
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name;
-    const L = layerTable(t), netOf = netTable(t), edges = [];
+    const L = layerTable(t), netOf = netTable(t, notes), edges = [];
     storedNets.set(doc, netOf.stored);
     const maskWeb = num(val(one(t, "setup"), "solder_mask_min_width"), 0);
     if (maskWeb > 0) notes.add("The minimum solder mask web (" + maskWeb + " mm) was not imported. KiCad joins mask openings that are closer; Waffle plots each one");
@@ -886,7 +908,7 @@ globalThis.WaffleKiCadImport = (() => {
         const nets = all(c, "add_net").map(a => String(a[1] ?? "").trim()).filter(net => net && net.length <= 512);
         if (c[1] !== "Default" && nets.length) members[c[1]] = [...new Set(nets)];
       }
-      setClassRules(doc, byName, members, audit, {minimumWidth: limit(num(val(one(t, "setup"), "trace_min"), NaN))}).forEach(notes.add);
+      setClassRules(doc, distinctClasses(doc, byName, members, notes.add), members, audit, {minimumWidth: limit(num(val(one(t, "setup"), "trace_min"), NaN))}).forEach(notes.add);
       classRecords(doc, members);
       ownClasses.add(doc);
     }
@@ -1243,7 +1265,8 @@ globalThis.WaffleKiCadImport = (() => {
         removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
       Object.assign(item, sourceIdentity(k));
       if (lockedOf(k)) item.locked = true;
-      if (clearance >= 0) item.clearance = clearance;
+      // KiCad fills at the larger of the zone's clearance and the rules'.
+      if (clearance >= 0) Object.assign(item, {clearance, clearanceMode: "minimum"});
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
       // narrower survives and convex corners round to that radius: Remove Necks at that width.
       const minWidth = num(val(k, "min_thickness"), NaN);
@@ -1846,7 +1869,7 @@ globalThis.WaffleKiCadImport = (() => {
     for (const c of classes) {
       if (!className(c?.name)) continue;
       project.classes[c.name] = {clearance: size(c.clearance), trackWidth: size(c.track_width), viaDiameter: size(c.via_diameter), viaDrill: size(c.via_drill),
-        priority: Number.isFinite(c.priority) ? c.priority : 0};
+        priority: Number.isFinite(c.priority) ? c.priority : -1};
       for (const n of Array.isArray(c.nets) ? c.nets : []) project.assignments.push([String(n), c.name]);
     }
     if (ns.netclass_assignments && typeof ns.netclass_assignments === "object")
@@ -1954,7 +1977,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad applies later custom rules first. A condition translates when it is a list of terms joined
   // by &&, each about one side (A or B) and made of exact class, net and object-type tests; anything
   // else (geometry, wildcards, the Default class) is diagnosed at the constraint.
-  // KiCad's Track type covers arc tracks. Its == ignores case (hasNetclass does not): spelled(kind, name)
+  // KiCad's Track type covers arc tracks. Its == ignores case (hasNetclass does not): spelled(kind, name, exact)
   // gives the board's names for one. && beside || needs brackets here: KiCad's manual gives the two one
   // precedence, while KiCad 10 binds || first.
   const CONDITION_KINDS={via:'kind = "via"',track:'(kind = "track" or kind = "arc")',pad:'kind = "pad"',zone:'kind = "polygon"'};
@@ -1976,7 +1999,7 @@ globalThis.WaffleKiCadImport = (() => {
       // A wildcard, or a net name an object without a net would have to answer for, has no exact native test.
       if(!value||value!==value.trim()||value.length>(kind==="netclass"?128:512)||value==="__proto__"||
          kind==="netclass"&&/^default$/i.test(value)||/[*?]/.test(value)||!equal&&kind==="net")fail();
-      const names=exact?[value]:spelled(kind,value)??fail();
+      const names=spelled(kind,value,exact)??fail();
       const tests=names.map(n=>globalThis.WaffleDesignQueryRecord.selector(kind,n).source.replace(/^object (where )?/,""));
       return {side,query:(equal?"":"not ")+(tests.length>1?"("+tests.join(" or ")+")":tests[0]),net:kind==="net",
         selector:equal&&names.length===1?{kind,value:names[0]}:null};
@@ -2035,7 +2058,7 @@ globalThis.WaffleKiCadImport = (() => {
     return nets;
   }
   function applyCustomRules(board,source,project) {
-    const {minimumDiameter,minimumWidth,holeClearance}=project?.limits??{}, objects=holeCells(holeClearance);
+    const {minimumDiameter,minimumWidth,minimumHole,holeClearance}=project?.limits??{}, objects=holeCells(holeClearance);
     const R=globalThis.WaffleRules, set=board&&R.migrate(board.rules), list=[], notes=F().notebook();
     let priority=1;
     // A constraint the project file already sets (a net class's via sizes, the board's via minimum) is
@@ -2046,11 +2069,11 @@ globalThis.WaffleKiCadImport = (() => {
       v==null||(k==="scope2"?where(r[k])===where(v):k==="objects"||r[k]===v)));
     const raised=new Set(), ruleName=ruleNames(stated);
     const spellings={netclass:new Map(),net:new Map()};
-    const stored=storedNets.get(board), netName=n=>stored?.get(n)??n;
+    const stored=storedNets.get(board), netName=n=>stored?.get(n)??n, classNamed=n=>storedClasses.get(board)?.get(n)??n;
     for(const [kind,names] of board?[["netclass",Object.keys(project?.classes??{})],["net",boardNets(board)]]:[])
-      for(const n of names){const key=(kind==="net"?netName(n):n).toLowerCase(), all=spellings[kind].get(key);if(all)all.push(n);else spellings[kind].set(key,[n]);}
+      for(const n of names){const key=(kind==="net"?netName(n):n).toLowerCase(), own=kind==="net"?n:classNamed(n), all=spellings[kind].get(key);if(all)all.push(own);else spellings[kind].set(key,[own]);}
     // A rule names a net as KiCad stores it. One the board lacks keeps its name, unless that is what Waffle calls another net.
-    const spelled=(kind,name)=>spellings[kind].get(name.toLowerCase())??(kind==="netclass"?[name]:netName(name)===name?[unescape(name)]:null);
+    const spelled=(kind,name,exact)=>exact?[classNamed(name)]:spellings[kind].get(name.toLowerCase())??(kind==="netclass"?[name]:netName(name)===name?[unescape(name)]:null);
     function add(type,scope,fields,name){
       const same=known(type,scope,fields);
       if(same){
@@ -2103,7 +2126,7 @@ globalThis.WaffleKiCadImport = (() => {
             lengths[f[0]]=length;
           }
           const {min,opt,max}=lengths;
-          const floor=min??(isWidth?minimumWidth??0:isDiameter&&max!=null&&minimumDiameter>0?minimumDiameter:undefined);
+          const floor=min??(isWidth?minimumWidth??0:max==null?undefined:isHole?minimumHole??0:minimumDiameter>0?minimumDiameter:undefined);
           if(Object.keys(lengths).length===0||isGap&&min==null||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
           if(!reason){
             const scope=sides.single;
@@ -2114,7 +2137,7 @@ globalThis.WaffleKiCadImport = (() => {
               if(opt>0)add("viaStyle",scope,{diameterPreferred:opt});
             }else{
               const holes=sides.via?Q.create(Q.fromSelector(scope).source.replace(/^object/,"via")):scope;
-              if(min!=null||max!=null)add("holeSize",holes,{min:min??0,max:max??null});
+              if(floor!=null)add("holeSize",holes,{min:floor,max:max??null});
               if(opt>0)add("viaStyle",scope,{holePreferred:opt});
               if(!sides.via&&max!=null)approximation="Native hole maximums use the minor diameter for slots.";
             }
@@ -2444,7 +2467,8 @@ globalThis.WaffleKiCadImport = (() => {
           (project ? ". " + project.name + ".kicad_pro is another board's." : "."));
       } else {
         const members = classMembers(board, project, evidence);
-        board.notes.push(...setClassRules(board, project.classes, members, evidence, project.limits));
+        const classes = distinctClasses(board, project.classes, members, note => board.notes.push(note));
+        board.notes.push(...setClassRules(board, classes, members, evidence, project.limits));
         classRecords(board, members);
         board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(members).length + " net class(es).");
         // KiCad fills zones the board's copper-to-edge clearance away from Edge.Cuts; Waffle's pour
