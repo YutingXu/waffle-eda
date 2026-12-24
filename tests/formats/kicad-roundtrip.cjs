@@ -759,11 +759,13 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.doesNotMatch(first.kicad_pcb, /\) unlocked/, "never a bare word after the position");
   assert.deepEqual([uuidOf(fp), uuidOf(kids(t, "segment")[0]), ...kids(t, "arc").map(uuidOf), uuidOf(kids(t, "via")[0])],
     [id(1), id(7), id(8), id(9), id(10), id(11)], "the footprint, track, arcs and via keep their UUIDs");
-  // A pair rule for every net binds pair members only: KiCad's track_width binds every track it matches.
+  // A pair rule for every net binds the members of Waffle's pairs only: KiCad's track_width binds every track it matches.
   const native = A.project("pairs"), plain = A.sheet("pcb", "pairs");
   native.documents = [plain]; plain.outline = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  require(require("../support/app-source-paths.cjs").appFile("altium-rules.js"));
+  plain.sourceClasses = ["RECORD=DifferentialPair|NAME=D|POSITIVENETNAME=D_P|NEGATIVENETNAME=D_N"];
   const pairRules = kids(parse("(rules " + K.exportBoard(native, plain).files.find(f => f.name.endsWith(".kicad_dru")).content + ")"), "rule").filter(r => kids(r, "constraint").some(c => c[1] === "diff_pair_gap"));
-  assert.ok(pairRules.length && pairRules.every(r => /A\.inDiffPair\('\*'\)/.test(kids(r, "condition")[0]?.[1] || "")), "a board-wide pair rule binds pair members");
+  assert.ok(pairRules.length && pairRules.every(r => /^\(A\.NetName == 'D_P' \|\| A\.NetName == 'D_N'\)$/.test(kids(r, "condition")[0]?.[1] || "")), "a board-wide pair rule binds pair members");
   const hole = kids(t, "footprint").find(f => uuidOf(f) === id(12));
   assert.deepEqual(kids(hole, "attr")[0].slice(1), ["dnp"], "do not populate");
   assert.deepEqual(kids(hole, "property").map(p => p.slice(1, 3)), [["MFR", "ERJ-2RKF22R0X"], ["ki_fp_filters", "R_*"]], "the part's own fields");

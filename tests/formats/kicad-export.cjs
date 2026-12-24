@@ -181,12 +181,27 @@ try{
     assert.deepEqual([version(plain),plain.all("padstack").length,plain.notes.some(s=>/KiCad 9/.test(s))],[20211014,0,false],"equal lands need no stack");
     const moved=row(3,{x:.5,y:0}),offset=padsOf([{...stack(moved,moved,moved),angle:90}]);
     assert.deepEqual([one(one(offset.all("pad")[0],"drill"),"offset").slice(1).map(Number),version(offset)],[[0,-.5],20211014],"a land off its hole is the drill's offset, along the pad's axes");
-    const gone=padsOf([stack(row(3),{w:0,h:0,shape:"round"},row(2))]);
-    assert.equal(+one(items(one(gone.all("pad")[0],"padstack"),"layer")[0],"size")[1],1,"a layer without a land gets one the drill takes");
+    const gone=padsOf([stack(row(3),{w:0,h:0,shape:"round"},row(3)),stack(row(3),row(3),{w:0,h:0,shape:"round"})]),[bare,ended]=gone.all("pad");
+    assert.deepEqual([items(bare,"remove_unused_layers").length,items(bare,"keep_end_layers").length,items(bare,"padstack").length],[1,1,0],"an inner layer without a land is one KiCad leaves out");
+    assert.equal(+one(items(one(ended,"padstack"),"layer").at(-1),"size")[1],1,"an outer layer without a land gets one the drill takes");
     const inner=probe([{kind:"via",x:5,y:5,diameter:1,drill:.4,net:"A",stackMode:"tmb",padStack:{Top:{diameter:1},Mid:{diameter:.6},Bottom:{diameter:.8}}},inside]);
     assert.deepEqual(items(one(inner.all("via")[0],"padstack"),"layer").map(l=>[l[1],+one(l,"size")[1]]),[["In1.Cu",.6],["In2.Cu",.6],["B.Cu",.8]]);
+    const via=(Top,Mid,Bottom,more)=>({kind:"via",x:5,y:5,diameter:Math.max(Top,Mid,Bottom),drill:.4,net:"A",stackMode:"tmb",padStack:{Top:{diameter:Top},Mid:{diameter:Mid},Bottom:{diameter:Bottom}},...more});
+    const lands=o=>{const v=probe([o,inside]).all("via")[0];return [+one(v,"size")[1],...items(one(v,"padstack")||[],"layer").map(l=>+one(l,"size")[1])];};
+    assert.deepEqual(lands(via(.6,.6,1.4)),[.6,.6,.6,1.4],"a via's size is its front land, not its largest");
+    assert.deepEqual(lands(via(1.2,.6,1,{diameter:.8,fromLayer:"Inner 1",toLayer:"Bottom"})),[1.2,1.2,.6,1],"a buried via's lands follow its span");
+    const slot=padsOf([{...stack(row(3),{w:3,h:1.4,shape:"rect"},{w:3,h:1.4,shape:"roundrect"}),drill:.8,slotLength:1.6,slotAngle:30}]).all("pad")[0],[mid,back]=items(one(slot,"padstack"),"layer");
+    assert.deepEqual([one(mid,"shape")[1],one(back,"shape")[1]],["custom","custom"],"a rectangle keeps its angle in a pad turned to fit its slot");
+    const first=corners(one(one(mid,"primitives"),"gr_poly"))[0];assert.ok(Math.abs(Math.hypot(...first)-Math.hypot(1.5,.7))<1e-4&&Math.abs(Math.abs(first[0])-1.5)>.05);
     if(process.env.KICAD_CLI)for(const board of [r,gone,offset,inner])assert.ok(!board.drc().includes("padstack_invalid"));
     assert.ok(padsOf([{...hole,backdrill:{side:"bottom",toLayer:"Inner 1",drill:1.4}}]).notes.some(s=>/back-drill of a pad.*U1 pad 1/.test(s)),"named, not silent");
+  }
+  { // On an internal power plane a hole has no land of its own, as in the Gerbers; a shelved plane is no copper.
+    const plane=(n,more={})=>({kind:"polygon",layer:"Inner "+n,net:"G",powerPlane:true,points:box(1,1,50,30),...more}),via={kind:"via",x:5,y:5,diameter:.8,drill:.4,net:"A"},pad={...hole,x:15,y:5,net:"A"};
+    const board=(...planes)=>{const r=probe([via,pad,inside,...planes]);return [r,[r.all("via")[0],r.all("pad")[0]].map(v=>items(v,"remove_unused_layers").length?one(v,"zone_layer_connections")?.slice(1)||[]:null)];};
+    const [split,kept]=board(plane(1)),[both,none]=board(plane(1),plane(2)),[,shelved]=board(plane(1,{shelved:true}));
+    assert.deepEqual([kept,none,shelved],[[["In2.Cu"],["In2.Cu"]],[[],[]],[null,null]]);
+    assert.deepEqual([version(split),version(both)],[20241229,20211014],"only the list of layers needs a newer file");
   }
   { // Every hole is written, whatever its land: smaller than the drill, unplated with a net, or none.
     const types=o=>{const r=padsOf([{...hole,...o}]),[pad]=r.all("pad");return [pad[2],+one(pad,"size")[1],+one(pad,"drill")[1],one(pad,"net")?.[2]||"",r.notes.some(s=>/omitted/.test(s))];};
@@ -206,6 +221,11 @@ try{
     const open=probe([via(5,{top:false,bottom:true}),via(8,{top:false,bottom:false}),via(11)]);
     assert.deepEqual(open.all("via").map(v=>one(v,"tenting")?.slice(1)),[["back"],undefined,["front","back"]]);
     assert.deepEqual([version(open),one(one(open.tree,"setup"),"tenting")?.[1]],[20241229,"none"]);
+    const high=probe([{kind:"graphic",layer:"Mechanical 25",width:.2,points:[[1,1],[5,1]]}]);
+    assert.ok(version(high)===20241229&&high.notes.some(s=>/drawings on User\.10 or above/.test(s)),"KiCad 6 has nine user layers");
+    const odd=probe([{...via(5),drill:.6},{...via(8),drill:0},{...via(11),fromLayer:"Top",toLayer:"Inner 1",microvia:true}]);
+    assert.deepEqual(odd.all("via").map(v=>v[1]==="micro"),[false,true],"a hole as wide as its land is still drilled");
+    assert.ok(odd.notes.some(s=>/as large as their land were kept.*\(5, 5 mm\)/.test(s))&&odd.notes.some(s=>/without a land or a drill omitted.*\(8, 5 mm\)/.test(s)),odd.notes.join("\n"));
     const closed=probe([via(5,{top:true,bottom:true}),via(11)]);
     assert.deepEqual([version(closed),closed.all("tenting").length],[20211014,0],"covered vias are what every KiCad draws");
     if(process.env.KICAD_CLI)open.drc();
@@ -227,6 +247,66 @@ try{
     assert.ok(!/thermal|zone_connection/.test(dru)&&!r.notes.some(s=>/own choice/.test(s)),"a rule that leaves the choice to the pour is no rule");
     assert.deepEqual(JSON.parse(r.out.files.find(f=>/pro$/.test(f.name)).content).net_settings.netclass_patterns.find(p=>p.netclass==="PAIR").pattern,"D\\+","a net's name is no expression");
     if(process.env.KICAD_CLI)assert.deepEqual(r.drc().filter(t=>t==="clearance").length,1,"KiCad holds HI from SEL, 5 mm apart");
+    // What Waffle has no rule for, KiCad does not check: neither by a limit of its own nor by one of a single class.
+    const ruled=(list,more={},items=tracks)=>{
+      const b=probe(items,[],more.doc||{},{rules:{...rules,list,...more.rules}}),file=e=>b.out.files.find(f=>f.name.endsWith(e))?.content,pro=JSON.parse(file("pro"));
+      return {...b,limits:pro.board.design_settings.rules,classes:pro.net_settings.classes,dru:file("dru")||""};
+    };
+    const quiet=[{kind:"via",x:30,y:30,diameter:.12,drill:.1,net:"HV"},{kind:"via",x:30,y:30.17,diameter:.12,drill:.1,net:"HI"},{kind:"via",x:35,y:30,diameter:.1,drill:.05,net:"HV",fromLayer:"Top",toLayer:"Inner 1",microvia:true},
+      {kind:"pad",number:"",x:40,y:30,w:1,h:1,drill:1,plated:false,shape:"round",layer:"Multi"},{kind:"track",layer:"Top",net:"HV",width:.05,points:[[40.6,29],[40.6,31]]},{kind:"graphic",shape:"text",layer:"Silk",text:"x",x:45,y:30,size:.2,width:.02}];
+    const narrow=ruled([rule("wide","width",1,'object in class "HV"',null,{min:.5}),rule("far","clearance",1,'object in class "HV"',"object",{gap:.4})],{doc:{sourceClasses}},[...tracks,...quiet]);
+    assert.deepEqual(["min_clearance","min_track_width","min_hole_clearance","min_microvia_drill","min_text_height","min_text_thickness","min_resolved_spokes"].map(k=>narrow.limits[k]),[0,0,0,0,0,0,0]);
+    const free=ruled([],{},quiet);
+    assert.deepEqual(free.classes.map(c=>[c.clearance,c.diff_pair_gap,c.microvia_diameter]),[[0,0,undefined]]);
+    if(process.env.KICAD_CLI)assert.deepEqual(free.drc().filter(t=>!/dangling|lib_|silk_/.test(t)),[]);
+    // KiCad reads * and ? in a net's name, and no case: named where another net of the board is really caught.
+    const named=nets=>ruled([rule("net","width",1,"object where net.name = "+JSON.stringify(nets[0]),null,{min:.1})],{},nets.map((net,i)=>({...tracks[i],net}))).notes.filter(s=>/cannot tell apart/.test(s));
+    assert.match(named(["RESET*","RESET_N"])[0],/rule net cannot tell apart: nets RESET\* and RESET_N\.$/);assert.equal(named(["VCC","vcc"]).length,1);
+    assert.deepEqual([named(["RESET*","SDA"]),named(["A.B","AxB"])],[[],[]]);
+    // KiCad's tracks include the arcs, which have no type of their own.
+    const kinds=where=>{const b=ruled([rule("kind","width",1,"object where "+where,null,{min:.1})]);return /condition "(.*)"/.exec(b.dru)?.[1]||b.notes.find(s=>/not transferred/.test(s));};
+    assert.equal(kinds('(kind = "track" or kind = "arc")'),"A.Type == 'Track'");assert.match(kinds('kind = "arc"'),/not transferred.*\(kind\)/);
+    // A pair rule holds Waffle's pairs, not those KiCad finds by name.
+    const pairRule=rule("pairs","diffPairsRouting",1,"object",null,{widthMin:.3,widthPreferred:.3,widthMax:.3,gapMin:.1,gapPreferred:.1,gapMax:.1});
+    assert.match(ruled([pairRule],{doc:{sourceClasses:["RECORD=DifferentialPair|NAME=D|POSITIVENETNAME=HV|NEGATIVENETNAME=HI"]}}).dru,/condition "\(A\.NetName == 'HV' \|\| A\.NetName == 'HI'\)"/);
+    const unpaired=ruled([pairRule]);assert.ok(unpaired.dru===""&&unpaired.notes.some(s=>/pair rules on a board without a pair \(pairs\)/.test(s)));
+    // A mask rule covers pads as it covers vias.
+    const covers=ruled([rule("mask","solderMask",1,"object",null,{expansion:.1,tentTop:true,tentBottom:false})],{},[{kind:"pad",number:"1",x:5,y:5,w:2,h:2,drill:1,shape:"round",layer:"Multi",net:"A"},{kind:"pad",number:"1",x:9,y:5,w:2,h:2,shape:"rect",layer:"Top",net:"A"}]);
+    assert.deepEqual(covers.all("pad").map(p=>one(p,"layers").slice(1)),[["*.Cu","B.Mask"],["F.Cu","F.Paste"]]);
+  }
+  { // An unplated hole with copper on some layers names them: KiCad plots none of it when a land in its pad stack is the hole.
+    const bare={w:.6,h:.6,shape:"round"},rows=land=>({Top:{w:2,h:2,shape:"round"},"Inner 1":land,"Inner 2":bare,Bottom:bare}),inner={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]};
+    const hole=(land,more)=>probe([part(10,10),inner],[{pads:[{number:"",x:0,y:0,w:2,h:2,shape:"round",layer:"Multi",drill:.6,plated:false,maskExpansion:.1,stackMode:"full",padStack:rows(land),...more}]}]).all("pad").map(p=>[p[2],one(p,"layers").slice(1).join(),one(p,"size")[1],!!one(p,"padstack")]);
+    assert.deepEqual(hole(bare),[["np_thru_hole","F.Cu,F.Mask","2",false],["smd","B.Mask","0.8",false]]);
+    assert.deepEqual(hole({w:1,h:1,shape:"round"},{tent:{bottom:true}}),[["np_thru_hole","F.Cu,In1.Cu,F.Mask","2",true]]);
+  }
+  { // Pads that join a pour in another way than it does: a zone with reliefs on through-hole pads only where that says it,
+    // else the pad's own zone_connect, and a note where one setting cannot say it.
+    const R=WaffleRules;for(const f of ["net-intent","component-classes","rooms","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
+    const lands=[["1",0],["2",3,.6],["3",6],["4",9,.6],["5",12],["5",15]].map(([number,x,drill])=>({number,x,y:0,w:1.2,h:1.2,shape:"rect",layer:drill?"Multi":"Top",drill:drill||0}));
+    const pinNets=Object.fromEntries(["1","2","3","4","5"].map(n=>[n,"GND"])),pour=(id,more)=>({id,kind:"polygon",layer:"Top",net:"GND",name:id,points:box(5,5,40,20),closed:true,connectStyle:"relief",pourIndex:0,...more});
+    const joined=(pours,more=[],project)=>{
+      const r=probe([part(15,15,{pinNets}),...more,...pours],[{pads:lands}],{},project);
+      return {...r,zones:r.all("zone").map(z=>one(z,"connect_pads").slice(1).filter(v=>!Array.isArray(v))[0]||""),
+        pads:r.all("pad").map(p=>one(p,"zone_connect")?.[1]??""),told:r.notes.filter(s=>/join/.test(s))};
+    };
+    const smd={"o0:1":"direct","o0:3":"direct","o0:5":"direct"};
+    let r=joined([pour("a",{connectOverrides:smd})]);
+    assert.deepEqual([r.zones,r.pads,r.told],[["thru_hole_only"],["","","","","",""],[]]);
+    if(process.env.KICAD_CLI)assert.ok(!r.drc().includes("starved_thermal"));
+    r=joined([pour("a",{connectOverrides:{...smd,"o0:2":"none","o0:#5":"relief"}})]);
+    assert.deepEqual([r.zones,r.pads,r.told],[["thru_hole_only"],["","0","","","","1"],[]],"one pad of two with a number, by its place");
+    r=joined([pour("a",{connectOverrides:{"o0:4":"direct"}})]);
+    assert.deepEqual([r.zones,r.pads],[[""],["","","","2","",""]]);
+    r=joined([pour("a",{connectOverrides:{"o0:1":"none","o0:4":"direct"}}),pour("b",{layer:"Bottom",connectOverrides:{"o0:4":"direct"}})]);
+    assert.deepEqual([r.zones,r.pads,r.told],[["",""],["0","","","2","",""],[]],"a pad's zones agree");
+    r=joined([pour("a",{connectOverrides:{"o0:4":"direct"}}),pour("b",{layer:"Bottom"})]);
+    assert.deepEqual([r.zones,r.pads,r.told.length],[["",""],["","","","","",""],1],"they do not");assert.match(r.told[0],/U1-4/);
+    r=joined([pour("a",{connectOverrides:{o1:"relief"}})],[{kind:"via",x:20,y:20,diameter:.8,drill:.4,net:"GND"}]);
+    assert.ok(r.told.some(s=>/vias directly/.test(s)));
+    // A connect rule is above KiCad's zone setting, so each overridden pad says it itself.
+    r=joined([pour("a",{connectOverrides:smd})],[],{rules:{format:"atrium-rules",version:2,units:"mm",list:[R.make("polygonConnect","C",{id:"c",style:"relief"})]}});
+    assert.deepEqual([r.zones,r.pads],[[""],["2","","2","","2","2"]]);
   }
   console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
