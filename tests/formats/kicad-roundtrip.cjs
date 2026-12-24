@@ -1020,6 +1020,31 @@ if (at >= 0) {
   console.log("PASS KiCad class widths, hole clearance and custom clearances between classes reach the design check and the export");
 }
 
+// Waffle's clearance rules come back from its own KiCad files as they were, however often: a rule the project file states but for its
+// hole clearance, one between two nets, and those that keep a zone's own clearance beside them.
+{
+  const Q = WaffleDesignQueryRecord, p = A.project("Trips"), b = p.documents.find(d => d.kind === "pcb"), box = [[5, 2], [40, 2], [40, 30], [5, 30]];
+  b.outline = [[0, 0], [60, 0], [60, 60], [0, 60]];
+  b.items = ["HV", "HI", "SEL", "LO"].map((net, i) => ({kind: "track", id: "t" + net, layer: "Top", net, width: .2, points: [[5, 5 + 5 * i], [15, 5 + 5 * i]]}));
+  b.items.push(Object.assign(PP.make(box, {layer: "Top", net: "SEL", clearance: .5}), {id: "own"}), Object.assign(PP.make(box, {layer: "Bottom", net: "SEL", clearance: .7}), {id: "least", clearanceMode: "minimum"}));
+  const kinds = R.clearanceKinds.filter(k => k.key !== "hole"), stock = X => R.kit.migrate(R.defaults()).list.filter(r => r.type !== X);
+  const rule = (name, priority, scope, scope2, gap, hole) => ({id: name, name, type: "clearance", enabled: true, priority, scope: Q.create(scope), scope2: Q.create(scope2), gap, objects: Object.fromEntries(kinds.map(k => [R.clearanceKey(k.key, "hole"), hole]))});
+  R.store(b, p, R.normalize({netClasses: {HV: ["HV"]}, list: [...stock("clearance"), rule("near", 1, 'object where net.name = "HI"', 'object where net.name = "LO"', .1, .25),
+    rule("vias", 2, 'object where kind = "via" and net.name = "LO"', "object", .4, .6), rule("class", 3, 'object where in class "HV"', "object", .3, .45), rule("all", 4, "object", "object", .2, .25)]}));
+  const list = [["near", .1, .25], ["vias", .4, .6], ["Clearance_HV", .3, .45], ["Clearance", .2, .25]], sizes = [];
+  for (let trip = 1, q = p, d = b; trip <= 3; trip++) {
+    const out = K.exportBoard(q, d);
+    const read = I.readSet([file("t.kicad_pcb", out.content), ...out.files.map(f => file("t" + /\.\w+$/.exec(f.name)[0], f.content))]);
+    q = A.project("Trip"); q.documents = read.flatMap(r => r.documents); q.library = read.flatMap(r => r.library); WaffleImportLink.reconcile(q, q.documents); d = q.documents[0];
+    const rules = R.stored(d, q).list;
+    assert.deepEqual(rules.filter(r => r.type === "clearance").map(r => [r.name, r.gap, r.objects["track-hole"]]), list, "trip " + trip);
+    assert.deepEqual(d.notes.filter(n => /learance|onstraint|ondition/.test(n)), []);
+    sizes.push(rules.length);
+  }
+  assert.equal(new Set(sizes).size, 1, "no rule is added on the way: " + sizes);
+  console.log("PASS KiCad clearance rules of Waffle's own files, three times out and back");
+}
+
 // Custom rules as KiCad 10.0.9's own check applies them (kicad-cli pcb drc names the winning rule), and none
 // of them stops the import.
 {
@@ -1067,6 +1092,21 @@ if (at >= 0) {
   assert.deepEqual(gapOf("!(A.Type == 'Via') && !A.hasNetclass('LV') && A.NetClass == 'HV'"), [3, 0]);
   // A custom clearance replaces the board minimum, as a custom track width does.
   assert.equal(open(rule("r", "", "clearance (min 0.1mm)"), {limits: {min_clearance: .4}}).gap("HV", "X"), .1);
+
+  // A hole clearance alone in a rule: in the clearance rules of its scope, or in every one but those above it with their own.
+  const holesOf = (...args) => { const o = open(...args); return {rows: o.list.filter(r => r.type === "clearance").map(r => [r.name, r.gap, r.objects?.["track-hole"]]), named: o.doc.notes.filter(n => /^(Hole c|C)learance rule|Unsupported/.test(n))}; };
+  const alone = (condition, min) => rule("holes", condition, `hole_clearance (min ${min})`), hv = "A.NetClass == 'HV'";
+  assert.deepEqual(holesOf(alone("", "0.5mm") + rule("far", "A.NetName == 'X'", "clearance (min 2mm)) (constraint hole_clearance (min 0.4mm)") + rule("near", "A.NetName == 'LV'", "clearance (min 1mm)")),
+    {rows: [["near", 1, .5], ["far", 2, .4], ["Clearance_HV", .6, .5], ["Clearance_LV", .3, .5], ["Clearance", .2, .5]], named: []});
+  assert.deepEqual(holesOf(rule("far", "A.NetName == 'X'", "clearance (min 2mm)) (constraint hole_clearance (min 0.4mm)") + alone("", "0.5mm")).rows[0], ["far", 2, .5], "the later rule holds");
+  assert.deepEqual(holesOf(alone(hv, "0.5mm"), {limits: {min_hole_clearance: .25}}), {rows: [["Clearance_HV", .6, .5], ["Clearance_LV", .3, .25], ["Clearance", .2, .25]], named: []});
+  const single = holesOf(alone("A.Type == 'Via'", "0.5mm"), {limits: {min_hole_clearance: .25}});
+  assert.deepEqual([single.rows, single.named.length], [[["Clearance_HV", .6, .25], ["Clearance_LV", .3, .25], ["holes", .2, .5], ["Clearance", .2, .25]], 1], "a scope of its own has the board's clearance");
+  // A rule that repeats a zone's own clearance is the zone's: no rule and no note. A user's other rule on zones is named.
+  const zones = v => `((A.Type == 'Zone' && A.Clearance == ${v}) || (B.Type == 'Zone' && B.Clearance == ${v}))`, both = v => `clearance (min ${v})) (constraint hole_clearance (min ${v})`;
+  const plain = holesOf(rule("r", "A.NetName == 'X'", "clearance (min 0.1mm)"));
+  assert.deepEqual(holesOf(rule("r", "A.NetName == 'X'", "clearance (min 0.1mm)") + rule("r (zones of 0.5mm)", "A.NetName == 'X' && " + zones("0.5mm"), both("0.5mm")) + rule("h", zones("0.5mm"), "hole_clearance (min 0.5mm)")), plain);
+  assert.deepEqual(holesOf(rule("z", zones("0.5mm"), "clearance (min 0.4mm)")).named.length, 1);
 
   // Widths against the board minimum.
   o = open(rule("w", "A.NetClass == 'HV'", "track_width (opt 0.15mm)") + rule("m", "A.NetClass == 'LV'", "track_width (max 0.15mm)"), {limits: {min_track_width: .2}});

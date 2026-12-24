@@ -2118,6 +2118,11 @@ globalThis.WaffleKiCadImport = (() => {
     const single=scope2.kind==="all"&&(rest.length?rest.length===1&&rest[0].selector:{kind:"all"});
     return {scope,scope2,single:single||null,via:rest.length<terms.length};
   }
+  // The rule Waffle writes below one with a smaller clearance: a zone keeps its own, which the zone itself says here.
+  function zoneKeepsOwn(entry) {
+    const own=/\(\(A\.Type == 'Zone' && A\.Clearance == ([\d.]+mm)\) \|\| \(B\.Type == 'Zone' && B\.Clearance == \1\)\)$/.exec(val(entry,"condition")??"")?.[1];
+    return !!own&&all(entry,"constraint").every(c=>/^(hole_)?clearance$/.test(c[1])&&c.length===3&&c[2][0]==="min"&&c[2][1]===own);
+  }
   function readCustomRules(name,text,sink) {
     const tree=WaffleSexpr.parse("(custom-rules\n"+text+"\n)");
     if(val(tree,"version")!=="1")throw Error("Choose a KiCad version 1 custom rules file.");
@@ -2174,16 +2179,33 @@ globalThis.WaffleKiCadImport = (() => {
         add("width",scope,limits(own?.preferred));
       }
     }
+    // A hole clearance alone in a rule counts for its pairs whichever rule says their clearance: it goes into the clearance
+    // rules of its scope, or of every scope, but for those above it that set their own. A scope no rule has gets one with
+    // the board's clearance.
+    const alone=[], settled=new Map();
+    function setHoles(){
+      const pair=r=>[r.scope,r.scope2].map(where).sort().join("\n"), every=pair({scope:{kind:"all"},scope2:{kind:"all"}});
+      const clearances=[...list,...set.list.filter(r=>!raised.has(r.id))].filter(r=>r.type==="clearance"), board=clearances.find(r=>pair(r)===every), others=clearances.length>1;
+      for(const {sides,gap,above,name} of alone){
+        const own=pair(sides), found=clearances.filter(r=>own===every||pair(r)===own);
+        for(const r of found)if(!(settled.get(r)<=above)){r.objects={...r.objects,...holeCells(gap)};settled.set(r,-1);}
+        if(found.length||!board)continue;
+        const rule={...board,id:"KiCadHole-"+set.list.length,name:ruleName(name||"KiCad hole clearance"),...sides,priority:board.priority-.5,objects:{...board.objects,...holeCells(gap)}};
+        const at=[set.list,list].find(l=>l.includes(board));
+        at.splice(at.indexOf(board),0,rule);clearances.push(rule);settled.set(rule,-1);
+        if(others)notes.add("Hole clearance rule "+JSON.stringify(rule.name)+" counts only where no other clearance rule holds.");
+      }
+    }
     for(const entry of [...source?.entries||[]].reverse()){
+      if(zoneKeepsOwn(entry)){for(const c of all(entry,"constraint"))source.audit?.record("custom constraint","kept",c);continue;}
       const audit=source.audit, sides=customScope(val(entry,"condition"),spelled), layer=one(entry,"layer"), severity=val(entry,"severity");
       const unsupportedScope=layer?"layer":severity&&severity!=="error"?"severity":!sides||all(entry,"condition").length>1?"condition":null;
       audit?.children(entry,audit.address(entry));
-      let gapRule;
+      let gapRule, holeGap;
       for(const c of all(entry,"constraint")){
         let reason, approximation;
         const kind=c[1], isDiameter=kind==="via_diameter", isHole=kind==="hole_size", isGap=kind==="clearance", isWidth=kind==="track_width";
-        // The clearance to holes that a rule sets next to its clearance is in that rule's hole cells.
-        const isHoleGap=kind==="hole_clearance"&&!!gapRule;
+        const isHoleGap=kind==="hole_clearance";
         if(!board)reason="No uniquely matching selected .kicad_pcb board.";
         else if(!isDiameter&&!isHole&&!isGap&&!isWidth&&!isHoleGap)reason="Unsupported custom constraint: "+kind+".";
         else if(unsupportedScope||!isGap&&!isHoleGap&&(!sides.single||isWidth&&sides.via))reason="Unsupported custom rule "+(unsupportedScope??"condition")+".";
@@ -2203,7 +2225,7 @@ globalThis.WaffleKiCadImport = (() => {
           if(Object.keys(lengths).length===0||(isGap||isHoleGap)&&min==null||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
           if(!reason){
             const scope=sides.single;
-            if(isHoleGap)gapRule.objects=holeCells(Math.max(min,holeClearance??0));
+            if(isHoleGap)holeGap=Math.max(min,holeClearance??0);
             else if(isGap)gapRule=add("clearance",sides.scope,{scope2:sides.scope2,gap:min,objects},String(entry[1]??"").trim().slice(0,120).trim());
             else if(isWidth)addWidth(scope,lengths);
             else if(isDiameter){
@@ -2221,12 +2243,15 @@ globalThis.WaffleKiCadImport = (() => {
         // A clearance left out can be an isolation distance: name it, not only its kind.
         if(reason)notes.add(isGap&&board?"Clearance rule "+JSON.stringify(String(entry[1]??""))+" ("+c.slice(2).filter(isL).map(f=>f.join(" ")).join(", ")+") was not imported: "+reason:reason);
       }
+      if(holeGap!=null&&gapRule){gapRule.objects=holeCells(holeGap);settled.set(gapRule,list.length);}
+      else if(holeGap!=null)alone.push({sides:{scope:sides.scope,scope2:sides.scope2},gap:holeGap,above:list.length,name:String(entry[1]??"").trim().slice(0,120).trim()});
     }
     if(!board)return;
+    if(alone.length)setHoles();
     board.notes.push(...notes.list());
     // The pads' own rules, then the custom ones, before the board's others.
     const first=[...padClearanceRules(board,project?.limits,ruleName),...list];
-    if(!first.length)return;
+    if(!first.length&&!alone.length)return;
     const rules=[...first.map((rule,i)=>({...rule,priority:i+1})),...set.list.filter(rule=>!raised.has(rule.id)).map(rule=>({...rule,priority:rule.priority+first.length}))];
     board.rules=restoreRuleOrigins(R.normalize({...set,list:rules}),[...rules,...board.rules.list]);
   }
