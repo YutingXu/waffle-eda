@@ -671,7 +671,7 @@ module.exports = async function liveTools(browser) {
         done([at([20, 13.3]), at([44, 13.3])]); }))); });
     const on = await drawn(); await act("view-config", 300); await page.getByRole("tab", {name:"View options"}).click();
     await page.getByRole("button", {name:"Hide regions and bends"}).click(); await wait(200); const off = await drawn();
-    assert.ok(on[0] > off[0] + 100, "the split line shows: " + on + " / " + off); await page.getByRole("button", {name:"Show regions and bends"}).click(); await wait(200); assert.ok((await drawn())[0] > off[0] + 100); await act("view-config");
+    assert.ok(on[0] > off[0] + 100, "the split line shows: " + on + " / " + off); await page.getByRole("button", {name:"Show regions and bends"}).click(); await wait(200); assert.ok((await drawn())[0] > off[0] + 100); await act("view-config"); await page.evaluate(() => document.querySelector(".vc-panel").remove());
   });
   await check("board planning: the right-click menu acts on the bend line under the mouse", async () => {
     await flexBoard(); await planning(); await click([30, 15], {button:"right"});

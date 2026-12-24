@@ -1792,13 +1792,14 @@ globalThis.WaffleStackupUI = (() => {
       repaint = false;
       // The keyboard stays on the same control: the add rows are kept as they are, and a table's field is found again by
       // its object and column. After a row was removed it goes to the one that took its place.
-      const on = regionsBody.contains(document.activeElement) ? document.activeElement : null, tr = on?.closest("tr[data-row]");
+      const on = regionsBody.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement) : null;
+      const tr = /** @type {HTMLTableRowElement} */ (on?.closest("tr[data-row]"));
       const cell = on?.closest("td")?.cellIndex, at = tr?.rowIndex, label = tr?.closest("table").getAttribute("aria-label");
       paintRegions();
       if (!on) return;
       if (on.isConnected) {on.focus(); return;}
       const rows = [...regionsBody.querySelectorAll("table")].find(t => t.getAttribute("aria-label") === label)?.tBodies[0].rows || [];
-      const row = [...rows].find(r => r.dataset.row === tr?.dataset.row) || rows[Math.min(at - 1, rows.length - 1)];
+      const row = [...rows].find(r => tr && r.dataset.row === tr.dataset.row) || rows[Math.min(at - 1, rows.length - 1)];
       (row?.cells[cell]?.querySelector("input,select,button") || regionsBody.querySelector("input"))?.focus();
     }
     regionsBody.addEventListener("input", e => {typing = e.target;}, true);

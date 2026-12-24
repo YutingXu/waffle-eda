@@ -1337,18 +1337,19 @@ globalThis.WaffleRigidFlex = (() => {
     for (const b of R.bends) line([b.a, b.b], false, b.id, "#f2cc60", [6, 4], 1.6);
     ctx.setLineDash([]);
   }
+  const drawable = (doc, defs) => {try {return regionsResolved(doc, defs);} catch {return null;}};
   // The same over the normal 2D view of a board that has any.
   const outlined = doc => {const st = doc.stackup; return !!st && (st.regions?.length > 1 || st.bends?.length > 0 || st.stiffeners?.length > 0);};
   function drawOutlines(ctx, doc, scale, defs) {
-    let R;
-    try {R = regionsResolved(doc, defs);} catch {return;}
+    const R = drawable(doc, defs);
+    if (!R) return;
     ctx.save(); drawLines(ctx, R, 1 / scale); ctx.restore();
   }
   // Draws regions as tinted areas and bends as dashed lines with labels.
   // ctx is in world transform; view = {scale, dpr, worldToScreen, selected}: selected has the ids of the selected objects.
   function drawPlanning(ctx, doc, view, defs) {
-    let R;
-    try {R = regionsResolved(doc, defs);} catch {return;}
+    const R = drawable(doc, defs);
+    if (!R) return;
     const tints = new Map(), used = {rigid:0, flex:0}, chosen = new Set([view.selected ?? []].flat());
     for (const id of R.stacks) {
       const g = R.regions.find(r => r.stack === id), kind = g?.flex ? "flex" : "rigid";
@@ -1356,7 +1357,7 @@ globalThis.WaffleRigidFlex = (() => {
     }
     const px = 1 / view.scale;
     ctx.save();
-    for (const g of [...R.regions].sort((p, q) => chosen.has(p.id) - chosen.has(q.id))) {
+    for (const g of [...R.regions].sort((p, q) => +chosen.has(p.id) - +chosen.has(q.id))) {
       trace(ctx, g.points, true); ctx.setLineDash([]);
       ctx.fillStyle = tints.get(g.stack); ctx.fill();
       ctx.lineWidth = (chosen.has(g.id) ? 3 : 1.2) * px; ctx.strokeStyle = g.flex ? "#e8c46a" : "#9cdcfe"; ctx.stroke();
@@ -1368,7 +1369,7 @@ globalThis.WaffleRigidFlex = (() => {
     // one much wider than its region: they come as the view zooms in.
     ctx.save(); ctx.setTransform(view.dpr || 1, 0, 0, view.dpr || 1, 0, 0);
     ctx.font = "500 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    const tags = [], first = rows => [...rows].sort((p, q) => chosen.has(q.id) - chosen.has(p.id) || (q.area || 0) - (p.area || 0));
+    const tags = [], first = rows => [...rows].sort((p, q) => +chosen.has(q.id) - +chosen.has(p.id) || (q.area || 0) - (p.area || 0));
     const tag = (id, texts, places, room, ink) => {
       for (const text of texts) {
         const w = ctx.measureText(text).width + 10;
