@@ -687,8 +687,8 @@ globalThis.WaffleDRCView = (() => {
       due: d => !!dragState && dragState.doc === d && !dragState.active,
       *start(d) { if (dragState?.doc === d) previewDrag(); }});
   }
-  // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
-  // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
+  // Poured copper against other copper, keep-outs and the board edge (drc-pours.js), lazily in idle slices after
+  // a refill or a rule change, in short steps. Outputs verify it again before they are made.
   // The board worker checks it with the online rules; a headless caller checks it on its own.
   function pourClient() {
     S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",

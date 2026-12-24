@@ -168,7 +168,7 @@ MODULES = ModuleTable({
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex"),
-    # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
+    # Poured copper against other copper, keep-outs and the board edge (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
     "part-choices": _app("packages/bom/part-choices", "model"),
     "query-filter": _app("packages/query/query-filter", "query"),

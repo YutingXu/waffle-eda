@@ -20,7 +20,8 @@ globalThis.WaffleDRCFindings = (() => {
   const CHECKS = [
     ...DRC_TYPES.map(type => ({id: "layout." + type, ruleTypes: [type], module: "WaffleRules", incremental: NET_WIDE.has(type) ? "net" : "area", ...(SPOTS[type] ? {spot: SPOTS[type]} : {})})),
     ...["netAntennae", "courtyard", "obsoletePart"].map(id => ({id: "layout." + id, tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"})),
-    // Poured copper against the Clearance rules (drc-pours.js): after a refill, in idle slices, and before outputs.
+    // The Clearance findings of the poured copper check (drc-pours.js), which runs after a refill, in idle slices, and
+    // before outputs. Its shorts, keep-out and board edge findings are under their own types above.
     {id: "layout.pourClearance", title: "Pour Clearance", ruleTypes: ["clearance"], tiers: ["error"], module: "WaffleDRCPours", incremental: "pour", cost: "heavy"}];
 
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
