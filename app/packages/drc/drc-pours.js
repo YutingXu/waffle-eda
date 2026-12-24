@@ -8,6 +8,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 // by the copper it has.
 //
 //   WaffleDRCPours.verify(doc, defs, rules, {project, regions?, types?, limit}) → {violations, checked, ms}
+//                               (limit: findings listed of each rule, 2000 unless given)
 //   WaffleDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
 //                               region's edge index, every 64 features and every SLICE operations; no step is
 //                               long on a 25k board)
@@ -709,7 +710,6 @@ globalThis.WaffleDRCPours = (() => {
     // Two poured regions of a layer, within area (boxes) where one is given: the first with its rings and grid.
     function between(r, idx, rings, {other, area}, copper, found) {
       const a = pourOf(r), b = pourOf(other), sameNet = (r.net || "") === (other.net || "");
-      if (ties && ties.skip(a, b)) return;
       const rule = on.clearance && !sameNet ? C.clearanceRule(a, b) : null, plane = rule && planeGap(r, other), need = rule ? plane ?? K.clearanceGap(rule, "poly", "poly") : 0;
       if (!rule && !on.short) return;
       const g = pouredGap(rings, table, copper, Math.max(need, on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
@@ -784,8 +784,15 @@ globalThis.WaffleDRCPours = (() => {
     }
     return {reach, cell, gcell, edgeRecords, grown, near, partners, larger, region, outside, all, joined, findings, places, finder, looks};
   }
+  // The findings listed of those found: up to `limit` of each rule, as the rules engine lists its own (rules.js drc),
+  // so that many of one rule leave out none of another's.
+  function listed(found, limit) {
+    const cap = limit ?? 2000, counts = new Map();
+    return found.filter(({ruleId}) => { const n = (counts.get(ruleId) || 0) + 1; counts.set(ruleId, n); return n <= cap; });
+  }
   function* steps(doc, defs, rules, o = {}) {
-    const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000, facts = [];
+    const t0 = Date.now(), K = R()?.kit, facts = [];
+    let out = [];
     const done = (checked, more) => ({violations: out, checked, ms: Date.now() - t0, ...more});
     if (!K || !P()?.contours || doc?.kind !== "pcb") return done(0);
     const polygons = polygonsOf(doc), regions = pouredOf(o.regions || WaffleCopper.regions(doc));
@@ -795,9 +802,9 @@ globalThis.WaffleDRCPours = (() => {
     const order = G.WaffleSpatial.boardOrder(doc).ranks();
     const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => order.get(id) ?? -1});
     const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on), facts) : {checked: 0};
-    // Batch DRC shares the owning rule's cap with the rest of its findings.
-    // Standalone verification retains its own result window.
-    for (const v of check.findings(facts, runOf)) if (o.onViolation) o.onViolation(v); else if (out.length < cap) out.push(v);
+    const found = check.findings(facts, runOf);
+    // (batch DRC counts these with the rest of each rule's findings: drc.js)
+    if (o.onViolation) found.forEach(v => o.onViolation(v)); else out = listed(found, o.limit);
     return done(checked);
   }
   function verify(doc, defs, rules, o = {}) { const it = steps(doc, defs, rules, o); let r = it.next(); while (!r.done) r = it.next(); return r.value; }
@@ -841,8 +848,8 @@ globalThis.WaffleDRCPours = (() => {
       const pairs = new Map(), fresh = regions.filter(r => !before.has(r)), isNew = new Set(fresh);
       const put = (a, b, area) => {
         const [r, other] = check.larger(a, b) > 0 ? [a, b] : [b, a], list = pairs.get(r) || pairs.set(r, []).get(r);
-        const held = list.find(p => p.other === other);
-        if (!held) list.push({other, area}); else if (!area) held.area = null;
+        // (the pairs compared whole are put first)
+        if (!list.some(p => p.other === other)) list.push({other, area});
       };
       if (!fresh.length) return pairs;
       // (the copper there now of a region that was replaced: its polygon's or, without one, that of its layer and net)
@@ -865,7 +872,8 @@ globalThis.WaffleDRCPours = (() => {
       return m;
     }
     function* run(doc, defs, rules, o = {}) {
-      const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000;
+      const t0 = Date.now(), K = R()?.kit;
+      let out = [];
       const done = (checked, mode) => ({violations: out, checked, ms: Date.now() - t0, mode});
       if (!K || !P()?.contours || doc?.kind !== "pcb") { st = null; return done(0, "full"); }
       // The edits since the last completed run, and a summary at this position: the rules compiled
@@ -891,7 +899,7 @@ globalThis.WaffleDRCPours = (() => {
       const on = judged(C, o.types), SCOPES = Object.keys(on).filter(t => on[t]), types = SCOPES.join();
       let order = o.board?.order || null, ranks = null;
       const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => ranks.get(id) ?? -1}), {reach} = check;
-      if (!regions.length || !SCOPES.length) { st = null; out.push(...check.findings([])); return done(0, "full"); }
+      if (!regions.length || !SCOPES.length) { st = null; out = listed(check.findings([]), o.limit); return done(0, "full"); }
       const rulesSig = held && !S.outside.any && st.read.rules === rules ? st.rulesSig : JSON.stringify(rules);
       // (A polygon's copperBasis, the record of the copper a refill made, which Repour All writes, is no
       // input of the check: the regions it records are compared below.)
@@ -1016,10 +1024,10 @@ globalThis.WaffleDRCPours = (() => {
         if (st) for (const [id, list] of byItem) { if (!o.board) boxes.set(id, around(list)); else if (!holds(o.board.box(id), list)) loose.add(id); }
         if (st && !o.board) own = G.WaffleSpatial.boardObjects(order, boxes);
         next = {loose};
-        if (byItem.repeats) { out.push(...check.findings(facts, runOf).slice(0, cap)); st = null; return {...done(checked, mode), objects, why: "objects share an id"}; }
+        if (byItem.repeats) { out = listed(check.findings(facts, runOf), o.limit); st = null; return {...done(checked, mode), objects, why: "objects share an id"}; }
       }
       looks = check.looks();
-      out.push(...check.findings(facts, runOf).slice(0, cap));
+      out = listed(check.findings(facts, runOf), o.limit);
       for (const e of facts) e.rec.f = null;
       // The first completed run of a session keeps its journal position and nothing else: a board that
       // is opened and only looked at holds no earlier copper. The next run is then a full one that keeps its

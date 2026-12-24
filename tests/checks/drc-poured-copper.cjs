@@ -316,10 +316,10 @@ function online(b) {
     return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project: b.p, journal: U,
       geometry: WaffleResolvedGeometry.read({kind: "editor", project: b.p, root: b.d})};
   };
-  return () => {
+  return limit => {
     U.touch(b.p); U.sync(b.p);
     const {violations} = engine.update(b.d, b.defs, book(b), hint()), v = U.documentVersions(b.d, b.p, true);
-    const it = session.steps(b.d, b.defs, book(b), {project: b.p, journal: U, key: [v.floor, v.outer, v.library].join("/"), seq: U.recordedChanges(b.d)?.seq});
+    const it = session.steps(b.d, b.defs, book(b), {project: b.p, limit, journal: U, key: [v.floor, v.outer, v.library].join("/"), seq: U.recordedChanges(b.d)?.seq});
     let r = it.next(); while (!r.done) r = it.next();
     return {pours: r.value, violations};
   };
@@ -347,6 +347,36 @@ test("online, a run of no net follows an edit far from any poured copper, and a 
   assert.deepEqual(now(swap(1, arm(32))), ["incremental", [near, bridge]]);
   assert.deepEqual(now(swap(2, rect(19, 8.1, 26, 12))), ["incremental", [near, bridge]]);
   assert.deepEqual(now(swap(2, rect(19, 8.3, 26, 12))), ["incremental", [bridge]]);
+});
+
+test("online, poured copper that a refill brings near the board's edge is found", () => {
+  const b = board([pour("p", "GND", [5, 5, 20, 20])], [region("GND", [5, 5, 20, 20], {polygon: "p"})], [edge(.4)]);
+  U.reset();
+  const check = online(b);
+  check(); check();
+  b.d.pcbDrawing.pours = [region("GND", [.1, 5, 20, 20], {polygon: "p"})];
+  const {pours} = check();
+  assert.equal(pours.mode, "incremental", pours.why);
+  assert.deepEqual(pours.violations.map(v => says(v) + " " + +v.actual.toFixed(6)), ["boardOutlineClearance p null GND Top 0.1"]);
+  assert.deepEqual(pours.violations, poured(b).map(({ruleSet, ...v}) => v));
+});
+
+test("many findings of one rule leave out none of another's, online and in a check on its own", () => {
+  const near = Array.from({length: 6}, (_, k) => track("n" + k, "N" + k, [[5 + 2 * k, 10.2], [6 + 2 * k, 10.2]]));
+  const b = board([...near, track("s", "S", [[5, 5], [8, 5]]), track("far", "F", [[35, 25], [36, 25]])], [region("A", [4, 4, 20, 10])], [edge(4.5)]);
+  const count = list => list.reduce((n, v) => ({...n, [v.type]: (n[v.type] || 0) + 1}), {}), some = {pourClearance: 3, boardOutlineClearance: 1, short: 1};
+  assert.deepEqual(count(poured(b)), {...some, pourClearance: 7});
+  U.reset();
+  const check = online(b), modes = [];
+  for (let run = 0; run < 4; run++) {
+    if (run > 1) b.d.items.at(-1).points[0][0] -= 1;
+    const {pours} = check(3);
+    modes.push(pours.mode);
+    assert.deepEqual(count(pours.violations), some, "run " + run);
+  }
+  assert.deepEqual(modes, ["full", "full", "incremental", "incremental"]);
+  assert.deepEqual(count(WaffleDRCPours.verify(b.d, b.defs, book(b), {project: b.p, limit: 3}).violations), some);
+  assert.deepEqual(count(poured(b, {limit: 3})), some, "as Manual DRC lists them");
 });
 
 test("the online check takes over a Manual DRC without its findings of poured copper, which are listed apart", () => {

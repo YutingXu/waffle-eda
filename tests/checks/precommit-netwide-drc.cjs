@@ -496,6 +496,28 @@ test("pour and plane clearance preservation during drag preview and hosted mid-d
   });
 }));
 
+test("a short of poured copper is listed once after Manual DRC and after a check of its net", async () => withClean(async () => {
+  const box = [[0, 2], [20, 2], [20, 12], [0, 12]];
+  const {project, doc, defs} = makeBoardProject("Poured short", [], {
+    items: [globalThis.WafflePolygonPour.make(box, {id: "p_gnd", net: "GND", layer: "Top"}), track("t_x", "X", [[5, 5], [9, 5]]), track("t_y", "Y", [[7, 5], [7, 1]])]
+  }, R.create({clearance: .2}));
+  doc.pcbDrawing = {annotations: {}, pours: [globalThis.WafflePCBPours.region([box], "Top", "GND", {polygon: "p_gnd"})]};
+  U.touch(project); U.sync(project);
+  const host = makeHost({project, doc, defs});
+  // The board worker's own check, in this thread; its reply is a copy, as from a worker.
+  await withHostedMock(async (d, defs, project, still, o) => structuredClone(await W.check(project, d, defs, {preferences: {}, ...o}, {reader: U})), async () => {
+    V.attach(host); V.setEnabled(true);
+    const shorts = () => V.violations(doc.id).filter(v => v.type === "short").map(v => (v.poured ? "poured " : "") + v.subject.nets.join("+")).sort();
+    const result = await V.run();
+    assert.equal(result.violations.filter(v => v.type === "short" && v.poured).length, 2, "the reply holds them with the board's own");
+    assert.deepEqual(shorts(), ["X+Y", "poured GND+X", "poured GND+Y"]);
+    for (const net of ["X", "GND"]) {
+      assert.ok((await V.checkNet(net)).violations.some(v => v.poured && v.type === "short"));
+      assert.deepEqual(shorts(), ["X+Y", "poured GND+X", "poured GND+Y"], "after a check of " + net);
+    }
+  });
+}));
+
 test("un-routed findings publish while the board worker has sent no net-wide list", async () => withClean(async () => {
   const {project, doc, defs} = makeBoardProject("No net-wide list", [], {
     items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]
