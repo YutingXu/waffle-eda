@@ -33,8 +33,8 @@ globalThis.WaffleERCUI = (() => {
     try {result = run(project, {cache:new WeakMap(), calculationSnapshot});}
     catch (error) {ctx.info?.("Compile failed: " + error.message); throw error;}
     ctx.info?.(result.summary);
-    // Live checking (checks.js): what Compile reports keeps its configured severity in Problems.
-    globalThis.WaffleChecks?.compiled?.(project, result);
+    // Live checking (erc-live.js): what Compile reports keeps its configured severity in Problems.
+    globalThis.WaffleERCLive?.compiled(project, result);
     // A clean compile is confirmed with a toast, not only the status bar (PARITY §3.2 #17).
     const bad = result.counts.Fatal + result.counts.Error, warn = result.counts.Warning;
     globalThis.WaffleToast?.show(bad ? "Compile: " + bad + " error" + (bad === 1 ? "" : "s") + ", " + warn + " warning" + (warn === 1 ? "" : "s") : "Compile succeeded · 0 errors, " + warn + " warning" + (warn === 1 ? "" : "s"), {kind:bad ? "warn" : warn ? "info" : "ok"});

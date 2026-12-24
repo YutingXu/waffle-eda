@@ -42,6 +42,26 @@ function textOf(entry, skip) {
   return (node.children || []).map(child => textOf({node:child, attributes:attributesOf(child)}, skip)).join(" ");
 }
 
+// What a button with no words of its own draws, or null for a button with words: its glyph and its icon's shapes. A
+// sprite's shapes are in the <use> element's shadow tree, so a drawn copy of an icon matches the sprite's.
+const SHAPES = new Set(["path", "circle", "rect", "line", "polyline", "polygon", "ellipse"]);
+const GEOMETRY = ["d", "cx", "cy", "r", "rx", "ry", "x", "y", "width", "height", "x1", "y1", "x2", "y2", "points"];
+function iconOf(entry) {
+  const glyph = textOf(entry).trim();
+  if (/[\p{L}\p{N}]/u.test(glyph)) return null;
+  const parts = glyph ? [glyph] : [];
+  const walk = node => {
+    if (SHAPES.has(node.nodeName)) {
+      const attributes = attributesOf(node);
+      parts.push([node.nodeName, ...GEOMETRY.filter(key => attributes[key] != null).map(key => `${key}=${attributes[key]}`)].join(" "));
+    }
+    for (const child of [...(node.shadowRoots || []), ...(node.children || [])]) walk(child);
+  };
+  walk(entry.node);
+  // An icon the stylesheet draws: the classes that choose it.
+  return parts.join("; ") || `.${(entry.attributes.class || "").trim().split(/\s+/).join(".")}`;
+}
+
 const clean = (text, limit = 60) => text.replace(/\s+/g, " ").trim().slice(0, limit);
 
 function hint(dom, backendNodeId) {
@@ -69,7 +89,7 @@ function hint(dom, backendNodeId) {
     const upClass = (up.attributes.class || "").split(/\s+/).filter(Boolean).slice(0, 2).join(".");
     path.unshift(up.node.nodeName.toLowerCase() + (upClass ? `.${upClass}` : ""));
   }
-  return {tag, classes, attributes:picked, text:clean(ownText), caption, index:siblings.indexOf(node), path:path.join(" > ")};
+  return {tag, classes, attributes:picked, text:clean(ownText), caption, index:siblings.indexOf(node), path:path.join(" > "), icon:iconOf(entry)};
 }
 
 function sourceOf(name) {
@@ -130,4 +150,11 @@ function unnamed(controls) {
     (control.state.focusable === true && !CONTAINERS.has(control.role))) && poorName(control));
 }
 
-module.exports = {dumpSurface, unnamed, poorName};
+// Icon-only buttons shown together that share their icon and their name: nothing tells a person which is which.
+function alike(controls) {
+  const groups = Map.groupBy(controls.filter(control => control.role === "button" && control.hint.icon),
+    control => `${control.hint.icon}\n${control.name.trim()}`);
+  return [...groups.values()].filter(group => group.length > 1);
+}
+
+module.exports = {dumpSurface, unnamed, alike, poorName};

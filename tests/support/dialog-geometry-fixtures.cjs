@@ -405,12 +405,12 @@ function cases(page) {
       async open() {
         await select("schematic", "part");
         await page.evaluate(async () => {
-          const [inspector, checks, erc] = await WaffleLazy.need(["WaffleDRCInspector", "WaffleChecks", "WaffleERC"]), host = WaffleNavHost;
+          const [inspector, , erc] = await WaffleLazy.need(["WaffleDRCInspector", "WaffleChecks", "WaffleERC"]), host = WaffleNavHost;
           const doc = host.doc(), part = doc.items.find(item => host.selection().includes(item.id) && item.kind === "part");
           const duplicate = {...structuredClone(part),id:Waffle.id(),link:Waffle.id(),x:part.x+2*doc.grid,y:part.y+2*doc.grid};
           host.edit(() => doc.items.push(duplicate), "Add repeated reference for a schematic check");
           const result = await erc.runAsync(host.project());
-          const problems = result.messages.filter(item => item.documentId === doc.id).map(item => checks.fromERC(item));
+          const problems = result.messages.filter(item => item.documentId === doc.id).map(item => WaffleERCFindings.fromERC(item));
           const problem = problems.find(item => item?.objects?.includes(duplicate.id)) || problems.find(item => item?.objects?.length);
           if (!problem) throw Error("The ERC fixture did not produce a named schematic problem.");
           inspector.open(host,problem);
@@ -577,7 +577,9 @@ function cases(page) {
         await demo();
         await select("drawing");
         await runLoaded("drawing-title-block");
-        await dialog("Title block editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        const target = dialog("Title block editor");
+        await target.getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        for (let rows = 0; rows < 2; rows++) await button(target, "Add field").click();
       },
     },
     {
@@ -598,7 +600,9 @@ function cases(page) {
         const outputs = dialog(/^Fabrication outputs · /);
         await outputs.getByRole("tab", {name:"Assembly", exact:true}).click();
         await button(outputs, "Overrides and preview…").click();
-        await dialog("Pick-and-place centroids and rotation offsets").getByRole("combobox").first().waitFor();
+        const target = dialog("Pick-and-place centroids and rotation offsets");
+        await target.getByRole("combobox").first().waitFor();
+        for (let rows = 0; rows < 2; rows++) await button(target, "Add rule").click();
       },
     },
     {

@@ -438,6 +438,12 @@ globalThis.WaffleStartPage = (() => {
       renderCustomise(W.progress());
     }).catch(e => { if (dialog.open && version === originRequest) status(e.message, true); });
   }
+  // Marks the answer that goes with the key set in use: the one given, where the set is still its own.
+  function markOrigin(answer) {
+    const fits = {altium:["altium", "new"], kicad:["kicad"], allegro:["allegro"], modern:["eagle"]}[globalThis.WaffleKeymap?.preset?.() || "altium"] || [];
+    const choice = fits.includes(answer) ? answer : fits[0];
+    for (const input of ui.coming.querySelectorAll("input")) input.checked = input.value === choice;
+  }
   // A launcher region's head: the library section head (title, hairline, its quiet actions at the end).
   function sectionHead(title, ...actions) {
     const head = el("div", "ui-section-head"), heading = el("h2", "ui-section-title", title);
@@ -564,7 +570,7 @@ globalThis.WaffleStartPage = (() => {
         else for (const name of ["title", "data-tooltip-label", "data-tooltip-shortcut", "data-tooltip-shortcut-suffix"]) b.removeAttribute(name);
       }
     };
-    keymap?.onChange?.(updateShortcuts);
+    keymap?.onChange?.(() => { updateShortcuts(); if (dialog.open) markOrigin(ui.coming.querySelector("input:checked")?.value); });
     d.addEventListener("keydown", e => {
       if (e.defaultPrevented || e.isComposing || e.repeat || openingRecent) return;
       if (e.target === d && e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -776,9 +782,7 @@ globalThis.WaffleStartPage = (() => {
     expanded = o.focus === "templates";
     dialog.classList.toggle("sp-first-run", firstRun);
     if (!dialog.open) {ui.filter.value = ""; ui.name.value = globalThis.WaffleProjectSession.untitledName();}
-    const keys = globalThis.WaffleKeymap?.preset?.() || "altium";
-    const choice = state?.from || ({altium:"altium", kicad:"kicad", allegro:"allegro", modern:"eagle"})[keys];
-    for (const input of ui.coming.querySelectorAll("input")) input.checked = input.value === choice;
+    markOrigin(state?.from);
     renderTemplates(); renderTutorial(); renderCustomise(); ui.updateShortcuts();
     if (!firstRun) {
       if (recentItems.length) paintRecent();

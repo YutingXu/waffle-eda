@@ -9,9 +9,8 @@ const G = 2.54;
 const DEF = {id: "r", name: "R", category: "R", prefix: "R", value: "1k", symbol: {pins: [{number: "1", name: "1", x: -2 * G, y: 0}, {number: "2", name: "2", x: 2 * G, y: 0}],
   shapes: [{kind: "path", points: [[-G, -1], [G, -1], [G, 1], [-G, 1]], closed: true}]},
   footprint: {pads: [{number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
-// A command without a key and without an entry of its own on a sheet: there it opens the board and checks that. The
-// sheet's own check, Validate project (ERC), is on Tools. "rotate" is Classic's own name for Rotate clockwise, which has a key and the entry.
-const NO_ENTRY = {schematic: ["rotate", "drc"], pcb: ["rotate"]};
+// "rotate" is Classic's own name for Rotate clockwise, which has a key and the entry.
+const NO_ENTRY = ["rotate"];
 
 (async () => {
   const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"});
@@ -150,9 +149,16 @@ const NO_ENTRY = {schematic: ["rotate", "drc"], pcb: ["rotate"]};
           entry?.click(); return !!entry;
         }, {id, kind});
         if (!found) { none.push(id); continue; }
-        await wait(150); const after = await see(); assert.doesNotMatch(after.status, /Open a |is for |not available|unavailable/, id + " from the menu on a " + kind); assert.equal(after.items.length, before.items.length); entries++; await leave();
+        await wait(150); const after = await see(); assert.doesNotMatch(after.status, /Open a |is for |not available|unavailable/, id + " from the menu on a " + kind); if (id !== "drc") assert.equal(after.items.length, before.items.length); entries++; await leave(); if (id === "drc") await open(kind, "kicad", ["a", "b"]);
       }
-      assert.deepEqual(none, NO_ENTRY[kind], "commands with neither a key nor an entry on a " + kind);
+      assert.deepEqual(none, NO_ENTRY, "commands with neither a key nor an entry on a " + kind);
+    }
+    // Design rule check is for the board, and is offered on a sheet too, where it opens the board and checks that.
+    for (const way of ["menu", "Quick Search"]) {
+      await open("schematic", "kicad", []);
+      if (way === "menu") { await page.locator('.work-menu[data-menu="tools"] > summary').click(); await page.locator('.work-menu[data-menu="tools"] [data-action="drc"]').click(); }
+      else { await page.evaluate(() => WaffleNavHost.act("command-palette")); await wait(300); await page.keyboard.type("design rule check"); await page.locator("dialog[open] [role=option]").filter({hasText: "Design rule check"}).first().click(); }
+      await page.waitForFunction(() => WaffleNavHost.doc().kind === "pcb").catch(() => assert.fail(way + ": Design rule check did not open the board")); await page.waitForFunction(() => /rule|violation/i.test(document.getElementById("status").textContent)); await leave();
     }
     assert.deepEqual(errors, []);
     console.log("PASS " + pressed + " presses in the KiCad-like, Altium-style and Classic sets on a sheet, a board, while routing and tuning, with an object in hand and in 3D, and " + entries + " menu entries for the commands without a key.");

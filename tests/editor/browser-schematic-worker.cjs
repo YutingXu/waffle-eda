@@ -275,7 +275,7 @@ async function schematic(page, cdp) {
       await dialog.getByRole("button", {name:"Replace all", exact:true}).click();
       await displayed();
       await page.waitForFunction(({before,after}) => {
-        const names = WaffleChecks.live().result?.hierarchy.nets || [];
+        const names = WaffleERCLive.live().result?.hierarchy.nets || [];
         return names.some(n => n.name === after && n.pins.length === 256) &&
           !names.some(n => n.name === before) &&
           WaffleNavHost.project().documents.every(d => d.items.find(i => i.id === d.id + "-label").text === after);
