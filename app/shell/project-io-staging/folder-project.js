@@ -28,7 +28,7 @@ globalThis.WaffleFolderProject = (() => {
   // an arc is kept.
   function kept(key, value) {
     const V = globalThis.WaffleFormat2Values;
-    try { return V.decode(V.encode({[key]:value}))[key]; } catch { return value; }   // (No file holds such a value.)
+    try { return V.decode(V.encode({[key]:value}))[key]; } catch { return value; }   // silent: probe (no file holds such a value)
   }
   // Puts the fields read from disk into the live object. What is equal stays, and what differs is written where the
   // undo store records it (a field, an object of a list with IDs, a field of a container down to depth), so a step
