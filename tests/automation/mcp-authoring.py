@@ -504,6 +504,20 @@ class Authoring(unittest.TestCase):
             if tool not in ("multi_route", "propose_routing"):
                 self.assertIn('"Nonsense" is no layer', t(tool, given("Nonsense"), error=True), tool)
 
+    def test_rules_by_any_layer_name(self):
+        # The layers inside a rule (its values by layer, the layers it leaves out) and the planes of a stack-up, by their Altium names too.
+        track = {"id": "t", "kind": "track", "layer": "Top", "net": "A", "width": 0.2, "points": [[3, 2], [9, 2]]}
+        part = {"id": "p", "kind": "part", "def": "def", "ref": "J1", "value": "", "layer": "Top", "x": 12, "y": 12, "angle": 0, "pinNets": {"1": "A"}}
+        definition = {"id": "def", "name": "Pad", "prefix": "J", "pins": [{"number": "1", "name": "1", "x": 0, "y": 0}], "footprint": {"name": "Pad", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 1, "shape": "rect"}], "shapes": []}}
+        for kind, rule in (("width", lambda layer: {"layers": {layer: {"widthMin": 0.3}}}), ("routingLayers", lambda layer: {"excluded": [layer]})):
+            for layer in ("Top", "Top Layer"):
+                path = self.dir / (kind + layer.replace(" ", "") + ".waffle")
+                write_design(path, {"name": "Rules", "library": [definition], "documents": [{"id": "pcb", "kind": "pcb", "name": "Board", "outline": [[0, 0], [20, 0], [20, 20], [0, 20]], "items": [track, part]}]})
+                t = self.server(path, allow_write=True).tool
+                t("propose_rule_change", {"mode": "write", "changes": [{"action": "add", "type": kind, "name": "R", "set": rule(layer)}]})
+                self.assertIn(kind, [i["type"] for i in t("run_drc", {"all_checks": True, "limit": 50})["items"]], layer)
+        self.assertEqual(*(t("propose_planes", {"mode": "plan", "stackup": {layer: "A"}})["summary"] for layer in ("Top", "Top Layer")))
+
     def test_empty_documents_project_clear_error(self):
         path = self.dir / "ZeroDocs.waffle"
         write_design(path, {"name": "ZeroDocs", "library": [], "documents": []})

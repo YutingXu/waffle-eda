@@ -1311,6 +1311,7 @@ globalThis.WaffleFormat2Model = (() => {
     })};
   }
   function projectRows(project, manifestId, references, state, releases, previous, revisionPacks, withoutRevisions = false) {
+    project = Layers.projectAsWritten(project);
     const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)], "manifest/" + manifestId);
     // Fields stored as their own records, or not at all, are not project settings.
     const rows = [...references, ...releases], skip = new Set([...UNSTORED, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
@@ -1438,6 +1439,8 @@ globalThis.WaffleFormat2Model = (() => {
     }
     if (lists.has("rule") && !object(settings.rules)) fail("Native rules need their project rule book.");
     if (settings.rules) settings.rules.list = list("rule");
+    delete settings.layerSpellings;
+    Layers.readRules(settings);
     if (settings.signals) { settings.signals.signals = list("signal"); settings.signals.tags = list("tag"); }
     if (settings.review) {
       settings.review.records = Object.fromEntries([...list("reviewThread"), ...list("reviewReply")].map(row => [row.id, row]));

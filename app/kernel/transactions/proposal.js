@@ -77,7 +77,7 @@ globalThis.WaffleProposal = (() => {
   // Operations that turn project `a` into project `b`.
   function diff(a, b) {
     const ops = [];
-    fields(ops, {target: "project"}, a, b, [], 0, new Set(["documents", "library", "atriumCompat"]));
+    fields(ops, {target: "project"}, a, b, [], 0, new Set(["documents", "library", "atriumCompat", "layerSpellings"]));
     keyed(ops, "library", {}, a.library || [], b.library || [], new Set(["layerSpellings"]));
     keyed(ops, "document", {}, a.documents, b.documents, new Set(["items", "layerSpellings"]),
       (da, db) => keyed(ops, "item", {document: db.id}, da.items || [], db.items || []));
@@ -279,7 +279,7 @@ globalThis.WaffleProposal = (() => {
 
   // The proposal with the model's layer keys: one drafted from the files, or by a caller who writes "Top Layer", names
   // layers as they do. The proposal itself when it holds keys only.
-  const PATTERNS = new Set(["footprint", "footprints"]);
+  const PATTERNS = new Set(["footprint", "footprints"]), BOOKS = new Set(["rules", "ruleSets"]);
   function inLayerKeys(proposal, p) {
     const L = globalThis.WaffleLayers, kinds = new Map();
     if (proposal?.version !== 2 || !Array.isArray(proposal.ops)) return proposal;
@@ -291,15 +291,15 @@ globalThis.WaffleProposal = (() => {
       library: v => plain(v) ? bare(L.readDefinition(clone(v))) : v};
     let changed = false;
     const ops = proposal.ops.map(o => {
-      if (!plain(o) || o.target === "project") return o;
+      if (!plain(o)) return o;
       const out = {...o};
       if (o.op !== "set") {
         for (const k of ["value", "before"]) if (own(o, k))
           out[k] = o.target !== "item" ? owner[o.target]?.(o[k]) ?? o[k] : kinds.get(o.document) === "pcb" ? row(o[k]) : o[k];
         if (o.target === "item" && out.value === o.value && out.before === o.before) return o;
       } else {
-        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && L.SETTINGS.includes(o.path[0]))) return o;
-        const read = o.target === "item" ? row : o.target === "library" ? owner.library : v => L.readSettings(clone(v));
+        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "project" ? BOOKS.has(o.path[0]) : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && L.SETTINGS.includes(o.path[0]))) return o;
+        const read = o.target === "item" ? row : o.target === "library" ? owner.library : v => L[o.target === "project" ? "readRules" : "readSettings"](clone(v));
         // The value where its path puts it in the owner, read as the owner is, and taken out again.
         let path = o.path, same = true;
         for (const k of ["before", "after"]) if (own(o, k)) {

@@ -99,22 +99,24 @@ globalThis.WaffleRuleSets = (() => {
     } catch (e) { fail("This is not a valid rule set file: " + e.message.replace(/^JSON\.parse: /, "") + "."); }
     return data;
   }
+  // Sets with the model's layer keys, whatever names the file has.
+  const inKeys = sets => WaffleLayers.readRules({ruleSets: {sets}}).ruleSets.sets;
   // importText(text, fileName?) -> [cleaned sets]
   function importText(text, fileName = "") {
     const data = parse(text);
     if (plain(data) && data.format === "atrium-rules") {
       const base = String(fileName).replace(/^.*[\\/]/, "").replace(/(\.waffle-rules)?\.json$|\.waffle-rules$/i, "").trim().slice(0, 128) || "Imported rules";
-      return [cleanSet({name: base, rules: data})];
+      return inKeys([cleanSet({name: base, rules: data})]);
     }
     if (!plain(data) || data.format !== FORMAT) fail("Choose a Waffle rule set file (format " + FORMAT + ").");
     if (data.version !== VERSION) fail("This rule set file is version " + data.version + "; this build reads version " + VERSION + ".");
     if (Array.isArray(data.sets)) {
       for (const k of Object.keys(data)) if (!["format", "version", "sets"].includes(k)) fail("The rule set file contains the unsupported setting " + k + ".");
       if (!data.sets.length || data.sets.length > MAX_SETS) fail("The rule set file has no sets.");
-      return data.sets.map((s, n) => cleanSet(s, "Set " + (n + 1)));
+      return inKeys(data.sets.map((s, n) => cleanSet(s, "Set " + (n + 1))));
     }
     const {format, version, ...set} = data;
-    return [cleanSet(set)];
+    return inKeys([cleanSet(set)]);
   }
   function exportText(sets) {
     const list = (Array.isArray(sets) ? sets : [sets]).map(cleanSet);

@@ -335,8 +335,9 @@ globalThis.WafflePCBPours=(()=>{
   function* heldStampSteps(stamp,doc,defs,project,verify,rules,publication,chunk=Infinity){
     if(!stamp)return null;
     const signed=WaffleLayers.signed,now=yield* api.signatureSteps(doc,defs,chunk,project,verify,rules,publication);
-    const written=now&&signed.open(stamp,now)&&WaffleLayers.asWritten(doc,defs);
-    if(written)signed.settle(stamp,now,stamp===(yield* api.signatureSteps(written.doc,written.defs,chunk,project||projectOf(doc),verify,rules)));
+    const board=[doc,defs,project||projectOf(doc)];
+    const written=now&&WaffleLayers.named(...board)&&signed.open(stamp,now,doc)?WaffleLayers.asWritten(...board):null;
+    if(written)signed.settle(stamp,now,stamp===(yield* api.signatureSteps(written.doc,written.defs,chunk,written.project,verify,rules&&written.rules(rules))));
     return signed.holds(stamp,now)?now:null;
   }
   function storeSignature(doc,defs,project){

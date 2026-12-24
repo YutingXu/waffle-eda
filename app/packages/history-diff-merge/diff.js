@@ -1955,7 +1955,7 @@ globalThis.WaffleDiff = (() => {
     // reports their byte changes independently of the modeled electrical diff. The board revisions and their chunks
     // are the design's history, not the design (revisions.js META): a revision compared with the working project
     // shows what the design changed.
-    const projectSkip = new Set(["documents", "library", "rules", "variants", "activeVariant", "variantApplied", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", "revisions", "revisionStore", ...(o.ignoreMetadata ? ["importNotes"] : [])]);
+    const projectSkip = new Set(["documents", "library", "rules", "variants", "activeVariant", "variantApplied", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", "layerSpellings", "revisions", "revisionStore", ...(o.ignoreMetadata ? ["importNotes"] : [])]);
     // 3D models stored once (project.blobs, keyed by SHA-256): one line per model, never the STEP text.
     {
       const ba = plain(before.blobs) ? before.blobs : {}, bb = plain(after.blobs) ? after.blobs : {};

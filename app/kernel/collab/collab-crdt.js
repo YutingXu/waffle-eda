@@ -738,7 +738,7 @@ globalThis.WaffleCollabCRDT = (() => {
         p.review ??= {version: 1, records: {}};
         for (const x of rows) { const r = nativeReviewRow(fields(x)); p.review.records[r.id] = r; }
       }
-      return p;
+      return Layers.readRules(p);
     }
     function raw(tableOwner) {
       const p = topLevel();

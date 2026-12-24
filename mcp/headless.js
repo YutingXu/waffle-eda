@@ -2268,12 +2268,14 @@ globalThis.WaffleHeadless = (() => {
   };
   // A tool's layers, by any name they go by, as the keys the model holds. A name that is no layer stays for the tool to refuse.
   // (add_items reads its items itself, and tells which names it read.)
-  const LAYER_FIELDS = new Set(["layer", "layers", "fromLayer", "toLayer", "hidden_layers"]);
+  const LAYER_FIELDS = new Set(["layer", "layers", "fromLayer", "toLayer", "hidden_layers", "excluded"]);
+  // Tables by layer: the values of a width or pair rule, and the nets of propose_planes.
+  const LAYER_TABLES = new Set(["layers", "stackup"]);
   function inLayerKeys(args) {
     for (const [k, v] of Object.entries(args)) {
       if (typeof v === "string") { if (LAYER_FIELDS.has(k)) args[k] = WaffleLayers.keyed(v); }
       else if (LAYER_FIELDS.has(k) && Array.isArray(v) && v.every(l => typeof l === "string")) args[k] = [...new Set(v.map(WaffleLayers.keyed))];
-      else if (k !== "items" && v && typeof v === "object") inLayerKeys(v);
+      else if (k !== "items" && v && typeof v === "object") args[k] = inLayerKeys(LAYER_TABLES.has(k) && !Array.isArray(v) ? WaffleLayers.readFields(v, WaffleLayers.keyed) : v);
     }
     return args;
   }

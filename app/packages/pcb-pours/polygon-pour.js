@@ -7384,22 +7384,30 @@ globalThis.WafflePolygonPour=(()=>{
   function* version4Steps(doc,defs,options,now,chunk=Infinity){
     const d=doc.pcbDrawing;
     if(options.signatureVersion===4||d?.pourSignatureVersion!==4||!d.pourSignatures||fromVersion4.has(d.pourSignatures))return;
-    const old=yield* polygonSignatureSteps(doc,defs,{...options,signatureVersion:4,area:undefined,keepBasis:undefined,keepItemHashes:undefined},chunk);
-    const out={};
-    for(const [id,sig] of Object.entries(d.pourSignatures))if(old[id]===sig&&now[id]!=null)out[id]=now[id];
+    const out={},v4={...options,signatureVersion:4,area:undefined,keepBasis:undefined,keepItemHashes:undefined};
+    const take=old=>{for(const [id,sig] of Object.entries(d.pourSignatures))if(old?.[id]===sig&&now[id]!=null)out[id]=now[id];};
+    take(yield* polygonSignatureSteps(doc,defs,v4,chunk));
+    if(Object.keys(d.pourSignatures).some(id=>now[id]!=null&&!out[id]))take(yield* writtenSteps(doc,defs,v4,chunk));
     fromVersion4.set(d.pourSignatures,out);
   }
-  // ---- Copper signed while the board's objects had layer names in place of keys (WaffleLayers.asWritten). The first
-  // pass over such a board signs it once more with those names: a signature that holds there stands for the one of the
-  // same objects in keys (WaffleLayers.signed).
+  // ---- Copper signed while the board's objects had layer names in place of keys (WaffleLayers.asWritten). A board with
+  // such a signature is signed once more with those names: one that holds there stands for the one of the same objects in
+  // keys (WaffleLayers.signed, which also says when a signature is worth asking for).
   const signatureHolds=WaffleLayers.signed.holds;
+  // The signatures of the board as its files name the layers, or null when they name them by key. The rows with other
+  // names are copies made for this pass, and a part is signed with its footprint's names: nothing kept by row is read.
+  function* writtenSteps(doc,defs,options,chunk){
+    const project=copperProject(doc,options),written=WaffleLayers.asWritten(doc,defs,project);
+    return written&&(yield* polygonSignatureSteps(written.doc,written.defs,{...options,project,rules:written.rules(pourRules(doc,options)),asWritten:true,
+      area:undefined,keepBasis:undefined,keepItemHashes:undefined,itemHashes:undefined,mirrorSignatures:options.mirrorSignatures&&new WeakMap()},chunk));
+  }
   function* namedSteps(doc,defs,options,now,chunk){
-    if(options.signatureVersion===4||options.asWritten)return;
-    const stored=storedSignatures(doc.pcbDrawing),open=polygons(doc).flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]])
-      .filter(([id,signature])=>typeof signature==="string"&&WaffleLayers.signed.open(signature,now[id]));
-    const written=open.length?WaffleLayers.asWritten(doc,defs):null;if(!written)return;
-    const old=yield* polygonSignatureSteps(written.doc,written.defs,{...options,project:copperProject(doc,options),rules:pourRules(doc,options),asWritten:true,area:undefined,keepBasis:undefined,keepItemHashes:undefined,itemHashes:undefined},chunk);
-    for(const [id,signature] of open)WaffleLayers.signed.settle(signature,now[id],old[id]===signature);
+    if(options.signatureVersion===4||options.asWritten||!WaffleLayers.named(doc,defs,copperProject(doc,options)))return;
+    const {signed}=WaffleLayers,stored=storedSignatures(doc.pcbDrawing);
+    const all=polygons(doc).flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]]).filter(([,signature])=>typeof signature==="string");
+    const open=all.filter(([id,signature])=>signed.open(signature,now[id],doc)),old=open.length?yield* writtenSteps(doc,defs,options,chunk):null;
+    for(const [id,signature] of open)signed.settle(signature,now[id],old[id]===signature);
+    signed.release(doc,all.map(([,signature])=>signature));
   }
   // Copper signed by an earlier build is read before staleFromSignatures compares it.
   function* priorSignatureSteps(...a){yield* version4Steps(...a);yield* namedSteps(...a);}
@@ -9124,6 +9132,7 @@ globalThis.WafflePolygonPour=(()=>{
       const value=repoured.has(id)?signature:old[id];
       if(value!=null)next[id]=value;
     }
+    WaffleLayers.signed.made([doc.sourcePourSignature,...[...repoured].map(id=>result.signatures[id])],doc,defs,copperProject(doc,options));
     if(Object.keys(next).length){
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
     }else{
@@ -9789,6 +9798,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!ids.size)return false;
     const sigs=polygonSignatures(doc,defs,options),old=storedSignatures(d),next={...old};
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
+    WaffleLayers.signed.made([...ids].map(id=>sigs[id]),doc,defs,copperProject(doc,options));
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
     return true;
   }
@@ -9816,6 +9826,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(keep.length){
       const signatures=polygonSignatures(doc,defs,options),next={...storedSignatures(drawing)};
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
+      WaffleLayers.signed.made(keep.map(id=>signatures[id]),doc,defs,project);
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
       if(boardHeld&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
       if(importHeld&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.signature(base(),defs,project);
@@ -10527,6 +10538,7 @@ globalThis.WafflePolygonPour=(()=>{
           globalThis.WafflePourMarker.write(drawing,r.unverified);
           if(r.hasPours)drawing.pours=regions;else delete drawing.pours;
           if(r.stamp)doc.sourcePourSignature=r.stamp;else delete doc.sourcePourSignature;
+          WaffleLayers.signed.made([r.stamp,...r.ids.map(id=>r.drawing.pourSignatures?.[id])],doc,defs,project);
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           globalThis.WafflePCBPours?.release?.(previous,regions);
           globalThis.WaffleCanvasFast?.releasePours?.(previous,regions);

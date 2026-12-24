@@ -799,7 +799,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           else if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
           return dataOf(bytes);
         }
-        case "sameSettings": return codec.canonical(m.left) === codec.canonical(m.right);
+        case "sameSettings": { const written = settings => codec.canonical(globalThis.WaffleLayers.projectAsWritten(settings)); return written(m.left) === written(m.right); }
         case "draftOwners": {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
           const staged = plan(m), candidate = drafts.get(staged.token);
