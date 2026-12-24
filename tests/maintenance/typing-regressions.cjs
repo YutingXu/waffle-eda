@@ -104,7 +104,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   const keymap = globalThis.WaffleKeymap;
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
-    const bindings = [{key: "Mod+S", when: "", index: 0}];
+    const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
     const added = [];
     const api = {
       ...keymap,
