@@ -72,16 +72,21 @@ globalThis.WafflePrefsControls = (() => {
 
   async function importSettingsFile(file, {importSettings, guarded, set, report}) {
     const text = file.text ? await file.text() : new TextDecoder().decode(await file.arrayBuffer());
-    const result = importSettings(text);
+    let map = null;
+    const result = importSettings(text, {keys: found => { map = WaffleKeymap.readMap(found); return []; }});
+    if (map) {
+      const problems = await WaffleKeymap.importAsked(map);
+      if (problems) result.notes.push(...problems);
+      else { result.applied.splice(result.applied.indexOf("key map"), 1); result.skipped.push("key map (your shortcuts are kept)"); }
+    }
     const message = "Imported " + file.name + ": " + result.applied.join(", ") +
       (result.skipped.length ? " · skipped " + result.skipped.join(", ") : "") +
       (result.notes.length ? " · " + result.notes.join(" ") : "") +
       (result.held?.length ? " · left off: " + result.held.join(", ") : "");
     report(message);
-    if (!result.held?.length) return [];
+    if (!result.held?.length) return;
     const keys = await chooseHeld(result.held.map(key => [key, guarded[key]]));
     for (const key of keys) set(key, true);
-    return keys;
   }
 
   function enhance(container) {
@@ -101,6 +106,33 @@ globalThis.WafflePrefsControls = (() => {
       // A unit longer than a symbol (connections) gets the stepper's wider width, its word whole inside the field.
       if (unit?.textContent.length > 4) box.dataset.wide = "";
     }
+  }
+  // The shown page is drawn again when the keys change, and when a setting it shows changes by other means than its own
+  // controls: in another window, by a key, a menu or code. What is being pressed or typed on it is finished first. A page
+  // that keeps itself current is registered with `follows`.
+  function follow(main, {on, shown, shows, redraw}) {
+    const K = globalThis.WaffleKeymap, revision = () => K?.table().bindingRevision;
+    let keys = revision(), acting = false, pressed = false, typed = null, stale = false, timer = 0;
+    function draw() {
+      if (!shown()) { stale = false; return; }
+      if (pressed || typed || globalThis.WaffleSelectPopup?.isOpen()) return;
+      stale = false;
+      const {scrollTop} = main;
+      WaffleUIKit.keepFocus(main, redraw);
+      main.scrollTop = scrollTop;
+    }
+    const later = () => { stale = true; clearTimeout(timer); timer = setTimeout(draw, 30); };
+    for (const type of ["input", "change", "click"]) main.addEventListener(type, e => {
+      acting = true; setTimeout(() => { acting = false; }, 0);
+      typed = type === "input" && e.target.matches?.("input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea") ? e.target : null;
+    }, true);
+    main.addEventListener("pointerdown", () => { pressed = true; }, true);
+    for (const type of ["pointerup", "pointercancel", "keyup", "focusout"]) doc.addEventListener(type, () => {
+      if (type.startsWith("pointer")) pressed = false; else if (type === "focusout") typed = null;
+      if (stale) later();
+    }, true);
+    on(e => { const page = shown(); if (page && (e.remote || !acting && !pressed) && shows(page, e.key)) later(); });
+    K?.onChange(() => { const now = revision(); if (now !== keys) { keys = now; if (shown()) later(); } });
   }
   function makeMovable(dialog, handle) {
     const roundWithCSS = CSS.supports("top","round(1px,1px)");
@@ -147,5 +179,5 @@ globalThis.WafflePrefsControls = (() => {
       actions:[{label:WaffleI18n.text("Cancel", ["common"]), default:false}, {label:accept, variant:"danger", default:false}]});
     return (await warning.done) === accept ? t("prefs.restore.complete", {page}) : null;
   }
-  return Object.freeze({enhance, makeMovable, confirmDefaults, exportSettingsFile, importSettingsFile});
+  return Object.freeze({enhance, follow, makeMovable, confirmDefaults, exportSettingsFile, importSettingsFile});
 })();

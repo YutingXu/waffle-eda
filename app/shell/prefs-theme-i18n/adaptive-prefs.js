@@ -369,6 +369,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
       id: "adaptive",
       title: "Adaptive",
       order: 2.7,
+      follows: true,
       keywords: PAGE_KEYWORDS,
       render: (c, api) => renderPage(c, P, api)
     });

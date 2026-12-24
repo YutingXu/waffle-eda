@@ -140,6 +140,34 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
       await A.evaluate(() => { WaffleThemes.removeUser(WaffleThemes.list().find(t => t.name === "Mine 1").id); WaffleKeymap.resetAll(); WaffleClipHistory.rename(WaffleClipHistory.list("", true)[0].id, "renamed"); });
       await B.waitForFunction(() => !WaffleThemes.list().some(t => t.name === "Mine 1") && !WaffleKeymap.isModified("save") && WaffleClipHistory.list("", true).some(e => e.name === "renamed"));
     });
+    await test("what is open shows a change made in the other window, or by code in this one", async () => {
+      const shows = (page, selector, want, why) => page.waitForFunction(([s, want]) => { const n = document.querySelector(s); return !!n && String(n.type === "checkbox" ? n.checked : n.value ?? n.textContent) === want; }, [selector, String(want)], {timeout: 2500})
+        .catch(async () => assert.fail(why + ": " + selector + " shows " + await page.evaluate(s => { const n = document.querySelector(s); return n && (n.type === "checkbox" ? n.checked : n.value ?? n.textContent); }, selector) + ", not " + want));
+      await A.evaluate(() => { WaffleKeymap.setPreset("altium"); WafflePrefs.reset(["pcb.snapRadius", "checks.liveSeverity", "insights.enabled", "camera.minimap", "clipboard.size", "general.efficiency", "general.units", "pcb.viaDrill", "pcb.viaDiameter"]); }); await A.waitForTimeout(300);
+      const go = async id => { await A.evaluate(id => WafflePrefs.open(id), id); await A.waitForTimeout(500); };
+      // [page, control, key, value]: rows of the kit's and rows that a module builds itself, also of a section.
+      for (const [id, control, key, value] of [["general", "#prf-general-units", "general.units", "mil"], ["pcb", "#prf-pcb-snapRadius", "pcb.snapRadius", 12], ["pcb", "#prf-pcb-hud", "pcb.hud", true], ["checks", "#prf-checks-live-severity", "checks.liveSeverity", "real"],
+        ["insights", "#prf-insights-enabled", "insights.enabled", false], ["display", "#prf-energy-efficiency", "general.efficiency", "always"], ["routing", "#prf-routing-spaceCyclesCorner", "routing.spaceCyclesCorner", true]]) for (const [who, page] of [["the other window", B], ["this window's code", A]]) {
+        const start = await A.evaluate(key => WafflePrefs.get(key), key); await go(id); await A.locator(control).focus();
+        await page.evaluate(([key, value]) => WafflePrefs.set(key, value), [key, value]); await shows(A, control, value, who); assert.equal(await A.evaluate(s => document.activeElement === document.querySelector(s), control), true, control + " keeps the keyboard");
+        await page.evaluate(([key, start]) => start === undefined ? WafflePrefs.reset([key]) : WafflePrefs.set(key, start), [key, start]); await A.waitForTimeout(150);
+      }
+      // What is being typed stays, and is stored when it is done; the rest of the page follows then.
+      await go("pcb"); await A.locator("#prf-pcb-viaDiameter").focus(); await A.keyboard.press("ControlOrMeta+a"); await A.keyboard.type("0.95"); await B.evaluate(() => WafflePrefs.set("pcb.snapRadius", 14)); await A.waitForTimeout(250);
+      assert.equal(await A.locator("#prf-pcb-viaDiameter").inputValue(), "0.95", "the text being typed"); await A.keyboard.press("Tab"); await shows(A, "#prf-pcb-snapRadius", 14, "after the edit"); assert.equal(await A.evaluate(() => WafflePrefs.get("pcb.viaDiameter")), .95);
+      // The keys: the chooser in Preferences, the camera's list, Keyboard Shortcuts and the shortcut reference.
+      const camera = () => A.evaluate(() => [...document.querySelectorAll(".prf-page table")].map(t => t.textContent).join()), sheet = () => A.evaluate(() => document.querySelector(".kcs-body").textContent);
+      await go("keyboard"); await shows(A, "#prf-key-preset", "altium", "control"); await B.evaluate(() => WaffleKeymap.setPreset("kicad")); await shows(A, "#prf-key-preset", "kicad", "the key preset"); await A.evaluate(() => WaffleKeymap.setPreset("rts")); await shows(A, "#prf-key-preset", "rts", "by code");
+      await go("mouse"); const was = await camera(); assert.ok(was); await B.evaluate(() => WaffleKeymap.setPreset("modern")); for (let k = 0; k < 30 && await camera() === was; k++) await A.waitForTimeout(100); assert.notEqual(await camera(), was, "the camera keys"); await A.evaluate(() => WafflePrefs.close());
+      await A.evaluate(() => { WaffleKeymap.open({}); }); await A.waitForSelector(".keymap-dialog"); await shows(A, ".keymap-dialog select[aria-label='Key map preset']", "modern", "Keyboard Shortcuts"); await B.evaluate(() => WaffleKeymap.setPreset("altium")); await shows(A, ".keymap-dialog select[aria-label='Key map preset']", "altium", "Keyboard Shortcuts");
+      await A.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close())); await A.evaluate(async () => { (await WaffleLazy.need("WaffleVSKeys")).cheatsheet(); }); await shows(A, ".kcs-preset", "Altium-style (default)", "control"); const list = await sheet();
+      await B.evaluate(() => WaffleKeymap.setPreset("kicad")); await shows(A, ".kcs-preset", "KiCad-like", "the shortcut reference"); assert.notEqual(await sheet(), list);
+      // The start page of a first run: the answer that goes with the set.
+      await A.evaluate(() => { WaffleVSKeys.close(true); localStorage.removeItem("atrium.welcome.v1"); }); await A.evaluate(async () => { (await WaffleLazy.need("WaffleStartPage")).open(); });
+      const origin = want => A.waitForFunction(want => document.querySelector(".sp-coming input:checked")?.value === want, want, {timeout: 2500}).catch(async () => assert.fail("Coming from shows " + await A.evaluate(() => document.querySelector(".sp-coming input:checked")?.value) + ", not " + want));
+      await origin("kicad"); await B.evaluate(() => WaffleKeymap.setPreset("allegro")); await origin("allegro"); await A.evaluate(() => WaffleStartPage.close());
+      await A.evaluate(() => WaffleKeymap.setPreset("altium")); await A.waitForTimeout(300);
+    });
     await test("a theme that is only looked at", async () => {
       await A.evaluate(() => WaffleTheme.set({preset: "hc"}, {persist: false})); await B.evaluate(() => WaffleTheme.set({fontSize: 12})); await A.waitForTimeout(100);
       assert.equal(await A.evaluate(() => WaffleTheme.get().preset), "hc", "it stays while it is looked at"); assert.notEqual(await B.evaluate(() => WaffleTheme.get().preset), "hc");

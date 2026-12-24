@@ -242,13 +242,12 @@ globalThis.WafflePrefs = (() => {
     pages.sort((a, b) => a.order - b.order);
     return {dispose() { const k = pages.indexOf(page); if (k >= 0) pages.splice(k, 1); }};
   }
+  // Whether a page or its sections show a preference.
+  const shows = (page, key) => key === "general.efficiency" ? page.id === "display"
+    : [page, ...childPages(page.id)].some(p => p.resetKeys?.includes(key) ?? key.startsWith(p.id + "."));
   function resetPage(page) {
     if (!page) return;
-    const parts = [page, ...childPages(page.id)];
-    reset(Object.keys(values).filter(key => {
-      if (key === "general.efficiency") return page.id === "display";
-      return parts.some(p => p.resetKeys?.includes(key) ?? key.startsWith(p.id + "."));
-    }));
+    reset(Object.keys(values).filter(key => shows(page, key)));
     if (page.id === "appearance") globalThis.WaffleTheme?.reset?.();
     if (page.id === "keyboard") globalThis.WaffleKeymap?.setPreset?.("altium");
   }
@@ -344,8 +343,7 @@ globalThis.WafflePrefs = (() => {
     const file = el("input"); file.type = "file"; file.accept = "application/json,.json"; file.hidden = true;
     file.onchange = () => {
       const f = file.files?.[0]; file.value = "";
-      if (f) importSettingsFile(f, message => { render(); status(message); })
-        .then(keys => { if (keys.length) render(); }).catch(e => status(e.message, true));
+      if (f) importSettingsFile(f).catch(e => status(e.message, true));
     };
     const s = group(c, "Settings sync", {note: "Transfer preferences, shortcuts and layouts without secrets.",
       actions: [headAction("Export all settings…", exportAll), headAction("Import all settings…", () => file.click())]});
@@ -404,7 +402,7 @@ globalThis.WafflePrefs = (() => {
       {options: [["use", "Use the board's rules"], ["ask", "Ask"], ["keep", "Keep Waffle defaults"]], keywords: "import altium rules design rules source rules drc clearance"});
   }});
   registerPage({id: "routing", title: "Routing", order: 2.5, keywords: "route routing interactive corner style 45 90 arc any angle space shift+space altium pad entry snap glyph push shove drag reroute dynamic component", render: (c, api) => globalThis.WaffleRoutingPrefs(c, api)});
-  registerPage({id: "appearance", title: "Appearance", order: 3, keywords: "theme dark light accent density font motion canvas colour color", render(c) {
+  registerPage({id: "appearance", title: "Appearance", order: 3, follows: true, keywords: "theme dark light accent density font motion canvas colour color", render(c) {
     const T = globalThis.WaffleTheme, page = T?.appearancePage?.();
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
@@ -502,7 +500,7 @@ globalThis.WafflePrefs = (() => {
     for (const [n, x] of extras) out[n] = x.collect();
     return JSON.stringify(scrub(out), null, 2);
   }
-  function importSettings(text, {allow = []} = {}) {
+  function importSettings(text, {allow = [], keys = map => globalThis.WaffleKeymap.importJSON(map)} = {}) {
     let data;
     try { data = typeof text === "string" ? JSON.parse(text) : text; } catch { throw Error("This file is not valid JSON."); }
     // A preferences-only file (waffle-preferences.json, from older versions) imports too.
@@ -516,7 +514,7 @@ globalThis.WafflePrefs = (() => {
       applied.push("preferences");
     }
     if (data.theme) try { globalThis.WaffleTheme.importJSON(JSON.stringify(data.theme)); applied.push("appearance"); } catch (e) { skipped.push("appearance (" + e.message + ")"); }
-    if (data.keymap) try { const p = globalThis.WaffleKeymap.importJSON(data.keymap); applied.push("key map"); notes.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
+    if (data.keymap) try { notes.push(...keys(data.keymap)); applied.push("key map"); } catch (e) { skipped.push("key map (" + e.message + ")"); }
     if (data.layout && typeof data.layout === "object") {
       let n = 0;
       for (const [k, key] of Object.entries(LAYOUT)) if (k in data.layout) try { storage?.setItem(key, JSON.stringify(data.layout[k])); n++; } catch {}
@@ -538,21 +536,17 @@ globalThis.WafflePrefs = (() => {
       .then(controls => controls.exportSettingsFile(exportSettings(), {host:host(), status}))
       .catch(e => host()?.info?.(e.message));
   }
-  async function importSettingsFile(file, report) {
+  async function importSettingsFile(file) {
     const controls = await WaffleLazy.need("WafflePrefsControls");
-    return controls.importSettingsFile(file, {importSettings, guarded:GUARDED, set, report});
+    const report = message => { host()?.info?.(message); if (dialog?.open) { render(); status(message); } };
+    await controls.importSettingsFile(file, {importSettings, guarded:GUARDED, set, report});
   }
   async function importAll() {
     const h = host(), pick = globalThis.WaffleIO?.pickFile;
     if (!pick) { open("general"); return; }
     h?.info?.("Choose a Waffle settings file (.json)…");
     try {
-      const f = await pick([".json"]); if (!f) return;
-      const keys = await importSettingsFile(f, message => {
-        h?.info?.(message);
-        if (dialog?.open) { render(); status(message); }
-      });
-      if (keys.length && dialog?.open) render();
+      const f = await pick([".json"]); if (f) await importSettingsFile(f);
     } catch (e) { h?.info?.(e.message); }
   }
   // The VS Code theme and keybinding importer (vscode-theme.js) loads on first use.
@@ -613,6 +607,7 @@ globalThis.WafflePrefs = (() => {
       if (ui.controls) return;
       ui.controls = controls;
       controls.makeMovable(dialog, ui.head);
+      controls.follow(ui.main, {on, shows, redraw: render, shown: () => dialog.open && pages.find(p => p.id === current && !p.follows)});
       if (dialog.open) controls.enhance(ui.main);
     }, error => status(error.message, true));
   }
