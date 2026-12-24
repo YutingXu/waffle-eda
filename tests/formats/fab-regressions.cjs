@@ -254,6 +254,64 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.equal(ff(file(mixed, "-NonPlated-Flex2L.TXT")), "NonPlated,1,4,NPTH");
   assert.deepEqual(["GCT", "GCB", "GSTB", "GM15"].map(e => ff(file(out, "." + e))), ["Other,CoverlayTop", "Other,CoverlayBot", "Other,StiffenerBot", "OtherDrawing,BoardRegions"]);
   for (const f of out.files.filter(f => f.kind === "gerber")) assert.deepEqual(check(f.content).issues, [], f.name);
+  // The drill report measures a flex region's holes through its own stack.
+  assert.match(file(out, "-DrillReport.txt"), /Flex-Plated\.TXT[^]*?aspect ratio 5\.33:1 over 1\.6 mm\.[^]*Flex-Plated-Flex2L\.TXT[^]*?aspect ratio 0\.65:1 over 0\.195 mm\./);
+  // Artwork on Mechanical 15 keeps its file and the region drawing takes the next free one, which the notes and the file list name.
+  const mech = (id, layer) => ({id, kind: "graphic", layer, width: .2, points: [[1, 1], [9, 1]]});
+  doc.items.push(mech("m15", "Mechanical 15"), mech("m16", "Mechanical 16"));
+  const busy = F.build(p, doc, {date}), titles = Object.fromEntries(busy.files.map(f => [f.name, f.title]));
+  assert.equal(titles["Flex.GM15"], "Mechanical 15 (GM15)"); assert.equal(titles["Flex.GM16"], "Mechanical 16 (GM16)");
+  assert.match(titles["Flex.GM17"], /board regions and bend lines/); assert.match(file(busy, "-Fabrication-Readme.txt"), /Mechanical 17 \(GM17\) shows the region outlines/);
+  assert.equal(ff(file(busy, ".GM17")), "OtherDrawing,BoardRegions");
+  doc.items.splice(-2);
+  // Footprint artwork there is plotted on request only: the region drawing keeps its name and the request does not meet it.
+  p.library.push({id: "cy", name: "CY", footprint: {pads: [], shapes: [{layer: "Mechanical 15", width: .1, points: [[0, 0], [2, 0]]}]}});
+  doc.items.push({id: "u1", kind: "part", def: "cy", ref: "U1", x: 5, y: 5, angle: 0, layer: "Top", pinNets: {}});
+  const courtyard = F.build(p, doc, {date}), ticked = F.build(p, doc, {date, layers: {GM16: true}});
+  assert.match(courtyard.files.find(f => f.name === "Flex.GM15").title, /board regions/); assert.ok(!file(courtyard, ".GM16"));
+  assert.equal(ff(file(ticked, ".GM16")), "Other,Mechanical15"); assert.equal(ff(file(ticked, ".GM15")), "OtherDrawing,BoardRegions");
+  doc.items.pop(); p.library.pop();
+  // Two substacks of one name have a drill file each.
+  const twins = JSON.parse(JSON.stringify(doc)); twins.stackup.substacks[1].name = "Flex2L";
+  twins.items.push({id: "v3", kind: "via", x: 50, y: 10, diameter: .6, drill: .3, layer: "Multi", net: "S"});
+  assert.deepEqual(F.build({...p, documents: [twins]}, twins, {date}).files.map(f => f.name).filter(n => /-Plated.*TXT$/.test(n)), ["Flex-Plated.TXT", "Flex-Plated-Flex2L.TXT", "Flex-Plated-Flex2L-2.TXT"]);
+  // A name the stroke font cannot draw is reported.
+  assert.ok(!out.warnings.some(w => /stroke font/.test(w)));
+  const named = JSON.parse(JSON.stringify(doc)); named.stackup.regions[0].name = "\u67d4\u6027";
+  assert.ok(F.build({...p, documents: [named]}, named, {date}).warnings.some(w => /^Characters missing from the stroke font/.test(w)));
+  // The notes stand under the board, flush left and no wider than it.
+  const block = out.model.layers.get("Rigid-flex regions").filter(f => f.text && f.points[0][1] > 21).flatMap(f => f.points);
+  assert.ok(block.length > 1000 && Math.min(...block.map(q => q[0])) >= -.1 && Math.max(...block.map(q => q[0])) <= 60);
+}
+// ---- A flex board without a solder mask has no mask file; asked for one, it shows the coverlay openings. ----
+{
+  const S = WaffleStackup, {p, pcb} = board("FPC"), cu = S.preset(2).layers.filter(S.isCopper);
+  pcb.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], cu)});
+  pcb.items.push({id: "p1", kind: "pad", number: "1", x: 5, y: 6, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "A"},
+    {id: "win", kind: "graphic", layer: "Top mask", width: .5, points: [[20, 10], [30, 10]]}, {id: "word", kind: "label", layer: "Top mask", text: "GND", x: 20, y: 20, size: 1});
+  const out = F.build(p, pcb, {date}), readme = file(out, "-Fabrication-Readme.txt");
+  assert.ok(!file(out, ".GTS") && !file(out, ".GBS") && file(out, ".GCT") && file(out, ".GCB"));
+  assert.match(readme, /No solder mask on top and bottom: no solder mask file is supplied/); assert.doesNotMatch(readme, /Solder mask and paste expansion|Vias tented/);
+  assert.ok(out.warnings.some(w => /Text on a solder mask layer is not cut into the coverlay/.test(w)));
+  const asked = F.build(p, pcb, {date, coverlayMask: true}), mask = parseGerber(file(asked, ".GTS"));
+  assert.ok(file(asked, ".GBS")); assert.deepEqual(check(file(asked, ".GTS")).issues, []);
+  assert.match(file(asked, "-Fabrication-Readme.txt"), /the solder mask files show the coverlay openings/);
+  assert.equal(asked.model.flex.coverOpenings.Top.length, 2, "the pad and the drawn window"); assert.ok(mask);
+  // One side may have a mask and the other a coverlay.
+  pcb.stackup = {...pcb.stackup, layers: [...pcb.stackup.layers.slice(0, -1), {type: "Solder Mask", name: "Bottom Solder", material: "PSR", thickness: .01}]};
+  const half = F.build(p, pcb, {date});
+  assert.ok(!file(half, ".GTS") && file(half, ".GBS") && file(half, ".GCT") && !file(half, ".GCB"));
+  // Rigid boards keep both files.
+  delete pcb.stackup; assert.ok(["GTS", "GBS"].every(e => file(F.build(p, pcb, {date, coverlayMask: true}), "." + e)));
+}
+// ---- Mechanical and laser vias of one span that are both filled have a fill file each. ----
+{
+  const {p, pcb} = board("Fill");
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
+  const via = (id, x, more) => ({id, kind: "via", x, y: 5, diameter: .4, drill: .1, net: "A", fromLayer: "Top", toLayer: "Inner 1", ipc4761: "VII", ...more});
+  pcb.items.push(via("a", 5, {microvia: true}), via("b", 10, {microvia: false}));
+  const out = F.build(p, pcb, {date, viaFill: true}), names = out.files.map(f => f.name.toLowerCase());
+  assert.equal(new Set(names).size, names.length); assert.equal(names.filter(n => /-viafill/.test(n)).length, 2);
 }
 // ---- The drill report names the origin the NC drill files use (drillOrigin), not the Gerber one.
 {

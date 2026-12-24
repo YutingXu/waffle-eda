@@ -647,6 +647,16 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
     assert.deepEqual(X.check(outS.content).errors, []);
     const ownXs = child(all(own, "Contour")[0], "Polygon").children.map(q => +q.attrs.x);
     assert.equal(Math.max(...ownXs) - Math.min(...ownXs), 5);
+    // Each stiffener names a Spec with its name, material and thickness, in both revisions. A flex board without a solder mask has no mask layer.
+    fpcb.stackup.stiffeners.push({id: "s2", name: "Tail", side: "Top", material: "FR-4", thickness: 0.4, points: [[12, 2], [17, 2], [17, 10], [12, 10]]});
+    WaffleStackup.touch(fpcb);
+    for (const revision of ["B", "C"]) {
+      const o = X.build(fp, fpcb, {date, origin: "absolute", revision}), t = X.parse(o.content);
+      assert.deepEqual(X.check(o.content).errors, []);
+      const sets = all(all(t, "LayerFeature").find(n => n.attrs.layerRef === "STIFFENER_TOP"), "Set"), specs = new Map(all(t, "Spec").map(n => [n.attrs.name, all(n, "Property").map(q => q.attrs.text)]));
+      assert.deepEqual(sets.map(n => specs.get(child(n, "SpecRef").attrs.id)), [["STIFFENER_NAME=Tail", "Polyimide", "STIFFENER_THICKNESS_MM=0.2"], ["STIFFENER_NAME=Tail", "FR-4", "STIFFENER_THICKNESS_MM=0.4"]]);
+      assert.ok(!all(t, "Layer").some(n => /^SOLDERMASK/.test(n.attrs.name)), "no mask layer in revision " + revision);
+    }
   }
 
   // Finding 8c: check() rejects Rev C-only features in Rev B, invalid Color RGB, Package height<=0, and duplicate IDs/names.

@@ -175,7 +175,7 @@ globalThis.WaffleFabPresets = (() => {
     const L = {};
     for (const [k, x] of Object.entries(p.limits)) L[k] = val(x);
     L.layers = p.layers;
-    L.thickness = val(p.build?.thickness);
+    L.thickness = val(p.build?.thickness); L.material = val(p.build?.material);
     L.minSize = val(p.board?.minSize); L.maxSize = val(p.board?.maxSize);
     for (const [k, x] of Object.entries(p.capabilities || {})) L[k] = val(x);
     L.preset = p.id; L.name = p.name; L.vendor = p.vendor;

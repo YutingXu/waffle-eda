@@ -2,7 +2,7 @@
 // Rigid-flex: substacks, board regions, bend lines, rigid-flex DRC, fab layers,
 // impedance profiles through the rules resolver, and key remapping.
 const assert=require("node:assert/strict");
-for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","polygon-pour","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const close=(a,b,eps=1e-9,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" vs "+b);
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
@@ -127,7 +127,7 @@ const doc=board(),defs=new Map();
   assert.deepEqual(fab.layers.map(l=>[l.ext,l.fileFunction]),[["GCT","Other,CoverlayTop"],["GCB","Other,CoverlayBot"],["GSTB","Other,StiffenerBot"],["GM15","OtherDrawing,BoardRegions"]]);
   const top=fab.layers[0];assert.equal(top.features.length,2,"one coverlay region per flex region");
   assert.ok(top.features.some(f=>f.rings.length>1),"pad openings cut the coverlay");
-  assert.ok(fab.layers[3].features.length>3&&fab.layers[3].labels.length===4+fab.notes.length);
+  assert.ok(fab.layers[3].features.length>3&&fab.layers[3].labels.length===5,"a label for each region, bend line and stiffener");
   const {F5}=require("../support/a1-geometry.cjs"), witness=[24+F5.witness[0],10+F5.witness[1]];
   const pcbItems=doc.items;
   for(const shape of ["oblong","ellipse"]){
@@ -139,8 +139,8 @@ const doc=board(),defs=new Map();
   doc.items=pcbItems;
   // Fabrication notes: build-ups, the bend with its IPC-2223 minimum, coverlay and stiffener.
   const notes=fab.notes.join("\n");
-  assert.match(notes,/^RIGID-FLEX FABRICATION NOTES/);assert.match(notes,/Flex build-up "Flex"/);assert.match(notes,/Bend B1: 90 deg, inside radius 0.5 mm, static \(IPC-2223 minimum/);
-  assert.match(notes,/Coverlay on top and bottom/);assert.match(notes,/Stiffeners: Bottom FR-4 0.3 mm/);
+  assert.match(notes,/^RIGID-FLEX FABRICATION NOTES/);assert.match(notes,/Flex build-up "Flex"/);assert.match(notes,/Bend B1: 90 deg toward the top side, inside radius 0.5 mm, static \(IPC-2223 minimum/);
+  assert.match(notes,/Coverlay on top and bottom/);assert.match(notes,/Stiffeners: S1 .* on the bottom side, FR-4, 0.3 mm/);
   assert.deepEqual(RF.fabNotes(A.sheet("pcb","none"),lib),[]);
   console.log("rigid-flex DRC "+ms.toFixed(1)+" ms");
 }
@@ -174,7 +174,7 @@ const doc=board(),defs=new Map();
   // Fabrication: coverlay on both sides, the stiffener's own outline, notes.
   let fab=RF.fabLayers(flex,lib);
   assert.deepEqual(fab.layers.map(l=>l.ext),["GCT","GCB","GSTB","GM15"]);assert.deepEqual(fab.layers[2].features[0].points,s.points);
-  assert.match(fab.notes.join("\n"),/^FLEX FABRICATION NOTES/);assert.match(fab.notes.join("\n"),/Bottom Polyimide 0.2 mm, Tail/);
+  assert.match(fab.notes.join("\n"),/^FLEX FABRICATION NOTES/);assert.match(fab.notes.join("\n"),/Stiffeners: S1 Tail on the bottom side, Polyimide, 0.2 mm/);
   assert.equal(fab.layers[0].features[0].rings.length,3,"one opening per pad");
   // The openings are 0.1 mm apart: too thin a web, until a shape on the solder mask layer gangs them.
   assert.deepEqual(found(["flexBuild"]).filter(v=>v.endsWith("J1")),["flexBuild:J1"]);
@@ -193,6 +193,76 @@ const doc=board(),defs=new Map();
   assert.match(out.notes.join("\n"),/Not evaluated: Region Layer Availability, .*Minimum Bend Radius/);
   assert.ok(!R.drc(flex,lib,R.create()).notes.some(n=>/not evaluated|no bend to check/.test(n)));
   RF.removeBend(flex,"b");assert.match(R.drc(flex,lib,R.create()).notes.join("\n"),/no bend lines.*Bend Zone Components, Bend Line Crossing, Minimum Bend Radius/);
+}
+// Coverlay openings against a point test: pads and vias at any angle, on the board and in parts, mirrored or not, and lines
+// and shapes drawn on the solder mask layer, overlapping each other. A coverlay is there where nothing opens it, and
+// the mask film a flex board has instead shows the same openings.
+{
+  let seed=20261118;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;},span=(a,b)=>a+(b-a)*rnd(),pick=l=>l[Math.floor(rnd()*l.length)];
+  const cross=(ring,x,y)=>{let n=0;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [ax,ay]=ring[i],[bx,by]=ring[j];if(ay>y!==by>y&&x<(bx-ax)*(y-ay)/(by-ay)+ax)n++;}return n;};
+  const pairs=r=>r[0]?.length?r:Array.from({length:r.length/2},(_,i)=>[r[2*i],r[2*i+1]]),grow=.1,near=.012;
+  let open=0,both=0,covered=0;
+  for(let round=0;round<12;round++){
+    const flex=A.sheet("pcb","FPC");flex.outline=[[0,0],[30,0],[30,20],[0,20]];
+    flex.stackup=S.normalize({version:1,main:{name:"FPC",flex:true},layers:S.flexLayers(["Top","Bottom"],S.preset(2).layers.filter(S.isCopper))});
+    const shape=()=>{const round=rnd()<.4,w=span(.5,3);return {w,h:round?w:span(.5,3),shape:round?"round":"rect"};},pads=[0,1,2].map(k=>({number:String(k+1),x:span(-3,3),y:span(-3,3),angle:span(0,360),...shape()}));
+    const def={id:"fp",name:"FP",footprint:{pads,shapes:[]}},lib=new Map([["fp",def]]),wanted={Top:[],Bottom:[]};
+    // Distance outside a land in its own frame, within the frame of its part, which may be mirrored.
+    const land=(p,part)=>(x,y)=>{
+      let q=[x,y];
+      for(const f of part?[part,p]:[p]){const a=-(f.angle||0)*Math.PI/180,dx=q[0]-f.x,dy=q[1]-f.y;q=[dx*Math.cos(a)-dy*Math.sin(a),dx*Math.sin(a)+dy*Math.cos(a)];if(f===part&&part.mirror)q[0]=-q[0];}
+      if(p.shape==="round")return Math.hypot(...q)-p.w/2-grow;
+      const ox=Math.abs(q[0])-p.w/2,oy=Math.abs(q[1])-p.h/2;return ox<=0&&oy<=0?-grow+Math.max(ox,oy):Math.hypot(Math.max(0,ox),Math.max(0,oy))-grow;
+    };
+    for(const layer of ["Top","Bottom"]){const part={id:"U"+layer,kind:"part",def:"fp",ref:"U",value:"",x:span(5,25),y:span(5,15),angle:pick([0,90,33]),layer,...(rnd()<.5&&{mirror:true}),pinNets:{}};flex.items.push(part);for(const p of pads)wanted[layer].push(land(p,part));}
+    for(let i=0;i<4;i++){const p={id:"p"+i,kind:"pad",number:"",x:span(2,28),y:span(2,18),angle:span(0,360),layer:pick(["Top","Bottom"]),...shape()};flex.items.push(p);wanted[p.layer].push(land(p));}
+    for(const side of ["Top","Bottom"]){
+      const a=[span(2,28),span(2,18)],b=[span(2,28),span(2,18)],w=span(.2,1.5);
+      flex.items.push({id:"line"+side,kind:"graphic",layer:side+" mask",width:w,points:[a,b]});
+      wanted[side].push((x,y)=>{const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));return Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)-w/2;});
+      // A ganged opening, drawn either way round.
+      const [bx,by]=[span(2,26),span(2,16)],box=[[bx,by],[bx+3,by],[bx+3,by+2],[bx,by+2]];
+      flex.items.push({id:"gang"+side,kind:"graphic",layer:side+" mask",fill:true,closed:true,points:rnd()<.5?box:box.slice().reverse()});
+      wanted[side].push((x,y)=>Math.max(Math.abs(x-bx-1.5)-1.5,Math.abs(y-by-1)-1));
+    }
+    flex.items.push({id:"tented",kind:"via",x:span(2,28),y:span(2,18),diameter:.6,drill:.3,layer:"Multi",net:"S"});
+    const bare={id:"open",kind:"via",x:span(2,28),y:span(2,18),diameter:.8,drill:.3,layer:"Multi",net:"S",tent:{top:false,bottom:false}};flex.items.push(bare);
+    for(const side of ["Top","Bottom"])wanted[side].push((x,y)=>Math.hypot(x-bare.x,y-bare.y)-bare.diameter/2-grow);
+    const fab=RF.fabLayers(flex,lib);
+    for(const side of ["Top","Bottom"]){
+      const film=fab.layers.find(l=>l.key===side+" coverlay").features.flatMap(f=>f.rings.map(pairs)),mask=fab.coverOpenings[side].map(f=>f.points);
+      for(let i=0;i<250;i++){
+        const by=pick(flex.items),[cx,cy]=by.points?.[0]||[by.x,by.y],x=i%2?span(.1,29.9):cx+span(-3,3),y=i%2?span(.1,19.9):cy+span(-3,3);
+        if(!(x>.05&&x<29.95&&y>.05&&y<19.95))continue;
+        const d=wanted[side].map(f=>f(x,y));
+        if(d.some(v=>Math.abs(v)<near))continue;
+        const hit=d.filter(v=>v<0).length;
+        if(hit)open++;else covered++;if(hit>1)both++;
+        const at="round "+round+" "+side+" "+x.toFixed(3)+","+y.toFixed(3)+" under "+hit+" openings";
+        assert.equal(film.reduce((n,r)=>n+cross(r,x,y),0)%2===1,!hit,"coverlay, "+at);
+        assert.equal(mask.some(r=>cross(r,x,y)%2===1),hit>0,"mask film, "+at);
+      }
+    }
+  }
+  assert.ok(open>200&&both>40&&covered>1000,"the points meet openings, overlaps and coverlay: "+[open,both,covered]);
+}
+// What a person at the fab reads: the fold side of each bend, a panel's mirrored board, and regions that do not cover the board.
+{
+  const d=board();for(const x of [20,40])S.splitRegion(d,{a:[x,0],b:[x,20]});S.assignStack(d,RF.regionAt(d,[30,10]).id,"flex");
+  RF.addBend(d,{a:[25,0],b:[25,20],angle:90,radius:1,name:"Up"});RF.addBend(d,{a:[35,20],b:[35,0],angle:-90,radius:1,name:"Down"});
+  const fab=RF.fabLayers(d,new Map()),notes=fab.notes.join("\n"),labels=fab.layers.at(-1).labels.map(l=>l.text).join("\n");
+  assert.deepEqual(fab.warnings,[]);
+  assert.match(notes,/Bend Up: 90 deg toward the top side/);assert.match(notes,/Bend Down: 90 deg toward the bottom side/);assert.match(labels,/^Up.* to the top/m);assert.match(labels,/^Down.* to the bottom/m);
+  // The fold agrees with the 3D model: a positive angle lifts the part toward the top side.
+  const back=RF.fabNotes(d,new Map(),fab.resolved,null,{mirror:true,board:"Arm (_2)",drawing:17}).join("\n");
+  assert.match(back,/^RIGID-FLEX FABRICATION NOTES - Arm \(_2\)/);assert.match(back,/Bend Up: 90 deg toward the bottom side/);assert.match(back,/Mechanical 17 \(GM17\)/);
+  // A label stays on the board, clear of the others.
+  const boxes=fab.layers.at(-1).labels.map(l=>{const half=Array.from(l.text).length*l.size/2,t=l.angle*Math.PI/180,w=Math.abs(Math.cos(t))*half+Math.abs(Math.sin(t))*l.size/2,h=Math.abs(Math.sin(t))*half+Math.abs(Math.cos(t))*l.size/2;return [l.at[0]-w,l.at[1]-h,l.at[0]+w,l.at[1]+h];});
+  boxes.forEach((a,i)=>{assert.ok(a[0]>=0&&a[1]>=0&&a[2]<=60&&a[3]<=20,"label "+i+" is on the board");boxes.forEach((b,j)=>assert.ok(j<=i||a[2]<=b[0]||b[2]<=a[0]||a[3]<=b[1]||b[3]<=a[1],"labels "+i+" and "+j+" are apart"));});
+  const far=JSON.parse(JSON.stringify(d));far.stackup.regions.push({id:"far",name:"Far",stack:"flex",points:[[100,0],[110,0],[110,10],[100,10]]});
+  assert.match(RF.fabLayers(far,new Map()).warnings.join("\n"),/Board regions cover .*1 outside the outline/);
+  const over=JSON.parse(JSON.stringify(d));over.stackup.regions.push({id:"twice",name:"Twice",stack:"main",points:[[2,2],[10,2],[10,10],[2,10]]});
+  assert.match(RF.fabLayers(over,new Map()).warnings.join("\n"),/1 overlapping pair/);
 }
 // Regions follow the board outline: split lines run on to the new edge and every piece keeps its region.
 {

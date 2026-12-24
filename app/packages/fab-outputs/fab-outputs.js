@@ -216,6 +216,46 @@ globalThis.WaffleFabOutputs = (() => {
   }
 
   // ---------------------------------------------------------------------------
+  // Flex boards (rigid-flex.js fabLayers).
+  // The region drawing is Mechanical 15, or the next number no board uses when the board plots its own
+  // artwork there. Footprint-only artwork on that layer is plotted on request and gives way (gerberLayers).
+  function regionDrawingNumber(layers, optIn) {
+    let n = 15;
+    if (layers.has("Mechanical 15") && !optIn.has("Mechanical 15")) while (layers.has("Mechanical " + n)) n++;
+    return n;
+  }
+  // Labels (rigid-flex.js drawingLabels) and the notes as a block under `box`, as strokes marked
+  // {text: true}. Notes wrap to the width of the box, and to at least 50 characters. A stroke font
+  // character is as wide as it is high.
+  function drawingText(labels, notes, box, note) {
+    const out = [];
+    let missing = 0;
+    const put = (text, at, angle, size, align) => {
+      const drawn = strokeText(text, at, angle, size, align);
+      missing += drawn.unsupported;
+      for (const points of drawn.strokes) out.push({t: "stroke", points, width: size * .12, fn: null, text: true});
+    };
+    for (const {text, at: [x, y], angle, size} of labels) {
+      // The stroke font is placed on its baseline, half a character under the middle of the letters.
+      const turn = angle * Math.PI / 180;
+      put(text, [x - Math.sin(turn) * size / 2, y + Math.cos(turn) * size / 2], angle, size, "center");
+    }
+    const size = .8, columns = Math.max(50, Math.floor((box[2] - box[0]) / size));
+    let y = box[3] + 4;
+    for (const line of notes) {
+      let row = line.startsWith(" ") ? "   " : "";
+      const flush = () => { put(row, [box[0], y], 0, size, "left"); y += 1.5; };
+      for (const word of line.trim().split(" ")) {
+        const next = row + (row.trim() ? " " : "") + word;
+        if (row.trim() && Array.from(next).length > columns) { flush(); row = "   " + word; } else row = next;
+      }
+      flush();
+    }
+    if (missing) note("Characters missing from the stroke font were plotted as \"?\".", missing);
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
   // Board analysis. Produces plot features per layer, drill hits and
   // component placement data. Independent of output units and expansions.
   const PLOT_ORDER = ["Top", "Bottom", "Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste"];
@@ -749,11 +789,12 @@ globalThis.WaffleFabOutputs = (() => {
     const extents = outline.length ? A.bounds(outline) : A.docBounds(doc, defs);
     // Rigid-flex (rigid-flex.js): coverlay and stiffener layers and the region drawing.
     let flex = null;
-    try { flex = globalThis.WaffleRigidFlex?.fabLayers?.(doc, defs, {project}) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
-    if (flex) for (const L of flex.layers) {
-      const features = [...L.features];
-      for (const lb of L.labels || []) for (const pts of strokeText(lb.text, lb.at, lb.angle, lb.size, "center").strokes) features.push({t: "stroke", points: pts, width: lb.size * .12, fn: null, ...(lb.note && {note: true})});
-      layers.set(L.key, features);
+    const {unreadable: reason} = globalThis.WaffleStackup || {}, unreadable = reason?.(doc);
+    if (unreadable) note("The layer stack could not be read, so nothing in these outputs shows its flex regions, coverlay or stiffeners: " + unreadable);
+    try { flex = globalThis.WaffleRigidFlex?.fabLayers?.(doc, defs, {project, drawing: regionDrawingNumber(layers, optInMechanical)}) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
+    if (flex) {
+      for (const L of flex.layers) layers.set(L.key, L.labels ? [...L.features, ...drawingText(L.labels, flex.notes, extents || [0, 0, 0, 0], note)] : L.features);
+      for (const w of flex.warnings) note(w);
     }
     // HDI and via construction notes (viastack.js): [] for boards with through vias only.
     let hdi = [];
@@ -811,11 +852,19 @@ globalThis.WaffleFabOutputs = (() => {
       const info = layerInfoOf(model, L.key);
       if (info?.fileFunction && /^(Legend|Soldermask|Paste),(Top|Bot)$/.test(info.fileFunction)) { L.fileFunction = info.fileFunction; L.polarity = info.filePolarity || L.polarity; }
     }
+    // The mask film of a side without a solder mask is plotted on request and shows the coverlay openings.
+    for (const [side, features] of Object.entries(model.flex?.coverOpenings || {})) Object.assign(list.find(L => L.key === side + " mask"), {title: side + " Solder (coverlay openings)", optIn: true, cover: true, features});
     for (const L of model.extraLayers || []) list.push({...L});
-    for (const k of model.layers.keys()) if (/^Mechanical \d+$/.test(k)) list.push({key: k, ext: "GM" + k.slice(11), title: k, group: "Mechanical",
-      fileFunction: "Other,Mechanical" + k.slice(11), polarity: "Positive", optIn: model.optInMechanical?.has(k)});
+    // Two films never share a file name: the region drawing's number is taken first.
+    const taken = new Set([...list, ...model.flex?.layers || []].map(L => L.ext)), mechanical = [...model.layers.keys()].filter(k => /^Mechanical \d+$/.test(k)), own = new Set(mechanical.map(k => "GM" + k.slice(11)));
+    for (const k of mechanical) {
+      let ext = "GM" + k.slice(11);
+      if (taken.has(ext)) for (let n = 16; taken.has(ext) || own.has(ext); n++) ext = "GM" + n;
+      taken.add(ext);
+      list.push({key: k, ext, title: k, group: "Mechanical", fileFunction: "Other,Mechanical" + k.slice(11), polarity: "Positive", optIn: model.optInMechanical?.has(k)});
+    }
     for (const L of model.flex?.layers || []) list.push({key: L.key, ext: L.ext, title: L.title, group: L.group, fileFunction: x2(L.fileFunction), polarity: L.polarity});
-    for (const l of list) l.count = l.key === "outline" ? (model.outline.length ? 1 : 0) : model.layers.get(l.key)?.length || 0;
+    for (const l of list) l.count = l.key === "outline" ? (model.outline.length ? 1 : 0) : (l.features || model.layers.get(l.key))?.length || 0;
     return list;
   }
   const defaults = () => ({
@@ -1453,7 +1502,7 @@ globalThis.WaffleFabOutputs = (() => {
     for (const h of model.drills) {
       const through = h.span[0] === 0 && h.span[1] === last, g = regionOf(h);
       const key = (h.backdrill ? "BackDrill-" + h.backdrill + "-" + h.span.join("-") : h.laser ? "Microvia-" + h.span.join("-") : !h.plated ? "NonPlated" : through ? "Plated" : "Plated-" + h.span.join("-")) + (g ? "@" + g.stack : "");
-      if (!groups.has(key)) groups.set(key, {key, plated: h.plated, span: h.plated || h.backdrill ? h.span : [0, last], hits: [], backdrill: h.backdrill, laser: h.laser, region: g ? {stack: g.stack, name: g.stackName, copper: g.copper} : null});
+      if (!groups.has(key)) groups.set(key, {key, plated: h.plated, span: h.plated || h.backdrill ? h.span : [0, last], hits: [], backdrill: h.backdrill, laser: h.laser, region: g ? {stack: g.stack, name: g.stackName, copper: g.copper, layers: g.layers, thickness: g.thickness} : null});
       groups.get(key).hits.push(h);
     }
     // The layer stack's drill pair for each span (name, kind, defined).
@@ -1466,7 +1515,20 @@ globalThis.WaffleFabOutputs = (() => {
     }
     // A substack's files sort with their kind: the key carries "@stack" after it.
     const order = k => (k = k.split("@")[0]) === "Plated" ? 0 : k === "NonPlated" ? 3 : k.startsWith("BackDrill") ? 2 : 1;
-    return [...groups.values()].sort((a, b) => order(a.key) - order(b.key) || a.span[0] - b.span[0] || a.span[1] - b.span[1] || !!a.region - !!b.region);
+    return nameDrillFiles(model, [...groups.values()].sort((a, b) => order(a.key) - order(b.key) || a.span[0] - b.span[0] || a.span[1] - b.span[1] || !!a.region - !!b.region));
+  }
+  // What each group adds to the board's name in its drill file name. Two groups never get the same one:
+  // substacks may share a name, and mechanical and laser vias of one span may both be filled.
+  function nameDrillFiles(model, groups) {
+    const seen = new Set();
+    for (const g of groups) {
+      const base = g.key.split("@")[0], kind = g.viaFill ? "ViaFill" : g.backdrill ? "BackDrill" : g.laser ? "Microvia" : base === "Plated" || base === "NonPlated" ? base : "Plated";
+      const name = (kind === base ? kind : kind + "-" + shortLayer(model.stack[g.span[0]]) + "-" + shortLayer(model.stack[g.span[1]])) + (g.region ? "-" + baseName(g.region.name).replace(/\s+/g, "") : "");
+      g.fileKind = kind; g.fileTag = name;
+      for (let n = 2; seen.has(g.fileTag.toLowerCase()); n++) g.fileTag = name + "-" + n;
+      seen.add(g.fileTag.toLowerCase());
+    }
+    return groups;
   }
   // Optional via-fill files (options.viaFill): a copy of the plugged or filled vias'
   // holes (IPC-4761 Type III-VII) per drill span, for the fabricator's fill program.
@@ -1478,7 +1540,7 @@ globalThis.WaffleFabOutputs = (() => {
       const hits = g.hits.filter(h => h.via && h.ipc && FILLED.test(h.ipc));
       if (hits.length) out.push({...g, key: "ViaFill-" + g.key, hits, viaFill: true});
     }
-    return out;
+    return nameDrillFiles(model, out);
   }
   const shortLayer = l => l === "Top" ? "TOP" : l === "Bottom" ? "BOT" : "IN" + PCB.index(l);
   // X2 file function of a drill file. Back-drills are non-plated blind drills
@@ -1565,10 +1627,7 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // Drill files in plan order with their names, as plan() lists them.
   function drillFileName(model, g, o) {
-    const board = stemOf(model, o), pair = shortLayer(model.stack[g.span[0]]) + "-" + shortLayer(model.stack[g.span[1]]);
-    const base = g.key.split("@")[0], kind = g.viaFill ? "ViaFill" : g.backdrill ? "BackDrill" : g.laser ? "Microvia" : base === "Plated" || base === "NonPlated" ? base : "Plated";
-    const suffix = (kind === base ? kind : kind + "-" + pair) + (g.region ? "-" + baseName(g.region.name).replace(/\s+/g, "") : "");
-    return {name: board + "-" + suffix + ".TXT", kind, base};
+    return {name: stemOf(model, o) + "-" + g.fileTag + ".TXT", kind: g.fileKind, base: g.key.split("@")[0]};
   }
 
   // ---------------------------------------------------------------------------
@@ -1737,18 +1796,26 @@ globalThis.WaffleFabOutputs = (() => {
     const S = globalThis.WaffleStackup;
     let thickness = null;
     try { thickness = S?.thickness?.(model.doc, model.defs, model.physicalStack) ?? null; } catch { thickness = null; }
+    // The copper a span starts and ends on, {z, thickness}: in a region of another substack, the first and
+    // last of the span's layers that substack has.
+    const ends = g => {
+      if (!g.region) return [g.span[0], g.span[1]].map(i => layerInfoOf(model, model.stack[i]));
+      const keys = model.stack.slice(g.span[0], g.span[1] + 1), rows = g.region.layers.filter(l => keys.includes(l.key)).map(l => ({z: l.z0, thickness: l.thickness}));
+      return [rows[0], rows.at(-1)];
+    };
     const depth = g => {
-      const a = layerInfoOf(model, model.stack[g.span[0]]), b = layerInfoOf(model, model.stack[g.span[1]]);
+      const [a, b] = ends(g);
       return a && b && Number.isFinite(a.z) && Number.isFinite(b.z) ? b.z + (b.thickness || 0) - a.z : null;
     };
     const dielectric = g => {
-      const a = layerInfoOf(model, model.stack[g.span[0]]), b = layerInfoOf(model, model.stack[g.span[1]]);
+      const [a, b] = ends(g);
       return a && b && Number.isFinite(a.z) && Number.isFinite(b.z) ? b.z - a.z - (a.thickness || 0) : depth(g);
     };
     const L = ["Drill report for " + model.doc.name, "Generated by Waffle " + VERSION + " on " + isoDate(o.date), "",
       "Units: " + (unit === "mm" ? "millimetres" : "inches") + ". Coordinates: " + originText(model, drillFrame(o), 2) + ", viewed from the top, Y up.",
       "Copper layers (top to bottom): " + model.stack.map((l, i) => "L" + (i + 1) + " " + PCB.name(l)).join(", ") + ".",
-      ...(thickness > 0 ? ["Board thickness: " + trim(thickness, 3) + " mm (layer stack)."] : []), ""];
+      ...(thickness > 0 ? ["Board thickness: " + trim(thickness, 3) + " mm (layer stack)."] : []),
+      ...[...new Map((model.flex?.resolved?.regions || []).filter(g => g.stack !== "main").map(g => [g.stack, "Thickness in " + g.stackName + ": " + trim(g.thickness, 3) + " mm."])).values()], ""];
     const groups = [...new Set(rows.map(r => r.group))];
     const sourceDrill = p.sourceDrill === undefined ? sourceDrillLayout(model) : p.sourceDrill;
     const drawingSymbol = r => {
@@ -1768,7 +1835,7 @@ globalThis.WaffleFabOutputs = (() => {
         "  " + "Tool".padEnd(6) + ("Size (" + unit + ")").padEnd(sizeW) + "Hits".padEnd(7) + "Plated".padEnd(8) + "Use".padEnd(26) + "Symbol");
       for (const r of mine) L.push("  " + r.tool.code.padEnd(6) + (r.sizeLabel || r.tool.label).padEnd(sizeW) + String((r.hits || r.tool.hits).length).padEnd(7) + (g.plated ? "yes" : "no").padEnd(8) + r.tool.use.padEnd(26) + drawingSymbol(r));
       // Laser microvias: IPC-2226 aspect ratio is the dielectric depth over the hole.
-      const d = g.laser ? dielectric(g) : g.plated ? (g.span[0] === 0 && g.span[1] === last && thickness > 0 ? thickness : depth(g)) : null, hole = unit === "mm" ? smallest : smallest * 25.4;
+      const d = g.laser ? dielectric(g) : g.plated ? (g.span[0] === 0 && g.span[1] === last && (g.region?.thickness || thickness) > 0 ? g.region?.thickness || thickness : depth(g)) : null, hole = unit === "mm" ? smallest : smallest * 25.4;
       L.push("  " + toolCount + " tool" + (toolCount === 1 ? "" : "s") + ", " + hits + " hit" + (hits === 1 ? "" : "s") + "; smallest " + trim(smallest, 4) + " " + unit +
         (d > 0 && hole > 0 ? "; aspect ratio " + trim(d / hole, 2) + ":1 over " + trim(d, 3) + " mm" + (g.laser ? " of dielectric" : "") : "") + ".", "");
     }
@@ -1952,7 +2019,7 @@ globalThis.WaffleFabOutputs = (() => {
   function plan(model, options, catalogue, prepared) {
     const o = settle(options), board = stemOf(model, o), files = [];
     for (const l of catalogue ?? prepared?.catalogue(model) ?? gerberLayers(model)) {
-      const enabled = o.layers[l.ext] ?? plotByDefault(l);
+      const enabled = o.layers[l.ext] ?? (plotByDefault(l) || !!(l.cover && o.coverlayMask));
       if (enabled) files.push({name: board + "." + l.ext, kind: "gerber", layer: l, title: l.title + " (" + l.ext + ")"});
     }
     for (const g of drillGroups(model)) {
@@ -1983,7 +2050,7 @@ globalThis.WaffleFabOutputs = (() => {
   // still tells the fabricator that side is fully covered.
   const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask");
   function readme(model, p) {
-    const o = p.options, shared = o.drillOrigin === "shared";
+    const o = p.options, shared = o.drillOrigin === "shared", bare = Object.keys(model.flex?.coverOpenings || {});
     const pnpCfg = WafflePickAndPlace.resolveProjectSettings(model, o);
     const pnpRotLine = (() => {
       if (pnpCfg.bottomConvention === "top-view" && pnpCfg.direction === "ccw") {
@@ -2021,9 +2088,10 @@ globalThis.WaffleFabOutputs = (() => {
       ...(o.profileWidth !== DEFAULT_PROFILE_WIDTH && p.files.some(f => f.layer?.key === "outline") ? ["Gerber profile stroke width: " + o.profileWidth + " mm."] : []),
       "Drill: Excellon, " + (o.drillUnits === "mm" ? "metric" : "inch") + ", " + (o.drillFormat === "decimal" ? "decimal-point coordinates" : "format " + o.drillFormat + " with all zeros present") + ".",
       ...(p.files.some(f => f.kind === "ipc356") ? ["Test netlist: IPC-D-356A (" + (o.units === "in" ? "inches, 0.0001 in" : "millimetres, 0.001 mm") + ")."] : []),
-      (model.expansionRules && !o.overrideExpansions
+      ...(bare.length ? ["No solder mask on " + bare.join(" and ").toLowerCase() + ": " + (p.files.some(f => f.layer?.cover) ? "the solder mask files show the coverlay openings." : "no solder mask file is supplied, and the coverlay files carry the openings.") + " Vias are covered unless the via or a design rule opens them."] : []),
+      ...(bare.length === 2 ? ["Paste expansion: " + (model.expansionRules && !o.overrideExpansions ? "per pad from the design rules and pad overrides." : trim(o.pasteExpansion, 4) + " mm.")] : [model.expansionRules && !o.overrideExpansions
         ? "Solder mask and paste expansion: per pad from the design rules and pad overrides. Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type."
-        : "Solder mask expansion: " + trim(o.maskExpansion, 4) + " mm" + (model.expansionRules ? " (overrides the design rules)" : "") + ". Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type. Paste expansion: " + trim(o.pasteExpansion, 4) + " mm."),
+        : "Solder mask expansion: " + trim(o.maskExpansion, 4) + " mm" + (model.expansionRules ? " (overrides the design rules)" : "") + ". Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type. Paste expansion: " + trim(o.pasteExpansion, 4) + " mm."]),
       "Copper layers (top to bottom): " + model.stack.map(l => PCB.name(l)).join(", ") + ".", ...copperText(model), "", "Files:"];
     for (const f of p.files) if (f.kind !== "readme") lines.push("  " + f.name.padEnd(40) + " " + f.title);
     if (model.flex?.notes?.length) lines.push("", ...model.flex.notes);
@@ -2217,7 +2285,7 @@ globalThis.WaffleFabOutputs = (() => {
         const meta = el("span", null, "ui-row-meta fab-layer-meta");
         const extension = el("code", l.ext, "ui-code"); extension.dataset.plain = "";
         meta.append(extension, el("span", l.count ? l.count + " object" + (l.count === 1 ? "" : "s") : "Empty"));
-        const box = K.checkbox(l.title, {checked: options.layers[l.ext] ?? plotByDefault(l), meta, onChange: (on, input) => change(() => { options.layers = {...options.layers, [l.ext]: on}; })({target: input})});
+        const box = K.checkbox(l.title, {checked: options.layers[l.ext] ?? (plotByDefault(l) || !!(l.cover && options.coverlayMask)), meta, onChange: (on, input) => change(() => { options.layers = {...options.layers, [l.ext]: on}; })({target: input})});
         box.querySelector("input").setAttribute("aria-label", "Plot " + l.title);
         layers.append(box);
       }
@@ -2354,6 +2422,6 @@ globalThis.WaffleFabOutputs = (() => {
   }
 
   return Object.freeze({open, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
-    strokeText, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
+    strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
     plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

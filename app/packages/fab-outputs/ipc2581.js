@@ -89,7 +89,9 @@ globalThis.WaffleIPC2581 = (() => {
     // Silk, mask and paste follow the copper and dielectric order of the stack.
     addLayer("Silk", "SILKSCREEN_TOP", "SILKSCREEN", "TOP");
     addLayer("Top paste", "SOLDERPASTE_TOP", "SOLDERPASTE", "TOP");
-    addLayer("Top mask", "SOLDERMASK_TOP", "SOLDERMASK", "TOP");
+    // A flex board without a solder mask on a side has no mask layer there.
+    const bare = model.flex?.coverOpenings || {};
+    if (!bare.Top) addLayer("Top mask", "SOLDERMASK_TOP", "SOLDERMASK", "TOP");
     const stackRows = [], subStackups = [];
     let dielectric = 0;
     const ensureSurface = (kind, bottom) => {
@@ -125,6 +127,9 @@ globalThis.WaffleIPC2581 = (() => {
         } else if (l.type === "Coverlay") {
           rows.push({layer: ensureSurface("Coverlay", seenCopper), l});
         } else if (l.type === "Solder Mask") {
+          // A stack row that no region uses still names its layer.
+          const face = seenCopper ? "Bottom" : "Top";
+          if (bare[face]) addLayer(face + " mask", "SOLDERMASK_" + face.toUpperCase(), "SOLDERMASK", face.toUpperCase());
           rows.push({layer: seenCopper ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP", l});
         } else if (l.type === "Stiffener") {
           rows.push({layer: ensureSurface("Stiffener", seenCopper), l});
@@ -151,7 +156,7 @@ globalThis.WaffleIPC2581 = (() => {
       if (stack) warnings.push("The stored layer stack does not match the copper layers plotted; the IPC-2581 stack-up was left out.");
       for (const key of model.stack) addLayer(key, copperName(key), copperType(key), key === "Top" ? "TOP" : key === "Bottom" ? "BOTTOM" : "INTERNAL");
     }
-    addLayer("Bottom mask", "SOLDERMASK_BOTTOM", "SOLDERMASK", "BOTTOM");
+    if (!bare.Bottom) addLayer("Bottom mask", "SOLDERMASK_BOTTOM", "SOLDERMASK", "BOTTOM");
     addLayer("Bottom paste", "SOLDERPASTE_BOTTOM", "SOLDERPASTE", "BOTTOM");
     addLayer("Bottom silk", "SILKSCREEN_BOTTOM", "SILKSCREEN", "BOTTOM");
     // Rigid-flex coverlay, stiffener and region drawings (fab-outputs flex layers).
@@ -416,6 +421,16 @@ globalThis.WaffleIPC2581 = (() => {
       return name;
     };
 
+    const stiffeners = new Map();
+    const stiffenerSpec = s => {
+      const base = "STIFFENER_" + ident(s.name).toUpperCase(), body = tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_NAME=" + s.name})) +
+        (s.material ? tag("General", {type: "MATERIAL"}, tag("Property", {text: s.material})) : "") + tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_THICKNESS_MM=" + trim(s.thickness, 4)}));
+      let name = base;
+      for (let i = 2; stiffeners.has(name) && stiffeners.get(name) !== body; i++) name = base + "_" + i;
+      stiffeners.set(name, body);
+      return name;
+    };
+
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
@@ -469,7 +484,11 @@ globalThis.WaffleIPC2581 = (() => {
         } else if (f.t === "region") {
           const p = f.contour ? shapeLoop(f.contour, "Polygon") : "";
           const c = f.contour ? (p ? "<Contour>" + p + (f.holeContours ? f.holeContours.map(h => shapeLoop(h, "Cutout")) : (f.holes || []).map(h => poly(h, "Cutout"))).join("") + "</Contour>" : "") : contour(f.points, f.holes);
-          if (c) { artwork().features.push(feature(c)); stats.contours++; }
+          if (c) {
+            const s = f.stiffener ? set("stiffener|" + index, {}) : artwork();
+            if (f.stiffener) s.specs.add(stiffenerSpec(f.stiffener));
+            s.features.push(feature(c)); stats.contours++;
+          }
         } else if (f.t === "stroke") {
           const body = f.arc ? arcFeature(f.arc, f.width) : polyline(f.points, f.width);
           if (!body) { options.plottedFeature?.(f, false, L.key); continue; }
@@ -588,7 +607,7 @@ globalThis.WaffleIPC2581 = (() => {
     };
     registerStackSpecs(stackRows);
     for (const sub of subStackups) registerStackSpecs(sub.rows);
-    specs.push(...backdrillSpecs.values(), ...impedance.values());
+    specs.push(...backdrillSpecs.values(), ...impedance.values(), ...[...stiffeners].map(([name, body]) => tag("Spec", {name}, body)));
 
     // ---- assemble
     const out = [];
