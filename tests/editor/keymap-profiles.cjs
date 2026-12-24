@@ -67,10 +67,17 @@ function samples() {
         if (kind === "pcb" && route && focus) states.push({...active, suggestion: true}, {...active, suggestion: true, suggestTab: true});
         if (kind === "pcb" && tool === "route") states.push({...active, busRouting: true});
       }
-      if (kind === "pcb") states.push({...idle, view3d: true}, {...idle, view3d: true, selectionCount: 1, selected: true}, {...drag, view3d: true});
+      if (kind === "pcb") states.push({...idle, view3d: true}, {...idle, view3d: true, selectionCount: 1, selected: true}, {...drag, view3d: true}, {...idle, selectionCount: 1, selected: true, allLocked: true});
     }
   }
   return states;
+}
+
+// The key map's own list of states, which finds clashes, must have all of these. Pair tuning has the state of length tuning.
+{
+  const word = ({documentId, tool, suggestion, suggestTab, ...rest}) => JSON.stringify([tool === "length-tune-pair" ? "length-tune" : tool, !!suggestion, !!suggestTab, ...Object.entries(rest).filter(([, on]) => on).sort()]);
+  const known = new Set(keymap.contexts().map(({__assume, ...state}) => word(state)));
+  assert.deepEqual(samples().filter(state => !known.has(word(state))), [], "states the key map does not know");
 }
 
 const keyPairs = {Backquote: "`~", Minus: "-_", Equal: "=+", Backslash: "\\|", Slash: "/?", Comma: ",<", Period: ".>",

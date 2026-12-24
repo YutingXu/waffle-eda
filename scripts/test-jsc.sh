@@ -65,6 +65,7 @@ for test_path in $test_paths; do
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     window-workspace) reason="requires Web Crypto's crypto.randomUUID, which WKWebView has and the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     pour-prep-release) reason="requires Node's v8 and vm to expose gc for its release checks (the Node inventory runs it)" ;;
+    design-worker-near) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     design-worker-packed) reason="requires Node's v8 and vm to run the worker in its own global and to expose gc (the Node inventory runs it)" ;;
     whole-rows) reason="lists the workers' files with a Python child process (the Node inventory runs it)" ;;
     packed-store) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
@@ -76,7 +77,7 @@ for test_path in $test_paths; do
     odb-output|odb-profile-conformance) reason="uses Node zlib to independently verify ODB++ gzip and tar bytes (runs in the Node suites)" ;;
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;
     revision-performance) reason="requires Node child processes and process CPU and memory measurements" ;;
-    add-existing-live|collab-session|folder-project-editor|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
+    add-existing-live|collab-session|folder-project-editor|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
     sch-restore-ui|wire-edit-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc fixture" ;;
     source-copy-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc and qfsae-0.PcbDoc fixtures" ;;
     *) reason= ;;

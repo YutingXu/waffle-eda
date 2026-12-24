@@ -1279,7 +1279,7 @@ test("21. the preview shows the board after the drop: what follows the drag is i
     const dimension = {...globalThis.WafflePCBDraw.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 3, refs: [{id: "via-a"}, {id: "part-a", local: [0, 0]}]}), id: "dim", layer: "Top"};
     doc.items.push(foreign, dimension, {kind: "track", id: "trk-via", net: "NET_A", width: 0.1, layer: "Top", points: [[5, 0], [8, 0]]},
       {kind: "graphic", teardrop: true, id: "drop", net: "NET_A", layer: "Top", shape: "polygon", fill: true, width: 0, teardropTrack: "trk-via", teardropAnchor: "via-a", points: [[5.2, 0.35], [6, 0.05], [6, -0.05], [5.2, -0.35]]});
-    B.followDimensions(doc, project);
+    B.followDimensions(project, [{doc}]);
     domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 70, pointerType: "mouse", clientX: 10, clientY: 10});
     via.x = -3; foreign.points = [[5.4, 0.35], [5.4, 3]];
     const drag = {kind: "move", before: {}, reroute, translation: {affected: [via, foreign]}};

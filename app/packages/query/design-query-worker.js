@@ -2,17 +2,25 @@
 // The compute worker supplies a committed project mirror; Query uses its usual service.
 globalThis.WaffleDesignQueryWorker = (() => {
   const G = globalThis;
+  // The mirror's library is replaced, never edited in place: one map of it serves every request until then, and with it
+  // the one geometry of each board, which follows the mirror's journal.
+  const maps = new WeakMap(), empty = [];
+  function definitionsOf(project) {
+    const library = project?.library || empty;
+    if (!maps.has(library)) maps.set(library,new Map(library.map(d => [d.id,d])));
+    return maps.get(library);
+  }
   async function run(operation,args,{project,generation,signal,progress,store} = {}) {
     args = args || {};
     const S = G.WaffleQueryService;
     const {query,documentId,instanceId,fields,limit,cursor,preview} = args;
     // The editor revision can stay the same while native owners load or reconcile.
-    const options = {project,revision:generation,signal,store,enabled:true,documentId,instanceId};
+    const options = {project,revision:generation,signal,store,enabled:true,documentId,instanceId,libraryMap:definitionsOf(project)};
     if (operation === "query-warm") {
       const idx = store?.documentIndex?.(documentId);
       const doc = Number.isInteger(idx) ? project?.documents?.[idx] : project?.documents?.find(d => d.id === documentId);
       if (!doc || (doc.kind !== "pcb" && doc.kind !== "schematic") || !doc.items?.length) return {documentId:doc?.id ?? documentId,warmed:[]};
-      const warmed = [], defs = new Map((project.library || []).map(d => [d.id,d]));
+      const warmed = [], defs = definitionsOf(project);
       const ctx = G.WaffleDesignQuery.context(project,doc,{defs,revision:generation,store,instanceId});
       for (const kind of Array.isArray(args.kinds) && args.kinds.length ? args.kinds : ["part","net"]) {
         if (typeof kind !== "string") continue;
@@ -72,7 +80,7 @@ globalThis.WaffleDesignQueryWorker = (() => {
         else ids.add(row.ownerId ?? row.id);
       }
       if (nets.length && doc) {
-        const defs = new Map((project.library || []).map(d => [d.id,d]));
+        const defs = definitionsOf(project);
         const occurrence = instanceId ?? result.rows.find(r => r.kind === "net")?.instanceId ?? result.rows[0]?.instanceId;
         for (const {ids:members} of G.WaffleCrossProbe.netObjectsBatch(doc,defs,nets,{project,instanceId:occurrence,idsOnly:true}).values())
           for (const id of members) ids.add(id);

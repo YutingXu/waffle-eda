@@ -85,6 +85,7 @@ const done=(async()=>{
   assert.deepEqual(X.workers,[],"installing does not load extension code");
   assert.ok(X.commands().some(c=>c.id==="renumber.byX"&&c.owner==="atrium-samples.renumber-by-x"),"contributed commands exist before activation");
   assert.deepEqual(WaffleKeymap.bindingsFor("renumber.byX").map(b=>b.key),["Ctrl+Alt+R"],"keybindings join the editor keymap");
+  assert.equal(WaffleKeymap.command("renumber.byX").keysFrom,"extension","and a key set does not silently take them");
   answers.install=null;
   await assert.rejects(X.install(pkg({id:"test.declined",permissions:["read:project"]},"")),/cancelled/,"declining the install prompt installs nothing");
   assert.ok(!X.list().some(e=>e.id==="test.declined"));

@@ -377,7 +377,7 @@ require("../support/async-suite.cjs")(async () => {
     }
     seen.push(directory);
   }
-  for (const name of ["forward-bytes", "future", "workshop", "notebook", "query-parameter", "drafts"]) assert.ok(seen.includes(name), name + " is covered");
+  for (const name of ["forward-bytes", "future", "workshop", "notebook", "query-parameter", "drafts", "revision-without-status"]) assert.ok(seen.includes(name), name + " is covered");
   assert.ok(opaqueSeen.some(x => x.startsWith("future")), "a fixture with an opaque member is covered: " + opaqueSeen.join("; "));
   console.log("revision-fidelity: ok (" + seen.join(", ") + ")");
 }, {exit: true});

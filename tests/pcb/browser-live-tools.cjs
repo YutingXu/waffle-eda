@@ -738,7 +738,7 @@ module.exports = async function liveTools(browser) {
   }
   async function panelDrag() {
     await setup(PAIR);
-    await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WafflePanel.create(p, p.documents.find(d => d.kind === "pcb"), {cols:2, rows:2}); h.edit(() => { if (!p.documents.includes(d)) p.documents.push(d); }, undefined, [{doc:d, items:[], fields:true}]); h.selectDocument(d.id); });
+    await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WafflePanel.create(p, {board:p.documents.find(d => d.kind === "pcb").id, cols:2, rows:2}); h.edit(() => { if (!p.documents.includes(d)) p.documents.push(d); }, undefined, [{doc:d, items:[], fields:true}]); h.selectDocument(d.id); });
     await wait(300); await act("fit", 400);
     const from = await inPage(() => { const h = WaffleNavHost; return WafflePanelUI.handles(WafflePanel.layout(h.project(), h.doc())).find(g => g.kind === "gapx").at; });
     return [from, [from[0] + 8, from[1]]];

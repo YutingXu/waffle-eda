@@ -1488,7 +1488,7 @@ globalThis.WaffleExtensions = (() => {
       if (e.id === "waffle.calculators") continue; // Legacy bindings migrate to the native command.
       try {
         const keys = (c.keybindings || []).filter(k => k.command === cmd.command).map(k => ({key: k.key, when: k.when || ""}));
-        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys}));
+        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys, keysFrom: e.origin === "builtin" ? undefined : "extension"}));
       } catch (err) { log(e, "warn", "Keyboard shortcut for " + cmd.command + ": " + err.message); }
     }
     installKeys();

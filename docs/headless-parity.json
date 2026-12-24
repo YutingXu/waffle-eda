@@ -636,12 +636,17 @@
   },
   {
    "action": "board-properties",
-   "commands": [],
-   "labels": [],
+   "commands": [
+    "board-properties"
+   ],
+   "labels": [
+    "Properties of the selected object"
+   ],
    "menus": [],
    "reason": "opens the Properties panel on a double-clicked object; headless edits use run_command.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction"
+    "packages/onboarding-compat/altium-keys.js registerAction",
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -5791,7 +5796,6 @@
    ],
    "menus": [],
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -8518,7 +8522,6 @@
    ],
    "reason": "drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction",
     "packages/schematic-authoring/sch-objects.js menuItem"
    ],
    "status": "interactive"

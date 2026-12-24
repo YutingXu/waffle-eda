@@ -438,17 +438,20 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     await page.mouse.click(...await pixel([(moved[0] + moved[3]) / 2, (moved[1] + moved[4]) / 2, moved[5]])); assert.match((await state()).status, /^Source face picked on a/);
     await key("Escape"); await key("Escape");
   });
-  // The script's edit stays, and the part goes back to where the board has it: the 3D view has let go of it.
-  for (const keys of [[], ["Space"], ["l"]]) await check("a script's edit during a 3D drag cancels it, after " + (keys.join() || "a move"), async () => {
-    const routed = track("ta", "A", [8, 20], [19, 20]), items = [raised, part("c", 40, 30), routed];
-    await open(items, ["a"], [BODY]); await page.mouse.move(...await at2([50, 8])); await open3D(); const start = await drawn();
-    await drag(true, [20, 20], MOVE, keys, async () => {
-      await page.evaluate(() => { const c = WaffleNavHost.doc().items.find(i => i.id === "c"); WaffleNavHost.edit(() => { c.value = "X"; }, "Script", [c]); }); await frame();
-      const s = await state(); assert.equal(await page.evaluate(() => !!WaffleNavHost.drag()), false, "nothing is held"); assert.match(s.status, /^Move cancelled\./);
-      await page.mouse.move(...await at3([20, 20], [10, 4])); await frame(); await page.mouse.up(); await frame();
-    });
-    const s = await state(); assert.deepEqual(plain(s.items), plain(items.map(i => i.id === "c" ? {...i, value: "X"} : i))); assert.equal(s.steps, 1); assert.deepEqual(await drawn(), start);
-    await drag(true, [20, 20], MOVE); const a = (await state()).items.find(i => i.id === "a"); assert.deepEqual([a.x, a.y, (await state()).steps], [28, 23, 2], "the next drag works");
+  // The part stays in the hand, as on the 2D board, and lands where the same drag alone puts it.
+  for (const keys of [[], ["Space"], ["l"]]) await check("a script's edit during a 3D drag leaves it in the hand, after " + (keys.join() || "a move"), async () => {
+    const items = [raised, part("c", 40, 30), track("ta", "A", [8, 20], [19, 20])], landed = [];
+    for (const edited of [false, true]) {
+      await open(items, ["a"], [BODY]); await page.mouse.move(...await at2([50, 8])); await open3D();
+      await drag(true, [20, 20], MOVE, keys, async () => {
+        if (edited) await page.evaluate(() => { const c = WaffleNavHost.doc().items.find(i => i.id === "c"); WaffleNavHost.edit(() => { c.value = "X"; }, "Script", [c]); });
+        await frame(); assert.equal(await page.evaluate(() => WaffleNavHost.drag()?.id), "3d", "it is held");
+        await page.mouse.move(...await at3([20, 20], [10, 4])); await frame(); await page.mouse.up(); await settled();
+      });
+      const s = await state(); assert.equal(s.steps, edited ? 2 : 1); assert.equal(s.items.find(i => i.id === "c").value === "X", edited);
+      const [{def, ...a}] = plain(s.items.filter(i => i.id === "a")); landed.push([a, await drawn()]); // (a flip makes a definition of its own)
+    }
+    assert.notDeepEqual([landed[0][0].x, landed[0][0].y], [20, 20]); assert.deepEqual(landed[1], landed[0]);
   });
   await check("a 3D drag, a height and a deletion leave the locked parts of the selection where they are", async () => {
     const items = [raised, part("b", 27, 22, {locked: true})], open2 = async () => { await open(items, ["a", "b"], [BODY]); await open3D(); return drawn(); };
