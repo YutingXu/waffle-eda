@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["keymap","model","parts","sch-objects","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["keymap","model","parts","sch-objects","hierarchy","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
@@ -25,11 +25,12 @@ import sys,json
 s=Schematic.from_file(sys.argv[1],encoding='utf-8')
 expected=json.load(open(sys.argv[2]))
 defs={d.libId:d for d in s.libSymbols}
-assert len(s.schematicSymbols)==expected['counts']['symbols']
+power=[i for i in s.schematicSymbols if i.libId.startswith('Atrium_Power:')]
+assert len(s.schematicSymbols)-len(power)==expected['counts']['symbols']
 assert len(s.junctions)==expected['counts']['junctions']
-assert len(s.labels)==expected['counts']['labels']
+assert len(s.labels)+len(power)==expected['counts']['labels']
 assert sum(g.type=='wire' for g in s.graphicalItems if hasattr(g,'type'))==expected['counts']['wires']
-for symbol in s.schematicSymbols:
+for symbol in [i for i in s.schematicSymbols if i not in power]:
  props={p.key:p.value for p in symbol.properties}
  source=expected['symbols'][symbol.uuid]
  assert (props['Reference'],props['Value'])==(source['ref'],source['value'])
@@ -70,7 +71,7 @@ function verify(project,doc,dir){
   for(const instance of placements){
     const lib=symbolDefs.get(libOf(instance)); if(!lib)continue;
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
-    for(const pin of children(child(lib,"symbol"),"pin")){
+    for(const pin of children(lib,"symbol").flatMap(section=>children(section,"pin"))){
       if(pin[1]!=="power_in"||!pin.includes("hide"))continue;
       const pname=child(pin,"name")?.[1]; if(!pname||pname==="~")continue;
       const [u,v]=at(pin),p=key([x+u*Math.cos(a)-v*Math.sin(a),y-u*Math.sin(a)-v*Math.cos(a)]);
@@ -114,7 +115,7 @@ function verify(project,doc,dir){
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-sch-"));
 try{
   const demo=WaffleParts.example(),doc=demo.documents[0],{out}=verify(demo,doc,dir);
-  assert.deepEqual(out.counts,{symbols:7,pins:18,wires:17,junctions:2,labels:11,graphics:0,librarySymbols:5});
+  assert.deepEqual(out.counts,{symbols:7,pins:18,wires:17,junctions:2,labels:11,graphics:0,librarySymbols:7});
   const board=parse(WaffleKiCad.exportBoard(demo,demo.documents[1]).content);
   const footprints=children(board,"footprint");
   for(const item of doc.items.filter(i=>i.kind==="part")){

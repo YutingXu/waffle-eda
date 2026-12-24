@@ -13,6 +13,11 @@ globalThis.WaffleKiCadSchematic = (() => {
   const property = (name, value, location, angle, size, hide, align = "") => KR.property(name, value, location, angle, size, hide, align);
   const same = (a,b) => point(a) === point(b);
 
+  // KiCad refuses a sheet whose symbol names hold these characters.
+  const symbolName = s => String(s).replace(/[\x00-\x20:\/\\"<>]/g, "_");
+  // A hidden power pin's name is the net it joins, and KiCad reads a space in it as an underscore unless written so.
+  const powerPinName = s => String(s).replaceAll(" ", "{space}");
+
   // passive: indices of hidden power pins written as passive (see the part export below).
   // forcedMode: when non-null (>= 2), emit a single-style library symbol containing only that display mode's items.
   // cached: the symbol's name in lib_symbols ("Waffle:<entry>", or the entry itself for a variant placed by lib_name).
@@ -76,7 +81,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
       if (!pin.hidden) written.push({named: shown.name && !!pin.name, unnamed: !shown.name && !!pin.name, numbered: shown.number, unnumbered: !shown.number});
       put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
-        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
+        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.hidden && type === "power_in" ? powerPinName(pin.name || "~") : pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
       if (!activeMode(s)) continue;
@@ -116,6 +121,20 @@ globalThis.WaffleKiCadSchematic = (() => {
     circle:["(polyline (pts (xy 0 0) (xy 0 1.27))","(circle (center 0 1.778) (radius 0.508))"],
     wave:["(polyline (pts (xy 0 0) (xy 0 1.27))","(polyline (pts (xy -0.762 1.27) (xy -0.381 1.524) (xy 0.381 1.016) (xy 0.762 1.27))"]
   };
+  // Imported Altium tags are net labels that carry their port or power style as paint.
+  const powerStyle = i => i.kind === "power" ? i.style || "bar" : Object.keys(WaffleSchObjects.POWER).find(k => WaffleSchObjects.POWER[k] === (i.schPaint.style ?? 2)) || "bar";
+  const powerDirection = i => i.kind === "power" ? i.direction || 0 : i.schPaint.direction ?? 1;
+  const onLine = (p, points) => points.some((v, n) => n && A.nearSegment(p, points[n - 1], v) < .00011);
+  // Where a connector connects and the way its text runs from there. A painted port may connect at its far end.
+  // The Altium import moves it there for a wire; a bus is looked up here.
+  function connector(i, buses) {
+    const paint = i.kind === "netlabel" && i.schPaint.type === "port" && i.schPaint, at = [i.x, i.y];
+    if (!paint) return {at, angle: A.offsheetAngle(i)};
+    const upright = paint.style >= 4, angle = upright ? 270 : 0;
+    if (paint.offset?.some(v => Math.abs(v) > 1e-6)) return {at, angle: angle + 180};
+    const far = upright ? [i.x, i.y - paint.width] : [i.x + paint.width, i.y], on = p => buses.some(b => onLine(p, b.points));
+    return WaffleSchObjects.isBus(i.text) && !on(at) && on(far) ? {at: far, angle: angle + 180} : {at, angle};
+  }
   const DOWN_STYLES = new Set(["gnd","signal","earth"]);
   function powerLibrary(entry, net, style) {
     // Each art string lacks its final ")" when it is a polyline; a circle arrives closed.
@@ -127,8 +146,26 @@ globalThis.WaffleKiCadSchematic = (() => {
     return ["(symbol "+q("Atrium_Power:"+entry)+" (power) (pin_names (offset 0)) (in_bom no) (on_board no)",
       property("Reference","#PWR",[0,down?-3.81:3.81],0,1.27,true),property("Value",net,[0,down?-3.81:2.54],0,1.27),
       "(symbol "+q(entry+"_0_1"),...art,")",
-      "(symbol "+q(entry+"_1_1"),"(pin power_in line (at 0 0 "+(down?270:90)+") (length 0) hide (name "+q(net)+" "+effects()+") (number \"1\" "+effects()+"))",")",
+      "(symbol "+q(entry+"_1_1"),"(pin power_in line (at 0 0 "+(down?270:90)+") (length 0) hide (name "+q(powerPinName(net))+" "+effects()+") (number \"1\" "+effects()+"))",")",
       ")"].join("\n      ");
+  }
+  // How KiCad keeps the connection a sheet's net name makes under Waffle's net identifier scope. KiCad's labels
+  // join on their own sheet, its global labels and power symbols by name across the project, and its hierarchical
+  // labels to the sheet symbol's pin of that name.
+  function connectionKinds(project, doc, isChild, repeated) {
+    const H = globalThis.WaffleHierarchy, scope = H.effectiveScope(project, H.scopeSetting(project));
+    const sheets = project.documents.filter(d => d.kind === "schematic");
+    const placedBy = sheets.flatMap(d => d.items.filter(i => i.kind === "sheetsymbol" && A.childSheet(project, d, i) === doc));
+    // Under the global scope a net label joins its name on every sheet, except inside a channel.
+    const elsewhere = new Set(scope !== "global" || repeated ? [] : sheets.filter(d => d !== doc)
+      .flatMap(d => d.items.map(i => H.sourceType(i) === "label" ? i.text : i.kind === "wire" ? i.net : "")));
+    const entries = new Set(scope === "global" ? placedBy.flatMap(s => (s.entries || []).map(e => e.name)) : []);
+    return (type, name) => {
+      if (type === "power") return [scope === "strict-hierarchical" ? "label" : "power"];
+      if (type === "label") return [elsewhere.has(name) && !WaffleSchObjects.isBus(name) ? "global_label" : "label"];
+      if (type === "offsheet" || !isChild && scope === "global" || scope === "flat") return ["global_label"];
+      return scope !== "global" ? ["hierarchical_label"] : entries.has(name) ? ["global_label", "hierarchical_label"] : ["global_label"];
+    };
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
@@ -193,6 +230,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const paths = hierarchy?.paths || ["/"+root];
     const instances = (ref,unit,part,refs) => "(instances (project "+q(hierarchy?.name || baseName)+" "+
       paths.map((path,k)=>"(path "+q(path)+" (reference "+q(refs?.[k]||(part&&hierarchy?.instances?.[k]?.designator?.(part))||ref)+") (unit "+unit+"))").join(" ")+"))";
+    const kindsOf = connectionKinds(project,doc,isChild,paths.length>1), tagOf = globalThis.WaffleHierarchy.sourceType;
     const anchor = p=>{anchors.set(point(p),p);return p;};
     const addLabel=(name,p,uuid,angle=0)=>{
       if (!name) return;
@@ -201,7 +239,8 @@ globalThis.WaffleKiCadSchematic = (() => {
       labels.add(key);anchor(p);
       // A wire's net name is one label where it starts, whichever wire there writes it: its UUID follows
       // from the sheet, the place and the name, so a sheet read back writes the same.
-      objects.push("(label "+q(name)+" "+pos(p,angle)+" "+effects(1.27,"left bottom")+" "+(uuid||KR.uuid(KR.uid(root+"\u001f"+key)))+")");counts.labels++;
+      const [kind]=kindsOf("label",name);
+      objects.push("("+kind+" "+q(name)+(kind==="label"?" ":" (shape passive) ")+pos(p,angle)+" "+effects(1.27,kind==="label"?"left bottom":"left")+" "+(uuid||KR.uuid(KR.uid(root+"\u001f"+key)))+")");counts.labels++;
     };
     // A wire's or label's net class directive (import-kicad.js netClassDirectives) is a KiCad netclass_flag
     // where it connects: on a label at the label, on a wire at the middle of its first segment. They are
@@ -221,6 +260,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     // KiCad has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it,
     // so KiCad compiles the nets Waffle does. A part with no live unit is also left off the BOM, board and simulation.
     const mask=(masks||WaffleSchObjects.maskedExport(project.documents,defs,{sheets:true})).of(doc),masked=mask.ids;
+    const buses=doc.items.filter(i=>i.kind==="bus"&&!masked.has(i.id));
     const drawn=g=>{
       if(g.kind==="label")objects.push("(text "+q(g.text)+" "+pos(page([g.x,g.y]),0)+" "+effects(1.27,"left bottom")+" "+stamp(g.id)+")");
       else objects.push("(polyline "+pts(g.points.map(page))+" "+KR.stroke(0,g.dash?"dash":"default",{precision:4})+" "+stamp(g.id)+")");
@@ -260,7 +300,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(k>0)classFlag(i,vertices[k-1].map((v,d)=>rounded((v+vertices[k][d])/2)));
       }else if(i.kind==="junction"){
         const p=anchor(page([i.x,i.y]));joints.set(point(p),{p,id:i.id,item:i});
-      }else if(i.kind==="netlabel"&&!A.isOffsheet(i)){
+      }else if(tagOf(i)==="label"||tagOf(i)==="power"&&kindsOf("power")[0]==="label"){
+        if(tagOf(i)==="power")report("Under the Strict Hierarchical net scope a power port joins only its own sheet. KiCad's power symbols are global, so power ports were written as net labels.");
         if(i.autoName)report("Pin-based automatic net names export as literal net labels. Review the net names in repeated channels.");
         const angle=positiveAngle(-(i.angle||0));
         addLabel(i.text,page([i.x,i.y]),self(i),Math.round(angle/90)*90%360);
@@ -309,7 +350,7 @@ globalThis.WaffleKiCadSchematic = (() => {
           // A variant drawn the same as one already written is that one: read back, its parts share a definition.
           // A numbered variant is placed as KiCad places an edited copy of a library symbol: (lib_name "<entry>")
           // (lib_id "Waffle:<name>"), so read back it keeps the definition's name.
-          const base=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_"),draw=name=>makeLibrary(symbolDef,name,local,pinPoints,report,passive,forcedMode,name===base?undefined:name);
+          const base=symbolName(def.name||"Symbol"),draw=name=>makeLibrary(symbolDef,name,local,pinPoints,report,passive,forcedMode,name===base?undefined:name);
           entry=[...names].find(n=>(n===base||n.startsWith(base+"_"))&&lib.get(n)===draw(n));
           if(!entry){entry=base;for(let n=2;names.has(entry);n++)entry=base+"_"+n;names.add(entry);lib.set(entry,draw(entry));}
           entries.set(key,entry);bases.set(entry,base);
@@ -322,7 +363,9 @@ globalThis.WaffleKiCadSchematic = (() => {
         const kicadOwn=!i.footprintName&&!def.footprint&&/\.kicad_sch$/i.test(def.sourceName||"")&&def.footprintName;
         const footprint=kicadOwn||linked.get(i.link)||i.footprintName||A.resolveFootprint(def,i)?.name||def.footprint?.name||def.footprintName||"";
         if(footprint)report("Assigned footprints use the Waffle library nickname. Linked exported boards embed their footprints. Adding fresh footprints in KiCad requires a matching footprint library or reassignment.");
-        const propAngle=cardinal%180,own=i.parameters||{};
+        // The part's own fields and those its definition gives every part.
+        const propAngle=cardinal%180,named=new Set(Object.keys(i.parameters||{}).map(k=>k.toUpperCase()));
+        const own={...Object.fromEntries(Object.entries(def.parameters||{}).filter(([k])=>!named.has(k.toUpperCase()))),...i.parameters};
         const fields=[property("Reference",i.ref,textAt(i.refAt,0),propAngle,1.72,i.showRef===false,i.refAt||vertical?"left":""),
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),
           property("Footprint",footprint?KR.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",own.DATASHEET||datasheet(def),origin,0,1.27,true),
@@ -332,43 +375,58 @@ globalThis.WaffleKiCadSchematic = (() => {
           ...Object.entries(own).filter(([k,v])=>typeof v==="string"&&v&&!/^(reference|value|footprint|datasheet|sim\.enable)$/i.test(k)).map(([k,v])=>property(k,v,origin,0,1.27,true))];
         const uuid=KR.symbolUuid(doc,i,repeated),ik=KR.keyOf(i,repeated);
         const pinIds=symbolDef.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(ik+"/pin/"+p.number+"/"+j)+")"]:[]);
-        objects.push(["(symbol "+(bases.get(entry)===entry?"":"(lib_name "+q(entry)+") ")+"(lib_id "+q("Waffle:"+bases.get(entry))+") "+pos(origin,positiveAngle(flip?cardinal:-cardinal))+(flip?" (mirror y)":"")+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+(off?" (in_bom no) (on_board no)":" (in_bom yes) (on_board yes)")+(i.dnp===true?" (dnp yes)":"")+" (uuid "+uuid+")",
+        objects.push(["(symbol "+(bases.get(entry)===entry?"":"(lib_name "+q(entry)+") ")+"(lib_id "+q("Waffle:"+bases.get(entry))+") "+pos(origin,positiveAngle(flip?cardinal:-cardinal))+(flip?" (mirror y)":"")+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+" (in_bom "+(off||A.partParameters.notInBOM(i,def)?"no":"yes")+") (on_board "+(off?"no":"yes")+")"+(A.partParameters.isDnp(i,def)?" (dnp yes)":"")+" (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit,i)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;
-      }else if(i.kind==="power"){
-        const style=i.style||"bar",entry=String(i.text).replace(/[\x00-\x20:\/\\"]/g,"_")+"_"+style;
-        if(!lib.has("power/"+entry))lib.set("power/"+entry,powerLibrary(entry,i.text,style));
+      }else if(tagOf(i)==="power"){
+        const style=powerStyle(i),base=symbolName(i.text)+"_"+style;
+        // Two names that spell the same entry ("+5V A" and "+5V_A") are two symbols: the symbol's pin names the net.
+        let entry=base,art=powerLibrary(entry,i.text,style);
+        for(let n=2;lib.has("power/"+entry)&&lib.get("power/"+entry)!==art;n++)art=powerLibrary(entry=base+"_"+n,i.text,style);
+        lib.set("power/"+entry,art);
         const p=anchor(page([i.x,i.y])),refs=paths.map(()=>"#PWR"+String(++power.count).padStart(3,"0")),ref=refs[0];
-        const angle=positiveAngle(((i.direction||0)-(DOWN_STYLES.has(style)?3:1))*90);
+        const angle=positiveAngle((powerDirection(i)-(DOWN_STYLES.has(style)?3:1))*90);
         objects.push(["(symbol (lib_id "+q("Atrium_Power:"+entry)+") "+pos(p,angle)+" (unit 1) (in_bom no) (on_board no) "+self(i),
-          property("Reference",ref,p,0,1.27,true),property("Value",i.text,p,0,1.27,i.showName===false),
+          property("Reference",ref,p,0,1.27,true),property("Value",i.text,p,0,1.27,(i.kind==="power"?i:i.schPaint).showName===false),
           "(pin \"1\" "+stamp(KR.keyOf(i,repeated)+"/pin")+")",instances(ref,1,null,refs)+")"].join("\n    "));
         counts.labels++;
-      }else if(i.kind==="port"||A.isOffsheet(i)){
-        const p=anchor(page([i.x,i.y])),turn=positiveAngle(-A.offsheetAngle(i)),angle=Math.round(turn/90)*90%360;
-        const kind=i.kind==="port"&&isChild?"hierarchical_label":"global_label";
+      }else if(tagOf(i)==="port"||tagOf(i)==="offsheet"){
+        const end=connector(i,buses),p=anchor(page(end.at)),turn=positiveAngle(-end.angle),angle=Math.round(turn/90)*90%360;
         const shape=labelShape(i.io);
         if(A.isOffsheet(i)&&shape==="passive"&&i.io!=null&&i.io!=="unspecified")report("Unknown off-sheet connector direction was written as a passive KiCad global label.");
         if(turn%90)report("Connector rotation was rounded to the nearest KiCad cardinal angle.");
-        objects.push("("+kind+" "+q(i.text)+" (shape "+shape+") "+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+self(i)+")");
+        for(const [n,kind] of kindsOf(tagOf(i),i.text).entries())
+          objects.push("("+kind+" "+q(i.text)+" (shape "+shape+") "+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+(n?stamp(KR.keyOf(i,repeated)+"/"+kind):self(i))+")");
         classFlag(i,p);
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
         const at=page([i.x,i.y]),child=A.childSheet(project,doc,i);
-        const file=(child?(observer?.fileStem?.(child)||KR.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
+        const stem=child?observer?.fileStem?.(child)||KR.nameFor(child.name,""):String(i.file||"sheet").replace(/\.[^.]*$/,"");
+        let file=child&&hierarchy?.files.get(child.id)||stem+".kicad_sch";
+        // A symbol that opens no sheet in Waffle must not open one of the same name in KiCad.
+        if(!child&&hierarchy){
+          const taken=new Set([...hierarchy.files.values()].map(f=>f.toLowerCase()));
+          for(let n=2;taken.has(file.toLowerCase());n++)file=stem+"-"+n+".kicad_sch";
+          report("Sheet symbol "+(i.name||i.file||"without a name")+" opens no sheet in the project, so KiCad finds no file for it.");
+        }
         // A masked sheet symbol keeps its child sheet; its entries are drawn and do not connect.
         if(plan){plan.items.forEach(drawn);report(plan.reason);}
+        // KiCad moves a sheet pin beyond the sheet's edge onto its corner, where pins would join: the sheet grows to hold them.
+        const ends=(plan?[]:i.entries||[]).map(e=>page(WaffleSchObjects.entryPoint(i,e)));
+        const size=[i.w,i.h].map((v,k)=>rounded(Math.max(v,...ends.map(p=>p[k]-at[k]+(p[k]-at[k]>v+.0001?1.27:0)))));
+        if(size[0]>i.w&&i.entries.some(e=>e.side==="right")||size[1]>i.h&&i.entries.some(e=>e.side==="bottom"))
+          report("Sheet symbol "+(i.name||"without a name")+" has entries beyond its edge. Check its sheet pins in KiCad.");
         const pins=(plan?[]:i.entries||[]).map((e,j)=>{
-          const pt=anchor(page(WaffleSchObjects.entryPoint(i,e)));
+          const pt=anchor(ends[j]);
           const angle={left:180,right:0,top:90,bottom:270}[e.side]??180;
           return "(pin "+q(e.name)+" "+labelShape(e.io)+" "+pos(pt,angle)+" "+effects(1.27,e.side==="right"?"right":"left")+" "+stamp(KR.keyOf(i,repeated)+"/entry/"+e.name+"/"+j)+")";
         });
         if(/^\s*repeat\s*\(/i.test(i.name||"")||i.repeat)report("Repeated (multi-channel) sheet symbols export as one sheet instance.");
         const paths=hierarchy?.children.get(i.id);
         const placed=paths ? ["(instances (project "+q(hierarchy.name)+" "+paths.map(x=>"(path "+q(x.path)+" (page "+q(String(x.page))+"))").join(" ")+"))"] : [];
-        objects.push(["(sheet "+"(at "+point(at)+") (size "+rounded(i.w)+" "+rounded(i.h)+") (fields_autoplaced) "+stroke(0.1524)+" (fill (color 0 0 0 0.0000)) "+KR.uuid(KR.sheetSymbolUuid(doc,i,repeated)),
+        objects.push(["(sheet "+"(at "+point(at)+") (size "+size.join(" ")+") (fields_autoplaced) "+stroke(0.1524)+" (fill (color 0 0 0 0.0000)) "+KR.uuid(KR.sheetSymbolUuid(doc,i,repeated)),
           "(property \"Sheetname\" "+q(i.name||"Sheet")+" (at "+point([at[0],at[1]-0.7])+" 0) "+effects(1.27,"left bottom")+")",
-          "(property \"Sheetfile\" "+q(file)+" (at "+point([at[0],at[1]+i.h+0.6])+" 0) "+effects(1.27,"left top")+")",...pins,...placed,")"].join("\n    "));
+          "(property \"Sheetfile\" "+q(file)+" (at "+point([at[0],at[1]+size[1]+0.6])+" 0) "+effects(1.27,"left top")+")",...pins,...placed,")"].join("\n    "));
         counts.graphics++;
       }else if(i.kind==="bus"){
         objects.push("(bus "+pts(i.points.map(page))+" "+stroke(0)+" "+self(i)+")");counts.wires++;
@@ -423,6 +481,10 @@ globalThis.WaffleKiCadSchematic = (() => {
         }
       }
     }
+    // A bus joins another where it ends on it, and KiCad needs a junction there.
+    const runs=buses.map(i=>i.points.map(page));
+    for(const run of runs)for(const p of [run[0],run.at(-1)])
+      if(!joints.has(point(p))&&runs.some(other=>other!==run&&!other.some(v=>same(v,p))&&onLine(p,other)))joints.set(point(p),{p,id:"junction/"+point(p)});
     for(const [key,neighbors] of degree)if(neighbors.size+(pinsAt.get(key)||0)>2&&!joints.has(key))joints.set(key,{p:anchors.get(key),id:"junction/"+key});
     for(const {p,id,item} of joints.values()){
       if(item)observer?.observed(doc,item,"junction","kept");
