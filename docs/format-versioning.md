@@ -104,6 +104,12 @@ and re-save the project with the field intact; they show a fold down as a half t
 the stack in them saves that. A half turn saved without the field reads as a fold up.
 [Physical project](../tests/fixtures/format-2/folded-bends) · [Folds](../app/kernel/format2/format-2-values.js)
 
+The immutable `pour-minimum-clearance` project carries the optional field `clearanceMode: "minimum"` on a polygon. A
+polygon's `clearance` replaces the gaps of the clearance rules. With the field it is only the least the pour keeps, and a
+larger rule gap applies, as in a KiCad zone. Releases 0.8.0 to 0.8.8 open and re-save the project with the field intact;
+they refill such a pour with its own clearance alone, and their check of the copper reports where a rule asks for more.
+[Physical project](../tests/fixtures/format-2/pour-minimum-clearance) · [Pours](../app/packages/pcb-pours/polygon-pour.js)
+
 ## Board revisions
 
 Each board revision is one project setting, `boardRevision.<id>`, tagged `waffle-revision-2`, which names the deterministic-gzip chunk packs it reads ([Board revisions](format-2.md#board-revisions)). No 0.8.x reader is keyed to these names. They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep the settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A later Waffle that changes a revision's shape uses a new tag: this one then shows that revision as unavailable, keeps its letter and its setting, and opens the project. A revision's snapshot is the native files of its design, read as a project of the format version they were written in: the native upgrades ([Save-only minor upgrades](#save-only-minor-upgrades)) raise an older snapshot as they raise an older project. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.

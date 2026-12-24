@@ -799,6 +799,10 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     assert.equal(S.one(r.tree, "version")[1], "20241229");
     assert.ok(r.diagnostics.some(d => /need KiCad 9 or later.*Probe/.test(d)));
     assert.equal(S.one(mod({pads: [pad]}).tree, "version")[1], LE.MOD_VERSION);
+    const rect = {w: 3, h: 1.4, shape: "rect"}, slot = mod({pads: [{...pad, slotLength: 1.6, slotAngle: 30, stackMode: "tmb", padStack: {Top: row(3), Mid: rect, Bottom: rect}}]});
+    assert.match(slot.content, /\(layer "Inner" \(shape custom\)/, "a rectangle keeps its angle in a pad turned to fit its slot");
+    const high = mod({shapes: [{kind: "path", layer: "Mechanical 25", points: [[0, 0], [2, 0]], width: .1}]});
+    assert.ok(S.one(high.tree, "version")[1] === "20241229" && high.diagnostics.some(d => /drawings on User\.10 or above/.test(d)), "KiCad 8 has nine user layers");
   }
   console.log("PASS footprint keep-outs, cut-outs and pad stacks in a library file");
 }

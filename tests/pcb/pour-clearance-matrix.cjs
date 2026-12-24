@@ -4,7 +4,7 @@
 // their pours stay current; a board whose Polygon cells change the effective clearance goes stale.
 // Also: stored (imported) fill adoption, and repouring one pour (WafflePolygonPour.repourOne).
 const assert = require("node:assert/strict");
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "polygon-pour", "rules", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "polygon-pour", "rules", "connectivity", "drc-pours", "pour-manager"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
 const PP = WafflePolygonPour, RU = WaffleRules;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -166,4 +166,42 @@ function scopedBoard(source){
   assert.deepEqual(PP.stale(doc, null), []);
   assert.throws(() => PP.repourOne(doc, null, "nope"), /not a polygon pour/);
 }
-console.log("PASS pour clearance matrix (Polygon cells, unchanged fingerprints without them), stored fill adoption, single-pour repour");
+// 6. clearanceMode "minimum" (a KiCad zone): the larger of the pour's own clearance and the rule for each neighbour,
+//    holes and other pours included. Without it the pour's clearance replaces the rules'.
+{
+  const rs = rules({"poly-hole":.5}), base = rs.list.find(r => r.type === "clearance");
+  base.priority = 2;
+  rs.list.unshift({...base, id:"hv", name:"HV", priority:1, gap:.6, objects:null, scope:WaffleDesignQueryRecord.selector("net", "HV")});
+  const p = PP.make(rect(0, 0, 40, 30), {net:"GND", layer:"Top", clearance:.3, clearanceMode:"minimum", pourIndex:1});
+  const hole = {id:id(), kind:"pad", shape:"circle", x:30, y:25, w:1, h:1, drill:1, plated:false, holeOnly:true, layer:"Multi", net:""};
+  const other = PP.make(rect(2, 20, 12, 26), {net:"X", layer:"Top", clearance:.8, clearanceMode:"minimum", pourIndex:0, removeDeadCopper:false});
+  const doc = {id:"m", kind:"pcb", outline:rect(0, 0, 40, 30), rules:rs,
+    items:[via(5, 5, "GND"), track([[10, 10], [30, 10]], "SIG"), track([[10, 15], [30, 15]], "HV"), hole, other, p]};
+  const clear = (gap, x, y, dy, what) => {
+    const regs = doc.pcbDrawing.pours.filter(r => r.polygon === p.id);
+    assert.ok(!copperAt(x, y + dy * (gap - .03), regs) && copperAt(x, y + dy * (gap + .03), regs), what + " " + gap);
+  };
+  PP.apply(doc, null);
+  clear(.3, 20, 10.125, 1, "its own clearance where the rule asks for less");
+  clear(.6, 20, 15.125, 1, "the rule where it asks for more");
+  clear(.5, 30, 24.5, -1, "the hole cell");
+  clear(.8, 7, 20, -1, "the minimum of another pour");
+  assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(v => v.title), [], "the check finds nothing, nor its own clearance below a rule");
+  rs.list[0].gap = .9;
+  assert.ok(PP.stale(doc, null).includes(p.id), "a changed rule makes the pour stale");
+  PP.apply(doc, null);
+  clear(.9, 20, 15.125, 1, "the changed rule");
+  other.clearance = 1.5;
+  assert.ok(PP.stale(doc, null).includes(p.id), "so does another pour's minimum");
+  PP.apply(doc, null);
+  clear(1.5, 7, 20, -1, "the changed minimum of another pour");
+  assert.deepEqual(PP.stale(doc, null), []);
+  delete p.clearanceMode;
+  PP.apply(doc, null);
+  for (const [x, y, dy] of [[20, 15.125, 1], [7, 20, -1]]) clear(.3, x, y, dy, "a clearance that replaces the rules");
+  assert.deepEqual([PP.settings(p), PP.settings({...p, clearance:null, clearanceMode:"minimum"})].map(s => "clearanceMode" in s), [false, false], "no key where it says nothing");
+  assert.throws(() => PP.validate({...p, clearanceMode:"most"}), /clearanceMode/);
+  p.clearanceMode = "minimum";
+  assert.equal(WafflePourManager.setField(doc, p.id, "clearance", .45).clearanceMode, "minimum", "an edited clearance keeps the field");
+}
+console.log("PASS pour clearance matrix (Polygon cells, a minimum clearance, unchanged fingerprints without them), stored fill adoption, single-pour repour");
