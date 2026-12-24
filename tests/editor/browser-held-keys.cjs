@@ -59,10 +59,25 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "rts"];
       assert.deepEqual(await page.evaluate(() => [WaffleNavHost.tool(), document.querySelector("#status").textContent, document.activeElement === WaffleNavHost.canvas()]),
         ["paste", "Place it first, then edit its properties.", true], where);
     }
+    // Move Object on a sheet holds what it picked up. Tab stays on the canvas in a mode of a module's and while a box is dragged.
+    const beside = async where => {
+      await note(where); await page.keyboard.press("Tab"); await wait();
+      assert.deepEqual(await page.evaluate(() => [document.activeElement === WaffleNavHost.canvas(), document.querySelector("#status").textContent]), [true, "This tool has no properties."], where + ": Tab"); await note(where + ", after Tab");
+    };
+    for (const set of [...SETS, "modern"]) for (const kind of ["schematic", "pcb"]) {
+      const at = set + ", " + kind + ", ";
+      await open(kind, set); let [x, y] = await point();
+      await act("move-object"); await page.mouse.click(x, y); await wait(); await note(at + "Move Object"); await page.mouse.move(x + 40, y + 20, {steps: 3}); await note(at + "Move Object, moved"); await act("escape");
+      for (const mode of kind === "pcb" ? ["lasso-select", "pin-swap"] : ["lasso-select"]) { await open(kind, set); await page.evaluate(m => WaffleLazy.need(WaffleLazy.forAction(m, WaffleNavHost.doc().kind)), mode); await act(mode); await beside(at + mode); await act("select"); }
+      await open(kind, set); await page.mouse.move(x + 200, y + 150); await page.mouse.down(); await page.mouse.move(x + 260, y + 190, {steps: 4}); await beside(at + "a selection box"); await page.mouse.up(); await wait(); await note(at + "after a box");
+      // At rest Tab goes on to the next control, as in every window.
+      await page.keyboard.press("Tab"); await wait(); assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), false, at + "at rest: Tab");
+    }
     // The states of the other tools, and those the key map knows: a tool without a fact of its own counts as Measure.
     for (const kind of ["schematic", "pcb"]) {
       await open(kind, "altium"); const [x, y] = await point(), tools = {schematic: ["route", "label", "pan", "measure", "junction"], pcb: ["route", "route-diffpair", "via", "pan", "measure", "length-tune", "move-object", "pcb-pad", "pcb-line", "pcb-fill", "lasso-select"]}[kind];
       for (const tool of tools) { await act(tool); await note(kind + ", " + tool); await page.mouse.click(x, y); await wait(); await note(kind + ", " + tool + ", clicked"); await act("escape"); await act("escape"); await act("select"); }
+      await act("pan"); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y); await note(kind + ", panning"); await page.mouse.up(); await act("select");
       await page.evaluate(() => WaffleNavHost.select(["a"], "a")); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 50, y + 30, {steps: 4}); await note(kind + ", dragging"); await page.mouse.up(); await note(kind + ", dropped");
       await page.mouse.click(x + 300, y + 200); await note(kind + ", nothing selected");
     }

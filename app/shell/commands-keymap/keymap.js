@@ -71,13 +71,14 @@ globalThis.WaffleKeymap = (() => {
     return !(i>=0)||e.code.startsWith("Numpad")||names[i].length!==1||/[A-Z\d]/.test(names[i])||/^[a-z\d]$/i.test(e.key)?-1:i*16+eventMask(e,i);
   }
   // The chords that one keydown can stand for, in the order they are tried; -1 for none. First what the layout types,
-  // and then the key it is typed with, where Ctrl, ⌘ or Alt is held. The key comes first with Ctrl or ⌘ and Shift, and
-  // (`own`) where the user bound it: that is how Waffle 0.8.7 and earlier read and recorded a key.
+  // and then the key it is typed with, where Ctrl, ⌘ or Alt is held. The key comes first with Ctrl or ⌘ and Shift, on
+  // the digit row (Ctrl+3 is that also where 3 types ", but - zooms out), and (`own`) where the user bound it: that is
+  // how Waffle 0.8.7 and earlier read and recorded a key.
   const READINGS=4;
   function reading(e,n,own){
     if(n===2)return shiftedDigit(e);
     if(n===3)return held(e)?placed(e):-1;
-    const typed=typedChord(e),first=own||typed<0||held(e)&&e.shiftKey;
+    const typed=typedChord(e),first=own||typed<0||held(e)&&(e.shiftKey||e.code?.startsWith("Digit")&&e.key!=="-");
     if(n&&(typed<0||!held(e)&&!e.altKey))return -1;
     if(first===!!n)return typed;
     const k=eventKey(e);return k<0?-1:k*16+eventMask(e,k);
@@ -176,7 +177,7 @@ globalThis.WaffleKeymap = (() => {
     busRouting:s=>!!s.busRouting,
     selection:s=>!!s.selected||s.selectionCount>0,"selection.count":s=>s.selectionCount??(s.selected?1:0),
     tuning:s=>!!s.tuning&&typeof s.tool==="string"&&s.tool.startsWith("length-tune"),
-    rotatable:s=>!!s.rotatable,corners:s=>!!s.corners,takesBack:s=>!!s.takesBack,allLocked:s=>!!s.allLocked,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,
+    rotatable:s=>!!s.rotatable,corners:s=>!!s.corners,takesBack:s=>!!s.takesBack,allLocked:s=>!!s.allLocked,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,busy:s=>!!s.busy,
     suggestion:s=>s.suggestion??!!globalThis.WaffleRouteSuggest?.visible?.(),suggestTab:s=>s.suggestTab??!!globalThis.WaffleRouteSuggest?.tabAccepts?.(),
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
@@ -268,7 +269,7 @@ globalThis.WaffleKeymap = (() => {
     routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
     rotatable:"selection can rotate","!rotatable":"nothing to rotate",corners:"while drawing corners","!corners":"not drawing corners",takesBack:"with a point to take back","!takesBack":"no point to take back",allLocked:"selection locked","!allLocked":"selection not locked",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
-    suggestion:"route ghost shown",suggestTab:"route ghost takes the Properties key",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",
+    suggestion:"route ghost shown",suggestTab:"route ghost takes the Properties key",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",busy:"while a tool or a drag is under way","!busy":"no tool or drag under way",
     view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
   // Lists that run their own keymap commands (registerCommand `focus`).
@@ -467,7 +468,7 @@ globalThis.WaffleKeymap = (() => {
     ["zoom-out-pointer","Zoom out at cursor","View",{action:"zoom-at",param:1/1.25,repeatable:true}],
     ["zoom-in-pointer-fine","Zoom in at cursor (fine)","View",{action:"zoom-at",param:1.1,repeatable:true}],
     ["zoom-out-pointer-fine","Zoom out at cursor (fine)","View",{action:"zoom-at",param:1/1.1,repeatable:true}],
-    ["pan","Pan tool","View"],["pan-hold","Pan while held","View"],["grid","Toggle visible grid","View"],
+    ["pan","Pan tool","View"],["pan-hold","Pan (hold and drag)","View"],["grid","Toggle visible grid","View"],
     ["grid-next","Next snap spacing","View",{edits:"setting"}],["grid-prev","Previous snap spacing","View",{action:"grid-next",param:-1}],
     ["grid-picker","Choose snap spacing…","View",{edits:"setting"}],["grid-custom","Set custom snap spacing…","View",{edits:"setting"}],
     ["toggle-units","Toggle units (mil / mm)","View"],["measure","Measure distance","View"],
@@ -624,7 +625,7 @@ globalThis.WaffleKeymap = (() => {
       ["Escape","escape","",null,true],
       ["Space","route-bend","routing || corners",ROUTING],["Shift+Space","route-mode","routing || corners",ROUTING],
       ["Space","rotate-ccw","rotatable && !routing"],["Shift+Space","rotate-cw","rotatable && !routing"],
-      ["Space","pan-hold","!routing && !corners && !rotatable",{wasWhen:"!routing && !rotatable"}],["Tab","tool-properties","canvas && canProperties"]
+      ["Space","pan-hold","!routing && !corners",{wasWhen:"!routing && !rotatable"}],["Tab","tool-properties","canvas && canProperties"]
     ],
     pointer:[
       ["Enter","place-at-pointer","canvas && placing",null,true],["Enter","select-at-pointer","canvas && !placing && cursorAt && tool == select",null,true],
@@ -662,7 +663,7 @@ globalThis.WaffleKeymap = (() => {
     ],
     moving:[
       ["Shift+Space","move-corner-mode","(dragging || carrying) && !routing && !rotatable",{wasWhen:"(dragging || sticky) && !routing && !rotatable"}],
-      ["Tab","move-properties","canvas && (carrying || dragging || placing) && !canProperties && !tuning",{wasWhen:"canvas && (dragging || sticky) && !canProperties && !tuning"}]
+      ["Tab","move-properties","canvas && busy && !canProperties && !tuning",{wasWhen:"canvas && (dragging || sticky) && !canProperties && !tuning"}]
     ]
   };
   const arrows=rows=>["Left","Right","Up","Down"].flatMap(K=>rows(K,K.toLowerCase()));
@@ -731,7 +732,7 @@ globalThis.WaffleKeymap = (() => {
     ...under("S",TOUCHING),...under("E S",TOUCHING),["E G A","align-dialog"],...under("E G",ALIGN),["A A","align-dialog","schematic"],
     ["U A M","autoroute-room","pcb"],
     ...G.moving,
-    ["Mod+K Right","focus-pane-next"],["Mod+K Left","focus-pane-prev"],["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"],
+    ["Mod+K Right","focus-pane-next"],["Mod+K Left","focus-pane-prev"],["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"],["Alt+F5","zen-mode","",NEW],["F9","simulate","schematic",NEW],
     // Camera (docs/shortcuts.md): Alt+←/→ (and the mouse thumb buttons) step the view history; J E jumps to the
     // last alert; J 1…9 go to a saved view (Altium's Jump menu), J M 1…9 mark (save) one. Selection memory is
     // Mod+1…9 store, Shift+1…9 (Altium) or Mod+Shift+1…9 add, Alt+1…9 recall (twice flies there); plain 1…3 stay Altium's
@@ -1094,12 +1095,13 @@ globalThis.WaffleKeymap = (() => {
 
   // ---------------------------------------------------------------- analysis
   // The key state for what the editor knows: `count` objects or a `field` selected, objects `held` by the pointer, a drag
-  // that has moved something (`dragging`, also a segment) or needs no button (`sticky`), and, read when asked, whether
+  // that has moved something (`dragging`, also a segment) or needs no button (`sticky`), anything else that the canvas is
+  // `busy` with (a mode such as Lasso, a selection box), and, read when asked, whether
   // something turns (`rotatable`) and whether all that is selected is locked (`allLocked`). What the tool in hand takes itself
   // (editor.js toolCommand): turns (`rotatable`), `corners`, a point or a corner to take back (`takesBack`), `canProperties`.
   function stateOf(f){
-    const {kind,tool="select",count=0}=f,held=!!f.held||tool==="sch-place";
-    return {kind,tool,documentId:f.documentId??"d",canvas:!!f.canvas,interactive:tool!=="select"&&tool!=="pan",selected:count>0||!!f.field,selectionCount:count,
+    const {kind,tool="select",count=0}=f,held=!!f.held||tool==="sch-place",interactive=tool!=="select"&&tool!=="pan";
+    return {kind,tool,documentId:f.documentId??"d",canvas:!!f.canvas,interactive,busy:interactive||held||!!f.dragging||!!f.busy,selected:count>0||!!f.field,selectionCount:count,
       carrying:held,dragging:!!f.dragging,sticky:!!f.sticky,tuning:!!f.tuning,busRouting:!!f.bus,view3d:!!f.view3d,cursorAt:!!f.cursorAt,get rotatable(){return !!f.rotatable;},get corners(){return !!f.corners;},get takesBack(){return !!f.takesBack;},get allLocked(){return !!f.allLocked;},
       get canProperties(){return !!f.canProperties||(kind==="pcb"?tool==="route"||tool==="route-diffpair"||tool==="via":tool==="label"||held&&(tool==="place"||tool==="sch-place"));},
       suggestion:f.suggestion,suggestTab:f.suggestTab};
@@ -1115,6 +1117,7 @@ globalThis.WaffleKeymap = (() => {
     for(const [kind,tools] of Object.entries(TOOLS))for(const tool of tools.split(" ")){
       const board=kind==="pcb",idle=tool==="select",text=!board&&tool==="label",some=[{}],on=[];
       if(/^(place|paste|move-object)$/.test(tool))some.push({held:true});
+      if(!board&&tool==="move-object")some.push({held:true,sticky:true},{held:true,sticky:true,dragging:true});
       if(idle&&(board||kind==="schematic"))on.push({held:true},{held:true,dragging:true},{held:true,sticky:true},{held:true,sticky:true,dragging:true},{dragging:true});
       if(idle&&board){some.push({view3d:true});on.push({view3d:true,held:true},{view3d:true,held:true,dragging:true},{allLocked:true},{view3d:true,allLocked:true});}
       if(idle&&kind==="schematic")some.push({field:true});
@@ -1122,7 +1125,8 @@ globalThis.WaffleKeymap = (() => {
       if(board&&tool.startsWith("route"))some.push({suggestion:true},{suggestion:true,suggestTab:true});
       if(board&&tool==="route")some.push({bus:true});
       if(tool==="pcb-draw")some.splice(0,1,...[{},{corners:true},{takesBack:true}].map(f=>({...f,canProperties:true})));
-      if(idle)some.push({takesBack:true});
+      if(tool==="pan")some.push({busy:true});
+      if(idle)some.push({busy:true},{busy:true,takesBack:true});
       for(const count of [0,1,2])for(const canvas of [false,true])for(const cursorAt of [false,true])for(const rotatable of [false,true])for(const f of count?[...some,...on]:some){
         const s=stateOf({suggestion:false,suggestTab:false,...f,kind,tool,count,canvas,cursorAt,rotatable});
         if(!rotatable||s.carrying||idle&&s.selected||text||tool==="pcb-draw"&&!s.corners)samples.push(Object.assign(s,{__assume:true}));
@@ -1154,7 +1158,9 @@ globalThis.WaffleKeymap = (() => {
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
   // shorter binding is a shadow warning. A focused list's keys meet only that list's keys.
   const apart=(a,b)=>a.command.focus!==b.command.focus;
-  const clash=(a,b)=>a.id!==b.id&&!apart(a,b)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
+  // One key turns the selection when tapped and pans when held (editor.js holdPan): that is no conflict.
+  const tapped=(a,b)=>a.id==="pan-hold"&&/^rotate(?:-c?cw)?$/.test(b.id);
+  const clash=(a,b)=>a.id!==b.id&&!apart(a,b)&&!tapped(a,b)&&!tapped(b,a)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
   const hides=(a,b)=>!b.lead&&!apart(a,b)&&overlap(a,b); // sequence `a` starts with the key of `b`
   function conflicts(){
     const t=table(),out=[],seen=new Set();
@@ -1421,6 +1427,12 @@ globalThis.WaffleKeymap = (() => {
     unregisteredBindings:()=>[...user.keys()].filter(id=>{const own=user.get(id);return !commands.has(id)&&(own.add||own.list).length;}),
     exportJSON:()=>JSON.stringify(data(),null,2),
     readMap,importJSON(text){const map=readMap(text);let problems;commit(()=>{problems=applyData(map);});return problems;},
+    // The same for a file that the user chose: it asks before custom shortcuts are replaced. Null when they are kept.
+    async importAsked(text){
+      const map=readMap(text);
+      if(user.size&&!await WaffleShell.confirm("Your custom shortcuts and the key preset are replaced with the ones in this file.",{title:"Import key bindings?",scope:"app",confirmLabel:"Import",danger:true}))return null;
+      return api.importJSON(map);
+    },
     conflicts,kinds,hintKey,phrase,parts,menuHintKey,applyMenuHints,resolve,pansToo,focusBinding,
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Drops what was compiled, such as sequence hints in another language. Tests: choose the platform ("mac" or true,

@@ -459,7 +459,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `open` | Open… | file, toolbar | `open_project` |
 | `output-jobs` | Release… | file | `run_output_job` |
 | `pan` | Pan | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `pan-hold` | Pan while held | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `pan-hold` | Pan (hold and drag) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `panelize` | Panelize… | tools | `panelize` |
 | `paste` | Paste | edit | interactive only: system clipboard; covered by duplicate and add_items. |
 | `paste-array` | Paste array… | edit | `run_command` `duplicate` |

@@ -286,6 +286,25 @@ module.exports = async function liveCommands(browser) {
     await inPage(() => T.setup("pcb")); await slow("WafflePCBDrawUI"); await act("polygon-pour"); assert.equal(await status(), "Loading…", "control: it loads"); await act("measure");
     await loaded("WafflePCBDrawUI"); await wait(100); assert.deepEqual(await inPage(() => [WaffleNavHost.tool(), T.dialog()]), ["measure", false]);
   });
+  await check("the prompt of a tool stands again once what was loading is here or withdrawn", async () => {
+    const ROUTE = /^Click to start routing/;
+    // The command asked before Route is withdrawn while the router still loads; and Route after a command that loaded for a report.
+    for (const [before, code] of [["lasso-select", "WaffleLasso"], ["bom", "WaffleBOMUI"]]) for (const last of [code, "WaffleRouter"]) {
+      await inPage(() => T.setup("pcb")); await slow(code, "WaffleRouter"); await act(before); assert.equal(await status(), "Loading…", "control: it loads"); await act("route"); assert.equal(await status(), "Loading…");
+      await loaded(last === code ? "WaffleRouter" : code); if (last !== code) assert.equal(await status(), "Loading…", "the router is still loading"); await loaded(last);
+      assert.match(await status(), ROUTE, before + ", " + last + " arrives last"); await inPage(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
+    }
+  });
+  await check("the prompt of a tool stands again after two reports that load one after the other", async () => {
+    await inPage(() => T.setup("pcb")); await act("measure"); await slow("WaffleBOMUI", "WaffleStackupUI"); await act("bom"); await act("stackup"); await loaded("WaffleBOMUI"); await loaded("WaffleStackupUI"); await wait(200);
+    assert.equal(await status(), "Click the first measurement point."); await inPage(() => T.setup("pcb"));
+  });
+  for (const [mode, name] of [["lasso-select", "lasso"], ["pin-swap", "swap"], ["comment-mode", "annotation"]]) await check("Select and Deselect end " + name, async () => {
+    for (const command of ["select", "deselect"]) {
+      await inPage(() => T.setup("pcb")); await act(mode, 250); assert.deepEqual(await inPage(() => T.modes()), [name], "control: " + await status());
+      await inPage(c => { WaffleNavHost.executeKey(c); }, command); assert.deepEqual(await inPage(() => [T.modes(), WaffleNavHost.tool(), T.status()]), [[], "select", "Ready"], command);
+    }
+  });
   // Asks a command whose code is held back. arrive() lets the code in.
   const loading = async command => {
     // (Duplicate finds out what it needs as it runs.)

@@ -63,7 +63,7 @@ const passed = (set, id, list) => (PASSED_ON[set]?.[id]?.split(" ") || []).flatM
 const LINE = ["routing", "routing || corners"], ARROWS = ["canvas && selection", "(canvas || view3d) && selection"];
 const GROWN = {"route-bend": LINE, "route-mode": LINE, "route-back": LINE, delete: ["!placing && selection", "!placing && selection || takesBack"], ...Object.fromEntries(NUDGE.map(id => [id, ARROWS])),
   ...Object.fromEntries(["mirror-x", "mirror-y"].map(id => [id, ["schematic && (selection || placing || dragging)", "schematic && (selection || placing || carrying)"]])),
-  "move-corner-mode": ["(dragging || sticky) && !routing && !rotatable", "(dragging || carrying) && !routing && !rotatable"], "move-properties": ["canvas && (dragging || sticky) && !canProperties && !tuning", "canvas && (carrying || dragging || placing) && !canProperties && !tuning"]};
+  "move-corner-mode": ["(dragging || sticky) && !routing && !rotatable", "(dragging || carrying) && !routing && !rotatable"], "move-properties": ["canvas && (dragging || sticky) && !canProperties && !tuning", "canvas && busy && !canProperties && !tuning"]};
 const grown = (set, id, r) => { const [was, is] = GROWN[id] || [], has = (list, when) => list.some(o => o.endsWith(" [" + when + "]")); return r === keyOf(r) + " [" + was + "]" && !ours[set][id].includes(r) && has(theirs[set][id], was) && has(ours[set][id], is) ? keyOf(r) + " [" + is + "]" : r; };
 const turned = (set, id, list) => [...list.flatMap(r => theirs[set][id].includes(r) && !ours[set][id].includes(r) ? ours[set][id].find(n => like(n) === like(r)) ?? [] : grown(set, id, r)), ...list.length ? passed(set, id, list) : []];
 

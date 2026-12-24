@@ -774,7 +774,8 @@ globalThis.WaffleDragReroute = (() => {
       const key = e => { if (e.key === "Shift") setShift(e.type === "keydown"); };
       const ptr = e => { if (typeof e.shiftKey === "boolean" && e.shiftKey !== shiftHeld) setShift(e.shiftKey); };
       addEventListener("keydown", key, true); addEventListener("keyup", key, true); addEventListener("pointermove", ptr, true);
-      unlisten = () => { removeEventListener("keydown", key, true); removeEventListener("keyup", key, true); removeEventListener("pointermove", ptr, true); };
+      const forgetHeld = WaffleEditorKeys.onLost(() => setShift(false));
+      unlisten = () => { forgetHeld(); removeEventListener("keydown", key, true); removeEventListener("keyup", key, true); removeEventListener("pointermove", ptr, true); };
     }
     function setShift(v) {
       v = !!v; if (v === shiftHeld) return shiftHeld;

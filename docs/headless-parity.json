@@ -6090,7 +6090,7 @@
     "pan-hold"
    ],
    "labels": [
-    "Pan while held"
+    "Pan (hold and drag)"
    ],
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",

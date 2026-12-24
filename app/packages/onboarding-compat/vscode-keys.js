@@ -83,9 +83,8 @@ globalThis.WaffleVSKeys = (() => {
       sw = {box, ul, list, at: 0};
       const up = e => { if (e.key === "Control" || e.key === "Meta" || e.key === "Alt") finish(true); };
       const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } else if (e.key === "Enter") { e.preventDefault(); finish(true); } };
-      const blur = () => finish(false);
-      sw.off = () => { removeEventListener("keyup", up, true); removeEventListener("keydown", key, true); removeEventListener("blur", blur); };
-      addEventListener("keyup", up, true); addEventListener("keydown", key, true); addEventListener("blur", blur);
+      sw.off = () => { removeEventListener("keyup", up, true); removeEventListener("keydown", key, true); };
+      addEventListener("keyup", up, true); addEventListener("keydown", key, true);
       box.addEventListener("pointerdown", e => { const li = e.target.closest?.("[data-doc]"); if (li) { e.preventDefault(); sw.at = sw.list.indexOf(li.dataset.doc); finish(true); } });
       for (const id of list) {
         const d = docs().find(x => x.id === id), li = el("li", "ui-row"); li.dataset.doc = id; li.setAttribute("role", "option");
@@ -232,7 +231,6 @@ globalThis.WaffleVSKeys = (() => {
     const K = KM(), d = el("dialog", "kcs-dialog"); d.setAttribute("aria-labelledby", "kcs-title");
     if (motionOff()) d.classList.add("no-motion");
     const head = el("header", "kcs-head"), h = el("h2", null, t("Keyboard shortcuts")); h.id = "kcs-title";
-    const preset = K.presets().find(p => p.id === K.preset())?.title || K.preset();
     const filter = el("input", "kcs-filter ui-field"); filter.type = "search"; filter.placeholder = t("Filter by command or key"); filter.setAttribute("aria-label", t("Filter shortcuts"));
     const scope = WaffleUIKit.select([["schematic", t("Schematic")], ["pcb", t("PCB layout")]], {
       label: t("Shortcut scope"), value: host?.doc?.()?.kind === "pcb" ? "pcb" : "schematic", onChange: render
@@ -242,7 +240,7 @@ globalThis.WaffleVSKeys = (() => {
       const {exportFile, pickFile} = globalThis.WaffleIO || {};
       K.open({kind: scope.value, exportFile, pickFile});
     }});
-    const presetBadge = el("span", "ui-badge kcs-preset", preset); presetBadge.dataset.tone = "accent";
+    const presetBadge = el("span", "ui-badge kcs-preset"); presetBadge.dataset.tone = "accent";
     head.append(h, presetBadge, scope, WaffleUI.searchField(filter), edit,
       WaffleUIKit.closeButton(() => closeSheet(), t("Close keyboard shortcuts")));
     const body = el("div", "kcs-body"), foot = el("p", "kcs-foot");
@@ -252,6 +250,7 @@ globalThis.WaffleVSKeys = (() => {
       for (const g of body.querySelectorAll(".kcs-group")) g.hidden = ![...g.querySelectorAll(".kcs-row")].some(r => !r.hidden);
     }
     function render() {
+      presetBadge.textContent = K.presets().find(p => p.id === K.preset())?.title || K.preset();
       body.replaceChildren();
       const kind = scope.value, pend = pending(kind), groups = sheet(kind);
       if (pend?.rows.length) groups.unshift({group: t("keys.after_keys"), rows: pend.rows, pending: true});
@@ -278,6 +277,8 @@ globalThis.WaffleVSKeys = (() => {
       d.classList.add("is-filtered"); // columns shown again by the filter do not replay their entrance
       filterRows();
     });
+    // A change of the keys elsewhere shows at once.
+    d.addEventListener("close", K.onChange(() => { d.classList.add("is-filtered"); render(); }));
     d.addEventListener("cancel", e => { e.preventDefault(); closeSheet(); });
     d.addEventListener("click", e => { if (e.target === d) closeSheet(); });
     d.addEventListener("keydown", e => {
@@ -348,6 +349,7 @@ globalThis.WaffleVSKeys = (() => {
     noteDocument();
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);
     addEventListener("keyup", e => { track(e); peekUp(e); }, true);
+    WaffleEditorKeys.onLost(() => { heldMods = false; finish(false); clearTimeout(peekTimer); if (cs?.peek) closeSheet(); });
     const C = globalThis.WaffleNavCommon;
     C?.menuItem?.("edit", "rename-object", "Rename designator or net", {after: "goto-location"});
   }

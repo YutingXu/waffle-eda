@@ -12,7 +12,7 @@ const DEF = {id: "r", name: "R", prefix: "R", value: "", symbol: {pins: PADS.map
 const STARTS = {
   pcb: [["route"], ["pcb-pad"], ["pcb-region", [30, 10]], ["pcb-region", [30, 10], [35, 10], [35, 14]], ["pcb-line", [30, 10]], ["pcb-pour-cutout", [30, 10]], ["polygon-pour", [30, 10]],
     ["pcb-arc-center", [30, 10], [34, 10]], ["pcb-arc-edge", [30, 10]], ["pcb-dim-linear", [30, 10], [36, 10]], ["tune"], ["net-click"], ["place"], ["flip-board"], ["mirror-x"], ["hud"], ["net-colours"], ["move-corner-mode"], ["route-follow"]],
-  schematic: [["route"], ["place"], ["sch-power"], ["sch-port"], ["sch-offsheet"], ["sch-directive-netclass"], ["select-physical"]]
+  schematic: [["route"], ["route", [30, 10]], ["place"], ["sch-power"], ["sch-port"], ["sch-offsheet"], ["sch-directive-netclass"], ["select-physical"]]
 };
 const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts", "moved", "exchanged", "en-XA"];
 
@@ -77,7 +77,7 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts"
         if (/\{[\w:-]+\}|\|/.test(said)) failures.push(where + ": raw text: " + said);
         if (set === "en-XA" && steps[0] === "mirror-x") assert.match(said, /Ṁîŕŕöŕ/, "the text is translated before its key is filled in");
         for (const {id, key, shown} of list) {
-          named.set(kind + " " + steps[0], true);
+          named.set(kind + " " + steps.join(" "), true);
           if (!shown) { failures.push(where + ": " + id + " has " + key + ", which the text does not show: " + said); continue; }
           await start(kind, steps); if (steps[0] === "mirror-x") { await run(() => { WaffleNavHost.select(["a"], "a"); WaffleNavHost.act("move-object"); }); await click([20, 20]); await page.mouse.move(...await at([24, 22]), {steps: 3}); await wait(); }
           if (steps[0] === "tune") { await click([10, 30]); await page.mouse.move(...await at([35, 30]), {steps: 5}); await wait(100); } await run(() => { ran.length = 0; });
@@ -98,7 +98,7 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts"
     await keys("moved"); await start("pcb", ["hud"]); await page.locator('.work-menu[data-menu="edit"] > summary').click();
     const [badge, key] = await run(() => { const n = document.querySelector('.work-menu[data-menu="edit"] [data-action="rotate-cw"]'); return [n.dataset.hint, WaffleKeymap.display(WaffleKeymap.hintKey("rotate-cw", "pcb"))]; });
     assert.ok(key && badge === key, "Rotate selection shows " + badge + ", not " + key);
-    const silent = Object.entries(STARTS).flatMap(([kind, list]) => list.map(([a]) => kind + " " + a)).filter(x => !named.has(x));
+    const silent = Object.entries(STARTS).flatMap(([kind, list]) => list.map(steps => kind + " " + steps.join(" "))).filter(x => !named.has(x));
     assert.deepEqual(failures, []); assert.deepEqual(silent, [], "these texts name no key"); assert.deepEqual(errors, []);
     console.log("PASS " + pressed + " keys named by the status texts of tools, in " + SETS.length + " key maps, each run the command they are named for.");
   } finally { await browser.close(); }

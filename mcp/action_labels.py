@@ -342,7 +342,7 @@ LABELS = {
     "open": ["Open…", "Open"],
     "output-jobs": ["Release…"],
     "pan": ["Pan", "Pan tool"],
-    "pan-hold": ["Pan while held"],
+    "pan-hold": ["Pan (hold and drag)"],
     "panelize": ["Panelize…"],
     "paste": ["Paste"],
     "paste-array": ["Paste array…"],

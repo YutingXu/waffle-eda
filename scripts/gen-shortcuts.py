@@ -97,6 +97,7 @@ out.modern = (KP.modern || []).map(function (r) {
 });
 out.modernWhy = KP.modernWhy || {};
 out.modernLeftOff = KP.modernLeftOff || [];
+out.altiumLeftOff = KP.altiumLeftOff || [];
 out.macReserved = K.RESERVED.mac || [];
 PRINT(JSON.stringify(out));
 """
@@ -197,6 +198,8 @@ def render(data):
     w("- If the character that `Shift` and a digit types has its own shortcut, that shortcut runs. On French keyboards, and "
       "for 7 on German ones, add to a selection memory with `Mod+Shift` and the digit. On a Mac use Control+Shift for 3, 4 "
       "and 5, because macOS takes ⇧⌘3 to ⇧⌘5 for screenshots.")
+    w("- With `Mod`, a key of the digit row is its digit on every keyboard, also where the digit needs `Shift` (French). Only the "
+      "key that types `-` there zooms out.")
     w("- Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead "
       "of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. To see it, remove that key in Keyboard Shortcuts and add it again.")
     w("- **Context** says where a binding applies (for example only on boards, or only while routing).")
@@ -278,6 +281,14 @@ def render(data):
         if i == 0:
             rows = [r for r in p["rows"] if r["bindings"]]
             w("%d of %d commands have a default key." % (len(rows), len(p["rows"])))
+            if data.get("altiumLeftOff"):
+                w("")
+                w("These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:")
+                w("")
+                w("| Key | In Altium Designer | Why |")
+                w("| --- | --- | --- |")
+                for k, does, reason in data["altiumLeftOff"]:
+                    w("| %s | %s | %s |" % (fmt_key(k), esc(does), esc(reason)))
         else:
             rows = [r for r in p["rows"] if json.dumps(r["bindings"]) != json.dumps(base[r["id"]]["bindings"])]
             w("Only the commands this preset changes are listed (%d). Everything else is as in the "

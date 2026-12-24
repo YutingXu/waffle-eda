@@ -924,6 +924,8 @@
   const liveTool=()=>laid()||(held.live()?held:undefined);
   const finishLive=(live,leaving)=>live.finish?live.finish(leaving):live.cancel();
   function endModes(but){for(const m of liveTools)if(m.mode&&m!==but)while(m.live())m.cancel();}
+  // Select was chosen: it ends the tool and every mode. (A tool that is done, or Escape, leaves the mode under it: setTool.)
+  function rest(){endModes();setTool("select");}
   const heldDrag=()=>liveTools.find(t=>t.drag&&t.live());
   // Whether a tool was taken up after every mode of a module's: Escape asks the newest first.
   let toolNewest=false;
@@ -1989,7 +1991,7 @@
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
       const a=chain.at(-1);if(A.same(a,p)){commitRoute();return;}chain.push(...routePath(a,p).slice(1));routeStops.push(chain.length);if(n.hit)commitRoute();else draw();}
-      else {chain=[p];routeStops=[1];if(pcb()&&n.net)routeNet=n.net;info("Click or Enter adds a corner. Escape finishes the placed path.");draw();}}
+      else {chain=[p];routeStops=[1];if(pcb()&&n.net)routeNet=n.net;info("Click[ or {place-at-pointer}] adds a corner.[ {route-bend} changes the corner direction.][ {route-back} removes the last corner.] Escape finishes the placed path.");draw();}}
     else if(tool==="via"){
       const net=netAt(p).net||routeNet, at={id:uid(),x:p[0],y:p[1],net};
       let via;
@@ -2196,12 +2198,12 @@
   function armRouter(){
     const L=globalThis.WaffleLazy;
     if(!L||L.has("WaffleRouter")){prewarmRouter();return;}
-    const request=routeArm={anchor:null,steps:0},status=$("status").textContent;
+    const request=routeArm={anchor:null,steps:0,was:$("status").textContent};
     info("Loading…");
     L.need("WaffleRouter").then(()=>{
       if(routeArm!==request)return;
       routeArm=null;
-      if(loadingStatus())info(status);
+      if(loadingStatus())info(request.was);
       prewarmRouter();
       if(request.steps)cycleConflict(request.steps);
       const at=request.anchor;
@@ -2477,9 +2479,11 @@
     return run(feature,{...target,selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)});
   }
   // Runs a command once its code (names, or the promise of it) is here. Repeats coalesce only in the document that
-  // asked: another project shares the load and owns its replay. was: the status text to return to.
-  function waitForAction(a,names,run,was){
+  // asked: another project shares the load and owns its replay. was: the status text to return to, which is what stood
+  // there before the first of those still loading.
+  function waitForAction(a,names,run){
     if(lazyWaiting.get(a)?.current())return true;
+    const was=loadingStatus()?(routeArm||[...lazyWaiting.values()].at(-1))?.was:$("status")?.textContent;
     takeBack(a);
     const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog(),
       held:replaying?.held??!!(drag?.before||drag?.sticky)};
@@ -2506,7 +2510,7 @@
   function takeBack(a){
     let last=null;
     for(const [name,wait] of lazyWaiting)if(!a||name===a){lazyWaiting.delete(name);wait.release?.();last=wait;}
-    if(last&&!lazyWaiting.size&&loadingStatus())info(last.current()&&last.was||"Ready");
+    if(last&&!lazyWaiting.size&&!routeArm&&loadingStatus())info(last.current()&&last.was||"Ready");
     return !!last;
   }
   const escapeLoading=()=>takeBack()&&!!info("The command that was loading was cancelled.");
@@ -2524,7 +2528,7 @@
     if(a==="route"&&pcb()||a==="route-diffpair")return false; // armRouter retains the first input while loading
     const L=globalThis.WaffleLazy,names=L?.forAction(a,doc().kind);
     if(!names||L.has(names))return false;
-    return waitForAction(a,names,run,loadingStatus()?null:$("status")?.textContent);
+    return waitForAction(a,names,run);
   }
   let extensionHost=null;
   function attachExtensions(){if(extensionHost&&globalThis.WaffleExtensions){const h=extensionHost;extensionHost=null;WaffleExtensions.attach(h);}}
@@ -2754,7 +2758,7 @@
       wireAtCursor=true;canvas.focus();
       if(at)clickTool(at);
       break;}
-    case "select":noteStart();setTool(a);break;
+    case "select":noteStart();rest();break;
     case "pan":case "label":setTool(a);break;
     case "route":
       if(pcb()&&layer&&!isCopperLayer(layer)){
@@ -3468,7 +3472,7 @@
   function cancelInput(){pendingInput=[];coldContacts.clear();canvasInput?.clear();}
   addEventListener("blur",()=>{cancelInput();rightPress=null;endPan();});
   // (A frame asked for before the page was hidden does not run: what it owes is done now, and later edits take the timer.)
-  document.addEventListener("visibilitychange",()=>{if(document.hidden){panKey=null;cancelInput();if(viewFrame)flushChrome();}});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden){cancelInput();if(viewFrame)flushChrome();}});
   function bindCanvas(c){
     const pane=()=>panes.find(p=>p.canvas===c),mine=()=>c===canvas,gesture=()=>pan||drag;
     c.addEventListener("pointerdown",e=>{const p=pane();if(!p?.view)return;if(!mine()){if(e.button!==0&&e.button!==1&&e.button!==2)return;activatePane(p);}pointerDown(e);});
@@ -3587,7 +3591,7 @@
         if(newest?.drag||newest?.mode&&!toolNewest){newest.cancel();return;}
         if(!moved&&finishStage())return;
         endDrag(true);setTool("select");if(!moved)choose(null);return;}
-      case "deselect":noteStart();setTool("select");choose(null);return;
+      case "deselect":noteStart();rest();choose(null);return;
       case "fit-document":case "fit-objects":{
         const scope=action==="fit-document"?"document":pcb()?"board":"objects";
         glide(()=>{view.fit(doc(),defs,scope);refScale=view.scale()||1;});draw();return;}
@@ -3610,7 +3614,7 @@
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
       case "view-2d":close3D();if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
-      case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;endModes();setTool("select");Waffle3D.open(view3dCtx());});return;
+      case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;rest();Waffle3D.open(view3dCtx());});return;
       case "view-planning":if(!pcb())return;close3D();if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":if(keyEvent)holdPan(keyEvent);return;
@@ -3703,7 +3707,7 @@
   });
   let heldShortcuts=null;
   function clearShortcuts(){heldShortcuts=null;shortcuts.clear();}
-  window.addEventListener("blur",()=>{panKey=null;clearShortcuts();});
+  WaffleEditorKeys.onLost(()=>{panKey=null;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
   for(const type of ["pointerdown","keydown"])document.addEventListener(type,nextInput,true);
   document.addEventListener("focusin",clearShortcuts);
@@ -3738,7 +3742,7 @@
       || (document.body.classList.contains("document-view-active") && (e.target===document.body||e.target===document.documentElement||e.target===canvas)));
     return Object.assign(WaffleKeymap.stateOf({
       kind:doc().kind,documentId:current,canvas:!docView&&e.target===canvas,tool,count:selectedIds.size,field:!!fieldSel,held:carrying(),
-      dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),bus:!!routeSession?.bus,get rotatable(){return canRotate();},
+      dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky,busy:!!(pan||drag||laid()||!showing()&&liveTools.some(t=>t.live())),tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),bus:!!routeSession?.bus,get rotatable(){return canRotate();},
       get corners(){return !!toolCommand("route-bend");},get takesBack(){return !!toolCommand("delete");},get canProperties(){return !!toolCommand("tool-properties");},
       get allLocked(){return selectedIds.size>0&&selectedItems().every(A.locks.is);}}),{
       picked:!!keyFrom&&keyFrom===WaffleEditorKeys.panelOf(e.target),

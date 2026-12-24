@@ -10,6 +10,7 @@ How to read the tables:
 - On macOS the **Altium-style** preset uses Command for commands such as duplicate (⌘D), find (⌘F), align left (⇧⌘L) and grid (⌘G). Use Control for wire or route (⌃W), measure (⌃M) and select net or find and replace (⌃H). macOS uses ⌘W, ⌘M and ⌘H for Close Window, Minimize and Hide. Control-click or Command-click highlights a board net. Double-click with the same modifier to cross-probe.
 - Keys shown one after another, such as `P` `W`, are a **sequence**: press them one at a time, as in Altium Designer®. The status bar shows the possible next keys after a prefix.
 - If the character that `Shift` and a digit types has its own shortcut, that shortcut runs. On French keyboards, and for 7 on German ones, add to a selection memory with `Mod+Shift` and the digit. On a Mac use Control+Shift for 3, 4 and 5, because macOS takes ⇧⌘3 to ⇧⌘5 for screenshots.
+- With `Mod`, a key of the digit row is its digit on every keyboard, also where the digit needs `Shift` (French). Only the key that types `-` there zooms out.
 - Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. To see it, remove that key in Keyboard Shortcuts and add it again.
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
@@ -112,7 +113,16 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-332 of 520 commands have a default key.
+333 of 520 commands have a default key.
+
+These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:
+
+| Key | In Altium Designer | Why |
+| --- | --- | --- |
+| `Home` | Redraw with the pointer in the centre | Waffle draws continuously and zooms about the pointer. There is no command that only centres. |
+| `Z` | The Zoom menu | Waffle has no pop-up menu of zooms: the keys under View fit the document, the objects and the selection. |
+| `O` | The Options menu | There is no such menu: Preferences and the sheet's Properties hold the options. |
+| `F3` | Find the next text | Find lists every match at once, so there is no next one to go to. |
 
 ### File
 
@@ -219,7 +229,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Align objects… | `E` `G` `A` | Always |
 |  | `A` `A` | On schematics |
 | Corner mode while moving | `Shift+Space` | Either while dragging or while moving or placing objects, not routing, nothing to rotate |
-| Properties of the moving object | `Tab` | Canvas focused, either while moving or placing objects or while dragging or while placing, tool has no properties, not tuning |
+| Properties of the moving object | `Tab` | Canvas focused, while a tool or a drag is under way, tool has no properties, not tuning |
 | Store selection in memory 1 | `Mod+1` | Always |
 | Add selection to memory 1 | `Shift+1` | Always |
 |  | `Mod+Shift+1` | Always |
@@ -418,7 +428,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Zoom in at cursor (fine) | `Shift+PageUp` | On boards |
 | Zoom out at cursor (fine) | `Shift+PageDown` | On boards |
 | Pan tool | `H` | Always |
-| Pan while held | `Space` | Not routing, not drawing corners, nothing to rotate |
+| Pan (hold and drag) | `Space` | Not routing, not drawing corners |
 | Toggle visible grid | `Mod+Shift+G` | On schematics |
 | Next snap spacing | `G` | Not on boards |
 | Previous snap spacing | `Shift+G` | Not on boards |
@@ -499,6 +509,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Focus next part (side bars, panes, bottom panel) | `F6` | Always |
 | Focus previous part | `Shift+F6` | Always |
 | Zen mode (maximise the canvas) | `Mod+K` `Z` | Always |
+|  | `Alt+F5` | Always |
 | Filter panel (query) | `F12` | Always |
 | List panel (SCH list / PCB list) | `Shift+F12` | Always |
 | Split editor / close split | `Mod+\` | Always |
@@ -524,6 +535,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | --- | --- | --- |
 | Polygon pour manager (pours panel) | `T` `G` `M` | On boards |
 | Edit board shape vertices | `D` `S` `E` | On boards |
+| Mixed sim (SPICE simulation panel) | `F9` | On schematics |
 | Component classes… | `D` `C` | On boards |
 | Design rules… | `D` `R` | Always |
 | Layer stack manager… | `D` `K` | On boards |
@@ -598,7 +610,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (175). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (176). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -799,6 +811,12 @@ Only the commands this preset changes are listed (175). Everything else is as in
 | Show extensions | — | |
 | Toggle the scripting console | — | |
 
+### Design (Waffle Classic)
+
+| Command | Keys | Context |
+| --- | --- | --- |
+| Mixed sim (SPICE simulation panel) | — | |
+
 ### Tools (Waffle Classic)
 
 | Command | Keys | Context |
@@ -839,7 +857,7 @@ Only the commands this preset changes are listed (175). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (259). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (260). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -905,7 +923,7 @@ Only the commands this preset changes are listed (259). Everything else is as in
 | Select physical connection | — | |
 | Align objects… | — | |
 | Properties of the moving object | `E` | Canvas focused, either while moving or placing objects or while dragging, tool has no properties, not tuning |
-|  | `Tab` | Canvas focused, either while moving or placing objects or while dragging or while placing, tool has no properties, not tuning |
+|  | `Tab` | Canvas focused, while a tool or a drag is under way, tool has no properties, not tuning |
 | Store selection in memory 1 | — | |
 | Add selection to memory 1 | — | |
 | Recall selection memory 1 (twice: fly to it) | — | |
@@ -1151,6 +1169,12 @@ Only the commands this preset changes are listed (259). Everything else is as in
 | Toggle the scripting console | — | |
 | Library panel | `T` `L` | Not on schematics |
 
+### Design (KiCad-like)
+
+| Command | Keys | Context |
+| --- | --- | --- |
+| Mixed sim (SPICE simulation panel) | — | |
+
 ### Tools (KiCad-like)
 
 | Command | Keys | Context |
@@ -1282,7 +1306,7 @@ Only the commands this preset changes are listed (19). Everything else is as in 
 
 ## Allegro-like
 
-Only the commands this preset changes are listed (20). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (21). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### Edit (Allegro-like)
 
@@ -1345,6 +1369,12 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Properties panel | `F4` | Always |
 |  | `Mod+Alt+B` | Always |
 
+### Design (Allegro-like)
+
+| Command | Keys | Context |
+| --- | --- | --- |
+| Mixed sim (SPICE simulation panel) | — | |
+
 ### Tools (Allegro-like)
 
 | Command | Keys | Context |
@@ -1354,7 +1384,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (270). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (271). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1563,7 +1593,7 @@ Only the commands this preset changes are listed (270). Everything else is as in
 | Zoom out at cursor | `PageDown` | Always |
 | Zoom in at cursor (fine) | — | |
 | Zoom out at cursor (fine) | — | |
-| Pan while held | `Space` | Always |
+| Pan (hold and drag) | `Space` | Always |
 | Toggle visible grid | `Mod+K` `Mod+Shift+G` | Always |
 | Next snap spacing | `G` | Always |
 | Previous snap spacing | `Shift+G` | Always |
@@ -1646,6 +1676,7 @@ Only the commands this preset changes are listed (270). Everything else is as in
 | --- | --- | --- |
 | Polygon pour manager (pours panel) | — | |
 | Edit board shape vertices | — | |
+| Mixed sim (SPICE simulation panel) | — | |
 | Component classes… | — | |
 | Design rules… | `Mod+K` `Mod+R` | Always |
 | Layer stack manager… | `Mod+K` `Mod+L` | On boards |

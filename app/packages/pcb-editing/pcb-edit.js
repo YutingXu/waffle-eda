@@ -690,7 +690,7 @@ globalThis.WafflePCBEdit = (() => {
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
     const modifiers = e => { modHeld = !!(e.ctrlKey || e.metaKey); };
     for (const type of ["keydown", "keyup", "pointermove", "pointerdown"]) globalThis.addEventListener?.(type, modifiers, true);
-    globalThis.addEventListener?.("blur", () => { modHeld = false; });
+    globalThis.WaffleEditorKeys?.onLost(() => { modHeld = false; });
     const st = {get held() { return held; }, get hud() { return hud; }};
 
     // ---------- overlay canvas (HUD + snap mark); redrawn alone, never the board
