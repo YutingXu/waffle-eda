@@ -102,6 +102,7 @@ const CASES = [
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_via_diameter", m => { for (const r of m.rules.list) if (r.type === "viaStyle") r.diameterMin += 0.2; }],
   ["kicad-demo", "kicad_pro/board/design_settings/rules.min_track_width", m => { for (const r of m.rules.list) if (r.type === "width") r.min += 0.1; }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_hole_clearance", m => { for (const r of m.rules.list) if (r.type === "clearance") delete r.objects; }],
+  ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { m.rules.list = m.rules.list.filter(r => r.type !== "boardOutlineClearance"); }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { for (const i of pcb(m).items) if (i.kind === "polygon") i.boardClearance += 0.1; }],
   // User.1 keeps a layer of its own, beside the Dwgs.User objects on Mechanical 1.
   ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical 32") i.layer = "Mechanical"; }],

@@ -133,11 +133,19 @@ globalThis.WaffleHierarchy = (() => {
   }
 
   // ------------------------------------------------------------------ instances
+  const MAX_INSTANCES = 16384;
   function instances(project) {
     const sheets = sheetsOf(project), byId = new Map(sheets.map(d => [d.id, d]));
     const symbols = new Map(sheets.map(d => [d, symbolsOf(d)])), referenced = new Set();
     for (const d of sheets) for (const s of symbols.get(d)) if (byId.has(s.sheet) && s.sheet !== d.id) referenced.add(s.sheet);
     const out = [], issues = [], reached = new Set();
+    // Sheets that each place the next one twice double at every level.
+    let full = false;
+    function place(doc, s, ...args) {
+      if (out.length < MAX_INSTANCES) return visit(...args);
+      if (!full) issues.push({kind: "channelLimit", doc, item: s, text: "This design places its sheets more than " + MAX_INSTANCES + " times. The rest is not expanded."});
+      full = true;
+    }
     function visit(doc, parent, symbol, channel, stack) {
       const label = channel ? channel.label : symbol ? symbol.name : "";
       const inst = {
@@ -160,9 +168,9 @@ globalThis.WaffleHierarchy = (() => {
           const step = rep.from <= rep.to ? 1 : -1;
           for (let k = 0; k < count; k++) {
             const n = rep.from + step * k;
-            visit(child, inst, s, {index: k, number: n, label: rep.name + n}, new Set([...stack, child.id]));
+            place(doc, s, child, inst, s, {index: k, number: n, label: rep.name + n}, new Set([...stack, child.id]));
           }
-        } else visit(child, inst, s, null, new Set([...stack, child.id]));
+        } else place(doc, s, child, inst, s, null, new Set([...stack, child.id]));
       }
       return inst;
     }

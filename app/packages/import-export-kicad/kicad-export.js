@@ -132,6 +132,8 @@ globalThis.WaffleKiCad = (() => {
         else observer?.observed(doc,r,"Design rule","kept","Every zone carries its own connection.");
         continue;
       }
+      // The project file holds the board-wide silkscreen gap. As a custom rule KiCad would also hold silkscreen to copper.
+      if(r.type==="silkToSilk"&&r===allOf(r.type)){observer?.observed(doc,r,"Design rule","kept","Board-wide silkscreen setting.");continue;}
       const noteAt=notes.length,clipped={value:false},body=constraints(r,clipped);
       if(!body.length){
         notes.length=noteAt;
@@ -199,13 +201,22 @@ globalThis.WaffleKiCad = (() => {
     // Only members on this board count: a schematic net class directive can name a net the board
     // does not have, and that net has no routing rule of its own.
     const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null,onBoard=new Set(netNames);
+    // The rule a class has to itself, as a KiCad import writes one: without the classes that come before it, and with a
+    // clearance below Default's only among the classes that have one.
+    const classRule=(type,name)=>{
+      const own=scopes.selector("netclass",name).source.replace(/^object /,"");
+      return byType(type).find(r=>(r.scope.source==="object "+own||r.scope.source.startsWith("object where "+own+" and not "))&&
+        (!r.scope2||scopes.isAll(r.scope2)||r.gap<def.clearance&&r.scope2.source.includes(own)));
+    };
+    const ranks=new Map(byType("width").map((r,i)=>[scopes.toSelector(r.scope),i]).filter(([s])=>s?.kind==="netclass").reverse().map(([s,i])=>[s.value,i]));
     for(const [name,members] of Object.entries(classes)){
       if(/^default$/i.test(name)||/^all nets$/i.test(name))continue;
-      const nets=members.slice();
-      const c=classOf(name,name);c.nets=nets.filter(v=>!assigned.has(v));
-      const routed=c.nets.filter(v=>onBoard.has(v));
-      c.track_width=shared(routed.map(netWidth))??c.track_width;c.clearance=shared(routed.map(netClearance))??c.clearance;
-      const sizes=routed.map(net=>viaFor(netResolve,net));
+      const c=classOf(name,name);c.nets=members.slice();
+      if(ranks.has(name))Object.assign(c,{priority:ranks.get(name)});
+      const routed=c.nets.filter(v=>onBoard.has(v)), ownWidth=classRule("width",name);
+      c.track_width=ownWidth?.preferred??shared(routed.map(netWidth))??c.track_width;
+      c.clearance=classRule("clearance",name)?.gap??shared(routed.map(netClearance))??c.clearance;
+      const ownVia=classRule("viaStyle",name), sizes=ownVia?.diameterPreferred!=null||ownVia?.holePreferred!=null?[]:routed.map(net=>viaFor(netResolve,net));
       if(sizes.length&&sizes.every(size=>sameVia(size,sizes[0])))Object.assign(c,sizes[0]);
       else if(sizes.some(size=>!sameVia(size,c)))notes.push("Net-specific via preferences inside "+name+" are carried by the custom rules.");
       for(const v of c.nets){assigned.add(v);patterns.push({netclass:name,pattern:v});}
@@ -229,6 +240,8 @@ globalThis.WaffleKiCad = (() => {
     const minimum=(t,key,fallback)=>{const v=byType(t).map(r=>r[key]).filter(x=>Number.isFinite(x)&&x>0);return v.length?Math.min(...v):fallback;};
     // The board minimum holds every track, so a rule that allows any width leaves none.
     const widthFloor=Math.min(...byType("width").map(r=>r.min??0),byType("width").length?Infinity:0);
+    // A gap of a micrometre is how the KiCad import writes KiCad's 0: it still finds an overlap.
+    const silkGap=rule0("silkToSilk")?.gap;
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
     const viaFloor=viaBounds.some(r=>scopes.isAll(r.scope))?Math.min(...viaBounds.map(r=>r.diameterMin??0)):0;
     const rawMask=rule0("solderMask")?.expansion??0,rawPaste=rule0("pasteMask")?.expansion??0;
@@ -237,8 +250,8 @@ globalThis.WaffleKiCad = (() => {
     out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
     const pro={board:{design_settings:{defaults:{},rules:{min_clearance:minimum("clearance","gap",0),min_track_width:widthFloor,...(holeClearance==null?{}:{min_hole_clearance:holeClearance}),
-        min_via_diameter:viaFloor,min_through_hole_diameter:rule0("holeSize")?minimum("holeSize","min",0):0,min_hole_to_hole:rule0("holeToHole")?.gap??.25,
-        min_copper_edge_clearance:rule0("boardOutlineClearance")?.gap??0,min_via_annular_width:rule0("annularRing")?.min??0,min_silk_clearance:rule0("silkToSilk")?.gap??0,
+        min_via_diameter:viaFloor,min_through_hole_diameter:rule0("holeSize")?minimum("holeSize","min",0):0,min_hole_to_hole:rule0("holeToHole")?.gap??0,
+        min_copper_edge_clearance:rule0("boardOutlineClearance")?.gap??0,min_via_annular_width:rule0("annularRing")?.min??0,min_silk_clearance:silkGap>.001?silkGap:0,
         solder_mask_clearance:mask},
       track_widths:[],via_dimensions:[],diff_pair_dimensions:[]}},
       meta:{filename:base+".kicad_pro",version:1},

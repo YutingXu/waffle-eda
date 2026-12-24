@@ -22,6 +22,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   line/arc  {kind:"graphic", layer, points, width}; arc holds exact circular geometry in Board Shape coordinates
 //   dimension {kind:"graphic", layer, points:[defining points], width, dimension:{type, ...}}
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 globalThis.WafflePCBDraw = (() => {
   const A = () => globalThis.Waffle;
   const D2R = Math.PI / 180, EPS = 1e-9;
@@ -692,14 +693,24 @@ globalThis.WafflePCBDraw = (() => {
   }
   /**
    * Where keep-out `x` ({k, f, box, layers}, boardKeepouts) is violated by copper feature `f` (keepoutCopper): it
-   * restricts the feature's kind on a layer they share and they touch. The closest pair {d, pa, pb}, or null.
+   * restricts the feature's kind on a layer they share and they touch. Poured copper is cut to a keep-out's edge, so
+   * it has to reach POUR_CONTACT inside. The closest pair {d, pa, pb}, or null.
    */
   function keepoutHit(x, f) {
     if (!A().keepoutBlocks(x.k, f.restriction) || !layersMeet(f.layers, x.layers)) return null;
     const b = boundsOf(f);
     if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) return null;
-    const g = touching(f, x);
-    return g && g.d <= 1e-6 ? g : null;
+    const hits = y => { const g = touching(f, y); return g && g.d <= 1e-6 ? g : null; }, hit = hits(x);
+    return hit && (!f.poured || hits(pouredKeepout(x))) ? hit : null;
+  }
+  // The keep-out poured copper must reach: drawn in by the rounding of an arc or a vertex along a shared edge. One
+  // too thin to draw in keeps its outline.
+  const POUR_CONTACT = .005;
+  function pouredKeepout(x) {
+    if (x.poured) return x.poured;
+    const {f} = x, r = (f.r || 0) - POUR_CONTACT, [x0, y0, x1, y1] = x.box;
+    const pts = r >= 0 ? f.pts : f.filled && !f.r && WaffleLandContours.expand({shape: "custom", poly: f.pts, w: x1 - x0, h: y1 - y0}, -POUR_CONTACT)?.poly;
+    return x.poured = pts ? {...x, f: {pts, holes: f.holes, filled: f.filled, r: Math.max(0, r)}} : x;
   }
   /**
    * The copper a placer must not put a keep-out over, as keepoutViolations decides it (keepoutCopper, keepoutHit): the

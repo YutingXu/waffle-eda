@@ -422,6 +422,15 @@ if (patched("H6 connectivity.js", [WaffleConnectivity.inspect], "joins (and so s
   assert.ok(m.d > .1 && !m.overlap && !m.outline, "M5: clearance to the poured copper, not the outline (" + m.d + ")");
   d.items.push(D.keepoutItem({type: "fill", a: [2, 2], b: [4, 4]}, {layer: "Top"}));
   assert.ok(D.keepoutViolations(d, new Map()).some(v => v.id === g.id), "L6: stale poured copper under a new keep-out is reported");
+  // KiCad and Altium fill up to a keep-out's edge: poured copper that only touches it is not in it. A track is.
+  const [x0] = d.pcbDrawing.pours[0].bounds, inside = depth => {
+    d.items.pop();
+    d.items.push(D.keepoutItem({type: "region", points: [[-3, 2], [x0 + depth, 2], [x0 + depth, 6], [0, 6], [0, 15], [-3, 15]]}, {layer: "Top"}));
+    return D.keepoutViolations(d, new Map()).map(v => v.id);
+  };
+  assert.deepEqual([0, .002, .02].map(depth => inside(depth).length), [0, 0, 1], "poured copper on a keep-out's edge is outside it");
+  d.items.unshift({id: "edge", kind: "track", net: "X", layer: "Top", width: .2, points: [[.1, 10], [.1, 11]]});
+  assert.deepEqual(inside(0), ["edge"], "a track that touches a keep-out is still in it");
 }
 // M6: keep-out DRC and dimension output load with the rules and board modules.
 if (patched("M6 lazy.js", [WaffleLazy.board().join()], "WafflePCBDraw")) {

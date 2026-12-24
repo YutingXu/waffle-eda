@@ -189,16 +189,14 @@ async function test() {
   assert.deepEqual(Array.from(owned).filter(r=>r.explicit).map(r=>r.type),['clearance']);
   for (const format of ['kicad','altium'])
     assert.equal(usedRules(await E.prepare({format,project:sourceRule.model,provenance:sourceRule.provenance})),1,
-      'Source provided the stock clearance, while the importer supplied width and pad-only drill defaults.');
+      'Source provided the stock clearance, while the importer supplied the width and silkscreen defaults.');
   const editedDefault=Waffle.clone(sourceRule.model);
-  const padLimit=editedDefault.rules.list.find(rule=>rule.type==='holeSize');
-  assert.equal(padLimit.scope.source,'pad');
-  padLimit.name='Authored pad drill';
+  editedDefault.rules.list.find(rule=>rule.type==='silkToMask').name='Authored silkscreen gap';
   const explicitWidth=await C.import([{name:'one.kicad_pcb',bytes:new TextEncoder().encode(
     classic.replace('(clearance 0.2)','(clearance 0.2) (trace_width 0.25)'))}]);
   for (const format of ['kicad','altium']) {
     assert.equal(usedRules(await E.prepare({format,project:editedDefault,provenance:sourceRule.provenance})),2,
-      'An edited pad fallback becomes an authored rule even while it retains its template identity.');
+      'An edited importer default becomes an authored rule even while it retains its template identity.');
     assert.equal(usedRules(await E.prepare({format,project:explicitWidth.model,provenance:explicitWidth.provenance})),2,
       'Source width and clearance both count even when they equal the importer defaults.');
   }

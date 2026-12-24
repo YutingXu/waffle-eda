@@ -100,9 +100,9 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.deepEqual(statuses(sink, "via"), ["kept"], "a microvia");
   assert.deepEqual(statuses(sink, "pour-fill"), ["kept", "dropped"]);
   assert.deepEqual(statuses(sink, "netclass"), ["kept", "kept", "dropped"]);
-  assert.deepEqual(statuses(sink, "netclass-assignment"), ["approximated"]);
+  assert.deepEqual(statuses(sink, "netclass-assignment"), ["kept"]);
   assert.deepEqual(statuses(sink, "netclass-pattern"), ["approximated", "dropped"]);
-  assert.deepEqual(statuses(sink, "board-rule"), ["dropped"]);
+  assert.deepEqual(statuses(sink, "board-rule"), ["kept"]);
   const plotSettings = ofKind(sink, "board-setting").filter(row => row.source.file === board.name);
   assert.deepEqual(plotSettings.map(row => [row.source.object.split("/").at(-1).split(" ")[0], row.status]),
     [["pad_to_mask_clearance", "kept"], ["pad_to_paste_clearance", "kept"], ["solder_mask_min_width", "dropped"]]);
@@ -248,7 +248,7 @@ if (globalThis.WaffleTranslators) {
   const zones = doc.items.filter(i => i.kind === "polygon"), keepout = doc.items.find(i => i.kind === "graphic" && i.keepout);
   assert.deepEqual(zones.map(z => [z.layer, !!z.locked]), [["Top", true], ["Bottom", true]], "each layer's pour of a locked zone");
   assert.equal(keepout.locked, true, "a rule area");
-  assert.deepEqual(doc.notes.filter(n => /lock/i.test(n)), ["Locks on objects inside footprints not kept (2)",
+  assert.deepEqual(doc.notes.filter(n => /^Locks/.test(n)), ["Locks on objects inside footprints not kept (2)",
     "Locks on board outline drawings not kept: the board shape has no lock"]);
   const def = result.library.find(d => d.footprint.pads.length && d.footprint.shapes.length);
   assert.ok([...def.footprint.pads, ...def.footprint.shapes].every(p => !("locked" in p)), "a footprint's pads and drawings carry no lock");
@@ -258,7 +258,7 @@ if (globalThis.WaffleTranslators) {
   assert.ok(!sink.rows.some(r => r.kind === "footprint-setting" && /locked/.test(r.source.object)), "a footprint's own lock is not a dropped setting");
   const childRows = sink.rows.filter(r => /inside a footprint has no lock/.test(r.reason || ""));
   assert.deepEqual(childRows.map(r => [r.kind, r.status]), [["pad", "approximated"], ["graphic", "approximated"]]);
-  assert.ok(Waffle.validate({...Waffle.project("Locks"), documents: [doc], library: result.library}), "the model accepts every kept lock");
+  assert.ok(Waffle.validate({...Waffle.project("Locks"), documents: [{...doc, rules: undefined}], library: result.library}), "the model accepts every kept lock");
 }
 console.log("PASS KiCad source identities, hierarchical links, project rules, real conversion branches and paired library origins");
 // An import holds what its first save reads back (format-2-model.js quantize): the sampled points of an arc
@@ -378,4 +378,72 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
     }
     console.log("PASS pinned Corne " + label + " (" + files.length + " original files, " + evidence.rows.length + " observed source records)");
   }
+}
+// A large board imports: the report counts what it has no room to list, and kept footprint drawings share one address.
+{
+  const board = body => file("large.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user)) (net 0 "") (net 1 "A") ${body})`);
+  const lines = Array.from({length: 400}, (_, i) => `(fp_line (start 0 ${i}) (end 1 ${i}) (stroke (width 0.1) (type solid)) (layer "F.SilkS"))`).join("");
+  const drawn = WaffleTranslators.import([board(`(footprint "L:F" (layer "F.Cu") (at 0 0) ${lines})`)]).report.kinds.find(k => k.kind === "graphic");
+  assert.deepEqual([drawn.kept, drawn.referenceCount, drawn.references[0].count], [400, 1, 400]);
+  const count = 250000, hex = n => n.toString(16).padStart(12, "0");
+  const {model, report} = WaffleTranslators.import([board(Array.from({length: count}, (_, i) =>
+    `(segment (start ${i % 500} ${i / 500 | 0}) (end ${i % 500 + .5} ${i / 500 | 0}) (width 0.1) (layer "F.Cu") (net 1) (uuid "00000000-0000-4000-8000-${hex(i)}"))`).join("\n"))], {referencePage: {kind: "track", offset: 0, limit: 1}});
+  assert.equal(model.documents[0].items.length, count);
+  const tracks = report.kinds.find(k => k.kind === "track");
+  assert.equal(tracks.kept, count);
+  assert.ok(tracks.referenceCount < count, "the last tracks are counted, not listed");
+  assert.equal([...WaffleTranslatorRegistry.references(tracks)].reduce((n, r) => n + r.count, 0), count);
+  assert.equal(report.notes.filter(n => /more objects than the report lists/.test(n)).length, 1);
+  assert.equal(report.notes.filter(n => /Net classes and board limits were not read/.test(n)).length, 1, "a note is in the report once");
+  console.log("PASS a large KiCad board imports with a report that counts what it cannot list");
+}
+
+// Text variables: KiCad's netlist and plots of these files show the same texts (kicad-cli 10.0.9).
+{
+  const project = {name: "vars.kicad_pro", content: JSON.stringify({text_variables: {RAIL: "3V3", NEST: "${RAIL}_N", LOOP: "${LOOP}", TITLE: "Project title", EMPTY: "", UNUSED: "x"}})};
+  const at = "(at 0 0 0)", font = "(effects (font (size 1 1) (thickness 0.15)))";
+  const block = '(title_block (title "${TITLE}") (rev "7") (comment 1 "Remark"))';
+  const label = (text, n) => `(label "${text}" (at ${10 * n} 0 0) (uuid "e0000000-0000-4000-8000-00000000000${n}"))`;
+  const symbol = (ref, value, fields = "") => `(symbol (lib_id "X:R") (at 50 50 0) (unit 1) (uuid "e1000000-0000-4000-8000-0000000000${ref.slice(1).padStart(2, "0")}") (property "Reference" "${ref}" ${at}) (property "Value" "${value}" ${at}) ${fields})`;
+  const sheet = `(kicad_sch (version 20250114) (uuid "e2000000-0000-4000-8000-000000000001") ${block}
+    (lib_symbols (symbol "X:R" (property "Reference" "R" ${at}) (property "Value" "R" ${at}) (symbol "R_1_1" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1"))))
+      (symbol "power:V" (power) (property "Reference" "#PWR" ${at}) (property "Value" "V" ${at}) (symbol "V_1_1" (pin power_in line (at 0 0 90) (length 0) (name "V") (number "1")))))
+    ${["${RAIL}", "A_${NEST}", "${LOOP}", "${rail}", "\\\\${RAIL}"].map(label).join(" ")}
+    ${symbol("R1", "${myval}", `(property "MYVAL" "33k" ${at})`)} ${symbol("R2", "${R1:VALUE}/${RAIL}")} ${symbol("R3", "${RAIL}", `(property "RAIL" "own" ${at}) (property "Datasheet" "\${KIPRJMOD}/x.pdf" ${at})`)}
+    (symbol (lib_id "power:V") (at 90 90 0) (unit 1) (uuid "e1000000-0000-4000-8000-000000000099") (property "Reference" "#PWR01" ${at}) (property "Value" "\${RAIL}" ${at})))`;
+  const board = `(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user "Front ink")) ${block}
+    (footprint "L:F" (layer "F.Cu") (at 80 10) (property "Reference" "U1" ${at} (layer "F.SilkS") ${font}) (property "Value" "v\${RAIL}" ${at} (layer "F.SilkS") ${font}) (property "MPN" "m1" ${at} (layer "F.Fab") (hide yes) ${font})
+      ${["${REFERENCE} ${RAIL}", "${LAYER}", "${MPN}", "x${EMPTY}x", "${NONE}"].map(text => `(fp_text user "${text}" ${at} (layer "F.SilkS") ${font})`).join(" ")})
+    ${["r${RAIL}", "${TITLE}", "${REVISION} ${COMMENT1}", "${LAYER}", "${FILENAME}", "${PROJECTNAME}", "${U1:VALUE}"].map(text => `(gr_text "${text}" (at 20 10 0) (layer "F.SilkS") ${font})`).join(" ")})`;
+  const {model, report} = WaffleTranslators.import([project, {name: "vars.kicad_sch", content: sheet}, {name: "vars.kicad_pcb", content: board}].map(f => file(f.name, f.content)));
+  const doc = kind => model.documents.find(d => d.kind === kind), texts = (kind, item) => doc(kind).items.filter(i => i.kind === item).map(i => i.text);
+  const values = kind => doc(kind).items.filter(i => i.kind === "part").map(i => i.value);
+  assert.deepEqual(texts("schematic", "netlabel"), ["3V3", "A_3V3_N", "${LOOP}", "${rail}", "${RAIL}"]);
+  assert.deepEqual(texts("schematic", "power"), ["3V3"]);
+  assert.deepEqual(values("schematic"), ["33k", "33k/3V3", "own"]);
+  assert.deepEqual(texts("pcb", "label"), ["r3V3", "Project title", "7 Remark", "Front ink", "vars.kicad_pcb", "vars", "v3V3"]);
+  assert.deepEqual(values("pcb"), ["v3V3"]);
+  const part = doc("pcb").items.find(i => i.kind === "part"), def = model.library.find(d => d.id === part.def);
+  assert.deepEqual(def.footprint.shapes.filter(s => s.kind === "text").map(s => Waffle.partText(s.text, {...part, ref: "U9"}, def)), ["U9 3V3", "Front ink", "m1", "xx", "${NONE}"]);
+  const notes = report.notes.filter(n => /Text variables without a value/.test(n));
+  assert.equal(notes.length, 2, "one note for each file: " + notes);
+  assert.ok(notes.some(n => n.endsWith("${LOOP}, ${rail}.")) && notes.some(n => n.endsWith("${NONE}.")), String(notes));
+  const row = report.kinds.find(k => k.kind === "text-variable");
+  assert.deepEqual([row.kept, row.dropped], [5, 1], "no text names UNUSED");
+  console.log("PASS KiCad text variables in net names, values, board and footprint text");
+}
+// A footprint or symbol library in KiCad 10's format says nothing about a newer KiCad.
+{
+  const pad = '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))';
+  const {report} = WaffleTranslators.import([file("Ten.kicad_mod", `(footprint "Ten" (version 20260206) (generator "pcbnew") (generator_version "10.0") (layer "F.Cu") ${pad})`),
+    file("Ten.kicad_sym", '(kicad_symbol_lib (version 20251024) (generator "kicad_symbol_editor") (generator_version "10.0") (symbol "S" (property "Reference" "U" (at 0 0 0)) (property "Footprint" "Ten" (at 0 0 0)) (symbol "S_1_1" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1")))))')]);
+  assert.deepEqual(report.notes.filter(n => /newer|not recognise/i.test(n)), []);
+}
+// KiCad's hole-to-hole check (kicad-cli 10.0.9) skips slots; the report says that Waffle's does not.
+{
+  const reasons = drill => WaffleTranslators.import([file("h.kicad_pro", JSON.stringify({board: {design_settings: {rules: {min_hole_to_hole: .25}}}})),
+    file("h.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) (net 0 "") (footprint "L:H" (layer "F.Cu") (at 5 5) (pad "1" thru_hole oval (at 0 0) (size 2 4) (drill ${drill}) (layers "*.Cu"))))`)])
+    .report.kinds.find(k => k.kind === "board-rule").references.map(r => r.reason);
+  assert.deepEqual(reasons("oval 1 2"), ["KiCad leaves slots out of this check; Waffle includes them."]);
+  assert.deepEqual(reasons("1"), [undefined]);
 }

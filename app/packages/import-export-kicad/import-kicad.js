@@ -17,6 +17,14 @@ globalThis.WaffleKiCadImport = (() => {
     if (!axes.every(Number.isFinite)) throw Error("A KiCad point needs two numeric coordinates.");
     return axes;
   }
+  // A stated size must be a length; one the file leaves out has KiCad's default.
+  function sizeOf(node, head, fallback) {
+    const text = val(node, head);
+    if (text === undefined) return fallback;
+    const size = Number(text);
+    if (!(size >= 0 && size < Infinity)) throw Error("A KiCad " + head + " needs a length.");
+    return size;
+  }
   const n360 = KR.n360, norm = KR.normAngle, r4 = KR.r4;
   const strokeWidth = KR.strokeWidth, fillOn = KR.fillOn, textSize = KR.textSize, hidden = KR.hidden;
   // KiCad 7+ escapes characters in names and label text ({slash}, {colon}, …) via WaffleKiCadRecords.
@@ -51,9 +59,19 @@ globalThis.WaffleKiCadImport = (() => {
     if (typeof path === "string" && /^\/[0-9a-f/-]{1,240}$/i.test(path) && /[1-9a-f]/i.test(path)) return {kicadSourceId: "path:" + path.toLowerCase()};
     return {};
   }
-  // The newest file format this reader was written against (KiCad 9 and the 2025 releases).
-  const NEWEST = 20251231;
-  const newer = v => "This file was written by a newer KiCad (format " + v + ") than this importer knows; objects it does not recognise were skipped. Check the result.";
+  // The newest file format this reader was written against: KiCad 10's sheets (its boards are 20260206).
+  const NEWEST = 20260306;
+  // Names the records of a file this importer does not know. A newer format alone says nothing about the result.
+  function noteUnknown(t, known, version, notes) {
+    const heads = [...new Set(t.filter(k => isL(k) && !known(k[0])).map(k => String(k[0]).slice(0, 48)))];
+    if (heads.length) notes.add((version > NEWEST ? "This file was written by a newer KiCad (format " + version + ") than this importer knows. " : "") +
+      "Records it does not recognise were skipped: " + heads.slice(0, 8).join(", ") + (heads.length > 8 ? " and " + (heads.length - 8) + " more" : "") + ".");
+  }
+  // KiCad refuses a file with a bare word between its records.
+  function requireRecords(t) {
+    const word = t.find((k, i) => i && !isL(k));
+    if (word !== undefined) throw Error("The file is damaged: " + JSON.stringify(String(word).slice(0, 40)) + " stands between its records.");
+  }
 
   // Source addresses are local to this read. Keep the original ID when present and the
   // S-expression sibling position even when two placements carry the same ID or name.
@@ -74,7 +92,7 @@ globalThis.WaffleKiCadImport = (() => {
     function record(kind, status, node, target, reason) {
       const source = {file, object: address(node)};
       if (target && sink.track) sink.track(kind, status, source, target, reason);
-      else sink.add(kind, status, source, reason);
+      else sink.add(kind, status, source, reason, isL(target) ? target.length : 1);
     }
     function produced(domain, node, items, first) {
       if (!sink.produced) return;
@@ -97,7 +115,7 @@ globalThis.WaffleKiCadImport = (() => {
         rows.length = 0;
       }};
   }
-  const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module"]);
+  const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module", "embedded_fonts"]);
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
     "property", "fp_text", "tags", "descr", "attr", "placed", "locked", "net_tie_pad_groups"]);
@@ -107,6 +125,7 @@ globalThis.WaffleKiCadImport = (() => {
     rule_area: "rule-area", table: "table", bus_alias: "bus-alias", paper: "page-setting", title_block: "title-block"}));
   const BOARD_KINDS = new Map(Object.entries({segment: "track", arc: "track", via: "via", gr_text: "label", zone: "polygon", dimension: "dimension",
     gr_text_box: "textframe", image: "image", target: "target", table: "table", group: "group", generated: "generated", paper: "page-setting", title_block: "title-block"}));
+  const BOARD_GRAPHIC = /^gr_(line|rect|circle|arc|poly|curve)$/;
   const DIRECTIVE_HEADS = new Set(["netclass_flag", "directive_label"]);
   const malformed = "The source record has missing or invalid geometry.";
   const unsupported = "The KiCad reader does not translate this record.";
@@ -168,7 +187,7 @@ globalThis.WaffleKiCadImport = (() => {
     const out = [];
     for (const k of one(n, "pts") || []) {
       if (!isL(k)) continue;
-      if (k[0] === "xy") out.push([num(k[1]), num(k[2])]);
+      if (k[0] === "xy") out.push(requiredPoint(k));
       else if (k[0] === "arc") {
         const a = G().arc3(xy(k, "start"), xy(k, "mid"), xy(k, "end"));
         if (out.length && A.same(out.at(-1), a[0])) a.shift();
@@ -280,7 +299,9 @@ globalThis.WaffleKiCadImport = (() => {
     }
     // The zone fills kept as artwork on each layer.
     const artwork = new Map();
-    return {key, layer, used, artwork, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    // Text on a layer, which may show the layer's own name.
+    const text = (written, on) => written.replaceAll("${LAYER}", () => (one(t, "layers") || []).find(l => isL(l) && l[1] === on && l[3] !== "hide")?.[3] || on);
+    return {key, layer, text, used, artwork, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   // The stackup KiCad gives a board without a saved one: copper and mask at their default thickness, and the
@@ -325,20 +346,28 @@ globalThis.WaffleKiCadImport = (() => {
     if (copper.length < 2) return null;
     return {version: 1, source: "KiCad", layers, drillPairs: []};
   }
+  // The board's nets by Waffle name, as KiCad stores them ("/A{slash}B"): net classes and custom rules name those.
+  // ownClasses: the boards that hold their net classes themselves (KiCad 5).
+  const storedNets = new WeakMap(), ownClasses = new WeakSet();
   function netTable(t) {
-    const byId = new Map();
+    const byId = new Map(), stored = new Map();
     // Names are unescaped like label text. KiCad gives each unconnected pad its own
     // "unconnected-(U1-Pad3)" net; those pads have no net in Waffle, as in the schematic.
-    const name = v => { const t = unescape(v); return /^unconnected-\(/.test(t) ? "" : t; };
+    const name = v => {
+      const t = unescape(v);
+      if (/^unconnected-\(/.test(t)) return "";
+      if (!stored.has(t)) stored.set(t, String(v));
+      return t;
+    };
     for (const n of all(t, "net")) byId.set(String(n[1]), name(n[2] ?? ""));
-    return n => {
+    return Object.assign(n => {
       if (!n) return "";
       if (n.length >= 3) return name(n[2] ?? "");
       const v = n[1];
       if (v == null) return "";
       // Digits are a number only in a file with a net table; KiCad 10 writes names alone.
       return byId.has(String(v)) ? byId.get(String(v)) : byId.size && /^\d+$/.test(v) ? "" : name(v);
-    };
+    }, {stored});
   }
   const PAD_SHAPES = KR.PAD_SHAPES_FROM_KICAD;
   const PAD_FILMS = new Map(Object.entries(KR.PAD_FILMS_FROM_KICAD));
@@ -365,7 +394,7 @@ globalThis.WaffleKiCadImport = (() => {
     const rules = restoreRuleOrigins(R.migrate(doc.rules), doc.rules?.list);
     for (const rule of rules.list) {
       if (!R.kit.allScope(rule.scope)) continue;
-      if (!rule.id.startsWith("KiCadViaClass-")) rule.origin ??= {kind: "default", key: rule.id};
+      if (!/^KiCad(Class|Board)-/.test(rule.id)) rule.origin ??= {kind: "default", key: rule.id};
       if (rule.type === "solderMask" && margins.mask !== undefined) rule.expansion = margins.mask;
       if (rule.type === "pasteMask" && margins.paste !== undefined) rule.expansion = margins.paste;
     }
@@ -373,15 +402,7 @@ globalThis.WaffleKiCadImport = (() => {
     return true;
   }
   const dimension = n => typeof n === "number" && n > 0 && n <= 1000 ? F().geom.r6(n) : null;
-  const viaFields = c => ({diameterPreferred:dimension(c?.viaDiameter),holePreferred:dimension(c?.viaDrill)});
-  const makeRule = (id,name,type,priority,scope,values) => ({id,name,type,priority,scope,enabled:true,...values});
-  function classRuleList(set){
-    // Keep Waffle's mechanical pad defaults off vias imported without constraints.
-    const pad=globalThis.WaffleDesignQueryRecord.create("pad"), R=globalThis.WaffleRules;
-    return set.list.filter(r=>r.type!=="viaStyle"||r.id.startsWith("KiCadViaClass-")).map(r=>
-      (r.type==="holeSize"||r.type==="annularRing")&&R.kit.allScope(r.scope) ?
-        {...r, scope:pad, origin:{kind:"default",key:r.id}} : r);
-  }
+  const makeRule = (id, name, type, priority, scope, values) => ({id, name, type, priority, scope, scope2: {kind: "all"}, enabled: true, ...values});
   const limit = n => typeof n === "number" && n >= 0 && n <= 1000 ? F().geom.r6(n) : null;
   // KiCad's board-wide hole clearance: the Hole cells of every clearance rule. A net class or custom
   // clearance never reaches a bare hole, so the rule's own gap does not apply there.
@@ -390,39 +411,98 @@ globalThis.WaffleKiCadImport = (() => {
     const {clearanceKinds, clearanceKey} = globalThis.WaffleRules;
     return Object.fromEntries(clearanceKinds.filter(k => k.key !== "hole").map(k => [clearanceKey(k.key, "hole"), gap]));
   }
-  // board: {minimumWidth, holeClearance}, the board-wide limits its file or project states.
-  function setClassRules(doc, defaults, overrides, classes, members, audit, board = {}) {
-    const R=globalThis.WaffleRules, set=R.migrate(F().rulesFrom(defaults,overrides));
-    set.list=classRuleList(set);
-    // A KiCad class describes new routing. Keep the named scope so re-export
-    // can recover its sizes without guessing from a member's net rules.
-    set.netClasses=members;
-    const add=(c,scope)=>{
-      const fields=viaFields(c);
-      if (fields.diameterPreferred==null && fields.holePreferred==null) return;
-      const i=set.list.length+1;
-      set.list.push(makeRule("KiCadViaClass-"+i,"KiCad via class "+i,"viaStyle",i,scope,fields));
+  // The rule book needs one name per rule, whatever its case; KiCad does not.
+  function ruleNames(rules) {
+    const taken = new Set(rules.map(r => (r.name ?? "").toLowerCase()));
+    return base => {
+      let name = base;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = base + " (" + n + ")";
+      taken.add(name.toLowerCase());
+      return name;
     };
-    for (const name of Object.keys(members)) add(classes[name],{kind:"netclass",value:name});
-    add(defaults,{kind:"all"});
-    const normalized=restoreRuleOrigins(R.normalize(set),set.list);
-    for(const rule of normalized.list)if(R.kit.allScope(rule.scope)&&!rule.id.startsWith("KiCadViaClass-"))
-      rule.origin={kind:"default",key:rule.id};
-    // A KiCad class track width is the width new tracks get, which its DRC never checks: the width rule's
-    // preferred value. The minimum is the board's own. Only a width the source gave: the board-wide rule
-    // otherwise keeps the importer's stock default, under the board's minimum when the source has one.
-    const objects=holeCells(board.holeClearance);
-    for(const rule of normalized.list){
-      if(rule.type==="clearance"&&objects)rule.objects={...objects};
-      if(rule.type!=="width")continue;
-      if(!R.kit.allScope(rule.scope)||defaults?.trackWidth>0){
-        rule.preferred=Math.max(rule.preferred??rule.min,board.minimumWidth??0);
-        rule.min=board.minimumWidth??0;
-      }else if(board.minimumWidth!=null)rule.min=board.minimumWidth;
+  }
+  // One rule per net class and value. KiCad takes each value of a net from the first of its classes that sets it: the
+  // lowest priority number, then the name; a class without a priority counts as 0. members: the board's nets of each class.
+  // limits: the board-wide minimums its file or project states, which raise every class.
+  function setClassRules(doc, classes, members, audit, limits = {}) {
+    const R = globalThis.WaffleRules, Q = globalThis.WaffleDesignQueryRecord, defaults = classes.Default;
+    const set = R.migrate(F().rulesFrom(defaults, {})), named = ruleNames(set.list), notes = [];
+    for (const rule of set.list) rule.origin = {kind: "default", key: rule.id};
+    set.netClasses = members;
+    const ranked = Object.keys(members).sort((a, b) => (classes[a].priority ?? 0) - (classes[b].priority ?? 0) || (a < b ? -1 : 1));
+    const own = name => Q.selector("netclass", name);
+    const classRules = (type, label, names, fields) => names.map((name, i) =>
+      makeRule("KiCadClass-" + type + "-" + (i + 1), named((label + "_" + name).slice(0, 120).trim()), type, i + 1, own(name), fields(name)));
+
+    // KiCad holds two nets to the larger of their clearances. The larger gaps come first; the classes below Default
+    // hold among themselves, above the board-wide rule. A net of several classes answers to the first of them.
+    const objects = holeCells(limits.holeClearance), floor = limits.minimumClearance ?? 0;
+    const base = set.list.find(r => r.type === "clearance");
+    base.gap = Math.max(limit(defaults?.clearance) ?? base.gap, floor);
+    const gaps = new Map(ranked.map(name => [name, limit(classes[name].clearance)]).filter(([, gap]) => gap != null).map(([name, gap]) => [name, Math.max(gap, floor)]));
+    const smallerFirst = new Map(), held = new Map();
+    for (const name of gaps.keys()) for (const net of members[name]) {
+      const before = held.get(net);
+      if (!before) { held.set(net, [name]); continue; }
+      for (const other of before) if (gaps.get(other) < gaps.get(name)) (smallerFirst.get(name) ?? smallerFirst.set(name, new Set()).get(name)).add(other);
+      before.push(name);
     }
-    F().setClassRules(doc,defaults,overrides,audit,R.normalize(normalized));
-    restoreRuleOrigins(doc.rules,normalized.list);
-    applyBoardExpansions(doc,boardExpansions.get(doc));
+    const within = name => own(name).source.replace(/^object /, "");
+    const scope = source => source.length <= Q.sourceLimit ? Q.create(source) : null;
+    const descending = [...gaps.keys()].sort((a, b) => gaps.get(b) - gaps.get(a)), below = descending.filter(name => gaps.get(name) < base.gap);
+    const clearances = classRules("clearance", "Clearance", descending, name => ({gap: gaps.get(name)})).filter((rule, i) => {
+      const name = descending[i], except = smallerFirst.get(name), peers = below.slice(below.indexOf(name));
+      if (except) rule.scope = scope("object where " + within(name) + [...except].map(other => " and not " + within(other)).join(""));
+      if (rule.gap < base.gap) rule.scope2 = peers.length === 1 ? own(name) : scope("object where " + peers.map(within).join(" or "));
+      if (rule.scope && rule.scope2 !== null) return true;
+      notes.push("The clearance of net class " + JSON.stringify(name) + " (" + rule.gap + " mm) was not imported: it meets too many other classes.");
+      return false;
+    });
+
+    // KiCad fills a zone at the larger of its own clearance and its net's.
+    for (const zone of doc.items) if (zone.kind === "polygon" && zone.clearance != null)
+      zone.clearance = Math.max(zone.clearance, held.has(zone.net) ? gaps.get(held.get(zone.net)[0]) : base.gap);
+
+    // A class track width is the width new tracks get, which KiCad's DRC never checks: the preferred value.
+    // The minimum is the board's own. Without a source width the board-wide rule keeps the importer's default.
+    const least = limits.minimumWidth ?? 0, track = width => ({min: least, preferred: Math.max(width, least)});
+    const wide = set.list.find(r => r.type === "width");
+    if (dimension(defaults?.trackWidth)) Object.assign(wide, track(dimension(defaults.trackWidth)));
+    else if (limits.minimumWidth != null) wide.min = least;
+    const widths = classRules("width", "Width", ranked.filter(name => dimension(classes[name].trackWidth)), name => track(dimension(classes[name].trackWidth)));
+
+    // Via sizes, each value on its own: a via takes the first rule that states it.
+    const viaFields = c => ({diameterPreferred: dimension(c?.viaDiameter), holePreferred: dimension(c?.viaDrill)});
+    const sized = c => Object.values(viaFields(c)).some(v => v != null);
+    const vias = classRules("viaStyle", "RoutingVias", ranked.filter(name => sized(classes[name])), name => viaFields(classes[name]));
+    if (sized(defaults)) vias.push(makeRule("KiCadClass-viaStyle", named("RoutingVias (Default)"), "viaStyle", vias.length + 1, {kind: "all"}, viaFields(defaults)));
+
+    const boardWide = set.list.filter(r => r.type !== "viaStyle").map(r => r === base || r === wide ? {...r, priority: 1e4} : r);
+    const list = [...clearances, ...widths, ...vias, ...boardWide];
+    if (objects) for (const rule of list) if (rule.type === "clearance") rule.objects = {...objects};
+    F().setClassRules(doc, defaults, {}, audit, restoreRuleOrigins(R.normalize({...set, list}), list));
+    applyBoardExpansions(doc, boardExpansions.get(doc));
+    return notes;
+  }
+  // The board-wide limits KiCad checks, in place of Waffle's stock ones: only those the project states. KiCad measures
+  // silkscreen to silkscreen, but to a mask opening it only finds an overlap.
+  const SILK_CONTACT = .001;
+  function boardLimits(board, project) {
+    const R = globalThis.WaffleRules, previous = R.migrate(board.rules), limits = project?.limits ?? {};
+    const origins = board.rules?.list ?? previous.list.map(r => ({id: r.id, origin: {kind: "default", key: r.id}}));
+    const list = previous.list.filter(r => !["holeSize", "holeToHole", "annularRing", "diffPairsRouting"].includes(r.type) || !R.kit.allScope(r.scope)).map(r =>
+      r.type === "silkToMask" ? {...r, gap: SILK_CONTACT} : r.type === "silkToSilk" ? {...r, gap: Math.max(limits.silkClearance ?? 0, SILK_CONTACT)} : r);
+    const add = (type, name, fields) => {
+      if (Object.values(fields).some(v => v > 0)) list.push(makeRule("KiCadBoard-" + type, name, type, 1e4, {kind: "all"}, fields));
+    };
+    add("holeSize", "KiCad board hole minimum", {min: limits.minimumHole ?? 0, max: null});
+    add("holeToHole", "KiCad board hole to hole", {gap: limits.holeToHole ?? 0});
+    add("annularRing", "KiCad board annular ring", {min: limits.annularRing ?? 0});
+    add("boardOutlineClearance", "KiCad board edge clearance", {gap: limits.edgeClearance ?? 0});
+    add("viaStyle", "KiCad board via diameter minimum", {diameterMin: limits.minimumDiameter ?? 0});
+    const rules = R.normalize({...previous, list});
+    F().importerRules(board, rules.list.filter(r => r.type === "silkToMask" || r.type === "silkToSilk" && !limits.silkClearance));
+    board.rules = restoreRuleOrigins(rules, origins);
   }
   const className = s => typeof s === "string" && s.length <= 128 && !!s && s === s.trim() && s !== "__proto__";
   // The layer a routed or drawn object is on, and the solder mask opening KiCad 9 and later write beside a
@@ -504,13 +584,18 @@ globalThis.WaffleKiCadImport = (() => {
     const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
     leadingLocks(t);
     if (t[0] !== "kicad_pcb") throw Error("This is not a KiCad board (kicad_pcb).");
+    requireRecords(t);
     audit?.children(t);
     const version = num(val(t, "version"), 0), notes = F().notebook(), defs = F().definitions();
     if (version && version < 20211014) notes.add("This board predates KiCad 6 (format " + version + "). It was read with the KiCad 6 rules; check the result.");
-    if (version > NEWEST) notes.add(newer(version));
+    noteUnknown(t, head => BOARD_META.has(head) || BOARD_KINDS.has(head) || BOARD_GRAPHIC.test(head), version, notes);
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name;
     const L = layerTable(t), netOf = netTable(t), edges = [];
+    storedNets.set(doc, netOf.stored);
+    const maskWeb = num(val(one(t, "setup"), "solder_mask_min_width"), 0);
+    if (maskWeb > 0) notes.add("The minimum solder mask web (" + maskWeb + " mm) was not imported. KiCad joins mask openings that are closer; Waffle plots each one");
+    titleBlocks.set(doc, titleBlock(t));
     const edgeSources = audit && [], storedFills = audit && new WeakMap();
     const thickness = num(val(one(t, "general"), "thickness"), NaN);
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
@@ -604,14 +689,9 @@ globalThis.WaffleKiCadImport = (() => {
           // KiCad 5 wrote a footprint's own fields as %R and %V; KiCad reads them as ${REFERENCE} and ${VALUE}.
           const original = ({"%R": "${REFERENCE}", "%V": "${VALUE}"})[k[2]] || String(k[2] || "");
           // Text that names the footprint's fields (${REFERENCE}, ${VALUE}, ${MPN}) stays as written and shows
-          // the part's values as they change (Waffle.partText). Other text variables (${LAYER}) have no
-          // value here: a lone one is omitted, and ${REFERENCE} inside other text reads the designator.
-          const tokens = [...original.matchAll(/\$\{([^{}$]+)\}/g)].map(m => A.partParameters.paramKey(m[1]));
-          const field = name => name === "REFERENCE" || name === "VALUE" || Object.keys(params).some(key => A.partParameters.paramKey(key) === name);
-          const live = tokens.length > 0 && tokens.every(field);
-          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" :
-            live ? original : original.replace(/\$\{REFERENCE\}/g, item.ref);
-          if (!txt || !live && /^\$\{.*\}$/.test(txt)) return;
+          // the part's values as they change (Waffle.partText). textVariables fills in the others.
+          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" : L.text(original, ln);
+          if (!txt) return;
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
             angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...knockout(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
@@ -688,6 +768,8 @@ globalThis.WaffleKiCadImport = (() => {
           audit.record("part", why ? "approximated" : "kept", fp, item, why);
           audit.produced("pcb", fp, [item], 0);
         }
+        // A large board has several hundred thousand footprint drawings: those kept as they are share their footprint's address.
+        const kept = {label: [], graphic: []};
         for (const child of children) {
           const {k} = child;
           if (k[0] === "pad") {
@@ -704,9 +786,12 @@ globalThis.WaffleKiCadImport = (() => {
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
             const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
-            audit.record(target.kind === "text" ? "label" : "graphic", reason ? "approximated" : "kept", k, target, reason);
+            const kind = target.kind === "text" ? "label" : "graphic";
+            if (reason) audit.record(kind, "approximated", k, target, reason);
+            else kept[kind].push(target);
           }
         }
+        for (const [kind, targets] of Object.entries(kept)) if (targets.length) audit.record(kind, "kept", fp, targets);
       }
     }
 
@@ -717,16 +802,16 @@ globalThis.WaffleKiCadImport = (() => {
         const {layer: l, opening} = drawnOn(k, L, margins), net = netOf(one(k, "net"));
         if (!isCopper(l)) { notes.add("Tracks on non-copper layers omitted"); return; }
         const a = requiredPoint(one(k, "start")), b = requiredPoint(one(k, "end"));
-        doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)}, opening));
+        doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: sizeOf(k, "width", .25), net, ...lockFields(k)}, opening));
         if (net) nets.add(net);
       } else if (head === "arc") {
         const {layer: l, opening} = drawnOn(k, L, margins), net = netOf(one(k, "net"));
         if (!isCopper(l)) return;
         const a = requiredPoint(one(k, "start")), m = requiredPoint(one(k, "mid")), b = requiredPoint(one(k, "end"));
-        doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)}, opening));
+        doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: sizeOf(k, "width", .25), net, ...lockFields(k)}, opening));
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
-        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net};
+        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: sizeOf(k, "size", .6), drill: sizeOf(k, "drill", .3), layer: "Multi", net};
         if (lockedOf(k)) v.locked = true;
         Object.assign(v, sourceIdentity(k));
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
@@ -743,7 +828,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (drilled) v.backdrill = drilled;
         doc.items.push(v);
         return applyViaProtection(v, k, viaDefaults);
-      } else if (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head)) {
+      } else if (BOARD_GRAPHIC.test(head)) {
         const {name: ln, layer: l, opening} = drawnOn(k, L, margins), prim = primitive(k);
         if (!prim) return;
         if (ln === "Edge.Cuts") { edge(prim); if (lockedOf(k)) notes.add("Locks on board outline drawings not kept: the board shape has no lock"); return; }
@@ -757,7 +842,7 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: L.text(String(k[1]), val(k, "layer")), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
           ...shapeStyle(k), ...knockout(k), ...lockFields(k, 2)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
@@ -771,7 +856,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
         else if (head === "zone") observeZone(audit, k, doc, first, storedFills, false, false);
         else {
-          const kind = item?.kind || BOARD_KINDS.get(head) || (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head) ? "graphic" : "unknown");
+          const kind = item?.kind || BOARD_KINDS.get(head) || (BOARD_GRAPHIC.test(head) ? "graphic" : "unknown");
           let reason;
           if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
           else reason = reasons((curved(k) || head === "gr_circle") && !item.arc ? tessellated : "",
@@ -793,21 +878,17 @@ globalThis.WaffleKiCadImport = (() => {
     // Net classes in KiCad 5-style boards (KiCad 6+ keep them in the .kicad_pro).
     const classes = all(t, "net_class");
     if (classes.length) {
-      const overrides=F().dict(), byName=F().dict(), members=F().dict();
+      const byName = F().dict(), members = F().dict();
       for (const c of classes) {
         if (!className(c[1])) continue;
-        const g=byName[c[1]]={clearance:num(val(c,"clearance"),NaN),trackWidth:num(val(c,"trace_width"),NaN),
-          viaDiameter:num(val(c,"via_dia"),NaN),viaDrill:num(val(c,"via_drill"),NaN)};
-        for (const a of all(c,"add_net")) {
-          const net=String(a[1]??"").trim();
-          if (!net||net.length>512) continue;
-          overrides[net]=g;
-          if (c[1]!=="Default") (members[c[1]]||=new Set()).add(net);
-        }
+        byName[c[1]] = {clearance: num(val(c, "clearance"), NaN), trackWidth: num(val(c, "trace_width"), NaN),
+          viaDiameter: num(val(c, "via_dia"), NaN), viaDrill: num(val(c, "via_drill"), NaN)};
+        const nets = all(c, "add_net").map(a => String(a[1] ?? "").trim()).filter(net => net && net.length <= 512);
+        if (c[1] !== "Default" && nets.length) members[c[1]] = [...new Set(nets)];
       }
-      const netClasses=Object.fromEntries(Object.entries(members).map(([name,nets])=>[name,[...nets]]));
-      setClassRules(doc,byName.Default,overrides,byName,netClasses,audit,{minimumWidth:limit(num(val(one(t,"setup"),"trace_min"),NaN))});
-      classRecords(doc,netClasses);
+      setClassRules(doc, byName, members, audit, {minimumWidth: limit(num(val(one(t, "setup"), "trace_min"), NaN))}).forEach(notes.add);
+      classRecords(doc, members);
+      ownClasses.add(doc);
     }
     if (!libraryFootprint) {
       if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
@@ -824,7 +905,6 @@ globalThis.WaffleKiCadImport = (() => {
     if (Object.keys(layerNames).length) doc.layerNames = layerNames;
     if (!libraryFootprint) for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "KiCad")) notes.add(n);
     doc.notes = notes.list();
-    if (audit && !libraryFootprint) for (const n of doc.notes) if (!/^Imported \d+ footprints/.test(n)) audit.note(n);
     return {documents: [doc], library: defs.list, notes: doc.notes.slice()};
   }
   // Via settings without a native via property, named on the via's record.
@@ -1394,6 +1474,7 @@ globalThis.WaffleKiCadImport = (() => {
   function readSheet(name, text, sink) {
     const t = WaffleSexpr.parse(text);
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
+    requireRecords(t);
     const audit = observations(sink, name);
     audit?.children(t);
     const seenLibs = audit && new Set(), usedPower = audit && new Set();
@@ -1401,9 +1482,10 @@ globalThis.WaffleKiCadImport = (() => {
     if (audit && libNodes) audit.children(libNodes, "lib_symbols");
     const version = num(val(t, "version"), 0), notes = F().notebook(), defs = F().definitions();
     if (version && version < 20211123) notes.add("This sheet predates KiCad 6 (format " + version + "). It was read with the KiCad 6 rules; check the result.");
-    if (version > NEWEST) notes.add(newer(version));
+    noteUnknown(t, head => SHEET_META.has(head) || SCHEMATIC_KINDS.has(head), version, notes);
     const doc = A.sheet("schematic", F().stem(name));
     doc.sourceName = name;
+    titleBlocks.set(doc, titleBlock(t));
     const paper=one(t,"paper"), paperNotes=[];
     readPaper(doc,paper,{add:msg=>{notes.add(msg);paperNotes.push(msg);}});
     const hasPaper = !!(doc.sheet?.size || doc.schDrawing);
@@ -1610,7 +1692,6 @@ globalThis.WaffleKiCadImport = (() => {
     const aliases = all(t, "bus_alias").map(a => [unescape(a[1]), (one(a, "members") || []).slice(1).map(unescape)]);
     if (aliases.length) notes.add("Bus aliases (" + aliases.length + ") " + (aliasReady() ? "are written out as their members in the bus names that use them" : "are not expanded: buses that use one connect only through their member labels"));
     doc.notes = notes.list();
-    if (audit) for (const n of doc.notes) audit.note(n);
     const result = {documents: [doc], library: defs.list, notes: doc.notes.slice()};
     if (instances.size) result.kicadInstances = instances;
     if (aliases.length) result.kicadBusAliases = aliases;
@@ -1693,38 +1774,134 @@ globalThis.WaffleKiCadImport = (() => {
     else delete doc.sourceClasses;
   }
 
+  // ------------------------------------------------------------ text variables
+  // KiCad's names for the title block of a sheet or board.
+  const titleBlocks = new WeakMap();
+  function titleBlock(t) {
+    const block = one(t, "title_block"), named = {TITLE: "title", ISSUE_DATE: "date", REVISION: "rev", COMPANY: "company"};
+    return new Map([...Object.entries(named).map(([name, field]) => [name, val(block, field)]),
+      ...all(block, "comment").map(c => ["COMMENT" + c[1], c[2]])].filter(([, value]) => typeof value === "string" && value));
+  }
+  // KiCad shows ${NAME} as the part's field, the title block's or the project's text of that name, and ${R1:NAME} as the
+  // field of another part. Waffle's text and net names hold the value itself; what a footprint or symbol says about its own
+  // part stays a variable. parts: those that ${R1:NAME} can mean.
+  function textVariables(doc, parts, defs, project) {
+    const projectText = new Map(project ? [...Object.entries(project.variables), ["PROJECTNAME", project.name]] : []), used = projectReports.get(project)?.variables;
+    const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
+    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), shapes = new Set();
+    const has = text => typeof text === "string" && text.includes("${"), drawn = def => [def?.footprint, def?.symbol].flatMap(art => art?.shapes || []);
+    const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
+    function fill(text, part, {missing = unknown, live = false} = {}) {
+      if (!has(text)) return text;
+      let left = 200;
+      const expand = (text, seen) => text.replace(variable, (token, name) => {
+        if (token[0] === "\\") return token.slice(1);
+        if (live && !seen.length && field(part, name) != null) return token;
+        const [, ref, other] = /^([^:]+):(.+)$/.exec(name) || [];
+        const values = [field(part, name), ref ? field(parts.get(ref), other) : null, ...sources.map(source => source.get(name))];
+        const from = left-- > 0 ? values.findIndex((value, n) => value != null && !seen.includes(n + name)) : -1;
+        if (from < 0) { missing.add(token); return token; }
+        if (sources[from - 2] === projectText) used?.add(name);
+        return expand(values[from], [...seen, from + name]);
+      });
+      const filled = expand(text, []);
+      if (filled) return filled;
+      missing.add(text);
+      return text;
+    }
+    for (const i of doc.items) {
+      if (has(i.text)) i.text = fill(i.text);
+      if (i.kind === "sheetsymbol") {
+        i.name = fill(i.name);
+        for (const e of i.entries) e.name = fill(e.name);
+      }
+      if (i.kind !== "part") continue;
+      // Fields also hold paths (${KIPRJMOD}), which are not text to show.
+      for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
+      i.value = fill(i.value, i);
+      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !shapes.has(s)) {
+        shapes.add(s);
+        s.text = fill(s.text, i, {live: true});
+      }
+    }
+    if (unknown.size) doc.notes.push("Text variables without a value stay as written: " + [...unknown].slice(0, 20).join(", ") + (unknown.size > 20 ? " and " + (unknown.size - 20) + " more" : "") + ".");
+  }
+
   // ------------------------------------------------------------ projects
   // Cross-file outcomes exist only until the selected project has been linked.
   const projectReports = new WeakMap(), sheetLinks = new WeakMap();
+  const BOARD_LIMITS = {min_clearance: "minimumClearance", min_track_width: "minimumWidth", min_hole_clearance: "holeClearance",
+    min_via_diameter: "minimumDiameter", min_through_hole_diameter: "minimumHole", min_hole_to_hole: "holeToHole",
+    min_via_annular_width: "annularRing", min_copper_edge_clearance: "edgeClearance", min_silk_clearance: "silkClearance"};
   function readProject(name, text, sink) {
     let j;
-    try { j = JSON.parse(text); } catch { throw Error("The project file is not valid JSON."); }
+    try { j = JSON.parse(text); } catch { throw Error(/^<{7}(?: |$)/m.test(text) ? WaffleSexpr.CONFLICT : "The project file is not valid JSON."); }
     const ns = j?.net_settings || {}, classes = Array.isArray(ns.classes) ? ns.classes : [];
-    const limits=j?.board?.design_settings?.rules;
-    const project={name:F().stem(name),classes:F().dict(),assignments:F().dict(),patterns:[],
-      minimumDiameter:dimension(limits?.min_via_diameter),edgeClearance:dimension(limits?.min_copper_edge_clearance),
-      minimumWidth:limit(limits?.min_track_width),holeClearance:limit(limits?.min_hole_clearance)};
+    const limits = j?.board?.design_settings?.rules;
+    // assignments: [net, class] as KiCad stores the net, from every place a project keeps them.
+    const project = {name: F().stem(name), classes: F().dict(), assignments: [], patterns: [],
+      variables: Object.fromEntries(Object.entries(j?.text_variables || {}).filter(([, value]) => typeof value === "string")),
+      limits: Object.fromEntries(Object.entries(BOARD_LIMITS).map(([key, field]) => [field, limit(limits?.[key])]))};
+    const size = v => typeof v === "number" ? v : NaN;
     for (const c of classes) {
       if (!className(c?.name)) continue;
-      project.classes[c.name]={clearance:+c.clearance,trackWidth:+c.track_width,viaDiameter:+c.via_diameter,viaDrill:+c.via_drill};
-      for (const n of Array.isArray(c.nets) ? c.nets : []) project.assignments[n] = c.name;
+      project.classes[c.name] = {clearance: size(c.clearance), trackWidth: size(c.track_width), viaDiameter: size(c.via_diameter), viaDrill: size(c.via_drill),
+        priority: Number.isFinite(c.priority) ? c.priority : 0};
+      for (const n of Array.isArray(c.nets) ? c.nets : []) project.assignments.push([String(n), c.name]);
     }
     if (ns.netclass_assignments && typeof ns.netclass_assignments === "object")
-      for (const [n, c] of Object.entries(ns.netclass_assignments)) project.assignments[n] = Array.isArray(c) ? c[0] : c;
+      for (const [n, c] of Object.entries(ns.netclass_assignments)) for (const name of [c].flat()) project.assignments.push([n, name]);
     for (const p of Array.isArray(ns.netclass_patterns) ? ns.netclass_patterns : [])
       if (p && typeof p.pattern === "string" && typeof p.netclass === "string") project.patterns.push(p);
-    if (sink) projectReports.set(project, {audit: observations(sink, name), json: j, classes: new Set(), assignments: new Set(), patterns: new Set()});
+    if (sink) projectReports.set(project, {audit: observations(sink, name), json: j, classes: new Set(), assignments: new Set(), patterns: new Set(), variables: new Set()});
     const notes = [];
     if (classes.length) notes.push(classes.length + " net class(es) read from the project settings");
     return {documents: [], library: [], notes, kicadProject: project};
   }
+  // KiCad reads a net class pattern as a wildcard and as a regular expression over the whole name, with braces as
+  // themselves. A plain name has no expression; one that could take unbounded time to match has `skipped`.
+  function netPattern(text) {
+    if (!/[\\^$.|?*+()[\]]/.test(text)) return {plain: true};
+    const repeats = (text.match(/[*+]/g) || []).length;
+    let expression;
+    try { expression = new RegExp("^" + text.replace(/[{}]/g, "\\$&") + "$"); } catch { return {}; } // silent: probe. What is no expression is still a wildcard.
+    return repeats > 2 || /\)[*+]|\(\?|\\[1-9k]/.test(text) ? {skipped: true} : {expression, repeats};
+  }
+  // The board's nets of each class. A net is in every class that an assignment or a pattern gives it; both name the net
+  // as KiCad stores it.
+  function classMembers(board, project, evidence) {
+    const members = F().dict(), stored = storedNets.get(board), cost = {steps: 0, max: 5e7};
+    const byName = new Map([...boardNets(board)].map(net => [stored?.get(net) ?? net, net]));
+    const join = (name, cls) => {
+      if (!byName.has(name) || cls === "Default" || !project.classes[cls]) return false;
+      (members[cls] ||= new Set()).add(byName.get(name));
+      return true;
+    };
+    for (const [name, cls] of project.assignments) if (join(name, cls)) evidence?.assignments.add(name);
+    try {
+      for (const p of project.patterns) {
+        const {plain, skipped, expression, repeats} = netPattern(p.pattern);
+        let used = plain && join(p.pattern, p.netclass);
+        if (!plain) for (const name of byName.keys()) {
+          if (expression) cost.steps += (name.length + 1) ** repeats;
+          if (F().wildcard(p.pattern, name, cost) || expression?.test(name)) used = join(name, p.netclass) || used;
+        }
+        if (used) evidence?.patterns.add(p);
+        else if (skipped) board.notes.push("Net class pattern " + JSON.stringify(p.pattern.slice(0, 120)) + " is an expression Waffle does not match; its nets are not in " + p.netclass + ".");
+      }
+    } catch (error) {
+      if (!error.fatal) throw error;
+      board.notes.push(error.message + " The remaining patterns are not applied.");
+    }
+    for (const name of Object.keys(members)) { members[name] = [...members[name]]; evidence?.classes.add(name); }
+    return members;
+  }
 
-
-  function finishProjectReport(project, selectedBoards) {
+  function finishProjectReport(project, selectedBoards, defs) {
     const evidence = projectReports.get(project);
     if (!evidence) return;
     projectReports.delete(project);
-    const {audit, json, classes, assignments, patterns} = evidence;
+    const {audit, json, classes, assignments, patterns, variables} = evidence;
     const object = v => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
     const settings = object(json?.net_settings), sourceClasses = Array.isArray(settings.classes) ? settings.classes : [];
     const last = new Map(sourceClasses.map((c, i) => [c?.name, i]));
@@ -1739,38 +1916,39 @@ globalThis.WaffleKiCadImport = (() => {
         dropped.length?"Net class settings omitted: "+dropped.join(", ")+".":undefined;
       audit.record("netclass", !used ? "dropped" : reason ? "approximated" : "kept", ref, null, reason);
       for (const [n, net] of (Array.isArray(c?.nets) ? c.nets : []).entries()) {
-        const kept = used && assignments.has(net) && project.assignments[net] === c.name;
+        const kept = used && assignments.has(net);
         audit.record("netclass-assignment", kept ? "kept" : "dropped", ref + "/nets/" + n, null, kept ? undefined : "No selected board net uses this assignment.");
       }
     });
-    for (const [net, membership] of Object.entries(object(settings.netclass_assignments))) {
-      const used = assignments.has(net), multiple = Array.isArray(membership) && membership.length > 1;
-      const reason = !used ? "No selected board net uses this assignment." : multiple ? "Only the first assigned class is used." : undefined;
-      audit.record("netclass-assignment", !used ? "dropped" : reason ? "approximated" : "kept", "net_settings/netclass_assignments/" + net, null, reason);
+    for (const net of Object.keys(object(settings.netclass_assignments))) {
+      const used = assignments.has(net);
+      audit.record("netclass-assignment", used ? "kept" : "dropped", "net_settings/netclass_assignments/" + net, null, used ? undefined : "No selected board net uses this assignment.");
     }
     if (Array.isArray(settings.netclass_patterns)) settings.netclass_patterns.forEach((p, i) => {
       const used = patterns.has(p);
       audit.record("netclass-pattern", used ? "approximated" : "dropped", "net_settings/netclass_patterns/" + i, null, used ?
-        "The expression is applied to matching board nets at import time." : "The pattern applied to no selected board net.");
+        "The expression is applied to matching board nets at import time." : project.classes[p?.netclass] ? "The pattern matches no selected board net." : "The project has no such net class.");
     });
     for (const key of Object.keys(settings)) if (!["classes", "netclass_assignments", "netclass_patterns", "meta"].includes(key))
       audit.record("project-setting", "dropped", "net_settings/" + key, null, unsupported);
-    for (const key of Object.keys(object(json))) if (!["net_settings", "meta", "board"].includes(key))
+    for (const name of Object.keys(object(json?.text_variables)))
+      audit.record("text-variable", variables.has(name) ? "kept" : "dropped", "text_variables/" + name, null, variables.has(name) ? undefined : "No selected sheet or board of this project uses this text variable.");
+    for (const key of Object.keys(object(json))) if (!["net_settings", "meta", "board", "text_variables"].includes(key))
       audit.record("project-setting", "dropped", key, null, unsupported);
-    const board = object(json?.board), classRules = project.classes.Default != null;
+    const board = object(json?.board);
     for (const key of Object.keys(board)) if (key !== "design_settings") audit.record("board-setting", "dropped", "board/" + key, null, unsupported);
     for (const [key, v] of Object.entries(object(board.design_settings))) {
       if (key === "meta") continue;
       if(key==="rules"&&v&&typeof v==="object")for(const [rule,value] of Object.entries(object(v))){
-        const kept=selectedBoards&&(rule==="min_via_diameter"&&(value===0||project.minimumDiameter!=null)||rule==="min_copper_edge_clearance"&&project.edgeClearance!=null||
-          classRules&&(rule==="min_track_width"&&project.minimumWidth!=null||rule==="min_hole_clearance"&&project.holeClearance!=null));
-        audit.record("board-rule",kept?"kept":"dropped","board/design_settings/rules/"+rule,null,kept?undefined:
-          rule==="min_via_diameter"?"The minimum via diameter needs a selected board and a valid millimetre length.":
-          rule==="min_through_hole_diameter"?"The board minimum excludes laser microvias, which this import cannot distinguish.":"This KiCad project constraint has no imported native rule.");
+        const kept = selectedBoards && project.limits[BOARD_LIMITS[rule]] != null;
+        const holes = kept && value > 0 && ["min_through_hole_diameter", "min_hole_to_hole"].includes(rule);
+        const extra = holes && [selectedBoards.some(d => d.items.some(i => i.kind === "via" && i.fromLayer)) && "micro vias",
+          rule === "min_hole_to_hole" && selectedBoards.some(d => d.items.some(i => i.kind === "part" && A.placedFootprint(defs, i, d)?.pads.some(pad => pad.slotLength))) && "slots"].filter(Boolean).join(" and ");
+        audit.record("board-rule", !kept ? "dropped" : extra ? "approximated" : "kept", "board/design_settings/rules/" + rule, null, !kept ? "This KiCad project constraint has no imported native rule." :
+          extra ? "KiCad leaves " + extra + " out of this check; Waffle includes them." : undefined);
       }
       else audit.record("board-setting", "dropped", "board/design_settings/" + key, null, unsupported);
     }
-    if (!selectedBoards) audit.note("The selected files contain no linked board to receive these project rules.");
   }
 
   // KiCad applies later custom rules first. A condition translates when it is a list of terms joined
@@ -1795,11 +1973,10 @@ globalThis.WaffleKiCadImport = (() => {
         return {side,query:(equal?"":"not ")+kind,via:equal&&kind===CONDITION_KINDS.via};
       }
       const kind=name==="netclass"||name==="hasnetclass"?"netclass":name==="netname"?"net":fail();
-      if(kind==="net")value=unescape(value);
       // A wildcard, or a net name an object without a net would have to answer for, has no exact native test.
       if(!value||value!==value.trim()||value.length>(kind==="netclass"?128:512)||value==="__proto__"||
          kind==="netclass"&&/^default$/i.test(value)||/[*?]/.test(value)||!equal&&kind==="net")fail();
-      const names=exact?[value]:spelled(kind,value);
+      const names=exact?[value]:spelled(kind,value)??fail();
       const tests=names.map(n=>globalThis.WaffleDesignQueryRecord.selector(kind,n).source.replace(/^object (where )?/,""));
       return {side,query:(equal?"":"not ")+(tests.length>1?"("+tests.join(" or ")+")":tests[0]),net:kind==="net",
         selector:equal&&names.length===1?{kind,value:names[0]}:null};
@@ -1858,28 +2035,22 @@ globalThis.WaffleKiCadImport = (() => {
     return nets;
   }
   function applyCustomRules(board,source,project) {
-    const minimumDiameter=project?.minimumDiameter, minimumWidth=project?.minimumWidth??0, objects=holeCells(project?.holeClearance);
+    const {minimumDiameter,minimumWidth,holeClearance}=project?.limits??{}, objects=holeCells(holeClearance);
     const R=globalThis.WaffleRules, set=board&&R.migrate(board.rules), list=[], notes=F().notebook();
     let priority=1;
     // A constraint the project file already sets (a net class's via sizes, the board's via minimum) is
     // read once: a rules file KiCad or Waffle wrote may repeat it, and reading it twice grew the rule book.
     const Q=globalThis.WaffleDesignQueryRecord, where=s=>s?.source??Q.fromSelector(s).source;
-    const stated=board?[...set.list,...(minimumDiameter!=null?[{type:"viaStyle",scope:{kind:"all"},diameterMin:minimumDiameter}]:[])]:[];
+    const stated=set?.list??[];
     const known=(type,scope,fields)=>stated.find(r=>r.type===type&&where(r.scope)===where(scope)&&Object.entries(fields).every(([k,v])=>
       v==null||(k==="scope2"?where(r[k])===where(v):k==="objects"||r[k]===v)));
-    const raised=new Set(), viaMinimum="KiCad board via diameter minimum";
-    // The rule book needs one name per rule, whatever its case; KiCad does not.
-    const taken=new Set([viaMinimum,...stated.map(r=>r.name??"")].map(n=>n.toLowerCase()));
-    function ruleName(base){
-      let name=base;
-      for(let n=2;taken.has(name.toLowerCase());n++)name=base+" ("+n+")";
-      taken.add(name.toLowerCase());
-      return name;
-    }
+    const raised=new Set(), ruleName=ruleNames(stated);
     const spellings={netclass:new Map(),net:new Map()};
+    const stored=storedNets.get(board), netName=n=>stored?.get(n)??n;
     for(const [kind,names] of board?[["netclass",Object.keys(project?.classes??{})],["net",boardNets(board)]]:[])
-      for(const n of names){const key=n.toLowerCase(), all=spellings[kind].get(key);if(all)all.push(n);else spellings[kind].set(key,[n]);}
-    const spelled=(kind,name)=>spellings[kind].get(name.toLowerCase())??[name];
+      for(const n of names){const key=(kind==="net"?netName(n):n).toLowerCase(), all=spellings[kind].get(key);if(all)all.push(n);else spellings[kind].set(key,[n]);}
+    // A rule names a net as KiCad stores it. One the board lacks keeps its name, unless that is what Waffle calls another net.
+    const spelled=(kind,name)=>spellings[kind].get(name.toLowerCase())??(kind==="netclass"?[name]:netName(name)===name?[unescape(name)]:null);
     function add(type,scope,fields,name){
       const same=known(type,scope,fields);
       if(same){
@@ -1895,7 +2066,7 @@ globalThis.WaffleKiCadImport = (() => {
     }
     // A width constraint without a preferred width keeps the one each class routes with.
     function addWidth(scope,{min,opt,max}){
-      const floor=min??minimumWidth, fit=v=>v==null?null:Math.min(Math.max(v,floor),max??Infinity);
+      const floor=min??minimumWidth??0, fit=v=>v==null?null:Math.min(Math.max(v,floor),max??Infinity);
       const limits=preferred=>({min:floor,preferred:fit(preferred),max:max??null});
       const widths=set.list.filter(r=>r.type==="width");
       if(opt>0)add("width",scope,limits(opt));
@@ -1904,8 +2075,9 @@ globalThis.WaffleKiCadImport = (() => {
         for(const r of widths)if(!raised.has(r.id)){raised.add(r.id);push("width",r.scope,limits(r.preferred));}
       }
       else{
-        const net=scope.kind==="net"?scope.value:set.netClasses?.[scope.value]?.[0];
-        const own=widths.find(r=>{const s=Q.toSelector(r.scope);return s?.kind==="all"||s?.kind==="net"&&s.value===net;});
+        const net=scope.kind==="net"&&scope.value, answers=s=>s?.kind==="all"||s?.kind===scope.kind&&s.value===scope.value||
+          net&&s?.kind==="netclass"&&set.netClasses?.[s.value]?.includes(net);
+        const own=widths.find(r=>answers(Q.toSelector(r.scope)));
         add("width",scope,limits(own?.preferred));
       }
     }
@@ -1931,7 +2103,7 @@ globalThis.WaffleKiCadImport = (() => {
             lengths[f[0]]=length;
           }
           const {min,opt,max}=lengths;
-          const floor=isDiameter&&minimumDiameter!=null&&(min!=null||max!=null)?Math.max(minimumDiameter,min??0):isWidth?min??minimumWidth:min;
+          const floor=min??(isWidth?minimumWidth??0:isDiameter&&max!=null&&minimumDiameter>0?minimumDiameter:undefined);
           if(Object.keys(lengths).length===0||isGap&&min==null||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
           if(!reason){
             const scope=sides.single;
@@ -1955,15 +2127,10 @@ globalThis.WaffleKiCadImport = (() => {
     }
     if(!board)return;
     board.notes.push(...notes.list());
-    if(!list.length&&minimumDiameter==null)return;
-    if(minimumDiameter!=null)list.push(makeRule("KiCadBoardViaMinimum",viaMinimum,"viaStyle",priority,
-      {kind:"all"},{diameterMin:minimumDiameter}));
-    // The source owns via limits. A stock drill minimum supplied while opening
-    // board artwork is unrelated to the selected KiCad constraint.
-    const previous=board.rules?.list??[];
-    const existing=classRuleList(set).filter(rule=>!raised.has(rule.id));
-    for(const rule of existing)if(["viaStyle","holeSize","clearance","width"].includes(rule.type))rule.priority+=priority+1;
-    board.rules=restoreRuleOrigins(R.normalize({...set,list:[...list,...existing]}),[...list,...existing,...previous]);
+    if(!list.length)return;
+    const existing=set.list.filter(rule=>!raised.has(rule.id));
+    for(const rule of existing)rule.priority+=priority;
+    board.rules=restoreRuleOrigins(R.normalize({...set,list:[...list,...existing]}),[...list,...existing,...board.rules.list]);
   }
 
   // ------------------------------------------------------------ entry points
@@ -2134,6 +2301,7 @@ globalThis.WaffleKiCadImport = (() => {
   function copySheet(doc, version) {
     const copy = A.clone(doc);
     copy.id = A.id();
+    titleBlocks.set(copy, titleBlocks.get(doc));
     copy.name = doc.name + " (" + version.name + ")";
     for (const item of copy.items) {
       item.id = A.id();
@@ -2205,13 +2373,21 @@ globalThis.WaffleKiCadImport = (() => {
       if(board&&key)boardsByName.set(key,boardsByName.has(key)?null:board);
       if(result.kicadRules){
         const sources=customByName.get(key)??[];
-        sources.push(result.kicadRules);
+        sources.push(result);
         customByName.set(key,sources);
-        delete result.kicadRules;
       }
     }
     linkSheets(docs.filter(d => d.kind === "schematic"), new Map(results.flatMap((r, i) => (r.documents || []).map(d => [d, files[i]?.path ?? files[i]?.name]))));
     const placed = placeSheets(results, docs, project?.name), schParts = placed.sheets.flatMap(partsOf);
+    // KiCad reads the project file that has the root sheet's name.
+    const projects = results.flatMap(r => r.kicadProject || []), above = new Map(placed.places.map(p => [p.doc, p.parent?.doc]));
+    function projectOf(sheet) {
+      while (above.get(sheet)) sheet = above.get(sheet);
+      return projects.find(p => p.name === F().stem(sheet.sourceName)) || (projects.length === 1 ? project : null);
+    }
+    const defs = new Map(results.flatMap(r => r.library || []).map(def => [def.id, def]));
+    const byName = parts => new Map(parts.map(part => [part.ref, part])), sheetParts = byName(schParts);
+    for (const sheet of placed.sheets) textVariables(sheet, sheetParts, defs, projectOf(sheet));
     expandAliases(docs, results);
     for (const doc of placed.sheets) {
       const links = sheetLinks.get(doc);
@@ -2219,6 +2395,10 @@ globalThis.WaffleKiCadImport = (() => {
       for (const {item, audit, ref} of links) audit.record("sheet-link", item.sheet ? "kept" : "dropped", ref, null,
         item.sheet ? undefined : "The selected files contain no unique child sheet matching the source reference.");
       sheetLinks.delete(doc);
+    }
+    for (const doc of placed.sheets) {
+      const missing = [...new Set(doc.items.filter(i => i.kind === "sheetsymbol" && i.file && !i.sheet).map(i => i.file))];
+      if (missing.length) doc.notes.push("Sheets opened without their file: " + missing.slice(0, 20).join(", ") + (missing.length > 20 ? " and " + (missing.length - 20) + " more" : "") + ". Select it with the project to read what it holds.");
     }
     // Units of one multi-unit symbol share the link of their footprint.
     const boardLinks = new Set(docs.filter(d => d.kind === "pcb").flatMap(d => d.items.filter(i => i.kind === "part").map(i => i.link)));
@@ -2231,72 +2411,60 @@ globalThis.WaffleKiCadImport = (() => {
       for (const p of group) p.link = shared;
     }
     const pours = globalThis.WafflePCBPours;
-    const checkedFills = new Set(), verifiedFills = new Map();
-    let definitions;
+    const verifiedFills = [];
     // The board parser signs the source fill before the selected rule files are linked.
     function checkFillBeforeRules(board) {
-      if (!pours || !board?.sourcePourSignature || board.pcbDrawing?.sourceFill !== true || checkedFills.has(board)) return;
-      checkedFills.add(board);
-      definitions ??= new Map(results.flatMap(r => r.library || []).map(def => [def.id, def]));
-      if (board.sourcePourSignature === pours.signature(board, definitions)) verifiedFills.set(board, board.rules);
+      if (!pours || !board.sourcePourSignature || board.pcbDrawing?.sourceFill !== true) return;
+      if (board.sourcePourSignature === pours.signature(board, defs)) verifiedFills.push(board);
     }
     if (project) {
       for (const d of docs) d.sourceProject = project.name;
-      const defaults = project.classes.Default || null;
-      for (const board of docs.filter(d => d.kind === "pcb")) {
-        const nets = boardNets(board);
-        const overrides = F().dict(), members = F().dict(), patterns = project.patterns.slice(0, 1000), cost = {steps: 0, max: 5e7};
-        let costly = false;
-        if (defaults && evidence) evidence.classes.add("Default");
-        for (const n of nets) {
-          let cls = project.assignments[n], pattern;
-          if (!cls && !costly) {
-            try { pattern = patterns.find(p => F().wildcard(p.pattern, n, cost)); cls = pattern?.netclass; }
-            catch (error) { if (!error.fatal) throw error; costly = true; board.notes.push(error.message + " Remaining nets use the Default class."); }
-          }
-          if (evidence && cls && project.classes[cls]) {
-            evidence.classes.add(cls);
-            if (pattern) evidence.patterns.add(pattern); else evidence.assignments.add(n);
-          }
-          if (cls && cls !== "Default" && project.classes[cls]) { overrides[n] = project.classes[cls]; (members[cls] ||= []).push(n); }
+      if (project.classes.Default) evidence?.classes.add("Default");
+    }
+    const boards = docs.filter(d => d.kind === "pcb"), customFor = new Map();
+    for (const [key, sources] of customByName) {
+      const board = sources.length === 1 ? boardsByName.get(key) : null;
+      for (const source of sources) {
+        if (board) customFor.set(board, source.kicadRules);
+        else {
+          applyCustomRules(null, source.kicadRules, project);
+          source.notes.push("These custom design rules were not read: " + (sources.length > 1 ? "more than one rules file has this name." : "no selected board is named " + key.split(/[\\/]/).pop() + ".kicad_pcb."));
         }
-        if (defaults || Object.keys(overrides).length) {
-          checkFillBeforeRules(board);
-          setClassRules(board,defaults,overrides,project.classes,members,evidence,project);
-          classRecords(board, members);
-          board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(overrides).length + " net override(s).");
-        }
+        delete source.kicadRules;
       }
     }
-    // KiCad fills zones the board's copper-to-edge clearance away from Edge.Cuts; Waffle's pour
-    // reads that gap from the polygon (boardClearance), as for Altium's Board Outline Clearance.
-    const edged=new Set();
-    if(project?.edgeClearance>0)for(const board of docs.filter(d=>d.kind==="pcb")){
-      const zones=board.items.filter(i=>i.kind==="polygon"&&!(i.boardClearance>0));if(!zones.length)continue;
+    // KiCad reads the project file that has the board's name.
+    const named = project ? boards.filter(board => F().stem(board.sourceName) === project.name) : [];
+    const key = stamp(results.findIndex(r => r.kicadProject === project)), beside = named.filter(board => boardsByName.get(key) === board);
+    const projectBoards = beside.length ? beside : named;
+    for (const board of boards) {
       checkFillBeforeRules(board);
-      for(const z of zones)z.boardClearance=project.edgeClearance;
-      edged.add(board);
+      if (!projectBoards.includes(board)) {
+        if (!ownClasses.has(board)) board.notes.push("Net classes and board limits were not read: KiCad keeps them in " + F().stem(board.sourceName) + ".kicad_pro, which was not selected" +
+          (project ? ". " + project.name + ".kicad_pro is another board's." : "."));
+      } else {
+        const members = classMembers(board, project, evidence);
+        board.notes.push(...setClassRules(board, project.classes, members, evidence, project.limits));
+        classRecords(board, members);
+        board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(members).length + " net class(es).");
+        // KiCad fills zones the board's copper-to-edge clearance away from Edge.Cuts; Waffle's pour
+        // reads that gap from the polygon (boardClearance), as for Altium's Board Outline Clearance.
+        const {edgeClearance} = project.limits;
+        if (edgeClearance > 0) for (const zone of board.items) if (zone.kind === "polygon" && !(zone.boardClearance > 0)) zone.boardClearance = edgeClearance;
+      }
+      const own = projectBoards.includes(board) ? project : null;
+      textVariables(board, byName(board.items.filter(i => i.kind === "part")), defs, own);
+      boardLimits(board, own);
+      if (customFor.has(board)) applyCustomRules(board, customFor.get(board), own);
     }
-    const handled=new Set();
-    for(const [key,sources] of customByName){
-      const board=sources.length===1?boardsByName.get(key):null;
-      checkFillBeforeRules(board);
-      for(const source of sources)applyCustomRules(board,source,project);
-      if(board)handled.add(board);
-    }
-    if(project?.minimumDiameter!=null)for(const board of docs)if(board.kind==="pcb"&&!handled.has(board)){
-      checkFillBeforeRules(board);
-      applyCustomRules(board,null,project);
-    }
-    for (const [board, originalRules] of verifiedFills) if (board.rules !== originalRules || edged.has(board))
-      board.sourcePourSignature = pours.signature(board, definitions);
-    for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && docs.some(d => d.kind === "pcb"));
+    for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
+    for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
     linkFootprints(docs, placed);
     for (const r of results) delete r.kicadInstances;
+    // What linking had to say belongs to the file it said it about.
+    for (const r of results) for (const d of r.documents || []) if (docs.includes(d)) r.notes = [...new Set([...r.notes, ...d.notes])];
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
     for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
-    // The project's import report lists each file's result notes; what linking found joins them.
-    for (const r of results) for (const d of r.documents || []) r.notes = [...new Set([...r.notes, ...d.notes])];
   }
   return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, libProps, pinNumbers, propertyOf, plain, observations, pendingObservations};
 })();
