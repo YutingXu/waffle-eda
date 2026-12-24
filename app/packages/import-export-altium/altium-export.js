@@ -1390,11 +1390,14 @@ globalThis.WaffleAltiumExport = (() => {
       });
     }
     // Altium's own keys for substacks and board regions are not documented, and a file it refuses is worse than a
-    // stated loss. The drawing uses the layer the fabrication outputs use (rigid-flex.js fabLayers).
-    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), flexDrawing = flexLoss ? WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), "Mechanical 15") : [];
+    // stated loss. The regions and bend lines are drawn on a mechanical layer nothing else is on; courtyards are on 15 and 16.
+    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), drawnOn = new Set();
+    if (flexLoss) for (const l of lines) drawnOn.add(Number((/\|LAYER_V7=MECHANICAL(\d+)/.exec(l) || /\|LAYER=MECHANICAL(\d+)/.exec(l))?.[1]));
+    const free = flexLoss ? WaffleRigidFlex.drawingNumber(n => drawnOn.has(n) || !!doc.layerNames?.["Mechanical " + n], 16) : 0, flexLayer = "Mechanical " + (free > 32 ? 15 : free);
+    const flexDrawing = flexLoss ? WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), flexLayer) : [];
     for (const o of flexDrawing) graphic(o, null);
     if (flexLoss) {
-      report(flexLoss + (flexDrawing.length ? " Their outlines and bend lines are drawn on Mechanical 15 for reference." : ""));
+      report(flexLoss + (flexDrawing.length ? " Their outlines and bend lines are drawn on " + flexLayer + " for reference." : ""));
       observer?.observed(doc, {id: "rigid-flex"}, "Rigid-flex data", "dropped", flexLoss);
     }
     const nextIsland = new Map();

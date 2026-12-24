@@ -258,6 +258,29 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.equal(edges.length, 4, "the outline keeps its closing edge");
 }
 
+// The file has no fields for board regions and bend lines: they are drawn on a mechanical layer nothing else is on. Courtyards
+// are on Mechanical 15 and 16.
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["rigid-flex", "flex-transfer"]) require(appFile(m + ".js"));
+  const project = A.project("Drawn"), board = project.documents.find(d => d.kind === "pcb"), line = n => ({id: "m" + n, kind: "graphic", layer: "Mechanical " + n, width: .1, points: [[1, 1], [4, 1]]});
+  board.outline = [[0, 0], [40, 0], [40, 10], [0, 10]];
+  board.stackup = {...WaffleStackup.preset(2), bends: [{id: "b1", name: "Fold", a: [20, 0], b: [20, 10], angle: 90, radius: 1, width: 0, dynamic: false}]}; delete board.stackup.derived;
+  project.library.push({id: "yard", name: "Yard", prefix: "U", footprint: {name: "YARD", pads: [], shapes: [{kind: "path", layer: "Mechanical 15", width: .05, points: [[0, 0], [2, 0]]}]}});
+  const drawnOn = items => {
+    board.items = items;
+    const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes).documents[0], layer = back.items.find(i => i.kind === "label" && i.text.startsWith("Fold: 90")).layer;
+    assert.ok(out.diagnostics.some(n => n.endsWith("bend lines are drawn on " + layer + " for reference.")), layer);
+    return layer;
+  };
+  const part = {id: "u1", kind: "part", def: "yard", ref: "U1", x: 5, y: 5, angle: 0, layer: "Top"};
+  assert.equal(drawnOn([]), "Mechanical 15");
+  assert.equal(drawnOn([part]), "Mechanical 16", "a courtyard of a part is on 15");
+  assert.equal(drawnOn([part, {...part, id: "u2", ref: "U2", x: 30, layer: "Bottom"}, line(16), line(14)]), "Mechanical 12", "part values are on 13");
+  board.layerNames = {"Mechanical 12": "Fab"};
+  assert.equal(drawnOn([part, line(16), line(14)]), "Mechanical 11", "nor on a layer with a name");
+}
+
 // Every mechanical layer is an Altium layer. Altium writes an object above Mechanical 16 with LAYER=MECHANICAL16 and its
 // own layer in LAYER_V7 (in a binary record: layer byte 72 and the V7 layer ID), and names these layers in LAYERV7_<n>.
 // The keys are those of a KiCad board: User.1 is Mechanical 32, User.11 and up Mechanical 20 and up, adhesive and Margin 17 to 19.

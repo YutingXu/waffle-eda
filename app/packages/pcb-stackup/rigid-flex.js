@@ -1050,8 +1050,16 @@ globalThis.WaffleRigidFlex = (() => {
     return out;
   }
   const REGION_DRAWING = "Rigid-flex regions";
+  // The mechanical layer the fabrication outputs and the Altium export draw the regions and bend lines on: 15, or the next one that is
+  // not taken(n). A format with fewer layers gives its highest, and the drawing then takes a free one below 15.
+  function drawingNumber(taken, highest = Infinity) {
+    let n = 15;
+    while (taken(n)) n++;
+    if (n > highest) for (let k = 14; k > 1; k--) if (!taken(k)) return k;
+    return n;
+  }
   // File name and X2 function of a coverlay or stiffener film ("Top coverlay" … "Bottom stiffener") or of
-  // the region drawing, which is written as mechanical layer `number` (fab-outputs.js regionDrawingNumber).
+  // the region drawing, which is written as mechanical layer `number` (drawingNumber).
   function filmLayer(key, number = 15) {
     if (key === REGION_DRAWING) return {key, ext:"GM" + number, title:"Mechanical " + number + " (board regions and bend lines)", group:"Rigid-flex", fileFunction:"OtherDrawing,BoardRegions", polarity:"Positive"};
     const [side, kind] = key.split(" "), title = kind === "coverlay" ? "Coverlay" : "Stiffener";
@@ -1267,7 +1275,7 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();

@@ -296,13 +296,9 @@ globalThis.WaffleFabOutputs = (() => {
 
   // ---------------------------------------------------------------------------
   // Flex boards (rigid-flex.js fabLayers).
-  // The region drawing is Mechanical 15, or the next number no board uses when the board plots its own
-  // artwork there. Footprint-only artwork on that layer is plotted on request and gives way (gerberLayers).
-  function regionDrawingNumber(layers, optIn) {
-    let n = 15;
-    if (layers.has("Mechanical 15") && !optIn.has("Mechanical 15")) while (layers.has("Mechanical " + n)) n++;
-    return n;
-  }
+  // The number of the region drawing (rigid-flex.js drawingNumber) beside the board's own plots. Footprint-only artwork on
+  // Mechanical 15 is plotted on request and gives way (gerberLayers).
+  const regionDrawingNumber = (layers, optIn) => WaffleRigidFlex.drawingNumber(n => layers.has("Mechanical " + n) && !(n === 15 && optIn.has("Mechanical 15")));
   // Labels (rigid-flex.js drawingLabels) and the notes as a block under `box`, as strokes marked
   // {text: true}. Notes wrap to the width of the box, and to at least 50 characters. A stroke font
   // character is as wide as it is high.
