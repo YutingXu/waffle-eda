@@ -55,25 +55,25 @@ globalThis.WaffleDesignQueryGeometry = (() => {
         frame.state = next;
         return frame;
       }
-      const changes = sameSource && sameLayers && previous && next && previous.outer === next.outer && previous.library === next.library &&
-        store.recordedChanges(doc, previous.seq);
+      const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
+        store.recordedChanges?.(doc, previous.seq);
       const stackUntouched = () => !!owners && !!changes?.ids &&
         [...changes.ids].every(id => !owners.get(id)?.shapesStack && !(changes.items.has(id) && shapesStack(changes.items.get(id))));
       const sameStack = !changes?.ids?.size || !stackKeys.layers ||
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
           a.toLayer === b.toLayer && a.def === b.def) ||
         stackUntouched();
-      if (changes?.ids && sameStack) {
-        for (const id of changes.ids) {
-          projected.delete(id);
-          if (owners) {
-            removeOwner(id);
-            if (changes.items.has(id)) addOwner(changes.items.get(id));
-          }
+      // Another copper layer gives a stacked land another shape. The objects and their names stay as they are.
+      if (!changes?.ids || !sameStack || !sameLayers) {
+        projected.clear(); definitions.clear(); stackKeys = {}; index = undefined;
+        if (!changes?.ids) owners = names = undefined;
+      }
+      if (changes?.ids) for (const id of changes.ids) {
+        projected.delete(id);
+        if (owners) {
+          removeOwner(id);
+          if (changes.items.has(id)) addOwner(changes.items.get(id));
         }
-      } else {
-        projected.clear(); definitions.clear(); stackKeys = {};
-        owners = names = index = undefined;
       }
       return frame = current;
     }
@@ -472,20 +472,21 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       return sync() ? distance(subject, resolveAnchor(target, mode)) : null;
     }
 
-    function prepareNear({anchor:target, mode = "body", radius}) {
+    function prepareNear({anchor:target, mode = "body", radius, resolve = () => target}) {
       let at = sync(), anchor = at && resolveAnchor(target, mode);
       if (!anchor) return {ok:false, diagnostic:{code:"geometry", message:"The bound object has no available geometry in this view."}};
       if (!Number.isFinite(radius) || radius < 0)
         return {ok:false, diagnostic:{code:"geometry", message:"A nearby distance must be finite and nonnegative."}};
       const cap = radius + radius * 2e-12 + 1e-12;
       // The anchor as the board is now. A scope is held past edits, undos and refills (compiled rules, a pour under
-      // way): asked on another frame than the one it measured, it measures its one object again. Where that has
-      // gone, or the board has, asking fails, for "no match" would be read as an answer. In the middle of an edit,
-      // and for who may not read the board, the answer is unknown (null).
+      // way): asked on another frame than the one it measured, it finds the object again (resolve: what a name names
+      // may be another one by then) and measures it. Where there is none, or the board has gone, asking fails, for
+      // "no match" would be read as an answer. In the middle of an edit, and for who may not read the board, the
+      // answer is unknown (null).
       const measured = () => {
         const now = sync(), store = typeof journal === "function" ? journal() : journal;
         if (!now && (canRead?.() === false || store?.root?.()?.documents?.includes(doc))) return null;
-        if (now !== at) { anchor = now && resolveAnchor(target, mode); at = now; }
+        if (now !== at) { const found = now && resolve(); anchor = found && resolveAnchor(found, mode); at = now; }
         if (!anchor) throw Error("The nearby anchor is unavailable in this view.");
         return anchor;
       };
