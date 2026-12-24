@@ -10,7 +10,7 @@
 // thousands.
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "diagnostics", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "diagnostics", "drc-findings", "erc-findings", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks;
 const project = {name: "Report", documents: [{id: "b1", kind: "pcb", items: []}, {id: "b2", kind: "pcb", items: []}]};
 // Checks that merge (into, findings.js) and ones that do not.
