@@ -120,12 +120,12 @@ globalThis.WaffleRigidFlex = (() => {
     return d;
   }
   const TOUCH = 1e-6; // mm: closer than this to a boundary counts as on it
-  function onEdge(p, poly) {
-    if (grids && gridOf(poly)) return near(poly, [p[0], p[1], p[0], p[1]], TOUCH, (j, i) => segDist(p, poly[j], poly[i]) <= TOUCH);
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segDist(p, poly[j], poly[i]) <= TOUCH) return true;
+  function onEdge(p, poly, touch = TOUCH) {
+    if (grids && gridOf(poly)) return near(poly, [p[0], p[1], p[0], p[1]], touch, (j, i) => segDist(p, poly[j], poly[i]) <= touch);
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segDist(p, poly[j], poly[i]) <= touch) return true;
     return false;
   }
-  const strictlyInside = (p, poly) => inside(p, poly) && !onEdge(p, poly);
+  const strictlyInside = (p, poly, touch) => inside(p, poly) && !onEdge(p, poly, touch);
   // Parameters along ab where it crosses the edges of poly, with 0 and 1.
   function cuts(a, b, poly, ts = [0, 1]) {
     if (grids && gridOf(poly)) {cutsNear(a, b, poly, ts); return ts;}
@@ -143,12 +143,15 @@ globalThis.WaffleRigidFlex = (() => {
   }
   // First point of segment ab strictly inside poly (a stretch of positive
   // length, not a touch or a run along the boundary), or null.
-  function segInside(a, b, poly) {
+  function segInside(a, b, poly, touch) {
     const ts = cuts(a, b, poly).sort((x, y) => x - y);
     for (let k = 1; k < ts.length; k++) {
       if (ts[k] - ts[k - 1] <= 1e-12) continue;
-      const t = (ts[k] + ts[k - 1]) / 2, m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      if (strictlyInside(m, poly)) return m;
+      // With a larger touch, a corner of poly may come that near to the middle of a stretch that runs deep beside it.
+      for (const f of touch ? [.5, .25, .75] : [.5]) {
+        const t = ts[k - 1] + (ts[k] - ts[k - 1]) * f, m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        if (strictlyInside(m, poly, touch)) return m;
+      }
     }
     return null;
   }
@@ -162,29 +165,31 @@ globalThis.WaffleRigidFlex = (() => {
     // just inside each edge of P.
     return !!nearEdge(P, m => inside(m, P) && inside(m, Q));
   }
-  // The first point just inside the middle of an edge of P that ok accepts, or null.
-  function nearEdge(P, ok) {
+  // The first point just inside the middle of an edge of P, by depth, that ok accepts, or null.
+  function nearEdge(P, ok, depth = 10 * TOUCH) {
     const sgn = Math.sign(area(P)) || 1;
     for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
       const a = P[j], b = P[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (!(len > TOUCH)) continue;
-      const k = 10 * TOUCH / len * sgn, m = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) * k];
+      const k = depth / len * sgn, m = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) * k];
       if (ok(m)) return m;
     }
     return null;
   }
   // Does poured copper (a stored region) hold any of poly, whose box is
-  // [x0, y0, x1, y1]?
+  // [x0, y0, x1, y1]? Copper no deeper in it than GRAIN is not in it: a pour is cut on a grid
+  // (10 nm, coarser on a large board), so it can pass an edge it ends at, also the board's, by about a step.
+  const GRAIN = 1e-4; // mm
   function copperIn(region, poly, [x0, y0, x1, y1]) {
     const G = globalThis.WaffleGeometry, meets = (a, b, c, d) => a <= x1 && c >= x0 && b <= y1 && d >= y0;
     // With no edge of the copper inside poly, one point there answers for all of it.
-    const at = nearEdge(poly, m => strictlyInside(m, poly));
+    const at = nearEdge(poly, m => strictlyInside(m, poly, GRAIN), 2 * GRAIN);
     let covered = false;
     if (at) for (const q of G.pouredCopper(globalThis.WafflePCBPours, region).each(meets)) {
       if (!q) continue;
       for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) {
         if (meets(Math.min(q[i], q[j]), Math.min(q[i + 1], q[j + 1]), Math.max(q[i], q[j]), Math.max(q[i + 1], q[j + 1])) &&
-          segInside([q[j], q[j + 1]], [q[i], q[i + 1]], poly)) return true;
+          segInside([q[j], q[j + 1]], [q[i], q[i + 1]], poly, GRAIN)) return true;
       }
       if (G.inFlatRing(at[0], at[1], q)) covered = !covered;
     }

@@ -344,6 +344,20 @@ console.log("ok - a panel's STEP file holds the copper of its boards");
   old(inner, ["top"]); fill(inner);
   assert.ok(!covers(of(inner, "top"), 30, 20) && covers(of(inner, "top"), 10, 20));
   assert.deepEqual(found(inner), []);
+  // A stored region that lies in a notch of the board: the copper ends at the board's edge, by the pour's grid, which is
+  // coarser on a large board. Copper from before the notch was cut does lie in it.
+  for (const size of [1, 21]) {
+    const scaled = ring => ring.map(q => q.map(v => v * size)), full = scaled(rect(0, 0, 60, 40));
+    const round = scaled(Array.from({length: 25}, (_, i) => [31 + 9 * Math.cos(i * Math.PI / 24), 25 - 9 * Math.sin(i * Math.PI / 24)])), notch = [[40 * size, 40 * size], ...round, [22 * size, 40 * size]];
+    const b = board([pour("top", "Top", {}, scaled(rect(4.3, 2.8, 49, 33.4)))], {outline: [...full.slice(0, 3), ...notch, full[3]], lines: [], flexAt: []});
+    b.d.stackup.regions = [{id: "board", name: "Board", stack: "main", points: full}, {id: "notch", name: "Notch", stack: "flex", points: notch}]; S.touch(b.d);
+    fill(b); assert.deepEqual([stale(b), found(b)], [[], []], "a board of " + 60 * size + " mm");
+    b.d.outline = full; old(b, ["top"]);
+  }
+  // A corner of the region that ends 50 nm short of the middle of the one copper edge in it hides nothing.
+  const tip = board([pour("top", "Top", {}, rect(2, 2, 58, 20))], {lines: [], flexAt: []});
+  tip.d.stackup.regions = [{id: "board", name: "Board", stack: "main", points: rect(0, 0, 60, 40)}, {id: "vee", name: "Vee", stack: "flex", points: [[20, 30], [20, 15], [30, 19.99995], [40, 15], [40, 30]]}]; S.touch(tip.d);
+  old(tip, ["top"]);
 }
 console.log("ok - the design rule check reads the copper of a pour, not its outline");
 
