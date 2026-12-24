@@ -38,6 +38,21 @@ globalThis.WafflePolygonPour=(()=>{
   const curves=WaffleGeometryCurves;
   const pathArc=item=>!item.fill&&Waffle.pathArc(item);
   const placedArc=(edge,part)=>part?curves.placeEdge(edge,{at:([x,y])=>world(x,y,part),turn:part.angle||0,mirror:false}):edge;
+  // The points of a packed row (WafflePackedBoard) as x, y, x, y… in out, without the pairs that reading
+  // row.points makes, and how many; -1 for a row whose points are to be read as they are.
+  const flatPoints=(row,out)=>globalThis.WafflePackedBoard.readPoints(row,out);
+  const FLAT=[];
+  // Waffle.bounds of the first n of them.
+  function flatBounds(flat,n){
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(let k=0;k<2*n;k+=2){
+      const x=flat[k],y=flat[k+1];
+      if(!finite(x)||!finite(y))continue;
+      x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);
+    }
+    return x0===Infinity?null:[x0,y0,x1,y1];
+  }
+  const flatFinite=(flat,n)=>{for(let k=0;k<2*n;k++)if(!finite(flat[k]))return false;return true;};
   // The runs of a path (world points, finite only, two or more): a track's points as they are when
   // every one is usable (no copy), else filtered; an arc's chords.
   const usablePoint=p=>finite(p?.[0])&&finite(p?.[1]);
@@ -62,7 +77,7 @@ globalThis.WafflePolygonPour=(()=>{
   });
   const SETTINGS=Object.keys(DEFAULTS);
   const STYLES=["relief","direct","none","auto"],FIXED=["relief","direct","none"];
-  const outlineOf=p=>Array.isArray(p?.points)?p.points:Array.isArray(p?.outline)?p.outline:[];
+  const outlineOf=p=>{const points=p?.points;return Array.isArray(points)?points:Array.isArray(p?.outline)?p.outline:[];};
   const pourIndexOf=p=>finite(+p.pourIndex)?+p.pourIndex:finite(+p.priority)?+p.priority:0;
   function settings(p){
     const s={id:p.id,kind:"polygon"};
@@ -3460,7 +3475,7 @@ globalThis.WafflePolygonPour=(()=>{
   function drilledShape(p,pc,expansion=0){
     const drill=pc.drill,length=Math.max(drill,+p.slotLength||0),center=pc.nominal?.at??pc.center;
     const angle=(pc.nominal?.angle??pc.angle)+(pc.nominal?.mirror?-1:1)*(+p.slotAngle||0);
-    const core=Waffle.drillCore({...p,drill,slotAngle:0},center,angle);
+    const core=Waffle.drillCore({drill,slotLength:p.slotLength,slotAngle:0},center,angle);
     return {...pc,center,core,radius:drill/2+expansion,w:length+2*expansion,h:drill+2*expansion,angle,slot:core.length>1};
   }
   function signedArea(flat){let s=0;const n=flat.length>>1;for(let i=0,j=n-1;i<n;j=i++)s+=flat[2*j]*flat[2*i+1]-flat[2*i]*flat[2*j+1];return s/2;}
@@ -4176,7 +4191,7 @@ globalThis.WafflePolygonPour=(()=>{
   function preparedSettings(P){const out={...P};for(const k of ISLAND_SETTINGS)delete out[k];return out;}
   // The pour as its preparation reads it: every field but the island settings and the copper's record.
   function polygonPrepKey(polygon){
-    const rest={...polygon};for(const k of ISLAND_SETTINGS)delete rest[k];delete rest.copperBasis;
+    const rest={...globalThis.WafflePackedBoard.plain(polygon)};for(const k of ISLAND_SETTINGS)delete rest[k];delete rest.copperBasis;
     const h=fastHasher();h.value(rest);return h.hex();
   }
   // The copper rules as text, the other half of that key: made once for the pass that holds the set
@@ -4508,6 +4523,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(contrib&&cur!=="*")contrib.add(cur);anchors.push({flat,link,key:cur});
       }
     }
+    const PATH=[],SEGMENT=[[0,0],[0,0]];
     function path(item,itemNet,link,keepout,parent){
       const arc=pathArc(item),{fill}=item,closed=!!item.closed&&!arc,w=Math.max(0,+item.width||0);
       if(!w&&!(fill&&closed))return;
@@ -4515,6 +4531,17 @@ globalThis.WafflePolygonPour=(()=>{
       const kind=fill&&closed?item?.fillRect?"fill":"region":item?.arc?"arc":"track";
       const gap=core=>item?.planeVoid?0:clearance(keepout?"":itemNet||"",kind,item,parent,core[0],core,w/2);
       const reach=arc?(radius+safe+TOUCH+Math.max(0,finite(maxRule)?maxRule:gap(item.points)))/Math.cos(Math.PI/256)+tol+TRACK_CHORD_ERROR:w+maxRule*2+1;
+      // A packed row's open track: its points read flat, one segment after another in the same pair.
+      const n=parent||arc||closed?0:flatPoints(item,PATH);
+      if(n>1&&flatFinite(PATH,n)){
+        if(!near(clipBox(flatBounds(PATH,n),reach)))return;
+        for(let k=2;k<2*n;k+=2){
+          const [a,b]=SEGMENT;a[0]=PATH[k-2];a[1]=PATH[k-1];b[0]=PATH[k];b[1]=PATH[k+1];
+          if(same)anchor(SEGMENT,w/2,link);
+          if(!same||!P.pourOverSameNet)obstacle(SEGMENT,radius,gap(SEGMENT),same?CLS.N:CLS.O);
+        }
+        return;
+      }
       for(const pts of pathRuns(item,parent,arc,clipBox(work,reach))){
         if(!arc&&!near(clipBox(Waffle.bounds(pts),reach)))continue;
         const close=closed&&pts.length>2,filled=fill&&close,avoid=!same||!P.pourOverSameNet,cls=same?CLS.N:CLS.O;
@@ -7346,6 +7373,12 @@ globalThis.WafflePolygonPour=(()=>{
       else if(v!==null&&typeof v==="object"){mix(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}mix(0x7d7d7d7d);}
       else mix(v===true?1:v===false?2:v===null?3:4);
     }
+    // value() of a list of points given flat.
+    function points(flat,n){
+      mix(0x5b5b5b5b);
+      for(let k=0;k<2*n;k+=2){mix(0x5b5b5b5b);value(flat[k]);value(flat[k+1]);mix(0x5d5d5d5d);}
+      mix(0x5d5d5d5d);
+    }
     // The words value(v) mixes, appended to out and not mixed: mixing them later, in order, is
     // value(v) (rowTerms keeps them for the rows a refill does not change). Branch for branch as value.
     function record(v,out){
@@ -7355,7 +7388,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(v!==null&&typeof v==="object"){out.push(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){record(k,out);record(v[k],out);}out.push(0x7d7d7d7d);}
       else out.push(v===true?1:v===false?2:v===null?3:4);
     }
-    return {mix,value,record,words:()=>[H[0]>>>0,H[1]>>>0],hex:()=>(H[0]>>>0).toString(16).padStart(8,"0")+(H[1]>>>0).toString(16).padStart(8,"0")};
+    return {mix,value,points,record,words:()=>[H[0]>>>0,H[1]>>>0],hex:()=>(H[0]>>>0).toString(16).padStart(8,"0")+(H[1]>>>0).toString(16).padStart(8,"0")};
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
   function landExtent(p){
@@ -7375,6 +7408,8 @@ globalThis.WafflePolygonPour=(()=>{
     return clipBox(b,margin+TRACK_CHORD_ERROR);
   }
   function itemBox(i,defs){
+    const n=flatPoints(i,FLAT);
+    if(n>0&&!pathArc(i)){const b=flatBounds(FLAT,n);return b?clipBox(b,(+i.width||0)/2):[Infinity,Infinity,-Infinity,-Infinity];}
     const points=i.kind==="polygon"?outlineOf(i):i.points;
     if(Array.isArray(points)&&points.length)return pathBox(i,points,(+i.width||0)/2)||[Infinity,Infinity,-Infinity,-Infinity];
     if(i.kind==="part"){
@@ -7670,7 +7705,11 @@ globalThis.WafflePolygonPour=(()=>{
           // Single-layer copper only reaches pours on its layer.
           const layer=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&!i.keepout&&COPPER.test(i.layer||"")?i.layer:null;
           const h=fastHasher(projectPrecision);
-          for(const f of geometryFields)if(i[f]!==undefined){h.value(f);h.value(i[f]);}
+          for(const f of geometryFields){
+            const n=f==="points"?flatPoints(i,FLAT):-1;
+            if(n>=0){h.value(f);h.points(FLAT,n);}
+            else if(i[f]!==undefined){h.value(f);h.value(i[f]);}
+          }
           if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i))h.value(ARC_STAMP);
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
@@ -7788,7 +7827,7 @@ globalThis.WafflePolygonPour=(()=>{
           slices:chunk!==Infinity,stats:{},traceClearance:gap=>h.value(gap)});
         regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});
       }
-      basis.push({p,net:s.net,area,words:h.words(),regionGap});
+      basis.push({p,net:s.net,necks:removesNecks(s),area,words:h.words(),regionGap});
       if(chunk!==Infinity)yield;
     }
     yield* signHoles();
@@ -7881,7 +7920,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(same&&dirty&&dirty.every(b=>missesSignatureArea(b,0,area))){
         // (its sums hold for the table as this pass left it: no row of its area changed)
         rec.table=table;rec.gen=table?table.gen:0;
-        basis.push({p,net:s.net,area,words:rec.words,regionGap});
+        basis.push({p,net:s.net,necks:removesNecks(s),area,words:rec.words,regionGap});
         if(tally)tally.stood++;
         if(chunk!==Infinity)yield;
         continue;
@@ -7959,7 +7998,7 @@ globalThis.WafflePolygonPour=(()=>{
       const signed=f.words();
       if(R){R.words=signed;R.gen=table?table.gen:0;}
       else if(kept&&!auto)kept.set(p.id,{v:5,h0:head[0],h1:head[1],A,D,G,Dt,Gt,words:signed,table,gen:table?table.gen:0});
-      basis.push({p,net:s.net,area,words:signed,regionGap});
+      basis.push({p,net:s.net,necks:removesNecks(s),area,words:signed,regionGap});
       if(chunk!==Infinity)yield;
     }
     return basis;
@@ -8001,7 +8040,7 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),earlier=new Map(),out={};
     const artwork=artworkOf(regions);
     if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
-    for(const {p,net,area,words,regionGap,holes} of basis){
+    for(const {p,net,necks,area,words,regionGap,holes} of basis){
       const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
       // Only earlier copper on this layer that reaches the polygon enters the signature.
       const layer=earlier.get(p.layer);
@@ -8016,7 +8055,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(const r of byPolygon.get(q.id)||[])if(reachesArea(r,area))clears(r,q);
       }
       const stored=byPolygon.get(p.id);
-      if(removesNecks(settings(p))&&nestedIslands(stored))h.value("necks of nested islands");
+      if(necks&&nestedIslands(stored))h.value("necks of nested islands");
       // (signHoleSteps; copper that came with the board, source, was not poured here and stays current as it was.)
       if(holes&&stored?.every(r=>r.source===undefined))sumMix(h,0x48,holes);
       out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
@@ -8223,7 +8262,7 @@ globalThis.WafflePolygonPour=(()=>{
     let areas=null;
     const cleared=r=>{
       const reach=areas?null:options.ruleReach||ruleReach(pourRules(doc,options),options);
-      areas||=list.map(p=>[p,settings(p).net,signatureArea(settings(p),reach)]);
+      areas||=list.map(p=>{const s=settings(p);return [p,s.net,signatureArea(s,reach)];});
       return areas.some(([p,net,area])=>p.layer===r.layer&&reachesArea(r,area)&&clearedArtwork(p,net,[r]).length>0);
     };
     return artwork.filter(r=>!Array.isArray(r.bounds)||!regions.some(g=>{

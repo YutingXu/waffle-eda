@@ -22,8 +22,14 @@
 //     add(row) -> its view. row, here and below, is a plain row or a view
 //     replace(view, row) -> a view of the row as it was; view is the row as it is now
 //     release(view)   its slot may be reused, and any later read of the view throws
-//     bytes() -> {columns, points, strings, handles, loose, fixed, total, tables, rows}
-//   is(row), has(row, key), plain(row), pointCount(row), readPoints(row, out): a view or a plain row alike
+//     releaseLater(view)   the same once nothing holds the view any more; until then it reads as before. For
+//                          a mirror whose replaced rows may still be held by code it does not own. Without
+//                          FinalizationRegistry the slot is never reused
+//     bytes() -> {columns, points, strings, handles, loose, fixed, total, tables, rows, leaving}   leaving: of the rows,
+//                          those waiting for releaseLater
+//   is(row), has(row, key), plain(row), pointCount(row): a view or a plain row alike
+//   readPoints(row, out): a view's points as x, y, x, y… into out, and how many. -1 where no table holds them (a
+//     plain or loose row, points that are no list of number pairs): row.points is then the list itself
 globalThis.WafflePackedBoard = (() => {
   const GRID = 1e6, LIMIT = 2147483647;
   // What a table costs before its rows, and each of its columns, in bytes of V8's heap (measured by
@@ -173,7 +179,7 @@ globalThis.WafflePackedBoard = (() => {
 
   // The rows that came before their shape had a table, each the object it came as, with its shape's number.
   class Loose {
-    constructor() { this.at = []; this.rows = []; this.shapes = []; this.free = []; this.count = new Map(); }
+    constructor(board) { this.board = board; this.at = []; this.rows = []; this.shapes = []; this.free = []; this.count = new Map(); }
     get end() { return this.rows.length; }
     put(row) {
       const slot = this.free.length ? this.free.pop() : this.rows.length;
@@ -242,8 +248,11 @@ globalThis.WafflePackedBoard = (() => {
     }
   }
 
+  // Told when a view given to releaseLater has been collected.
+  const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(({table, slot}) => { table.clear(slot); table.board.leaving--; }) : null;
+
   function make(many = MANY) {
-    const tables = [], board = {strings: new Strings(), points: new Points(tables)}, byShape = new Map(), loose = new Loose();
+    const tables = [], board = {strings: new Strings(), points: new Points(tables), leaving: 0}, byShape = new Map(), loose = new Loose(board);
     function tableOf(row) {
       const hash = shapeOf(row), first = byShape.get(hash);
       for (let table = first; table; table = table.next) if (table.fits(row)) return table;
@@ -262,11 +271,15 @@ globalThis.WafflePackedBoard = (() => {
       Row.table(view).clear(Row.slot(view));
       Row.move(view, null, 0);
     }
+    function releaseLater(view) {
+      board.leaving++;
+      gone?.register(view, {table: Row.table(view), slot: Row.slot(view)});
+    }
     // What the board holds: the tables' arrays with the spare room, what each table and column costs besides
     // (fixed), eight bytes an entry of a list, a string as sixteen bytes and its characters, and the loose rows
     // as plain objects. Values that a table keeps by reference count as their entry only.
     function bytes() {
-      const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, loose: 48 * loose.count.size, fixed: 0, total: 0, tables: tables.length, rows: 0};
+      const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, loose: 48 * loose.count.size, fixed: 0, total: 0, tables: tables.length, rows: 0, leaving: board.leaving};
       const text = s => { let wide = 1; for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 255) wide = 2; return 16 + wide * s.length; };
       const size = v => typeof v === "string" ? text(v) : typeof v === "number" ? Number.isInteger(v) ? 0 : 16 : v === null || typeof v !== "object" ? 0 :
         Array.isArray(v) ? v.reduce((n, x) => n + 8 + (typeof x === "number" ? 0 : size(x)), 48) : Object.values(v).reduce((n, x) => n + 8 + size(x), 24);
@@ -284,7 +297,7 @@ globalThis.WafflePackedBoard = (() => {
       out.total = out.columns + out.points + out.strings + out.handles + out.loose + out.fixed;
       return out;
     }
-    return {add, replace, release, bytes};
+    return {add, replace, release, releaseLater, bytes};
   }
 
   // An own-key test, for a view and a plain object alike.
@@ -307,17 +320,12 @@ globalThis.WafflePackedBoard = (() => {
   }
   const pathOf = row => Row.is(row) ? Row.table(row).at[places.get("points")] : undefined;
   const pointCount = row => { const c = pathOf(row); return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0; };
-  // The row's points as x, y, x, y… into out; returns how many points.
   function readPoints(row, out) {
     const c = pathOf(row);
-    if (c?.type === POINTS) {
-      const table = Row.table(row), slot = Row.slot(row), n = c.count[slot];
-      table.board.points.read(c.data[slot], n, table.exact, out);
-      return n;
-    }
-    const points = Array.isArray(row.points) ? row.points : [];
-    for (let i = 0; i < points.length; i++) { out[2 * i] = points[i][0]; out[2 * i + 1] = points[i][1]; }
-    return points.length;
+    if (c?.type !== POINTS) return -1;
+    const table = Row.table(row), slot = Row.slot(row), n = c.count[slot];
+    table.board.points.read(c.data[slot], n, table.exact, out);
+    return n;
   }
   return {make, is: Row.is, has, plain, pointCount, readPoints};
 })();
