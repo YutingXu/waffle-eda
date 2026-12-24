@@ -142,6 +142,73 @@ const run = async () => {
   }
 
   {
+    // Chosen files, a library folder and MCP give one symbol the same footprint, fields and losses.
+    const pin = (n, x) => `(pin passive line (at ${x} 0 0) (length 2.54) (name "P${n}") (number "${n}"))`;
+    const symbol = (name, numbers, footprint = "", extra = "") => `(symbol "${name}" (property "Reference" "U") (property "Value" "${name}") (property "Footprint" "${footprint}") ${extra}
+      (symbol "${name.replace("{slash}", "/")}_1_1" ${numbers.map((n, i) => pin(n, i * 2.54)).join(" ")}))`;
+    const filters = v => `(property "ki_fp_filters" "${v}")`;
+    const module = (name, count, body = "", size = 1) => `(footprint "${name}" (version 20241229) (layer "F.Cu") ${body}
+      ${Array.from({length: count}, (_, i) => `(pad "${i + 1}" smd rect (at ${i * 2} 0) (size ${size} 1) (layers "F.Cu" "F.Mask" "F.Paste"))`).join(" ")})`;
+    const zone = `(zone (net 0) (net_name "") (layer "F.Cu") KEEPOUT (polygon (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2))))`;
+    const sources = {
+      "Lab.kicad_sym": `(kicad_symbol_lib (version 20241209) ${[
+        symbol("FileName", ["1", "2"], "Pkg:Renamed"), symbol("Loose", ["1", "2"], "Elsewhere:Loose"), symbol("OtherLibrary", ["1", "2"], "Elsewhere:SO-2"),
+        symbol("Twins", ["1", "2"], "Pkg:Twin"), symbol("Rivals", ["1", "2"], "Pkg:Rival"), symbol("Stacked", ["[1-3]", "4"], "Pkg:SO-4"),
+        symbol("Filtered", ["1", "2", "3"], "", filters("DIP* SO?3*")), symbol("Offered", ["1", "2", "3"], "Pkg:SO-3", filters("SO*")),
+        symbol("Broad", ["1", "2", "3", "4", "5"], "", filters("Wide*")), symbol("A{slash}B", ["1"], "Pkg:Rich", '(in_bom no) (property private "Review" "ask the vendor")')].join(" ")})`,
+      "Pkg.pretty/Renamed.kicad_mod": module("OldName", 2), "Loose.kicad_mod": module("Loose", 2), "Pkg.pretty/SO-2.kicad_mod": module("SO-2", 2),
+      "a/Pkg.pretty/Twin.kicad_mod": module("Twin", 2), "b/Pkg.pretty/Twin.kicad_mod": module("Twin", 2, '(descr "copy")'),
+      "a/Pkg.pretty/Rival.kicad_mod": module("Rival", 2), "b/Pkg.pretty/Rival.kicad_mod": module("Rival", 2, "", 2),
+      "Pkg.pretty/SO-3.kicad_mod": module("SO-3", 3), "Pkg.pretty/SO-3_Long.kicad_mod": module("SO-3_Long", 3), "Pkg.pretty/SO-4.kicad_mod": module("SO-4", 4),
+      ...Object.fromEntries(Array.from({length: K.LIMITS.fpFilterMatches + 1}, (_, i) => ["Pkg.pretty/Wide-" + i + ".kicad_mod", module("Wide-" + i, 5)])),
+      "Pkg.pretty/Rich.kicad_mod": module("Rich", 1, `(attr smd dnp) (property "Vendor" "Lab") (fp_line (start 0 0) (end 1 1) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+        ${zone.replace("KEEPOUT", "")} ${zone.replace("KEEPOUT", "(keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))")}
+        (model "kicad-embed://part.step") (model "\${KICAD10_3DMODEL_DIR}/b.step")`)
+    };
+    const files = Object.entries(sources).map(([path, text]) => ({name: path.split("/").pop(), path, text}));
+    const direct = K.pair(files), view = d => ({name: d.name, value: d.value, wanted: d.footprintName, footprint: d.footprint?.name, all: (d.footprints || []).map(f => f.name),
+      pads: d.footprint?.pads.map(p => p.w), keepouts: d.footprint?.shapes.filter(WaffleLayers.isKeepout), pins: d.symbol?.pins.map(p => p.number), parameters: d.parameters, bom: d.excludeFromBOM});
+    const by = new Map(direct.library.filter(d => d.symbol).map(d => [d.name, view(d)])), footprint = name => by.get(name).footprint;
+    assert.ok(valid(direct.library));
+    assert.equal(footprint("FileName"), "Renamed", "a library footprint is named after its file");
+    assert.equal(footprint("Loose"), "Loose", "a footprint outside a .pretty folder matches by name");
+    assert.equal(footprint("OtherLibrary"), undefined, "a footprint of another library does not");
+    assert.equal(footprint("Twins"), "Twin");
+    assert.equal(footprint("Rivals"), undefined);
+    assert.deepEqual([by.get("Stacked").pins, footprint("Stacked")], [["1", "2", "3", "4"], "SO-4"]);
+    assert.deepEqual([footprint("Filtered"), by.get("Filtered").all], ["SO-3", ["SO-3", "SO-3_Long"]], "a filter offers the footprints with the symbol's pins");
+    assert.deepEqual(by.get("Offered").all, ["SO-3", "SO-3_Long"]);
+    assert.equal(footprint("Broad"), undefined, "a filter that fits too many chooses none");
+    const rich = by.get("A/B");
+    assert.deepEqual([rich.parameters.Review, rich.parameters.private, rich.parameters.Vendor, rich.bom], ["ask the vendor", undefined, "Lab", true]);
+    assert.deepEqual(rich.keepouts.map(s => [s.layer, s.keepout, s.points.length]), [["Top", true, 5]], "a rule area stays in the footprint");
+    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept", "Only the first of several 3D models is kept",
+      "3D models embedded in the footprint file are not kept", "The do-not-populate mark is not kept: set it on the placed part"];
+    for (const message of lost) assert.equal(direct.report.notes.filter(n => n === message + ": Rich.").length, 1, message);
+    assert.ok(direct.report.notes.some(n => /^Footprint filters chose .*Filtered → SO-3 \(1 more fits?\)/.test(n)));
+    assert.ok(direct.report.notes.some(n => /^Footprint filters that fit more than .* Broad\./.test(n)));
+
+    const provider = S.providers.memory(new Map(files.map(f => [f.path, {data: f.text, mtime: 1}])));
+    const {library} = await S.refresh({id: "routes", name: "Routes"}, provider), symbols = library.defs.filter(d => d.stub.files.length);
+    assert.equal(symbols.length, by.size);
+    for (const stub of symbols) {
+      const parts = new Map(); for (const path of S.needs(stub)) parts.set(path, await provider.read(path));
+      const full = S.materialise(stub, parts, {}, library);
+      assert.deepEqual(view(full), by.get(stub.name), "the folder reads " + stub.name + " as the chosen files do");
+      assert.deepEqual(stub.symbol.pins.map(p => p.number), view(full).pins, "and lists its pins before it is read");
+      if (stub.name === "A/B") for (const message of lost) assert.ok(S.notes(full).includes(message), message);
+      if (stub.name === "Filtered") assert.match(S.notes(full).join(), /SO-3 was chosen by the symbol's footprint filter/);
+    }
+    const project = {library: []}, answer = S.headless("library_import", {}, JSON.stringify(files.map(f => ({name: f.name, path: f.path, data: Buffer.from(f.text).toString("base64")}))),
+      {mutable: () => project, touched() {}});
+    assert.deepEqual(project.library.filter(d => d.symbol).map(view), [...by.values()]);
+    for (const message of lost) assert.ok(answer.untrusted_design_text.notes.includes(message + ": Rich."), message);
+    const far = K.readSymbols(`(kicad_symbol_lib (version 20241209) (symbol "Far" (property "Reference" "U") (symbol "Far_1_1" ${pin(1, 0)} ${pin(2, 1e12)})))`).symbols[0].def;
+    assert.deepEqual([far.symbol.pins.map(p => p.number), A.shownPinText(far).map(t => t.number)], [["1"], ["1"]], "a pin with an absurd position goes with its text");
+    console.log("PASS one pairing for chosen files, folders and MCP: file names, duplicates, filters, stacked pins, BOM flags, fields and named losses");
+  }
+
+  {
     const notice = "KiCad libraries · CC-BY-SA 4.0 with KiCad-libraries-exception. Test notice.";
     const map = new Map(FILES.map(p => [(p.endsWith("kicad_mod") ? "footprints/" : "symbols/") + p, {data: text(p)}]));
     const provider = S.providers.memory(map), folder = {id: "kit", name: "Local installation"};

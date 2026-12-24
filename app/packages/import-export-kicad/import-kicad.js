@@ -528,7 +528,8 @@ globalThis.WaffleKiCadImport = (() => {
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
           else if (shapes.length > shapeIndex) children.push({k, shapeIndex});
           else if (k[0] === "zone") {
-            observeZone(audit, k, doc, first, storedFills, true, libraryFootprint);
+            // A library footprint keeps its rule areas as its own keep-outs (library-import-kicad.js), not its copper zones.
+            observeZone(audit, k, doc, first, storedFills, !libraryFootprint, libraryFootprint && !one(k, "keepout"));
           } else if (k[0] === "model") {
             if (!libraryFootprint) audit.record("model3d", "dropped", k, null, "Board placements omit KiCad 3D model references.");
           } else if (/^fp_(line|rect|circle|arc|poly|curve|text_box)$/.test(k[0]) || k[0] === "dimension" || k[0] === "fp_text" && k[1] === "user") {
@@ -537,7 +538,7 @@ globalThis.WaffleKiCadImport = (() => {
             const field = k[0] === "property" ? k[1] : k[1] === "reference" ? "Reference" : k[1] === "value" ? "Value" : "";
             if (field === "Reference" || field === "Value") {
               const label=fieldLabels.get(field==="Reference"?"ref":"value");
-              const reason=!label?"The field text is retained, but its placement or layer could not be read.":
+              const reason=libraryFootprint?"A library footprint holds no designator or value position.":!label?"The field text is retained, but its placement or layer could not be read.":
                 one(k,"render_cache")?"Field placement and font settings are retained. The source glyph cache is not imported.":
                 label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
                 !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
@@ -978,11 +979,27 @@ globalThis.WaffleKiCadImport = (() => {
     if (shape === "passive") return "Passive global labels keep an unspecified direction and use the native untyped connector outline.";
     if (shape && !Object.hasOwn(LABEL_IO, shape)) return "An unknown global-label shape uses an unspecified off-sheet connector.";
   }
-  // A library symbol as one Waffle definition with gates: KiCad unit u becomes part u
-  // (unit 0, shared by every unit, becomes part 0) and De Morgan body style 2 becomes
-  // alt:true art (style 1 alt:false, style 0 shared). Coordinates go to Waffle's Y-down
-  // part frame (library symbols are drawn Y up). Hidden power-input pins are listed in
-  // `implicit`: each names a global net.
+  // The pin numbers a KiCad 10 number stands for: pins stacked at one point are written as one pin with a
+  // list, "[1-3,5]" or "[A1-A3,C1]". KiCad takes anything it can't read as a list for an ordinary number.
+  function pinNumbers(number) {
+    if (!/^\[.*\]$/.test(number)) return [number];
+    const out = new Set();
+    for (const entry of number.slice(1, -1).split(",").filter(Boolean)) {
+      if (!entry.includes("-")) { out.add(entry); continue; }
+      const [a, b, ...rest] = entry.split("-").map(end => /^(.*?)(\d{1,9})$/.exec(end));
+      if (!a || !b || rest.length || a[1] !== b[1] || +a[2] > +b[2] || +b[2] - +a[2] >= 10000) return [number];
+      for (let n = +a[2]; n <= +b[2]; n++) out.add(a[1] + n);
+    }
+    return out.size && out.size <= 10000 ? [...out] : [number];
+  }
+  // A field, text or drawing marked private belongs to KiCad's symbol editor: (property private "Name" "Value" ...).
+  const isPrivate = n => n[1] === "private" && !(n[0] === "text" && isL(n[2])) && !(n[0] === "property" && isL(n[3]));
+  const propertyOf = n => isPrivate(n) ? n.slice(2, 4) : n.slice(1, 3);
+  // A library symbol as one Waffle definition with gates: KiCad unit u becomes part u (unit 0, shared
+  // by every unit, becomes part 0) and body style s becomes display mode s-1 (style 0 shared; two
+  // styles are alt:false and alt:true). Coordinates go to Waffle's Y-down part frame (library symbols
+  // are drawn Y up). -> {symbol, schDrawing? (the pin names and numbers KiCad shows), parts, implicit:
+  // [{pin, name}] hidden power-input pins, each naming a global net}
   function symbolGeometry(lib, audit) {
     if (!audit) return readSymbolGeometry(lib);
     const pending = pendingObservations(audit);
@@ -998,21 +1015,31 @@ globalThis.WaffleKiCadImport = (() => {
   function readSymbolGeometry(lib, audit) {
     if (audit) {
       audit.children(lib, audit.address(lib));
-      const properties = new Set(["symbol", "extends", "property", "power", "pin_names", "pin_numbers", "in_bom", "on_board", "exclude_from_sim", "embedded_fonts"]);
+      const properties = new Set(["symbol", "extends", "property", "power", "pin_names", "pin_numbers", "in_bom", "on_board", "exclude_from_sim", "embedded_fonts", "body_styles"]);
       for (const node of lib) if (isL(node) && !properties.has(node[0])) audit.record("symbol-setting", "dropped", node, null, unsupported);
     }
     const map = KR.symPointFromKiCad;
-    const shapes = [], pins = [], implicit = [];
-    const namesHidden = flag(one(lib, "pin_names"), "hide"), numbersHidden = flag(one(lib, "pin_numbers"), "hide"), offset = num(val(one(lib, "pin_names"), "offset"), .508);
+    const shapes = [], drawnPins = [], implicit = [];
+    const namesHidden = flag(one(lib, "pin_names"), "hide"), numbersHidden = flag(one(lib, "pin_numbers"), "hide");
     const sections = all(lib, "symbol").map(s => { const m = /_(\d+)_(\d+)$/.exec(s[1] || ""); return {s, unit: m ? +m[1] : 0, style: m ? +m[2] : 0}; });
-    const parts = Math.max(1, ...sections.map(x => x.unit)), alternate = sections.some(x => x.style === 2);
+    const parts = Math.max(1, ...sections.map(x => x.unit)), styles = Math.max(1, ...sections.map(x => x.style));
     if (parts > 64) throw Error("A symbol declares more than 64 units.");
+    if (styles > 64) throw Error("A symbol declares more than 64 body styles.");
+    const styleNames = (one(lib, "body_styles") || []).slice(1).filter(n => typeof n === "string" && n !== "demorgan");
     if (audit) for (const {s} of sections) audit.children(s, audit.address(s));
+    const observePin = ({k, pins}) => {
+      if (!audit) return;
+      const pin = pins[0];
+      const reason = reasons(!Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
+        "KiCad pin type or pin-end artwork is simplified in the native symbol." : "", pin.alternates ? "Alternate functions keep their names, not their pin types." : "");
+      audit.record("pin", reason ? "approximated" : "kept", k, pin, reason);
+    };
     for (const {s: u, unit, style} of sections) for (const k of u) {
       if (!isL(k)) continue;
       const shapeIndex = audit && shapes.length;
-      const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(alternate && style > 0 ? {alt: style === 2} : {})};
+      const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(styles > 1 && style > 0 ? {...(style <= 2 ? {alt: style === 2} : {}), ...(styles > 2 ? {displayMode: style - 1} : {})} : {})};
       const head = k[0], width = strokeWidth(k), fill = fillOn(k);
+      if (isPrivate(k)) { audit?.record(head === "text" ? "label" : "graphic", "dropped", k, null, "KiCad shows private artwork only in its symbol editor."); continue; }
       if (head === "polyline" || head === "bezier") {
         const p = head === "bezier" ? bezierPath(pts(k).map(map)) : {points: pts(k).map(map)};
         if (p.points.length >= 2) shapes.push({kind: "path", style: "body", ...p, closed: false, fill, width, ...tag});
@@ -1040,41 +1067,32 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text is omitted."); continue; }
-        const a = num(at[3]) / 10;
-        shapes.push({kind: "text", ...pointXY(map([num(at[1]), num(at[2])])), text: plain(k[1]), size: textSize(k), style: "body", ...(a ? {angle: r4(-a)} : {}), ...tag});
+        // KiCad centres a text on its point unless it says otherwise; Waffle's stands on its baseline.
+        const a = num(at[3]) / 10, size = textSize(k), justify = one(one(k, "effects"), "justify") || [];
+        const drop = size * (justify.includes("bottom") ? 0 : justify.includes("top") ? .7 : .35), [dx, dy] = A.rotate([0, drop], -a);
+        const p = map([num(at[1]), num(at[2])]), align = justify.includes("left") ? "left" : justify.includes("right") ? "right" : "center";
+        shapes.push({kind: "text", x: r4(p[0] + dx), y: r4(p[1] + dy), text: plain(k[1]), size, style: "body", align, ...(a ? {angle: r4(-a)} : {}), ...tag});
       } else if (head === "pin") {
         const at = one(k, "at"), len = num(val(k, "length"), 2.54), ang = num(at?.[3]) * Math.PI / 180;
         const c = [num(at?.[1]), num(at?.[2])], body = [c[0] + len * Math.cos(ang), c[1] + len * Math.sin(ang)];
-        const number = String(val(k, "number") ?? ""), pinName = unescape(val(k, "name") ?? ""), isHidden = flag(k, "hide");
+        const number = String(val(k, "number") ?? ""), pinName = unescape(val(k, "name") ?? ""), name = pinName === "~" ? "" : pinName, isHidden = flag(k, "hide");
         const hideName = namesHidden || hidden(one(k, "name")), hideNumber = numbersHidden || hidden(one(k, "number"));
-        const [hx, hy] = map(c), inner = map(body);
-        // Pins drawn in both De Morgan styles are one electrical pin: keep the normal one.
-        if (tag.alt === true && sections.some(x => x.style === 1)) {
-          audit?.record("pin", "dropped", k, null, "The normal-body pin represents both body styles. The alternate pin record is omitted.");
-          continue;
-        }
-        const pinTag = parts > 1 && unit > 0 ? {part: unit} : {};
+        const [hx, hy] = map(c), inner = map(body), alternates = [...new Set(all(k, "alternate").map(x => unescape(x[1] ?? "")).filter(Boolean))];
         const {electrical, kicadElectrical} = KR.kicadPinElectricalToWaffle(k[1]);
         const kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
-        pins.push({
-          x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical,
+        const pins = pinNumbers(number).map(number => ({
+          x: hx, y: hy, number, name, hidden: isHidden, electrical,
           ...(kicadElectrical && KR.PIN_ELECTRICAL_TO_KICAD[electrical] !== kicadElectrical ? {kicadElectrical} : {}),
           ...(kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
-          ...(hideName ? {hideName} : {}), ...(hideNumber ? {hideNumber} : {}),
-          ...pinTag
-        });
-        if (audit) {
-          const reason = !Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
-            "KiCad pin type or pin-end artwork is simplified in the native symbol." : undefined;
-          audit.record("pin", reason ? "approximated" : "kept", k, pins.at(-1), reason);
-        }
-        if (isHidden) { if (k[1] === "power_in" && pinName && pinName !== "~") implicit.push({index: pins.length - 1, name: pinName}); continue; }
-        if (len > 0) shapes.push({kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...pinTag});
-        const dx = Math.sign(r4(inner[0] - hx));
-        if (!hideName && pinName && pinName !== "~" && dx) {
-          const shown = KR.stripOverbar(pinName), size = textSize(one(k, "name")), w = shown.length * size * .6, gap = offset > 0 ? offset : .4;
-          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: shown, size, style: "body", kicadPinName: true, ...pinTag});
-        }
+          ...(hideName ? {hideName} : {}), ...(hideNumber ? {hideNumber} : {}), ...(alternates.length ? {alternates} : {}),
+          ...tag
+        }));
+        const shown = {name: hideName ? "" : overlined(name), number: hideNumber ? "" : pins.length > 1 ? stackLabel(number, pins) : number};
+        const drawn = {k, unit, style, pins, implicit: isHidden && k[1] === "power_in" && name,
+          lead: !isHidden && len > 0 && {kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...tag},
+          text: !isHidden && (shown.name || shown.number) && {start: inner, end: [hx, hy], direction: map([-Math.cos(ang), -Math.sin(ang)]).map(v => Math.round(v) + 0), ...shown, ...tag}};
+        drawnPins.push(drawn);
+        if (style <= 1) observePin(drawn);
       }
       if (audit && head !== "pin") {
         const shape = shapes[shapeIndex], kind = head === "text" ? "label" : ["polyline", "bezier", "rectangle", "circle", "arc"].includes(head) ? "graphic" : "unknown";
@@ -1082,15 +1100,48 @@ globalThis.WaffleKiCadImport = (() => {
         audit.record(kind, !shape ? "dropped" : reason ? "approximated" : "kept", k, shape, reason);
       }
     }
-    const symbol = {shapes, pins};
+    if (styles > 1) { shareStylePins(drawnPins, styles); for (const d of drawnPins) if (d.style > 1) observePin(d); }
+    const text = [];
+    for (const d of drawnPins) {
+      if (d.lead) shapes.push(d.lead);
+      if (d.text) text.push(d.text);
+      if (d.implicit && !d.shared) implicit.push({pin: d.pins[0], name: d.implicit});
+    }
+    const symbol = {shapes, pins: drawnPins.flatMap(d => d.shared ? [] : d.pins)};
     if (parts > 1) symbol.parts = parts;
-    if (alternate) symbol.alternate = true;
-    return {symbol, implicit, parts};
+    if (styles > 1) symbol.alternate = true;
+    if (styles > 2 || styles > 1 && styleNames.length) symbol.displayModes = Array.from({length: styles}, (_, i) => styleNames[i] || (i ? "Body style " + (i + 1) : "Normal"));
+    return {symbol, ...(text.length ? {schDrawing: {pins: text}} : {}), implicit, parts};
+  }
+  // KiCad's overbar, ~{RST}, as the sheet painter's per-character bars (sch-appearance.js): R\S\T\.
+  const overlined = name => name.replace(/~\{([^}]*)\}/g, (_, s) => s.replace(/./gu, "$&\\"));
+  // Stacked pins show their numbers as KiCad does, without the brackets; a list too long to draw shows its ends.
+  const stackLabel = (number, pins) => number.length <= 18 ? number.slice(1, -1) : pins[0].number + "…" + pins.at(-1).number;
+  // A pin at the same place in every body style is one pin of all of them, as the Altium reader has it. Its
+  // line or text stays with each style where they differ. Any other pin belongs to its own style.
+  function shareStylePins(drawnPins, styles) {
+    const groups = new Map();
+    for (const d of [...drawnPins].sort((a, b) => a.style - b.style)) if (d.style > 0) {
+      const p = d.pins[0], key = JSON.stringify([d.unit, p.x, p.y, d.pins.map(q => q.number), p.name, p.electrical, p.hidden]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(d);
+    }
+    const untag = x => { delete x.alt; delete x.displayMode; };
+    const drawing = x => JSON.stringify([x?.points, x?.start, x?.name, x?.number]);
+    for (const [first, ...others] of groups.values()) {
+      if (others.length !== styles - 1 || new Set([first, ...others].map(d => d.style)).size !== styles) continue;
+      first.pins.forEach(untag);
+      for (const part of ["lead", "text"]) if (first[part] && others.every(d => drawing(d[part]) === drawing(first[part]))) {
+        untag(first[part]);
+        for (const d of others) d[part] = null;
+      }
+      for (const d of others) { d.shared = true; d.pins = first.pins; }
+    }
   }
   const pointXY = p => ({x: p[0], y: p[1]});
   function libProps(lib) {
     const out = F().dict();
-    for (const p of all(lib, "property")) out[p[1]] = String(p[2] ?? "");
+    for (const p of all(lib, "property")) { const [key, value] = propertyOf(p); out[key] = String(value ?? ""); }
     return out;
   }
   function powerStyle(name, value) {
@@ -1195,7 +1246,7 @@ globalThis.WaffleKiCadImport = (() => {
           const geo = symbolGeometry(lib, observeLib), libName = nameOf(String(val(k, "lib_id") || libId));
           const def = defs.add({id: A.id(), name: libName, description: lp.Description || lp.ki_description || "",
             category: "KiCad symbols", prefix: (lp.Reference || ref).replace(/[?\d]+$/, "") || "U", value: lp.Value || value,
-            symbol: geo.symbol, footprintName: nameOf(footprint), parameters: lp.Datasheet && lp.Datasheet !== "~" ? {DATASHEET: lp.Datasheet} : {}, sourceName: name}, key);
+            symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}), footprintName: nameOf(footprint), parameters: lp.Datasheet && lp.Datasheet !== "~" ? {DATASHEET: lp.Datasheet} : {}, sourceName: name}, key);
           symbols.set(key, entry = {def, implicit: geo.implicit, parts: geo.parts});
           if (observeLib) { seenLibs.add(lib); audit.record("symbol-definition", "kept", lib, def); }
         }
@@ -1210,7 +1261,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (paths.length > 1) item.kicadPaths = paths;
         if (mirrored) item.mirror = true;
         if (entry.parts > 1) { item.unit = Math.min(unit, entry.parts); multiUnit = true; }
-        if (style === 2 && def.symbol.alternate) item.alt = true;
+        if (style > 1 && style <= A.displayModesOf(def.symbol).length) Object.assign(item, style === 2 ? {alt: true} : {displayMode: style - 1});
         const local = p => { const q = A.rotate([p[0] - x, p[1] - y], -angle); return (mirrored ? [-q[0], q[1]] : q).map(r4); };
         if (fields.Reference) { const p = xy(fields.Reference, "at"); if (p) item.refAt = local(p); if (hidden(fields.Reference)) item.showRef = false; }
         if (fields.Value) { const p = xy(fields.Value, "at"); if (p) item.valueAt = local(p); item.showValue = !hidden(fields.Value); }
@@ -1219,9 +1270,9 @@ globalThis.WaffleKiCadImport = (() => {
         doc.items.push(item);
         // KiCad joins a hidden power-input pin to the global net of its name. A
         // zero-length named wire on the pin makes that connection explicit.
-        for (const {index, name: net} of entry.implicit) {
-          const pin = def.symbol.pins[index];
-          if (pin.part > 0 && pin.part !== (item.unit || 1)) continue;
+        const placedPins = entry.implicit.length ? A.gate(def.symbol, /** @type {any} */ (item)).pins : [];
+        for (const {pin, name: net} of entry.implicit) {
+          if (!placedPins.includes(pin)) continue;
           const at = A.world([pin.x, pin.y], item).map(r4);
           doc.items.push({id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true});
           notes.add("Hidden power pins joined their implicit global nets through zero-length named wires");
@@ -1874,5 +1925,5 @@ globalThis.WaffleKiCadImport = (() => {
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
     for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
   }
-  return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, libProps, plain, observations, pendingObservations};
+  return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, libProps, pinNumbers, propertyOf, plain, observations, pendingObservations};
 })();
