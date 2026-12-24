@@ -437,6 +437,13 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   vHit.invalidate(bSlot);
   assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),null,"implicit holeOnly round pad does NOT hit invisible w x h land at [1.8, 0]");
   assert.equal(vHit.hit(bSlot,new Map(),[0.3,0],{layer:"Top"}),implicitRound,"implicit holeOnly round pad hits inside its drill disc");
+
+  // A land no wider than its hole is copper where it is longer: always of a plated pad, of an unplated one where its file plots it.
+  const long = more => { const p = {kind:"pad",number:"1",x:0,y:0,w:3,h:1,shape:"oval",layer:"Multi",drill:1,...more}; return [PCB.padGeometry(p).holeOnly, !!WaffleResolvedLand.film(p, "Top", ["Top", "Bottom"])]; };
+  const copper = [false, true], none = [true, false];
+  assert.deepEqual([long(), long({slotLength:2}), long({slotLength:3}), long({slotLength:3,slotAngle:90}), long({slotLength:3,angle:30}), long({w:1,h:3,slotLength:3,slotAngle:90}), long({w:1,h:1})],
+    [copper, copper, none, copper, none, none, none]);
+  assert.deepEqual([long({plated:false}), long({plated:false,plotLand:true}), long({number:""}), long({holeOnly:true})], [none, copper, none, none]);
   console.log("PASS 2D slot rendering: padGeometry cache, plated vs NPTH drillEdge, mirrored capsule alignment, batch fallthrough, holeOnly hit.");
 }
 const flag=process.argv.indexOf("--fixtures");

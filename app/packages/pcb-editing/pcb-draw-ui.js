@@ -929,7 +929,7 @@ globalThis.WafflePCBDrawUI = (() => {
   }
   function ghostPad(ctx, q, pp, angle) {
     const w = pp.w, h = pp.h; ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(angle * D2R);
-    const holeOnly = pp.holeOnly === true || (pp.drill > 0 && pp.drill >= Math.min(w, h) - 1e-5);
+    const holeOnly = WaffleResolvedLand.taken(pp, pp);
     if (!holeOnly) {
       ctx.beginPath();
       if (pp.shape === "rect") ctx.rect(-w / 2, -h / 2, w, h); else if (pp.shape === "roundrect" && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * A().padCornerRatio(pp));

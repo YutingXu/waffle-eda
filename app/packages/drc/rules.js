@@ -1901,7 +1901,7 @@ globalThis.WaffleRules = (() => {
         geo.holes.push(feature({...base,ck:"hole",item:i,ring,
           what:"Pad",...(parent?{padIndex:slot,padCount}:null)},axis,i.drill/2));
       }
-      if(!net&&widths.some(w=>!i.drill||i.drill<w-EPS))geo.unassigned++;
+      if(!net&&lands.some(p=>p.w>0&&p.h>0&&!WaffleResolvedLand.taken(i,p)))geo.unassigned++;
       if(holesOnly)return;
       // The drill (round or slotted) is void in every land, as for a via's bore. An unplated land is
       // copper of the pad's net (none when the pad has none), as connectivity.js sees it, so a track of
@@ -1913,7 +1913,7 @@ globalThis.WaffleRules = (() => {
           if(!copperOnly&&i.drill>0)geo.pads.push(feature({...face,parent,item:land,maskOnly:true},[center],0));
           continue;
         }
-        if(i.drill>=Math.min(land.w,land.h)-EPS)continue;
+        if(WaffleResolvedLand.taken(i,land))continue;
         const {at,angle:turn,mirror}=WaffleResolvedLand.place(land,parent);
         const shape=padCore(land,at,turn,0,mirror);
         const pad={...face,at,parent,item:land};
@@ -2149,7 +2149,7 @@ globalThis.WaffleRules = (() => {
         if(!mask)continue;
         const expansion=mask.ownExpansion??mask.ruleExpansion??policy.maskExpansion;
         const opening=padFeature(subject,M.aperture(mask,land,policy));
-        const copper=drill<Math.min(land.w,land.h)-EPS||pad.plotLand===true?padFeature(subject,land):null;
+        const copper=pad.plotLand===true||!WaffleResolvedLand.taken(pad,effective)?padFeature(subject,land):null;
         // Native rules offset the copper outline by the authored expansion.
         // Explicit mask rules measure to the opening's actual flashed shape.
         const legacy=(mask.open||mask.ownExpansion!=null||!mask.ruleTent)&&M.expandPad(land,expansion)?copper:null;

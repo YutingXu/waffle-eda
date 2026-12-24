@@ -1505,7 +1505,7 @@ globalThis.WaffleAutorouter = (() => {
       const net = parent && Object.hasOwn(parent.pinNets || {}, p.number) ? parent.pinNets[p.number] : p.net || "";
       const w = p.w ?? p.diameter, h = p.h ?? p.diameter;
       if (!(w > 0 && h > 0)) return;
-      const plated = p.plated !== false && !(p.drill >= Math.min(w, h) - 1e-9) && !/^mechanical/i.test(layer);
+      const plated = p.plated !== false && !WaffleResolvedLand.geometry(p)?.holeOnly && !/^mechanical/i.test(layer);
       if (p.drill > 0 && !plated) {
         const c = parent ? At.world([p.x, p.y], parent) : [p.x, p.y];
         fn({shape: {k: 0, c, r: p.drill / 2}, layers: "all", net: "", kind: "hole", id, item: p, parent, slot});
