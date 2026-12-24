@@ -657,12 +657,17 @@
   },
   {
    "action": "board-properties",
-   "commands": [],
-   "labels": [],
+   "commands": [
+    "board-properties"
+   ],
+   "labels": [
+    "Properties of the selected object"
+   ],
    "menus": [],
    "reason": "opens the Properties panel on a double-clicked object; headless edits use run_command.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction"
+    "packages/onboarding-compat/altium-keys.js registerAction",
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },

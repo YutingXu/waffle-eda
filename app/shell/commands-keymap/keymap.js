@@ -5,7 +5,7 @@
 globalThis.WaffleKeymap = (() => {
   const CTRL=1,SHIFT=2,ALT=4,META=8,MODS=CTRL|ALT|META,MODIFIER=-2;
   const platform=globalThis.navigator?.platform||"";
-  let mac=/Mac|iPhone|iPad/i.test(platform);
+  let mac=/Mac|iPhone|iPad/i.test(platform),linux=!mac&&/Linux/i.test(platform);
   const pcMeta=/^Win/i.test(platform)?"Win":/Linux/i.test(platform)?"Super":"Meta";
   const markPlatform=()=>globalThis.document?.documentElement?.toggleAttribute?.("data-mac-shortcuts",mac);
   markPlatform();
@@ -48,24 +48,49 @@ globalThis.WaffleKeymap = (() => {
     return i>=0&&shifted[i]?m&~SHIFT:m;
   }
   const held=e=>!e.altKey&&(e.ctrlKey||e.metaKey);
+  // The symbols of a US keyboard, each after what its key types without Shift.
+  const US="1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\"`~,<.>/?";
+  const printed=e=>{const key=names[fromCode.get(e.code)];return e.key===key||US.indexOf(key+e.key)%2===0;};
   // The chord by what the layout types, or -1 where that is no other: / is Shift+7 on a German keyboard, 3 is Shift+3
-  // on a French one, and Ctrl+Alt+Z is pressed on the key a US keyboard calls Y. (With ⌘ held some engines leave Shift
-  // out of e.key: a character on its US key is then no other chord.)
+  // on a French one, and Ctrl+Alt+Z is pressed on the key a US keyboard calls Y. Option on a Mac types symbols: [ is
+  // Option+5 on a German one. (With ⌘ held some engines leave Shift out of e.key: a character on its US key is then no
+  // other chord.)
   function typedChord(e){
     const i=fromKey.get(e.key),letter=/^[a-z]$/i.test(e.key);
-    if(!(i>=0)||e.key.length!==1||names[i]!==e.key.toUpperCase()||e.code?.startsWith("Numpad")||e.altKey&&!letter)return -1;
-    const m=eventMask(e,i),chord=i*16+(letter?m:m&~SHIFT),k=eventKey(e);
+    if(!(i>=0)||e.key.length!==1||names[i]!==e.key.toUpperCase()||e.code?.startsWith("Numpad")||
+      e.altKey&&!letter&&(!mac||e.ctrlKey||e.metaKey||!e.code||printed(e)))return -1;
+    const m=eventMask(e,i),chord=i*16+(letter?m:m&~(SHIFT|ALT)),k=eventKey(e);
     return chord===k*16+eventMask(e,k)||(e.ctrlKey||e.metaKey)&&fromCode.get(e.code)===i?-1:chord;
   }
   // Shift and the digit of a digit-row press that types something else (Shift+1 types ! on a US keyboard), or -1.
   const shiftedDigit=e=>e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&e.code?.startsWith("Digit")&&!/^\d$/.test(e.key)?fromCode.get(e.code)*16+SHIFT:-1;
-  // The node of `map` for one keydown. A key of the user's own is first looked up as Waffle 0.8.7 and earlier read and
-  // recorded it. So is any key with Ctrl or ⌘ and no Alt: Ctrl+Shift+7 is the digit first, and then what it types.
-  // Shift+7 alone is what it types first, and then Shift and the digit.
+  // The symbol a US keyboard has where this press types another symbol or an accent, or -1. Letters go by what they type.
+  function placed(e){
+    const i=fromCode.get(e.code);
+    return !(i>=0)||e.code.startsWith("Numpad")||names[i].length!==1||/[A-Z\d]/.test(names[i])||/^[a-z\d]$/i.test(e.key)?-1:i*16+eventMask(e,i);
+  }
+  // The chords that one keydown can stand for, in the order they are tried; -1 for none. First what the layout types,
+  // and then the key it is typed with, where Ctrl, ⌘ or Alt is held. The key comes first with Ctrl or ⌘ and Shift, and
+  // (`own`) where the user bound it: that is how Waffle 0.8.7 and earlier read and recorded a key.
+  const READINGS=4;
+  function reading(e,n,own){
+    if(n===2)return shiftedDigit(e);
+    if(n===3)return held(e)?placed(e):-1;
+    const typed=typedChord(e),first=own||typed<0||held(e)&&e.shiftKey;
+    if(n&&(typed<0||!held(e)&&!e.altKey))return -1;
+    if(first===!!n)return typed;
+    const k=eventKey(e);return k<0?-1:k*16+eventMask(e,k);
+  }
+  // The node of `map` for one keydown: of the first reading that has a command now, or else of the first with a node.
   function nodeFor(map,e,s,c,accept){
-    const k=eventKey(e),at=k<0?undefined:map.get(k*16+eventMask(e,k)),typed=typedChord(e);
-    const own=typed<0||at&&at.any.some(r=>(r.source==="user"||held(e))&&(!accept||accept(r))&&r.test(s,c)),n=own?at:map.get(typed);
-    return n&&live(n,s,c,accept)?n:map.get(shiftedDigit(e))||n;
+    const own=!!map.get(reading(e,0,true))?.any.some(r=>r.source==="user"&&(!accept||accept(r))&&r.test(s,c));
+    let first;
+    for(let n=0;n<READINGS;n++){
+      const at=map.get(reading(e,n,own));
+      if(at&&live(at,s,c,accept))return at;
+      first??=at;
+    }
+    return first;
   }
 
   // ---------------------------------------------------------------- key text
@@ -130,13 +155,12 @@ globalThis.WaffleKeymap = (() => {
   const label=(key,node)=>globalThis.WaffleShortcut.render(key,{node});
   // Recorder text for one keydown, or null for a lone modifier. `before`: as 0.8.7 reads the same press.
   function chordFromEvent(e,before=false){
-    let i=eventKey(e);if(i<0)return null;
-    let m=eventMask(e,i);const parts=[],primary=mac?META:CTRL,typed=before||held(e)?-1:typedChord(e);
-    // A press that already is one of the user's keys keeps that key's name, so the two show as a conflict.
-    if(typed>=0&&!table().root.get(i*16+m)?.any.some(r=>r.source==="user")){i=typed>>4;m=typed&15;}
-    // Shift and a digit that the set binds are named so where what they type has no key, so that clash shows too.
-    const digit=before?-1:shiftedDigit(e);
-    if(table().root.has(digit)&&!table().root.has(i*16+m)){i=digit>>4;m=digit&15;}
+    if(eventKey(e)<0)return null;
+    // The name of the key that the press finds. One that already is the user's keeps its name, so the two show as a clash.
+    const root=table().root,own=before||!!root.get(reading(e,0,true))?.any.some(r=>r.source==="user");
+    let n=before?READINGS:0;
+    while(n<READINGS&&!root.has(reading(e,n,own)))n++;
+    const chord=reading(e,n<READINGS?n:0,own),i=chord>>4,parts=[],primary=mac?META:CTRL;let m=chord&15;
     if(m&primary){parts.push("Mod");m&=~primary;}
     if(m&CTRL)parts.push("Ctrl");if(m&ALT)parts.push("Alt");if(m&SHIFT)parts.push("Shift");if(m&META)parts.push("Meta");
     parts.push(names[i]);return parts.join("+");
@@ -151,7 +175,7 @@ globalThis.WaffleKeymap = (() => {
     busRouting:s=>!!s.busRouting,
     selection:s=>!!s.selected||s.selectionCount>0,"selection.count":s=>s.selectionCount??(s.selected?1:0),
     tuning:s=>!!s.tuning&&typeof s.tool==="string"&&s.tool.startsWith("length-tune"),
-    rotatable:s=>!!s.rotatable,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,
+    rotatable:s=>!!s.rotatable,allLocked:s=>!!s.allLocked,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,
     suggestion:s=>s.suggestion??!!globalThis.WaffleRouteSuggest?.visible?.(),suggestTab:s=>s.suggestTab??!!globalThis.WaffleRouteSuggest?.tabAccepts?.(),
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
@@ -236,7 +260,7 @@ globalThis.WaffleKeymap = (() => {
   const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
     routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
-    rotatable:"selection can rotate","!rotatable":"nothing to rotate",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
+    rotatable:"selection can rotate","!rotatable":"nothing to rotate",allLocked:"selection locked","!allLocked":"selection not locked",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
     suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",
     view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
@@ -528,7 +552,7 @@ globalThis.WaffleKeymap = (() => {
     const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
-      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,keysFrom:spec.keysFrom,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
     cmd.reach=REACH[spec.reach||"lists"];cmd.needs=typeof spec.needs==="string"?SELECTION[spec.needs]:spec.needs;
     if(cmd.reach===undefined||spec.needs&&!cmd.needs)throw Error("Command "+spec.id+" names an unknown reach or need.");
     cmd.whenTest=compileWhen(cmd.when);
@@ -538,143 +562,198 @@ globalThis.WaffleKeymap = (() => {
   const fitDocument=commands.get("fit-document");
   const documentFitBinding=["Mod+"+fitDocument.nativeKey,fitDocument.id];
 
-  // Default bindings in hint order: [keys, command, when, hint label, any Shift, extra]. `was` in `extra` marks a row
-  // added or changed since 0.8.7: the key it had there (`wasWhen`: its context there), or "" for none. A row with `mac` comes first on macOS.
+  // Default bindings in hint order: [keys, command, when, hint label, any Shift, extra]. `extra` marks a row added or
+  // changed since 0.8.7: `was` is the key it had there, "" for none, and `wasWhen` its context there, each where it differs.
   // On Mac, keep Ctrl+W/M/H distinct from the system's Command+W/M/H.
-  const NEW={was:""};
+  const NEW={was:""},NUDGE="(canvas || view3d) && selection",NUDGED={wasWhen:"canvas && selection"};
+  // The rows that Altium-style and Waffle Classic share, by name.
+  const G={
+    place:[
+      ["P W","route","schematic","Wire"],["P P","library","schematic"],["P N","label","schematic","Net label"],["P J","junction","schematic"],
+      ["P T","route","pcb","Route track"],["P V","via","pcb"],["P C","library","pcb"],["P S","label","pcb","String"],
+      ["P I","route-diffpair","pcb"],["P G","polygon-pour","pcb"],
+      ["P P","pcb-pad","pcb"],["P F","pcb-fill","pcb"],["P R","pcb-region","pcb"],["P L","pcb-line","pcb"],
+      ["P A","pcb-arc-center","pcb"],["P E","pcb-arc-edge","pcb"],["P N","pcb-arc-3pt","pcb"],
+      ["P K T","pcb-keepout-track","pcb"],["P K A","pcb-keepout-arc","pcb"],["P K F","pcb-keepout-fill","pcb"],["P K R","pcb-keepout-region","pcb"],
+      ["P D L","pcb-dim-linear","pcb"],["P D G","pcb-dim-aligned","pcb"],["P D R","pcb-dim-radial","pcb"],["P D A","pcb-dim-angular","pcb"]
+    ],
+    sheet:[
+      ["P O","sch-power","schematic"],["P R","sch-port","schematic"],["P C","sch-offsheet","schematic"],
+      ["P S","sch-sheet-symbol","schematic"],["P A","sch-sheet-entry","schematic"],["P B","sch-bus","schematic"],
+      ["P U","sch-bus-entry","schematic"],["P V N","sch-noerc","schematic"],["P T","sch-text","schematic"],
+      ["P F","sch-textframe","schematic"],["P D N","sch-note","schematic"],["P D L","sch-line","schematic"],
+      ["P D R","sch-rect","schematic"],["P D A","sch-arc","schematic"],["P D Y","sch-polygon","schematic"],
+      ["P D G","sch-image","schematic"],["T H","sch-hierarchy-up","schematic"],
+      ["V F","fit-objects","","Fit objects"],["V D","fit-document"],["V B","flip-board","pcb"],["M M","move-object"],
+      ["X A","deselect","!schematic || !placing && !carrying && !dragging",{wasWhen:"!schematic || !placing && !dragging"}]
+    ],
+    mirror:[
+      ...["x","y"].map(axis=>[axis.toUpperCase(),"mirror-"+axis,"schematic && (placing || carrying)",{wasWhen:"schematic && (placing || dragging)"}])
+    ],
+    tune:[
+      ["T R","length-tune"],["T I","length-tune-pair","","Diff pair tuning"],
+      ["T G A","repour","pcb"],["T W S","swap-components"],["T W F","swap-variant-pick"],["T W L","swap-library"],["T E","teardrops","pcb"]
+    ],
+    tools:[
+      ["T D","drc","","Design rule check"],["T C","cross-probe","","Cross probe"],["T A A","annotate","schematic","Annotate schematics"],["T G M","pour-manager","pcb","Polygon manager"],
+      ["D K","stackup","pcb","Layer stack manager"],["D U","eco","","Update PCB document"],["D C","component-classes","pcb","Classes"]
+    ],
+    fit:[
+      ["Mod+PageDown","fit-document","pcb"],["Mod+PageDown","fit-objects","schematic"],["Mod+\\","split-toggle"],["Mod+Alt+\\","split-counterpart"]
+    ],
+    edit:[
+      ["Mod+S","save"],["Mod+O","open"],["Mod+Z","undo"],["Mod+Shift+Z","redo"],["Mod+Y","redo"],["Mod+Alt+Z","history"],["Mod+C","copy"],["Mod+V","paste"],["Mod+X","cut"],
+      ["Mod+A","select-all"],["S L","lasso-select","!placing"],["T W P","pin-swap","pcb"],["T W G","gate-swap","pcb"],["T W O","swap-optimise","pcb"]
+    ],
+    swap:[
+      ["Mod+Alt+S","swap-components"],["Alt+F","swap-variant"],["Alt+Shift+F","swap-variant-pick"],
+      ["Shift+F1","shortcuts"],["?","shortcuts"]
+    ],
+    jump:[
+      ["J C","goto-object","","Component / net"],["J L","goto-location"],
+      ["N","unrouted","pcb && !placing"],["F5","net-colours","pcb"]
+    ],
+    turn:[
+      ["Escape","escape","",null,true],
+      ["Space","route-bend","routing"],["Shift+Space","route-mode","routing"],
+      ["Space","rotate-ccw","rotatable && !routing"],["Shift+Space","rotate-cw","rotatable && !routing"],
+      ["Space","pan-hold","!routing && !rotatable"],["Tab","tool-properties","canvas && canProperties"]
+    ],
+    pointer:[
+      ["Enter","place-at-pointer","canvas && placing",null,true],["Enter","select-at-pointer","canvas && !placing && cursorAt && tool == select",null,true],
+      ["Shift+F10","context-menu","canvas"],["ContextMenu","context-menu","canvas"]
+    ],
+    tuning:[
+      ["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],["Tab","length-properties","tuning"],
+      ["[","length-rounding-down","tuning"],["]","length-rounding-up","tuning"]
+    ],
+    tuningPairs:[["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],[",","length-miter-down","tuning"],[".","length-miter-up","tuning"]],
+    route:[
+      // Interactive routing (Altium): Shift+R conflict mode, 2 via, 3 width, 4 via size, , . arc radius.
+      ["Shift+R","route-conflict","routing"],["2","route-via","routing"],["3","route-width","routing"],
+      ["4","route-via-size","routing"],[".","route-arc-larger","routing"],[",","route-arc-smaller","routing"]
+    ],
+    remove:[
+      ["Backspace","route-back","routing",null,true],["Delete","route-back","routing",null,true],
+      ["Backspace","delete","!placing && selection",null,true],["Delete","delete","!placing && selection",null,true]
+    ],
+    zoom:[
+      ["PageUp","zoom-in-pointer"],["PageDown","zoom-out-pointer"],
+      ["Shift+PageUp","zoom-in-pointer","!pcb"],["Shift+PageDown","zoom-out-pointer","!pcb"],
+      ["Shift+PageUp","zoom-in-pointer-fine","pcb"],["Shift+PageDown","zoom-out-pointer-fine","pcb"]
+    ],
+    keys:[
+      ["L","flip-side","pcb && (carrying || view3d && selection)",{wasWhen:"pcb && (moving || tool == place || dragging || view3d && selection)"}],
+      ["L","view-config","pcb && !placing && !carrying && !(view3d && selection)",{wasWhen:"pcb && !placing && !dragging && !(view3d && selection)"}],
+      ["L","label","!pcb && !placing && !carrying && !dragging",{wasWhen:"!pcb && !placing"}],
+      ["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
+      ["W","route","!routing"],["H","pan"],["F","fit","!view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"]
+    ],
+    views:[
+      ...["planning","2d","3d"].map((view,i)=>[i+1+"","view-"+view,"pcb && !routing && !tuning && !placing"]),
+      ["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"]
+    ],
+    moving:[
+      ["Shift+Space","move-corner-mode","(dragging || carrying) && !routing && !rotatable",{wasWhen:"(dragging || sticky) && !routing && !rotatable"}],
+      ["Tab","move-properties","canvas && (carrying || dragging || placing) && !canProperties && !tuning",{wasWhen:"canvas && (dragging || sticky) && !canProperties && !tuning"}]
+    ]
+  };
+  const arrows=rows=>["Left","Right","Up","Down"].flatMap(K=>rows(K,K.toLowerCase()));
+  // Rows of two sequences, by their last key: E S and S, E G and A.
+  const under=(keys,rows)=>rows.map(([key,...row])=>[keys+" "+key,...row]);
+  const AREAS=[["I","select-inside","!placing"],["O","select-outside","!placing"],["N","select-net","!placing","Net"],["L","lasso-select","!placing"],["A","select-all","!placing","All"]];
+  const TOUCHING=[["T","select-touching","!placing"],["C","select-connection","pcb && !placing"],["P","select-physical","pcb && !placing"]];
+  const ALIGN=[["L","align-left","","Left"],["R","align-right","","Right"],["C","align-hcenter","","Horizontal centers"],["D","distribute-h"],["T","align-top","","Top"],
+    ["B","align-bottom","","Bottom"],["V","align-vcenter","","Vertical centers"],["I","distribute-v"],["G","align-grid"]];
   const DEFAULTS=[
-    ["P W","route","schematic","Wire"],["P P","library","schematic","Component"],["P N","label","schematic","Net label"],["P J","junction","schematic","Junction"],
-    ["P T","route","pcb","Route track"],["P V","via","pcb","Via"],["P C","library","pcb","Component"],["P S","label","pcb","String"],
-    ["P I","route-diffpair","pcb","Differential pair"],["P G","polygon-pour","pcb","Polygon pour"],
-    ["P P","pcb-pad","pcb","Pad"],["P F","pcb-fill","pcb","Fill"],["P R","pcb-region","pcb","Solid region"],["P L","pcb-line","pcb","Line"],
-    ["P A","pcb-arc-center","pcb","Arc (centre)"],["P E","pcb-arc-edge","pcb","Arc (edge)"],["P N","pcb-arc-3pt","pcb","Arc (any angle)"],
-    ["P K T","pcb-keepout-track","pcb","Track"],["P K A","pcb-keepout-arc","pcb","Arc"],["P K F","pcb-keepout-fill","pcb","Fill"],["P K R","pcb-keepout-region","pcb","Solid region"],
-    ["P D L","pcb-dim-linear","pcb","Linear"],["P D G","pcb-dim-aligned","pcb","Aligned"],["P D R","pcb-dim-radial","pcb","Radial"],["P D A","pcb-dim-angular","pcb","Angular"],
-    ["Mod+Shift+M","measure-primitives","pcb","Measure primitives"],["D S E","board-edit-vertices","pcb","Edit board shape"],
-    ["P O","sch-power","schematic","Power port"],["P R","sch-port","schematic","Port"],["P C","sch-offsheet","schematic","Off-sheet connector"],
-    ["P S","sch-sheet-symbol","schematic","Sheet symbol"],["P A","sch-sheet-entry","schematic","Sheet entry"],["P B","sch-bus","schematic","Bus"],
-    ["P U","sch-bus-entry","schematic","Bus entry"],["P V N","sch-noerc","schematic","Generic no ERC"],["P T","sch-text","schematic","Text string"],
-    ["P F","sch-textframe","schematic","Text frame"],["P D N","sch-note","schematic","Note"],["P D L","sch-line","schematic","Line"],
-    ["P D R","sch-rect","schematic","Rectangle"],["P D A","sch-arc","schematic","Arc"],["P D Y","sch-polygon","schematic","Polygon"],
-    ["P D G","sch-image","schematic","Image"],["T H","sch-hierarchy-up","schematic","Up hierarchy"],
-    ["V F","fit-objects","","Fit objects"],["V D","fit-document","","Fit document"],["V B","flip-board","pcb","Flip board"],["M M","move-object","","Move object"],
-    ["X A","deselect","!schematic || !placing && !dragging","Deselect all"],
-    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find"],["Mod+R","rubber-stamp"],["Mod+Alt+V","clipboard-picker"],["Mod+Alt+C","diff-compare"],["D R","rules",null,"Design rules"],
-    ["T R","length-tune","","Length tuning"],["T I","length-tune-pair","","Diff pair tuning"],
-    ["T G A","repour","pcb","Repour all"],["T W S","swap-components"],["T W F","swap-variant-pick"],["T W L","swap-library"],["T E","teardrops","pcb","Teardrops"],
+    ...G.place,
+    ["Mod+Shift+M","measure-primitives","pcb"],["D S E","board-edit-vertices","pcb"],
+    ...G.sheet,
+    ...G.mirror,["Mod+F","find"],["Mod+R","rubber-stamp"],["Mod+Alt+V","clipboard-picker"],["Mod+Alt+C","diff-compare"],["D R","rules",null,"Design rules"],
+    ...G.tune,
     // Altium defaults (scripts/reachability.py lists the ones still missing): Tools » Design Rule Check,
     // Cross Probe, Annotate, Polygon Manager; Design » Layer Stack Manager, Update PCB, Classes.
-    ["T D","drc","","Design rule check"],["T C","cross-probe","","Cross probe"],["T A A","annotate","schematic","Annotate schematics"],["T G M","pour-manager","pcb","Polygon manager"],
-    ["D K","stackup","pcb","Layer stack manager"],["D U","eco","","Update PCB document"],["D C","component-classes","pcb","Classes"],
+    ...G.tools,
     ["Ctrl+M","measure"],["Ctrl+W","start-wire","schematic"],["Ctrl+W","route","pcb && !routing"],["Ctrl+W","keep-routing","pcb && routing"],
     ["Mod+L","view-config","pcb"],
-    ["Mod+PageDown","fit-document","pcb"],["Mod+PageDown","fit-objects","schematic"],["Mod+\\","split-toggle"],["Mod+Alt+\\","split-counterpart"],
+    ...G.fit,
     ["Mod+Shift+G","grid","schematic"],["Mod+G","grid-custom"],
     ["Mod+Shift+L","align-left","selection"],["Mod+Shift+R","align-right","selection"],["Mod+Shift+T","align-top","selection"],
     ["Mod+Shift+B","align-bottom","selection"],["Mod+Shift+H","distribute-h","selection"],["Mod+Shift+V","distribute-v","selection"],
     ["Mod+Shift+D","align-grid","selection"],
-    ...["left","right","up","down"].flatMap(d=>{const K=d[0].toUpperCase()+d.slice(1);
-      return [["Mod+"+K,"nudge-"+d,"canvas && selection"],["Mod+Shift+"+K,"nudge-"+d+"-10","canvas && selection"]];}),
-    ["Mod+S","save"],["Mod+O","open"],["Mod+P","quick-open"],["Mod+Z","undo"],["Mod+Shift+Z","redo"],["Mod+Y","redo"],["Mod+Alt+Z","history"],["Mod+C","copy"],["Mod+V","paste"],
-    ["Mod+A","select-all"],["S L","lasso-select","!placing"],["T W P","pin-swap","pcb"],["T W G","gate-swap","pcb"],["T W O","swap-optimise","pcb"],["Mod+X","cut"],
-    ["Mod+Alt+S","swap-components"],["Alt+F","swap-variant"],["Alt+Shift+F","swap-variant-pick"],
-    ["Shift+F1","shortcuts"],["?","shortcuts"],
-    ["Mod+Shift+P","command-palette"],["F1","command-palette"],["/","search"],["J C","goto-object","","Component / net"],["J L","goto-location","","Location"],
-    ["N","unrouted","pcb && !placing"],["F5","net-colours","pcb"],["F8","drc-next"],["Shift+F8","drc-prev"],["Alt+F8","insights-next"],["Shift+Alt+F8","insights-prev"],["Shift+F10","context-menu","canvas"],["ContextMenu","context-menu","canvas"],
-    ["Escape","escape","",null,true],
-    ["Space","route-bend","routing"],["Shift+Space","route-mode","routing"],
-    ["Space","rotate-ccw","rotatable && !routing"],["Shift+Space","rotate-cw","rotatable && !routing"],
-    ["Space","pan-hold","!routing && !rotatable"],
-    ["Enter","place-at-pointer","canvas && placing",null,true],["Enter","select-at-pointer","canvas && !placing && cursorAt && tool == select",null,true],
-    ["Tab","tool-properties","canvas && canProperties"],
-    ["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],
-    [",","length-miter-down","tuning"],[".","length-miter-up","tuning"],["Tab","length-properties","tuning"],
-    ["[","length-rounding-down","tuning"],["]","length-rounding-up","tuning"],
-    // Interactive routing (Altium): Shift+R conflict mode, 2 via, 3 width, 4 via size, , . arc radius.
-    ["Shift+R","route-conflict","routing"],["2","route-via","routing"],["3","route-width","routing"],
-    ["4","route-via-size","routing"],[".","route-arc-larger","routing"],[",","route-arc-smaller","routing"],
-    ...["left","right","up","down"].flatMap(d=>{const K=d[0].toUpperCase()+d.slice(1);
-      return [[K,"cursor-"+d,"canvas && (selection || placing)"],["Shift+"+K,"cursor-"+d+"-10","canvas && (selection || placing)"],
-        [K,"camera-pan-"+d,"canvas && !selection && !placing"],["Shift+"+K,"camera-pan-"+d+"-fast","canvas && !selection && !placing"]];}),
-    ["Backspace","route-back","routing",null,true],["Delete","route-back","routing",null,true],
-    ["Backspace","delete","!placing && selection",null,true],["Delete","delete","!placing && selection",null,true],
-    ["PageUp","zoom-in-pointer"],["PageDown","zoom-out-pointer"],
-    ["Shift+PageUp","zoom-in-pointer","!pcb"],["Shift+PageDown","zoom-out-pointer","!pcb"],
-    ["Shift+PageUp","zoom-in-pointer-fine","pcb"],["Shift+PageDown","zoom-out-pointer-fine","pcb"],
-    ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
-    ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing && !dragging && !sticky"],
-    ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],
+    ...arrows((K,d)=>[["Mod+"+K,"nudge-"+d,NUDGE,NUDGED],["Mod+Shift+"+K,"nudge-"+d+"-10",NUDGE,NUDGED]]),
+    ...G.edit,["Mod+P","quick-open"],
+    ...G.swap,
+    ["Mod+Shift+P","command-palette"],["F1","command-palette"],["/","search"],...G.jump,["F8","drc-next"],["Shift+F8","drc-prev"],["Alt+F8","insights-next"],["Mod+F8","insights-next","",NEW],["Shift+Alt+F8","insights-prev"],["Mod+Shift+F8","insights-prev","",NEW],...G.turn,...G.pointer,
+    // Altium changes the amplitude with , and . and the mitre with 1 and 2.
+    [",","length-amplitude-down","tuning",{was:"1"}],[".","length-amplitude-up","tuning",{was:"2"}],["1","length-miter-down","tuning",{was:","}],["2","length-miter-up","tuning",{was:"."}],
+    ...G.tuning,...G.route,
+    ...arrows((K,d)=>[[K,"cursor-"+d,"canvas && (selection || placing)"],["Shift+"+K,"cursor-"+d+"-10","canvas && (selection || placing)"],
+      [K,"camera-pan-"+d,"canvas && !selection && !placing"],["Shift+"+K,"camera-pan-"+d+"-fast","canvas && !selection && !placing"]]),
+    ...G.remove,
+    ...G.zoom,
+    ...G.keys,...G.views,
     // ---- Altium chord pass (the Waffle Classic preset, keymap-presets.js, keeps the table from before it)
     // Reports: R M measure distance, R P measure primitives, R S measure selected objects, R B bill of materials.
-    ["R M","measure","","Measure distance"],["R P","measure-primitives","pcb","Measure primitives"],["R S","measure-selected","pcb","Measure selected objects"],["R B","bom","","Bill of materials"],
+    ["R M","measure"],["R P","measure-primitives","pcb"],["R S","measure-selected","pcb"],["R B","bom","","Bill of materials"],
     // Layers (numpad + − *; plain + and − too). Schematics keep + / − for zoom.
     ["+","layer-next","pcb"],["-","layer-prev","pcb"],["*","layer-signal-next","pcb"],["+","zoom-in","!pcb"],["-","zoom-out","!pcb"],
     ["Shift+W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
-    ["Mod+Shift+G","route-gloss-effort","routing"],
-    ["5","route-follow","routing"],
+    ["Mod+Shift+G","route-gloss-effort","routing"],["Mod+Shift+G","grid-custom","pcb && !routing",NEW],["Mod+Alt+G","route-gloss","pcb",NEW],
+    ["5","route-follow","routing"],["Shift+F","route-follow","routing",NEW],
+    ["Shift+F12","pcb-list","",NEW],["Mod+E","snap-options","pcb",NEW],["Ctrl+Q","selection-memory","",NEW], // ⌘Q quits
     ["Ctrl+H","select-net","pcb"],["Ctrl+H","find-replace","schematic"],["Mod+Shift+F","find-replace"],["Mod+D","duplicate"],
     // Edit: E D delete by clicking, E S select…, E M move….
-    ["E D","delete-pick","!placing","Delete"],
-    ["E S I","select-inside","!placing","Inside area"],["E S O","select-outside","!placing","Outside area"],["E S N","select-net","!placing","Net"],
-    ["E S L","lasso-select","!placing","Lasso"],["E S A","select-all","!placing","All"],
-    ["E M M","move-object","!placing","Move"],["E M S","move-selection","!placing","Move selection"],["E M D","drag-object","!placing","Drag"],
+    ["E D","delete-pick","!placing"],...under("E S",AREAS),
+    ["E M M","move-object","!placing","Move"],["E M S","move-selection","!placing"],["E M D","drag-object","!placing"],
     // Select and Move.
-    ["S I","select-inside","!placing","Inside area"],["S O","select-outside","!placing","Outside area"],["S N","select-net","!placing","Net"],["S A","select-all","!placing","All"],
-    ["M S","move-selection","","Move selection"],["M D","drag-object","","Drag"],
+    ...under("S",AREAS.filter(([key])=>key!=="L")),
+    ["M S","move-selection"],["M D","drag-object"],
     // Align (Edit » Align). On boards A A and A F also run Auto Route All and Fanout.
-    ["A L","align-left","","Left"],["A R","align-right","","Right"],["A C","align-hcenter","","Horizontal centers"],["A D","distribute-h","","Distribute horizontally"],
-    ["A T","align-top","","Top"],["A B","align-bottom","","Bottom"],["A V","align-vcenter","","Vertical centers"],["A I","distribute-v","","Distribute vertically"],
-    ["A G","align-grid","","Align to grid"],["A A","autoroute-all","pcb","Auto route all"],["A F","fanout","pcb","Fanout"],
+    ...under("A",ALIGN),["A A","autoroute-all","pcb","Auto route all"],["A F","fanout","pcb"],
     // Project: C C compile.
     ["C C","compile","","Compile"],["C M","comment-mode","","Annotate (comment mode)"],
     // Route: U T, U I, U R, U A (Auto Route…), U U (Un-Route…).
-    ["U T","route","pcb","Interactive routing"],["U I","route-diffpair","pcb","Differential pair"],["U R","length-tune","pcb","Length tuning"],
-    ["U A A","autoroute-all","pcb","All"],["U A N","autoroute-net","pcb","Net"],["U A C","autoroute-connection","pcb","Connection"],
-    ["U A O","autoroute-component","pcb","Component"],["U A R","autoroute-area","pcb","Area"],["U A F","fanout","pcb","Fanout"],
-    ["U U A","unroute-all","pcb","All"],["U U N","delete-net-copper","pcb","Net"],["U U C","unroute-connection","pcb","Connection"],
-    ["U U O","unroute-component","pcb","Component"],["U U R","unroute-room","pcb","Room"],
+    ["U T","route","pcb","Interactive routing"],["U I","route-diffpair","pcb"],["U R","length-tune","pcb"],
+    ["U A A","autoroute-all","pcb"],["U A N","autoroute-net","pcb"],["U A C","autoroute-connection","pcb"],
+    ["U A O","autoroute-component","pcb"],["U A R","autoroute-area","pcb"],["U A F","fanout","pcb"],
+    ["U U A","unroute-all","pcb"],["U U N","delete-net-copper","pcb","Net"],["U U C","unroute-connection","pcb"],
+    ["U U O","unroute-component","pcb"],["U U R","unroute-room","pcb"],
     // Altium chords part 2: S T / S C / S P, Edit » Align (E G …; A A on sheets), U A M; Shift+Space and Tab while moving;
     // pane focus as in VS Code (Mod+K ←/→; F6 / Shift+F6 cycle parts), Mod+K Z Zen mode.
-    ["S T","select-touching","!placing","Touching line"],["S C","select-connection","pcb && !placing","Connection"],["S P","select-physical","pcb && !placing","Physical connection"],
-    ["E S T","select-touching","!placing","Touching line"],["E S C","select-connection","pcb && !placing","Connection"],["E S P","select-physical","pcb && !placing","Physical connection"],
-    ["E G A","align-dialog","","Align…"],["E G L","align-left","","Left"],["E G R","align-right","","Right"],["E G C","align-hcenter","","Horizontal centers"],
-    ["E G D","distribute-h","","Distribute horizontally"],["E G T","align-top","","Top"],["E G B","align-bottom","","Bottom"],["E G V","align-vcenter","","Vertical centers"],
-    ["E G I","distribute-v","","Distribute vertically"],["E G G","align-grid","","Align to grid"],["A A","align-dialog","schematic","Align…"],
-    ["U A M","autoroute-room","pcb","Room"],
-    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky || placing) && !canProperties && !tuning"],
+    ...under("S",TOUCHING),...under("E S",TOUCHING),["E G A","align-dialog"],...under("E G",ALIGN),["A A","align-dialog","schematic"],
+    ["U A M","autoroute-room","pcb"],
+    ...G.moving,
     ["Mod+K Right","focus-pane-next"],["Mod+K Left","focus-pane-prev"],["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"],
     // Camera (docs/shortcuts.md): Alt+←/→ (and the mouse thumb buttons) step the view history; J E jumps to the
     // last alert; J 1…9 go to a saved view (Altium's Jump menu), J M 1…9 mark (save) one. Selection memory is
     // Mod+1…9 store, Shift+1…9 (Altium) or Mod+Shift+1…9 add, Alt+1…9 recall (twice flies there); plain 1…3 stay Altium's
     // view modes. On boards Shift+8 stays *, the next signal layer.
-    ["Alt+Left","view-back","!view3d"],["Alt+Right","view-forward","!view3d"],["J E","jump-alert","","Last alert"],
-    ...[1,2,3,4,5,6,7,8,9].flatMap(n=>[["J "+n,"camera-recall-"+n,"","Saved view "+n],["J M "+n,"camera-store-"+n,"","Mark view "+n],
-      ["Mod+"+n,"selmem-store-"+n],["Shift+"+n,"selmem-add-"+n,n===8?"!pcb":"",null,false,NEW],["Mod+Shift+"+n,"selmem-add-"+n],["Alt+"+n,"selmem-recall-"+n]]),
+    ["Alt+Left","view-back","!view3d"],["Alt+Right","view-forward","!view3d"],["J E","jump-alert"],
+    ...[1,2,3,4,5,6,7,8,9].flatMap(n=>[["J "+n,"camera-recall-"+n],["J M "+n,"camera-store-"+n],
+      ["Mod+"+n,"selmem-store-"+n],["Shift+"+n,"selmem-add-"+n,n===8?"!pcb":"",NEW],["Mod+Shift+"+n,"selmem-add-"+n],["Alt+"+n,"selmem-recall-"+n]]),
     // VS Code layer (docs/shortcuts.md "VS Code keys"): only keys Altium leaves free. Mod+P (print), Mod+G (grid),
     // Ctrl+W (route) and Mod+Shift+T (align top) keep their Altium meaning here; the VS Code-like preset takes them.
     ["Mod+B","toggle-left"],["Mod+Alt+B","toggle-right"],["Mod+J","messages"],["Mod+K Mod+S","keyboard-shortcuts"],["Mod+K Mod+T","theme-picker"],
     ["Mod+Shift+O","goto-object"],["Mod+Shift+E","focus-projects"],["Mod+Shift+X","focus-extensions"],["Ctrl+`","toggle-console"],
     ["Ctrl+Tab","doc-next"],["Ctrl+Shift+Tab","doc-prev"],["Mod+Alt+Right","doc-next"],["Mod+Alt+Left","doc-prev"],["Mod+F4","close-document"],
-    ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod++","zoom-in","",null,false,NEW],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
+    ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod++","zoom-in","",NEW],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
     ["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
     // One-click schematic annotation chords (Altium: Tools » Annotation).
-    ["T A Q","annotate-quiet","schematic","Annotate quietly"],["T A F","annotate-force","schematic","Force annotate all"],["T A R","annotate-reset","schematic","Reset designators"],
+    ["T A Q","annotate-quiet","schematic"],["T A F","annotate-force","schematic","Force annotate all"],["T A R","annotate-reset","schematic"],
     // Polygon pour cutout placement (Altium: Place » Polygon Pour Cutout).
     ["P Y","pcb-pour-cutout","pcb","Polygon pour cutout"],
     // Polygon pour boolean actions (Altium: Tools » Polygon Pours).
-    ["T G S","polygon-slice","pcb","Slice polygon"],
-    ["T G C","polygon-combine","pcb","Combine polygons"],
-    ["T G U","polygon-subtract","pcb","Subtract polygons"]
+    ["T G S","polygon-slice","pcb"],
+    ["T G C","polygon-combine","pcb"],
+    ["T G U","polygon-subtract","pcb"]
   ];
-  // Shared Classic and Altium groups. Classic projects these slices; Ctrl+M stays on each preset.
-  // placement 0:25, schematic/view 27:49, tune/pour/swap 56:63, tools/design 63:70, fit/split 75:79,
-  // swap/help 111:116, escape/tool/tune 129:147, live route 150:153, delete/zoom 169:179.
-  const sharedPlace=DEFAULTS.slice(0,25),sharedSchView=DEFAULTS.slice(27,49),sharedTune=DEFAULTS.slice(56,63),sharedTools=DEFAULTS.slice(63,70),sharedFit=DEFAULTS.slice(75,79),sharedSwapHelp=DEFAULTS.slice(111,116),sharedEscape=DEFAULTS.slice(129,147),sharedLiveRoute=DEFAULTS.slice(150,153),sharedDeleteZoom=DEFAULTS.slice(169,179);
   function table0(list){
     const m=new Map();
-    list.forEach(([keys,id,when,label,anyShift,extra],order)=>{
+    list.forEach((row,order)=>{
+      const last=row.at(-1),marked=typeof last==="object"&&last,[key,id,when,label,anyShift]=marked?row.slice(0,-1):row,{lead,was,wasWhen}=marked||{};
       if(!m.has(id))m.set(id,[]);
-      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was,wasWhen:extra.wasWhen}),...(extra?.mac&&{mac:true})});
+      m.get(id).push({key,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!lead,...((was??wasWhen)!==undefined&&{was:was??key,wasWhen})});
     });
     return m;
   }
@@ -683,23 +762,23 @@ globalThis.WaffleKeymap = (() => {
   const PREFIX_NAMES={"J":"Jump","P D":"Drawing tools","P V":"Directives","P":"Place","V":"View","M":"Move","X":"Deselect","D":"Design","T":"Tools","T W":"Swap","T A":"Annotation","S":"Select","T G":"Polygon pours","P K":"Keepout","D S":"Board shape",
     "R":"Reports","E":"Edit","E S":"Select","E M":"Move","A":"Align","C":"Project","U":"Route","U A":"Auto route","U U":"Un-route","E G":"Align"};
 
-  const b=(key,when="",extra)=>({key,when,...extra});
-  // Waffle Classic, KiCad-like and VS Code-like live in keymap-presets.js (lazy): definePreset() adds them.
-  const LAZY_PRESETS={classic:"Waffle Classic",kicad:"KiCad-like",vscode:"VS Code-like",allegro:"Allegro-like",modern:"Modern (Mac)"},ORDER=["altium","classic","kicad","vscode","allegro","modern"];
-  const PRESETS={
-    altium:{title:"Altium-style (default)",bindings:{}}
-    // VS Code-like is lazy (keymap-presets.js): it takes VS Code meanings everywhere, built on this default.
+  // The keys that the system or its window manager keeps for itself. A set lists such a key after one that works.
+  const RESERVED={
+    mac:["Meta+H","Alt+Meta+H","Meta+M","Alt+Meta+M","Meta+Q","Shift+Meta+Q","Ctrl+Meta+Q","Meta+Tab","Shift+Meta+Tab","Meta+Space","Ctrl+Meta+Space","Alt+Meta+Space",
+      "Ctrl+Meta+F","Alt+Meta+Escape","Shift+Meta+Escape","Meta+`","Shift+Meta+`","Shift+Meta+3","Shift+Meta+4","Shift+Meta+5","Alt+Meta+D",
+      "Ctrl+Left","Ctrl+Right","Ctrl+Up","Ctrl+Down","F11"],
+    linux:[1,2,4,5,6,7,8,10].map(n=>"Alt+F"+n) // GNOME
   };
-  // The RTS preset reserves WASD for the camera and rebinds conflicts.
-  {
-    const o={};
-    for(const [id,list] of defaults){const keep=list.filter(x=>!/^[WASD]( |$)/.test(x.key));if(keep.length!==list.length)o[id]=keep;}
-    for(const [d,k] of [["up","W"],["left","A"],["down","S"],["right","D"]]){
-      const K=d[0].toUpperCase()+d.slice(1);
-      o["camera-pan-"+d]=[b(K,"canvas && !selection && !placing"),b(k,"canvas && !placing")];
-    }
-    PRESETS.rts={title:"Altium + RTS camera (WASD, edge scroll)",bindings:o,rts:true};
-  }
+  // keymap-presets.js (lazy) adds the other sets with definePreset(); until then they act as the default.
+  const LAZY_PRESETS={classic:"Waffle Classic",kicad:"KiCad-like",vscode:"VS Code-like",allegro:"Allegro-like",modern:"Modern (Mac)"},ORDER=["altium",...Object.keys(LAZY_PRESETS)];
+  const PRESETS={};
+  // A set is its own `rows` (as in DEFAULTS; one without a command keeps its key free), the commands `without` any other
+  // key, and after giveWay() the keys of its `base`, or without one only those of the commands that modules add.
+  function addSet(id,{title,base,rows=[],without=[]}){PRESETS[id]={title:title||presetTitle(id),base,own:table0(rows),without:new Set(without),lists:new Map(),claims:null};}
+  addSet("altium",{title:"Altium-style (default)",base:"defaults"});
+  addSet("rts",{title:"Altium + RTS camera (WASD, edge scroll)",base:"altium",rows:[["Up","W"],["Left","A"],["Down","S"],["Right","D"]].flatMap(([K,k])=>{
+    const pan="camera-pan-"+K.toLowerCase();return [[K,pan,"canvas && !selection && !placing"],[k,pan,"canvas && !placing"],[k,""]];
+  })});
 
   // ---------------------------------------------------------------- state
   const STORE="atrium-keymap-v1";
@@ -724,10 +803,19 @@ globalThis.WaffleKeymap = (() => {
   // person edited `bindings`, and that counts.
   const VERSION=1,CARRYING="(moving || tool == place || tool == paste || dragging)";
   const listed=list=>list.map(x=>({key:x.press||normalize(x.key),...(x.when?{when:x.when.replace(/\bcarrying\b/g,CARRYING)}:{})}));
+  // A set's changed keys are written as that release has them, so that its other commands keep theirs beside them. It drops
+  // `changes`, and a list without any key of its own reads here as cleared. So when only keys that the set moved to the
+  // command are left, or one of those was removed, they are written, and the keys they stand in for are not.
+  function asRead(id){
+    const set=base(id),old=asBefore(set),rows=rowsOf(id),moved=x=>x.was===""&&took(x,id),kept=list=>old.some(x=>has(list,x));
+    const write=now=>rows.flatMap(x=>[...x.was&&(x.key||!now)?[earlier(x)]:[],...x.key&&(x.added||!x.was&&(now||!moved(x)))?[x]:[]]);
+    const list=write(false),now=write(true);
+    return !kept(now)&&(!list.length||old.length&&!kept(list)||set.some(x=>moved(x)&&!has(rows,x)))?now:list;
+  }
   function data(){
     const bindings={},changes={};
     for(const [id,own] of user){
-      const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:effective(id));
+      const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:asRead(id));
       if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set,edited:own.edited};
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
@@ -786,42 +874,99 @@ globalThis.WaffleKeymap = (() => {
     const own=user.get(id);
     if(!own||own.add)return own||{add:[],remove:[]};
     // An empty list cleared the command in every set.
-    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(asBefore(base(id,own.set).list),own.list):null;
+    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(asBefore(base(id,own.set)),own.list):null;
   }
-  // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
-  // A removed key that the set has only in other contexts is removed there too. Where only the present key of a changed
-  // row was removed, in another set, the row has its earlier key. Where all the keys a set had in 0.8.7 were removed
-  // before it gained others (no `at`), the command is not given those.
-  function effective(id){
-    const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,older=own?.set===presetName,source=older&&!own.edited?"user":from;
-    const list=older?asBefore(set.list):set.list;
-    if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
+  // Whether the set moved this key to the command since 0.8.7: another command had it there where the row now has it, or it
+  // stands in for a key of the command that the set gave away.
+  const took=(x,id)=>[...commands.keys()].some(from=>base(from).some(y=>y.was&&(keyText(y.was)===keyText(x.key)?meet([id,x.when],[from,earlier(y).when]):
+    from===id&&meet([id,x.when],[id,earlier(y).when])&&!(y.key&&meet([id,x.when],[id,y.when])))));
+  const meet=([a,when],[b,other])=>{const x=statesOf(contextOf(commands.get(a)?.when,when)),y=statesOf(contextOf(commands.get(b)?.when,other));return x.some((v,i)=>v&&y[i]);};
+  // Ctrl+key that became Mod+key still runs the command as before.
+  const sameKeys=(a,b)=>keyText(a).replace("Ctrl+","Mod+")===keyText(b).replace("Ctrl+","Mod+");
+  // A command's rows now: the set's own without those removed, and those added. `source` says where each comes from.
+  // A removed key that the set has only in other contexts is removed there too.
+  // In a map from 0.8.7 (`older`), a key that the user did not touch is the set's new key at once, so two commands that
+  // exchanged keys do so for everyone. A key that the set gained is not given to a command changed there, unless
+  // it was another command's; and where all the keys it had there were removed (no `at`), not in any set.
+  function rowsOf(id){
+    const own=user.get(id),change=own&&changeOf(id),older=own?.set===presetName,set=base(id),whose=commands.get(id)?.keysFrom==="user"?"user":"default",mine=own&&older&&!own.edited?"user":whose;
+    if(!change)return (own?own.list:set).map(x=>({...x,source:own?"user":whose}));
+    const list=older?set.filter(x=>x.was!==""||took(x,id)):set,unseen=change.remove.filter(y=>y.at===undefined);
     const gone=(x,by=change.remove)=>change.clear||by.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
-    const old=asBefore(list),unseen=change.remove.filter(y=>y.at===undefined),cleared=old.length&&old.every(x=>gone(x,unseen));
-    const left=x=>{
-      if(has(change.add,x))return [x];
-      if(cleared&&x.was==="")return [];
-      const before=x.was?earlier(x):x;return gone(before)?[]:gone(x)?[before]:[x];
-    };
-    const out=list.flatMap(left).map(x=>({...x,source}));
+    const old=asBefore(list),cleared=old.length&&old.every(x=>gone(x,unseen));
+    const out=list.flatMap(x=>{
+      const same=!x.was||sameKeys(x.was,x.key),lost=!!x.was&&gone(earlier(x),same?change.remove:unseen);
+      if(has(change.add,x))return [{...x,was:lost?"":x.was,source:"user",added:true}];
+      if(x.was===undefined)return gone(x)?[]:[{...x,source:mine}];
+      if(!x.was)return cleared||gone(x)?[]:[{...x,source:"default"}];
+      return lost?[]:gone(x)?same&&x.was!==x.key?[{...x,key:x.was,source:mine}]:[]:[{...x,source:same?mine:"default"}];
+    });
     for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
     return out;
   }
-  // The keys a set gives a command, before the user's changes.
+  // A command's keys now. This is the one place that leaves out the rows without a key.
+  const effective=id=>rowsOf(id).filter(x=>x.key);
+  const chords=x=>{try{return expand(parse(x.key),x.anyShift);}catch{/* silent: probe: build() reports a key that cannot be read */return [];}};
+  let system=null;
+  const taken=x=>{
+    system??=new Set((RESERVED[mac?"mac":linux?"linux":""]||[]).map(key=>expand(parse(key))[0][0]));
+    return !!chords(x)[0]?.some(chord=>system.has(chord));
+  };
+  // The keys a set gives a command, before the user's changes, with the rows that only say which key 0.8.7 had here.
   function base(id,preset=presetName){
-    const P=PRESETS[preset],p=P?.bindings||{};
-    if(Object.hasOwn(p,id))return {source:"preset",list:p[id]};
-    // A preset with its own default table (Waffle Classic) leaves built-in commands it lacks unbound.
-    const m=P?.defaults;
-    const list=(m&&(m.has(id)||commands.get(id)?.builtin)?m:defaults).get(id)||[];
-    // RTS camera: W A S D sequences of commands registered later (rooms, multichannel) give way too.
-    return {source:"default",list:P?.rts?list.filter(x=>!/^[WASD]( |$)/.test(x.key)):mac&&list.some(x=>x.mac)?[...list].sort((a,b)=>!!b.mac-!!a.mac):list};
+    const P=PRESETS[preset];
+    if(!P)return defaults.get(id)||[];
+    let list=P.lists.get(id);
+    if(!list){
+      list=given(id,P);
+      if(list.length>1)list=[...list].sort((a,b)=>taken(a)-taken(b));
+      P.lists.set(id,list);
+    }
+    return list;
   }
-  // keymap-presets.js (lazy) defines Waffle Classic and KiCad-like; until it loads they act as the default.
+  function given(id,P){
+    if(P.base==="defaults")return defaults.get(id)||[];
+    const own=P.own.get(id)||[],cmd=commands.get(id),from=P.without.has(id)?[]:P.base?given(id,PRESETS[P.base]):cmd?.builtin?[]:defaults.get(id)||[];
+    if(!from.length||cmd?.focus||cmd?.priority||cmd?.keysFrom)return [...own,...from];
+    return [...own,...from.flatMap(x=>{
+      if(has(own,x))return [];
+      // The same twice: with this set's rows as they are, and as 0.8.7 had them. Where the two differ, the second is the mark.
+      const {was,wasWhen,...row}=x,now=x.key&&giveWay(row,id,P),old=was!==""&&giveWay(was===undefined?row:earlier(x),id,P,true);
+      if(!now&&!old)return [];
+      return [{...now||{...row,key:""},order:row.order+1e4,...(!old?{was:""}:now&&sameKey(now,old)?{}:{was:old.key,wasWhen:old.when})}];
+    })];
+  }
+  // What is left of an inherited row beside the set's own rows, or null. An own row takes its key and the sequences that
+  // start with it wherever its command can act, also where that is busy now; its command need not act where the two never meet.
+  const BUSY=new Set(["placing","interactive","routing","moving","carrying","dragging","tuning"]);
+  function rested(e){
+    if(!e||e.not&&BUSY.has(e.not.name))return null;
+    const list=(e.or||e.and||[]).map(rested);
+    if(e.or)return list.includes(null)?null:{or:list};
+    const kept=list.filter(Boolean);return !e.and?e:kept.length>1?{and:kept}:kept[0]||null;
+  }
+  const starts=(a,b)=>a.every((chord,i)=>i>=b.length||b[i]===chord);
+  function giveWay(x,id,P,before){
+    const claims=(P.claims??=[false,true].map(before=>[...P.own].flatMap(([id,list])=>(before?asBefore(list):list).map(r=>{
+      const when=contextOf(commands.get(id)?.when,r.when),rest=rested(parseWhen(when));
+      return {lead:r.lead,when,seqs:chords(r),rest:rest?whenText(rest):"",left:!rest?"false":rest.not?whenText(rest.not):whenText({not:rest},2)};
+    }))))[+!!before];
+    const seqs=chords(x);let when=x.when;
+    for(const r of claims){
+      if(r.lead&&seqs[0]?.length>1||!r.seqs.some(p=>seqs.some(q=>starts(p,q))))continue;
+      const here=statesOf(contextOf(commands.get(id)?.when,when)),claimed=statesOf(r.when),rest=statesOf(r.rest);
+      if(!here.some((v,i)=>v&&claimed[i]))continue;
+      if(here.every((v,i)=>!v||rest[i]))return null;
+      when=contextOf(when,r.left);
+    }
+    return when===x.when?x:{...x,when};
+  }
   function definePreset(id,spec){
-    PRESETS[id]={title:spec.title||LAZY_PRESETS[id]||id,bindings:spec.bindings||{},defaults:spec.table?table0(spec.table):spec.base?PRESETS[spec.base]?.defaults:null};
+    addSet(id,spec);
     if(id===presetName){bindingRevision++;changed(false);}
   }
+  // A module's command came or went: its keys, and with a row of its own in a set, those of the others there.
+  function renew(id){for(const P of Object.values(PRESETS))if(P.own.has(id)){P.lists.clear();P.claims=null;}else P.lists.delete(id);}
   let presetsLoading=null;
   const host=()=>globalThis.WaffleNavHost; // none until the editor has started
   const say=e=>host()?.info(e.message);
@@ -836,9 +981,8 @@ globalThis.WaffleKeymap = (() => {
   }
   const pendingPreset=()=>PRESETS[presetName]?null:loadPresets();
   const presetTitle=id=>PRESETS[id]?.title||LAZY_PRESETS[id]||id;
-  const RANK={user:0,preset:1,default:2};
-  // A contextual command can run before presets while its tool owns the key. User bindings still win.
-  const rank=r=>r.source==="user"?0:r.command.priority?1:RANK[r.source]+1;
+  // A contextual command can run before the set's keys while its tool owns the key. User bindings still win.
+  const rank=r=>r.source==="user"?0:r.command.priority?1:2;
 
   // ---------------------------------------------------------------- compile
   const TRUE=()=>true;
@@ -860,7 +1004,7 @@ globalThis.WaffleKeymap = (() => {
         try{spec=parse(x.key);bw=compileWhen(x.when);}catch(e){errors.push(cmd.id+": "+e.message);return;}
         const cw=cmd.whenTest,test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
         const rec={uid:all.length,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",label:x.label,anyShift:!!x.anyShift,
-          source:x.source,lead:!!x.lead,order:x.source==="default"?x.order??i:i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+          source:x.source,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
         all.push(rec);out.push(rec);
         if(!byAction.has(cmd.action))byAction.set(cmd.action,[]);
         byAction.get(cmd.action).push(rec);
@@ -905,25 +1049,47 @@ globalThis.WaffleKeymap = (() => {
   }
 
   // ---------------------------------------------------------------- analysis
-  // Representative editor states. A binding's context is the set of states it accepts;
+  // The key state for what the editor knows: `count` objects or a `field` selected, objects `held` by the pointer, a drag
+  // that has moved something (`dragging`, also a segment) or needs no button (`sticky`), and, read when asked, whether
+  // something turns (`rotatable`) and whether all that is selected is locked (`allLocked`).
+  function stateOf(f){
+    const {kind,tool="select",count=0}=f,held=!!f.held||tool==="sch-place";
+    return {kind,tool,documentId:f.documentId??"d",canvas:!!f.canvas,interactive:tool!=="select"&&tool!=="pan",selected:count>0||!!f.field,selectionCount:count,
+      carrying:held,dragging:!!f.dragging,sticky:!!f.sticky,tuning:!!f.tuning,busRouting:!!f.bus,view3d:!!f.view3d,cursorAt:!!f.cursorAt,get rotatable(){return !!f.rotatable;},get allLocked(){return !!f.allLocked;},
+      canProperties:kind==="pcb"?tool==="route"||tool==="route-diffpair"||tool==="via":tool==="label"||held&&(tool==="place"||tool==="sch-place"),
+      suggestion:f.suggestion,suggestTab:f.suggestTab};
+  }
+  // Every kind of state that the editor can be in. A binding's context is the set of states it accepts;
   // two bindings overlap when those sets intersect.
+  const VIEWING="select pan",EDITING=VIEWING+" place paste move-object route label measure ";
+  const TOOLS={pcb:EDITING+"via route-diffpair length-tune",schematic:EDITING+"junction sch-place",drawing:VIEWING,panel:VIEWING};
   let samples=null;
+  const texts=new Map();
   function contexts(){
     if(samples)return samples;samples=[];
-    const tools=["select","pan","route","route-diffpair","via","label","junction","place","move-object","measure","paste","length-tune"];
-    for(const kind of ["pcb","schematic"])for(const tool of tools)for(const count of [0,1,2])for(const rotatable of [false,true])
-      for(const canvas of [false,true])for(const cursorAt of [false,true])for(const view3d of kind==="pcb"&&tool==="select"?[false,true]:[false]){
-        const routing=tool==="route"||tool==="route-diffpair";
-        const carrying=["place","move-object","paste"].includes(tool);
-        const state={kind,tool,carrying,interactive:!["select","pan"].includes(tool),selected:count>0,selectionCount:count,rotatable,canvas,cursorAt,view3d,
-          canProperties:kind==="pcb"?routing||tool==="via":["place","label"].includes(tool),tuning:tool==="length-tune",documentId:"d",__assume:true,
-          dragging:false,sticky:false,suggestion:false,suggestTab:false,busRouting:false};
-        samples.push(state);
-        if(tool==="select"&&!view3d&&count>0)samples.push({...state,carrying:true,sticky:true},{...state,carrying:true,dragging:true},{...state,carrying:true,dragging:true,sticky:true});
-        if(routing&&canvas&&kind==="pcb")samples.push({...state,suggestion:true},{...state,suggestion:true,suggestTab:true});
-        if(tool==="route"&&kind==="pcb")samples.push({...state,busRouting:true});
+    for(const [kind,tools] of Object.entries(TOOLS))for(const tool of tools.split(" ")){
+      const board=kind==="pcb",idle=tool==="select",text=!board&&tool==="label",some=[{}],on=[];
+      if(/^(place|paste|move-object)$/.test(tool))some.push({held:true});
+      if(idle&&(board||kind==="schematic"))on.push({held:true},{held:true,dragging:true},{held:true,sticky:true},{held:true,sticky:true,dragging:true},{dragging:true});
+      if(idle&&board){some.push({view3d:true});on.push({view3d:true,held:true},{view3d:true,held:true,dragging:true},{allLocked:true},{view3d:true,allLocked:true});}
+      if(idle&&kind==="schematic")some.push({field:true});
+      if(tool==="length-tune")some.push({tuning:true});
+      if(board&&tool.startsWith("route"))some.push({suggestion:true},{suggestion:true,suggestTab:true});
+      if(board&&tool==="route")some.push({bus:true});
+      for(const count of [0,1,2])for(const canvas of [false,true])for(const cursorAt of [false,true])for(const rotatable of [false,true])for(const f of count?[...some,...on]:some){
+        const s=stateOf({suggestion:false,suggestTab:false,...f,kind,tool,count,canvas,cursorAt,rotatable});
+        if(!rotatable||s.carrying||idle&&s.selected||text)samples.push(Object.assign(s,{__assume:true}));
       }
+    }
     return samples;
+  }
+  // Which of those states a context holds in.
+  function statesOf(when){
+    if(!texts.has(when)){
+      let test;try{test=compileWhen(when)||TRUE;}catch{/* silent: probe: build() reports a context that cannot be read */test=()=>false;}
+      texts.set(when,contexts().map(s=>test(s,s.canvas)));
+    }
+    return texts.get(when);
   }
   function bits(rec){
     if(rec.bits)return rec.bits;
@@ -934,7 +1100,7 @@ globalThis.WaffleKeymap = (() => {
   function overlap(a,b){const x=bits(a),y=bits(b);for(let i=0;i<x.length;i++)if(x[i]&&y[i])return true;return false;}
   function kinds(rec){
     const x=bits(rec),ctx=contexts();let pcb=false,sch=false;
-    for(let i=0;i<x.length;i++)if(x[i]){if(ctx[i].kind==="pcb")pcb=true;else sch=true;}
+    for(let i=0;i<x.length;i++)if(x[i]){if(ctx[i].kind==="pcb")pcb=true;else if(ctx[i].kind==="schematic")sch=true;}
     return {pcb,schematic:sch};
   }
   const brief=rec=>({command:rec.id,title:rec.command.title,key:rec.key,when:rec.when,source:rec.source});
@@ -963,16 +1129,14 @@ globalThis.WaffleKeymap = (() => {
   }
 
   // ---------------------------------------------------------------- queries
-  const IDLE={};
-  for(const kind of ["pcb","schematic","drawing","panel"])IDLE[kind]={kind,tool:"select",interactive:false,selected:true,selectionCount:2,rotatable:false,canvas:true,cursorAt:false,canProperties:false,documentId:"d",suggestion:false,suggestTab:false};
-  // A menu action may be implemented by a command with its own (namespaced) id. state: what differs from an idle
-  // editor with a selection, for a key that is bound only then.
-  function hintKey(action,kind="schematic",state){
+  // A menu action may be implemented by a command with its own (namespaced) id. facts: what differs from an idle
+  // editor with a selection (stateOf), for a key that is bound only then.
+  function hintKey(action,kind="schematic",facts){
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
     // A rotate key is named beside something to rotate.
-    const idle=IDLE[kind]||IDLE.schematic,s={...idle,view3d:idle.kind==="pcb"&&!!host()?.in3D(),rotatable:action.startsWith("rotate-"),...state};
+    const s=stateOf({kind:TOOLS[kind]?kind:"schematic",count:2,canvas:true,suggestion:false,suggestTab:false,view3d:kind==="pcb"&&!!host()?.in3D(),rotatable:action.startsWith("rotate-"),...facts});
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
@@ -990,7 +1154,7 @@ globalThis.WaffleKeymap = (() => {
     }
     return "";
   }
-  const hintFor=(action,kind,state)=>display(hintKey(action,kind,state));
+  const hintFor=(action,kind,facts)=>display(hintKey(action,kind,facts));
   // Parameterized menu entries and menu-only commands can have their own bindings.
   function menuHintKey(button,kind){
     const {action,powerNet}=button.dataset;
@@ -1075,7 +1239,7 @@ globalThis.WaffleKeymap = (() => {
       for(const x of without(next,now)){const strange=strangeName(parseWhen(x.when));if(strange)throw Error(strange);}
       const own=known(id)&&changeOf(id);
       if(own){
-        const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).list.some(x=>x.was!==undefined));
+        const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).some(x=>x.was!==undefined));
         const change={list:next,add:[...without(own.add,remove),...add],remove:own.remove,clear:own.clear,...(older&&{set:from,edited:true})};
         user.set(id,change);
         // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
@@ -1091,17 +1255,19 @@ globalThis.WaffleKeymap = (() => {
   function replaceBinding(id,index,key,when,press){const list=current(id);if(index<0||index>=list.length)return addBinding(id,key,when,press);list[index]={key,when:when??list[index].when,press};setBindings(id,list);}
   function removeBinding(id,index){const list=current(id);list.splice(index,1);setBindings(id,list);}
   function setWhen(id,index,when){const list=current(id);if(!list[index])return;list[index].when=String(when||"");setBindings(id,list);}
+  // `keysFrom` says whose keys the command brings, where they are not Waffle's own: those of the "user" (a macro's shortcut)
+  // win over a set's, as any key the user set, and those of an "extension" stay beside a set's, listed as a clash.
   function registerCommand(spec){
     if(!spec||typeof spec.id!=="string"||!spec.id)throw Error("A command needs an id.");
     if(commands.get(spec.id)?.builtin)throw Error("Command "+spec.id+" is built in.");
     addCommand({...spec,category:spec.category||"Extensions"},false);
     const keys=spec.defaultKeys==null?[]:Array.isArray(spec.defaultKeys)?spec.defaultKeys:[spec.defaultKeys];
-    const list=keys.map((k,i)=>typeof k==="string"?{key:k,when:"",order:100000+i}:{key:k.key,when:k.when||"",order:100000+i});
-    defaults.set(spec.id,list);
+    const list=keys.map((k,i)=>({key:k.key??k,when:k.when||"",order:1e5+i}));
+    defaults.set(spec.id,list);renew(spec.id);
     changed(false);
     return {dispose(){unregisterCommand(spec.id);}};
   }
-  function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);changed(false);return true;}
+  function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);renew(id);changed(false);return true;}
   // Run a resolved binding: extension commands run themselves; editor commands go through
   // the editor's action switch.
   function invoke(rec,run){const c=rec.command;if(c.run)c.run(c.param);else run(c.action,c.param);}
@@ -1139,16 +1305,20 @@ globalThis.WaffleKeymap = (() => {
     resetAll(){user=new Map();changed();},
     presets:()=>ORDER.filter(id=>PRESETS[id]||LAZY_PRESETS[id]).concat(Object.keys(PRESETS).filter(id=>!ORDER.includes(id))).map(id=>({id,title:presetTitle(id)})),preset:()=>presetName,
     setPreset(name){if(!Object.hasOwn(PRESETS,name)&&!Object.hasOwn(LAZY_PRESETS,name))throw Error("Unknown preset "+name+".");presetName=name;changed();if(!PRESETS[name])loadPresets()?.then(ok=>{if(ok)changed();});},
-    definePreset,pendingPreset,leadOf,defaultBindings:id=>(defaults.get(id)||[]).map(x=>({...x})),
-    sharedGroups:{placementPrefix:sharedPlace,schematicView:sharedSchView,tunePourSwap:sharedTune,toolsDesign:sharedTools,fitSplit:sharedFit,swapHelp:sharedSwapHelp,escapeToolTune:sharedEscape,liveRoute:sharedLiveRoute,deleteZoom:sharedDeleteZoom},
+    definePreset,pendingPreset,leadOf,stateOf,contexts,RESERVED,
+    sharedGroups:G,arrows,NUDGE,
     isModified:id=>user.has(id),
     unregisteredBindings:()=>[...user.keys()].filter(id=>{const own=user.get(id);return !commands.has(id)&&(own.add||own.list).length;}),
     exportJSON:()=>JSON.stringify(data(),null,2),
     importJSON(text){return applyData(typeof text==="string"?JSON.parse(text):text);},
     conflicts,kinds,cheatSheet,hintKey,hintFor,menuHintKey,applyMenuHints,resolve,focusBinding,
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
-    // Tests: choose the platform and a storage object.
-    setPlatform(isMac){if(!!isMac!==mac)bindingRevision++;mac=!!isMac;compiled=null;markPlatform();},
+    // Drops what was compiled, such as sequence hints in another language. Tests: choose the platform ("mac" or true,
+    // "linux") and a storage object.
+    setPlatform(name){
+      if(name!==undefined){const was=mac;mac=name===true||name==="mac";if(mac!==was)bindingRevision++;linux=name==="linux";system=null;for(const P of Object.values(PRESETS))P.lists.clear();}
+      compiled=null;markPlatform();
+    },
     useStorage(s){bindingRevision++;storage=s;user=new Map();presetName="altium";load();changed(false);},
     get mac(){return mac;},
     open
