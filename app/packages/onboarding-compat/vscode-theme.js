@@ -633,7 +633,6 @@ globalThis.WaffleVSCode = (() => {
       return [...new Set(mods), name].join("+");
     }).join(" ");
   }
-  const STATES = [{kind:"schematic", tool:"select", canvas:true, selected:true, selectionCount:1}, {kind:"pcb", tool:"select", canvas:true, selected:true, selectionCount:1}];
   function planKeybindings(text) {
     const K = globalThis.WaffleKeymap;
     if (!K) throw Error("The key map is not loaded.");
@@ -646,14 +645,14 @@ globalThis.WaffleVSCode = (() => {
       const remove = e.command.startsWith("-"), name = remove ? e.command.slice(1) : e.command, id = COMMANDS[name];
       const row = {vscode:e.command, key:String(e.key || ""), command:id || "", remove, when:e.when ? String(e.when) : ""};
       if (!id || !K.command(id)) { rows.push({...row, status:"unmapped", detail:"No Waffle equivalent."}); continue; }
-      try { row.atrium = K.normalize(keyText(e.key, mac)); }
+      let check;
+      try { check = K.checkKey(keyText(e.key, mac), "", id); }
       catch (err) { rows.push({...row, status:"invalid", detail:err.message}); continue; }
+      row.atrium = check.key;
       row.title = K.command(id).title;
       if (remove) { rows.push({...row, status:"remove", detail:"Removes " + K.display(row.atrium) + " from " + row.title + " if bound."}); continue; }
       if (K.bindingsFor(id).some(b => b.key === row.atrium)) { rows.push({...row, status:"same", detail:""}); continue; }
-      const clash = new Set();
-      for (const s of STATES) { let hit = null; try { hit = K.resolve(row.atrium, s); } catch {} if (hit && hit !== id) clash.add(hit === "prefix" ? "a longer key sequence" : K.command(hit)?.title || hit); }
-      rows.push({...row, status:clash.size ? "conflict" : "ok", detail:clash.size ? "Also runs " + [...clash].join(", ") + "." : row.when ? "VS Code's when clause is ignored." : ""});
+      rows.push({...row, status:check.clashes.length ? "conflict" : "ok", detail:check.problems.join(" ") || (row.when ? "VS Code's when clause is ignored." : "")});
     }
     // The same key imported for two commands is a conflict too.
     const seen = new Map();

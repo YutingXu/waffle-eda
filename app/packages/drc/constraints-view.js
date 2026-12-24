@@ -36,7 +36,7 @@ globalThis.WaffleConstraintsView = (() => {
 
     // A tool in the bottom dock (modeless, over the board): the dock tab is its title and closes it, the failing count is
     // the tab's badge, and the sheet's summary and messages are the footer's status. d is the tool's content.
-    let kit = null; globalThis.WaffleLazy?.need?.("WaffleUIKit").then(k => { kit = k; }, () => {}); // silent: optional-cache (the DFA empty state falls back to a line)
+    const K = globalThis.WaffleUIKit;
     const d = el("div", null, "cm-tool"); d.dataset.grid = "";
     const summaryLine = WaffleUI.statusLine(""), summary = summaryLine.querySelector(".ui-status-text");
     const tabs = el("div", null, "cm-tabs ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist");
@@ -259,7 +259,7 @@ globalThis.WaffleConstraintsView = (() => {
       runBtn.hidden = state.tab !== "spacing" || !board();
       if (matrixTab()) { wrap.hidden = true; matrix.hidden = false; paintMatrix(); paintSummary(); return; }
       wrap.hidden = false; matrix.hidden = true;
-      cols = visibleCols(); paintHead();
+      cols = visibleCols(); K.keepFocus(thead, paintHead);
       try { rows = sortedRows(); } catch (e) { rows = []; say(e.message, true); }
       grid.refresh(rows); paintSummary(); background();
     }
@@ -560,7 +560,8 @@ globalThis.WaffleConstraintsView = (() => {
 
     // -------- columns panel
     function toggleColumns() { if (!side.hidden && side.dataset.kind === "columns") { side.hidden = true; return; } side.dataset.kind = "columns"; side.hidden = false; paintColumns(); }
-    function paintColumns() {
+    const paintColumns = () => K.keepFocus(side, drawColumns), paintTemplates = () => K.keepFocus(side, drawTemplates);
+    function drawColumns() {
       const p = per(state.tab), list = el("div", null, "cm-collist"); list.setAttribute("role", "list");
       for (const k of visibleOrder()) {
         const c = COLUMNS[state.tab].find(x => x.key === k), item = el("label", null, "cm-colitem"); item.dataset.key = k; item.draggable = true; item.setAttribute("role", "listitem");
@@ -574,7 +575,7 @@ globalThis.WaffleConstraintsView = (() => {
     }
     // -------- templates panel (ECSets)
     function toggleTemplates() { if (!side.hidden && side.dataset.kind === "templates") { side.hidden = true; return; } side.dataset.kind = "templates"; side.hidden = false; paintTemplates(); }
-    function paintTemplates() {
+    function drawTemplates() {
       const Mo = getModel(), list = templates(Mo.set), kind = state.tab === "pairs" ? "pair" : "net";
       const picked = rows.filter(r => state.sel.has(r.key));
       const memberNames = state.tab === "classes" ? picked.flatMap(r => r.nets) : picked.map(r => r.name);
@@ -590,7 +591,7 @@ globalThis.WaffleConstraintsView = (() => {
       box.append(el("label", "From the selected row", "cm-hint"), name, make);
       const ul = el("div", null, "cm-tpl-list");
       for (const t of list.filter(t => t.kind === kind)) {
-        const item = el("div", null, "cm-tpl-item");
+        const item = el("div", null, "cm-tpl-item"); item.dataset.key = t.name;
         const ap = button("Apply to " + memberNames.length + " selected", () => {
           if (!memberNames.length) { say("Select the " + kind + " rows to apply " + t.name + " to.", true); return; }
           if (commit("", set => { const r = applyTemplate(set, t.name, memberNames); return "Applied " + t.name + " to " + r.added + " more " + kind + (r.added === 1 ? "" : "s") + " (" + r.members + " in all)."; })) paintTemplates();
@@ -624,17 +625,18 @@ globalThis.WaffleConstraintsView = (() => {
     function matrixInput(valueMm, placeholder, onSet, label, source) {
       const i = el("input", null, source ? "ui-field ui-field-number" : "ui-field");
       if (source) i.dataset.valueSource = source;
-      const orig = valueMm == null ? "" : String(R().units.value(valueMm, unit()));
-      i.value = orig; i.placeholder = placeholder ?? ""; i.setAttribute("aria-label", label);
+      i.value = i.defaultValue = valueMm == null ? "" : String(R().units.value(valueMm, unit())); i.placeholder = placeholder ?? ""; i.setAttribute("aria-label", label);
       i.onchange = () => {
+        if (i.value === i.defaultValue) return;
         let v;
-        try { v = parseValue({key: "x"}, i.value, unit()); } catch (e) { say(e.message, true); i.value = orig; return; }
-        if (onSet(v) === false) i.value = orig;
+        try { v = parseValue({key: "x"}, i.value, unit()); } catch (e) { say(e.message, true); i.value = i.defaultValue; return; }
+        if (onSet(v) === false) i.value = i.defaultValue; else i.defaultValue = i.value;
       };
-      i.onkeydown = e => { if (e.key === "Enter") i.blur(); };
+      i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); i.onchange(); } }; // the keyboard stays in the field
       return i;
     }
-    function paintMatrix() {
+    const paintMatrix = () => K.keepFocus(matrix, drawMatrix);
+    function drawMatrix() {
       const Mo = getModel();
       if (state.tab === "spacing") {
         const sp = Mo.spacing(), t = el("table", null, "cm-mtx");
@@ -677,7 +679,7 @@ globalThis.WaffleConstraintsView = (() => {
         const selB = el("select", null, "ui-field"); selB.setAttribute("aria-label", "Second scope"); addOpts(selB, opts);
         selType.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
         selA.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
-        const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
+        const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = gapInp.defaultValue = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
         const addBtn = button("Add spacing rule", () => {
           let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, unit()); } catch (e) { say(e.message, true); return; }
           if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value}))) paintMatrix();
@@ -689,7 +691,7 @@ globalThis.WaffleConstraintsView = (() => {
         for (const h of ["Rule", "Kind", "Scope 1", "Scope 2", "Gap (" + unit() + ")", ""]) rh.append(el("th", h));
         rt.append(rh);
         for (const row of sp.rows) {
-          const tr = el("tr");
+          const tr = el("tr"); tr.dataset.key = row.id;
           tr.append(
             el("td", row.name),
             el("td", row.type === "sameNetClearance" ? "Same-net" : "Different-net"),
@@ -729,7 +731,7 @@ globalThis.WaffleConstraintsView = (() => {
         // No rule yet: the library's empty state; Add DFA rule is secondary (a live-editing tool has no primary).
         const add = button("Add DFA rule", () => { if (commit("", set => { dfaRule(set, true); return "DFA spacing rule added with the starter matrix."; })) repaint(); });
         const text = "Add one with the starter package matrix (0402–0402 0.2\u00a0mm, BGA–any 1.0\u00a0mm …).";
-        matrix.replaceChildren(kit ? kit.empty({title: "No DFA spacing rule", text, actions: [add]}) : el("p", "No DFA spacing rule. " + text, "cm-hint")); return;
+        matrix.replaceChildren(K.empty({title: "No DFA spacing rule", text, actions: [add]})); return;
       }
       const en = el("input"); en.type = "checkbox"; en.checked = r.enabled; en.onchange = () => commit("", set => setDfa(set, {enabled: en.checked}));
       const mSel = el("select"); for (const [k, v] of [["body", "Body to body"], ["courtyard", "Courtyard to courtyard"]]) mSel.add(new Option(v, k)); mSel.value = r.measure;
@@ -798,7 +800,15 @@ globalThis.WaffleConstraintsView = (() => {
     // project first commits a cell being edited, as its blur would), or when its board is deleted.
     let rt = 0;
     const gone = () => boardId && !project().documents.some(x => x.id === boardId);
-    const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
+    // Text half typed in a matrix or side field waits for its end, like a cell that is being edited.
+    const typing = () => { const a = /** @type {HTMLInputElement} */ (document.activeElement); return (matrix.contains(a) || side.contains(a)) && a.matches("input:not([type=checkbox])") && a.value !== a.defaultValue; };
+    const live = () => {
+      if (!d.isConnected || hasEditor()) return;
+      if (typing()) { rt = setTimeout(live, 150); return; }
+      if (!side.hidden && side.dataset.kind === "templates") paintTemplates();
+      repaint();
+    };
+    const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(live, 150); }),
       host?.on?.("document", () => { if (gone()) d.close(); }),
       host?.on?.("replace", detail => { if (!detail?.sameProject) d.close(); }),
       globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.leave?.(); return true; }})];
