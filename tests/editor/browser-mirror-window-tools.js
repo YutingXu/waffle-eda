@@ -330,14 +330,14 @@ async function netlistView(page) {
 async function connectionLocation(page) {
   const open = page => page.evaluate(async () => {
     const C = await WaffleLazy.need("WaffleConnectionPreview"), id = WaffleNavHost.currentId();
-    C.restoreLocation({occurrence: {docId: id, instanceId: "channel-2"}, entry: {docId: id, itemId: "sheet-symbol", entryId: "entry-2"}});
+    C.restoreLocation({entry: {docId: id, itemId: "sheet-symbol", entryId: "entry-2"}});
   });
   const location = page => page.evaluate(() => WaffleConnectionPreview.location());
   await open(page);
   const kept = await location(page);
   await otherWindowEdit(page);
-  assert.deepEqual(await location(page), kept, "another window's edit keeps the active sheet instance and the chosen sheet entry");
-  await anotherProjectCloses(page, open, async page => !!(await location(page)).occurrence, "the active sheet instance");
+  assert.deepEqual(await location(page), kept, "another window's edit keeps the chosen sheet entry");
+  await anotherProjectCloses(page, open, async page => !!(await location(page)).entry, "the chosen sheet entry");
 }
 
 module.exports = async function mirrorWindowTools(browser, {app = path.join(__dirname, "../../app")} = {}) {

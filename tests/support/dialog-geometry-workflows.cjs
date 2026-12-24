@@ -63,7 +63,7 @@ function cases(page) {
       await selectInProperties(ids[0]);
       const row = links.locator(".ui-row", {hasText:"Sense return"});
       await row.hover();
-      await button(row, "Link actions").click();
+      await button(row, "More actions for link 1, Sense return").click();
       await page.getByRole("menuitem", {name:"Remove…", exact:true}).click();
       await button(modal("Remove link?"), "Remove").waitFor();
     }, finish:restoreDemo},

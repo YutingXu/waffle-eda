@@ -5,6 +5,7 @@
 // a worker is asked of it, under the guard (packed-mirror.cjs), with an edit of each row between them.
 //   census() -> {project, board, partial}   partial: ids of rows that no saved file has (Waffle.validate refuses
 //               them) and a reader still meets: a part without its definition, a path of one point
+//               or with a coordinate that is no number
 //   groups   -> name: a test that at least one row passes, for each group that a reader treats in its own way
 //   kinds()  -> the model's own list of kinds (model.js allowedItems); offBoard: those only a sheet can hold
 // tests/core/census-board.cjs keeps it complete.
@@ -33,7 +34,7 @@ function rows() {
     track: [{layer: "Top", width: .2, net: "SIG", points: [[-1.5, 0], [1.5, 0]]},
       {}, {layer: "Inner 1", net: "GND"}, {layer: "Bottom", width: .1, points: Array.from({length: 40}, (_, k) => [k / 10 - 2, k % 2 ? .3 : -.3])}, {locked: true, points: [[0, 0], [1 / 3, 1], [1, 1]]}, {arc, points: turn}, {arc: {...arc, end: 450}, points: [...turn, turn[0]]},
       {keepout: true, keepoutRestrictions: 5, net: ""}, {keepout: true, layer: "Keepout"}, {closed: true, layer: "Bottom", points: [[-1, -1], [1, -1], [0, 1]]}, {planeVoid: true, layer: "Inner 1"}, {net: undefined, note: null}, {net: null, note: undefined}, {implicitNet: true}, {width: 0}, {width: null},
-      {sourcePour: "polygon-1"}, {teardrop: false}, {teardrop: true, teardropStyle: {style: "curved", length: 1, width: .5, clearance: true}}, {groupId: "g"}, {points: [[0, 0]]}, {points: []}, {layer: "Mechanical 1", net: ""}],
+      {sourcePour: "polygon-1"}, {teardrop: false}, {teardrop: true, teardropStyle: {style: "curved", length: 1, width: .5, clearance: true}}, {groupId: "g"}, {points: [[0, 0]]}, {points: []}, {points: [[-1.5, 0], [NaN, 0], [1.5, 0]]}, {points: [[NaN, 0], [1.5, 0]]}, {layer: "Mechanical 1", net: ""}],
     via: [{layer: "Multi", net: "SIG", diameter: .6, drill: .3},
       {}, {net: "GND", fromLayer: "Top", toLayer: "Inner 1"}, {fromLayer: "Inner 1", toLayer: "Bottom", microvia: true, drill: .1}, {stackMode: "tmb", padStack: VIAS.tmb}, {stackMode: "full", padStack: VIAS.full}, {stackMode: "simple", padStack: VIAS.tmb, shape: "rect"}, {shape: "octagon"},
       {tent: {top: true, bottom: true}}, {tent: {top: false, bottom: null}}, {ipc4761: "VII", ipcSides: "both", viaInPad: true, template: "t1"}, {backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .2, diameter: .5}},
@@ -72,7 +73,7 @@ function census() {
     if (row.points) row.points = row.points.map(([a, b]) => [a + x, b + y]); else { row.x = x; row.y = y; }
     if (row.arc) row.arc = {...row.arc, c: [x, y]};
     if (row.regionShape) row.regionShape = WaffleBoardShape.mapCutoutRegions(row.regionShape, {...row.regionShape, contour: move(row.regionShape.contour, x, y), cutouts: row.regionShape.cutouts.map(c => move(c, x, y)), sig: WaffleBoardShape.signature(row.points)}, c => move(c, x, y));
-    if (row.def === "no such definition" || row.points && row.points.length < 2) partial.add(id);
+    if (row.def === "no such definition" || row.points && (row.points.length < 2 || row.points.flat().some(Number.isNaN))) partial.add(id);
     all.push(row);
   });
   // Paths that join the pads and vias of one net, so it has a length.
@@ -101,7 +102,7 @@ const groups = {
   "a part's test points": of("part", own("padFabTestpoints", "padAssyTestpoints")), "a part's choices": of("part", own("partChoices")), "a part's labels": of("part", own("boardLabels", "hiddenBoardLabels")), "a part's bodies": of("part", own("bodies3d")), "a part without a definition": of("part", p => p.def === "no such definition"),
   "a part's delays and lengths": of("part", own("pinDelays", "packageLengths", "delay")), "a pad's delay and length": of("pad", own("pinDelay", "packageLength")), "a die length": of("pad", own("dieLength")), "a die delay": of("pad", own("dieDelay")), "a pad's own delay": of("pad", own("delay")), "a via's delay": of("via", own("delay")),
   "a pour with regions": of("polygon", own("regionShape")), "a drawing with regions": of("graphic", own("regionShape")), "a cutout": of("polygon", own("cutout")), "a plane": of("polygon", own("powerPlane")), "a hatched pour": of("polygon", p => p.fillMode === "hatched"), "a shelved pour": of("polygon", own("shelved")), "a pour's settings": of("polygon", own("clearance", "reliefEntries")),
-  "a closed track": of("track", own("closed")), "a track's arc": of("track", own("arc")), "a keepout track": of("track", own("keepout")), "a void in a plane": any(own("planeVoid")), "a track of a pour": of("track", own("sourcePour")), "a track of no net it names": of("track", own("implicitNet")), "a path of one point": any(r => r.points?.length === 1), "a path of none": any(r => r.points?.length === 0),
+  "a closed track": of("track", own("closed")), "a track's arc": of("track", own("arc")), "a keepout track": of("track", own("keepout")), "a void in a plane": any(own("planeVoid")), "a track of a pour": of("track", own("sourcePour")), "a track of no net it names": of("track", own("implicitNet")), "a path of one point": any(r => r.points?.length === 1), "a coordinate that is no number": any(r => r.points?.flat().some(Number.isNaN)), "a path of none": any(r => r.points?.length === 0),
   "a teardrop with its style": of("track", own("teardrop", "teardropStyle")), "a pad's teardrop": of("pad", own("teardrop")), "a pad without one": of("pad", p => p.teardrop === false), "a via's teardrop": of("via", own("teardrop")), "a drawing's teardrop": of("graphic", own("teardrop")),
   "a grouped track": of("track", own("groupId")), "a grouped via": of("via", own("groupId")), "a grouped pad": of("pad", own("groupId")), "a grouped drawing": of("graphic", own("groupId")),
   "a buried or blind via": of("via", own("fromLayer", "toLayer")), "a microvia": of("via", own("microvia")), "tenting": any(own("tent")), "a filled via": of("via", own("ipc4761")), "a back drill": of("via", own("backdrill")), "a test point": any(own("fabTestpoint", "assyTestpoint")),
