@@ -684,17 +684,14 @@ function offPage() {
   return offPageModel = out;
 }
 
-// offPage() and the headless scripts its patterns miss, for tests/core/headless-code.cjs: every app path in mcp/*.py
-// (tables with a helper of their own, the command broker and its features' handlers) and in a worker entry script
-// (design-worker.js loads through its own load()). silent-fallbacks.cjs keeps offPage(): it leaves the scripts there
-// out of its dependency counts, and these run in the page as well.
+// offPage() plus every other app path that mcp/*.py or a worker entry script names, for tests/core/headless-code.cjs.
+// silent-fallbacks.cjs keeps offPage(), whose scripts it leaves out: these run in the page as well.
 function headlessScripts() {
   const {files, source} = appScripts(), known = new Set(files), out = new Map(offPage()), mcp = path.join(app, "../mcp");
-  const add = (text, where) => {
-    for (const m of text.matchAll(/["']((?:shared|kernel|shell|packages)\/[\w./-]+?)(?:\.js)?["']/g)) if (known.has(m[1] + ".js") && !out.has(m[1] + ".js")) out.set(m[1] + ".js", where);
-  };
-  for (const name of fs.readdirSync(mcp).filter(n => n.endsWith(".py")).sort()) add(String(fs.readFileSync(path.join(mcp, name), "utf8")), "mcp/" + name);
-  for (const f of files) if (/-worker\.js$/.test(f)) add(source(f), f);
+  const texts = [...fs.readdirSync(mcp).filter(n => n.endsWith(".py")).sort().map(n => ["mcp/" + n, String(fs.readFileSync(path.join(mcp, n), "utf8"))]),
+    ...files.filter(f => /-worker\.js$/.test(f)).map(f => [f, source(f)])];
+  for (const [where, text] of texts) for (const [, stem] of text.matchAll(/["']((?:shared|kernel|shell|packages)\/[\w./-]+?)(?:\.js)?["']/g))
+    if (known.has(stem + ".js") && !out.has(stem + ".js")) out.set(stem + ".js", where);
   return out;
 }
 
