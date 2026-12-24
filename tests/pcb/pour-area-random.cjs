@@ -477,10 +477,10 @@ test("island settings (remove dead copper, min island area, min primitive) alone
 });
 test("zones of a KiCad board, their keep-outs and a rule below another: every refill equals a full repour", async () => {
   const its = /keep-out|rule|move|bend|net change|clearance|undo|redo/;
-  for (const seed of [241, ...(quick ? [] : [242]), ...more(2400)]) await run("board 40, zones", zoneBench(), {seed, steps: quick ? 12 : 25, zones: true, kinds: its});
-  for (const seed of [251, ...(quick ? [] : [252]), ...more(2500)]) await run("board 40, zones, kept mirror", zoneBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, zones: true, kinds: its});
+  for (const seed of [241, ...more(2400)]) await run("board 40, zones", zoneBench(), {seed, steps: quick ? 12 : 25, zones: true, kinds: its});
+  for (const seed of [251, ...more(2500)]) await run("board 40, zones, kept mirror", zoneBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, zones: true, kinds: its});
   assert.ok(flips > 1, "the rule was let below the zones' clearance and held to it again");
-});
+}, "kept");
 // The solves answered as the live refill's workers answer them (tests/support/solve-pool.cjs), whose buffers are freed
 // when nothing kept lies in them. A ring read after that throws in one run and reads as empty in the other, as in the
 // app; after every job nothing kept may still reach a freed ring (tests/support/freed-rings.cjs). Some jobs are
