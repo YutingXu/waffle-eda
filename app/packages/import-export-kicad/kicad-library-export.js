@@ -519,8 +519,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const written = {pads: 0, graphics: 0, keepouts: 0};
     const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})};
     const stacks = pads.some(pad => stacked(target, pad)), open = shapes.some(s => opening(s, target.layer(s.layer)) !== undefined);
-    target.modern = stacks || open;
+    const high = [...pads, ...shapes].some(o => /^User\.\d\d$/.test(target.layer(o.layer)));
+    target.modern = stacks || open || high;
     if (stacks) report("Footprints with a pad land of their own on each layer need KiCad 9 or later: only its format holds them.", pattern);
+    if (high) report("Footprints with drawings on User.10 or above need KiCad 9 or later: only its format holds those layers.", pattern);
     if (open) report("Footprints with solder mask openings over their copper lines need KiCad 9 or later: only its format holds them.", pattern);
     // Bounding box for default Reference/Value positions (iterative to avoid stack overflow).
     let minY = Infinity, maxY = -Infinity;

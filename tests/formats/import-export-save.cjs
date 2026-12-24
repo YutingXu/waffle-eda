@@ -140,13 +140,13 @@ async function test() {
   bare.documents[0].items.push({id:'t',kind:'track',width:.25,points:[[0,0],[5,0]],layer:'Top'});
   const pads=Waffle.project('Standalone pads');pads.library=[];pads.documents=pads.documents.filter(d=>d.kind==='pcb');
   const pad={kind:'pad',w:1,h:1,layer:'Top',shape:'round'};
-  pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'omitted',x:3,y:0,drill:2});
+  pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'hole',x:3,y:0,drill:2},{...pad,id:'omitted',x:6,y:0,w:0});
   const padPlan=await E.prepare({format:'kicad',project:pads});
-  assert.deepEqual(padPlan.summary.kept.filter(row=>row.label==='Pad'),[{label:'Pad',count:1}]);
-  assert.deepEqual(padPlan.summary.lost,[{label:'Pad',count:1,detail:'Pads with inconsistent copper or drill dimensions omitted.'}]);
+  assert.deepEqual(padPlan.summary.kept.filter(row=>row.label==='Pad'),[{label:'Pad',count:2}]);
+  assert.deepEqual(padPlan.summary.lost,[{label:'Pad',count:1,detail:'Pads without a valid position, size or drill omitted.'}]);
   assert.ok(!Object.values(padPlan.summary).flat().some(row=>row.label==='Footprint pad'));
   const boardText=padPlan.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
-  assert.equal(boardText.match(/\(footprint\s/g).length,1);
+  assert.equal(boardText.match(/\(footprint\s/g).length,2);assert.match(boardText,/np_thru_hole circle [^\n]*\(drill 2\)/);
   const artwork=Waffle.project('Two fabrication layers');
   artwork.documents=[{...bare.documents[0],items:Array.from({length:18},(_,i)=>({id:'fab-'+i,kind:'graphic',
     points:[[i,0],[i,1]],width:.1,layer:i===0?'Mechanical 14':'Mechanical 13'}))}];
