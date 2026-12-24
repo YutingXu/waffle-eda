@@ -204,4 +204,42 @@ function scopedBoard(source){
   p.clearanceMode = "minimum";
   assert.equal(WafflePourManager.setField(doc, p.id, "clearance", .45).clearanceMode, "minimum", "an edited clearance keeps the field");
 }
-console.log("PASS pour clearance matrix (Polygon cells, a minimum clearance, unchanged fingerprints without them), stored fill adoption, single-pour repour");
+// 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
+{
+  const Q = WaffleDesignQueryRecord, all = Q.selector("all"), net = n => Q.selector("net", n), cls = n => Q.create('object where net.class = "' + n + '"');
+  const keep = (points, more) => ({id:id(), kind:"graphic", layer:"Top", keepout:true, fill:true, closed:true, width:0, points, ...more});
+  const defs = new Map([["area", {id:"area", kind:"component", name:"area", footprint:{name:"area", pads:[], shapes:[
+    {kind:"path", layer:"Top", fill:true, closed:true, keepout:true, width:0, points:rect(-1, -1, 1, 1)}, {kind:"circle", layer:"Top", fill:true, keepout:true, width:0, x:5, y:0, r:1}]}}]]);
+  const p = PP.make(rect(0, 0, 40, 30), {net:"GND", layer:"Top", clearance:.4, clearanceMode:"minimum", removeDeadCopper:false});
+  const set = rules(), base = set.list.find(r => r.type === "clearance");
+  const low = {...base, id:"low", name:"Low", priority:1, gap:.15, scope:net("SIG"), scope2:all}; base.priority = 5; set.list.unshift(low);
+  set.netClasses = {HV:["SIG", "GND"]};
+  const doc = {id:"k", kind:"pcb", outline:rect(0, 0, 40, 30), rules:set, items:[track([[10, 15], [30, 15]], "SIG"), track([[10, 5], [30, 5]], "OTHER"), p,
+    keep(rect(5, 20, 8, 24)), {id:id(), kind:"part", def:"area", ref:"K1", layer:"Top", x:15, y:22, angle:0}]};
+  let last;
+  const poured = why => {
+    const sign = PP.polygonSignatures(doc, defs)[p.id];
+    assert.notEqual(sign, last, why + ": another signature"); last = sign;
+    PP.apply(doc, defs);
+    assert.deepEqual(WaffleDRCPours.verify(doc, defs).violations.map(v => v.title), [], why + ": the check finds nothing");
+    return doc.pcbDrawing.pours;
+  };
+  // The gap the pour keeps at a place whose edge is at y, looking up from it.
+  const gap = (regs, x, y) => { let d = 0; while (!copperAt(x, y + d + .001, regs) && d < 2) d += .01; return +d.toFixed(2); };
+  const gaps = (why, trace, other) => { const regs = poured(why); assert.deepEqual([gap(regs, 20, 15.125), gap(regs, 20, 5.125)], [trace, other], why); return regs; };
+  const regs = gaps("a rule below another replaces the zone's clearance", .15, .4);
+  for (const [what, x, y] of [["a region", 6.5, 24], ["a footprint's polygon", 15, 23], ["a footprint's circle", 20, 23]]) {
+    assert.equal(gap(regs, x, y), 0, "the zone reaches the edge of " + what);
+    assert.ok(!copperAt(x, y - .02, regs), "and not into it");
+  }
+  base.gap = .1; gaps("the lowest of the rules raises nothing and lowers nothing", .4, .4);
+  const wide = {...base, id:"wide", name:"Wide", priority:4, gap:.3, scope:net("ELSE"), scope2:all, enabled:false}; set.list.push(wide);
+  gaps("nor does it go below one that is off", .4, .4);
+  wide.enabled = true; gaps("a rule turned on below it", .15, .4);
+  set.list.splice(set.list.indexOf(wide), 1); base.gap = .2;
+  Object.assign(low, {scope:cls("HV"), scope2:cls("HV")}); gaps("a class's own value below the board's", .4, .4);
+  Object.assign(low, {scope:net("SIG"), scope2:all}); delete p.clearanceMode;
+  const own = gaps("a pour that replaces the rules", .4, .4);
+  assert.ok([[6.5, 24], [15, 23], [20, 23]].every(([x, y]) => gap(own, x, y) === .4), "and keeps its clearance around keep-outs");
+}
+console.log("PASS pour clearance matrix (Polygon cells, a minimum clearance, a rule below another, keep-outs, unchanged fingerprints without them), stored fill adoption, single-pour repour");

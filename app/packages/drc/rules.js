@@ -845,6 +845,15 @@ globalThis.WaffleRules = (() => {
       byType[r.type].push({...r,m1:single(r,"scope",a.plan),m2:b?single(r,"scope2",b.plan):null,scopePlan:a.plan,scope2Plan:b?.plan,measured:needsMeasurement(a.plan)||needsMeasurement(b?.plan)});
     }
     for(const t of ORDER)byType[t].sort((a,b)=>a.priority-b.priority);
+    // replaces: a Clearance rule above one with a larger gap was put there to go below it, and so also goes below the least
+    // clearance of a pour (a KiCad zone's; polygon-pour.js). A rule between net classes that is only below the board's own
+    // rule says a class's clearance, and that never does.
+    let most=0,scoped=0;
+    for(const r of [...byType.clearance].reverse()){
+      const classes=[r.scopePlan,r.scope2Plan].every(p=>p?.dependencies.includes("relation:netclass")&&p.dependencies.every(k=>k==="relation:netclass"||k==="kind:object"));
+      if(r.gap<(classes?scoped:most)-1e-9)r.replaces=true;
+      most=Math.max(most,r.gap);if(!allScope(r.scope)||!allScope(r.scope2))scoped=Math.max(scoped,r.gap);
+    }
     const extra=(r,o)=>r.type!=="fanoutControl"||r.package==="default"||r.package===(o.package||"default");
     // A type whose every scope reads only what a subject key holds (keyRead: never a measurement)
     // answers once per key, or per pair of keys, for as long as the compile stands: what the scopes
@@ -1101,7 +1110,7 @@ globalThis.WaffleRules = (() => {
       for(const r of rows){
         const sides=[side(r,"scope",r.scope,r.scopePlan)];
         if(r.scope2Plan)sides.push(side(r,"scope2",r.scope2,r.scope2Plan));
-        rules.push({id:r.id,type:r.type,sides,json:JSON.stringify(r,(k,v)=>k==="m1"||k==="m2"||k==="scopePlan"||k==="scope2Plan"?undefined:v)});
+        rules.push({id:r.id,type:r.type,sides,json:JSON.stringify(r,(k,v)=>k==="m1"||k==="m2"||k==="scopePlan"||k==="scope2Plan"||k==="replaces"?undefined:v),replaces:!!r.replaces});
       }
       const SEP="\u0001";
       const marks=(sets,row)=>{
@@ -3317,7 +3326,7 @@ globalThis.WaffleRules = (() => {
       const a=new Map(old.rules.map(r=>[r.id,r])),b=new Map(now.rules.map(r=>[r.id,r]));
       if(a.size!==old.rules.length||b.size!==now.rules.length)return null;
       const ids=new Set();
-      for(const [id,r] of a)if(b.get(id)?.json!==r.json)ids.add(id);
+      for(const [id,r] of a)if(b.get(id)?.json!==r.json||b.get(id).replaces!==r.replaces)ids.add(id);
       for(const id of b.keys())if(!a.has(id))ids.add(id);
       for(const type of new Set([...old.rules,...now.rules].map(r=>r.type))){
         const order=list=>list.filter(r=>r.type===type&&!ids.has(r.id)).map(r=>r.id).join("\u0001");

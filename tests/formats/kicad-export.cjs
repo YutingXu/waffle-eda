@@ -271,9 +271,14 @@ try{
     const near=ruled([rule("near","clearance",1,'object where net.name = "HV"','object where net.name = "HI"',{gap:.1}),...stated.slice(0,1)],{},[...tracks,zone(.5),zone(.05,{layer:"Bottom"})]);
     assert.deepEqual(names(near),["Hole clearance (zones of 0.5mm)","all","all (zones of 0.5mm)","near","near (zones of 0.5mm)"]);
     assert.match(near.dru,/B\.NetName == 'HI' && \(\(A\.Type == 'Zone' && A\.Clearance == 0\.5mm\) \|\| \(B\.Type == 'Zone' && B\.Clearance == 0\.5mm\)\)"\)\s*\(constraint clearance \(min 0\.5mm\)\)/);
-    // One below the classes, on a board from KiCad: there it replaces the clearance of a KiCad zone, as its author meant.
+    // One that goes below another replaces the clearance of a KiCad zone here too. One with no larger rule below it does not, nor
+    // with that rule turned off, and is written again for those zones.
     const low=mode=>names(ruled([rule("low","clearance",1,'object where net.name = "HV"','object where net.name = "HI"',{gap:.1}),all("all","clearance",{gap:.2})],{},[...tracks,zone(.5,mode)])).filter(n=>/^low/.test(n));
     assert.deepEqual([low({clearanceMode:"minimum"}),low()],[["low"],["low","low (zones of 0.5mm)"]]);
+    const alone=list=>names(ruled([rule("low","clearance",1,'object where net.name = "HV"','object where net.name = "HI"',{gap:.1}),...list],{},[...tracks,zone(.5,{clearanceMode:"minimum"})])).filter(n=>/^low/.test(n));
+    for(const list of [[all("all","clearance",{gap:.05})],[all("all","clearance",{gap:.2,enabled:false}),all("floor","clearance",{gap:.05},10)]])assert.deepEqual(alone(list),["low","low (zones of 0.5mm)"]);
+    const pads=ruled([rule("pads","clearance",1,"pad","object",{gap:.3}),all("all","clearance",{gap:.2})],{},[...tracks,zone(.5,{clearanceMode:"minimum"})]);
+    assert.deepEqual(names(pads).filter(n=>/^pads/.test(n)),["pads","pads (zones of 0.5mm)"],"nor one for pads");
     // A rule stays over one that stays below it, and one that never holds is named.
     const under=ruled([rule("top","width",1,'object where net.name = "HV"',null,{min:.1}),rule("most","width",2,"object",null,{min:.1,max:3}),rule("none","width",3,'object where net.name = "HI"',null,{min:.4})]);
     assert.deepEqual([names(under),under.notes.filter(s=>/without effect.*\(none\)/.test(s)).length],[["most","top"],1]);

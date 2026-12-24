@@ -1242,6 +1242,14 @@ if (at >= 0) {
   // The height of each opening in the zone: the object's and twice its gap.
   const openingsOf = o => o.doc.pcbDrawing.pours.flatMap(r => PP.rings(r).slice(1)).map(ring => { const ys = ring.filter((_, i) => i % 2); return +(Math.max(...ys) - Math.min(...ys)).toFixed(1); }).sort();
   assert.deepEqual(openingsOf(o), [.2 + 2 * .3, .2 + 2 * .6, 1 + 2 * .5], "a class below the zone's own, class HV, and the board's hole clearance");
+  // A custom rule below the classes replaces the zone's clearance, a class below Default (Thin) does not, and the zone fills up
+  // to the edge of a rule area (KiCad's refill gives the same gaps).
+  o = open(["X", "Y", "T1"], rules, {patterns: [["X", "HV"], ["T?", "Thin"]], dru: `(rule "near" (condition "A.NetClass == 'HV'") (constraint clearance (min 0.15mm)))`,
+    extra: `(zone (net 2) (net_name "Y") (layer "B.Cu") (name "P") (connect_pads (clearance 0.4)) (min_thickness 0.2) (fill yes (island_removal_mode 1)) (polygon (pts (xy 20 20) (xy 50 20) (xy 50 50) (xy 20 50))))
+      (zone (net 0) (net_name "") (layer "B.Cu") (name "K") (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)) (polygon (pts (xy 30 35) (xy 34 35) (xy 34 37) (xy 30 37))))
+      (segment (start 25 25) (end 45 25) (width 0.2) (layer "B.Cu") (net 1)) (segment (start 25 30) (end 45 30) (width 0.2) (layer "B.Cu") (net 3))`});
+  PP.apply(o.doc, defsOf(o.p), {project: o.p});
+  assert.deepEqual(openingsOf(o), [.2 + 2 * .15, .2 + 2 * .4, 2], "the custom rule, the class, the rule area");
   // A pad's clearance, or its footprint's, comes before class and custom rules, and the board's minimum holds (KiCad's refill gives
   // the same gaps). Before KiCad 9 a pad's 0 takes the footprint's. Pads that a rule cannot tell apart are named.
   const fitted = (ref, x, own, pads) => `(footprint "M:P" (layer "B.Cu") (at ${x} 25) ${own} (property "Reference" "${ref}" (at 0 0) (layer "B.SilkS")) ${pads})`;

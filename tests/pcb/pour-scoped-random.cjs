@@ -142,6 +142,8 @@ function makeScopedBoard() {
     const anchoredNear = () => DQ.bind("object near U1 within 3.2 mm", DQ.context(project, doc)).record;
     const paramThin = () => DQ.bind("track where width < project.MinTrace", DQ.context(project, doc)).record;
     book.list.push(
+      // Below the wider ones after it, and so below the least clearances of the two minimum pours too (rules.js replaces).
+      {...base, id: "r-low", name: "Low", priority: 1, gap: 0.08, scope: Q.selector("net", "BG1"), scope2: all},
       {...base, id: "r-net", name: "Special Net", priority: 2, gap: 0.65, scope: Q.selector("net", "SPECIAL_NET"), scope2: all},
       {...base, id: "r-netclass", name: "HV Class", priority: 3, gap: 0.85, scope: Q.selector("netclass", "HighVolt"), scope2: all},
       {...base, id: "r-compclass", name: "Power Comp Class", priority: 4, gap: 0.75, scope: Q.selector("componentclass", "PowerParts"), scope2: all},

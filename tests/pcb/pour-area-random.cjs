@@ -90,7 +90,7 @@ function perfBoard() {
 const defsCache = new WeakMap();
 const defsOf = p => { let d = defsCache.get(p.library); if (!d) defsCache.set(p.library, d = new Map(p.library.map(x => [x.id, x]))); return d; };
 
-function ops(docOf, island = false) {
+function ops(docOf, island = false, zones = false) {
   const kinds = (ed, k) => docOf(ed).items.filter(i => i.kind === k);
   const polys = ed => kinds(ed, "polygon");
   // inside a pour, away from its outline, or within 1 mm of one
@@ -162,6 +162,15 @@ function ops(docOf, island = false) {
       setting("island: all three", (p, r) => { dead(p, r); area(p, r); prim(p, r); })];
     for (let k = 0; k < 3; k++) list.push(...own);
   }
+  // Zones of a KiCad board (zoneBench): their keep-outs, and the rule that a wider one below it lets go below the
+  // zones' own clearance (rules.js replaces): on its own, by its gap, and by the wider rule turned off.
+  if (zones) {
+    const rule = (ed, id) => docOf(ed).rules.list.find(r => r.id === id), shapes = ed => docOf(ed).items.filter(i => /^ko-/.test(i.id));
+    list.push(["keep-out moved", (ed, r) => { const k = pick(r, shapes(ed)), dx = nudge(r, 4), dy = nudge(r, 4); ed.edit(() => { k.points = k.points.map(q => [q[0] + dx, q[1] + dy]); }); return true; }],
+      ["keep-out turned on or off", (ed, r) => { const k = pick(r, shapes(ed)); ed.edit(() => { k.keepout = !k.keepout; }); return true; }],
+      ["gap of the lower rule", (ed, r) => { ed.edit(() => { rule(ed, "low").gap = pick(r, [.1, .15, .5]); }); return true; }],
+      ["wider rule on or off", ed => { ed.edit(() => { const w = rule(ed, "wide"); w.enabled = w.enabled === false; }); flips++; return true; }]);
+  }
   return list;
 }
 // The pours an island-setting edit changed since the last refill.
@@ -174,6 +183,17 @@ function islandBench() {
   d.items.push({...PP.make(rect(w / 4, h / 4, w * .75, h * .75), {layer: "Top", net: "", pourIndex: 20, removeDeadCopper: true, islandAreaThreshold: .2}), id: "netless"});
   d.items.push({id: "ko-region", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: rect(w * .3, h * .3, w * .36, h * .4)});
   d.items.push({id: "ko-track", kind: "track", layer: "Bottom", keepout: true, width: .5, points: [[w * .2, h * .6], [w * .7, h * .62]]});
+  return p;
+}
+// That board as KiCad's zones: every pour's clearance a least one, a footprint with keep-outs, and rules below it.
+let flips = 0;
+function zoneBench() {
+  const p = islandBench(), d = p.documents[0], R = WaffleRules, Q = WaffleDesignQueryRecord, all = Q.selector("all"), set = R.migrate(R.defaults()), base = set.list.find(r => r.type === "clearance");
+  for (const i of d.items) if (i.kind === "polygon") Object.assign(i, {clearance: .3, clearanceMode: "minimum"});
+  for (const def of p.library) if (def.footprint) (def.footprint.shapes ||= []).push({kind: "circle", layer: "Top", x: 0, y: 0, r: .3, fill: true, keepout: true});
+  Object.assign(base, {gap: .1, priority: 5});
+  set.list.push({...base, id: "low", name: "Low", priority: 1, gap: .12, scope: Q.selector("net", "N3"), scope2: all}, {...base, id: "wide", name: "Wide", priority: 2, gap: .4, scope: Q.selector("net", "N5"), scope2: all});
+  d.rules = set;
   return p;
 }
 // What a save writes for each pour (format-2-model.js certifyCopper): its record, copperBasis included.
@@ -287,8 +307,8 @@ function keptMirror() {
     forget() { basis.clear(); }
   };
 }
-async function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null, island = false, pool = null}) {
-  const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf, island).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
+async function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null, island = false, zones = false, pool = null}) {
+  const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf, island, zones).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
   let lastCopper = null;
   // The worker's area state (live-pour-worker.js): sessions, the changed items and their old and new boxes.
   const area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, rows = new Map(), mirrorSignatures = new WeakMap();
@@ -454,6 +474,12 @@ test("island settings (remove dead copper, min island area, min primitive) alone
   assert.ok(islandStats.kept >= (quick ? 4 : 15), "island-setting changes kept their preparations");
   assert.ok(islandStats.dependents > 0, "an earlier pour's island tests changed a later pour's copper");
   assert.ok(islandStats.saved > 5, "saved records compared");
+});
+test("zones of a KiCad board, their keep-outs and a rule below another: every refill equals a full repour", async () => {
+  const its = /keep-out|rule|move|bend|net change|clearance|undo|redo/;
+  for (const seed of [241, ...(quick ? [] : [242]), ...more(2400)]) await run("board 40, zones", zoneBench(), {seed, steps: quick ? 12 : 25, zones: true, kinds: its});
+  for (const seed of [251, ...(quick ? [] : [252]), ...more(2500)]) await run("board 40, zones, kept mirror", zoneBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, zones: true, kinds: its});
+  assert.ok(flips > 1, "the rule was let below the zones' clearance and held to it again");
 });
 // The solves answered as the live refill's workers answer them (tests/support/solve-pool.cjs), whose buffers are freed
 // when nothing kept lies in them. A ring read after that throws in one run and reads as empty in the other, as in the

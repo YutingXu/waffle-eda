@@ -3748,7 +3748,8 @@ globalThis.WafflePolygonPour=(()=>{
   // As rules.js clearanceLimit and Altium: a hole keeps a clearance of its own only where the
   // winning rule names the Hole cell (Altium has no Hole object before AD20, and its single-value
   // rules never put a barrel farther out than its land). The polygon's own clearance replaces the
-  // rule's gaps, not its hole cell. A minimum clearance (replacingClearance) only raises them.
+  // rule's gaps, not its hole cell. A minimum clearance (replacingClearance) only raises them, but for a rule
+  // that goes below another (rules.js replaces).
   const noHoleCell=()=>null;
   // The board's pours by id: once a job (with the rule set it holds, which is the job's), not once a pour.
   function pourOwners(doc,options){
@@ -3781,15 +3782,18 @@ globalThis.WafflePolygonPour=(()=>{
     const holeCell=hasHoleCell?(net,item,parent,at,core,radius=0)=>
       K.clearanceLimit(compiled.clearanceRule(subject,otherSub("hole",net,item,parent,at,core,radius,item?.kind||"pad")),"poly","hole"):noHoleCell;
     let gapFn;
+    const minimumOf=p=>p?.clearanceMode==="minimum"?p.clearance||0:0,least=minimumOf(poly);
+    const raised=poly.clearanceMode!=="minimum"?gap=>gap:(gap,kind,item)=>Math.max(gap,least,
+      kind==="poly"&&item?minimumOf(item.kind==="polygon"?item:(owners??=pourOwners(doc,options)).get(item.polygon)):0);
     if(fixed!=null)gapFn=()=>fixed;
     else if(!compiled?.clearanceReady&&!native){
       const base=ruleValue(rules,poly.net)??.2;
-      gapFn=net=>Math.max(base,ruleValue(rules,net)??base);
-    }else if(!list.length)gapFn=()=>.2;
+      gapFn=(net,kind,item)=>raised(Math.max(base,ruleValue(rules,net)??base),kind,item);
+    }else if(!list.length)gapFn=(net,kind,item)=>raised(.2,kind,item);
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
       gapFn=(net,kind,item,parent,at,core,radius=0)=>{
-        if(unscoped)return K.clearanceGap(unscoped,"poly",kind);
+        if(unscoped)return raised(K.clearanceGap(unscoped,"poly",kind),kind,item);
         const ck=kind||"track";
         if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
         if(!item&&ck==="poly")item={kind:"polygon",layer:poly.layer,net};
@@ -3798,15 +3802,8 @@ globalThis.WafflePolygonPour=(()=>{
         if(ck==="via"&&item&&(item.stackMode&&item.stackMode!=="simple"||item.backdrill||item.shape&&item.shape!=="round"))other.span=subject.span;
         const rule=compiled.clearanceRule(subject,other);
         // A polygon still cuts around mechanical holes using its normal gap when no hole cell is authored.
-        return rule?K.clearanceGap(rule,"poly",ck):.2;
-      };
-    }
-    if(poly.clearanceMode==="minimum"){
-      const ruleGap=gapFn,minimumOf=p=>p?.clearanceMode==="minimum"?p.clearance||0:0,least=minimumOf(poly);
-      gapFn=(net,kind,item,parent,at,core,radius)=>{
-        const gap=Math.max(least,ruleGap(net,kind,item,parent,at,core,radius));
-        if(kind!=="poly"||!item)return gap;
-        return Math.max(gap,minimumOf(item.kind==="polygon"?item:(owners??=pourOwners(doc,options)).get(item.polygon)));
+        const gap=rule?K.clearanceGap(rule,"poly",ck):.2;
+        return rule?.replaces?gap:raised(gap,kind,item);
       };
     }
     return Object.assign(gapFn,{holeCell});
@@ -4562,7 +4559,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(!w&&!(fill&&closed))return;
       const same=!keepout&&samePolygonNet(itemNet),radius=w/2+(arc?TRACK_CHORD_ERROR:0);
       const kind=fill&&closed?item?.fillRect?"fill":"region":item?.arc?"arc":"track";
-      const gap=core=>item?.planeVoid?0:clearance(keepout?"":itemNet||"",kind,item,parent,core[0],core,w/2);
+      // (KiCad fills up to the edge of its rule areas.)
+      const gap=core=>item?.planeVoid||keepout&&P.clearanceMode?0:clearance(keepout?"":itemNet||"",kind,item,parent,core[0],core,w/2);
       const reach=arc?(radius+safe+TOUCH+Math.max(0,finite(maxRule)?maxRule:gap(item.points)))/Math.cos(Math.PI/256)+tol+TRACK_CHORD_ERROR:w+maxRule*2+1;
       // A packed row's open track: its points read flat, one segment after another in the same pair.
       const n=parent||arc||closed?0:flatPoints(item,PATH);
@@ -4734,7 +4732,7 @@ globalThis.WafflePolygonPour=(()=>{
               const c=world(s.x,s.y,i),r=(+s.r||0)+(+s.width||0)/2;
               const same=samePolygonNet(sNet);
               if(same){anchor([c],r,link);if(P.pourOverSameNet)return;}
-              obstacle([c],r,keep?clearance(""):clearance(sNet,s.fill?"region":"track",s,i,c),same?CLS.N:CLS.O);
+              obstacle([c],r,keep?P.clearanceMode?0:clearance(""):clearance(sNet,s.fill?"region":"track",s,i,c),same?CLS.N:CLS.O);
             }else if(s.kind==="text"&&!keep)text(s.x,s.y,s.angle,s.size,s.text,sNet,s,i);
           });
           break;

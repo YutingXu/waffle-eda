@@ -186,7 +186,7 @@ globalThis.WaffleKiCad = (() => {
     // The .kicad_dru holds what the project file does not say. There a clearance replaces a zone's own, where a class's
     // or the board's only raises it.
     function customRules(){
-      const compiled=new Map(Object.values(R.compiled(doc,{project,rules:{...set,list:written.map(w=>w.r)}}).byType).flat().map(r=>[r.id,r]));
+      const byId=rules=>new Map(Object.values(R.compiled(doc,{project,rules}).byType).flat().map(r=>[r.id,r])),compiled=byId({...set,list:written.map(w=>w.r)}),whole=byId(set);
       // KiCad takes a net's values from the first of its classes: the lowest priority number, then the name.
       const classOfNet=new Map(),order=c=>c.priority??-1;
       for(const c of kicadClasses.slice(1).sort((a,b)=>order(b)-order(a)||(a.name<b.name?1:-1)))for(const net of c.nets)classOfNet.set(net,c);
@@ -209,13 +209,12 @@ globalThis.WaffleKiCad = (() => {
       const hides=(o,r)=>o.type===r.type&&(r.type!=="viaStyle"||VALUES.every(v=>r[v]==null||o[v]!=null));
       // From the least of them: a rule stays where one below it that stays would hold instead.
       written.forEach((w,i)=>{
-        const {r}=w,says=w.byNet&&SAYS[r.type],at=written.map((v,k)=>k);w.below=!w.byNet;if(!says)return;
+        const {r}=w,says=w.byNet&&SAYS[r.type],at=written.map((v,k)=>k);w.below=!!whole.get(r.id)?.replaces;if(!says)return;
         const over=at.filter(k=>k>i&&written[k].byNet&&hides(written[k].r,r)),
           under=at.filter(k=>k<i&&!written[k].said&&kinds(written[k]).some(kind=>kinds(w).includes(kind)));
         const firsts=all.filter(x=>x.sides[i][0]),seconds=R.types[r.type].two?all.filter(y=>y.sides[i][1]):null;
         const every=test=>firsts.every(x=>seconds?seconds.every(y=>test(x,y)):test(x,x)),hidden=(x,y)=>over.some(k=>holds(k,x,y));
-        w.below=r.type==="clearance"&&!every((x,y)=>hidden(x,y)||r.gap>=classGap(x,y)-1e-9);
-        w.idle=every(hidden);w.said=w.idle||every((x,y)=>hidden(x,y)||says(r,x,y)&&!under.some(k=>holds(k,x,y)));
+        w.idle=every(hidden);w.said=w.idle||!w.below&&every((x,y)=>hidden(x,y)||says(r,x,y)&&!under.some(k=>holds(k,x,y)));
       });
       const out=[],write=(name,cond,layer,body)=>{
         name=String(name).replace(/["\\\n]/g,"_");while(seen.has(name))name+="_";seen.add(name);
@@ -226,7 +225,7 @@ globalThis.WaffleKiCad = (() => {
       // KiCad does not hold a zone's clearance to bare holes, Waffle does for its own pours.
       const pours=doc.items.filter(o=>o.kind==="polygon"&&!o.cutout&&inRange(o.clearance)),zones=new Map(pours.map(o=>[+n(o.clearance),false]));
       for(const o of pours)if(o.clearanceMode!=="minimum")zones.set(+n(o.clearance),true);
-      // Not for the zones of a KiCad board and a rule that goes below the classes: in KiCad that rule is meant to replace their clearance.
+      // Not for the zones of a KiCad board and a rule that goes below another: there it replaces their clearance here too (rules.js replaces).
       const besideZones=(name,cond,layer,gap,hole,below)=>{
         for(const [own,holes] of [...zones].filter(([,ours])=>ours||!below).sort((a,b)=>a[0]-b[0])){
           const zone=X=>"("+X+".Type == 'Zone' && "+X+".Clearance == "+mm(own)+")",min=" (min "+mm(own)+"))",
