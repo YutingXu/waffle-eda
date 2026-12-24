@@ -259,10 +259,10 @@ globalThis.WaffleKiCad = (() => {
   }
   function exportBoard(project,requested,observer){
     const doc=docFor(project,requested);if(doc?.kind!=="pcb")throw Error("Choose a PCB layout to export.");
-    const defs=new Map(project.library.map(d=>[d.id,d])),notes=new Map(),nets=new Set(),inner=new Set();
+    const defs=new Map(project.library.map(d=>[d.id,d])),notes=new Map(),nets=new Set(),inner=new Set(),users=new Set();
     const counts={footprints:0,components:0,standalonePads:0,pads:0,vias:0,segments:0,arcs:0,graphics:0,outlineEdges:0,zones:0,zoneFills:0,keepouts:0,teardrops:0,dimensions:0};
     const note=m=>notes.set(m,(notes.get(m)||0)+1), addNote=observer?observer.diagnostics(note):note;
-    const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);};
+    const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);};
     const padNet=(part,pad)=>part?.pinNets?.[pad.number]??pad.net??"";
     for(const item of doc.items){
       if(item.net)nets.add(item.net);[item.layer,item.fromLayer,item.toLayer].forEach(markLayer);
@@ -280,7 +280,7 @@ globalThis.WaffleKiCad = (() => {
     if(innerWanted>30)addNote("KiCad supports at most 32 copper layers: this board has "+(innerWanted+2)+"; In31.Cu and deeper were left out, so objects on Inner 31 and below are missing.");
     const layerList=[[0,"F.Cu","signal"]];
     for(let i=1;i<=innerCount;i++)layerList.push([i,"In"+i+".Cu",useStack?stack.copper[i][2]:"signal"]);
-    layerList.push([31,"B.Cu","signal"],...tech.map((l,i)=>[32+i,l,"user"]));
+    layerList.push([31,"B.Cu","signal"],...[...tech,...[...users].sort()].map((l,i)=>[32+i,l,"user"]));
     const copperLayers=layerList.filter(([,name])=>isCu(name)).map(([,name])=>name);
     const rows=[],boardObjects=[];
     const schematicLinks=new Map(),boardLinkCounts=new Map();

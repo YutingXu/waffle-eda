@@ -149,7 +149,7 @@ const S = globalThis.WaffleSexpr;
     ["*.Cu", "Multi"]
   ];
   for (let i = 1; i <= 30; i++) pairs.push(["In" + i + ".Cu", "Inner " + i]);
-  for (let i = 2; i <= 9; i++) pairs.push(["User." + i, "Mechanical " + i]);
+  for (let i = 1; i <= 22; i++) pairs.push(["User." + i, "Mechanical " + (i === 1 ? 10 : i < 10 ? i : i + 10)]);
 
   for (const [kLayer, wLayer] of pairs) {
     assert.equal(KR.kicadLayerToWaffle(kLayer), wLayer, "kicad -> waffle: " + kLayer);
@@ -161,7 +161,7 @@ const S = globalThis.WaffleSexpr;
   assert.equal(KR.kicadLayerToWaffle("F.Courtyard"), "Mechanical 15");
   assert.equal(KR.kicadLayerToWaffle("B.Courtyard"), "Mechanical 16");
   assert.equal(KR.kicadLayerToWaffle("User.Drawings"), "Mechanical");
-  assert.equal(KR.kicadLayerToWaffle("User.1"), "Mechanical", "Mechanical 1 is the key Mechanical");
+  assert.equal(KR.kicadLayerToWaffle("User.45"), "Mechanical 32", "User layers past the last mechanical layer share it");
   assert.equal(KR.kicadLayerToWaffle("User.Comments"), "Drill drawing");
   assert.equal(KR.kicadLayerToWaffle("F&B.Cu"), "Multi");
   // Option flags

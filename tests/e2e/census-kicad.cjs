@@ -637,6 +637,10 @@ const FOOTPRINT = {
     locked:{held:(v, t) => !!t.locked === yes(v)},
     placed:{held:(v, t) => !!t.placed === yes(v), reason:/placed mark is not kept/i},
     descr:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.description === v || t.description === v; }},
+    net_tie_pad_groups:{held:(v, t, e, ctx) => {
+      const d = ctx.defs.get(t.def), groups = [].concat(v).map(g => g.split(",").map(n => n.trim()));
+      return d?.footprint?.netTie === true && JSON.stringify(d.footprint.netTieGroups) === JSON.stringify(groups);
+    }},
     tags:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.parameters?.Keywords === String(v).trim(); }},
     // The sheet path (provenance kicadPath); its last step is the symbol the part links to.
     path:{held:(v, t, e, ctx) => { const s = String(v).split("/").filter(Boolean);

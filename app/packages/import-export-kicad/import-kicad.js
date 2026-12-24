@@ -99,7 +99,7 @@ globalThis.WaffleKiCadImport = (() => {
   const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module"]);
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
-    "property", "fp_text", "tags", "descr", "attr", "placed", "locked"]);
+    "property", "fp_text", "tags", "descr", "attr", "placed", "locked", "net_tie_pad_groups"]);
   const SCHEMATIC_KINDS = new Map(Object.entries({symbol: "part", wire: "wire", bus: "bus", junction: "junction", no_connect: "noerc", bus_entry: "busentry",
     label: "netlabel", global_label: "offsheet", hierarchical_label: "port", text: "label", text_box: "textframe", polyline: "graphic", rectangle: "graphic",
     circle: "graphic", arc: "graphic", bezier: "graphic", sheet: "sheetsymbol", image: "image", netclass_flag: "directive", directive_label: "directive",
@@ -248,10 +248,12 @@ globalThis.WaffleKiCadImport = (() => {
     const at=xy(node,"at"), layer=layers.layer(val(node,"layer"));
     if (!at || !layer) return null;
     const {size, justify, mirrored, ...rest} = textStyle(node), sourceAngle=num(one(node,"at")?.[3]);
-    return {field, at:P(at), angle:norm(-sourceAngle-partAngle), layer, size, justify, mirrored, upright:!textUnlocked(node), ...rest};
+    return {field, at:P(at), angle:norm(-sourceAngle-partAngle), layer, size, justify, mirrored, upright:!textUnlocked(node), ...rest, ...knockout(node)};
   }
   // Board and footprint text keep the editor's stroke font; a TrueType face is kept by name.
   const shapeStyle = node => { const {strokeFont, size, ...rest} = /** @type {Record<string, any>} */ (textStyle(node)); return rest; };
+  // A knockout text is cut out of a filled box (pcb-text.js inverted).
+  const knockout = node => one(node, "layer")?.includes("knockout") ? {inverted: true} : {};
   function layerTable(t) {
     const copper = [];
     for (const l of one(t, "layers") || []) if (isL(l) && /\.Cu$/.test(l[1])) copper.push(l);
@@ -268,8 +270,9 @@ globalThis.WaffleKiCadImport = (() => {
   }
   const isCopper = KR.isWaffleCopperLayer;
   const thicknessOf = (n, fallback) => { const v = num(val(n, "thickness"), 0); return v > 0 && v < 10 ? v : fallback; };
-  // A board without a saved stackup has the one KiCad gives it: its copper and mask at their default
-  // thickness, and the rest of the board thickness shared equally by the dielectrics.
+  // The stackup KiCad gives a board without a saved one: copper and mask at their default thickness, and the
+  // rest of the board thickness shared equally by the dielectrics. Two signal layers do without; on more, a
+  // layer that nothing is on would be lost (WaffleStackup derives the copper from the objects).
   function defaultStackup(L, thickness) {
     const names = L.copperNames, gaps = names.length - 1, dielectric = G().r6((thickness - .02 - .035 * names.length) / gaps);
     if (!(dielectric > 0)) return null;
@@ -281,7 +284,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
   function stackupOf(t, L, thickness) {
     const st = one(one(t, "setup"), "stackup");
-    if (!st) return thickness > 0 ? defaultStackup(L, thickness) : null;
+    if (!st) return thickness > 0 && (L.copperNames.length > 2 || L.planes.size) ? defaultStackup(L, thickness) : null;
     const layers = [];
     for (const l of all(st, "layer")) {
       const name = l[1], type = String(val(l, "type") || "").toLowerCase();
@@ -593,7 +596,7 @@ globalThis.WaffleKiCadImport = (() => {
             live ? original : original.replace(/\$\{REFERENCE\}/g, item.ref);
           if (!txt || !live && /^\$\{.*\}$/.test(txt)) return;
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
-            angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...(textUnlocked(k) ? {upright: false} : {})});
+            angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...knockout(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
         else if (head === "model") notes.add("3D model references were not imported");
         else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
@@ -647,7 +650,7 @@ globalThis.WaffleKiCadImport = (() => {
         ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
         ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
       const def = {id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
-        value: fpName, footprint: {name: fpName, pads, shapes}, sourceName: name, ...about};
+        value: fpName, footprint: {name: fpName, pads, shapes, ...netTieOf(fp)}, sourceName: name, ...about};
       // Pad nets live on the placement; identical footprints share one definition.
       const geometry = {...def.footprint, pads: pads.map(p => { const c = {...p}; if (c.number) delete c.net; return c; })};
       const shared = defs.add({...def, footprint: geometry}, JSON.stringify([libraryFootprint ? fpName : fpId, about, geometry]));
@@ -736,9 +739,8 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
-        // A knockout text is cut out of a filled box (pcb-text.js inverted).
         doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
-          ...shapeStyle(k), ...(one(k, "layer")?.includes("knockout") ? {inverted: true} : {}), ...lockFields(k, 2)});
+          ...shapeStyle(k), ...knockout(k), ...lockFields(k, 2)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
     }
@@ -925,6 +927,11 @@ globalThis.WaffleKiCadImport = (() => {
     const fill = one(n, "fill") ? prim.fill : n[0] === "gr_poly" || !(width > 0);
     return prim.circle ? {kind: "circle", x: prim.circle.c[0], y: prim.circle.c[1], r: prim.circle.r, width, fill} :
       {kind: "path", points: prim.points, ...drawnArc(prim.arc), closed: prim.closed, width, fill: prim.closed && fill, strokeOutline: true};
+  }
+  // The pad numbers a footprint's own copper joins (net-ties.js), written (net_tie_pad_groups "1, 2" "3, 4").
+  function netTieOf(fp) {
+    const groups = (one(fp, "net_tie_pad_groups") || []).slice(1).map(g => String(g).split(",").map(n => n.trim()).filter(Boolean)).filter(g => g.length > 1);
+    return groups.length ? {netTie: true, netTieGroups: groups} : {};
   }
   // The land a pad record, or one layer of its pad stack, draws: size, shape and outline about its own centre.
   // rest: the copper of a custom pad that does not touch its anchor.

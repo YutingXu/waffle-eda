@@ -57,6 +57,7 @@ const CASES = [
   ["kicad-census", "footprint.layer", m => { part(m, "U1").layer = "Bottom"; }],
   ["kicad-census", "footprint.descr", m => { m.library.find(d => d.id === part(m, "U1").def).description = "changed"; }],
   ["kicad-census", "footprint.tags", m => { delete m.library.find(d => d.id === part(m, "U1").def).parameters.Keywords; }],
+  ["kicad-census", "footprint.net_tie_pad_groups", m => { delete footprint(m, "NT1").netTieGroups; }],
   ["kicad-census", "footprint/pad.drill.offset", m => { padOf(m, "U1", "7").padStack.Mid.y += 0.05; }],
   ["kicad-census", "footprint/pad.primitives", m => { const pad = padOf(m, "U1", "5"); pad.poly = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]]; }],
   ["kicad-census", "footprint/pad.solder_paste_margin_ratio", m => { footprint(m, "U1").pads.find(p => p.layer === "Top paste" && p.shape === "roundrect").h += 0.02; }],
@@ -91,6 +92,7 @@ const CASES = [
   ["kicad-census", "zone.keepout.tracks", m => { for (const i of pcb(m).items) if (i.kind === "graphic" && i.keepout) i.keepoutRestrictions = 0; }],
   ["kicad-census", "gr_text", m => { for (const i of pcb(m).items) if (i.kind === "label") i.text = "WRONG"; }],
   ["kicad-census", "gr_text.at", m => { for (const i of pcb(m).items) if (i.kind === "label") i.angle = (i.angle || 0) + 15; }],
+  ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical") i.layer = "Mechanical 10"; }],
   ["kicad-census", "gr_rect.locked", m => { for (const i of pcb(m).items) if (i.kind === "graphic") delete i.locked; }],
   ["kicad-census", "gr_text.layer.knockout", m => { for (const i of pcb(m).items) if (i.kind === "label") { delete i.knockout; delete i.inverted; } }],
   ["kicad-demo", "kicad_pro/net_settings/classes.clearance", m => { for (const r of m.rules.list) if (r.type === "clearance") r.gap += 0.1; }],
@@ -112,7 +114,6 @@ const CASES = [
   ["kicad-census", "footprint/fp_line.stroke.type", (m, r) => rewriteReport(r, /dash style is drawn as a solid line/i)],
   ["kicad-census", "footprint/fp_line.locked", (m, r) => rewriteReport(r, /an object inside a footprint has no lock of its own/i)],
   ["kicad-census", "setup/stackup/layer.color", (m, r) => rewriteReport(r, /layer colour is not kept/i)],
-  ["kicad-census", "gr_arc.layer", (m, r) => rewriteReport(r, /import on one layer/)],
   ["kicad-demo", "kicad_pro/net_settings/netclass_patterns", (m, r) => rewriteReport(r, /expression is applied/i, null)],
   // named() fallback & near-miss rejection: an unrelated or pluralized reason must not excuse the field
   ["kicad-census", "zone.name", (m, r) => rewriteReport(r, /rule area's name is not kept/i, "rule area names were changed")],
