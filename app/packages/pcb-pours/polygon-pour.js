@@ -4233,6 +4233,7 @@ globalThis.WafflePolygonPour=(()=>{
       h.mix(held.boardWords[0]);h.mix(held.boardWords[1]);
     }else{h.value(doc.outline);h.value(doc.stackup);}
     h.value(options.clearance);h.value(options.arcs===false);h.value(preparedSettings(P));
+    h.value(globalThis.WafflePCBText?.lettering()); // (a preference changes the ink of texts, and no row)
     return h.hex();
   }
   // The island tests' settings: they decide which islands the solved copper keeps and nothing a
@@ -8250,10 +8251,10 @@ globalThis.WafflePolygonPour=(()=>{
     // A changed query operand can live outside this polygon's item journal unless the rules kit tracks it.
     // The prepared task still proves exact reuse after evaluating the rule.
     if(needsScopeTrace(rules)&&!narrowScopes(doc,defs,options.project,options))seq=null;
-    // So can the field a text on copper shows.
+    // So can the field a text on copper shows, and a preference how it is lettered.
     const T=globalThis.WafflePCBText,shown=[];
     for(const i of doc.items||[])if(hasCopperText(i,doc,defs))shown.push(T?.inkKey(i,doc,copperProject(doc,options),defs,onCopper)??null);
-    if(shown.some(k=>k))h.value([T.lettering(),shown]);
+    if(shown.length)h.value([T?.lettering(),shown]);
     h.value(finite(options.clearance)?options.clearance:null);h.value(options.arcs===false);
     REUSE.stats.runs++;
     return {doc,defs,options,connect,J,seq,outer,common:h.words(),changes:new Map()};

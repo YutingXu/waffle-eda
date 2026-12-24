@@ -274,6 +274,21 @@ test("a refill of changed rows gives a full repour's copper, and an edit elsewhe
   assert.deepEqual(new Set(refill(["plain"], () => { find(b, "plain").y += .2; }).worked), new Set(["plain"]));
 });
 
+test("a preference that letters text another way makes its pour stale without an edit, and Repour All fills it again", () => {
+  require(appFile("sch-appearance.js"));
+  const b = board([label("bar", 6, 8, "\\RESET")]), options = {project: b.project}, back = [], forward = [];
+  U.reset();U.mark(b.project);U.checkpoint(back, forward, U.mark(b.project));
+  const repour = () => { P.apply(b.doc, b.defs, options); U.record(b.project); };
+  try {
+    repour();repour();clears(b, "bar");
+    for (const single of [false, true]) {
+      WaffleSchAppearance.singleNegation(single, true);
+      assert.deepEqual(stale(b), ["top"], "single " + single);
+      repour();clears(b, "bar");assert.deepEqual(stale(b), []);
+    }
+  } finally { WaffleSchAppearance.singleNegation(true, true);U.reset(); }
+});
+
 test("a pour with text on its copper is refused without the text module, and one without text is poured", () => {
   const with_ = board([label("text", 10, 10, "TEXT")]), without = board([label("silk", 10, 10, "TEXT", {layer: "Silk"})]);
   globalThis.WafflePCBText = undefined;
