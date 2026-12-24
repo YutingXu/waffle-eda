@@ -7100,6 +7100,25 @@
    "target": "pour_polygons"
   },
   {
+   "action": "repour-force",
+   "commands": [
+    "repour-force"
+   ],
+   "labels": [
+    "Force repour all",
+    "Force repour all polygons"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "pour_polygons"
+  },
+  {
    "action": "repour-selected",
    "commands": [
     "repour-selected"
@@ -11522,10 +11541,10 @@
  ],
  "summary": {
   "command": 141,
-  "headless": 320,
+  "headless": 321,
   "interactive": 343,
   "missing": 0,
-  "tool": 179,
-  "total": 663
+  "tool": 180,
+  "total": 664
  }
 }

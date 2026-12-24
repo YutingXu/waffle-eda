@@ -112,7 +112,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-332 of 523 commands have a default key.
+333 of 524 commands have a default key.
 
 ### File
 
@@ -550,6 +550,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `Mod+Shift+F8` | Always |
 | Design rule check… | `T` `D` | Always |
 | Repour all polygons | `T` `G` `A` | On boards |
+| Force repour all polygons | `T` `G` `F` | On boards |
 | Slice polygon pour | `T` `G` `S` | On boards |
 | Combine selected polygons | `T` `G` `C` | On boards |
 | Subtract polygons from selected | `T` `G` `U` | On boards |
@@ -1354,7 +1355,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (270). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (271). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1671,6 +1672,7 @@ Only the commands this preset changes are listed (270). Everything else is as in
 | Previous design insight | — | |
 | Design rule check… | `Mod+K` `Mod+D` | Always |
 | Repour all polygons | — | |
+| Force repour all polygons | — | |
 | Slice polygon pour | — | |
 | Combine selected polygons | — | |
 | Subtract polygons from selected | — | |

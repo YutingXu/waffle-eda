@@ -362,7 +362,7 @@ const routingPcb={...pcb,tool:"route",interactive:true,canProperties:true};
 for(const [k,id] of [["Shift+R","route-conflict"],["*","layer-signal-next"/* Altium: * at any time on boards */],["2","route-via"],["3","route-width"],["4","route-via-size"],[".","route-arc-larger"],[",","route-arc-smaller"]])
   assert.equal(KM.resolve(k,routingPcb),id);
 assert.equal(KM.resolve("Space",{...pcb,tool:"route-diffpair",interactive:true}),"route-bend","diff pair routing is routing");
-assert.equal(KM.resolve("P I",pcb),"route-diffpair");assert.equal(KM.resolve("T G A",pcb),"repour");assert.equal(KM.resolve("3",sch),null);assert.equal(KM.resolve("Tab",{...pcb,tool:"route",interactive:true,canProperties:true}),"tool-properties");
+assert.equal(KM.resolve("P I",pcb),"route-diffpair");assert.equal(KM.resolve("T G A",pcb),"repour");assert.equal(KM.resolve("T G F",pcb),"repour-force");assert.equal(KM.resolve("3",sch),null);assert.equal(KM.resolve("Tab",{...pcb,tool:"route",interactive:true,canProperties:true}),"tool-properties");
 // When expressions.
 const w=KM.compileWhen("pcb && selection.count >= 2 && tool != route || (schematic && !placing)");
 assert.equal(w({kind:"pcb",selectionCount:2,tool:"select"}),true);assert.equal(w({kind:"pcb",selectionCount:1,tool:"select"}),false);

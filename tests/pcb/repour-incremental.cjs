@@ -275,4 +275,5 @@ async function main(){
   PP.reuse.journal(null);
   console.log("repour-incremental: "+steps+" steps byte-identical to a full repour; edits "+J(kinds)+"; reuse "+J(PP.reuse.stats));
 }
-require("../support/async-suite.cjs")(main);
+module.exports={board,edit,defs,rnd,pick,rect};
+if(require.main===module)require("../support/async-suite.cjs")(main);

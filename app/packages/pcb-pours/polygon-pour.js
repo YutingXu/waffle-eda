@@ -7969,8 +7969,9 @@ globalThis.WafflePolygonPour=(()=>{
   function releaseReuse(doc){
     const H=live.host;
     if(H?.doc?.()!==doc||!liveEnabled()||!canMirrorBoard(doc,H.project?.()))return;
-    for(const id of [...REUSE.byDocument.get(doc)?.keys()||[]])dropReuseEntry(id);
+    forgetReuse(doc);
   }
+  const forgetReuse=doc=>{for(const id of [...REUSE.byDocument.get(doc)?.keys()||[]])dropReuseEntry(id);};
   const journalOf=()=>REUSE.journal||globalThis.WaffleUndoStore||null;
   function reuseRun(doc,defs,options,connect){
     if(!REUSE.on||options.reuse===false||options.keyed||options.items||typeof options.clearanceFor==="function")return null;
@@ -8140,10 +8141,11 @@ globalThis.WafflePolygonPour=(()=>{
     const P=settings(p),regions=WaffleCopper.regions(doc),before=new Set(pourOrder(doc).filter(q=>q.id!==p.id&&settings(q).pourIndex<P.pourIndex).map(q=>q.id));
     return [...clearedArtwork(p,P.net,artworkOf(regions)),...regions.filter(r=>before.has(r.polygon))];
   }
-  // Whether Repour All would put a pour in the place of artwork it covers.
+  // The pours that would take the place of artwork their stored copper covers, once filled again.
   function replacesArtwork(doc,defs,options={}){
-    const pours=WaffleCopper.regions(doc),artwork=artworkOf(pours);
-    return artwork.length>0&&keptArtwork(doc,defs,options,pours,new Set(polygons(doc).map(p=>p.id))).length<artwork.length;
+    const pours=WaffleCopper.regions(doc),count=artworkOf(pours).length,ids=polygons(doc).map(p=>p.id);
+    const takes=ids=>keptArtwork(doc,defs,options,pours,new Set(ids)).length<count;
+    return count&&takes(ids)?ids.filter(id=>takes([id])):[];
   }
   // The earlier regions a pour may read, in pour order (its pourDependencies).
   function depRegions(deps,j,regionsOf){const out=[];for(const i of deps[j])for(const r of regionsOf[i]||[])out.push(r);return out;}
@@ -9048,11 +9050,10 @@ globalThis.WafflePolygonPour=(()=>{
   // While it runs, WafflePourAnim (pour-anim.js, when loaded) shows progress on the pours' outlines
   // and reveals each pour's copper as it is done; the commit stores exactly that copper.
   let pooled=null;
-  // Expected wall time of a Repour All: the last run's, else the pours' last solve times.
-  function expectMs(doc){
-    if(REUSE.last?.ms&&REUSE.last.doc===doc?.id)return REUSE.last.ms;
-    let ms=0;for(const p of polygons(doc)){const e=reuseEntry(doc,p.id);ms+=e?.stats?.ms||0;}
-    return ms||Infinity;
+  // Expected wall time of a run over the pours `ids`, from what each took last time (refills).
+  function expectMs(doc,ids,workers){
+    const book=refills(doc),ms=ids.map(id=>book[id]?.ms??Infinity);
+    return Math.max(...ms,ms.reduce((a,b)=>a+b,0)/workers);
   }
   // The fast, approximate copper of a pour (pour-preview.js: the pour predicate sampled on the screen's
   // pixel grid, under a pixel off at the current zoom) for the progress display only: the worker
@@ -9078,16 +9079,29 @@ globalThis.WafflePolygonPour=(()=>{
       }catch{/* display only */}
     }};
   }
-  // current() as steps: the signatures hashed in chunks.
-  function* currentSteps(doc,defs,options,keepBasis){
+  const UP_TO_DATE="Polygon pours are up to date. Force repour all fills them again.";
+  // The pours Repour All fills, in pour order: [] when all are current, null for every pour. They are
+  // the ones that do not read as current (stale, never poured, failed, unverified), the ones that take the
+  // place of artwork, and every later pour that may clear or sign copper one of these changes, where that
+  // copper is now or where it will be. So a pour left out keeps its inputs, its copper and its signature.
+  function* dueSteps(doc,defs,options,keepBasis){
     const d=doc?.pcbDrawing;
-    if(!d||d.sourceFill)return false;
-    if(!readableVersion(d))return false;
+    if(!d||d.sourceFill||!readableVersion(d))return null;
     const basis=yield* polygonBasisSteps(doc,defs,options,SLICE_CHUNK);
     keepBasis?.(basis);
     const sigs=yield* regionSignatureSteps(basis,d.pours||[],SLICE_CHUNK);
     yield* priorSignatureSteps(doc,defs,options,sigs,SLICE_CHUNK);
-    return !staleFromSignatures(doc,sigs).length&&!replacesArtwork(doc,defs,options);
+    const due=new Set([...staleFromSignatures(doc,sigs),...replacesArtwork(doc,defs,options)]);
+    if(!due.size)return [];
+    const list=polygons(doc),copper=new Map(list.map(p=>[p.id,[{bounds:clipBox(boxOf(outlineOf(p).flatMap(q=>[+q[0],+q[1]])),.01)}]]));
+    for(const r of d.pours||[])copper.get(r.polygon)?.push(r);
+    // A signature reads earlier copper from farther away than the pour clears it (signatureArea, pourDependencies).
+    const signs=({p,net,area},q)=>q.p.layer===p.layer&&!(net&&q.net===net)&&copper.get(q.p.id).some(r=>reachesArea(r,area));
+    const deps=pourDependencies(doc,defs,list,options,d.pours).map((clears,j)=>list.flatMap((q,i)=>i<j&&(clears.includes(i)||signs(basis[j],basis[i]))?[i]:[]));
+    forwardMarkPrerequisites(list,deps,p=>!due.has(p.id),i=>due.has(list[i].id),p=>due.add(p.id));
+    // Filling a pour removes its imported tracks, which any pour near them reads.
+    if(due.size===list.length||doc.items.some(i=>i.sourcePour!=null&&due.has(i.sourcePour)))return null;
+    return list.filter(p=>due.has(p.id)).map(p=>p.id);
   }
   // Verify stored artwork and fingerprint physical inputs while the worker
   // solves. A revision change discards the whole plan. New copper contributes
@@ -9137,33 +9151,43 @@ globalThis.WafflePolygonPour=(()=>{
       step:ms=>{const t=now();g=g||rest();let x;do x=g.next();while(!x.done&&now()-t<ms);if(x.done){g=null;return queue.length>0;}return true;}};
   }
   async function repourPooled(doc,defs,options,edit,info,pool,owned){
-    const H=live.host,A=globalThis.WafflePourAnim,token={};
-    // options.signal (settle(): fabrication outputs waiting for the fill): an abort stops the run, nothing is committed.
-    const signal=options.signal,stop=()=>stopRun(token.control);
+    const {signal,force,...asked}=options,H=live.host,A=globalThis.WafflePourAnim,token={};
+    // signal (settle(): fabrication outputs waiting for the fill): an abort stops the run, nothing is committed.
+    const stop=()=>stopRun(token.control);
     // A drag moves the copper as it goes, and Escape takes all of that back: the fill waits for its end.
     let rev=H.revision();const still=()=>owned()&&H.revision()===rev&&!H.drag?.()?.before;
     pooled=token;signal?.addEventListener?.("abort",stop,{once:true});
-    const t0=now(),w0=pool?.stats?.().workerMs||0,s0={...REUSE.stats};let main=0,restarts=0;
+    const t0=now(),w0=pool?.stats?.().workerMs||0,s0={...REUSE.stats};let main=0,restarts=0,showing=null;
     try{
-      // The stale check also prepares the commit's board inputs for this revision.
-      await yieldTurn();if(!owned())return;
-      rev=H.revision();let basis=null;
-      const rev0=rev,up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),still);
-      if(!owned())return;
-      if(up?.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
-      // This run fills every pour. A live refill beside it would fill them all twice, and its commit
-      // would start this run again: the live refill is stopped, none starts until this run is over
-      // (run(); a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
-      // from the copper replaced here.
-      if(!options.only){token.whole=doc;stopRun(live.running?.control);live.client?.cancel();live.client?.release();}
-      if(up)main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
-      info("Repouring polygon pours…");
-      let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
+      if(force)forgetReuse(doc);
       for(;;){
+        await yieldTurn();if(!owned())return;
         await H.afterWorkspaceGesture?.(()=>{});
         if(!owned())return;
-        const currentDefs=H.defs?.()||defs,opts={...options,project:H.project?.()||options.project};delete opts.signal;
-        const ahead=planAhead(doc,currentDefs,opts,basis);basis=null;
+        rev=H.revision();
+        const currentDefs=H.defs?.()||defs,opts={...asked,project:H.project?.()||options.project};
+        let basis=null;
+        if(!force){
+          // What there is to fill, on the board as it is at this start. It also prepares the commit's board inputs.
+          const up=await driveSlices(dueSteps(doc,currentDefs,opts,value=>{basis=value;}),still);
+          if(!owned())return;
+          if(!up||!still()){restarts++;continue;}
+          main+=up.main;
+          if(up.value&&!up.value.length){info(UP_TO_DATE);return;}
+          opts.only=asked.only||up.value||undefined;
+        }
+        // A live refill beside this run would fill the same pours twice, and its commit would start this
+        // run again: the live refill is stopped, none starts until this run is over (run(); a Save
+        // waits for this one: pendingSave). Where every pour is filled, the refill worker lets go of what
+        // it kept of them; else it keeps that: most of it is of pours that stay, and the next refill compares
+        // what it kept of the others with the board, as after Repour Selected.
+        if(!asked.only){token.whole=doc;stopRun(live.running?.control);live.client?.cancel();if(!opts.only)live.client?.release();}
+        if(showing==null){
+          info("Repouring polygon pours…");
+          const ids=opts.only||polygons(doc).map(p=>p.id);
+          showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids,estimateMs:expectMs(doc,ids,pool.size||1),token});}catch{/* display only */}
+        }
+        const ahead=planAhead(doc,currentDefs,opts,basis);
         token.control={};
         const result=await repourParallel(doc,currentDefs,{...opts,active:still,control:token.control,
           onSolving:(id,stage)=>{try{A?.solving?.(token,id,stage);}catch{/* display only */}},
@@ -9172,15 +9196,15 @@ globalThis.WafflePolygonPour=(()=>{
           preview:(id,job,task)=>previewFor(A,showing,doc,id,job,task,token)},pool);
         if(!owned())return;
         if(result)main+=result.stats.main;
-        if(!result||!still()){rev=H.revision();restarts++;continue;}
+        if(!result||!still()){restarts++;continue;}
         // What planAhead has not done yet, the signatures of the new copper, then the commit. The
         // canvas paths of pours done last are built by the first frame that shows them (pours in
         // view; others when they come into view).
         const pre=await driveSlices(ahead.rest(),still);
-        if(!pre){rev=H.revision();restarts++;continue;}
+        if(!pre){restarts++;continue;}
         main+=pre.main;
         const plan=await driveSlices(commitPlanSteps(doc,currentDefs,{...opts,result,boardSig:ahead.out.sig},SLICE_CHUNK,ahead.out.basis),still);
-        if(!plan||!still()){rev=H.revision();restarts++;continue;}
+        if(!plan||!still()){restarts++;continue;}
         main+=plan.main;
         const ta=now();let applied=null;
         edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
@@ -9248,11 +9272,11 @@ globalThis.WafflePolygonPour=(()=>{
     try{
       await yieldTurn();
       if(!still()){SPEC.stats.stopped++;return false;}
-      const up=await driveSlices(currentSteps(doc,defs,{project:H.project?.()}),still);
+      const up=await driveSlices(dueSteps(doc,defs,{project:H.project?.()}),still);
       if(!up||!still()){SPEC.stats.stopped++;return false;}
-      if(up.value){SPEC.stats.skippedFresh++;return false;}
+      if(up.value&&!up.value.length){SPEC.stats.skippedFresh++;return false;}
       SPEC.stats.started++;
-      const r=await repourParallel(doc,defs,{project:H.project?.(),active:still,control:run,concurrency:1,speculative:true},pool);
+      const r=await repourParallel(doc,defs,{project:H.project?.(),only:up.value||undefined,active:still,control:run,concurrency:1,speculative:true},pool);
       if(r)SPEC.stats.completed++;else SPEC.stats.stopped++;
       return !!r;
     }catch{SPEC.stats.stopped++;return false;}
@@ -9477,12 +9501,13 @@ globalThis.WafflePolygonPour=(()=>{
   function current(doc,defs,options){
     const d=doc?.pcbDrawing, report=inspectCopper(doc,defs,options);
     return !!d&&!report.source&&(report.state==="none"||report.state==="current")&&
-      !report.stale.length&&!replacesArtwork(doc,defs,options);
+      !report.stale.length&&!replacesArtwork(doc,defs,options).length;
   }
-  // The editor's Repour All (Tools › Polygon pours): one undo step, none when nothing would change.
   // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
   // pours it fills (those named, else every pour) and the board's poured copper with its signatures.
   const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
+  // The editor's Repour All (Tools › Polygon pours): one undo step, none when nothing would change. It fills
+  // the pours that are due (dueSteps); options.only: these; options.force (Force Repour All): every pour, solved afresh.
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     // An edit can restart the solver. A different draft or document cannot inherit the request.
@@ -9510,10 +9535,11 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return start();
     }
-    if(current(doc,defs,options))return info("Polygon pours are up to date");
-    specOnChange();
+    const {force,...asked}=options,due=force?null:drain(dueSteps(doc,defs,asked));
+    if(due&&!due.length)return info(UP_TO_DATE);
+    specOnChange();if(force)forgetReuse(doc);
     const t0=now(),s0={...REUSE.stats};let res=null;
-    edit(()=>{res=apply(doc,defs,options);});restamp(doc,res?.stats?.reuseSeq);
+    edit(()=>{res=apply(doc,defs,{...asked,only:asked.only||due||undefined});});restamp(doc,res?.stats?.reuseSeq);
     const ms=now()-t0;REUSE.last={ms,main:ms,worker:0,solved:REUSE.stats.solved-s0.solved,inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,joined:0,at:Date.now()};
     info(repouredText(res,"Polygon pours repoured"));
     return res;
@@ -10960,7 +10986,7 @@ globalThis.WafflePolygonPour=(()=>{
       globalThis.WafflePrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
     }catch{/* no preferences */}
     try{
-      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
+      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour-force",scope:"pcb"});
       globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}

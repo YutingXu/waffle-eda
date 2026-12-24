@@ -8,7 +8,7 @@
 //   wire / label  Select Net, Highlight Net, Split Wire, Find Similar, Cross Probe (schematic)
 //   track / net   Select Net, Highlight Net, Length Tune, Net Properties, Delete Net Copper, Constraints
 //   via / pad     Properties, Via Stack, Select Net, Highlight Net, Via Fence
-//   pour          Repour (this pour), Repour All, Edit Outline, Pour Properties, Polygon Manager, Live Pours
+//   pour          Repour (this pour), Repour All, Force Repour All, Edit Outline, Pour Properties, Polygon Manager, Live Pours
 //   DRC marker    Fix, Explain, Ignore Until Next Check, Waive… (saved with the board), Show in Messages, Rules
 //   empty canvas  Paste, Place ▸, View ▸ (with the overlay toggles checked), Select All
 //   every object and the canvas end with Add Comment (Annotate mode's composer on what was clicked)
@@ -155,6 +155,7 @@ globalThis.WaffleContextMenu = (() => {
     pour: [
       ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour this pour"), run:repourThis}],
       ["Repour all", "repour", {kind:"pcb"}],
+      ["Force repour all", "repour-force", {kind:"pcb"}],
       EDIT_OUTLINE,
       ["Pour properties…", "polygon-pour", {kind:"pcb", borrowed:true, when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,

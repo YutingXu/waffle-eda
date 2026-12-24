@@ -270,9 +270,10 @@ async function main() {
   await settle("redo", true);
   assert.equal(height(),11);
 
-  // Repour All fills every pour itself: the live refill under way stops, none runs beside it, a Save
-  // waits for it, and the refill worker keeps its mirror but none of its pours' sessions.
-  {
+  // Repour All fills the pours itself: the live refill under way stops, none runs beside it, and a Save
+  // waits for it. The refill worker keeps its mirror, and its pours' sessions where only the stale pours
+  // were filled (the first run: the bottom pour is current). Force Repour All lets go of the sessions.
+  for (const force of [false, true]) {
     const before = commits, asked = requests, released = releases, stamp = P.reuse.last;
     holdResult = true;
     move(12);
@@ -281,13 +282,15 @@ async function main() {
     assert.ok(asking > asked, "the live refill was asked for");
     const said = [];
     let beside = null;
-    const run = P.repour(board, defs, {project}, fn => {beside = requests - asking;host.edit(fn);}, message => said.push(message));
-    await until(() => releases > released, "Repour All releases the refill worker's sessions");
+    const run = P.repour(board, defs, {project, force}, fn => {beside = requests - asking;host.edit(fn);}, message => said.push(message));
+    await until(() => said.length, "the run has begun");
+    assert.equal(releases - released, force ? 1 : 0, "only Force Repour All releases the refill worker's sessions");
     const saving = P.live.pendingSave(board);
     assert.ok(saving, "Save waits while Repour All fills the board");
     holdResult = false;
     held(); held = null;
-    await run;
+    const filled = Object.keys((await run).stats.polygons);
+    assert.deepEqual(filled, force ? ["top", "bottom", "second"] : ["top", "second"], "the pours filled");
     assert.equal(commits, before, "the stopped live refill commits nothing");
     assert.notEqual(P.reuse.last, stamp);
     assert.equal(P.reuse.last.restarts, 0, "Repour All runs once");
@@ -295,15 +298,21 @@ async function main() {
     await saving;
     assert.equal(beside, 0, "no live refill ran beside it");
     await settle("Repour All in place of a live refill", true);
-    // The next edit fills exactly from the mirror, the released sessions prepared again.
+    // The next edit fills exactly from the mirror: released sessions are prepared again, kept ones go on.
     move(11);
     await settle("the first edit after Repour All", true);
     assert.equal(workers, 1, "the refill worker stays");
     const prepared = Object.values(P.live.last.polygons || {}).map(st => st.preparedItems?.full);
-    assert.ok(prepared.length && prepared.every(full => full === "first"), "the refill worker let go of its sessions: " + prepared);
+    assert.ok(prepared.length && prepared.every(full => (full === "first") === force), "the sessions kept or let go: " + prepared);
   }
+  // Repour All straight after an edit: the sessions kept are of the board before it.
+  move(12);
+  await P.repour(board, defs, {project}, host.edit, () => {});
+  await settle("Repour All before the edit's live refill", true);
+  move(11);
+  await settle("the edit after that", true);
 
-  // A Repour All of every pour that ends without storing its copper (its commit is refused here): a
+  // A Repour All that ends without storing its copper (its commit is refused here): a
   // Save waits on it alone, with no live refill under way or due, and the live refill it held back
   // runs when it is over.
   {

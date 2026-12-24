@@ -16,6 +16,7 @@ globalThis.WafflePaletteWords = Object.freeze({
     "polygon-pour": "zone copper pour ground plane fill gnd pour flood polygon area",
     "pcb-pour-cutout": "polygon pour cutout void copper exclusion hole zone cutout",
     "repour": "refill zones fill zones repour copper pours rebuild polygons",
+    "repour-force": "force repour refill every zone rebuild all polygons from scratch",
     "pour-manager": "pours manager list all pours polygons",
     "polygon-slice": "slice polygon split pour cut copper zone divide",
     "polygon-combine": "combine polygons merge union join pours zones",

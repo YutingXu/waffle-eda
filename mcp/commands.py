@@ -603,7 +603,7 @@ COVERAGE = {
     "delete-net-copper": (T, "delete_items"), "drc-fix": I("suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc."),
     "drc-explain": I(VIEW + " Violations and their measurements come from run_drc."), "drc-ignore": I(VIEW + " Checks run with run_drc."),
     "drc-waive": (T, "waive"),  # unified checks: check lists the problem keys, waive records the sign-off
-    "drc-waivers": (T, "drc_waivers"), "repour-selected": (T, "pour_polygons"),
+    "drc-waivers": (T, "drc_waivers"), "repour-force": (T, "pour_polygons"), "repour-selected": (T, "pour_polygons"),
     # keyboard-only
     "select": I(CURSOR), "select-at-pointer": I(CURSOR), "place-at-pointer": I(CURSOR), "cursor-step": I(CURSOR), "tool-properties": I(CURSOR),
     "keep-routing": I(LIVE_ROUTE), "start-wire": (T, "add_wire"),

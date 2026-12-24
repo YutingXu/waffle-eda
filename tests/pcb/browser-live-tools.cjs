@@ -385,7 +385,7 @@ module.exports = async function liveTools(browser) {
     await setup([], [], "schematic"); await act("via"); assert.match(await status(), /^Open a board layout first/); assert.equal(await tool(), "select");
   });
   // Every board tool, on a key of its own with no condition, as a person can give a command one.
-  const BOARD_TOOLS = ["via", "route-diffpair", "route-bus", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "polygon-pour", "repour", "via-fence", "fence-edge", "fence-regenerate",
+  const BOARD_TOOLS = ["via", "route-diffpair", "route-bus", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "polygon-pour", "repour", "repour-force", "via-fence", "fence-edge", "fence-regenerate",
     "arrange-board", "arrange-room", "arrange-rect", "autoplace-proposal", "plan-power-planes", "designators-place", "teardrops", "autoroute-all", "unroute-all", "fanout", "logo", "waffle-icon", "room-move", "rooms-fit", "rooms-show", "room-delete", "room-replicate"];
   const onKey = action => inPage(a => { globalThis.boardKey?.dispose(); globalThis.boardKey = WaffleKeymap.registerCommand({id:"test:board-tool", title:"Board tool", action:a, defaultKeys:["F7"]}); }, action);
   const front = () => inPage(() => ({kind:WaffleNavHost.doc().kind, id:WaffleNavHost.currentId(), tool:WaffleNavHost.tool(), open:document.querySelectorAll("dialog[open], .ui-tool").length}));

@@ -607,7 +607,7 @@ async function pooled() {
     WaffleLayers.readProject(b.p);
     PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(host);
     await PP.repour(b.d, b.defs, {project:b.p}, host.edit, host.info);
-    assert.deepEqual([host.history, host.infos], [0, ["Polygon pours are up to date"]]);
+    assert.deepEqual([host.history, host.infos], [0, ["Polygon pours are up to date. Force repour all fills them again."]]);
   }
   // Undo can replace the project while Repour All yields before its first signature check.
   {
@@ -660,7 +660,7 @@ async function pooled() {
     const jobs = pool.jobs;
     said = [];
     await repour();
-    assert.ok(said.includes(fresh ? "Polygon pours are up to date" : "Polygon pours repoured"), said.join("; "));
+    assert.match(said.at(-1), fresh ? /^Polygon pours are up to date/ : /^Polygon pours repoured$/, said.join("; "));
     assert.equal(json(H.doc()), expected(p), name);
     assert.equal(pool.jobs === jobs, !!fresh, name + ": worker use");
   }

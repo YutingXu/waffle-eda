@@ -319,9 +319,9 @@ globalThis.WafflePolygonPourUI=(()=>{
     return dlg;
   }
 
-  // Place a new pour or edit the selected one. Repour All commits a single undo step.
+  // Place a new pour or edit the selected one. Repour All and Force Repour All each commit a single undo step.
   function command(action, {doc, defs, project, edit, info}, selected, layer) {
-    if (action === "repour") return repour(doc, defs, {project}, fn => edit(fn, undefined, () => repourHint(doc)), info);
+    if (action === "repour" || action === "repour-force") return repour(doc, defs, {project, force: action === "repour-force"}, fn => edit(fn, undefined, () => repourHint(doc)), info);
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDrawUI;
     if (draw?.drawPour) { draw.drawPour(); return; }

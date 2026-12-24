@@ -6,7 +6,7 @@
 //            reason and Retry, Shelved, Not Poured, Cutout), copper area, islands (dead ones
 //            counted) and the last refill this session. Click a row: the pour is selected on the
 //            board and zoomed to; a pour selected on the board highlights its row.
-//   Bulk     Repour All, Repour Stale, Repour Selected, Shelve All, Restore All.
+//   Bulk     Repour All (the pours that are not current), Force Repour All (every pour), Repour Selected, Shelve All, Restore All.
 //   Pour     the selected pour's settings, each change one undo step: name, net, layer, clearance,
 //            connect style, fill mode (Solid, Hatched, None (Outlines Only)), Remove Dead Copper,
 //            Remove Islands Less Than (area), Remove Necks Less Than (width), arc approximation,
@@ -25,7 +25,7 @@ globalThis.WafflePourManagerUI = (() => {
   const t = I18N.define({
     "pours.title": "Pours",
     "pours.repour_all": "Repour All",
-    "pours.repour_stale": "Repour Stale",
+    "pours.repour_force": "Force Repour All",
     "pours.repour_selected": "Repour Selected",
     "pours.shelve_all": "Shelve All",
     "pours.restore_all": "Restore All",
@@ -114,11 +114,11 @@ globalThis.WafflePourManagerUI = (() => {
     panel = el("section", null, "panel panel-pours", {"aria-label": t("pours.title"), "data-no-cut-tooltip": ""}); panel.hidden = true;
     const count = el("p", "", "pm-count");
     const bulk = el("div", null, "pm-bulk", {role: "toolbar", "aria-label": t("pours.list")});
-    const all = btn(t("pours.repour_all"), () => doRepour(null)), stale = btn(t("pours.repour_stale"), () => doRepour(rowsNow.filter(r => r.state === "stale" || r.state === "unpoured" || r.state === "failed").map(r => r.id)));
+    const all = btn(t("pours.repour_all"), () => doRepour(null)), force = btn(t("pours.repour_force"), () => doRepour(null, true));
     const sel = btn(t("pours.repour_selected"), () => doRepour([...selected])), shelveAll = btn(t("pours.shelve_all"), () => doShelve(null, true)), restoreAll = btn(t("pours.restore_all"), () => doShelve(null, false));
     const more = btn(t("pours.more"));
     more.setAttribute("aria-label", t("pours.more_bulk"));
-    bulk.append(all, G.WaffleNavCommon.actionMenu(more, [stale, sel, shelveAll, restoreAll]));
+    bulk.append(all, G.WaffleNavCommon.actionMenu(more, [force, sel, shelveAll, restoreAll]));
     const list = el("div", null, "ui-list pm-options", {role: "listbox", "aria-label": t("pours.list"), "aria-multiselectable": "true", tabindex: "0"});
     const empty = el("p", "", "ui-empty pm-empty", {role: "status"}), scroll = el("div", null, "pm-list pane-scroll");
     scroll.append(list, empty);
@@ -126,7 +126,7 @@ globalThis.WafflePourManagerUI = (() => {
     const status = el("p", "", "pm-status", {role: "status"});
     panel.append(count, bulk, scroll, detail, status);
     dock.append(panel);
-    ui = {count, list, empty, detail, status, all, stale, sel, shelveAll, restoreAll};
+    ui = {count, list, empty, detail, status, all, force, sel, shelveAll, restoreAll};
     list.addEventListener("keydown", keys);
     const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", action: "pour-manager", scope: "pcb"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
@@ -140,7 +140,7 @@ globalThis.WafflePourManagerUI = (() => {
     const touched = [];
     try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
-  async function doRepour(ids) {
+  async function doRepour(ids, force) {
     if (busy) return;
     if (ids && !ids.length) { say(t("pours.said.nothing"), true); return; }
     busy = true;
@@ -150,7 +150,7 @@ globalThis.WafflePourManagerUI = (() => {
       host.settle?.();
       if (!P.polygons(doc).length) fail("This board has no poured polygons (shelved and cutout polygons do not pour).");
       const only = ids ? affected(doc, ids) : undefined;
-      const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
+      const r = await P.repour(doc, host.defs(), {project: host.project(), only, force}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
       if (!r) return;
       say(t("pours.said.repoured", {n: Object.keys(r?.stats?.polygons || {}).length, ms: Date.now() - t0}) + (r.failed?.length ? " " + r.failed.length + " failed." : ""));
     } catch (e) { say(e.message, true); } finally { busy = false; paint(); }
@@ -238,10 +238,9 @@ globalThis.WafflePourManagerUI = (() => {
       if (n) summary.push(t("pours." + state + "_count", {n}));
     }
     ui.count.textContent = summary.join(" · ");
-    ui.stale.disabled = !rowsNow.some(r => r.state === "stale" || r.state === "unpoured" || r.state === "failed");
     ui.shelveAll.disabled = !rowsNow.some(r => !r.cutout && r.enabled);
     ui.restoreAll.disabled = !rowsNow.some(r => !r.enabled);
-    ui.all.disabled = !rowsNow.some(r => !r.cutout && r.enabled);
+    ui.all.disabled = ui.force.disabled = !rowsNow.some(r => !r.cutout && r.enabled);
     syncSelection();
     paintDetail();
     if (keep) (rowsNow.length ? ui.list : panel.closest(".dock-group")?.querySelector('[data-dock-tab="pours"]'))?.focus({preventScroll: true});

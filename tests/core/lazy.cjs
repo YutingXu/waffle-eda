@@ -91,7 +91,7 @@ for (const a of L.actions()) for (const kind of ["schematic", "pcb"]) for (const
 for (const a of ["bom", "fab", "drc", "erc", "compare", "export", "teardrops", "extensions", "view-config", "stackup"]) assert.ok(menuActions.has(a) && L.forAction(a, "pcb"), a);
 assert.equal(L.forAction("route", "schematic"), null, "schematic wires need no router");
 assert.deepEqual(L.forAction("route", "pcb"), ["WaffleRouter"], "interactive routing uses its own JavaScript solver");
-for (const a of ["repour", "repour-selected", "drc", "connectivity"])
+for (const a of ["repour", "repour-force", "repour-selected", "drc", "connectivity"])
   assert.ok(L.forAction(a, "pcb").includes("WaffleEngine"), a + " requests its board kernel");
 assert.equal(L.forAction("select", "pcb"), null);
 // Design Review's Board connectivity dialog reads the solver's result (ctx.connections), so it loads the solver.

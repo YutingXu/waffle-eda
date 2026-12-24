@@ -708,7 +708,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleSupportPlaceUI"], "place-decoupling", "place-terminations", "place-support");
   on(["WaffleLibrary"], "component-new");
   on(["WaffleECOView"], "sync-settings");
-  on(["WaffleRules"], "repour", "repour-selected");
+  on(["WaffleRules"], "repour", "repour-force", "repour-selected");
   on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");
   on(["WaffleLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
   // Symbol Wizard (symbol-wizard.js, and its dialog symbol-wizard-ui.js): a symbol from a datasheet pin table.
@@ -747,7 +747,7 @@ globalThis.WaffleLazy = (() => {
     "save":"save","save-all":"save","save-as":"save","save-project-zip":"save",
     "open":"project","new":"project","drc":"drc","erc":"erc","connectivity":"connectivity","review-changes":"history",
     "import-altium":"import","import-dxf":"import","import-stackup":"import","import-rules":"import","export-dxf":"export","export":"export",
-    "repour":"pours","repour-selected":"pours","polygon-pour":"pours","pcb-pour-cutout":"pours","polygon-slice":"pours","polygon-combine":"pours","polygon-subtract":"pours","undo":"history","redo":"history",
+    "repour":"pours","repour-force":"pours","repour-selected":"pours","polygon-pour":"pours","pcb-pour-cutout":"pours","polygon-slice":"pours","polygon-combine":"pours","polygon-subtract":"pours","undo":"history","redo":"history",
     "view-3d":"3d","view-2d":"3d","panelize":"panel","mcp":"automation","preferences":"settings","preferences-page":"settings"
   };
   function diagnosticAction(action,kind) {
@@ -939,7 +939,7 @@ globalThis.WaffleLazy = (() => {
     if (!v) return null;
     const names = Array.isArray(v) ? v : v[kind];
     // Board commands that use these kernels opt in. Interactive routing uses its own JS search.
-    if (kind === "pcb" && ["repour", "repour-selected", "drc", "connectivity"].includes(action) && engineAllowed()) return [...(names || []), "WaffleEngine"];
+    if (kind === "pcb" && ["repour", "repour-force", "repour-selected", "drc", "connectivity"].includes(action) && engineAllowed()) return [...(names || []), "WaffleEngine"];
     return names?.length ? names : null;
   }
   // Modules model.validate() consults for project fields, so opened files validate fully.

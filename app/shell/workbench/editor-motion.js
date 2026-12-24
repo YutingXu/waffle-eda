@@ -619,7 +619,7 @@ globalThis.WaffleMotion = (() => {
 
   // Actions that change the picture wholesale cross-fade (editor.js act() calls action(a) first).
   const REVEAL = new Map([
-    ["flip-board", "base"], ["toggle-unrouted", "fast"], ["drc", "base"], ["drc-clear", "fast"], ["repour", "base"],
+    ["flip-board", "base"], ["toggle-unrouted", "fast"], ["drc", "base"], ["drc-clear", "fast"], ["repour", "base"], ["repour-force", "base"],
   ]);
   function action(a) { const k = REVEAL.get(a); if (k && H) reveal(duration(k)); }
 
