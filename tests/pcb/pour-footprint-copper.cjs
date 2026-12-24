@@ -25,6 +25,7 @@ const PARTS = {
   circle: {shapes: [{kind: "circle", layer: "Top", x: 1, y: 0, r: .8, width: .3}], at: [[1.8, 0]], net: "A"},
   apart: {shapes: [region(rect(2, -.4, 3, .4))], at: [[2.5, 0]], net: null},
   behind: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Bottom"})], at: [[2.5, 0]], net: null, layer: "Bottom"},
+  multi: {shapes: [line([[0, 0], [0, 4]], {layer: "Multi"})], at: [], net: "A"}, // (a pour does not read it)
   drilled: {pads: [pad("1", 0, 0, {layer: "Multi", shape: "round", w: 3, h: 3, drill: 2})], shapes: [region(rect(-.2, -.2, .2, .2))], at: [[0, 0]], net: null},
   tie: {footprint: {netTie: true, netTieGroups: [["1", "2"]]}, pads: [pad("1", 0, 0), pad("2", 4, 0)], shapes: [line([[0, 0], [4, 0]])], at: [[2, 0]], net: "A", nets: {1: "A", 2: "B"}, tie: true},
 };
@@ -47,6 +48,7 @@ const nets = b => WaffleRules.kit.extract(b.doc, b.defs, {project: b.project, co
 test("a pour of a pad's net joins the pad's own tab, a pour of another net clears it, and the design rules agree", () => {
   for (const kind of Object.keys(PARTS)) for (const angle of [0, 30]) {
     const k = PARTS[kind], what = [kind, angle].join(" ");
+    if (!k.at.length) continue;
     for (const net of ["A", "OTHER"]) {
       const b = board(kind, net, angle);
       fill(b);
@@ -70,6 +72,12 @@ test("copper from before reads stale round a pad's own tab only", () => {
     const b = board("tab", net);fill(b);
     b.doc.pcbDrawing.pourSignatures = {pour: before[net]};b.doc.items[0].copperBasis.inputs = before[net];
     assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), net === "A" ? ["pour"] : [], net);
+  }
+  // The net of a Multi shape changes no pour's copper: the signature stands as it was before.
+  const multi = {Top: "5:ee62370008b3b0a2", Bottom: "5:6ca2c847d074dbc3"};
+  for (const layer of ["Top", "Bottom"]) {
+    const b = board("multi", "A");b.doc.items[0].layer = layer;fill(b);
+    assert.equal(b.doc.pcbDrawing.pourSignatures.pour, multi[layer], "a Multi line on the pad, poured on " + layer);
   }
 });
 

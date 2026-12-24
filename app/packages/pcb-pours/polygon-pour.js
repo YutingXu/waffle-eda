@@ -7587,7 +7587,7 @@ globalThis.WafflePolygonPour=(()=>{
       const net=b.net||"",S=sumOf(),add=value=>{const w=[];h.record(value,w);sumAdd(S,wordsTerm(w),1);};
       let gap=b.regionGap;
       for(const list of rows.values())for(const t of list){
-        if(t.layer!==b.p.layer&&t.layer!=="Multi"||missesSignatureArea(t.box,0,b.area))continue;
+        if(t.layer!==b.p.layer||missesSignatureArea(t.box,0,b.area))continue; // (a pour reads no Multi shape as copper)
         if(!t.shape){
           add(t.value);
           if(b.regionGap&&t.ink)add(["gap",b.regionGap(t.source.net||"","text",t.source,t.parent,t.ink.corners[0],t.ink.corners)]);
