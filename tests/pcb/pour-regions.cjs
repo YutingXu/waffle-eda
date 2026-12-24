@@ -24,15 +24,17 @@ const withCore = (core, f) => { const e = globalThis.WaffleEngine; globalThis.Wa
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], copy = v => JSON.parse(JSON.stringify(v));
 const pour = (id, layer, fields = {}, points = rect(2, 2, 58, 38)) => P.make(points, {id, layer, net: "GND", clearance: .2, removeDeadCopper: false, ...fields});
 const via = (id, x, y, net = "GND") => ({id, kind: "via", layer: "Multi", x, y, net, drill: .3, diameter: .6});
-// 60 x 40 mm, four copper layers, cut at x = 15 and x = 45 (or along `lines`); the middle holds Inner 1 and Inner 2 alone.
-function board(items, {outline = rect(0, 0, 60, 40), lines = [[[15, 0], [15, 40]], [[45, 0], [45, 40]]], flexAt = [[30, 10]], holds = ["Inner 1", "Inner 2"]} = {}) {
+// 60 x 40 mm, four copper layers, cut at x = 15 and x = 45 (or along `lines`, or into the rings `stored`); the middle
+// holds Inner 1 and Inner 2 alone.
+function board(items, {outline = rect(0, 0, 60, 40), stored, lines = [[[15, 0], [15, 40]], [[45, 0], [45, 40]]], flexAt = [[30, 10]], holds = ["Inner 1", "Inner 2"]} = {}) {
   const p = A.project("Rigid-flex"), d = p.documents.find(x => x.kind === "pcb"), s = S.preset(4);
   delete s.derived;
   for (const l of s.layers) if (l.type === "Plane") l.type = "Signal";
   d.outline = outline; d.items = items;
   s.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(holds, s.layers.filter(S.isCopper))}];
   d.stackup = copy(s);
-  for (const [a, b] of lines) assert.ok(RF.splitRegion(d, {a, b}).ok);
+  if (stored) { d.stackup.regions = stored.map((points, k) => ({id: "r" + k, name: "Region " + k, stack: "main", points: copy(points)})); S.touch(d); }
+  else for (const [a, b] of lines) assert.ok(RF.splitRegion(d, {a, b}).ok);
   for (const at of flexAt) RF.assignStack(d, RF.regionsResolved(d).regionAt(at).id, "flex");
   return {p, d, defs: new Map(p.library.map(x => [x.id, x]))};
 }
@@ -81,26 +83,40 @@ for (const [name, core] of cores) withCore(core, () => {
     assert.deepEqual([of(b, "in").length, of(b, "in")[0].count], [1, 1]);
     near(area(of(b, "in")), 56 * 36, 1e-6, "Inner 1 over six regions");
   }
-  // ---- a cut across a notch leaves an edge that runs out and back over itself: no end of the layer
-  for (const outline of [[[0, 0], [25, 0], [25, 6], [33, 6], [33, 0], [60, 0], [60, 40], [0, 40]], [[0, 40], [60, 40], [60, 0], [33, 0], [33, 6], [25, 6], [25, 0], [0, 0]]]) {
-    const b = board([pour("top", "Top", {boardClearance: 1}, rect(-1, -1, 61, 41))], {outline, lines: [[[0, 3], [60, 3]]], flexAt: [[50, 1]]});
+  // ---- a cut across a notch, split now and as versions up to 0.8.8 stored it: those regions hold edges that run out
+  //      and back over themselves, which are no end of the layer
+  const notched = [[0, 0], [25, 0], [25, 6], [33, 6], [33, 0], [60, 0], [60, 40], [0, 40]], turned = copy(notched).reverse();
+  for (const [outline, stored] of [[notched], [turned], [turned, [[[0, 3], [0, 40], [60, 40], [60, 3]], [[60, 3], [60, 0], [33, 0], [33, 3], [0, 3]], [[25, 3], [25, 0], [0, 0], [0, 3]], [[33, 3], [33, 6], [25, 6], [25, 3], [0, 3]]]]]) {
+    const b = board([pour("top", "Top", {boardClearance: 1}, rect(-1, -1, 61, 41))], {outline, stored, lines: [[[0, 3], [60, 3]]], flexAt: [[50, 1]]});
     assert.equal(fill(b).stats.polygons.top.warning, undefined, "regions that hold every part of the board once leave nothing open");
     // The board without its right foot, 1 mm from every edge: the notch's corners are the only round ones.
     const left = {p: b.p, defs: b.defs, d: {...b.d, stackup: undefined, pcbDrawing: undefined, outline: [[0, 0], [25, 0], [25, 6], [33, 6], [33, 3], [60, 3], [60, 40], [0, 40]]}};
     fill(left);
     near(area(of(b, "top")), area(of(left, "top")), .01, name + ": the copper beside the notch stays");
   }
-  // ---- a slanted cut past a notch's corner: the edges that run out and back over themselves are rounded apart
-  for (const [y0, y1] of [[8, 14], [1, 20], [2, 24], [14.2, 8.2]]) for (const turn of [false, true]) {
+  // ---- a slanted cut past a notch's corner, split now and as versions up to 0.8.8 stored it: there the edges that run
+  //      out and back over themselves are rounded apart
+  const slanted = [[8, 14], [1, 20], [2, 24], [14.2, 8.2]].flatMap(([y0, y1]) => [[y0, y1, false], [y0, y1, true]]);
+  slanted.push([1, 20, false, [[[34.7368421053, 12], [22, 12], [22, 40], [0, 40], [0, 1]], [[0, 1], [0, 0], [60, 0], [60, 20]], [[60, 20], [60, 40], [40, 40], [40, 13.6666666667], [0, 1]], [[40, 13.6666666667], [40, 12], [34.7368421053, 12], [0, 1]]]],
+    [8, 14, false, [[[40, 12], [22, 12], [22, 40], [0, 40], [0, 8]], [[0, 8], [0, 0], [60, 0], [60, 14]], [[60, 14], [60, 40], [40, 40], [40, 12], [0, 8]]]]);
+  for (const [y0, y1, turn, stored] of slanted) {
     const at = x => y0 + (y1 - y0) * x / 60, arm = y1 > y0 ? 50 : 10, right = arm === 50, way = ring => turn ? ring.reverse() : ring;
-    const outline = way([[0, 0], [60, 0], [60, 40], [40, 40], [40, 12], [22, 12], [22, 40], [0, 40]]), what = `${name}: a cut from ${y0} to ${y1}${turn ? ", outline reversed" : ""}`;
-    const b = board([pour("top", "Top", {boardClearance: .3}, rect(0, 0, 60, 40))], {outline, lines: [[[0, y0], [60, y1]]], flexAt: [[arm, 30]]});
+    const outline = way([[0, 0], [60, 0], [60, 40], [40, 40], [40, 12], [22, 12], [22, 40], [0, 40]]), what = `${name}: a cut from ${y0} to ${y1}${turn ? ", outline reversed" : ""}${stored ? ", as stored before" : ""}`;
+    const b = board([pour("top", "Top", {boardClearance: .3}, rect(0, 0, 60, 40))], {outline, stored, lines: [[[0, y0], [60, y1]]], flexAt: [[arm, 30]]});
     assert.equal(fill(b).stats.polygons.top.warning, undefined, what);
     assert.equal(of(b, "top").length, 1, what + ": one piece over the regions that hold Top");
     const left = {p: b.p, defs: b.defs, d: {...b.d, stackup: undefined, pcbDrawing: undefined,
       outline: right ? [[0, 0], [60, 0], [60, y1], [40, at(40)], [40, 12], [22, 12], [22, 40], [0, 40]] : [[0, 0], [60, 0], [60, 40], [40, 40], [40, 12], [22, 12], [22, at(22)], [0, y0]]}};
     fill(left);
     near(area(of(b, "top")), area(of(left, "top")), .01, what);
+  }
+  // ---- two pours that mirror each other on a board drawn around the origin: each has its own end of the layer
+  for (const fields of [{}, {boardClearance: .5}]) for (const side of [1, -1]) {
+    const right = rect(5, -10, 20, 10), left = right.map(([x, y]) => [-x, side * y]);
+    const b = board([pour("left", "Top", fields, left), pour("right", "Top", {...fields, pourIndex: 1}, right)], {outline: rect(-30, -20, 30, 20), lines: [[[0, -20], [0, 20]]], flexAt: [[20, 0]]});
+    fill(b);
+    assert.deepEqual([area(of(b, "right")), of(b, "right").length], [0, 0], name + ": no copper where the board has no Top");
+    near(area(of(b, "left")), 300, 1e-6, name + ": the pour at the other side is whole");
   }
   // ---- a cutout beside the pour's own box: the board clearance holds from it as from one inside the box
   for (const fields of [{}, {neckWidth: .3}, {fillMode: "outline", hatchWidth: .4}]) {
@@ -191,6 +207,16 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   RF.assignStack(b.d, RF.regionsResolved(b.d).regionAt([30, 10]).id, "main");
   assert.deepEqual(stale(b), ["apart", "left", "top"], "the region gets the full stack");
   fill(b); near(area(of(b, "top")), 56 * 36, 1e-6, "and its copper");
+  // A border moved to its mirrored place, or from 0 to 2: every number that changes does so in its top bits alone.
+  for (const [from, to] of [[-10, 10], [10, -10], [0, 2]]) {
+    const c = board([pour("top", "Top", {}, rect(-28, -18, 28, 18))], {outline: rect(-30, -20, 30, 20), lines: [[[from, -20], [from, 20]]], flexAt: [[25, 0]]});
+    fill(c);
+    for (const g of c.d.stackup.regions) for (const q of g.points) if (q[0] === from) q[0] = to;
+    S.touch(c.d);
+    assert.deepEqual(stale(c), ["top"], `a border from ${from} to ${to}`);
+    P.apply(c.d, c.defs, {project: c.p});
+    near(area(of(c, "top")), (28 + to) * 36, .02, "Repour All follows it");
+  }
   console.log("ok - copper reads stale where the regions change it, and nowhere else");
 }
 

@@ -4068,8 +4068,8 @@ globalThis.WafflePolygonPour=(()=>{
   // outline and the cutouts end it for every layer. splitBoard: the stored stack may hold such regions.
   const filled=v=>v!=null&&!(Array.isArray(v)&&!v.length),splitBoard=doc=>filled(doc?.stackup?.substacks)&&filled(doc.stackup.regions);
   const signedEnds=ends=>ends&&(ends.error||ends.signed);
-  // A region's ring without the edges that run out and back over themselves. A split line that passes the corner of a
-  // notch leaves such a pair in a region beside it, on the line and rounded apart: no layer ends there.
+  // A region's ring without the edges that run out and back over themselves: no layer ends there. A board split by an
+  // earlier version (0.8.8 and before) holds them where the split line passes a notch, rounded apart when it is slanted.
   function plainRing(ring){
     const q=[...ring];
     for(let i=0,left=q.length;left&&q.length>3;){
@@ -4081,8 +4081,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The answer `asked` (a Map) keeps for these inputs, else read()'s.
   function answered(asked,inputs,read){
-    const h=fastHasher();h.value(inputs);
-    const key=h.hex();
+    const key=termOf(inputs);
     if(!asked.has(key)){if(asked.size>=1024)asked.clear();asked.set(key,read());}
     return asked.get(key);
   }
@@ -4140,8 +4139,8 @@ globalThis.WafflePolygonPour=(()=>{
     return answered(beside,[P.outline,W.work,P.boardClearance,P.arcApproximation],()=>near.some(({ring})=>meetsEdge(ring,P,W)));
   }
   // layerEnds(doc, defs, P): null where the layer of the pour P (settings) is there all over it, else
-  //   {islands, signed, uncertain}: the areas without the layer that reach the pour ([{outline, holes}], mm), what of
-  //     the regions they were read from, and whether the regions leave open that the layer is there in one of them;
+  //   {islands, signed, uncertain}: the areas without the layer that reach the pour ([{outline, holes}], mm), the term
+  //     (termOf) of what they were read from, and whether the regions leave open that the layer is there in one of them;
   //   {error}: the regions cannot be read, so nobody knows where the layer is.
   function layerEnds(doc,defs,P){
     if(P.cutout||P.shelved||!COPPER.test(P.layer))return null;
@@ -4170,8 +4169,8 @@ globalThis.WafflePolygonPour=(()=>{
     }
     islands=islands.filter(meets);
     if(!islands.length)return null;
-    return {islands,uncertain:doubt.some(meets),signed:B.whole?islands.map(i=>i.outline):
-      regions.map(r=>[has(r),r.points])};
+    return {islands,uncertain:doubt.some(meets),signed:termOf(B.whole?islands.map(i=>i.outline):
+      regions.map(r=>[has(r),r.points]),fastHasher(true))};
   }
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
     layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
@@ -7852,6 +7851,9 @@ globalThis.WafflePolygonPour=(()=>{
     for(let i=0;i<M.length;i++){const x=M[i];a=Math.imul(a^x,16777619);b=Math.imul((b<<5|b>>>27)^x,0x9e3779b1);}
     return rowTerm(a,b);
   }
+  // The term of a value. h.value folds words without turning them, so a change of the top bits of two numbers can
+  // cancel out in it: a ring mirrored about an axis, a line moved from 0 to 2. In a term it does not.
+  function termOf(v,h=fastHasher()){const words=[];h.record(v,words);return wordsTerm(words);}
   const sumOf=()=>({n:0,lo:0,hi:0});
   function sumAdd(S,x,sign){const lo=x%SUM_SPLIT;S.n+=sign;S.lo+=sign*lo;S.hi+=sign*((x-lo)/SUM_SPLIT);}
   function sumMix(h,tag,S){h.mix(tag);h.mix(S.n|0);h.mix(S.lo>>>0);h.mix(Math.floor(S.lo/4294967296)|0);h.mix(S.hi>>>0);h.mix(Math.floor(S.hi/4294967296)|0);}
@@ -11543,7 +11545,7 @@ globalThis.WafflePolygonPour=(()=>{
     h.value(doc.outline||null);
     {const ch=(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||null;}catch{return null;}})();if(ch?.length)h.value(ch);}
     h.value(rules);
-    if(smart||splitBoard(doc))h.value(doc.stackup||null);
+    if(smart||splitBoard(doc))h.value(termOf(doc.stackup||null));
     return h.hex();
   }
   // Build every session from scratch (keyed full prepare in idle slices, then one init).

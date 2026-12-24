@@ -149,17 +149,21 @@ function previewCopper(regions, polygon, x, y) {
     return covers([...patch.tiles.values()].flat(), x, y);
   return onPour.some(r => !r.patch && covers(P.rings(r), x, y));
 }
-// The board in three regions, the middle one of a flex stack that holds Bottom alone.
+// The board cut at each x of `at`; the region that holds (20, 15), the middle one of three, gets a flex stack that
+// holds Bottom alone.
 const RF = WaffleRigidFlex, S = WaffleStackup;
 const assignMiddle = stack => RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, stack);
-function splitRegions() {
+function splitRegions(at = [15,25]) {
   const s = S.preset(2), copper = s.layers.filter(S.isCopper);
   delete s.derived;
   s.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Bottom"], copper)}];
   board.stackup = JSON.parse(JSON.stringify(s));
-  for (const x of [15,25]) assert.ok(RF.splitRegion(board, {a:[x,0],b:[x,30]}).ok);
+  for (const x of at) assert.ok(RF.splitRegion(board, {a:[x,0],b:[x,30]}).ok);
   assignMiddle("flex");
 }
+// A board drawn around x = 0, without Top right of x = -10. mirrorBorder moves that border to x = 10.
+const splitAroundZero = () => { board.outline = rect(-40,0,40,30); splitRegions([-10]); };
+const mirrorBorder = () => { for (const g of board.stackup.regions) for (const q of g.points) if (q[0] === -10) q[0] = 10; S.touch(board); };
 // The stored copper of the pour "top" holds the point (x, 28).
 const holds = x => board.pcbDrawing.pours.some(r => r.polygon === "top" && covers(P.rings(r), x, 28));
 function exact(label, fabrication) {
@@ -653,6 +657,12 @@ async function main() {
     await settle("an edit after it", true);
     assert.equal(messages.length, 1);
     assert.match(messages.pop(), /do not cover the board exactly once.*where Top or Bottom is not certain/);
+    host.edit(splitAroundZero);
+    await settle("a board drawn around x = 0", true);
+    assert.ok(!holds(5) && !holds(35));
+    host.edit(mirrorBorder);
+    await settle("its border moved to the mirrored place", true);
+    assert.ok(holds(5) && !holds(35));
     assert.ok(requests > asked && workers === 1, "the worker made the refills");
     while (previous.length > before) host.undo();
     await settle("the board without regions", true);
@@ -741,6 +751,14 @@ async function main() {
   await settle("the page's own refill after the region got the full stack", true);
   await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready again");
   assert.notEqual(P.tiles.state, tiles, "the tiles are built for the regions as they are");
+  host.edit(splitAroundZero);
+  await settle("the page's own refill of a board drawn around x = 0", true);
+  await until(() => P.tiles.state && P.tiles.state !== tiles && !P.tiles.busy, "the tiles of that board are ready");
+  const around = P.tiles.state;
+  host.edit(mirrorBorder);
+  await settle("the page's own refill after its border moved to the mirrored place", true);
+  await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready once more");
+  assert.notEqual(P.tiles.state, around, "the tiles are built for the mirrored border too");
   P.live.useWorker(true);
   console.log("live pour mirror: cold and one-row refill, cancelled reply, undo/redo, scoped save, crash recovery, fresh output and native copper");
 }
