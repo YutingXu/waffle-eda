@@ -263,7 +263,6 @@ class BoardRunnerTests(unittest.TestCase):
                         with patch.object(runner, "call", wraps=runner.call) as call:
                             self.assertEqual(server.call("run_command", {"command":"select", "args":{"document_id":"pcb"}})["total"], 4)
                             loaded = {name for request in call.call_args_list for name, _ in resolve(request.args[1])}
-                            self.assertNotIn("dfa", loaded)
                             self.assertNotIn("viastack", loaded)
 
                         def query(expression):

@@ -385,5 +385,34 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:.5}).matches({id:"probe-hole"}), false);
   assert.ok(cg.spatial([59,-6,71,6]).includes("g-cut"));
 
+  // Without dfa.js the extent of an anchor cannot be worked out, and the answer is kept: a quiet null dropped the
+  // near rule until the next edit (#776). It throws, keeps nothing, and answers once the module is there.
+  {
+    const def = {id:"late", footprint:{pads:[basePad], courtyard:[-1,-1,1,1]}}, D = globalThis.WaffleDFA;
+    const g = G.create({doc:{id:"late-board", kind:"pcb", items:[part("u","U1",def.id,0,0), pad("p",1.5,0)]}, defs:new Map([[def.id,def]]), revision:1});
+    const near = () => g.prepareNear({anchor:{id:"u"}, mode:"body", radius:.5});
+    delete globalThis.WaffleDFA;
+    try { assert.throws(near, TypeError); } finally { globalThis.WaffleDFA = D; }
+    assert.equal(near().matches({id:"p"}), true);
+  }
+  // So every list that runs the geometry runs dfa.js first: the page's, the workers' and the headless table's.
+  {
+    const read = name => require("node:fs").readFileSync(require("node:path").join(__dirname, "../../app", name), "utf8");
+    const lists = new Function("globalThis", "importScripts", read("packages/query/design-query-worker-modules.js") + "\nreturn globalThis;");
+    const base = {}; lists(base, () => {});
+    require("../../app/lazy.js");
+    const all = {page:WaffleLazy.files(["WaffleDesignQuery"]), "query workers":base.WaffleDesignQueryWorkerModules.map(m => m[1])};
+    const table = read("translator-worker-modules.js");
+    for (const [name, files] of Object.entries(JSON.parse(table.slice(table.indexOf("{"), table.lastIndexOf("}") + 1)))) all["translator " + name] = files;
+    let checked = 0;
+    for (const [name, files] of Object.entries(all)) {
+      const at = file => files.findIndex(f => String(f).endsWith(file)), geometry = at("query/design-query-geometry.js");
+      if (geometry < 0) continue;
+      checked++;
+      assert.ok(at("dfm-dfa/dfa.js") >= 0 && at("dfm-dfa/dfa.js") < geometry, name + ": dfa.js runs before design-query-geometry.js");
+    }
+    assert.ok(checked > 10, "the lists were read: " + checked);
+  }
+
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");
 });
