@@ -210,7 +210,10 @@ function board(bends){
     const {doc,nodes,hard,at,W}=B,bends=RF.regionsResolved(doc,defs).bends;
     // Whichever region stays flat, two places lie from each other as the reference says.
     for(const fixed of new Set([0,hard.length-1])){
-      RF.fixRegion(doc,"R"+fixed,true,defs);const P=F.plan(doc,defs);assert.deepEqual(P.notes,[],"tree "+n);
+      RF.fixRegion(doc,"R"+fixed,true,defs);const P=F.plan(doc,defs),hits=F.through(P,1),thick=RF.regionsResolved(doc,defs).regions.map(g=>g.thickness);
+      // A tree may fold into itself: that alone is noted, and the two places named do meet.
+      assert.deepEqual(P.notes.filter(t=>!/passes through itself/.test(t)),[],"tree "+n);assert.equal(P.notes.length,hits.length);
+      for(const {at:[a,b]} of hits){const G=([x,y])=>F.pointAt(P,[x,-y,P.bends[0].zUp],1).p;assert.ok(gap(G(a),G(b))<2*Math.max(...thick),"tree "+n+": "+a+" and "+b+" do not meet");}
       for(const p of nodes)for(const q of nodes)if(p!==q){
         const off=[W*.3,-W*.2,0],G=([x,y],[dx,dy])=>F.pointAt(P,[x+dx,-y+dy,P.bends[0].zUp],1).p,want=point(walk(B,bends,p,q),off);
         near(gap(G(at(p),[0,0]),G(at(q),off)),Math.hypot(...want),1e-3,"tree "+n+" flat R"+fixed+" from "+p+" to "+q);compared++;
