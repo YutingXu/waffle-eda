@@ -249,6 +249,18 @@ function board(bends){
   for(const bends of [[{name:"B",a:[30,0],b:[30,30]}],[{name:"B",a:[30,0],b:[30,10]},{name:"C",a:[30,12],b:[30,30]}]]){
     P=planOf(arms(bends));assert.deepEqual(P.notes,[]);assert.ok(P.bends.every(b=>b.folds));near(dist(at(P,5,5),at(P,55,5)),dist(at(P,5,25),at(P,55,25)),1e-6,"both arms turn alike");assert.ok(dist(at(P,5,5),at(P,55,5))<45);
   }
+  // Turned any way, with corners rounded to 0.1 um or 1 um, and the zone ending on the slot: only the bent tail moves.
+  {
+    const {random}=require("../pcb/support/copper-truth/boards.cjs"),N=1000;
+    for(let seed=1;seed<=N;seed++){
+      const r=random(seed),pick=(a,b)=>+(a+(b-a)*r()).toFixed(1),turn=r()*2*Math.PI,digits=3+seed%2,cos=Math.cos(turn),sin=Math.sin(turn);
+      const T=([x,y])=>[+(x*cos-y*sin+100).toFixed(digits),+(x*sin+y*cos+80).toFixed(digits)],root=pick(8,20),w=pick(4,9),slot=pick(.5,3),W=w+slot+pick(4,9),end=root+pick(15,30),x=root+pick(.5,3);
+      const P=planOf(flex([[0,0],[end,0],[end,w],[root,w],[root,w+slot],[end,w+slot],[end,W],[0,W]].map(T),[{name:"B",a:T([x,0]),b:T([x,w]),...(seed%4<2?{width:2*(x-root)}:{radius:5})}]));
+      assert.equal(P.bends[0].folds,true);
+      const [body,beside,bent]=[[1,1],[(root+end)/2,(w+slot+W)/2],[end-.5,w/2]].map(p=>F.chainAt(P,T(p)).length);
+      assert.ok(body===beside&&body!==bent,"tails "+seed+": bends that move the body "+body+", the tail beside "+beside+", the bent tail "+bent);
+    }
+  }
   // A line that region borders split into parts is one line.
   P=planOf(flex(ring,[{name:"A",a:[30,0],b:[30,4]},{name:"B",a:[30,4],b:[30,30]}]));
   assert.deepEqual(P.notes,[]);assert.deepEqual(P.bends.map(b=>[b.folds,b.joined??null]),[[false,1],[true,null]]);assert.ok(Math.abs(at(P,5,2)[2]-at(P,55,2)[2])>10);

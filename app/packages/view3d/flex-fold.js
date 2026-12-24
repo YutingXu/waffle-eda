@@ -118,12 +118,15 @@ globalThis.WaffleFlexFold = (() => {
       if (hit.some(solid)) why = "a rigid region";
       return {h, area, hit, why};
     };
-    const result = (fit, why) => ({b, side, h:fit.h, area:fit.area, why, part});
-    const wide = within(full.length ? want : 0);
+    // A strip that ends on a corner of the board may pass it by a rounding, and run on along the edge behind it: end just short.
+    const corners = board.flat(2).map(p => across(b, p) * side).filter(s => s > 2 * on && s < want + on).sort((x, y) => y - x);
+    const clear = h => corners.reduce((h, s) => Math.abs(s - h) < on ? s - on : h, h);
+    const result = (fit, why) => ({b, side, h:fit.h, area:fit.area, why, part, clear});
+    const wide = within(full.length ? clear(want) : 0);
     if (!wide.why) return result(wide, "");
-    // What hangs on the line changes only at a corner of the board or of a rigid region; end just short of it.
+    // What hangs on the line changes only at a corner of the board or of a rigid region.
     const stops = [];
-    eachEdge([...wide.area, ...wide.hit].flat(), p => {const s = across(b, p) * side; if (s > 2 * on && s < want) stops.push(s - on);});
+    eachEdge([...wide.area, ...wide.hit].flat(), p => {const s = across(b, p) * side; if (s > 2 * on && s < want) stops.push(clear(s - on));});
     stops.sort((x, y) => x - y);
     let lo = -1, hi = stops.length, fit = {h:0, area:[]}, next = wide;
     while (hi - lo > 1) {const k = (lo + hi) >> 1, w = within(stops[k]); if (w.why) {hi = k; next = w;} else {lo = k; fit = w;}}
@@ -198,7 +201,7 @@ globalThis.WaffleFlexFold = (() => {
     strips.forEach((S, i) => strips.slice(i + 1).forEach(T => {
       for (const A of S.ends) for (const B of T.ends) {
         const f = shareOf(A, B, grid);
-        if (f < 1) {A.h *= f; B.h *= f; A.why = T.b.name; B.why = S.b.name;}
+        if (f < 1) {A.h = A.clear(A.h * f); B.h = B.clear(B.h * f); A.why = T.b.name; B.why = S.b.name;}
       }
     }));
     const piece = strip => island => ({rings:island, box:RF().geometry.box(island[0]), area:areaOf([island]), strip, chain:null, links:[]});
