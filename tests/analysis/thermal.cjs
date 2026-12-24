@@ -158,35 +158,6 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
   const n = TH.normalize({air: "custom", hTop: -5, sinks: [{box: [0, 0, 1]}, {box: [0, 0, 1, 1], side: "bottom", mode: "fixed"}]});
   assert.equal(n.hTop, .1); assert.equal(n.sinks.length, 1); assert.equal(n.sinks[0].side, "bottom");
 }
-// Cancel on both sides of readiness, including a late reply from terminate().
-{
-  const fs = require("node:fs"), vm = require("node:vm");
-  const files = require("../support/app-source-paths.cjs");
-  const deadlines = new Map();
-  let timer = 0, worker;
-  const realm = vm.createContext({
-    Blob: class {},
-    URL: {createObjectURL: () => "blob:solver", revokeObjectURL() {}},
-    Worker: class {
-      constructor() { worker = this; }
-      postMessage() {}
-      terminate() { const late = this.late; this.late = null; late?.({data: {type: "result", value: {}}}); }
-    },
-    setTimeout(fn, ms) { deadlines.set(++timer, ms); return timer; },
-    clearTimeout(id) { deadlines.delete(id); }
-  });
-  for (const name of ["worker-pool", "trace", "jobs", "electrical-material", "copper-solver", "pdn", "thermal"]) vm.runInContext(fs.readFileSync(files.appFile(name + ".js"), "utf8"), realm);
-  Promise.all([realm.WafflePDN, realm.WaffleThermal].flatMap(api => [false, true].map(ready => {
-    const request = api.run({meta: {}, q: []});
-    if (ready) worker.onmessage({data: {type: "ready"}});
-    assert.equal([...deadlines.values()].includes(4000), !ready, "only an unready worker has a startup deadline");
-    worker.late = worker.onmessage;
-    const rejected = assert.rejects(request.promise, /Cancelled\./);
-    request.cancel();
-    assert.ok(![...deadlines.values()].includes(4000), "cancel removes the startup timeout");
-    return rejected;
-  }))).catch(error => { console.error(error); process.exitCode = 1; });
-}
 // Colour ramps: boundary, fractional and invalid samples stay on the fixed theme triples.
 {
   const t = 1 / 16, dark0 = [70, 30, 12], dark1 = [254, 230, 210], light0 = [253, 236, 222], light1 = [110, 38, 10];

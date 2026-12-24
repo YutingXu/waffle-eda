@@ -77,9 +77,9 @@ module.exports = async function analysisDialogs(browser) {
     });
     const pdn = page.locator('[data-tool-surface="pdn"]');
     await pdn.getByRole("button", {name: "Analyse all rails", exact: true}).waitFor();
-    assert.equal(await page.evaluate(() => WafflePDNView._results.size), 0, "no rail is analysed before the press");
+    assert.equal(await page.evaluate(() => WafflePDNView.state().result), null, "no rail is analysed before the press");
     await pdn.getByRole("button", {name: "Analyse all rails", exact: true}).click();
-    await page.waitForFunction(() => WafflePDNView._results.size > 0, null, {timeout: 30000});
+    await page.waitForFunction(() => WafflePDNView.state().result, null, {timeout: 30000});
     assert.ok(await page.evaluate(() => WafflePDNView.state().result), "the open rail has a result");
 
     assert.deepEqual(errors, [], "no page errors");

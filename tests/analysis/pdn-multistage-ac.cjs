@@ -451,22 +451,6 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
   near(acPosCut.plane.areaMM2, acNoCut.plane.areaMM2 - 200, 1e-4, "cutout polygon subtracted from planeCapacitance area");
   near(acNegCut.plane.areaMM2, 1800, 1e-4, "negative Plane subtracts boardShape cutout area");
 
-  // prepareSystem + finalizeSystem parity with analyzeSystem
-  const defsPS = new Map([["p2", def("p2", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1)])]]);
-  const sysDoc = board([
-    part("j1", "J1", "p2", 0, 0, {1: "5V", 2: "GND"}),
-    part("u1", "U1", "p2", 20, 0, {1: "5V", 2: "GND"}),
-    {id: "t5", kind: "track", net: "5V", layer: "Top", width: 1, points: [[0, 0], [20, 0]]},
-    {id: "tg", kind: "track", net: "GND", layer: "Top", width: 1, points: [[0, 10], [20, 10]]}
-  ]);
-  const sysCfg = P.normalize({temperature: T, nets: [{id: "r5", net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 1.2}], returnNet: "GND"}]});
-  const plan = P.prepareSystem(sysDoc, defsPS, sysCfg, {includeAC: true});
-  const suppliesRes = new Map(), returnsRes = new Map();
-  for (const [id, sObj] of plan.supplyJobs) suppliesRes.set(id, Object.assign(P.solve(sObj.job), {meta: sObj.job.meta}));
-  for (const rItem of plan.returnJobs) returnsRes.set(rItem.rNet, {res: Object.assign(P.solve(rItem.job), {meta: rItem.job.meta})});
-  const finSys = P.finalizeSystem(plan, suppliesRes, returnsRes);
-  const syncSys = P.analyzeSystem(sysDoc, defsPS, sysCfg, {includeAC: true});
-  near(finSys.rails[0].report.loads[0].drop, syncSys.rails[0].report.loads[0].drop, 1e-9, "prepareSystem + finalizeSystem matches analyzeSystem");
 }
 
 // ---- 11. Linked schematic+PCB variant precedence, null parameter delete, bare DNP & bare numbers -

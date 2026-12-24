@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // Pad and via lands, and the PDN's own losses, still come from the PDN module.
+if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
 if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.js");
 // Temperature Rise Map (Tools › Thermal › Temperature rise map…): a steady-state estimate of the
 // board's temperature rise above ambient, per copper layer, from component power and the PDN
@@ -40,9 +41,10 @@ if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.
 //   WaffleThermal.normalize(raw) / read(doc) / write(doc, setup)     doc.thermal, saved with the board
 //   WaffleThermal.powers(doc, defs, project, setup) -> [{ref, id, power, source}]
 //   WaffleThermal.job(doc, defs, setup, {project, pdn:[pdnResults]})  -> solver job (typed arrays)
-//   WaffleThermal.solve(job) / run(job, {onProgress}) -> raw result; worker in the editor
+//   WaffleThermal.solve(job)                          -> raw result
 //   WaffleThermal.report(doc, defs, job, result, opts) -> {summary, layers, hotspots, parts, notes, assumptions}
-//   WaffleThermal.analyze(doc, defs, setup, {project, pdn}) -> {job, result, report}   (synchronous)
+//   WaffleThermal.analyze(doc, defs, setup, {project, pdn, coupled}) -> {job, result, report, coupled?}   (here and now)
+//   Job "thermal.map" {doc, defs, setup, opts}: the same run for WaffleJobHost, which solves it in a worker (the panel)
 //   WaffleThermal.headless(args, host)                -> MCP thermal_map
 // Units: mm, W, °C (rise above ambient), W/m·K, W/m²·K.
 
@@ -242,15 +244,15 @@ function WaffleThermalCore(pdn) {
       stats: {cells: n, active: prep.active, nodes: m, nnz: urow[m], vias: prep.viaCount, edgeCells: prep.edgeCells, iterations: sol.it, residual: sol.res,
         ms: {raster: rasterMs, assemble: assembleMs, factor: factorMs, solve: solveMs, post: postMs, total: rasterMs + assembleMs + factorMs + solveMs + postMs}}};
   }
+  // job.matrix, when set, is one object shared by jobs that differ in q only: they are prepared once. A worker gets
+  // a copy of it each time and prepares each job.
+  const prepared = new WeakMap();
   function compute(job, progress = () => {}) {
-    return solvePrepared(prepare(job, progress), job.q, job, progress);
+    const prep = prepared.get(job.matrix) || prepare(job, progress);
+    if (job.matrix) prepared.set(job.matrix, prep);
+    return solvePrepared(prep, job.q, job, progress);
   }
-  function transfers(res) {
-    const out = [res.board.buffer];
-    for (const l of res.layers || []) out.push(l.t.buffer, l.copper.buffer);
-    return out;
-  }
-  return {compute, solve: compute, prepare, solvePrepared, transfers};
+  return {compute, solve: compute, prepare, solvePrepared};
 }
 
 globalThis.WaffleThermal = (() => {
@@ -393,19 +395,21 @@ globalThis.WaffleThermal = (() => {
     }
     return null;
   }
+  function partIndex(parts) {
+    const byId = new Map(), byRef = new Map();
+    for (const i of parts) {
+      if (i.id != null) byId.set(i.id, i);
+      const r = i.ref || i.id;
+      if (r != null && !byRef.has(r)) byRef.set(r, i);
+    }
+    return {parts, byId, byRef};
+  }
   function partContext(doc, defs, project) {
     let resolved = null;
     try { resolved = project && globalThis.WaffleVariants?.resolve ? WaffleVariants.resolve(project) : null; } catch { resolved = null; }
     const sch = new Map();
     for (const d of project?.documents || []) if (d.kind === "schematic") for (const i of d.items || []) if (i.kind === "part" && i.link) sch.set(i.link, i);
-    const parts = [], byId = new Map(), byRef = new Map();
-    for (const i of doc?.items || []) {
-      if (i.kind !== "part") continue;
-      parts.push(i);
-      if (i.id != null) byId.set(i.id, i);
-      const r = i.ref || i.id;
-      if (r != null && !byRef.has(r)) byRef.set(r, i);
-    }
+    const {parts, byId, byRef} = partIndex((doc?.items || []).filter(i => i.kind === "part"));
     const resolvedOf = i => {
       if (!i || !resolved) return null;
       const k = i.link || i.id;
@@ -741,32 +745,6 @@ globalThis.WaffleThermal = (() => {
   }
   const solve = j => core().compute(j);
 
-  // ---------------------------------------------------------------- worker
-  let scriptURL = null;
-  try { scriptURL = globalThis.document?.currentScript?.src || null; } catch { scriptURL = null; }
-  let workerBroken = false;
-  function makeWorker() {
-    const cs = globalThis.WaffleCopperSolver;
-    if (workerBroken || typeof Worker !== "function" || !cs) return null;
-    try {
-      if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + cs.coreFactory.toString() + "\n" + WaffleThermalCore.toString() + "\n" + cs.serve.toString() + "\nWaffleSolverServe(self, {\"thermal.solve\": WaffleThermalCore(WaffleCopperRasterCore())});\n";
-        const worker = WaffleWorkerPool.blobWorker(src);
-        if (worker) return worker;
-      }
-    } catch { /* blob workers may be blocked */ }
-    try { if (scriptURL) return new Worker(new URL("./thermal-worker.js", scriptURL).href); } catch { /* fall back */ }
-    return null;
-  }
-  // Off the UI thread: {promise, cancel}. Without a worker, one solve after the current frame.
-  function run(j, options) {
-    return globalThis.WaffleCopperSolver.runSolver(j, options, {
-      compute: (job, onProgress) => core().compute(job, onProgress),
-      work: "thermal.solve", makeWorker, markBroken() { workerBroken = true; },
-      transfers(plain) { return (plain.q || []).map(a => a.buffer); },
-      failed: "The thermal worker failed."});
-  }
-
   // ---------------------------------------------------------------- report
   const ASSUMPTIONS = Object.freeze([
     "Steady state; temperatures are rises above ambient.",
@@ -866,6 +844,7 @@ globalThis.WaffleThermal = (() => {
     return {summary: {ambient: S.ambient, maxRise: r2(res.tMax), maxTemperature: r2(S.ambient + res.tMax), maxJunction: maxTj === -Infinity ? null : r2(maxTj), overJunctionLimit: overTj,
       at: res.tMaxAt ? [r4(res.tMaxAt[0]), r4(res.tMaxAt[1])] : null, layer: res.layers[res.tMaxLayer]?.key || null,
       power: r4(totalPower), partsPower: r4(j.meta.sources.parts.reduce((s, p) => s + p.power, 0)), pdnPower: r4(j.meta.sources.pdn), pdnSeriesPower: r4(j.meta.sources.pdnSeries || 0), pdnNets: j.meta.sources.pdnNets,
+      ...(j.meta.sources.pdnFailed?.length ? {railsNotSolved: j.meta.sources.pdnFailed} : {}),
       pitch: r4(res.grid.h), nodes: res.stats.nodes, iterations: res.stats.iterations, ms: r2(res.stats.ms.total), phases: Object.fromEntries(Object.entries(res.stats.ms).map(([k, v]) => [k, Math.round(v)])), balance: r4(res.balance),
       minRise: r2(res.layers.reduce((m, l) => { const t = l.t; for (let i = 0; i < t.length; i++) if (t[i] < m) m = t[i]; return m; }, Infinity))},
     layers: res.layers.map(l => ({layer: l.key, maxRise: r2(l.max), meanRise: r2(l.mean), at: l.maxAt ? [r4(l.maxAt[0]), r4(l.maxAt[1])] : null})),
@@ -873,64 +852,39 @@ globalThis.WaffleThermal = (() => {
     ...(opts.coupled ? {coupled: opts.coupled} : {}),
     notes: [...new Set(notes)], assumptions};
   }
-  function resolvePdnSetup(doc, opts = {}) {
-    const P = globalThis.WafflePDN, notes = [];
-    if (!P) return {P: null, saved: null, enabled: [], notes: ["PDN losses need the PDN Analyzer module."]};
-    const saved = opts.pdnSetup ? P.normalize(opts.pdnSetup) : P.read(doc);
-    const enabled = saved.nets.filter(x => x.enabled);
+  // The PDN behind the I²R losses: every enabled rail, coupled through its stages and shared returns. A rail that
+  // cannot be solved adds no current anywhere, and is named (failed) with the reason as a note.
+  function planPdn(doc, defs, {pdnSetup, project}) {
+    const P = globalThis.WafflePDN, notes = [], failed = [];
+    if (!P) return {notes: ["PDN losses need the PDN Analyzer module."], failed, solves: 0};
+    const saved = pdnSetup ? P.normalize(pdnSetup) : P.read(doc), enabled = saved.nets.filter(x => x.enabled);
+    const onFail = (n, e) => { failed.push({net: n.net || "(no net)", reason: e.message}); notes.push("PDN " + n.net + ": " + e.message); };
     if (!enabled.length) notes.push("No PDN Analyzer setup is saved with this board, so I²R losses are not included.");
-    return {P, saved, enabled, notes};
+    for (const n of enabled) if (!n.net) onFail(n, Error("Choose the power net."));
+    const plan = P.prepareSystem(doc, defs, saved, {project, autoUpstream: true, onFail});
+    return {rho: P.rhoAt(saved.temperature), notes, failed, plan, solves: plan?.solves || 0};
   }
-  function pdnRunOpts(opts = {}) {
-    const o = {};
-    if (opts.project !== undefined) o.project = opts.project;
-    if (opts.tempField !== undefined) o.tempField = opts.tempField;
-    return o;
+  // {out: solved nets, reports, notes, failed}. A supply the solver refuses (its cap on cells) takes all rails with it.
+  function* solvePdn({rho, notes, failed, plan}, tempField, tell) {
+    if (!plan) return {out: [], reports: [], notes, failed};
+    let sys;
+    try { sys = yield* globalThis.WafflePDN.solveSystem(plan, {tempField, tell}); }
+    catch (e) { return {out: [], reports: [], notes: [...notes, "PDN: " + e.message], failed: [...failed, ...plan.railsOrder.map(n => ({net: n.net, reason: e.message}))]}; }
+    const out = [...sys.rails.map(r => r.supply), ...[...sys.returns.values()].map(r => r.res)];
+    for (const res of out) res.rho = rho;
+    return {out, reports: sys.rails.map(r => r.report), notes, failed};
   }
-  function unpackSystemPdn(P, sys, temp, out, reports) {
-    const rho = P.rhoAt(temp);
-    for (const rr of sys.rails) {
-      out.push(Object.assign(rr.supply, {rho}));
-      reports.push(rr.report);
-    }
-    for (const rObj of sys.returns.values()) out.push(Object.assign(rObj.res, {rho}));
-    return sys;
-  }
-  function pushRailPdn(P, temp, out, reports, supply, ret, rep) {
-    const rho = P.rhoAt(temp);
-    out.push(Object.assign(supply, {rho}));
-    if (ret) out.push(Object.assign(ret, {rho}));
-    reports.push(rep);
-  }
-  // Synchronous: PDN (when asked and saved), job, solve, report.
-  function pdnResults(doc, defs, opts = {}) {
-    const {P, saved, enabled, notes} = resolvePdnSetup(doc, opts);
-    const out = [], reports = [];
-    if (!P || !enabled.length) return {out, notes, reports};
-    const runOpts = pdnRunOpts(opts);
-    if (enabled.length > 1 && P.analyzeSystem) {
-      try {
-        const sys = P.analyzeSystem(doc, defs, saved, {...runOpts, autoUpstream: true});
-        unpackSystemPdn(P, sys, saved.temperature, out, reports);
-        return {out, notes, reports, system: sys};
-      } catch (e) { notes.push("Multi-stage PDN: " + e.message); }
-    }
-    for (const n of enabled) {
-      try {
-        const r = P.analyze(doc, defs, n, saved, runOpts);
-        pushRailPdn(P, saved.temperature, out, reports, r.supply, r.ret, r.report);
-      } catch (e) { notes.push("PDN " + n.net + ": " + e.message); }
-    }
-    return {out, notes, reports};
-  }
-  // Coupled electro-thermal state machine shared by synchronous analyzeCoupled() and async runCoupled().
-  function createCoupledState(doc, defs, S, opts = {}) {
+  // One map in the making: the board's job without the PDN's heat, and the coupled iteration's state. It reads the
+  // board now; what it needs later (the parts, for the report) is a copy, since the board may be edited meanwhile.
+  function createMapState(doc, defs, S, opts) {
     const maxIter = Math.max(1, opts.maxIter ?? S.maxCoupledIter ?? 6);
     const tolC = opts.tolC ?? S.coupledTolC ?? .5;
     const tolV = opts.tolV ?? 1e-4;
     const omega = opts.damping ?? .75;
-    const ctx = partContext(doc, defs, opts.project);
-    const baseJob = job(doc, defs, S, {project: opts.project, pdn: [], _ctx: ctx});
+    const live = partContext(doc, defs, opts.project);
+    const baseJob = {...job(doc, defs, S, {project: opts.project, pdn: [], _ctx: live}), matrix: {}};
+    const ctx = {...partIndex(live.parts.map(({id, ref, x, y, layer}) => ({id, ref, x, y, layer}))), sideLayer: live.sideLayer};
+    const reported = (j, res, more) => report(doc, defs, j, res, {...opts, ...more, _ctx: ctx});
     const qParts = baseJob.q.map(a => Float64Array.from(a));
     const baseSourcesParts = baseJob.meta.sources.parts;
     const baseNotes = baseJob.meta.notes;
@@ -941,11 +895,11 @@ globalThis.WaffleThermal = (() => {
     let tempField = null, prevRise = null, prevWorstDrop = 0;
     let lastJob = null, lastRes = null, lastPdn = null, lastPdnReports = [], converged = false, runaway = false, lastDeltaT = Infinity;
 
-    function buildIterJob(pdn, pnotes) {
+    function buildIterJob({out, notes, failed}) {
       const q = qParts.map(a => Float64Array.from(a));
-      const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: []};
-      addPDNSources(doc, defs, S, pdn, q, G, index, tempField, ctx, sources, tMap);
-      const meta = {...baseJob.meta, notes: [...baseNotes, ...pnotes], sources};
+      const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: [], pdnFailed: failed};
+      addPDNSources(doc, defs, S, out, q, G, index, tempField, ctx, sources, tMap);
+      const meta = {...baseJob.meta, notes: [...baseNotes, ...notes], sources};
       return {...baseJob, q, meta};
     }
     function step(iter, pdn, pdnReports, res, iterJob) {
@@ -1008,146 +962,37 @@ globalThis.WaffleThermal = (() => {
     }
     function finalize() {
       const coupled = {converged, runaway, iterations: history.length, tolC, maxDeltaT: history.length ? history[history.length - 1].maxDeltaT : 0, history};
-      return {job: lastJob, result: lastRes, pdn: lastPdn, pdnReports: lastPdnReports, coupled, report: report(doc, defs, lastJob, lastRes, {...opts, coupled, _ctx: ctx})};
+      return {job: lastJob, result: lastRes, pdn: lastPdn, pdnReports: lastPdnReports, coupled, report: reported(lastJob, lastRes, {coupled})};
     }
-    return {maxIter, baseJob, getTempField: () => tempField, buildIterJob, step, finalize};
+    return {maxIter, getTempField: () => tempField, buildIterJob, step, finalize, reported};
   }
-  // Coupled electro-thermal fixed-point iteration:
+  // Every temperature map, for a page's worker (WaffleJobHost) and for here and now (MCP, tests). Coupled, it iterates
   //   T^(k)(x,y,l) -> PDN with spatial ρ(T) -> I²R + implicit Norton two-resistor model -> Thermal -> T^(k+1)
-  // Reuses the invariant thermal FVM matrix and MIC(0) preconditioner across iterations.
-  function analyzeCoupled(doc, defs, setup, opts = {}) {
-    const S = normalize(setup ?? read(doc));
-    const state = createCoupledState(doc, defs, S, opts);
-    const prep = core().prepare(state.baseJob);
-    for (let iter = 0; iter < state.maxIter; iter++) {
-      let pdn = [], pnotes = [], pdnReports = [];
-      if (S.includePDN) {
-        const pr = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, tempField: state.getTempField()});
-        pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
-      }
-      const iterJob = state.buildIterJob(pdn, pnotes);
-      const res = Object.assign(core().solvePrepared(prep, iterJob.q, iterJob), {meta: iterJob.meta});
-      if (state.step(iter, pdn, pdnReports, res, iterJob).done) break;
+  function* mapRun({doc, defs, setup, opts = {}}) {
+    const S = normalize(setup ?? read(doc)), coupled = !!(opts.coupled || S.coupled);
+    const state = createMapState(doc, defs, S, opts), given = coupled ? null : opts.pdn, plan = S.includePDN && !given ? planPdn(doc, defs, opts) : null;
+    const rounds = coupled ? state.maxIter : 1, total = (plan?.solves || 0) + 1;
+    let done = 0;
+    for (let iter = 0; iter < rounds; iter++) {
+      // How many rounds a coupled map takes is not known, so it has no total.
+      const tell = label => ({progress: coupled ? {label: "Iteration " + (iter + 1) + " of " + rounds + ", " + label} : {label, done: done++, total}});
+      const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell) : {out: given || [], reports: [], notes: [], failed: []};
+      const iterJob = state.buildIterJob(pdn);
+      yield tell("temperatures");
+      const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);
+      if (!coupled) return {job: iterJob, result: res, report: state.reported(iterJob, res)};
+      if (state.step(iter, pdn.out, pdn.reports, res, iterJob).done) break;
     }
     return state.finalize();
   }
-  async function runWorkerJob(api, j, isCancelled, setActive, onProgress) {
-    if (isCancelled()) throw Error("Cancelled.");
-    const handle = api.run(j, onProgress ? {onProgress} : undefined);
-    setActive(handle);
-    try {
-      const res = await handle.promise;
-      if (isCancelled()) throw Error("Cancelled.");
-      return res;
-    } finally {
-      setActive(null);
-    }
-  }
-  async function runPdnStepAsync(doc, defs, opts, isCancelled, setActive, onProgress) {
-    const {P, saved, enabled, notes} = resolvePdnSetup(doc, opts);
-    const out = [], reports = [];
-    if (!P || !enabled.length) return {out, notes, reports};
-    const runOpts = pdnRunOpts(opts);
-    if (enabled.length > 1 && P.prepareSystem && P.finalizeSystem) {
-      try {
-        const sysOpts = {...runOpts, autoUpstream: true};
-        const plan = P.prepareSystem(doc, defs, saved, sysOpts);
-        const suppliesRes = new Map(), returnsRes = new Map();
-        for (const [id, sObj] of plan.supplyJobs) {
-          if (isCancelled()) throw Error("Cancelled.");
-          onProgress?.({phase: "pdn", net: sObj.setup.net});
-          suppliesRes.set(id, await runWorkerJob(P, sObj.job, isCancelled, setActive));
-        }
-        for (const rItem of plan.returnJobs) {
-          if (isCancelled()) throw Error("Cancelled.");
-          if (!rItem.job) { returnsRes.set(rItem.rNet, {error: rItem.error}); continue; }
-          onProgress?.({phase: "pdn", net: rItem.rNet});
-          try {
-            returnsRes.set(rItem.rNet, {res: await runWorkerJob(P, rItem.job, isCancelled, setActive)});
-          } catch (e) {
-            if (e.message === "Cancelled." || isCancelled()) throw e;
-            returnsRes.set(rItem.rNet, {error: e.message});
-          }
-        }
-        if (isCancelled()) throw Error("Cancelled.");
-        const sys = P.finalizeSystem(plan, suppliesRes, returnsRes);
-        unpackSystemPdn(P, sys, saved.temperature, out, reports);
-        return {out, notes, reports, system: sys};
-      } catch (e) {
-        if (e.message === "Cancelled." || isCancelled()) throw e;
-        notes.push("Multi-stage PDN: " + e.message);
-      }
-    }
-    for (const n of enabled) {
-      if (isCancelled()) throw Error("Cancelled.");
-      onProgress?.({phase: "pdn", net: n.net});
-      try {
-        const sj = P.job(doc, defs, n, saved, "supply", runOpts);
-        const supply = await runWorkerJob(P, sj, isCancelled, setActive);
-        let ret = null;
-        if (n.returnNet) {
-          try {
-            const rj = P.job(doc, defs, n, saved, "return", runOpts);
-            ret = await runWorkerJob(P, rj, isCancelled, setActive);
-          } catch (e) {
-            if (e.message === "Cancelled." || isCancelled()) throw e;
-            supply.meta.notes.push("Return net " + n.returnNet + " not analysed: " + e.message);
-          }
-        }
-        pushRailPdn(P, saved.temperature, out, reports, supply, ret, P.report(doc, n, saved, supply, ret));
-      } catch (e) {
-        if (e.message === "Cancelled." || isCancelled()) throw e;
-        notes.push("PDN " + n.net + ": " + e.message);
-      }
-    }
-    return {out, notes, reports};
-  }
-  // Worker-backed cancellable coupled iteration for the UI panel: {promise, cancel}.
-  function runCoupled(doc, defs, setup, opts = {}) {
-    let cancelled = false, active = null, rejectWait = null;
-    const cancel = () => {
-      if (cancelled) return;
-      cancelled = true;
-      active?.cancel?.();
-      active = null;
-      rejectWait?.(Error("Cancelled."));
-    };
-    const promise = (async () => {
-      const S = normalize(setup ?? read(doc));
-      const state = createCoupledState(doc, defs, S, opts);
-      for (let iter = 0; iter < state.maxIter; iter++) {
-        if (cancelled) throw Error("Cancelled.");
-        let pdn = [], pnotes = [], pdnReports = [];
-        if (S.includePDN) {
-          const pr = await new Promise((res, rej) => {
-            rejectWait = rej;
-            runPdnStepAsync(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, tempField: state.getTempField()}, () => cancelled, h => { active = h; }, v => opts.onProgress?.({...v, iter, maxIter: state.maxIter})).then(res, rej);
-          }).finally(() => { rejectWait = null; });
-          pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
-        }
-        if (cancelled) throw Error("Cancelled.");
-        const iterJob = state.buildIterJob(pdn, pnotes);
-        const res = await runWorkerJob({run}, iterJob, () => cancelled, h => { active = h; }, v => { if (!cancelled) opts.onProgress?.({...v, iter, maxIter: state.maxIter}); });
-        const st = state.step(iter, pdn, pdnReports, res, iterJob);
-        opts.onProgress?.({phase: "iter", iter: iter + 1, maxIter: state.maxIter, maxDeltaT: r4(st.maxDeltaT)});
-        if (st.done) break;
-      }
-      if (cancelled) throw Error("Cancelled.");
-      return state.finalize();
-    })();
-    return {promise, cancel};
-  }
-  function analyze(doc, defs, setup, opts = {}) {
-    const S = normalize(setup ?? read(doc));
-    if (opts.coupled || S.coupled) return analyzeCoupled(doc, defs, S, opts);
-    const ctx = partContext(doc, defs, opts.project);
-    let pdn = opts.pdn, pnotes = [];
-    if (!pdn && S.includePDN) ({out: pdn, notes: pnotes} = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project}));
-    const j = job(doc, defs, S, {project: opts.project, pdn, _ctx: ctx});
-    j.meta.notes.push(...pnotes);
-    const res = Object.assign(solve(j), {meta: j.meta});
-    return {job: j, result: res, report: report(doc, defs, j, res, {...opts, _ctx: ctx})};
-  }
+  const J = globalThis.WaffleJobs;
+  J.work({id: "thermal.solve", owner: "thermal", compute: (j, progress) => core().compute(j, progress)});
+  // The worker of a map solves the PDN too.
+  J.kind({id: "thermal.map", owner: "thermal", run: mapRun, worker: Object.freeze({
+    source: () => ['"use strict";', WaffleCopperSolver.coreFactory, WafflePDN.coreFactory, WaffleThermalCore, WaffleCopperSolver.serve,
+      'const raster = WaffleCopperRasterCore();\nWaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore(raster)});'].join("\n"),
+    file: "packages/thermal/thermal-worker.js"})});
+  const analyze = (doc, defs, setup, opts) => J.runNow("thermal.map", {doc, defs, setup, opts});
   // MCP thermal_map (read-only).
   function headless(a, host) {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p), saved = read(doc);
@@ -1179,6 +1024,6 @@ globalThis.WaffleThermal = (() => {
   const rgb = (t, dark) => palette(dark).rgb(t);
   const gradient = (dark, dir) => palette(dark).gradient(dir);
 
-  return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, read, write, material, stack, powers, parsePower, packageModel, solveJunction, job, depositPDN, solve, run, report, hotspots, sample, analyze, analyzeCoupled, runCoupled, pdnResults, headless,
+  return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, read, write, material, stack, powers, parsePower, packageModel, solveJunction, job, depositPDN, solve, report, hotspots, sample, analyze, headless,
     ramp, rgb, gradient, RAMP_LIGHT, RAMP_DARK, core: () => core()});
 })();

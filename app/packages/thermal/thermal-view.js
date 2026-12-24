@@ -40,6 +40,10 @@ globalThis.WaffleThermalView = (() => {
     ui.status.querySelector(".ui-status-text").textContent = t;
     if (TONE[kind]) ui.status.dataset.tone = TONE[kind]; else delete ui.status.dataset.tone;
   };
+  // "1 rail not solved: 3V3", for the status line and Messages; "" when all were.
+  const notSolved = s => s.railsNotSolved ? WaffleI18n.plural(s.railsNotSolved.length, "rail") + " not solved: " + s.railsNotSolved.map(r => r.net).join(", ") : "";
+  const notSolvedMessage = (s, source, name, documentId) => s.railsNotSolved ? [{class: "Warning", source, document: name, documentId,
+    text: notSolved(s) + ". " + [...new Set(s.railsNotSolved.map(r => r.reason))].join(" ") + " None of its current is counted."}] : [];
   // Is the PCB canvas dark? (the ramp runs dark → light on dark canvases, light → dark on light ones)
   function darkCanvas() {
     try {
@@ -117,8 +121,7 @@ globalThis.WaffleThermalView = (() => {
         (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
       },
       onClose() {
-        stamp++;
-        job?.cancel(); job = null;
+        const running = job; job = null; running?.cancel();
         save();
         isOpen = false;
         ui = null;
@@ -632,87 +635,35 @@ globalThis.WaffleThermalView = (() => {
     const doc = board(), R = state.map;
     return doc && R && R.docId === doc.id ? R : null;
   }
-  function finishSolve(doc, j, res, report, my, t0, msg, kind) {
-    state.map = {docId: doc.id, revision: H.revision(), job: j, res, report, stamp: my, ms: now() - t0};
-    images.clear();
-    say(msg, kind);
-    mapMessages(false);
-    fadeIn();
-    paint(); H.invalidate();
+  const PHASE = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Finishing"};
+  const showProgress = ({label, detail: v}) => say(label + (v ? ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") : "") + "…");
+  // Solves in a worker (WaffleJobHost), one analysis at a time. The answer is of the board as it is now, whatever is
+  // edited meanwhile. Null when it was cancelled or failed; a failure has been said.
+  async function analyse(kind, input) {
+    const handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
+    job = handle;
+    if (ui?.run) ui.run.disabled = true;
+    handle.subscribe(showProgress);
+    try { return await handle.done; }
+    catch (e) { if (job === handle && !e.cancelled) say(e.message, "error"); return null; }
+    finally { if (job === handle) { job = null; if (ui?.run) ui.run.disabled = false; } }
   }
   async function solveMap() {
     const doc = board();
     if (!doc) return;
-    if (job) { job.cancel(); job = null; }
     save();
-    const S = TH().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
-    const phase = {raster: "Rasterising copper", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Finishing"};
-    if (ui?.run) ui.run.disabled = true;
-    try {
-      if (S.coupled) {
-        say("Running coupled electro-thermal iteration (PDN ρ(T) ↔ Thermal)…");
-        job = TH().runCoupled(doc, defs, S, {
-          project: H.project(),
-          onProgress: v => {
-            if (my !== stamp) return;
-            const head = "Coupled iter " + (v.iter + (v.phase === "iter" ? 0 : 1)) + "/" + v.maxIter;
-            if (v.phase === "pdn") say(head + " · PDN " + v.net + "…");
-            else if (v.phase === "iter") say(head + " · max ΔT " + v.maxDeltaT + " °C…");
-            else say(head + " · " + (phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…");
-          }
-        });
-        const out = await job.promise;
-        if (my === stamp) job = null;
-        if (my !== stamp) return;
-        const c = out.coupled, rs = out.report.summary;
-        finishSolve(doc, out.job, out.result, out.report, my, t0,
-          "Coupled solved in " + c.iterations + " iter (" + Math.round(now() - t0) + " ms) · peak " + rs.maxTemperature + " °C" + (rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "") + (c.runaway ? " · RUNAWAY" : ""),
-          c.runaway || rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
-        return;
-      }
-      // PDN I²R: reuse fresh PDN Analyzer results for this board, else solve the saved setups.
-      let pdn = [];
-      if (S.includePDN && globalThis.WafflePDN) {
-        const P = WafflePDN, saved = P.read(doc), rev = H.revision();
-        const fresh = [...(globalThis.WafflePDNView?._results?.values?.() || [])].filter(r => r.docId === doc.id && r.revision === rev);
-        const seenRet = new Set();
-        for (const n of saved.nets.filter(x => x.enabled)) {
-          const hit = fresh.find(r => r.report?.net === n.net);
-          if (hit) {
-            pdn.push(Object.assign(hit.supply, {rho: P.rhoAt(saved.temperature)}));
-            if (hit.ret && !seenRet.has(hit.ret)) { seenRet.add(hit.ret); pdn.push(Object.assign(hit.ret, {rho: P.rhoAt(saved.temperature)})); }
-            continue;
-          }
-          for (const which of ["supply", "return"]) {
-            if (which === "return" && !n.returnNet) continue;
-            if (my !== stamp) return;
-            say("PDN " + (which === "return" ? n.returnNet : n.net) + ": solving the current distribution…");
-            try {
-              const j = P.job(doc, defs, n, saved, which, {project: H.project()});
-              job = P.run(j);
-              pdn.push(Object.assign(await job.promise, {rho: P.rhoAt(saved.temperature)}));
-              if (my === stamp) job = null;
-            } catch (e) {
-              if (my === stamp) job = null;
-              if (my !== stamp || e.message === "Cancelled.") return;
-            }
-          }
-        }
-      }
-      if (my !== stamp) return;
-      const j = TH().job(doc, defs, S, {project: H.project(), pdn});
-      job = TH().run(j, {onProgress: v => { if (my === stamp) say((phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…"); }});
-      const res = await job.promise;
-      if (my === stamp) job = null;
-      if (my !== stamp) return;
-      const report = TH().report(doc, defs, j, res, {project: H.project()}), rs = report.summary;
-      finishSolve(doc, j, res, report, my, t0,
-        "Solved in " + Math.round(now() - t0) + " ms · peak rise +" + rs.maxRise + " °C (" + rs.maxTemperature + " °C)" + (rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "") + " · an estimate",
-        rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
-    } catch (e) {
-      if (my === stamp) job = null;
-      if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (my === stamp) { job = null; if (ui?.run) ui.run.disabled = false; } }
+    const t0 = now(), out = await analyse("thermal.map", {doc, setup: TH().normalize(setup), opts: {project: H.project()}});
+    if (!out) return;
+    const {result, report, coupled: c} = out.value, rs = report.summary, ms = now() - t0;
+    state.map = {docId: doc.id, revision: out.revision, res: result, report, stamp: ++stamp, ms};
+    images.clear();
+    const tj = rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "";
+    say((rs.railsNotSolved ? notSolved(rs) + " · " : "") + (c ? "Coupled solved in " + c.iterations + " iter (" + Math.round(ms) + " ms) · peak " + rs.maxTemperature + " °C" + tj + (c.runaway ? " · RUNAWAY" : "")
+      : "Solved in " + Math.round(ms) + " ms · peak rise +" + rs.maxRise + " °C (" + rs.maxTemperature + " °C)" + tj + " · an estimate"),
+      c?.runaway || rs.railsNotSolved || rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
+    mapMessages(false);
+    fadeIn();
+    paint(); H.invalidate();
   }
   // The overlay eases in (WaffleMotion; instant when motion is off).
   function fadeIn() {
@@ -731,6 +682,7 @@ globalThis.WaffleThermalView = (() => {
       list.push({class: "Warning", source: "Thermal", document: name, documentId: R.docId, objectId: p.id || null, point: p.at,
         text: "Junction temp " + p.ref + ": Tj " + p.tj.toFixed(1) + " °C exceeds max " + p.tjMax + " °C (board " + (p.temperature?.toFixed(1) ?? "—") + " °C, θJB " + p.thetaJB + " °C/W)"});
     }
+    list.unshift(...notSolvedMessage(s, "Thermal", name, R.docId));
     list.push({class: "Info", source: "Thermal", document: name, documentId: R.docId, text: "Temperature rise map (estimate): peak +" + s.maxRise + " °C, " + s.power + " W, " + s.pitch + " mm grid."});
     if (show) M.show(H.messageContext?.(), {title: "Thermal", group: "Thermal", messages: list, focus: true}); else M.set("Thermal", list);
   }
