@@ -433,3 +433,10 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   assert.deepEqual([row.kept, row.dropped], [5, 1], "no text names UNUSED");
   console.log("PASS KiCad text variables in net names, values, board and footprint text");
 }
+// A footprint or symbol library in KiCad 10's format says nothing about a newer KiCad.
+{
+  const pad = '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))';
+  const {report} = WaffleTranslators.import([file("Ten.kicad_mod", `(footprint "Ten" (version 20260206) (generator "pcbnew") (generator_version "10.0") (layer "F.Cu") ${pad})`),
+    file("Ten.kicad_sym", '(kicad_symbol_lib (version 20251024) (generator "kicad_symbol_editor") (generator_version "10.0") (symbol "S" (property "Reference" "U" (at 0 0 0)) (property "Footprint" "Ten" (at 0 0 0)) (symbol "S_1_1" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1")))))')]);
+  assert.deepEqual(report.notes.filter(n => /newer|not recognise/i.test(n)), []);
+}
