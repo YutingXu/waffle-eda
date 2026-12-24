@@ -136,7 +136,7 @@ globalThis.WaffleZClearance = (() => {
     for (const P of regions) {
       n++;
       const id = P.reg.polygon;
-      if (id != null) owners ??= new Map((doc.items || []).filter(i => i.kind === "polygon").map(i => [i.id, i]));
+      if (id != null) owners ??= new Map((ctx.board || doc).items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
       const owner = owners?.get(id);
       // Unlinked imported copper still has its evaluated net, layer, and bounds.
       const source = owner && owner.net === P.net && owner.layer === P.layer ? owner :

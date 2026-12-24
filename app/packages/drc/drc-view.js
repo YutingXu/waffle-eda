@@ -151,10 +151,10 @@ globalThis.WaffleDRCView = (() => {
     // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
     // the connectivity came last)
     if (enabled && state.wantsStore) S()?.plan?.("drc-certs");
-    // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification, and
+    // Poured copper checked against other copper (drc-pours.js), kept until the next check, and
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
-    const pours = state.pours?.length && R().checkSelected(d,"clearance",onlineMode) ? state.pours : EMPTY;
+    const pours = state.pours?.length && checksPours(d) ? state.pours : EMPTY;
     const found = shorts ? (connectedNow(d, state) && state.shorts || EMPTY) : EMPTY;
     if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
     else if (pours.length) list = list.concat(pours);
@@ -423,7 +423,8 @@ globalThis.WaffleDRCView = (() => {
   }
   const findCurrent = id => current(host?.docById?.(id) || visibleBoards().find(d => d.id === id));
   const batchCurrent = d => last?.doc === d && last.stamp === stamp(d);
-  const needsPourCheck = d => R()?.checkSelected(d,"clearance",onlineMode) &&
+  const checksPours = (d, options = onlineMode) => !!R()?.pourChecks(d,options).length;
+  const needsPourCheck = d => checksPours(d) &&
     (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
   // A board whose check is on its way keeps its previous findings until the new result publishes;
   // the check store marks them pending. Without a coming check they are withdrawn.
@@ -581,9 +582,9 @@ globalThis.WaffleDRCView = (() => {
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
-        state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
+        state.poursAt = checksPours(d,options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
-        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); list = list.filter(v => v.type !== "short").concat(state.shorts);}
+        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short" && !v.poured); list = list.filter(v => v.type !== "short").concat(state.shorts);}
         // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
@@ -1146,7 +1147,7 @@ globalThis.WaffleDRCView = (() => {
     if (saved) return [...(saved.shown || EMPTY), ...(saved.waived || EMPTY)];
     if (shown.has(d.id) || waivedShown.has(d.id)) return [...(shown.get(d.id) || EMPTY), ...(waivedShown.get(d.id) || EMPTY)];
     if (!state.published) return EMPTY;
-    return state.pours?.length && R().checkSelected(d, "clearance", onlineMode) ? state.published.concat(state.pours) : state.published;
+    return state.pours?.length && checksPours(d) ? state.published.concat(state.pours) : state.published;
   }
   function dragBase(board, state) {
     if (dragState?.saved) return {active: dragState.saved.shown || EMPTY, waived: dragState.saved.waived || EMPTY};
@@ -1297,14 +1298,16 @@ globalThis.WaffleDRCView = (() => {
     const isPending = state.pendingAt === key || (!current(d) && checkComing(d));
     if (netWideOnly) { publishNetWide(d, isPending); return; }
     const checkedLocal = types ? new Set(types.filter(t => !nwAll.has(t))) : null;
-    const checkPours = (!checkedLocal || checkedLocal.has("clearance")) && complete && (hosted() || !!globalThis.WaffleDRCPours);
-    const freshLocal = freshViolations.filter(v => !nwAll.has(v.type)), freshPours = freshLocal.filter(v => v.type === "pourClearance");
-    if (checkPours && (state.pours?.length || freshPours.length)) state.pours = (state.pours || []).filter(v => !sameNet(v)).concat(freshPours);
-    if ((!checkedLocal || checkedLocal.has("short")) && state.shorts) state.shorts = state.shorts.filter(v => !sameNet(v)).concat(freshLocal.filter(v => v.type === "short"));
+    // (poured copper's findings are apart from the board worker's, under the rule types of its check)
+    const checkPours = complete && (hosted() || !!globalThis.WaffleDRCPours);
+    const pourChecked = v => checkPours && (!checkedLocal || checkedLocal.has(v.type === "pourClearance" ? "clearance" : v.type));
+    const freshLocal = freshViolations.filter(v => !nwAll.has(v.type)), freshPours = freshLocal.filter(v => v.poured);
+    if (checkPours && (state.pours?.length || freshPours.length)) state.pours = (state.pours || []).filter(v => !(pourChecked(v) && sameNet(v))).concat(freshPours);
+    if ((!checkedLocal || checkedLocal.has("short")) && state.shorts) state.shorts = state.shorts.filter(v => !sameNet(v)).concat(freshLocal.filter(v => v.type === "short" && !v.poured));
     const priorAll = currentAllViolations(d, state);
-    const replaced = v => sameNet(v) && (v.type === "pourClearance" ? checkPours : checkedLocal ? checkedLocal.has(v.type) : !nwAll.has(v.type) && !NET_SKIP.has(v.type));
-    const nextAll = priorAll.filter(v => !replaced(v)).concat(checkPours ? freshLocal : freshLocal.filter(v => v.type !== "pourClearance"));
-    if (state.published != null) { state.published = nextAll.filter(v => v.type !== "pourClearance"); state.publishedRest = null; }
+    const replaced = v => sameNet(v) && (v.poured ? pourChecked(v) : checkedLocal ? checkedLocal.has(v.type) : !nwAll.has(v.type) && !NET_SKIP.has(v.type));
+    const nextAll = priorAll.filter(v => !replaced(v)).concat(checkPours ? freshLocal : freshLocal.filter(v => !v.poured));
+    if (state.published != null) { state.published = nextAll.filter(v => !v.poured); state.publishedRest = null; }
     if (!current(d) && (nextAll.length || shown.has(d.id) || waivedShown.has(d.id))) state.netMarkersAt = key;
     updateWhileDragging(d, () => { applyMarkerLists(d, nextAll, () => showing(d)); publish(d, isPending); offerFixes(shown.get(d.id)); });
   }

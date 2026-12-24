@@ -1,5 +1,5 @@
 "use strict";
-// Online DRC after refills (app/packages/drc/drc-online.js refreshCopper, thermalChecks, pourKeepouts): the checks
+// Online DRC after refills (app/packages/drc/drc-online.js refreshCopper, thermalChecks): the checks
 // that read poured copper run again only for the polygons a refill or an edit reaches, and still equal a full
 // check. Random edits (moves, net changes, relief settings, keep-outs, deletes and re-adds), each followed or not
 // by a refill; after every step the persistent engine's Polygon Connect, keep-out, Creepage and Return Path

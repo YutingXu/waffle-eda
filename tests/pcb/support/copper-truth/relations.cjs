@@ -221,7 +221,7 @@ function clearances(v) {
   }
   const CLEAR = new Set(["clearance", "pourClearance", "short"]);
   for (const f of report.violations) if (f.subject?.bridge && ![f.id, f.otherId].some(id => bridges.some(t => t.id === id))) fails.push({relation: 2, consumer: "DRC", says: "reports a short through copper of no net that joins no two nets", at: f.at, detail: `${f.id} and ${f.otherId}: ${f.detail}`});
-  for (const [k, list] of found) if (!expected.has(k) && !unsure.has(k)) for (const f of list) if (CLEAR.has(f.type) && !f.subject?.bridge && f.otherId != null && [f.id, f.otherId].every(id => !v.stale.has(id))) {
+  for (const [k, list] of found) if (!expected.has(k) && !unsure.has(k)) for (const f of list) if (CLEAR.has(f.type) && f.what !== "Keep-out" && !f.subject?.bridge && f.otherId != null && [f.id, f.otherId].every(id => !v.stale.has(id))) {
     const [a, b] = kinds.get(k) || [f.id, f.otherId].map(id => all.find(t => t.id === id) || {what: "?"});
     fails.push({relation: 2, consumer: "DRC", says: `reports a ${f.type} of ${names([a.what, b.what])} that are apart`, at: f.at, detail: `${f.id} and ${f.otherId}: ${f.title} ${f.actual} of ${f.required}`}); break;
   }

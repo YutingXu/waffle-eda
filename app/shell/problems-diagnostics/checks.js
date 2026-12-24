@@ -199,11 +199,11 @@ globalThis.WaffleChecks = (() => {
       x.xSignal ? "xsignal:" + x.xSignal : acuteLoc ? "acute:" + acuteLoc[0] + "," + acuteLoc[1] :
       x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : "");
     const rule = x.ruleName || "";
-    const key = NET_KEYED.has(x.type) && net ? keyRaw(check, rule, "", "net:" + net) : keyRaw(check, rule, idStr, sig);
-    // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
+    const key = NET_KEYED.has(x.type) && net ? keyRaw(check, rule, "", "net:" + net) : keyRaw(check, rule, idStr, x.copper ? sig + "|" + x.copper : sig);
+    // Copper without a polygon has no id: what names it (x.copper, drc-pours.js) is in the key. Legacy ring waivers keep a whole part's scope.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
-    const keys = pad ? padAliases(check, rule, idStr, subject) : shortNets ? [subject.island ? keyOf(check, rule, subject.island) : keyRaw(check, rule, idStr)] : null;
+    const keys = pad ? padAliases(check, rule, idStr, subject) : shortNets ? [subject.island ? keyOf(check, rule, subject.island) : keyRaw(check, rule, idStr)] : x.copper ? [keyRaw(check, rule, idStr, sig)] : null;
     return {key, keys};
   }
   const DRC_FIELDS = {

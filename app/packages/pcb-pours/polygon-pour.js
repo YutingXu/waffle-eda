@@ -3424,6 +3424,14 @@ globalThis.WafflePolygonPour=(()=>{
     return held.compiled;
   }
   const scopeTypes=["clearance","polygonConnect","width"],copperRuleTypes=new Set(scopeTypes);
+  // The settings a pour is filled with: s (settings()), its copper kept as far from the board's edge as the Board
+  // Outline Clearance rule asks where its own Board edge distance is less. An internal plane that has one keeps it.
+  function edged(s,polygon,doc,defs,options){
+    const rules=globalThis.WaffleRules;
+    if(!rules?.compiled||polygon.powerPlane&&finite(polygon.boardClearance)||!pourRules(doc,options)?.list?.some(r=>r.type==="boardOutlineClearance"))return s;
+    const gap=compiledFor(doc,defs,options).first("boardOutlineClearance",rules.kit.copperSubject(polygon,null,"polygon"))?.gap;
+    return gap>s.boardClearance?{...s,boardClearance:gap}:s;
+  }
   function activeCopperRules(rules,type){
     const R=globalThis.WaffleRules;
     return (rules?.list||[]).filter(r=>(R?.ruleActive?R.ruleActive(rules,r):r.enabled!==false)&&(type?r.type===type:!r.type||copperRuleTypes.has(r.type)));
@@ -4179,7 +4187,7 @@ globalThis.WafflePolygonPour=(()=>{
   })();
   function prepare(doc,defs,polygon,options={}){const g=prepareSteps(doc,defs,polygon,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* prepareSteps(doc,defs,polygon,options={},deferScale=false){
-    const t0=now(),P=settings(polygon),stats=options.stats||{};
+    const t0=now(),P=edged(settings(polygon),polygon,doc,defs,options),stats=options.stats||{};
     /** @type {ReturnType<typeof encode>[] & {stats?: typeof stats}} */
     const regions=[];regions.stats=stats;
     stats.polygon=P.id;stats.regions=0;
@@ -7546,7 +7554,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
     for(const p of list){
-      const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
+      const own=settings(p),s=edged(own,p,doc,defs,options),h=fastHasher(projectPrecision),area=signatureArea(own,reach);
       const targets=projectPrecision&&variableConnections(s,connectRules)?[]:null;
       const nearby=queryClearance&&s.clearance==null?[]:null;
       h.mix(version);h.mix(common[0]);h.mix(common[1]);
@@ -7660,7 +7668,7 @@ globalThis.WafflePolygonPour=(()=>{
     let connect=c.connect;
     const targetKind=row=>row.kind==="part"||row.kind==="pad"||row.kind==="via";
     for(const p of list){
-      const s=settings(p),area=signatureArea(s,reach);
+      const own=settings(p),s=edged(own,p,doc,defs,options),area=signatureArea(own,reach);
       const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&s.clearance==null);
       const h=fastHasher(true);
       h.mix(5);h.mix(common[0]);h.mix(common[1]);
@@ -8085,7 +8093,7 @@ globalThis.WafflePolygonPour=(()=>{
     const wanted=new Set(ids),rules=areaRulesText(doc,options,defs);
     for(const p of polygons(doc)){
       const s=wanted.has(p.id)?sessions.get(p.id):null;
-      if(s?.prepared&&(s.prepared.rules!==rules||s.prepared.key!==areaPreparationKey(doc,settings(p),options)))s.prepared=null;
+      if(s?.prepared&&(s.prepared.rules!==rules||s.prepared.key!==areaPreparationKey(doc,edged(settings(p),p,doc,defs,options),options)))s.prepared=null;
     }
   }
   // While the board holds every region it was finished into (L.regions), those are its copper as
@@ -8116,7 +8124,7 @@ globalThis.WafflePolygonPour=(()=>{
     // fails or waits. A pour that stands keeps its session as it is.
     area?.sessions.delete(p.id);
     const stand=function*(last,job){area.sessions.set(p.id,previousArea);return slices?yield* pauses(standSteps(last,job)):drain(standSteps(last,job));};
-    const P=rc?settings(p):null,key=rc?reuseKey(rc,P):null;
+    const P=rc?edged(settings(p),p,doc,defs,o):null,key=rc?reuseKey(rc,P):null;
     if(rc)REUSE.stats.pours++;
     let job,solved1,area1,area2,hash1=null,contrib=null,seq=null,how=null,solvedHere=false;
     const e=rc?reuseInput(rc,p,P,key):null;
@@ -9311,7 +9319,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(G.WaffleDesignQuery)return null;
     const book=pourRules(doc,{...options,project}),lazy=G.WaffleLazy?.needsRuleQuery;
     const needs=lazy || G.WaffleRuleScopeDemand;
-    const copper=book?.version===1?book:book?.list?{...book,list:book.list.filter(r=>copperRuleTypes.has(r.type))}:null;
+    const copper=book?.version===1?book:book?.list?{...book,list:book.list.filter(r=>copperRuleTypes.has(r.type)||r.type==="boardOutlineClearance")}:null;
     return copper && needs(copper,"pcb",{detached:!lazy})?"WaffleDesignQuery":null;
   }
   function loadRuleDependency(name){

@@ -659,7 +659,9 @@ summary instead of reading the board again:
   set with `create({limit})`, or a batch run's 2,000 that seeded the engine) is checked on the whole board.
 - *Pour DRC* (`drc-pours.js` `session()`) keeps the poured regions it read (while the journal says no
   refill replaced them), the polygons (while no polygon was edited), the net ties (while no part was
-  edited), the board order, and each region's place in the list.
+  edited), the board order, and each region's place in the list. It checks poured copper for the rule
+  types that `rules.js` marks `pourCheck`: against other copper, other poured regions, keep-outs and the
+  board's edge.
 - *The summary* keeps, per document and journal, an index of the objects by net, designator and extent,
   which `S.touched` reads instead of a pass over the board, and keeps the compiled rules (and their scope
   reading, `members()`) for later positions while no edited part changed its designator or pins and no

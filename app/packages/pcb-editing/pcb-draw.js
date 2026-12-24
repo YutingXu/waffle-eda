@@ -503,23 +503,22 @@ globalThis.WafflePCBDraw = (() => {
   }
   // Poured copper of a polygon (stored regions tagged with its id): outlines with holes, in mm. A region's bounds
   // (featureBox's) are read from its outline at once; its points, and its holes, are made when first read (a
-  // keep-out check reads its copper in place: POURED, until either is written). wanted(layer): the layers to read.
+  // keep-out check reads its copper in place: POURED, until either is written).
   const POURED = new WeakMap();
   const madeOnRead = (f, k, make) => Object.defineProperty(f, k, {enumerable: true, configurable: true,
     get() { const value = make(); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); return value; },
     set(value) { POURED.delete(f); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); }});
-  function pourFeatures(doc, poly, wanted) {
+  function pouredFeature(r, layer = r.layer) {
+    const copper = pouredCopper(globalThis.WafflePCBPours, r), f = {};
+    madeOnRead(f, "pts", () => ringPoints(copper.where(() => false, true)[0])); madeOnRead(f, "holes", () => copper.where(() => true).slice(1).map(ringPoints));
+    Object.assign(f, {filled: true, r: 0, layers: [layer], poured: true, box: copper.outline, restriction: "copper"});
+    POURED.set(f, copper);
+    return f;
+  }
+  function pourFeatures(doc, poly) {
     const out = [];
     if (!globalThis.WafflePCBPours) return out;
-    for (const r of doc?.pcbDrawing?.pours || []) {
-      const layer = r.layer || poly.layer;
-      if (r.polygon !== poly.id || wanted && !wanted(layer)) continue;
-      let copper; try { copper = pouredCopper(globalThis.WafflePCBPours, r); } catch { continue; }
-      const f = {};
-      madeOnRead(f, "pts", () => ringPoints(copper.where(() => false, true)[0])); madeOnRead(f, "holes", () => copper.where(() => true).slice(1).map(ringPoints));
-      Object.assign(f, {filled: true, r: 0, layers: [layer], poured: true, box: copper.outline});
-      POURED.set(f, copper); out.push(f);
-    }
+    for (const r of doc?.pcbDrawing?.pours || []) if (r.polygon === poly.id) try { out.push(pouredFeature(r, r.layer || poly.layer)); } catch { continue; }
     return out;
   }
   function graphicFeatures(shape, layers, frame) {
@@ -600,7 +599,7 @@ globalThis.WafflePCBDraw = (() => {
 
   // ------------------------------------------------------------------ keep-out violations (DRC)
   const layersMeet = (a, b) => a === "all" || b === "all" || a.some(l => (l === "Multi" ? true : b.includes(l)) || b.includes("Multi"));
-  const LABEL = {track: "Track", via: "Via", pad: "Pad", graphic: "Copper", polygon: "Polygon"};
+  const LABEL = {track: "Track", via: "Via", pad: "Pad", graphic: "Copper"};
   /**
    * The keep-outs of a board, as the DRC checks them: the board's own and those drawn in the footprints of `parts`
    * (every part when omitted), where each part's position, rotation and side put them. Each is {k, f, box, layers}:
@@ -640,15 +639,14 @@ globalThis.WafflePCBDraw = (() => {
   }
   /**
    * The copper of a board item that keep-outs restrict, as keepoutViolations checks it: its features on copper layers,
-   * each tagged with its restriction (a Waffle.keepoutBits kind). None for a keep-out, a dimension, artwork off copper,
-   * a cutout or a polygon not poured (a polygon's copper is its pour, on the layers wanted(layer) holds for).
+   * each tagged with its restriction (a Waffle.keepoutBits kind). None for a keep-out, a dimension, artwork off copper
+   * or a polygon (its copper is the board's poured copper, which drc-pours.js checks).
    */
-  function keepoutCopper(i, defs, doc, wanted) {
-    if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
+  function keepoutCopper(i, defs, doc) {
+    if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic"].includes(i.kind)) return [];
     if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
-    if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
     const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
-    for (const f of i.kind === "polygon" ? pourFeatures(doc, i, wanted) : itemFeatures(i, defs, doc)) {
+    for (const f of itemFeatures(i, defs, doc)) {
       if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;
       f.restriction ??= restriction;
       out.push(f);
@@ -703,14 +701,13 @@ globalThis.WafflePCBDraw = (() => {
   }
   /**
    * The copper a placer must not put a keep-out over, as keepoutViolations decides it (keepoutCopper, keepoutHit): the
-   * board's free copper (every item but footprints, which placers hold as parts, and polygons, whose pour keeps out
-   * of keep-outs when it is poured again) in a spatial index. covers(k, layers, box) is true when keep-out `k` holding
+   * board's free copper (every item but footprints, which placers hold as parts) in a spatial index. covers(k, layers, box) is true when keep-out `k` holding
    * `layers`, with its bounds at `box` (where a placer would put it; placers model keep-outs by their bounds), would
    * restrict copper it touches.
    */
   function keepoutCopperTest(doc, defs) {
     const fs = [];
-    for (const i of doc.items) if (i.kind !== "part" && i.kind !== "polygon") for (const f of keepoutCopper(i, defs, doc)) { boundsOf(f); fs.push(f); }
+    for (const i of doc.items) if (i.kind !== "part") for (const f of keepoutCopper(i, defs, doc)) { boundsOf(f); fs.push(f); }
     const index = WaffleSpatial.create(fs, f => f.box);
     return (k, layers, box) => {
       const near = index.query(box);
@@ -720,8 +717,13 @@ globalThis.WafflePCBDraw = (() => {
     };
   }
   /**
-   * Copper (tracks, vias, pads, copper graphics, poured copper, component pads) touching a keep-out on a shared layer
-   * (keepoutCopper, keepoutHit). Returns DRC-style rows: {id, otherId, title, what, actual: 0, at}.
+   * The DRC row of copper (`what`, of object `id`) in keep-out `x`, touching it at `hit` (keepoutHit).
+   */
+  const keepoutRow = (id, what, x, hit) => ({id, otherId: x.k.id, title: what + " in keep-out (" + (x.k.layer === KEEPOUT ? "all layers" : x.k.layer) + ")",
+    what: "Keep-out", actual: 0, required: 0, at: P(hit.pa), otherAt: P(hit.pb)});
+  /**
+   * Copper (tracks, vias, pads, copper graphics, component pads) touching a keep-out on a shared layer (keepoutCopper,
+   * keepoutHit), as DRC rows (keepoutRow). Poured copper is checked by drc-pours.js.
    */
   function keepoutViolations(doc, defs, o = {}) {
     const keeps = boardKeepouts(doc, defs);
@@ -732,14 +734,8 @@ globalThis.WafflePCBDraw = (() => {
     const index = keeps.length > 8 && keeps.every(x => indexable(x.box)) &&
       globalThis.WaffleSpatial?.create(keeps, x => x.box);
     const out = [], cap = o.limit ?? 500;
-    // Poured copper is read only on the layers where a keep-out restricts it.
-    const restricted = new Map();
-    const wanted = layer => {
-      if (!restricted.has(layer)) restricted.set(layer, keeps.some(x => layersMeet([layer], x.layers) && A().keepoutBlocks(x.k, "copper")));
-      return restricted.get(layer);
-    };
     for (const i of doc.items) {
-      const fs = keepoutCopper(i, defs, doc, wanted);
+      const fs = keepoutCopper(i, defs, doc);
       if (!fs.length) continue;
       let candidates = keeps;
       if (index && fs.every(f => indexable(boundsOf(f)))) {
@@ -754,9 +750,7 @@ globalThis.WafflePCBDraw = (() => {
         let hit = null;
         for (const f of fs) if ((hit = keepoutHit(x, f))) break;
         if (!hit) continue;
-        const what = i.kind === "part" ? (i.ref || "Component") + " pad" : i.kind === "polygon" ? "Poured copper" : LABEL[i.kind] || i.kind;
-        out.push({id: i.id, otherId: x.k.id, title: what + (i.net ? " " + i.net : "") + " in keep-out (" + (x.k.layer === KEEPOUT ? "all layers" : x.k.layer) + ")",
-          what: "Keep-out", actual: 0, required: 0, at: P(hit.pa), otherAt: P(hit.pb)});
+        out.push(keepoutRow(i.id, (i.kind === "part" ? (i.ref || "Component") + " pad" : LABEL[i.kind] || i.kind) + (i.net ? " " + i.net : ""), x, hit));
         if (out.length >= cap) return out;
       }
     }
@@ -932,7 +926,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutHoldsPart, keepoutCopperTest, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit,
+    isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutHoldsPart, keepoutCopperTest, keepoutViolations, keepoutHit, keepoutRow, pouredFeature, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, followDimension, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,

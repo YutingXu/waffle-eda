@@ -5,7 +5,7 @@
 // the router, autorouter and polygon pour; polygon vertex edits; key bindings and lazy loading.
 const assert = require("node:assert/strict");
 for (const m of ["lazy", "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "board-shape", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit",
-  "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "drc-pours", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, D = WafflePCBDraw, DU = WafflePCBDrawUI, PP = WafflePolygonPour;
 const follow = d => WaffleBoardEdit.followDimensions(null, [{doc: d}]).flatMap(h => h.items);
 const close = (a, b, msg, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, msg + ": " + a + " vs " + b);
@@ -262,7 +262,9 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
     const [kf] = D.itemFeatures(k, defs);
     for (const f of copper) {const g = D.featureGap(f, kf); if (g.d <= 1e-6) {want.push({otherId:k.id, at:g.pa, otherAt:g.pb}); break;}}
   }
-  const got = D.keepoutViolations(d, defs, {limit:Infinity}).filter(v => v.id === poly.id);
+  assert.deepEqual(D.keepoutViolations(d, defs, {limit:Infinity}).filter(v => v.id === poly.id), [], "the check of poured copper has it");
+  const place = v => keeps.findIndex(k => k.id === v.otherId);
+  const got = WaffleDRCPours.verify(d, defs, null, {limit:Infinity}).violations.filter(v => v.what === "Keep-out").sort((a, b) => place(a) - place(b));
   assert.deepEqual(got.map(v => v.otherId), want.map(v => v.otherId));
   assert.deepEqual(got.map(v => v.otherId), ["in-copper", "on-void", "corner", "across", "beside"]);
   got.forEach((v, k) => {
@@ -421,7 +423,7 @@ if (patched("H6 connectivity.js", [WaffleConnectivity.inspect], "joins (and so s
   const m = D.measure(d, new Map(), "sig", g.id);
   assert.ok(m.d > .1 && !m.overlap && !m.outline, "M5: clearance to the poured copper, not the outline (" + m.d + ")");
   d.items.push(D.keepoutItem({type: "fill", a: [2, 2], b: [4, 4]}, {layer: "Top"}));
-  assert.ok(D.keepoutViolations(d, new Map()).some(v => v.id === g.id), "L6: stale poured copper under a new keep-out is reported");
+  assert.ok(WaffleDRCPours.verify(d, new Map(), null).violations.some(v => v.what === "Keep-out" && v.id === g.id), "L6: stale poured copper under a new keep-out is reported");
 }
 // M6: keep-out DRC and dimension output load with the rules and board modules.
 if (patched("M6 lazy.js", [WaffleLazy.board().join()], "WafflePCBDraw")) {

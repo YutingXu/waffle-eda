@@ -70,8 +70,10 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // before (64f95b5d6f3d805c). Un-Routed Net findings carry their net (net) since #351, for the net-wide
 // splice (rules.js violationNets); every other field stands (before: b5894fa3aaf0778a, b827946604301473).
 // The Altium board's one netless object is now checked for clearance; its note says so (before: d606e55dc45a2fb2).
-const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "30fd5e70bce13501", connectivity: "7c701882ebcd83c1"},
-  altium: {violations: 54, total: 54, drc: "0f8f5e0ac2bde179", connectivity: "78066be112fa0ae6"}};
+// A clearance finding carries the nets of its two objects (subject), and no note says any more that imported copper is
+// not checked: without those the digests are the ones before (30fd5e70bce13501, 0f8f5e0ac2bde179).
+const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "7d63d2652e7a1be8", connectivity: "7c701882ebcd83c1"},
+  altium: {violations: 54, total: 54, drc: "f7b40b3378dfd0b2", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }
 else assert.deepEqual(got, EXPECTED);
 console.log("drc-equivalence (" + (WaffleEngine.available ? "Rust/WebAssembly kernels" : "JS") + "): dense " + got.dense.total + " violations, Altium fixture " + got.altium.total + " violations; digests match");

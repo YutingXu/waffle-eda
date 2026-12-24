@@ -758,16 +758,17 @@ globalThis.WaffleFabOutputs = (() => {
     // HDI and via construction notes (viastack.js): [] for boards with through vias only.
     let hdi = [];
     try { hdi = globalThis.WaffleViaStack?.hdi?.notes?.(doc, defs) || []; } catch (e) { note("HDI construction notes were omitted: " + e.message); }
-    // Poured copper against the Clearance rules (drc-pours.js), on the fill these outputs plot: outputs never
-    // leave with a fill DRC has not seen. The Clearance check does not read poured copper, and the pour engine
-    // trusts the polygon's own clearance, so this is the only check of what the fab will etch.
+    // Poured copper against all other copper, keep-outs and the board edge (drc-pours.js), on the fill these outputs
+    // plot: outputs never leave with a fill DRC has not seen. The pour engine trusts the polygon's own clearance, so
+    // this is the only check of what the fab will etch.
     let pourClearance = null;
     if (pours === "current" && options?.pourCheck !== false && globalThis.WaffleDRCPours && globalThis.WaffleRules) {
       try {
         pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
-        if (pourClearance.length) note("Poured copper is closer to other copper than the Clearance rules allow (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: " +
-          pourClearance[0].title + ", " + (Math.round(pourClearance[0].actual * 1e4) / 1e4) + " mm where " + pourClearance[0].required + " mm is required). Fix the pour's clearance or the copper, repour and check again.");
-      } catch (e) { note("Poured copper could not be checked against the Clearance rules: " + e.message); }
+        const [first] = pourClearance, mm = x => Math.round(x * 1e4) / 1e4;
+        if (first) note("Poured copper breaks the board's design rules (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: " + first.title +
+          (first.required ? ", " + mm(first.actual) + " mm where " + first.required + " mm is required" : "") + "). Fix the pour's clearance or the copper, repour and check again.");
+      } catch (e) { note("Poured copper could not be checked against the design rules: " + e.message); }
     }
     return prepareDrills({doc, defs, project, stack, stackStored: physical.stored, physicalStack:physical.resolved, getDrillPairs,
       expansionRules: !!maskRules, dnp, layers, optInMechanical, drills, placedDrillTable, ...(retainedDrill && {sourceDrillSize:retainedDrill.size}), parts, outline, boardShape, extents, pours, copper: cu, pourRegions, notes, flex, layerIssues, hdi, pourClearance});

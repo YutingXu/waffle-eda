@@ -111,7 +111,7 @@
   "packages/drc/drc-markers.js|catch": 12,
   "packages/drc/drc-markers.js|dependency": 3,
   "packages/drc/drc-online.js|catch": 5,
-  "packages/drc/drc-pours.js|catch": 2,
+  "packages/drc/drc-pours.js|catch": 1,
   "packages/drc/drc-view.js|.catch": 14,
   "packages/drc/drc-view.js|catch": 10,
   "packages/drc/drc-view.js|dependency": 17,

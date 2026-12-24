@@ -108,7 +108,7 @@ globalThis.WaffleDRCWorker = (() => {
         WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
           .filter(v => online(v.type)) : result.violations;
       let copper;
-      if (request.checkPours && online("clearance")) {
+      if (request.checkPours && WaffleRules.pourChecks(doc,onlineMode).length) {
         const session = state.copper ??= WaffleDRCPours.session();
         const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board);
         let step = steps.next();

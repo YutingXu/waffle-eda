@@ -64,7 +64,7 @@ globalThis.WaffleWaivers = (() => {
     const pad = v.type === "annularRing" ? v.subject?.padKey : null, shortNets = v.type === "short" && Array.isArray(v.subject?.nets) ? v.subject.nets : null;
     const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
     const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : v.xSignal ? "xsignal:" + v.xSignal : "");
-    const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
+    const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, v.copper ? sig + "|" + v.copper : sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
       measure: v.delay ? {actual: v.delay.actual, required: v.delay.required ?? null, limit: v.delay.limit || "min", unit: "ps"} :
         v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
     if (pad) {
@@ -73,6 +73,7 @@ globalThis.WaffleWaivers = (() => {
     }
     // (as checks.js fromDRC: a short's key before shorts were per pair of nets, from its island's ids)
     if (shortNets) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", v.subject.island || ids)], enumerable: false});
+    else if (v.copper) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", ids, sig)], enumerable: false});
     Object.defineProperty(out, "raw", {value: v, enumerable: false});
     return out;
   }

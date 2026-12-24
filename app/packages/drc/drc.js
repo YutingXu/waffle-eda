@@ -43,15 +43,15 @@ globalThis.WaffleDRC = (() => {
   }
   function checkBoard(doc, defs, rules, options = {}) {
     const result = run(doc, defs, rules, options);
-    const checkPourClearance = !options.types || options.types.includes("clearance");
-    if (!checkPourClearance || !R().checkSelected(doc,"clearance",options) || !globalThis.WaffleDRCPours) {
+    const types = R().pourChecks(doc, options);
+    if (!types.length || !globalThis.WaffleDRCPours) {
       options.onPours?.([]);
       return result;
     }
     const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
     let netIdx = options.netIndex ?? null, byId, count = 0;
-    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, onViolation(v) {
+    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, types, onViolation(v) {
       if (netSet && !R().violationNets(v, netIdx ??= R().itemNetIndex(doc)).some(n => netSet.has(n))) return;
       byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
       const rule = byId.get(v.ruleId);
@@ -64,12 +64,12 @@ globalThis.WaffleDRC = (() => {
     }});
     if (checked.pending) {
       result.complete = false;
-      result.notes.push("Poured clearance checks are waiting for the design rules.");
+      result.notes.push("Poured copper checks are waiting for the design rules.");
     }
     if (pours) options.onPours(pours);
     if (count) {
       result.total += count;
-      result.notes.push("Poured copper checked against the Clearance rules: " +
+      result.notes.push("Poured copper checked against other copper, keep-outs and the board edge: " +
         count + " violation" + (count === 1 ? "" : "s") + ".");
     }
     return result;
