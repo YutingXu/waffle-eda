@@ -353,7 +353,7 @@ async function test(browser) {
     assert.ok(radius >= 1); assert.equal(await dialog.locator("td.stk-warn").count(), 0, "a new bend starts at a radius its region allows");
     await type("Bend zone width", 0.5);
     await dialog.getByText(/^Bend 1: a 0\.5 mm zone bends the board to an inside radius of [\d.]+ mm, not /).waitFor();
-    await type("Inside bend radius", -2); await dialog.locator(".ui-dialog-status").getByText(/out of range/).waitFor();
+    await type("Inside bend radius", -2); await dialog.locator(".ui-dialog-status").getByText(/the inside radius must be more than 0/).waitFor();
     assert.equal(Number(await dialog.getByLabel("Inside bend radius", {exact: true}).inputValue()), radius, "a refused number gives way to the one kept");
     await type("Bend zone width", ""); await dialog.getByText(/zone bends the board/).waitFor({state: "detached"});
     await dialog.getByLabel("Bend name", {exact: true}).fill("Fold"); await page.keyboard.press("Tab"); await page.waitForTimeout(100);
@@ -412,6 +412,49 @@ async function test(browser) {
     assert.deepEqual([merged.regions.length, merged.main.tone, merged.bends[0].tone], [1, 1, 2]);
     assert.equal(await page.evaluate(() => { const h = WaffleNavHost, d = structuredClone(h.doc()), top = Math.max(...d.outline.map(p => p[1])); d.outline = d.outline.map(([x, y]) => [x, y === top ? y + 3 : y]);
       const b = WaffleRigidFlex.regionsResolved(d, h.defs()).bends[0]; return Math.max(b.a[1], b.b[1]) - top; }), 3);
+  });
+
+  await section(browser, "Layer stack manager, rows that change under the table", async page => {
+    const dialog = page.getByRole("dialog", {name: "Layer stack manager · Sensor board", exact: true}), rows = () => dialog.getByRole("table", {name: "Layer stack, top to bottom", exact: true}).locator("tbody tr");
+    const menu = async (name, item) => { await dialog.getByRole("button", {name, exact: true}).click(); await page.getByRole("menuitem", {name: item, exact: true}).click(); };
+    const names = async () => (await dialog.getByRole("table", {name: "Layer stack, top to bottom", exact: true}).locator(".stk-name-line").allTextContents()).map(s => s.trim());
+    await act(page, "stackup"); await dialog.waitFor(); const start = await rows().count();
+    // Every way the rows change shows the new ones: a preset, a new layer, a move, a deletion, a substack.
+    await menu("Presets", "4 layers · Signal / GND / PWR / Signal"); assert.equal(await rows().count(), start + 4); assert.match(await status(dialog), /^Applied the 4 layers/);
+    await rows().last().click(); await menu("Add layer", "Stiffener"); assert.equal(await rows().count(), start + 5);
+    await dialog.getByRole("button", {name: "Move the selected layer up", exact: true}).click(); assert.match((await names()).at(-2), /Stiffener/);
+    await dialog.getByRole("button", {name: "Delete the selected layer", exact: true}).click(); assert.equal(await rows().count(), start + 4);
+    assert.equal(await dialog.locator(".stk-via-svg rect").count() > 0, true, "the via spans are drawn beside them");
+    // A flex substack takes the neighbouring copper in the middle.
+    await dialog.getByRole("button", {name: "Add a flex substack sharing the two copper layers in the middle of the stack", exact: true}).click();
+    assert.match(await status(dialog), /^Flex 1 added on GND and PWR\. Assign it to a region/);
+    await menu("Presets", "Flex · 1 layer (Inner 1)"); assert.equal((await names()).filter(n => /GND|PWR/.test(n)).length, 1);
+    await menu("Presets", "Flex · 2 layers (Inner 1, Inner 2)"); assert.equal((await names()).filter(n => /GND|PWR/.test(n)).length, 2);
+  });
+
+  await section(browser, "Layer stack manager, a flex region by the keyboard", async page => {
+    const dialog = page.getByRole("dialog", {name: "Layer stack manager · Sensor board", exact: true}), field = name => dialog.getByLabel(name, {exact: true});
+    const settle = () => page.waitForTimeout(120), type = async text => { await page.keyboard.type(String(text)); await page.keyboard.press("Tab"); };
+    const [x0, y0, x1, y1] = await page.evaluate(() => WaffleLazy.need("WaffleRigidFlex").then(RF => RF.geometry.box(WaffleNavHost.doc().outline))), at = t => +(x0 + (x1 - x0) * t).toFixed(3);
+    await act(page, "stackup"); await dialog.waitFor(); await dialog.getByRole("tab", {name: "Board regions", exact: true}).click();
+    await field("Split at X in mm").focus(); await type(at(.5)); await page.keyboard.press("Enter"); await settle();
+    // Nothing is flexible yet, so the way there is named and offered; two layers have none outside the flex.
+    assert.match(await status(dialog), /choose New flex… below/);
+    await dialog.getByRole("button", {name: "New flex…", exact: true}).focus(); await page.keyboard.press("Enter"); await settle();
+    assert.match(await status(dialog), /^Flex 1 added on Top Layer and Bottom Layer\. The rigid parts then have no copper of their own; for that, start from 4 layers\./);
+    await field("Substack of Board 2").selectOption("flex-1"); await settle();
+    // Adding two bends in one go: the keyboard returns to the first field each time, not into the new row.
+    await field("Bend line X1 in mm").focus();
+    for (const t of [.7, .8]) { for (const v of [at(t), y0, at(t), y1]) await type(v); assert.equal(await focused(page), "Add bend"); await page.keyboard.press("Enter"); await settle(); assert.equal(await focused(page), "Bend line X1 in mm"); }
+    assert.deepEqual(await field("Bend name").evaluateAll(f => f.map(x => x.value)), ["Bend 1", "Bend 2"]);
+    assert.deepEqual(await field("Fold order").evaluateAll(f => f.map(x => x.value)), ["", ""]);
+    // Edits that end with Tab or Enter keep their row, also when an earlier row goes or a name changes its neighbour's.
+    await field("Region name").first().fill("Head"); await page.keyboard.press("Tab"); await settle(); assert.equal(await focused(page), "Substack of Head");
+    await field("Fold order").nth(1).fill("2.5"); await page.keyboard.press("Tab"); await settle(); assert.match(await status(dialog), /Bend 2: the fold order must be a whole number from 1 to 99/);
+    await dialog.getByRole("button", {name: "Remove bend Bend 1", exact: true}).focus(); await page.keyboard.press("Enter"); await settle(); assert.equal(await focused(page), "Remove bend Bend 2");
+    // Back to one region: what stays is said.
+    await dialog.getByRole("button", {name: "Return to one region on the main stack", exact: true}).click();
+    assert.match(await status(dialog), /Its bend lines stay/); await dialog.getByText("Bend 2 lies in a rigid region, which does not bend.").waitFor();
   });
 
   await section(browser, "Place support components", async page => {

@@ -477,6 +477,8 @@ globalThis.WaffleRigidFlex = (() => {
   }
   // A refusal the user is told about; the editor does not count it as a failure (quiet).
   const refusal = text => Object.assign(Error(text), {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
+  // What a bend's numbers may be, as stackup.js cleanBend reads them.
+  const RANGE = {angle:"the angle must be from -180° to 180°", radius:"the inside radius must be more than 0 and at most 1000 mm", width:"the zone width must be from 0 to 1000 mm", order:"the fold order must be a whole number from 1 to 99"};
   // Why a bend line or stiffener of this shape does not belong on the board, or "".
   const misplaced = ({a, b, points}, o) => indexed(() => points && crossesItself(points) ? "its outline crosses itself" : o && !(points ? areaOverlap(points, o) : segInside(a, b, o)) ? "it lies off the board" : "");
   // One object of doc.stackup[list], added or changed, checked by the stack's own schema (stackup.js).
@@ -492,7 +494,8 @@ globalThis.WaffleRigidFlex = (() => {
     if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw refusal(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side and an outline that encloses an area."));
     // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
     const off = Object.keys(fields).find(k => typeof fields[k] === "number" && !(Math.abs(clean[k] - fields[k]) < 1e-4));
-    if (off) throw refusal(raw.name + ": " + off + " " + fields[off] + " is out of range.");
+    if (off) throw refusal(raw.name + ": " + (RANGE[off] || off + " " + fields[off] + " is out of range") + ".");
+    if (!old && !outline(doc)) throw refusal("Define the board shape before adding a " + (list === "bends" ? "bend line" : "stiffener") + ".");
     const why = (fields.a || fields.b || fields.points) && misplaced(clean, outline(doc));
     if (why) throw refusal(raw.name + ": " + why + ".");
     Object.assign(st, next.stackup, {[list]:rewrite(next.stackup, list, r => r.id === clean.id ? clean : r).concat(old ? [] : clean)});

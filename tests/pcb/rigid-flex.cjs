@@ -207,8 +207,9 @@ const doc=board(),defs=new Map();
   assert.deepEqual(found(["stiffener"]),[]);
   assert.deepEqual(S.normalize(JSON.parse(JSON.stringify(flex.stackup))),flex.stackup,"stiffeners survive the stored format");
   const res=RF.regionsResolved(flex,lib),s=res.stiffeners[0];close(s.z0,res.regions[0].zBottom,1e-12);close(s.z1-s.z0,.2,1e-12);
+  for(const add of [d=>RF.addBend(d,{a:[0,0],b:[0,9]}),d=>RF.addStiffener(d,{side:"Top",thickness:.2,points:[[1,1],[5,1],[5,5]]})])assert.throws(()=>add({...board(),outline:[]}),/Define the board shape/);
   assert.throws(()=>RF.addStiffener(flex,{side:"Left",thickness:.2,points:s.points}),/needs a side/);
-  for(const fields of [{radius:-1},{radius:5000},{angle:200},{order:0}])assert.throws(()=>RF.editBend(flex,flex.stackup.bends[0].id,fields),/out of range/,"a number out of range is refused, not replaced");
+  for(const [fields,say] of [[{radius:-1},/radius must be more than 0/],[{radius:5000},/at most 1000 mm/],[{angle:200},/from -180° to 180°/],[{width:-1},/width must be/],[{order:0},/a whole number from 1 to 99/],[{order:2.5},/a whole number from 1 to 99/]])assert.throws(()=>RF.editBend(flex,flex.stackup.bends[0].id,fields),say,"a number out of range is refused, not replaced");
   assert.throws(()=>RF.addStiffener(flex,{side:"Top",thickness:.2,points:[[1,1],[5,1],[5,1],[1,1]]}),/encloses an area/);
   // Fabrication: coverlay on both sides, the stiffener's own outline, notes.
   let fab=RF.fabLayers(flex,lib);

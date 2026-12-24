@@ -607,7 +607,7 @@ module.exports = async function liveTools(browser) {
     await click([33, 15]); await page.locator('#inspector [data-planned="Angle (°)"]').fill("45"); await key("Tab");
     assert.equal((await flex()).bends[0][2], 45); assert.equal(await page.evaluate(() => document.activeElement.dataset.planned), "Inside radius", "Tab goes to the next field");
     await page.locator('#inspector [data-planned="Angle (°)"]').fill("400"); await key("Enter");
-    assert.equal((await flex()).bends[0][2], 45); assert.match(await status(), /angle 400 is out of range/);
+    assert.equal((await flex()).bends[0][2], 45); assert.match(await status(), /the angle must be from -180° to 180°/);
     assert.equal(await page.locator('#inspector [data-planned="Angle (°)"]').inputValue(), "45", "a refused value goes back");
     await click([33, 15]); await key("Delete"); assert.equal((await flex()).bends.length, 0); assert.equal(await shown(), ""); assert.equal(await steps(), start + 3);
     for (const was of [[[[33, 0], [33, 40], 45]], [[[33, 0], [33, 40], 90]], [[[30, 0], [30, 40], 90]]]) { await undo(); assert.deepEqual((await flex()).bends, was); }

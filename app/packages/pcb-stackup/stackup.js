@@ -465,6 +465,9 @@ globalThis.WaffleStackup = (() => {
     return [{id:"main", name:stack.main?.name || (stack.substacks?.length ? "Rigid" : "Main"), flex:!!stack.main?.flex, layers:stack.layers, main:true},
       ...(stack.substacks || []).map(s => ({...s, layers:s.layers.map(l => isCopper(l) ? {...stack.layers.find(m => m.key === l.key), key:l.key} : l)}))];
   }
+  // The copper a flex substack shares unless told otherwise: the two neighbouring layers in the middle of the stack,
+  // so that the rigid parts have the same layers on both sides of the flex.
+  const flexCopper = cu => cu.slice(Math.max(0, (cu.length >> 1) - 1), (cu.length >> 1) + 1);
   // A flex substack sharing the given master copper keys: coverlay, adhesive,
   // copper, polyimide core, ... mirrored at the bottom.
   function flexLayers(keys, master) {
@@ -1377,7 +1380,7 @@ globalThis.WaffleStackup = (() => {
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
-    substacks, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
+    substacks, flexCopper, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
     MAX_COPPER, DIELECTRICS, INSULATING:Object.freeze({has:type => INSULATING.has(type)}), SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,
