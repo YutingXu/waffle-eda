@@ -265,7 +265,7 @@ test("an unresolved via span still guards the interactive route", () => {
     for (const stackMode of ["simple", "full"]) {
       const via = {id:"legacy-via", kind:"via", x:0, y:0, net:"OTHER", diameter:1.2, drill:.28, layer:"Multi", fromLayer, toLayer, stackMode};
       board.items = [via];
-      assert.equal(!!WafflePCBAppearance.copperSpan(via), strict);
+      assert.equal(!!WaffleLayers.copperSpan(via), strict);
       for (const layer of copper) {
         const route = R.begin(board, defs, {net:"SIGNAL", layer, start:[-3,0], width:.08, mode:"stop", corner:"any", rules});
         const result = route.move([3,0]), blocked = occupied.includes(layer);

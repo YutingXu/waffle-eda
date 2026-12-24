@@ -453,7 +453,7 @@ globalThis.WaffleStackup = (() => {
       if (i.net) nets.add(i.net);
       if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) nets.add(n);
     }
-    for (const r of doc?.pcbDrawing?.pours || []) if (r.net) nets.add(r.net);
+    for (const r of WaffleCopper.regions(doc)) if (r.net) nets.add(r.net);
     return nets;
   }
   function planeNetFromLabel(raw, getBoardNets) {
@@ -487,7 +487,7 @@ globalThis.WaffleStackup = (() => {
       const fromFallback = planeNetFromLabel(fallback, getBoardNets);
       if (fromFallback) return fromFallback;
     }
-    const pours = extra?.pours ?? (doc?.pcbDrawing?.pours || []).filter(r => r.layer === key);
+    const pours = extra?.pours ?? WaffleCopper.regions(doc).filter(r => r.layer === key);
     if (pours.length) {
       const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
       if (pourNets.length === 1) return pourNets[0];
@@ -531,7 +531,7 @@ globalThis.WaffleStackup = (() => {
       const fp = defs?.get?.(id)?.footprint;
       fp?.pads?.forEach(see); fp?.shapes?.forEach(see);
     }
-    for (const r of doc?.pcbDrawing?.pours || []) see(r);
+    for (const r of WaffleCopper.regions(doc)) see(r);
     if (v) innerMemo.set(doc, {items: doc.items, length: doc.items.length, defs, library: v.library, pours: v.pours, outer: v.outer, seq: v.seq, value: deepest});
     return deepest;
   }
@@ -548,6 +548,20 @@ globalThis.WaffleStackup = (() => {
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
   const copperOf = stack => stack.layers.filter(isCopper);
   const copperLayers = (doc, defs, index) => copperOf(get(doc, defs, index)).map(l => l.key);
+  // The layers a caller may name on a board. key(name): the board's key, null for no layer of it; a layer an object of the
+  // board already carries is its own key, so an object read from the board goes back on its layer. read(name, what): the
+  // key, or an error that lists the layers.
+  function layerNames(doc, defs) {
+    const copper = copperLayers(doc, defs);
+    let carried = null;
+    const key = name => WaffleLayers.boardKey(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null);
+    return {key, read(name, what = "layer") {
+      const k = key(name);
+      if (!k) throw Error(what + " " + JSON.stringify(name) + " is no layer of " + doc.name + ". Its layers: " +
+        WaffleLayers.keys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32.");
+      return k;
+    }};
+  }
   const total = stack => round(sum(stack.layers.map(l => l.thickness)));
   const thickness = (doc, defs, stack = get(doc, defs)) => total(stack);
   function layerDepths(stack) {
@@ -730,7 +744,7 @@ globalThis.WaffleStackup = (() => {
       const g = Waffle.placedFootprint(defs, part, doc);
       for (const o of [...(g?.pads || []), ...(g?.shapes || [])]) if (refers(o, key)) {u.total++; u.footprints++;}
     }
-    for (const r of doc?.pcbDrawing?.pours || []) if (r.layer === key) {u.total++; u.pours++;}
+    for (const r of WaffleCopper.regions(doc)) if (r.layer === key) {u.total++; u.pours++;}
     return u;
   }
   function describe(u) {
@@ -1293,7 +1307,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
+    stored, derive, get, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).

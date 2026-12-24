@@ -147,7 +147,7 @@ module.exports = async function coldKeymap(browser, app = path.join(__dirname, "
         return {tool:WaffleNavHost.tool(), actions:keyRuns.map(run => run.action), dispatchAt:keyRuns[0]?.at,
           lastPhysical:physicalKeys.at(-1),
           binding:WaffleKeymap.hintKey("route","schematic"), hint:node?.dataset.hint,
-          saved:WaffleKeymap.hintFor("save","schematic"), spoken:WaffleKeymap.display(WaffleKeymap.hintKey("save","schematic"),true)};
+          saved:WaffleKeymap.display(WaffleKeymap.hintKey("save","schematic")), spoken:WaffleKeymap.display(WaffleKeymap.hintKey("save","schematic"),true)};
       });
       assert.equal(actual.tool,"route",preset);
       assert.equal(actual.binding,binding,preset);

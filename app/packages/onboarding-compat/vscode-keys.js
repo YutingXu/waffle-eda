@@ -30,8 +30,7 @@ globalThis.WaffleVSKeys = (() => {
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
   globalThis.WaffleI18n?.define?.({"keys.after_keys": "After {keys}",
     "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen closed document.",
-    "keys.cheatsheet_foot": "{escape} or {key} closes · the list follows your key map and preset",
-    "keys.cheatsheet_close": "{escape} closes · the list follows your key map and preset", "keys.more": "more…"});
+    "keys.cheatsheet_foot": "{escape}[ or {key}] closes · the list follows your key map and preset", "keys.more": "more…"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
   globalThis.WaffleI18n?.scope?.(".vsk-switch, .kcs-dialog", ["keys"]);
   function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
@@ -80,7 +79,7 @@ globalThis.WaffleVSKeys = (() => {
     if (!sw) {
       const box = el("div", "ui-popover vsk-switch"), ul = el("ul", "ui-list");
       ul.setAttribute("role", "listbox"); ul.setAttribute("aria-label", t("Open documents"));
-      box.append(el("div", "vsk-switch-head", t("Open documents · release Ctrl to switch, Esc to cancel")), ul); doc.body.append(box);
+      box.append(el("div", "vsk-switch-head", t("Open documents · release the keys to switch, Esc to cancel")), ul); doc.body.append(box);
       sw = {box, ul, list, at: 0};
       const up = e => { if (e.key === "Control" || e.key === "Meta" || e.key === "Alt") finish(true); };
       const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } else if (e.key === "Enter") { e.preventDefault(); finish(true); } };
@@ -169,26 +168,30 @@ globalThis.WaffleVSKeys = (() => {
   }
 
   // ------------------------------------------------------------------ cheat sheet overlay
-  // Grouped by context from the live key map: Single keys (tool letters such as W, R, V, with or without Shift),
-  // Global, Schematic, PCB, Routing, Chords (sequences).
-  const SKIP = /^(pan-hold|keep-routing|escape(?!-)|place-at-pointer|select-at-pointer|tool-properties|context-menu|cursor-|nudge-|length-(amplitude|gap|miter|rounding|properties)|camera-pan-|selmem-|camera-(store|recall)-)/;
-  const GROUPS = ["Single keys", "Global", "Schematic", "PCB", "Routing", "Chords"];
-  function sheet(raw = false, kind) {
-    const K = KM(), tb = K.table(), groups = new Map(GROUPS.map(g => [g, new Map()]));
-    for (const rec of tb.all) {
-      if (!kind && SKIP.test(rec.id)) continue;
-      const k = K.kinds(rec);
-      if (kind ? !k[kind] : !k.pcb && !k.schematic) continue;
-      const g = rec.key.includes(" ") ? "Chords" : /routing|tuning/.test(rec.when + " " + rec.command.when) || rec.command.category === "Routing" ? "Routing"
+  // The live key map, grouped by context: Single keys (tool letters such as W, R, V, with or without Shift), Global,
+  // Schematic, PCB, Routing, Chords (sequences), and Lists, whose keys work in the one list that has the keyboard. A key
+  // that another command also has says where it applies, and the keys of a command that apply in other places have a row each.
+  const GROUPS = ["Single keys", "Global", "Schematic", "PCB", "Routing", "Chords", "Lists"];
+  function sheet(kind) {
+    const K = KM(), groups = new Map(GROUPS.map(g => [g, new Map()])), users = new Map();
+    const shown = K.table().all.filter(rec => K.kinds(rec)[kind]);
+    for (const rec of shown) users.set(rec.key, (users.get(rec.key) || new Set()).add(rec.id));
+    for (const rec of shown) {
+      const k = K.kinds(rec), g = rec.command.focus ? "Lists" : rec.key.includes(" ") ? "Chords" : /routing|tuning/.test(rec.when + " " + rec.command.when) || rec.command.category === "Routing" ? "Routing"
         : /^(Shift\+)?[A-Z]$/.test(rec.key) ? "Single keys"
         : k.pcb && k.schematic ? "Global" : k.pcb ? "PCB" : "Schematic";
-      const rows = groups.get(g), title = rec.label && g === "Chords" ? rec.command.title : rec.command.titles?.[kind || (k.pcb && !k.schematic ? "pcb" : "schematic")] || rec.command.title;
-      const row = rows.get(rec.id) || {id: rec.id, title, keys: []};
-      const text = raw ? rec.key : K.display(rec.key);
-      if (!row.keys.includes(text)) row.keys.push(text);
+      const rows = groups.get(g), title = rec.label && g === "Chords" ? rec.command.title : rec.command.titles?.[kind] || rec.command.title;
+      const row = rows.get(rec.id) || {id: rec.id, title, keys: new Map()};
+      const where = users.get(rec.key).size > 1 ? K.describeWhen(K.contextOf(rec.command.when, rec.when)) || t("Everywhere else") : "";
+      row.keys.set(rec.key, (row.keys.get(rec.key) || new Set()).add(where));
       rows.set(rec.id, row);
     }
-    return GROUPS.map(g => ({group: g, rows: [...groups.get(g).values()]})).filter(x => x.rows.length);
+    const byPlace = ({id, title, keys}) => {
+      const places = new Map();
+      for (const [key, at] of keys) { const where = [...at].join("; "); places.set(where, [...places.get(where) || [], key]); }
+      return [...places].map(([where, keys]) => ({id, title, keys, where}));
+    };
+    return GROUPS.map(g => ({group: g, rows: [...groups.get(g).values()].flatMap(byPlace)})).filter(x => x.rows.length);
   }
   // A pending sequence prefix (P, T W …): its continuations, from the keys typed in the last 2 s.
   let typed = [];
@@ -198,26 +201,28 @@ globalThis.WaffleVSKeys = (() => {
     while (typed.length && (now - typed[0].at >= 2000 || typed.length >= 4)) typed.shift();
     typed.push({key: e.key.toUpperCase(), at: now});
   }
-  function pending(raw = false, kind = doc.body.dataset.kind || "pcb") {
+  function pending(kind) {
     const K = KM(), s = K.stateOf({kind, canvas: true});
     const keys = typed.filter(x => Date.now() - x.at < 2000).map(x => x.key);
     for (let i = 0; i < keys.length; i++) {
       const seq = keys.slice(i).join(" ");
-      try { if (K.resolve(seq, s) === "prefix") return {prefix: seq, rows: continuations(seq, s, raw)}; } catch {}
+      try { if (K.resolve(seq, s) === "prefix") return {prefix: seq, rows: continuations(seq, s)}; } catch {}
     }
     return null;
   }
-  function continuations(prefix, s, raw) {
+  function continuations(prefix, s) {
     const K = KM(), out = [];
     for (const L of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
       let r; try { r = K.resolve(prefix + " " + L, s); } catch { continue; }
       if (!r) continue;
       const c = r === "prefix" ? null : K.command(r);
-      const key = prefix + " " + L;
-      out.push({id: r, title: r === "prefix" ? t("keys.more") : c?.titles?.[s.kind] || c?.title || r, keys: [raw ? key : K.display(key)]});
+      out.push({id: r, title: r === "prefix" ? t("keys.more") : c?.titles?.[s.kind] || c?.title || r, keys: [prefix + " " + L]});
     }
     return out;
   }
+  // The keys that open the sheet close it, but for a sequence and a plain character, which the filter takes as text.
+  const opens = rec => /^(cheatsheet|shortcuts)$/.test(rec.id) && !/ |^(Shift\+)?.$/.test(rec.key);
+  const opener = () => ["cheatsheet", "shortcuts"].flatMap(id => KM().table().byCommand.get(id) || []).find(opens)?.key;
   let cs = null;
   function motionOff() {
     return doc.documentElement.getAttribute("data-motion") === "off";
@@ -248,7 +253,7 @@ globalThis.WaffleVSKeys = (() => {
     }
     function render() {
       body.replaceChildren();
-      const kind = scope.value, pend = pending(true, kind), groups = sheet(true, kind);
+      const kind = scope.value, pend = pending(kind), groups = sheet(kind);
       if (pend?.rows.length) groups.unshift({group: t("keys.after_keys"), rows: pend.rows, pending: true});
       groups.forEach((g, i) => {
         // Each group under the library's section head (sentence case, no eyebrow); a pending chord's head shows its keys.
@@ -258,12 +263,12 @@ globalThis.WaffleVSKeys = (() => {
         for (const r of g.rows) {
           const dt = el("dt", null, r.title), dd = el("dd");
           for (const key of r.keys) { const kb = el("span", "kcs-keys"); kb.append(WaffleShortcut.render(key)); dd.append(kb); }
+          if (r.where) dt.append(el("small", "kcs-where", r.where));
           const wrap = el("div", "kcs-row"); wrap.dataset.q = [r.title, r.id, ...r.keys.flatMap(k => [k, K.display(k), K.display(k, true)])].join(" ").toLowerCase(); wrap.append(dt, dd); dl.append(wrap);
         }
         col.append(dl); body.append(col);
       });
-      const key = K.hintKey("cheatsheet", kind);
-      foot.replaceChildren(...WaffleNavCommon.shortcutParts(t(key ? "keys.cheatsheet_foot" : "keys.cheatsheet_close"), {escape:"Escape", key}));
+      foot.replaceChildren(...WaffleNavCommon.shortcutParts(t("keys.cheatsheet_foot"), {escape:"Escape", key:opener()}));
       filterRows();
     }
     render();
@@ -275,7 +280,10 @@ globalThis.WaffleVSKeys = (() => {
     });
     d.addEventListener("cancel", e => { e.preventDefault(); closeSheet(); });
     d.addEventListener("click", e => { if (e.target === d) closeSheet(); });
-    d.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && (e.key === "?" || e.key === "/")) { e.preventDefault(); closeSheet(); } });
+    d.addEventListener("keydown", e => {
+      const n = K.nodeFor(K.table().root, e, K.stateOf({kind: scope.value}), false);
+      if (n?.bindings.some(opens)) { e.preventDefault(); closeSheet(); }
+    });
     doc.body.append(d); d.showModal();
     cs = {d, peek: !!o.peek, previous: o.previous || null};
     if (!o.peek) filter.focus(); else d.focus();
@@ -344,5 +352,5 @@ globalThis.WaffleVSKeys = (() => {
     C?.menuItem?.("edit", "rename-object", "Rename designator or net", {after: "goto-location"});
   }
   if (doc) { if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach); }
-  return Object.freeze({sheet, switcher, closeDocument, reopenDocument, hide, show, cheatsheet, close: closeSheet, order: () => order(), pending: () => pending(), isOpen: () => !!cs});
+  return Object.freeze({sheet, switcher, closeDocument, reopenDocument, hide, show, cheatsheet, close: closeSheet, order: () => order(), isOpen: () => !!cs});
 })();

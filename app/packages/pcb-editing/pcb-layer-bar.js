@@ -59,12 +59,12 @@ globalThis.WafflePCBLayerBar = (() => {
   const modes = () => [[t("pcb_layers.all"), "all"], [t("pcb_layers.dim"), "dim"], [t("pcb_layers.single"), "single"]];
   function nameOf(doc, key) {
     const name = doc.layerNames?.[key];
-    return typeof name === "string" && name ? name : WafflePCBAppearance.name(key);
+    return typeof name === "string" && name ? name : WaffleLayers.name(key);
   }
 
   // The layers outside the copper stack that an object names; for a part, those of its footprint.
   function otherNames(item, defs, add, memo) {
-    const other = layer => layer && WafflePCBAppearance.index(layer) < 0;
+    const other = layer => layer && WaffleLayers.index(layer) < 0;
     if (other(item.layer)) add(item.layer);
     if (item.kind !== "part") return;
     const footprint = Waffle.placedFootprint(defs, item);
@@ -219,11 +219,7 @@ globalThis.WafflePCBLayerBar = (() => {
         if (wasHidden && wasActive) actions.visibilityChanged();
       };
       const addTab = (key, isCopper) => {
-        const button = ui.button(null, event => {
-          activateTab(key, isCopper);
-          // A pointer click hands the keys back to what is being drawn; by keyboard the focus stays on the tab.
-          if (event?.detail) host.canvas?.()?.focus();
-        },
+        const button = ui.button(null, () => activateTab(key, isCopper),
           "layer-tab ui-chrome-action ui-layer-action" + (isCopper ? " copper" : ""));
         button.dataset.layer = key;
         button.addEventListener?.("contextmenu", async event => {

@@ -183,6 +183,8 @@ interface WaffleModelAPI {
   withRevisionIds<T>(digest: string, read: () => T): T;
   /** A deep copy through JSON (drops undefined, functions, Maps). */
   clone<T>(value: T): T;
+  /** Gives a buffer's memory back now; every view of it has length 0 afterwards. */
+  freeBuffer(buffer: ArrayBuffer): void;
   /** Compare authored geometry independently of the native record identities used by links. */
   terminalGeometry<T extends object>(terminal: T): Omit<T, "nativeId" | "nativeIdOwner">;
   terminalId(owner: string, pin: {id?: unknown}, number: string, occurrence: number): string;
@@ -690,6 +692,7 @@ declare var WaffleSchematicWire: WaffleGen<"WaffleSchematicWire">; // app/packag
 declare var WaffleSchematicWorker: WaffleGen<"WaffleSchematicWorker">; // app/packages/schematic-authoring/schematic-worker.js
 declare var WaffleSchHarness: WaffleGen<"WaffleSchHarness">; // app/packages/schematic-authoring/sch-harness.js
 declare var WaffleSchTemplates: WaffleGen<"WaffleSchTemplates">; // app/packages/schematic-authoring/sch-templates.js
+declare var WaffleShared: WaffleGen<"WaffleShared">; // app/shell/prefs-theme-i18n/theme.js
 declare var WaffleSheetSync: WaffleGen<"WaffleSheetSync">; // app/packages/schematic-authoring/sheet-sync.js
 declare var WaffleSignalsPanelUI: WaffleGen<"WaffleSignalsPanelUI">; // app/packages/editor-tools/signals-panel-ui.js
 declare var WaffleSlides: WaffleGen<"WaffleSlides">; // app/slides.js
@@ -700,6 +703,7 @@ declare var WaffleTestpointManager: WaffleGen<"WaffleTestpointManager">; // app/
 declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js
 declare var WaffleUIGallery: WaffleGen<"WaffleUIGallery">; // app/shell/ui/gallery.js
 declare var WaffleUIKit: WaffleGen<"WaffleUIKit">; // app/shell/ui/kit.js
+declare var WaffleLayers: WaffleGen<"WaffleLayers">; // app/kernel/model/layers.js
 declare var WaffleUUID: WaffleGen<"WaffleUUID">; // app/uuid-v7.js
 // CommonJS is available when a classic module is loaded directly by a Node or JSC fixture.
 declare var require: ((path: string) => unknown) | undefined;
@@ -791,6 +795,7 @@ declare var WaffleConnectivityLive: WaffleGen<"WaffleConnectivityLive">; // app/
 declare var WaffleConnectorGen: WaffleGen<"WaffleConnectorGen">; // app/connector-gen.js
 declare var WaffleConstraints: WaffleGen<"WaffleConstraints">; // app/constraints.js
 declare var WaffleContextMenu: WaffleGen<"WaffleContextMenu">; // app/context-menu.js
+declare var WaffleCopper: WaffleGen<"WaffleCopper">; // app/kernel/geometry/copper.js
 declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
 declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
 declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
@@ -1088,7 +1093,6 @@ declare var WafflePlaceholders: WaffleGen<"WafflePlaceholders">; // app/placehol
 declare var WafflePlaceholderUI: WaffleGen<"WafflePlaceholderUI">; // app/placeholder-ui.js
 declare var WafflePlanePlanner: WaffleGen<"WafflePlanePlanner">; // app/plane-planner.js
 declare var WafflePolygonPour: WaffleGen<"WafflePolygonPour">; // app/polygon-pour.js
-declare var WafflePourMarker: WaffleGen<"WafflePourMarker">; // app/pour-marker.js
 declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
@@ -1199,6 +1203,7 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  opener<T>(control: T): T | {focus(): void};
   openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;
 };

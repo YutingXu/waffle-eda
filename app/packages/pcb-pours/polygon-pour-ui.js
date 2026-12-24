@@ -3,7 +3,7 @@
 // polygon-pour.js (WafflePolygonPour), which loads first; workers and the MCP server load only that file.
 globalThis.WafflePolygonPourUI=(()=>{
   const {COPPER,partFp,outline:outlineOf,settings,make,validate,PLANE_ID,planeLayer,planeSource,planesFull,boxOf,pour,pourOrder,polygons,checkOrder,
-    apply,repourHint,repour,affected,svgPath,defaultNet}=globalThis.WafflePolygonPour;
+    apply,repourHint,repour,affected,svgPath,defaultNet,copperBefore}=globalThis.WafflePolygonPour;
   const finite=Number.isFinite,appearance=()=>globalThis.WafflePCBAppearance;
 
   // ---------------------------------------------------------------- dialog
@@ -21,7 +21,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     const names=new Set(["Top","Bottom"]);
     const take=i=>{for(const l of [i?.layer,i?.fromLayer,i?.toLayer])if(COPPER.test(l||""))names.add(l);};
     for(const i of doc.items||[]){take(i);if(i.kind==="part"){const fp=partFp(defs,i,doc);fp?.pads?.forEach(take);fp?.shapes?.forEach(take);}}
-    const {index}=appearance();
+    const {index}=WaffleLayers;
     return [...names].sort((a,b)=>index(a)-index(b));
   }
   function netNames(doc,defs){
@@ -85,7 +85,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     const layerDot=el("span",{class:"ui-dot"});
     const setLayerSwatch=l=>{const c=appearance()?.color?.(l);if(c)layerDot.style.setProperty("--swatch",c);else layerDot.style.removeProperty("--swatch");};
     setLayerSwatch(S.layer);
-    const layerLabel=el("span",{text:appearance()?.name?.(S.layer)||S.layer});
+    const layerLabel=el("span",{text:WaffleLayers.name(S.layer)||S.layer});
     const layerBadge=el("span",{class:"ui-badge"},layerDot,layerLabel);
     const netBadge=el("span",{class:"ui-badge","data-tone":S.net?"accent":undefined,text:S.net||"No Net"});
     const orderSub=el("span",{class:"pp-order-sub",text:"Order #"+S.pourIndex});
@@ -160,7 +160,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     });
     const head=el("header",{class:"pp-head"},
       el("h2",{class:"ui-dialog-title",text:"Polygon pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
-    const layerRow=choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,appearance()?.name?.(l)||l]));
+    const layerRow=choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,WaffleLayers.name(l)]));
     const netRow=choice("net","Connect to net",[["","No Net"],...nets.map(n=>[n,n])]);
     const orderRow=number("pourIndex","Pour order","");
     const pourOverRow=choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]);
@@ -182,7 +182,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     const padStyleRow=choice("connectStyle","Pads",[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"]]);
     const viaStyleRow=choice("viaConnectStyle","Vias",[["auto","Auto (smart)"],["direct","Direct Connect"],["relief","Relief Connect"],["none","No Connect"]]);
     const angleRow=segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]],refresh);
-    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=appearance()?.name?.(v)||v;syncPlane();refresh();});
+    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=WaffleLayers.name(v);syncPlane();refresh();});
     fields.get("powerPlane").input.addEventListener("change",()=>{syncPlane();refresh();});
     fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;refresh();});
     fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
@@ -278,12 +278,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     }
     function run(values){
       const p=draft(values),stats={};
-      const earlier=(doc.pcbDrawing?.pours||[]).filter(r=>{
-        if(r.polygon==null||r.polygon===p.id)return false;
-        const other=(doc.items||[]).find(i=>i.id===r.polygon);
-        return other&&settings(other).pourIndex<settings(p).pourIndex;
-      });
-      const regions=pour(doc,defs,p,{...(ctx.options||{}),poured:earlier,stats});
+      const regions=pour(doc,defs,p,{...(ctx.options||{}),poured:copperBefore(doc,p),stats});
       showPreview(regions,p,stats.connections||[]);showConnections(stats.connections||[]);
       status.textContent=regions.length+" region"+(regions.length===1?"":"s")+" · "+(stats.deadIslands||0)+" dead island"+(stats.deadIslands===1?"":"s")+" removed · "+Math.round(stats.ms||0)+" ms";
       if(stats.warning){status.textContent+=" · Warning: "+stats.warning;status.dataset.kind="warning";}else delete status.dataset.kind;
@@ -329,8 +324,8 @@ globalThis.WafflePolygonPourUI=(()=>{
     if (action === "repour") return repour(doc, defs, {project}, fn => edit(fn, undefined, () => repourHint(doc)), info);
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDrawUI;
-    if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
-    if (draw?.drawPour()) return;
+    if (draw?.drawPour) { draw.drawPour(); return; }
+    if (selected?.kind === "polygon") { open({...base, polygon: selected}); return; }
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }
     open({...base, outline: doc.outline.map(p => [...p])});
   }

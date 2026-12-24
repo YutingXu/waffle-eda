@@ -582,7 +582,7 @@ else await test("the design worker's mirror gives the same summary as the editor
   const replies = [];
   ctx.postMessage = m => replies.push(m);
   vm.runInContext(require("../support/packed-mirror.cjs").prelude, ctx);
-  for (const m of ["uuid-v7", "model", "geometry", "pcb-appearance", "land-contours", "design-worker", "edit-summary"]) run(appFile(m + ".js"));
+  for (const m of ["uuid-v7", "layers", "model", "geometry", "pcb-appearance", "land-contours", "design-worker", "edit-summary"]) run(appFile(m + ".js"));
   let jobs = 0;
   globalThis.WaffleWorkerPool = {script() {
     const worker = {terminate() {}, postMessage(packet) {

@@ -107,11 +107,14 @@ globalThis.WaffleDocsFamily = (() => {
   // One mode for slides and saved views. The canvas stays live (pan and zoom inspect the slide);
   // the floating bar steps, shows notes and ends. Keys: → Space Page Down N next; ← Page Up P back;
   // Home/End; a number then Return jumps; Esc ends. Touch: swipe the bar, or tap its arrows.
+  // It is a mode of the editor (editor.js liveTools): the camera moves, and no key or press selects or edits.
   let active = null;
+  const mode = {name: "presentation", mode: true, viewOnly: true, live: () => !!active, cancel() { active?.end("user"); }};
   async function present(spec) {
     const K = await kit();
     active?.end("replaced");
     const host = G.WaffleNavHost, root = doc.documentElement;
+    if (host?.addLiveTool?.(mode) === false) throw Error(host.lastInfo());
     const unit = spec.unit || "slide";
     const pager = K.pager({unit, label: spec.label || "Presentation", onStep: d => go(d)});
     const title = K.el("span", "ui-toolbar-title", "Opening…");
@@ -177,7 +180,7 @@ globalThis.WaffleDocsFamily = (() => {
       else if (event.key === "Home") d = -Infinity;
       else if (event.key === "End") d = Infinity;
       else if (/^[0-9]$/.test(event.key)) { typed += event.key; clearTimeout(typedTimer); typedTimer = setTimeout(() => { typed = ""; }, 1500); }
-      else if (event.key === "Enter" && typed) { const n = Number(typed) - 1; typed = ""; if (n >= 0 && n < state.total) void spec.step(n, n - state.index); }
+      else if (event.key === "Enter") { const n = Number(typed) - 1; typed = ""; if (n >= 0 && n < state.total) void spec.step(n, n - state.index); }
       else if (event.key === "Escape") { if (!card.hidden) toggleNotes(false); else finish("user"); }
       else return;
       if (bar.contains(t) && (event.key === " " || event.key === "Enter") && t.matches("button")) return;
@@ -187,11 +190,13 @@ globalThis.WaffleDocsFamily = (() => {
     // A camera move after a step offers the way back; the slide stays current.
     const canvas = doc.getElementById("editor-area") || doc.getElementById("canvas");
     const inspect = event => {
-      if (bar.contains(event.target) || card.contains(event.target)) return;
-      if (event.type === "pointerdown" && event.pointerType === "mouse" && event.button === 0 && !event.shiftKey) return;
+      if (bar.contains(event.target) || card.contains(event.target) || event.type === "pointermove" && !event.buttons) return;
       if (!moved && spec.resume) { moved = true; back.hidden = false; }
       wake();
     };
+    // What a click on a canvas opens, ticks or edits (a widget's row, a note, a sheet, the context menu) stays as it is.
+    const SHUT = ["click", "dblclick", "contextmenu", "waffle-canvas-tap"];
+    const shut = event => { if (event.target?.tagName === "CANVAS" && canvas?.contains(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); } };
     // Swipe on the bar steps: a quick horizontal stroke of 48 px or more.
     let swipe = null;
     bar.addEventListener("pointerdown", e => { if (e.pointerType !== "mouse") swipe = {x: e.clientX, y: e.clientY, t: e.timeStamp}; });
@@ -204,18 +209,21 @@ globalThis.WaffleDocsFamily = (() => {
     G.addEventListener("keydown", keys, true);
     G.addEventListener("pointermove", wake, {passive: true});
     canvas?.addEventListener("wheel", inspect, {passive: true, capture: true});
-    canvas?.addEventListener("pointerdown", inspect, {passive: true, capture: true});
+    canvas?.addEventListener("pointermove", inspect, {passive: true, capture: true});
+    for (const type of SHUT) G.addEventListener(type, shut, true);
     let done = false;
     function finish(reason) {
       if (done) return; done = true;
       G.removeEventListener("keydown", keys, true); G.removeEventListener("pointermove", wake);
-      canvas?.removeEventListener("wheel", inspect, true); canvas?.removeEventListener("pointerdown", inspect, true);
+      canvas?.removeEventListener("wheel", inspect, true); canvas?.removeEventListener("pointermove", inspect, true);
+      for (const type of SHUT) G.removeEventListener(type, shut, true);
       clearTimeout(idle); clearInterval(timer); clearTimeout(typedTimer);
       bar.remove(); card.remove();
       delete root.dataset.presenting;
       if (!zen) doc.body.classList.remove("dock-zen");
       G.dispatchEvent(new Event("resize"));
       if (active === controller) active = null;
+      host?.syncTools?.();
       void spec.end?.(reason);
       host?.canvas?.()?.focus?.();
     }

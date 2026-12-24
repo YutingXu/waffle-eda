@@ -108,6 +108,7 @@ const CASES = [
   ["kicad-census", "footprint/fp_line.stroke.type", (m, r) => rewriteReport(r, /dash style is drawn as a solid line/i)],
   ["kicad-census", "footprint/fp_line.locked", (m, r) => rewriteReport(r, /an object inside a footprint has no lock of its own/i)],
   ["kicad-census", "setup/stackup/layer.color", (m, r) => rewriteReport(r, /layer colour is not kept/i)],
+  ["kicad-census", "gr_arc.layer", (m, r) => rewriteReport(r, /import on one layer/)],
   ["kicad-demo", "kicad_pro/net_settings/netclass_patterns", (m, r) => rewriteReport(r, /expression is applied/i, null)],
   // named() fallback & near-miss rejection: an unrelated or pluralized reason must not excuse the field
   ["kicad-census", "zone.name", (m, r) => rewriteReport(r, /rule area's name is not kept/i, "rule area names were changed")],

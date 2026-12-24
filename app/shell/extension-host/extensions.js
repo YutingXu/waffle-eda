@@ -181,7 +181,13 @@ globalThis.WaffleExtensions = (() => {
       if (!MENUS.includes(menu)) fail("unknown menu " + menu + ".");
       if (!Array.isArray(list) || list.some(x => typeof x?.command !== "string")) fail("menu entries need a command.");
     }
-    for (const k of c.keybindings || []) if (typeof k?.command !== "string" || typeof k.key !== "string" || !parseKey(k.key)) fail("keybinding " + k?.key + " needs Ctrl, Alt or Cmd, or a function key.");
+    for (const k of c.keybindings || []) {
+      if (typeof k?.command !== "string" || typeof k.key !== "string") fail("each keybinding needs a command and a key.");
+      // The key map reads the key. One installed before keeps loading: the key map leaves out a key that it cannot read.
+      const {key, problems} = !opts.parked && globalThis.WaffleKeymap?.checkKey(k.key, k.when) || {key: "F1"};
+      if (!key) fail("keybinding " + k.key + ": " + problems[0]);
+      if (!/(?:Mod|Ctrl|Alt|Meta)\+|^(?:Shift\+)?F\d/.test(key.split(" ")[0])) fail("keybinding " + k.key + " needs Ctrl, Alt or Cmd, or a function key.");
+    }
     for (const p of c.panels || []) if (typeof p?.id !== "string" || !/^[\w.-]+$/.test(p.id) || typeof p.title !== "string") fail("each panel needs id and title.");
     if (c.themes != null && (!Array.isArray(c.themes) || c.themes.length > MAX_THEMES)) fail("contributes.themes must be a list of at most 20 themes.");
     for (const th of c.themes || []) {
@@ -257,27 +263,35 @@ globalThis.WaffleExtensions = (() => {
   };
 
   // --------------------------------------------------------------------- state
-  let host = null, registry = null, options = {}, managerView = null, managerTimer = 0, whenNodes = 0;
+  let host = null, registry = null, options = {}, managerView = null, managerTimer = 0;
+  const whens = []; // the contexts that menu nodes carry
   let activationEpoch = 0;
   const exts = new Map();     // id -> record
   const pools = new Map();    // key -> pool
-  let lastProject = null, lastBundles = null, lastBundleCount = 0, lastKind = null, keyListener = null, scriptCount = 0;
+  let lastProject = null, lastBundles = null, lastBundleCount = 0, lastKind = null, scriptCount = 0;
   const kindWatchers = new Set();
   const stats = {batchesOut: 0, messagesOut: 0, batchesIn: 0, messagesIn: 0};
   const changed = new Set();  // repaint scheduling for the manager
   function record(manifest, origin, enabled) {
     return {id: manifest.id, manifest, origin, enabled, status: enabled ? "inactive" : "disabled", errors: [], logs: [], strikes: 0,
-      activation: null, core: null, statusItems: new Map(), panels: new Map(), menuItems: [], keymap: [], storage: null,
+      activation: null, core: null, statusItems: new Map(), panels: new Map(), menuItems: [], keymap: [], keyNotes: [], storage: null,
       perms: {}, modal: false, dialogs: new Set(), dismissals: [], rate: {at: 0, calls: 0, logs: 0}};
   }
   function recordOf(manifest, origin, enabled) { const e = record(manifest, origin, enabled); syncPerms(e); return e; }
-  // Installed extensions this build can't load (a newer apiVersion, permission or menu a newer Waffle
-  // installed) stay in the index unchanged, so going back to the newer build still finds them.
-  const foreignRows = [];
-  function saveIndex() {
-    const rows = [...exts.values()].filter(e => e.origin === "user").map(e => ({manifest: e.manifest, enabled: e.enabled, ...(e.manifest.contributes?.mathFunctions?.length && e.hash ? {packageDigest: e.hash} : {})}));
-    for (const row of foreignRows) if (!exts.has(row?.manifest?.id)) rows.push(row);
-    ls.set(INDEX_KEY, rows);
+  // The installed extensions. A window changes only the row of the one it installs, removes or switches, so the rows
+  // stay that another window installed or this build can't load (a newer apiVersion, permission or menu).
+  let index = [];
+  const sharedIndex = globalThis.WaffleShared(INDEX_KEY, {text: () => JSON.stringify(index), read(text) {
+    const rows = JSON.parse(text || "[]");
+    if (!Array.isArray(rows)) throw Error("This is not a list of extensions.");
+    index = rows;
+  }});
+  // `edit` makes the new row from the stored one: none removes it.
+  function saveRow(id, edit) {
+    sharedIndex.change(() => {
+      const at = index.findIndex(r => r?.manifest?.id === id), row = edit(index[at]);
+      if (at >= 0) index.splice(at, 1, ...(row ? [row] : [])); else if (row) index.push(row);
+    });
   }
   // First-party contributions come from the manifest index. A package is kept as inert strings
   // until the extension needs it.
@@ -338,7 +352,8 @@ globalThis.WaffleExtensions = (() => {
     return load;
   }
   function loadIndex() {
-    for (const row of ls.get(INDEX_KEY, [])) {
+    sharedIndex.sync();
+    for (const row of index) {
       try {
         validateManifest(row.manifest,null,{parked:true});
         if (exts.has(row.manifest.id)) continue;
@@ -346,7 +361,7 @@ globalThis.WaffleExtensions = (() => {
         if (/^sha256:[a-f0-9]{64}$/.test(row.packageDigest || "")) e.hash = row.packageDigest;
         exts.set(e.id, e);
       }
-      catch (e) { skipped("Extension " + (row?.manifest?.id || "(no id)"), e); foreignRows.push(row); }
+      catch (e) { skipped("Extension " + (row?.manifest?.id || "(no id)"), e); }
     }
   }
   const log = (e, level, text) => {
@@ -380,10 +395,16 @@ globalThis.WaffleExtensions = (() => {
     if (e.storage) return e.storage;
     // An unpacked load's storage lives in memory for the session only (F6, F9).
     const key = STORE + dataKey(e), persist = e.origin !== "dev";
-    const map = new Map(persist ? Object.entries(ls.get(key, {})) : []);
-    let timer = null;
-    map.flush = () => { if (!persist) return; clearTimeout(timer); timer = setTimeout(() => { if (!ls.set(key, Object.fromEntries(map))) log(e, "error", "Extension storage is full."); }, 100); };
-    return e.storage = map;
+    if (!persist) return e.storage = new Map();
+    let map = new Map();
+    const shared = globalThis.WaffleShared(key, {
+      read(text) { const o = JSON.parse(text || "{}"); if (!o || typeof o !== "object") throw Error("This is not extension storage."); map = new Map(Object.entries(o)); },
+      text: () => map.size ? JSON.stringify(Object.fromEntries(map)) : null,
+      after(ok) { if (!ok) log(e, "error", "Extension storage is full."); }
+    });
+    shared.sync();
+    return e.storage = {get: k => map.get(k), keys: () => map.keys(), set: (k, v) => shared.change(() => map.set(k, v), 100),
+      delete: k => shared.change(() => map.delete(k), 100), clear: () => shared.change(() => map.clear())};
   }
 
   // ------------------------------------------------------------------- pools
@@ -1385,14 +1406,20 @@ globalThis.WaffleExtensions = (() => {
   }
 
   // ---------------------------------------------------------------- commands
-  const whenContext = () => {
-    if (!host) return {};
-    const d = host.project().documents.find(x => x.id === host.documentId()), sel = host.selection?.();
-    return {pcb: d?.kind === "pcb", schematic: d?.kind === "schematic", selection: !!(sel?.size ?? sel?.length)};
-  };
-  function when(expr, ctx = whenContext()) {
+  // Contexts are the key map's, read by it, in the editor's own state with the drawing in front (a menu or a button has the
+  // keyboard while it is used). A host without that state says what it knows.
+  const nav = () => globalThis.WaffleNavHost;
+  function whenState() {
+    if (nav()?.keyState) return nav().keyState({target: nav().canvas()});
+    const d = host?.project().documents.find(x => x.id === host.documentId()), sel = host?.selection?.();
+    return globalThis.WaffleKeymap.stateOf({kind: d?.kind, documentId: d?.id, count: sel?.size ?? sel?.length ?? 0, canvas: true});
+  }
+  function when(expr, state) {
     if (!expr) return true;
-    return String(expr).split("&&").every(term => { const t = term.trim(), neg = t.startsWith("!"), k = t.replace(/^!/, "").trim(); return !!ctx[k] !== neg; });
+    const {compileWhen} = globalThis.WaffleKeymap;
+    let test;
+    try { test = compileWhen(expr); } catch { /* silent: probe: registerContributions reports a context that cannot be read */ return false; }
+    return test(state ?? whenState(), true);
   }
   // The project, its draft and (from the editor's own capture) its session, through a refresh to a new object: what
   // waits on it reads the project again. A host that cannot say more is captured by the kernel from what it does say.
@@ -1482,17 +1509,22 @@ globalThis.WaffleExtensions = (() => {
     for (const p of c.panels || []) ui.panel(e, p.id, p, true);
     if ((e.manifest.activationEvents || []).some(a => a.startsWith("onDocumentKind:"))) kindWatchers.add(e.id);
     if ((c.themes || []).length) contributeThemes(e);
-    // With the editor keymap, contributed commands appear in Keyboard Shortcuts and can be rebound.
-    const KM = globalThis.WaffleKeymap;
-    if (KM?.registerCommand) for (const cmd of c.commands || []) {
-      if (e.id === "waffle.calculators") continue; // Legacy bindings migrate to the native command.
+    // Contributed commands appear in Keyboard Shortcuts and can be rebound.
+    const KM = globalThis.WaffleKeymap, builtin = e.origin === "builtin";
+    if (!KM) return;
+    for (const cmd of c.commands || []) {
+      // Legacy bindings of the calculators migrate to the native command.
+      if (e.id === "waffle.calculators" || registry.commands.get(cmd.command).owner !== e.id) continue;
       try {
         const keys = (c.keybindings || []).filter(k => k.command === cmd.command).map(k => ({key: k.key, when: k.when || ""}));
-        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys, keysFrom: e.origin === "builtin" ? undefined : "extension"}));
-      } catch (err) { log(e, "warn", "Keyboard shortcut for " + cmd.command + ": " + err.message); }
+        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
+      } catch (err) { e.keyNotes.push(err.message); }
     }
-    installKeys();
+    for (const item of Object.values(c.menus || {}).flat()) e.keyNotes.push(KM.whenProblem(item.when));
+    if (!builtin) Promise.resolve(KM.pendingPreset()).then(() => { for (const text of keyProblems(e)) log(e, "warn", text); });
   }
+  // What is wrong with an extension's keys and contexts now, and whose keys they meet in the set in use.
+  const keyProblems = e => [...new Set([...e.keyNotes, ...e.keymap.flatMap(h => h.problems)])].filter(Boolean);
   // Themes are data: the files are read from the trusted package, parsed as JSON and validated by the theme
   // library (colours only); the extension's code never runs for them.
   async function contributeThemes(e) {
@@ -1519,41 +1551,8 @@ globalThis.WaffleExtensions = (() => {
     for (const item of e.menuItems.splice(0)) item.node?.remove();
     for (const panel of e.panels.values()) { closePanelTool(panel); panel.root?.remove(); panel.menuNode?.remove(); }
     e.panels.clear(); kindWatchers.delete(e.id);
-    for (const h of e.keymap.splice(0)) { try { h.dispose(); } catch {} }
-    installKeys();
-  }
-
-  // Keybindings: one capture listener exists only while some extension declares keys.
-  function parseKey(text) {
-    const parts = String(text).toLowerCase().split("+").map(s => s.trim()).filter(Boolean), key = parts.pop();
-    if (!key) return null;
-    const k = {ctrl: parts.includes("ctrl"), alt: parts.includes("alt") || parts.includes("option"), shift: parts.includes("shift"),
-      meta: parts.includes("cmd") || parts.includes("meta"), mod: parts.includes("mod"), key};
-    const fn = /^f([1-9]|1[0-2])$/.test(key);
-    if (!fn && !k.alt && !k.meta && !k.mod && !k.ctrl) return null;
-    // Leave the editor's own Ctrl/Cmd shortcuts alone.
-    if ((k.ctrl || k.meta || k.mod) && !k.alt && !k.shift && /^[sozyxcvadmwgl\\]$/.test(key)) return null;
-    return k;
-  }
-  function installKeys() {
-    if (!doc) return;
-    if (globalThis.WaffleKeymap?.registerCommand) return; // the editor keymap dispatches them
-    const bindings = [];
-    for (const e of exts.values()) if (e.enabled && e.status !== "blocked") for (const b of e.manifest.contributes?.keybindings || []) { const k = parseKey(b.key); if (k) bindings.push({...b, k}); }
-    if (keyListener) { doc.removeEventListener("keydown", keyListener, true); keyListener = null; }
-    if (!bindings.length) return;
-    const mac = /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || "");
-    keyListener = ev => {
-      if (ev.defaultPrevented || ev.isComposing || doc.querySelector("dialog[open]:modal") || ev.target?.closest?.("input,textarea,select,[contenteditable]")) return;
-      const key = (ev.key || "").toLowerCase();
-      for (const b of bindings) {
-        const k = b.k, ctrl = k.ctrl || (k.mod && !mac), meta = k.meta || (k.mod && mac);
-        if (key === k.key && ev.ctrlKey === ctrl && ev.metaKey === meta && ev.altKey === k.alt && ev.shiftKey === k.shift && when(b.when)) {
-          ev.preventDefault(); ev.stopPropagation(); run(b.command); return;
-        }
-      }
-    };
-    doc.addEventListener("keydown", keyListener, true);
+    for (const h of e.keymap.splice(0)) h.dispose();
+    e.keyNotes = [];
   }
 
   // ---------------------------------------------------------------------- UI
@@ -2002,13 +2001,13 @@ globalThis.WaffleExtensions = (() => {
         if (menu === "activeBar") {
           b = button(null, () => run(item.command), "tool ext-tool");
           if (item.icon && /^[a-z-]+$/.test(item.icon)) b.append(iconNode(item.icon)); else b.append(el("span", title, "tool-text")); // the Active Bar's text face (nav.css)
-          b.title = title; b.setAttribute("aria-label", title); b.dataset.command = item.command; // an Active Bar item (bars.js)
+          b.title = title; b.setAttribute("aria-label", title);
         } else {
           b = button(title, () => { closeMenus(); run(item.command); }, "ext-menuitem");
           b.setAttribute("role", "menuitem");
         }
-        b.dataset.extension = e.id;
-        if (entry.when) { b.dataset.when = entry.when; whenNodes++; if (menu === "activeBar") b.hidden = !when(entry.when); }
+        b.dataset.extension = e.id; b.dataset.command = item.command; // for bars.js, and for the menu's key
+        if (entry.when) { b.dataset.when = entry.when; whens.push(entry.when); if (menu === "activeBar") b.hidden = !when(entry.when); }
         const into = menu === "activeBar" || !contributed ? null : groupMenu(parent, item.group || NATIVE_GROUP[item.command]);
         if (into && item.group && title.toLowerCase().startsWith(item.group.toLowerCase() + ": ")) b.textContent = title.slice(item.group.length + 2);
         if (menu === "activeBar") parent.append(b); else if (into) into.append(b); else placeMenuItem(parent, b); // menu-groups
@@ -2410,7 +2409,8 @@ globalThis.WaffleExtensions = (() => {
     if (hash) e.hash = hash;
     if (prior) { e.storage = prior.storage; e.logs = prior.logs; }
     exts.set(manifest.id, e);
-    saveIndex();
+    const row = {manifest: e.manifest, enabled: e.enabled, ...(e.manifest.contributes?.mathFunctions?.length && e.hash ? {packageDigest: e.hash} : {})};
+    saveRow(e.id, () => row);
     if (registry && e.enabled) { registerContributions(e); await admitNotebook(e); startupCheck(e); }
     log(e, "info", (prior ? "Updated to " : "Installed ") + manifest.version + ".");
     touch(e);
@@ -2426,8 +2426,8 @@ globalThis.WaffleExtensions = (() => {
     const key = "ext:" + id, owner = pools.get(key);
     if (owner?.worker) stop(owner, "Extension uninstalled.", "cancelled");
     pools.delete(key);
-    exts.delete(id); await code.delete(id); ls.del(STORE + id); ls.del(SETTINGS + id); saveGrant(id, null);
-    saveIndex(); touch(e);
+    exts.delete(id); await code.delete(id); storageOf(e).clear(); ls.del(SETTINGS + id); saveGrant(id, null);
+    saveRow(e.id, () => null); touch(e);
   }
   async function setEnabled(id, enabled, note) {
     const e = exts.get(id);
@@ -2439,7 +2439,8 @@ globalThis.WaffleExtensions = (() => {
     if (!enabled) { e.enabled = false; if (e.manifest.contributes?.aiProviders?.length) invalidateAI(e); await deactivate(id); removeContributions(e); e.status = "disabled"; }
     else { e.enabled = true; e.strikes = 0; e.errors = []; e.status = e.origin === "project" && !trusted(e) ? "blocked" : "inactive"; if (registry && e.status !== "blocked") { registerContributions(e); await admitNotebook(e); startupCheck(e); } }
     if (note) log(e, "warn", note);
-    if (e.origin === "user") saveIndex();
+    // Only the switch: another window may have stored a newer version of the extension.
+    if (e.origin === "user") { const on = e.enabled; saveRow(id, row => row && {...row, enabled: on}); }
     if (e.origin === "builtin") { const st = ls.get(BUILTIN_STATE, {}); st[e.id] = e.enabled; ls.set(BUILTIN_STATE, st); }
     touch(e);
   }
@@ -2588,17 +2589,7 @@ globalThis.WaffleExtensions = (() => {
       const kind = host.project().documents.find(d => d.id === host.documentId())?.kind;
       if (kind !== lastKind) { lastKind = kind; for (const id of kindWatchers) { const e = exts.get(id); if (e?.enabled && e.status === "inactive" && (e.manifest.activationEvents || []).includes("onDocumentKind:" + kind)) activate(id, "onDocumentKind:" + kind).catch(() => {}); } }
     }
-    // The `when` clauses are read once for a burst (many edits or selections before a frame), in the next
-    // frame, and only when what they read (the kind of document, whether anything is selected) or the nodes
-    // that carry them changed since they were last read. A menu reads its own when it opens.
-    if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged") && !whenAsked) {
-      whenAsked = true;
-      (globalThis.requestAnimationFrame ? f => globalThis.requestAnimationFrame(f) : f => Promise.resolve().then(f))(() => {
-        whenAsked = false; if (!whenNodes || !doc) return;
-        const ctx = whenContext(), key = whenNodes + " " + ctx.pcb + " " + ctx.schematic + " " + ctx.selection;
-        if (key !== whenRead) { whenRead = key; syncWhen(doc, ctx); }
-      });
-    }
+    if (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged") askWhen();
     if (!registry.has(name)) return;
     // Coalesce drag events without reading the selection until delivery.
     // A supplied payload already belongs to the draft that produced it.
@@ -2611,9 +2602,20 @@ globalThis.WaffleExtensions = (() => {
       else if (event.current()) registry.emit(name, event.payload);
     });
   }
+  // The `when` clauses are read once for a burst (many edits or selections before a frame), in the next frame, and the
+  // nodes that carry them only when an answer changed. A menu reads its own when it opens.
+  function askWhen() {
+    if (!whens.length || !doc || whenAsked) return;
+    whenAsked = true;
+    (globalThis.requestAnimationFrame ? f => globalThis.requestAnimationFrame(f) : f => Promise.resolve().then(f))(() => {
+      whenAsked = false;
+      const state = whenState(), read = whens.length + ":" + [...new Set(whens)].map(w => +when(w, state)).join("");
+      if (read !== whenRead) { whenRead = read; syncWhen(doc, state); }
+    });
+  }
   // Menu entries with a `when` clause are disabled, Active Bar buttons hidden, when it is false.
-  function syncWhen(scope = doc, ctx = whenContext()) {
-    for (const n of scope.querySelectorAll("[data-extension][data-when]")) { const ok = when(n.dataset.when, ctx); if (n.classList.contains("ext-tool")) n.hidden = !ok; else n.disabled = !ok; }
+  function syncWhen(scope, state = whenState()) {
+    for (const n of scope.querySelectorAll("[data-extension][data-when]")) { const ok = when(n.dataset.when, state); if (n.classList.contains("ext-tool")) n.hidden = !ok; else n.disabled = !ok; }
   }
   function defaultPayload(name) {
     if (!host) return {};
@@ -2635,7 +2637,11 @@ globalThis.WaffleExtensions = (() => {
     lastKind = host.project().documents.find(d => d.id === host.documentId())?.kind;
     for (const e of exts.values()) if (e.enabled && e.status !== "blocked") { registerContributions(e); startupCheck(e); }
     globalThis.WaffleScripting?.bind?.({project: () => host.project(), edit: (fn, touched) => host.edit(() => fn(host.project()), undefined, touched)});
-    doc?.addEventListener("toggle", ev => { if (whenNodes && ev.target?.open && ev.target.matches?.("details.work-menu")) syncWhen(ev.target); }, true);
+    doc?.addEventListener("toggle", ev => { if (whens.length && ev.target?.open && ev.target.matches?.("details.work-menu")) syncWhen(ev.target); }, true);
+    // The tool and the 3D view change what is live too.
+    nav()?.on?.("tool", askWhen);
+    let was3D = false;
+    nav()?.on?.("frame", () => { const now = nav().in3D(); if (now !== was3D) { was3D = now; askWhen(); } });
     globalThis.WaffleWorkbench?.onOpen?.(tidyExtGroup); // menu-groups: extension group last, before the menu is fitted
     // Kill switch, registered on the window in the capture phase so it works while any
     // dialog is open and before page handlers:
@@ -2811,7 +2817,7 @@ globalThis.WaffleExtensions = (() => {
       detail.replaceChildren(el("p", m.id + " · " + m.version + (m.publisher ? " · " + m.publisher : "") + " · API " + m.apiVersion, "ui-section-note"));
       if (m.description) detail.append(el("p", m.description));
       detail.append(K.section("Status", {}, el("p", (STATUS[e.status] || e.status) + (e.activatedBy && e.status === "active" ? " · activated by " + e.activatedBy : "") + (e.origin === "project" ? " · saved in this project" : e.origin === "builtin" ? " · Built-in: bundled with Waffle, sandboxed like any extension" : e.origin === "dev" ? " · Developer: loaded unpacked, held in memory only, pinned to " + e.hash : "")),
-        ...e.errors.slice(-5).map(err => K.statusLine(err, {tone: "danger"}))));
+        ...e.errors.slice(-5).map(err => K.statusLine(err, {tone: "danger"})), ...keyProblems(e).map(text => K.statusLine(text, {tone: "warning"}))));
       const declared = m.permissions || [], g = grantOf(e);
       const rows = declared.map(perm => {
         const v = g?.perms?.[perm], live = WaffleAPI.isNetworkPermission(perm) ? v === true : e.perms[perm];
@@ -2834,7 +2840,11 @@ globalThis.WaffleExtensions = (() => {
       const contributions = [
         ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),
         ...Object.entries(c.menus || {}).flatMap(([menu, items]) => items.map(x => ["Menu · " + menu, x.title || registry?.commands.get(x.command)?.title || x.command])),
-        ...(c.keybindings || []).map(x => { const v = el("span", null, "ui-prop-value"); v.append(WaffleShortcut.render(x.key, {variant:"inline"}), " → ", x.command); return ["Key", v]; }),
+        // The keys as the user has them; while the extension is off, those that it asks for.
+        ...[...new Set((c.keybindings || []).map(x => x.command))].map(id => {
+          const v = el("span", null, "ui-prop-value"), keys = WaffleKeymap.command(id) ? WaffleKeymap.bindingsFor(id) : c.keybindings.filter(x => x.command === id);
+          v.append(...keys.length ? keys.flatMap((x, i) => [i ? " / " : "", WaffleShortcut.render(x.key, {variant:"inline"})]) : ["None"], " → ", id); return ["Key", v];
+        }),
         ...(c.panels || []).map(x => ["Panel", x.title + (x.location === "dialog" ? " (floating)" : " (right dock)")])
       ];
       if (contributions.length) detail.append(K.section("Contributions", {}, ...contributions.map(([key, value]) => K.propRow(key, value))));
@@ -2880,7 +2890,7 @@ globalThis.WaffleExtensions = (() => {
     openManager, runScript, stopScripts, shutdown, stats, stopAll, setSafeMode, pauseAll, get safeMode() { return safeMode(); },
     installDev, unloadDev, get developerMode() { return developerMode(); },
     grant: (id, perm, value) => { const e = exts.get(id); if (!e) throw Error("Unknown extension " + id + "."); return setGrant(e, perm, value); },
-    permissions: id => { const e = exts.get(id); return e ? {declared: [...(e.manifest.permissions || [])], live: {...e.perms}, network: hostsOf(e)} : null; }, validateManifest, packageFromFiles, readZip, parseKey,
+    permissions: id => { const e = exts.get(id); return e ? {declared: [...(e.manifest.permissions || [])], live: {...e.perms}, network: hostsOf(e)} : null; }, validateManifest, packageFromFiles, readZip,
     describePermission, providersAI, askAI, credentialAI, rememberCredentialAI,
     permissionAI:id => {
       const permission = permissionAI(id);
@@ -2896,7 +2906,7 @@ globalThis.WaffleExtensions = (() => {
     commands: () => registry ? [...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner, when: c.when})) : [],
     get attached() { return !!host; },
     get workers() { return [...pools.values()].filter(p => p.worker).map(p => ({pool: p.key, inline: p.inline, members: [...p.members]})); },
-    _when: when, _sha256: sha256, _digest: bundleDigest, _replyTransfers: replyTransfers,
+    _sha256: sha256, _digest: bundleDigest, _replyTransfers: replyTransfers,
     _panel: (id, panel) => exts.get(id)?.panels.get(panel)?.view ?? null
   });
   return api;

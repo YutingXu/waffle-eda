@@ -44,7 +44,7 @@ function region(points, {layer = 1, kind = 0, net = none} = {}) {
 
 // Odd, non-round coordinates and widths so a unit, offset or sign slip cannot cancel out.
 const NAMES = {1: "Top", 2: "Inner 1", 3: "Inner 2", 15: "Inner 14", 30: "Inner 29", 32: "Bottom", 33: "Silk", 34: "Bottom silk",
-  39: "Layer 39", 54: "Layer 54", 56: "Keepout", 57: "Mechanical 1", 64: "Mechanical 8", 72: "Mechanical 16"};
+  39: "Layer 39", 54: "Layer 54", 56: "Keepout", 57: "Mechanical", 64: "Mechanical 8", 72: "Mechanical 16"};
 const COPPER = new Set([1, 2, 3, 15, 30, 32]);
 const nets = ["GND", "SIG", "VCC"];
 const tracks = [], arcs = [];

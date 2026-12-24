@@ -677,7 +677,7 @@ globalThis.WafflePCBText = (() => {
   // layers is.
   function* placedTexts(item, doc, defs, on) {
     if(item.kind==="label"){
-      const layer=PCB.boardLayer(item);
+      const layer=WaffleLayers.boardLayer(item);
       if(!on || on(layer))yield {source:item,member:[],layer,role:"text"};
       return;
     }
@@ -685,7 +685,7 @@ globalThis.WafflePCBText = (() => {
     const def=PCB.readDefinition(defs,item.def,doc,item);
     if(!def?.footprint)return;
     for(const [i,shape] of (def.footprint.shapes||[]).entries())if(shape.kind==="text"){
-      const layer=PCB.shapeLayer(item,shape);
+      const layer=WaffleLayers.shapeLayer(item,shape);
       if(!on || on(layer))yield {source:shape,member:["shape",String(i)],layer,role:"text",frame:item,def};
     }
     if(on && ![...PCB.partTextLayers(doc,item,def)].some(on))return;

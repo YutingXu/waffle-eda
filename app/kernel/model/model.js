@@ -2,6 +2,8 @@
 globalThis.Waffle = (() => {
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
+  if (!globalThis.WaffleLayers && typeof require === "function") require("./layers.js");
+  if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
   if (!globalThis.WafflePackedBoard && typeof require === "function") require("./packed-board.js");
   let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();
@@ -16,6 +18,18 @@ globalThis.Waffle = (() => {
     try { return read(); } finally { allocateId = previous; }
   }
   const clone = value => JSON.parse(JSON.stringify(value));
+  // Gives an ArrayBuffer's memory back now, not at the next full collection. Its views have length 0 from
+  // then on, so nothing may read them again. A host without ArrayBuffer.transfer (macOS before Safari 17.4) drops the
+  // buffer with a message to a port whose other end is closed: a structuredClone would hold its memory until
+  // a collection. A host with neither leaves it to the collector.
+  let closedPort = null;
+  function freeBuffer(buffer) {
+    if (!buffer.byteLength) return;
+    if (buffer.transfer) { buffer.transfer(0); return; }
+    if (typeof MessageChannel !== "function") return;
+    if (!closedPort) { const {port1, port2} = new MessageChannel(); port2.close(); closedPort = port1; }
+    closedPort.postMessage(buffer, [buffer]);
+  }
   // Corner radius of a roundrect as a fraction of its shorter side.
   const padCornerRatio = p => Number.isFinite(p?.roundrectRadiusRatio) ? Math.max(0,Math.min(.5,p.roundrectRadiusRatio)) : .18;
   function padNumericSpec(field) {
@@ -338,7 +352,7 @@ globalThis.Waffle = (() => {
   // A board item placed by a boardTransform: its points, arcs, curved region outline, x/y, angle and
   // dimension and, when mirrored, its layers, spans, lettering, part text and every field that names a
   // side. Only a part's definition stays with the caller. boardLayer(item) names the layer an item
-  // without one is on (pcb-appearance.js boardLayer).
+  // without one is on (layers.js boardLayer).
   function transformItem(item, T, boardLayer = i => i.layer) {
     const {at, turn, mirror, layer, angle, inner} = T;
     const S = globalThis.WaffleBoardShape, pad = item.kind === "pad" || item.kind === "via";
@@ -1014,6 +1028,7 @@ globalThis.Waffle = (() => {
     return geometry;
   }
   function definitionGeometry(definition) {
+    if (definition?.layerSpellings) { const {layerSpellings, ...rest} = definition; definition = rest; }
     const symbol = definition?.symbol, footprint = definition?.footprint, footprints = definition?.footprints;
     const pins = symbol?.pins, pads = footprint?.pads;
     const hasIdentity = terminal => terminal && Object.hasOwn(terminal, "nativeId");
@@ -1027,7 +1042,7 @@ globalThis.Waffle = (() => {
   }
   const pcbMirror = (() => {
     const opposite={Top:"Bottom",Bottom:"Top",Silk:"Bottom silk","Bottom silk":"Silk","Top mask":"Bottom mask","Bottom mask":"Top mask",
-      "Top paste":"Bottom paste","Bottom paste":"Top paste","Top Overlay":"Bottom Overlay","Bottom Overlay":"Top Overlay"};
+      "Top paste":"Bottom paste","Bottom paste":"Top paste"};
     const angle=a=>((Math.round((a||0)*1e6)/1e6)%360+360)%360 || 0;
     const reflect=p=>[-p[0],p[1]];
     function layer(name,inner=0){
@@ -2233,6 +2248,7 @@ globalThis.Waffle = (() => {
     const lenient=!!(p&&typeof p==="object"&&p.atriumCompat&&(p.atriumCompat.newer||p.atriumCompat.readOnly));
     const invalid=()=>{throw Error("Invalid Waffle editor model.");};
     if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
+    if(normalize)WaffleLayers.readProject(p);
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
     if(p.rules!=null){if(!obj(p.rules))invalid();globalThis.WaffleProjectRules?.validate(p.rules,invalid,lenient);}if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
     if(p.signals!=null){if(!obj(p.signals))invalid();globalThis.WaffleSignals?.validate(p.signals,invalid,lenient);}if(normalize)globalThis.WaffleSignals?.attach(p);
@@ -3025,5 +3041,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

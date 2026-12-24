@@ -22,7 +22,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 globalThis.WaffleZClearance = (() => {
   const EPS = 1e-6;
   const keyOf = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
-  const name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
+  const name = l => WaffleLayers.name(l);
   // Dielectric between copper layers, from the stored or derived layer stack.
   function dielectric(doc, defs) {
     const S = globalThis.WaffleStackup, info = new Map();
@@ -80,7 +80,7 @@ globalThis.WaffleZClearance = (() => {
   function pourRegions(doc) {
     const C = globalThis.WafflePCBPours?.contours || globalThis.WafflePolygonPour?.rings, out = [];
     if (!C) return out;
-    for (const reg of doc.pcbDrawing?.pours || []) {
+    for (const reg of WaffleCopper.regions(doc)) {
       if (!reg?.layer || !reg.net) continue;
       let rings; try { rings = C(reg); } catch { continue; }
       const X1 = [], Y1 = [], X2 = [], Y2 = [];

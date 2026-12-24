@@ -1067,7 +1067,7 @@ globalThis.WafflePanel = (() => {
   function occurrenceItem(item, inst, originalDefs, mappedDefs) {
     const {layer, inner, mirror, turn} = inst.transform, M = A().pcbMirror;
     const PCB = globalThis.WafflePCBAppearance;
-    const out = A().transformItem(item, inst.transform, PCB.boardLayer);
+    const out = A().transformItem(item, inst.transform, WaffleLayers.boardLayer);
     out.id = occurrenceId(inst,item.id);
     if (item.groupId) out.groupId = occurrenceId(inst,item.groupId);
     delete out.locked;
@@ -1116,7 +1116,7 @@ globalThis.WafflePanel = (() => {
         try { current = F()?.pourStatus?.(inst.board, defs, project) === "current"; } catch { /* unavailable copper */ }
         currentPours.set(inst.board, current);
       }
-      if (currentPours.get(inst.board) && globalThis.WafflePCBPours) for (const r of inst.board.pcbDrawing.pours) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
+      if (currentPours.get(inst.board) && globalThis.WafflePCBPours) for (const r of WaffleCopper.regions(inst.board)) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
     }
     items.push(...panelItems(G));
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];

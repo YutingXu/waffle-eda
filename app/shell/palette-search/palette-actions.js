@@ -124,8 +124,11 @@ globalThis.WafflePaletteActions = (() => {
     const ctx = request.context, {host} = ctx, lazy = G.WaffleLazy;
     const names = lazy?.forAction(id, ctx.kind);
     if (names) await lazy.need(names);
-    owner(ctx); host.act(id);
-    if (start) host.executeKey("place-at-pointer", ctx.point);
+    owner(ctx);
+    // A tool that is refused, or does not start, leaves no other tool to take the point.
+    if (start) { if (host.mayStart?.() === false) return; host.setTool("select"); }
+    host.act(id);
+    if (start && host.tool() !== "select") host.executeKey("place-at-pointer", ctx.point);
   }
   const projected = (ctx, family) => ctx.kind === "pcb" ? family.footprint : family.symbol;
   function basicResistor(ctx) {

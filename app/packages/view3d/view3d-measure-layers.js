@@ -100,14 +100,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return true;
   }
   function padEffectiveLayer(pad, parent) {
-    const PCB = globalThis.WafflePCBAppearance;
-    if (PCB?.padLayer) return PCB.padLayer(parent, pad);
-    if (pad.drill > 0 && (!pad.layer || pad.layer === "Multi")) return "Multi";
-    const raw = pad.layer || "Top";
-    if (!parent || parent.layer !== "Bottom") return raw;
-    if (raw === "Top") return "Bottom";
-    if (raw === "Bottom") return "Top";
-    return raw;
+    return WaffleLayers.padLayer(parent, pad);
   }
   function readFootprint(defs, part, doc) {
     const PCB = globalThis.WafflePCBAppearance;
@@ -139,7 +132,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         for (const s of fp?.shapes || []) see(s.layer);
       }
     }
-    for (const r of doc?.pcbDrawing?.pours || []) see(r.layer);
+    for (const r of WaffleCopper.regions(doc)) see(r.layer);
     const maxInner = [...set].reduce((m, k) => { const idx = copperIndex(k); return idx > 0 && idx < 127 ? Math.max(m, idx) : m; }, 0);
     for (let i = 1; i <= maxInner; i++) set.add("Inner " + i);
     return [...set].sort(byCopperOrder);
@@ -686,9 +679,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       } else {
         // Direct document geometry builder fallback (works standalone without ResolvedGeometry).
         const VS = globalThis.WaffleViaStack;
-        const PCB = globalThis.WafflePCBAppearance, LAND = globalThis.WaffleResolvedLand; // pcb-appearance.js defines both
+        const LAND = globalThis.WaffleResolvedLand;
         const keys = elevations.ordered.map(e => e.key);
-        const layerPours = (doc?.pcbDrawing?.pours || []).filter(p => p.layer === entry.key);
+        const layerPours = WaffleCopper.regions(doc).filter(p => p.layer === entry.key);
         const inViaSpan = via => {
           if (VS?.inSpan) return VS.inSpan(via, entry.key) && !VS.backdrilled?.(via, entry.key);
           const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom");

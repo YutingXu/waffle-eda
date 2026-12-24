@@ -511,7 +511,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     return node;
   };
   globalThis.WaffleNavCommon = {
-    el: (tag, text, cls) => makeNode(tag, text, cls),
+    el: (tag, text, cls) => makeNode(tag, text, cls), shortcutParts: text => [makeNode("text", text)],
     elWithAttributes: (tag, text, cls, attrs) => { const n = makeNode(tag, text, cls); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; },
     measure: (inp, unit) => { const m = makeNode("span"); m.append(inp, makeNode("span", unit)); return m; }
   };
@@ -588,14 +588,14 @@ require("../support/async-suite.cjs")(async () => {
     pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),
     pointer: () => ptr, snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
-    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { live = t; }};
+    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { if (t.tool) live = t; }};
   const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
   const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
   const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
   const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
-  // Escape is the editor's: it ends the shape under way, then the tool.
-  const key = k => { fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}}); if (k === "Escape") { if (live.live()) live.finish(); else tool = "select"; } };
+  // The keys are the editor's: Escape ends the shape under way, then the tool, and a command goes to what the tool offers.
+  const key = k => { if (k !== "Escape") live.commands[{Enter: "place-at-pointer", Delete: "delete"}[k]](); else if (live.live()) live.finish(); else tool = "select"; };
   try {
     RU.install(host); RM.install(host);
     // Rectangle, nothing selected: the parts whose origin is inside become members.
@@ -755,7 +755,7 @@ require("../support/async-suite.cjs")(async () => {
           this.classList = {add: (...cs) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }};
         }
         get isConnected() { let n = this; while (n) { if (n === this.ownerDocument.body) return true; n = n.parentNode; } return false; }
-        append(...xs) { for (const x of xs) if (x) { x.parentNode = this; this.children.push(x); } }
+        append(...xs) { for (const x of xs) if (x) { if (x.tagName) x.parentNode = this; this.children.push(x); } } // a text stays a string
         replaceChildren(...xs) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...xs); }
         add(opt) { this.children.push(opt); }
         setAttribute(k, v) { this.attrs[k] = String(v); }

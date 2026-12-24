@@ -628,9 +628,9 @@ async function edits(browser) {
     await page.evaluate(async () => {
       const H = WaffleNavHost;
       await WaffleLazy.need("WaffleRevisions");
-      H.project().revision = {letter: "A", status: "released"};
       globalThis.__parts = H.doc().items.filter(i => i.kind === "part").length;
       H.placeDef([...H.defs().values()].find(d => d.footprint || d.footprints?.length), "pcb");
+      H.project().revision = {letter: "A", status: "released"}; // (released meanwhile: on a released board no placement starts)
       globalThis.__refused = []; globalThis.__offRefused = H.on("change", d => __refused.push(d?.shown ? "shown" : "edit"));
     });
     await page.mouse.click(box.x + box.width * .3, box.y + box.height * .3);

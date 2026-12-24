@@ -120,7 +120,7 @@ globalThis.WaffleLivePourClient = (() => {
       if (defs == null || mirror.defs !== defs || project == null || mirror.project !== project) return null;
       const drawing = board.pcbDrawing;
       if (mirror.pours !== drawing?.pours || mirror.signatures !== drawing?.pourSignatures ||
-        mirror.stamp !== board.sourcePourSignature || mirror.unverified !== globalThis.WafflePourMarker?.read?.(drawing)) return null;
+        mirror.stamp !== board.sourcePourSignature || mirror.unverified !== WaffleCopper.unverified(drawing)) return null;
       if (!journal || typeof journal.recordedChanges !== "function") return null;
       const versions = versionsFor(project, journal), v = versions?.find(([d]) => d === board)?.[1];
       if (!v || v.seq == null || v.seq !== mirror.seq || v.pours !== mirror.pourVersion) return null;
@@ -336,7 +336,7 @@ globalThis.WaffleLivePourClient = (() => {
       open();
       clearTimeout(retire); retire = 0;
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
-      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.WafflePourMarker?.read(drawing);
+      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = WaffleCopper.unverified(drawing);
       const previous = mirror, check = command.type === "drc";
       const scoped = !check && WafflePolygonPour._internal.scopedWorkerSnapshot(doc,project);
       const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
@@ -448,7 +448,7 @@ globalThis.WaffleLivePourClient = (() => {
       const versions = versionsFor(project, journal);
       const version = versions?.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
-        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker?.read?.(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:WaffleCopper.unverified(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     // probe: with stale pours, the reply is {engine:true} and nothing is solved (the caller loads the engine first).
     const refill = (doc, defs, project, journal, known, failed, still, probe) =>

@@ -173,7 +173,7 @@ globalThis.WafflePCBDraw = (() => {
     }
     return it;
   }
-  const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
+  const isKeepout = i => WaffleLayers.isKeepout(i);
   const keepoutLayers = i => i.keepout === true && isCopper(i.layer) ? [i.layer] : "all";
 
   // ------------------------------------------------------------------ dimensions
@@ -479,7 +479,7 @@ globalThis.WafflePCBDraw = (() => {
   }
   function padFeature(p, parent, layer) {
     const L=WaffleResolvedLand,PCB=WafflePCBAppearance,land=L.geometry(p,layer);
-    const declared=layer??PCB.padLayer(parent,p),layers=declared==="Multi"?"all":[declared];
+    const declared=layer??WaffleLayers.padLayer(parent,p),layers=declared==="Multi"?"all":[declared];
     if(!land){
       if(!(p.drill>0))return null;
       const pts=PCB.padDrillCore(p,parent);
@@ -489,7 +489,7 @@ globalThis.WafflePCBDraw = (() => {
     return {pts,filled:pts.length>2,r,layers};
   }
   function padFeatures(p, parent, doc, defs) {
-    const {padLayer,padPlanes}=WafflePCBAppearance;
+    const {padLayer}=WaffleLayers, {padPlanes}=WafflePCBAppearance;
     const layers=padPlanes(p,padLayer(parent,p),()=>globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"]);
     return layers.map(layer=>padFeature(p,parent,layer)).filter(Boolean);
   }
@@ -646,7 +646,7 @@ globalThis.WafflePCBDraw = (() => {
   function keepoutCopper(i, defs, doc, wanted) {
     if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
     if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
-    if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
+    if (i.kind === "polygon" && (i.cutout || i.shelved || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
     const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
     for (const f of i.kind === "polygon" ? pourFeatures(doc, i, wanted) : itemFeatures(i, defs, doc)) {
       if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;

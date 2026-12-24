@@ -784,13 +784,18 @@ globalThis.WaffleDock = (() => {
       if (!L) return;
       const o = snapshot(); L.hide = o.hide;
       lastSaved = JSON.stringify(o); setPref(PREF, o);
-      if (pref(AUTO, false) && kindSeen) setPref(SLOTS, {...(pref(SLOTS, {}) || {}), [kindSeen]: o});
+      if (pref(AUTO, false) && kindSeen) keepKind(kindSeen, o);
     }, 150);
   }
   let lastSaved = "";
-  // A layout from Import Settings (or another window) applies at once.
-  function prefChanged({key, value}) {
-    if (key === PREF && value && JSON.stringify(value) !== lastSaved) apply(value, {quiet: true});
+  // This window's layout for each kind of document. What is stored counts when a window opens.
+  let kinds = pref(SLOTS, null) || {};
+  function keepKind(kind, layout) {kinds = {...kinds, [kind]: layout}; setPref(SLOTS, kinds);}
+  // A layout from Import Settings applies at once. One that another window stored is that window's own arrangement.
+  function prefChanged({key, value, remote}) {
+    if (key === SLOTS && !remote) kinds = value || {};
+    if (key === AUTO && remote) kinds = {};
+    if (key === PREF && !remote && value && JSON.stringify(value) !== lastSaved) apply(value, {quiet: true});
     if (key === NAMED || key === AUTO || key === "butter.query") syncMenus();
   }
 
@@ -1156,9 +1161,8 @@ globalThis.WaffleDock = (() => {
       }
       return true;
     };
-    const key = globalThis.WaffleKeymap?.hintKey("focus-part-next", host?.doc?.()?.kind);
-    const note = el("p", null, "Drag a tab or a panel's title bar to do the same with the mouse.");
-    if (key) note.append(" ", WaffleShortcut.render(key, {variant:"inline"}), " moves focus between panels.");
+    const note = el("p");
+    note.append(...WaffleNavCommon.shortcutParts("Drag a tab or a panel's title bar to do the same with the mouse.[ {focus-part-next} moves focus between panels.]"));
     const rows = el("div");
     rows.append(K.propRow("Panel", which), K.propRow("Move to", where));
     const d = dialog({title: "Move panel", body: [rows, note],
@@ -1240,8 +1244,7 @@ globalThis.WaffleDock = (() => {
     D.body.classList.toggle("dock-zen", now);
     syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
-    const KM = globalThis.WaffleKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
-    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen mode") + " again restores the panels." : "Zen mode off.");
+    info(now ? "Zen mode: [{zen-mode}|Window › Zen mode] again restores the panels." : "Zen mode off.");
     if (now) (host?.canvas?.() || D.getElementById("canvas"))?.focus();
   }
 
@@ -1624,10 +1627,10 @@ globalThis.WaffleDock = (() => {
   const kindObserver = new MutationObserver(() => {
     const k = D.body.dataset.kind || ""; if (k === kindSeen) return;
     const was = kindSeen;
-    if (pref(AUTO, false) && was && L) {clearTimeout(saveTimer); setPref(SLOTS, {...(pref(SLOTS, {}) || {}), [was]: snapshot()});}
+    if (pref(AUTO, false) && was && L) {clearTimeout(saveTimer); keepKind(was, snapshot());}
     kindSeen = k;
     if (pref(AUTO, false) && k && was) {
-      const slot = (pref(SLOTS, {}) || {})[k];
+      const slot = kinds[k];
       if (slot) apply(slot, {quiet: true, name: slot.name && builtinName(slot.name)}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
       info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
     } else if ([...reg.values()].some(p => p.transient && p.scope && p.scope !== "any")) {
@@ -1637,7 +1640,7 @@ globalThis.WaffleDock = (() => {
   // Turning the switch on starts each kind from its built-in layout; later changes are kept per kind.
   function setAuto(v) {
     setPref(AUTO, v);
-    if (v) {setPref(SLOTS, {}); const k = D.body.dataset.kind; if (k) applyBuiltin(k === "pcb" ? "pcb" : "schematic");}
+    if (v) {kinds = {}; setPref(SLOTS, kinds); const k = D.body.dataset.kind; if (k) applyBuiltin(k === "pcb" ? "pcb" : "schematic");}
     syncMenus();
     info(v ? "Layouts now follow the document kind: " + (L.name || "custom") + "." : "Layouts no longer follow the document kind.");
   }

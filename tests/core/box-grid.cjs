@@ -40,7 +40,8 @@ for (let round = 0; round < 8; round++) {
   const sample = [], stride = Math.max(1, Math.floor(F.length / 1024));
   for (let i = 0; i < F.length; i += stride) sample.push(Math.max(F[i].box[2] - F[i].box[0], F[i].box[3] - F[i].box[1]));
   sample.sort((a, b) => a - b);
-  boxPairs(boxes, Math.max(sample[Math.floor(sample.length * .75)] || 0, reach, .05), reach, (i, j) => chosen.push(i + ">" + j));
+  // (pairs() gives the earlier feature first; here a box over many cells comes first)
+  boxPairs(boxes, Math.max(sample[Math.floor(sample.length * .75)] || 0, reach, .05), reach, (i, j) => chosen.push(Math.min(i, j) + ">" + Math.max(i, j)));
   assert.deepEqual(chosen, want, "round " + round + ": the pairs() order");
   if (E?.available) assert.deepEqual(Array.from(E.gridPairs(boxes, size, reach), String).join(), got.flatMap(v => v.split(">")).join(), "round " + round + ": the engine order");
 }
@@ -105,6 +106,8 @@ for (const size of [.5, 3]) {
 {
   const grid = boxGrid(1), seen = [];
   grid.insert(0, 1, 1, 2, 2);
+  // (first with the far bound given low, which a grid that did not refuse it would end at once)
+  for (const box of [[1e18, 0, 1e17, 1], [0, 1e18, 1, 1e17], [1e18, 0, -1e17, 1]]) for (const step of [() => grid.insert(1, ...box), () => grid.walk(...box, () => {}), () => grid.remove(1, ...box)]) assert.throws(step, RangeError);
   assert.throws(() => grid.insert(1, 1e17, 0, 1e17 + 1, 1), RangeError);
   assert.throws(() => grid.walk(0, 0, Infinity, 1, () => {}), RangeError);
   grid.query(-1e300, -1e300, 1e300, 1e300, id => { seen.push(id); });
@@ -135,4 +138,28 @@ for (const size of [.5, 3]) {
   const point = {box: [1e17, 1, 1e17, 1]}, index = WaffleSpatial.create([point], item => item.box, 4);
   assert.deepEqual(index.query([1e17 - 1, 0, 1e17 + 1, 2]), [point], "hot: a far box is stored at a coarser size");
 }
+// An emptied grid answers as a new one, also after boxes were removed, and keeps no id or cell.
+{
+  const kept = boxGrid(1);
+  for (let round = 0; round < 400; round++) {
+    kept.clear();
+    assert.equal(kept.cells, 0);
+    const fresh = boxGrid(1), boxes = Array.from({length: Math.floor(random() * 80)}, () => { const x = random() * 30 - 15, y = random() * 30 - 15; return [x, y, x + random() * 4, y + random() * 4]; });
+    for (const grid of [kept, fresh]) boxes.forEach((b, i) => grid.insert(i, ...b));
+    if (round % 3 === 0) for (const grid of [kept, fresh]) boxes.forEach((b, i) => { if (i % 2) grid.remove(i, ...b); });
+    const all = grid => { const ids = []; grid.walk(-20, -20, 20, 20, i => { ids.push(i); }); return ids; };
+    assert.deepEqual(all(kept), all(fresh), "round " + round);
+    assert.equal(kept.cells, fresh.cells);
+  }
+  // Filled again as before, it has room: no array is made.
+  const Plain = globalThis.Int32Array;
+  let made = 0;
+  globalThis.Int32Array = class Int32Array extends Plain { constructor(...a) { super(...a); made++; } };
+  try {
+    const grid = boxGrid(1), fill = () => { made = 0; grid.clear(); for (let i = 0; i < 100; i++) grid.insert(i, i % 10, i, i % 10 + 3, i + 3); return made; };
+    assert.ok(fill() > 0);
+    for (let n = 0; n < 4; n++) assert.equal(fill(), 0, "arrays made for what the grid held before");
+  } finally { globalThis.Int32Array = Plain; }
+}
+
 console.log("ok   box grid self-join, queries and WaffleSpatial lookups");

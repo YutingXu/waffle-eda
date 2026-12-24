@@ -130,7 +130,7 @@ globalThis.WaffleEditorKeys = (() => {
       if(!rec&&place===REACH.lists&&KM.firstPass(n.bindings,s,canvas))run("drawing-only");
       return rec?fire(e,rec):false;
     }
-    return {clear,handle,waitsForPreset};
+    return {clear,handle,waitsForPreset,pending:()=>!!prefix};
   }
   let pendingDialog=0;
   function showDialog(open){

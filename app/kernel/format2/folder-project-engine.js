@@ -219,7 +219,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
-      const doc = change.settings || {id: change.id, kind: change.kind};
+      const doc = change.settings || {id: change.id, kind: change.kind, layerSpellings: change.layerSpellings};
       if(change.tableCells?.length && change.tableBase!==base.sha256)throw model.staleTable();
       if (change.owner) {
         // A document that comes back whole can differ from the saved one: another draft's, say.
@@ -834,7 +834,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
           return dataOf(bytes);
         }
-        case "sameSettings": return codec.canonical(m.left) === codec.canonical(m.right);
+        case "sameSettings": { const written = settings => codec.canonical(globalThis.WaffleLayers.projectAsWritten(settings)); return written(m.left) === written(m.right); }
         case "draftOwners": {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
           const staged = plan({...m,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);

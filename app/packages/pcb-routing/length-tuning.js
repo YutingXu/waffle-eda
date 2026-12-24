@@ -32,7 +32,7 @@ globalThis.WaffleLength = (() => {
     return s;
   }
   const round6 = v => Math.round(v * 1e6) / 1e6 + 0;
-  const {index: layerIndex} = globalThis.WafflePCBAppearance;
+  const {index: layerIndex} = WaffleLayers;
   const layerName = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
   const defOf = (defs, id) => defs?.get ? defs.get(id) : defs?.[id];
   function spanOf(layer) {
@@ -44,7 +44,7 @@ globalThis.WaffleLength = (() => {
     return () => layers ??= globalThis.WaffleStackup?.copperLayers(board, defs) || ["Top", "Bottom"];
   }
   function padRecord(p, part, net, index, copper) {
-    const PCB = WafflePCBAppearance, layer = PCB.padLayer(part, p), span = spanOf(layer);
+    const PCB = WafflePCBAppearance, layer = WaffleLayers.padLayer(part, p), span = spanOf(layer);
     if (!span) return null;
     const L = WaffleResolvedLand, nominal = L.geometry(p), {at} = L.place(p, part);
     const unplated = p.drill > 0 && p.plated === false;

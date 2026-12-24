@@ -559,12 +559,11 @@ globalThis.WafflePinSwap = (() => {
     host.info(what + (describe(res) ? " · " + describe(res) : ""));
     return res;
   }
-  const mode = {name: "swap", mode: true, live: () => !!tool, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
+  const mode = {name: "swap", mode: true, edits: true, live: () => !!tool, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
   function startTool(kind) {
     if (!board()) { host.info("Open a PCB layout to swap pins or gates."); return; }
-    stopTool();
+    if (host.addLiveTool?.(mode) === false) return;
     tool = {kind, first: null, hover: null};
-    host.addLiveTool?.(mode);
     host.info(kind === "gate" ? "Gate swap: click a pin of the first gate, then the matching pin of another gate of the same part. Escape ends."
       : "Pin swap: click the first pad, then a swap-equivalent pad of the same part (highlighted). Escape ends.");
     host.redraw();
@@ -589,7 +588,7 @@ globalThis.WafflePinSwap = (() => {
   }
   function onDown(e) {
     if (!tool || e.button !== 0) { if (tool && e.button === 2) { e.preventDefault(); e.stopPropagation(); stopTool("Swap ended."); } return; }
-    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas) return;
+    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas || host.panHeld?.()) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
     pane.canvas.focus?.({preventScroll: true}); // Escape comes from there, not from a field used meanwhile
     const hit = padAt(e);
@@ -754,6 +753,7 @@ globalThis.WafflePinSwap = (() => {
     host.registerAction("swap-optimise", openOptimiser);
     host.addRenderer(d => (tool || proposal) && d.kind === "pcb" ? {overlay} : null);
     host.on?.("document", () => { stopTool(); });
+    host.on?.("tool", t => { if (t !== "select") stopTool(); });
     if (typeof window === "undefined") return;
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);

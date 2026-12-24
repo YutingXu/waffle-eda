@@ -37,7 +37,7 @@ INSTRUCTIONS = (
     "Units & coordinates: millimetres (mm), +X right, +Y down, PCB rotation CCW in degrees; canonical layer names are "
     "\"Top\", \"Bottom\", \"Inner N\" (the board's stack), \"Multi\", \"Silk\" (top silkscreen), \"Bottom silk\" (bottom silkscreen), \"Top mask\", \"Bottom mask\", "
     "\"Top paste\", \"Bottom paste\", \"Keepout\", \"Mechanical\", \"Mechanical 2\" to \"Mechanical 32\", \"Drill guide\", \"Drill drawing\"; "
-    "add_items stores an Altium name (\"Top Layer\", \"Top Overlay\", \"Top Paste\", \"Multi-Layer\") as its key; "
+    "an Altium name (\"Top Layer\", \"Top Overlay\", \"Top Paste\", \"Multi-Layer\") is taken as its key; "
     "PCB label uses size for height and width for stroke width. "
     "Inspection tools: query, project_summary, list_documents, list_sheets, inspect_board, list_items, inspect_item, inspect_library_def, "
     "list_components, inspect_component, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
@@ -1082,6 +1082,9 @@ class Server:
                 if unknown and of_kinds:
                     raise ToolError("Unknown field(s) " + ", ".join(unknown)[:300] + ". The items " + ("of these kinds " if kinds else "") +
                                     "have: " + ", ".join(sorted(known)) + ".", "invalid_arguments")
+            # A name no object of the board has: the key it means (Top Overlay is Silk), or a refusal.
+            if layer is not None and d.get("kind") == "pcb" and all(_item_layer(i, "pcb") != layer for i in d["items"]):
+                layer = self.automation.js("layer_key", {"layer": layer})[0]["layer"]
             rows, islands = [], {}
             for i in of_kinds:
                 if layer is not None and _item_layer(i, d.get("kind")) != layer:

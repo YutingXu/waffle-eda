@@ -370,6 +370,7 @@ module.exports = async function mirrorWindowTools(browser, {app = path.join(__di
   }
   console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater, the group card, the table editor, the widget editor and its table upgrade, the Testpoint Manager, the command palette, the netlist view and the active sheet instance follow refreshes; a tab switch to another project and a replace by one end them");
 };
+module.exports.becomeMirror = becomeMirror;
 
 if (require.main === module) {
   require("../support/standalone-chromium.cjs")(

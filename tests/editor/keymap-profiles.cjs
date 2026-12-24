@@ -26,6 +26,7 @@ delete globalThis.document;
 delete globalThis.WaffleNavHost;
 
 const keymap = globalThis.WaffleKeymap;
+const hintFor = (...at) => keymap.display(keymap.hintKey(...at));
 const keyboard = globalThis.WaffleEditorKeys;
 for (const id of ["multichannel:mc-sync", "rooms:room-move", "bus:neck"])
   assert.ok(keymap.command(id), id + " is registered for the profile checks");
@@ -115,7 +116,7 @@ function replay(rec, sequence, state, mac, target = state.canvas ? canvas : pane
 
 // Navigator is captured when the formatter loads. Use separate realms to check OS
 // names instead of using the dispatch table's Mac/PC toggle for presentation.
-const keymapSource = readFileSync(appFile("keymap.js"), "utf8");
+const keymapSource = ["theme.js", "keymap.js"].map(name => readFileSync(appFile(name), "utf8")).join("\n");
 const shortcutSource = readFileSync(appFile("shell/ui/shortcut.js"), "utf8");
 const arrowMarks = {Up: "↑", Down: "↓", Left: "←", Right: "→"};
 const macKeyMarks = {...arrowMarks, Enter: "⏎", Escape: "esc", Tab: "⇥", Backspace: "⌫", Delete: "⌦",
@@ -380,12 +381,12 @@ keymap.setPlatform(true);
 assert.equal(keymap.resolve("T D", sheet), "drc", "board checks can open the project board from a schematic");
 assert.equal(keymap.resolve("B", {...board, tool: "route", interactive: true}), null, "ordinary routing leaves bus commands inactive");
 assert.equal(keymap.resolve("B", {...board, tool: "route", interactive: true, busRouting: true}), "bus:via-pattern");
-assert.equal(keymap.hintFor("library-panel", "pcb"), "T, L", "a menu action finds its namespaced keyboard command");
+assert.equal(hintFor("library-panel", "pcb"), "T, L", "a menu action finds its namespaced keyboard command");
 
 assert.equal(keymap.importJSON({bindings: {"toggle-units": ["Alt+U", "InvalidKey", "Meta+Z"]}}).length, 1);
 assert.deepEqual(keymap.bindingsFor("toggle-units").map(b => b.key), ["Alt+U", "Meta+Z"], "an invalid imported key keeps adjacent valid entries");
 assert.equal(keymap.resolve("Mod+Z", board), "toggle-units", "Mod resolves through Command on Mac");
-assert.equal(keymap.hintFor("undo", "pcb"), "⌃Z", "the menu hints at the usable physical alias");
+assert.equal(hintFor("undo", "pcb"), "⌃Z", "the menu hints at the usable physical alias");
 const undo = labelNode();
 undo.dataset.action = "undo";
 const undoMenu = {querySelectorAll: () => [undo]};
