@@ -1068,16 +1068,16 @@ class BoardRunner:
             raise ValueError("Invalid project JSON.")
         text = self.call("WaffleHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
         head, raw = _split(text)
-        if isinstance(head, dict) and (requested := head.pop("updateNumericFields", None)):
+        if isinstance(head, dict) and (requested := head.pop("settlementModules", None)):
             deadline = time.monotonic() + (timeout or 60)
             while True:
-                result, _ = self.headless("numeric_settlement", modules=requested, timeout=timeout, memory=memory)
+                result, _ = self.headless("settlement", modules=requested, timeout=timeout, memory=memory)
                 if result.get("error"):
                     raise ValueError(result["error"])
                 if not result.get("pendingNumeric"):
                     break
                 if time.monotonic() >= deadline:
-                    self.headless("numeric_settlement", {"cancel": True}, timeout=timeout, memory=memory)
+                    self.headless("settlement", {"cancel": True}, timeout=timeout, memory=memory)
                     raise TimeoutError("Numeric field updates exceeded the operation time limit.")
                 time.sleep(0.001)
         return head, raw

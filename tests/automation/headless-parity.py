@@ -536,7 +536,7 @@ class Smoke(unittest.TestCase):
         for move in result["untrusted_design_text"]["moves"]:  # design-derived text is fenced by the server
             self.assertTrue(6 <= move["to"][0] <= 16 and 4 <= move["to"][1] <= 18, move)
 
-    def test_a_dimension_follows_the_parts_a_placement_tool_moves(self):
+    def test_a_dimension_follows_whatever_a_write_tool_moves(self):
         idf = """.HEADER
 BOARD_FILE 3.0 "Mechanical" 2026/12/20.00:00:00 1
 Board MM
@@ -554,22 +554,53 @@ Resistor "10k" R1
         board["items"].append({"id": "span", "kind": "graphic", "layer": "Mechanical", "width": 0.1, "points": before,
                                "dimension": {"type": "aligned", "offset": 2, "refs": [{"id": "b-R1"}, {"id": "b-C2"}]}})
         write_design(self.path, design)
-        for tool, args in (("run_command", {"command": "room", "args": {"document_id": self.pcb, "action": "arrange", "room_id": "Smoke"}}),
-                           ("propose_placement", {"document_id": self.pcb, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}),
+
+        def write(tool, args):
+            """Write one edit to the design: its dimension ends on its parts. Returns whether they moved."""
+            r = self.cli(tool, dict(args, mode="write"), "--allow-write", "--enable-butter", "numericFields")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
+            self.assertEqual(items["span"]["points"], ends(items))
+            return ends(items) != before
+        move = {"document_id": self.pcb, "component": "R1", "dx": 3, "dy": 1}
+        for tool, args in (("propose_placement", {"document_id": self.pcb, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}),
                            ("place_support_components", {"document_id": self.pcb, "scope": "all"}),
-                           ("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "accept": "all"})):
+                           ("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "accept": "all"}),
+                           ("move_component", move), ("pipeline", {"steps": [{"tool": "move_component", "args": move}, {"tool": "annotate", "args": {}}]}),
+                           ("run_script", {"code": "await api.transaction('Move', tx => tx.update('b-R1', {x: 3, y: 4}));"}),
+                           ("run_command", {"command": "butter.numericFields.set", "args": {"source": "3 mm", "target": {
+                               "scope": "item", "documentId": self.pcb, "itemId": "b-R1", "path": ["x"]}}})):
             with self.subTest(tool):
                 write_design(self.path, design)
-                r = self.cli(tool, dict(args, mode="write"), "--allow-write")
-                self.assertEqual(r.returncode, 0, r.stderr)
-                items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
-                self.assertNotEqual(ends(items), before, "control: a part it stands on moved")
-                self.assertEqual(items["span"]["points"], ends(items))
+                self.assertTrue(write(tool, args), "control: a part it stands on moved")
+        with self.subTest("apply_proposal"):
+            write_design(self.path, design)
+            r = self.cli("propose_component_edits", {"changes": [{"component_id": "b-R1", "field": "x", "value": 3}]})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            file = {"file": Path(json.loads(r.stdout)["proposal_file"]).name}
+            review = json.loads(self.cli("apply_proposal", file).stdout)
+            self.assertTrue(write("apply_proposal", {**file, **{k: review[k] for k in ("proposal_sha256", "source_sha256")}}))
+        moved = set()
+        for name, args, mode, must in self.cases():
+            on_track = {"ids", "track"} & set(args)  # this board has no tracks
+            if must and mode in ("plan", "proposal") and args.get("document_id") == self.pcb and name in C.COMMANDS and not on_track:
+                with self.subTest(command=name, args=args):
+                    write_design(self.path, design)
+                    if write("run_command", {"command": name, "args": args}):
+                        moved.add(name)
+        self.assertGreaterEqual(moved, {"room", "align_to_grid", "swap_components"})
         write_design(self.path, design)
         was = next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]
         r = self.cli("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "mode": "write"}, "--allow-write")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"], was, "filing proposals changes no object")
+        next(i for i in was if i["id"] == "span")["points"] = [[0, 0], [1, 1]]  # as another program left it
+        write_design(self.path, design | {"documents": [dict(d, items=was) if d["id"] == self.pcb else d for d in design["documents"]]})
+        saved = authored_files(self.dir)
+        r = self.cli("run_command", {"command": "set_hop_overs", "args": {"document_id": self.sch, "on": True}, "mode": "write"}, "--allow-write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual({name for name, raw in authored_files(self.dir).items() if raw != saved.get(name) and name.endswith(".wpcb")}, set(),
+                         "an edit elsewhere leaves the board's file alone")
 
     def test_write_needs_allow_write_and_is_atomic(self):
         args = {"command": "set_grid", "mode": "write", "args": {"document_id": self.pcb, "grid": 0.5}}

@@ -2274,16 +2274,35 @@ globalThis.WaffleHeadless = (() => {
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, settled, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
-  // Materialise affected fields on a detached copy before a working edit can
-  // be reported, proposed or saved. Projects without bindings skip this path.
+  // The dimensions attached to what an edit moved go along, as after a change in the editor (navHost.derive). A board
+  // the edit left alone stays as it is saved. (S.work may still share its objects with S.base, so the dimensions are copied.)
+  function followDimensions() {
+    const itemsOf = (p, id) => p.documents.find(d => d.id === id)?.items;
+    const copy = {...S.work, documents: S.work.documents.map(d => d.kind === "pcb" ? {...d, items: d.items.map(i => i.dimension ? {...i} : i)} : d)};
+    const moved = WaffleBoardEdit.followDimensions(copy).map(h => h.doc).filter(({id}) => !WaffleProposal.equal(itemsOf(S.base, id), itemsOf(S.work, id)));
+    if (!moved.length) return;
+    S.work = {...S.work, documents: S.work.documents.map(d => moved.find(m => m.id === d.id) ?? d)};
+    globalThis.WaffleSignals?.attach?.(S.work);
+    touched();
+  }
+  // What follows an edit, whichever operation made it, before it can be reported, proposed or saved: attached dimensions,
+  // then the number fields it reaches, worked out on a detached copy. A design with neither needs no modules and no call.
+  function settlementModules(p) {
+    const entries = Array.isArray(p?.numericExpressions) ? p.numericExpressions : [], modules = [];
+    if (p?.documents.some(d => d.kind === "pcb" && d.items.some(i => i.dimension))) modules.push("board-edit");
+    if (entries.length) modules.push("numeric-fields");
+    if (entries.some(entry => entry?.target?.path?.[0] === "cells")) modules.push("table-data");
+    return modules;
+  }
   let numericJob;
-  OPS.numeric_settlement = ({cancel}={}) => {
+  OPS.settlement = ({cancel}={}) => {
     if(cancel) {
       if(numericJob)numericJob.signal.aborted=true;
       numericJob=null;
       return {};
     }
     if(!numericJob) {
+      if(S.work && globalThis.WaffleBoardEdit)followDimensions();
       if(!S.work?.numericExpressions?.length)return {};
       const original=S.work,revision=S.version,signal={aborted:false};
       const ops=S.checkedButter?.ops ?? WaffleProposal.diff(S.base,original);
@@ -2325,7 +2344,7 @@ globalThis.WaffleHeadless = (() => {
   // Runs one operation and judges what it did to the design, whatever its name: when it changed a locked object
   // (Waffle.locks) or a released design (WaffleProposal.editsRelease), the working copy is put back and the edit refused.
   // What an edit declares automatic is forgotten after it is judged: one that lands between two operations declares it there.
-  // (A numeric settlement that needs several calls is judged at its last.)
+  // (A settlement that needs several calls is judged at its last.)
   function dispatch(fn, args, body, companion) {
     const L = globalThis.Waffle?.locks;
     edit = {start: S.work && left.work, inPlace: false};
@@ -2344,9 +2363,8 @@ globalThis.WaffleHeadless = (() => {
     const before=left.version, out = dispatch(fn, inLayerKeys(h.args || {}), body, companion);
     left = {work: S.work, version: S.version};
     const [head, raw] = Array.isArray(out) ? out : [out];
-    const entries=S.work?.numericExpressions;
-    if(h.op!=="numeric_settlement" && before!==S.version && Array.isArray(entries) && entries.length)
-      head.updateNumericFields=entries.some(entry=>entry?.target?.path?.[0]==="cells") ? ["numeric-fields","table-data"] : ["numeric-fields"];
+    const modules = h.op !== "settlement" && before !== S.version ? settlementModules(S.work) : [];
+    if (modules.length) head.settlementModules = modules;
     return raw == null ? JSON.stringify(head) : JSON.stringify(head) + "\n" + raw;
   }
   return Object.assign(WaffleHeadless, {readOnly});
