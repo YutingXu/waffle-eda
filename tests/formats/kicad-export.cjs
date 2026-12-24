@@ -303,6 +303,11 @@ try{
     const hole=(land,more)=>probe([part(10,10),inner],[{pads:[{number:"",x:0,y:0,w:2,h:2,shape:"round",layer:"Multi",drill:.6,plated:false,maskExpansion:.1,stackMode:"full",padStack:rows(land),...more}]}]).all("pad").map(p=>[p[2],one(p,"layers").slice(1).join(),one(p,"size")[1],!!one(p,"padstack")]);
     assert.deepEqual(hole(bare),[["np_thru_hole","F.Cu,F.Mask","2",false],["smd","B.Mask","0.8",false]]);
     assert.deepEqual(hole({w:1,h:1,shape:"round"},{tent:{bottom:true}}),[["np_thru_hole","F.Cu,In1.Cu,F.Mask","2",true]]);
+    // Across a slot a land no wider than it has copper at the ends, and a circle no longer than it is an oval to KiCad.
+    const end={w:3,h:1,shape:"round"},slot=(Top,rest,more)=>probe([part(10,10),inner],[{pads:[{number:"",x:0,y:0,...Top,layer:"Multi",drill:1,slotLength:3,plated:false,tent:{bottom:true},stackMode:"full",padStack:{Top,"Inner 1":rest,"Inner 2":rest,Bottom:rest},...more}]}]).all("pad").map(p=>[p[3],one(p,"layers").slice(1).join()]);
+    assert.deepEqual(slot({w:4,h:1,shape:"oval"},end,{plotLand:true}),[["oval","F.Cu,F.Mask"]]);
+    assert.deepEqual(slot({w:1,h:4,shape:"oval"},{...end,w:1,h:3},{plotLand:true,slotAngle:90}),[["oval","F.Cu,F.Mask"]]);
+    assert.deepEqual(slot({w:2.4,h:2.4,shape:"round"},end),[["oval","F.Cu,F.Mask"]]);
   }
   { // Pads that join a pour in another way than it does: a zone with reliefs on through-hole pads only where that says it,
     // else the pad's own zone_connect, and a note where one setting cannot say it.

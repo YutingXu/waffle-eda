@@ -336,8 +336,10 @@ globalThis.WaffleKiCadFootprint = (() => {
     const inner = Object.keys(o.padStack || {}).reduce((m, l) => Math.max(m, +/^Inner (\d+)$/.exec(l)?.[1] || 0), 1);
     const keys = file.library ? ["Top", ...Array.from({length: inner}, (_, i) => "Inner " + (i + 1)), "Bottom"] : file.copper.map(l => KR.kicadLayerToWaffle(l));
     const unplated = !via && !WafflePCBAppearance.padPlated(o), solid = land => !land.holeOnly && land.w > 0 && land.h > 0, own = keys.map(l => L.effective(o, l, keys));
-    const found = own.map((land, i) => solid(land) && !file.planes?.has(keys[i]) && (!unplated || Math.min(land.w, land.h) > d + 1e-6) ? land : null);
-    const {size: [w, h], turn} = drillOf(o), hole = {...o, w, h, shape: "round", angle: (o.angle || 0) + turn}, any = found.find(Boolean) || unplated && own.find(solid) || hole;
+    // A land no wider than its slot has copper where it is longer.
+    const {size: [w, h], turn} = drillOf(o), beyond = land => (Math.round(((land.angle || 0) - (o.angle || 0) - turn) / 90) % 2 ? land.h > w + 1e-6 || land.w > h + 1e-6 : land.w > w + 1e-6 || land.h > h + 1e-6);
+    const found = own.map((land, i) => solid(land) && !file.planes?.has(keys[i]) && (!unplated || Math.min(land.w, land.h) > d + 1e-6 || o.plotLand && beyond(land)) ? land : null);
+    const hole = {...o, w, h, shape: "round", angle: (o.angle || 0) + turn}, any = found.find(Boolean) || unplated && own.find(solid) || hole;
     const spanned = keys.map(l => !via || globalThis.WaffleViaStack.inSpan(o, l)), ends = unplated ? [] : [spanned.indexOf(true), spanned.lastIndexOf(true)];
     const free = i => spanned[i] && !ends.includes(i), left = any !== hole && found.some((land, i) => !land && free(i)) ? keys.filter((_, i) => found[i] && free(i)).map(l => KR.waffleLayerToKiCad(l)) : null;
     return {lands: found.map((land, i) => land || (ends.includes(i) ? hole : any)), faces: [own[0], own.at(-1)], ...(!unplated ? {kept: left} : left?.length ? {named: left} : {})};
@@ -360,7 +362,9 @@ globalThis.WaffleKiCadFootprint = (() => {
     const own = o.angle || 0, spin = kind === "circle" ? 0 : (land.angle || 0) - own - turn, quarters = spin / 90;
     const size = Math.round(quarters) % 2 ? [land.h, land.w] : [land.w, land.h], off = A.rotate([land.x - o.x, land.y - o.y], -own - turn);
     const offset = Math.hypot(...off) > 1e-6 ? " (offset " + point(off) + ")" : "", plain = {circle: "circle", obround: "oval", rect: "rect", roundrect: "roundrect"}[kind];
-    if (plain && Math.abs(quarters - Math.round(quarters)) < 1e-8) return {shape: plain, size, extra: kind === "roundrect" ? " (roundrect_rratio " + n(A.padCornerRatio(land)) + ")" : "", offset};
+    // KiCad plots none of an unplated hole's lands where one is a circle no wider than the hole: across a slot it is an oval.
+    const across = plain === "circle" && land.w > d + 1e-6 && land.w <= drillOf(o).size[0] + 1e-6 && !WafflePCBAppearance.padPlated(o);
+    if (plain && Math.abs(quarters - Math.round(quarters)) < 1e-8) return {shape: across ? "oval" : plain, size, extra: kind === "roundrect" ? " (roundrect_rratio " + n(A.padCornerRatio(land)) + ")" : "", offset};
     const custom = kind === "custom", outline = WaffleLandContours.outline(L.geometry(land)).map(p => spin ? A.rotate(p, spin) : p);
     if (!outline.every(okPt)) { file.note("Pads with an outline out of range omitted."); return null; }
     if (kind === "ellipse" || kind === "obround") file.note("Elliptical pads, and capsule pads at an angle to their slot or stack, use outlines of straight sides.");
