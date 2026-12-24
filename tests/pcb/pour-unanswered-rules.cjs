@@ -213,15 +213,6 @@ async function unanswerable() {
     PP.apply(l.doc, l.defs, {project: l.project, result: {...PP.repourAll(l.doc, l.defs, {project: l.project}), stats: {polygons: {}}, blocked: ["top"], unverified: ["top"]}});
     assert.deepEqual(stale(l), ["top"]); assert.deepEqual(row(), ["stale", null]);
   } finally { PP.live.setMode("manual"); PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
-  // The module that measures the object is asked for before the rule is, also where the rules were compiled without it.
-  const dfa = globalThis.WaffleDFA, m = board(); globalThis.WaffleDFA = undefined; follow(m);
-  try {
-    assert.equal(R.compiled(m.doc, {project: m.project, defs: m.defs}).diagnostics[0].code, "geometry");
-    assert.equal(PP.inspectCopper(m.doc, m.defs, {project: m.project}).reason, "WaffleDFA");
-    globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleDFA"); globalThis.WaffleDFA = dfa; }};
-    await PP.repour(m.doc, m.defs, {project: m.project}, fn => { fn(); U.record(m.project); }, () => {});
-    assert.equal(area(WaffleCopper.regions(m.doc)), RIGHT);
-  } finally { globalThis.WaffleDFA = dfa; delete globalThis.WaffleLazy; U.reset(); }
   // A rule that is off stops nothing.
   const off = board([{...GAPS[0], enabled: false}, GAPS[1]]); strip(off);
   assert.deepEqual(refill(off).failed, []); assert.equal(PP.outputCopper(off.doc, off.defs, {project: off.project}).state, "current");
@@ -278,9 +269,9 @@ function commands() {
   assert.deepEqual([r.repoured, r.touched, r.points[0]], [[], ["top"], [2, 2]]);
   assert.equal(r.said, ". The GND on Top pour kept its previous copper and stays stale: Load the design rules before repouring polygons");
   // The rules a board came with: the pours they stop are told of.
-  const i = board([GAPS[1]]); refill(i); i.doc.items.find(x => x.id === "t").points[1][0] = 24; strip(i); follow(i);
+  const i = board([GAPS[1]]); i.doc.items.push(pour("late", rect(25, 5, 35, 12), "VCC")); refill(i); i.doc.items.find(x => x.id === "t").points[1][0] = 24; strip(i); follow(i);
   const used = PP.adoptRuleTransition(i.doc, i.defs, {project: i.project}, () => R.store(i.doc, i.project, {...R.stored(i.doc, i.project), list: clone(GAPS)}));
-  assert.equal(used.repoured, 0); assert.deepEqual(used.failed.map(f => f.id), ["top"]); assert.match(used.why, /kept its previous copper .*Wide gap/);
+  assert.equal(used.repoured, 0); assert.deepEqual([used.failed.map(f => f.id), used.blocked], [["top"], ["late"]]); assert.match(used.why, /kept its previous copper .*Wide gap/);
   U.reset();
   console.log("ok - a command that pours within its edit tells what was filled and what was not");
 }
@@ -372,12 +363,17 @@ function mcp() {
   assert.match(bad.failed[0].reason, /design rule could not be applied/); assert.equal(bad.regions, 0); assert.notEqual(bad.pours[0].state, "current");
   // The tools that pour for another purpose count the filled pours alone, and list the others.
   for (const m of ["ipc2152", "calculators", "router", "legacy-command-contract", "commands-headless"]) require(appFile(m + ".js"));
+  const w = board();
+  w.doc.items.push(...["Top", "Bottom"].map(layer => ({...PP.make(rect(25, 5, 35, 12), {net: "VCC", layer, pourIndex: 90}), id: "late " + layer})),
+    {id: "c9", kind: "part", def: "std-c", ref: "C9", value: "1u", x: 10, y: 24, angle: 0, layer: "Top", pinNets: {1: "GND", 2: "VCC"}});
+  refill(w); strip(w);
+  call("load", {digest: "near-c"}, JSON.stringify(w.project));
   const named = call("pour", {document_id: c.doc.id, polygon_ids: ["top"]});
-  assert.deepEqual([named.repoured, named.failed.map(f => f.id)], [[], ["top"]]);
-  c.doc.items.push({id: "c9", kind: "part", def: "std-c", ref: "C9", value: "1u", x: 10, y: 24, angle: 0, layer: "Top", pinNets: {1: "GND", 2: "VCC"}});
-  call("load", {digest: "near-c"}, JSON.stringify(c.project));
+  assert.deepEqual([named.repoured, named.failed.map(f => f.id), named.blocked], [[], ["top"], ["late Top"]]);
   const planes = call("plane_plan", {document_id: c.doc.id, nets: ["GND"]});
   assert.ok(planes.created >= 1, JSON.stringify(planes)); assert.equal(planes.regions, 0); assert.match(planes.failed[0].reason, /design rule could not be applied/);
+  assert.deepEqual(planes.blocked, ["late Bottom"], "a pour that waits for a stopped plane is named");
+  call("load", {digest: "near-d"}, JSON.stringify(c.project));
   const fence = call("command", {command: "via_fence", args: {document_id: c.doc.id, action: "add", kind: "path", source: {trackIds: ["t"]}, params: {net: "GND"}}});
   assert.ok(fence.added > 0, JSON.stringify(fence)); assert.equal(fence.pours.repoured, 0); assert.match(fence.pours.failed[0].reason, /design rule could not be applied/);
   console.log("ok - an MCP client is told which rule stopped the pour");
@@ -400,18 +396,19 @@ async function extensions() {
   }
   const supplied = c => { c.doc.items.push({id: "c9", kind: "part", def: "std-c", ref: "C9", value: "1u", x: 10, y: 24, angle: 0, layer: "Top", pinNets: {1: "GND", 2: "VCC"}}); return c; };
   for (const breaks of [false, true]) {
-    const c = supplied(board()); if (breaks) strip(c);
+    const c = supplied(board()); c.doc.items.push({...PP.make(rect(25, 5, 35, 12), {net: "VCC", layer: "Bottom", pourIndex: 90}), id: "late"});
+    refill(c); if (breaks) strip(c);
     const h = open(c), plan = await h.api.planes({doc: "board", dryRun: true}), {report} = await h.api.planes({doc: "board"});
     assert.ok(!("created" in plan.report) && !("failed" in plan.report)); assert.equal(report.created, 1);
-    if (!breaks) { assert.deepEqual([report.regions, report.failed], [1, undefined]); continue; }
-    assert.equal(report.regions, 0); assert.match(report.failed[0].reason, /^a design rule could not be applied \(Wide gap/);
+    if (!breaks) { assert.deepEqual([report.failed, report.blocked], [undefined, undefined]); assert.ok(report.regions > 0); continue; }
+    assert.equal(report.regions, 0); assert.deepEqual(report.blocked, ["late"]); assert.match(report.failed[0].reason, /^a design rule could not be applied \(Wide gap/);
   }
-  // The module that measures the object is loaded first.
+  // The compiler of the rules' scopes is loaded first.
   for (const [command, layer] of [["pour", "Top"], ["planes", "Bottom"]]) {
-    const dfa = globalThis.WaffleDFA, h = open(supplied(board())), asked = [];
-    globalThis.WaffleDFA = undefined; globalThis.WaffleLazy = {need: async name => { asked.push(name); globalThis.WaffleDFA = dfa; }};
-    try { await h.api[command]({doc: "board"}); } finally { globalThis.WaffleDFA = dfa; delete globalThis.WaffleLazy; }
-    assert.deepEqual(asked, ["WaffleDFA"], command); assert.ok(WaffleCopper.regions(at(h).doc).some(r => r.layer === layer), command);
+    const query = globalThis.WaffleDesignQuery, h = open(supplied(board())), asked = [];
+    globalThis.WaffleDesignQuery = undefined; globalThis.WaffleLazy = {needsRuleQuery: () => true, need: async name => { asked.push(name); globalThis.WaffleDesignQuery = query; }};
+    try { await h.api[command]({doc: "board"}); } finally { globalThis.WaffleDesignQuery = query; delete globalThis.WaffleLazy; }
+    assert.deepEqual(asked, ["WaffleDesignQuery"], command); assert.ok(WaffleCopper.regions(at(h).doc).some(r => r.layer === layer), command);
   }
   U.reset();
   console.log("ok - a script's pours keep the project's rules, and its report names the rule that stopped one");
@@ -421,13 +418,16 @@ async function extensions() {
 // would read stale at once and be made again without end: each such pour fails, once and with the reason.
 async function unsigned() {
   const rules = globalThis.WaffleRules, saved = globalThis.WaffleNavHost, broken = () => { throw Error("broken"); };
-  const compiled = (...a) => new Proxy(rules.compiled(...a), {get: (c, k) => k === "clearanceRule" ? (x, y) => [x, y].some(o => o?.net === "ODD") ? broken() : c.clearanceRule(x, y) : c[k]});
+  const failsFor = odd => ({compiled: (...a) => new Proxy(rules.compiled(...a), {get: (c, k) => k === "clearanceRule" ? (x, y) => odd(y) ? broken() : c.clearanceRule(x, y) : c[k]})});
   for (const [name, engine, failing] of [
     ["the scopes of the board", {kit: {...rules.kit, membership: (...a) => ({...rules.kit.membership(...a), digest: broken})}}, ["top", "low"]],
-    ["the copper near one pour", {compiled}, ["low"]]]) {
+    ["the copper near one pour", failsFor(o => o.net === "ODD"), ["low"]],
+    // (A drilled pad with its land on Top has its hole in the lower pour, which signs the gap of that hole apart.)
+    ["the hole of a pad on another layer", failsFor(o => o.ck === "hole" && o.item?.id === "one" && o.span[1] > o.span[0]), ["low"]]]) {
     const l = board(), said = [], listeners = []; let revision = 0, commits = 0;
     l.doc.items.push({...PP.make(rect(30, 5, 39, 25), {net: "VCC", layer: "Bottom", pourIndex: 0}), id: "low"},
-      {id: "v", kind: "via", layer: "Multi", net: "VCC", x: 37, y: 22, diameter: .6, drill: .3}, {id: "odd", kind: "track", layer: "Bottom", net: "ODD", width: .2, points: [[33, 8], [36, 8]]});
+      {id: "v", kind: "via", layer: "Multi", net: "VCC", x: 37, y: 22, diameter: .6, drill: .3},
+      {id: "one", kind: "pad", layer: "Top", net: "SIG", x: 34, y: 20, diameter: 1.4, drill: .7, shape: "round", number: "1"}, {id: "odd", kind: "track", layer: "Bottom", net: "ODD", width: .2, points: [[33, 8], [36, 8]]});
     const emit = source => { revision++; for (const fn of listeners) fn({source}); }, idle = () => new Promise(done => setTimeout(done, 400));
     refill(l); follow(l); assert.deepEqual(stale(l), []);
     PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");

@@ -8627,7 +8627,9 @@ globalThis.WafflePolygonPour=(()=>{
     return {repoured,regions:(result?.regions||[]).filter(r=>filled.has(r.polygon)).length,failed:result?.failed||[],blocked:result?.blocked||[],
       why,said:why||(n?" · repoured "+n+" pour"+(n===1?"":"s"):"")};
   }
-  const pourReport=({repoured,regions,failed,blocked})=>({repoured:repoured.length,regions,failed,...(blocked.length&&{blocked})});
+  // The two lists of what was not filled, each only where it has pours.
+  const unfilled=o=>({...(o?.failed?.length&&{failed:o.failed}),...(o?.blocked?.length&&{blocked:o.blocked})});
+  const pourReport=o=>({repoured:o.repoured.length,regions:o.regions,failed:o.failed,...unfilled(o)});
   // The pours `ids` filled within the edit of another command: pourOutcome() with `touched`, the pours it filled or tried
   // to. keep: the command stands where the pours cannot be run at all, and that is their reason.
   function repourWithin(doc,defs,ids,{keep,...options}={}){
@@ -10171,7 +10173,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(bare)poured=repourWithin(doc,defs,rest,options);
       if(!bare||poured.regions&&downstream.length>rest.length)poured=repourWithin(doc,defs,downstream,options);
     }
-    return {kept:keep.length,repoured:poured.regions,...(poured.why&&{failed:poured.failed,why:poured.why})};
+    return {kept:keep.length,repoured:poured.regions,...unfilled(poured),...(poured.why&&{why:poured.why})};
   }
 
   function pendingPlanes(doc){
@@ -12276,7 +12278,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,pourReport,repouredText,
+    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

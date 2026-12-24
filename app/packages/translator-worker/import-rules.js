@@ -17,7 +17,7 @@
 // source records and no such rule is pending.
 //
 //   WaffleImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
-//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, why?}; the board's rules in the
+//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?}; the board's rules in the
 //                                                project rule book (headless).
 //                                                With defs, Altium's stored pour fill is kept (it was poured under
 //                                                these rules; `kept` pours); pours edited since import are repoured.
@@ -54,11 +54,11 @@ globalThis.WaffleImportRules = (() => {
     // Rules converted from the source records are marked, so the board is no longer pending.
     const origin = new Map();
     for (const [id, record] of r.origins) origin.set(id, {boards:[doc.id], origin:{kind:"import", tool:"Altium", board:doc.id, record}});
-    const {kept,repoured,failed,why}=CC.adoptSourcePours(doc,project,defs,()=>{
+    const {kept,repoured,failed,blocked,why}=CC.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
     },options);
-    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, why};
+    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why};
   }
 
   async function mode() {

@@ -900,7 +900,7 @@ globalThis.WaffleHeadless = (() => {
     const per = Object.entries(r.stats.polygons || {}).map(([id, s]) => ({id, regions: r.regions.filter(x => x.polygon === id).length, ...Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number").map(([k, v]) => [k, round(v, 1)])),
       ...(s.failed ? {failed: s.failed} : {})}));
     return {document_id: doc.id, polygons: polygons.length, regions: r.regions.length, dropped_imported: r.droppedImported || 0, ms: Math.round(r.stats.ms), poured: per,
-      ...(r.repoured ? {repoured: r.repoured} : {}), ...(action === "restore" ? {restored: only} : {}), ...(r.failed?.length ? {failed: r.failed} : {}), pours: summary()};
+      ...(r.repoured ? {repoured: r.repoured} : {}), ...(action === "restore" ? {restored: only} : {}), ...PP.unfilled(r), pours: summary()};
   }
 
   // ---------------------------------------------------------------- multichannel

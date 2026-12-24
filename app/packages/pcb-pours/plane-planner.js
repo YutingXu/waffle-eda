@@ -256,7 +256,7 @@ globalThis.WafflePlanePlanner = (() => {
       assignments: p.assignments.map(a => ({index: a.index, layer: a.layer, kind: a.kind, region: a.region, pour_index: a.pourIndex, current_a: a.current, track_width_mm: a.width, exists: a.exists, vertices: a.points.length})),
       nets: p.nets.map((n, k) => ({index: k, ground: n.ground, pins: n.pins, current_a: n.current, current_source: n.current_source, track_width_mm: n.width, method: n.method, needs_copper: n.needs})),
       ...(p.keepouts?.length ? {keepouts: p.keepouts.length} : {}),
-      ...(made ? {created: made.polygons.length, ...(made.cutouts?.length ? {cutouts_created: made.cutouts.length} : {}), regions: made.regions, ...(made.pours?.failed.length ? {failed: made.pours.failed} : {})} : {}),
+      ...(made ? {created: made.polygons.length, ...(made.cutouts?.length ? {cutouts_created: made.cutouts.length} : {}), regions: made.regions, ...globalThis.WafflePolygonPour.unfilled(made.pours)} : {}),
       untrusted_design_text: {assignment_nets: p.assignments.map(a => a.net), net_names: p.nets.map(n => n.net), reasons: p.assignments.map(a => a.reason)}};
   }
   /** MCP op: a = {document_id, stackup, nets, currents, rise, outer_ground, region, keepouts, mode}. */
