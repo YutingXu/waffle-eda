@@ -1,7 +1,10 @@
 """Guard authored shortcut presentation at DOM, HTML, and CSS render sites.
 
 Menu commands name a keymap `action` and never their own key: a `{label, shortcut}` entry would show a
-key that the keymap does not run, cannot rebind and docs/shortcuts.md does not list."""
+key that the keymap does not run, cannot rebind and docs/shortcuts.md does not list.
+
+A sentence names the command too: "Click to start.[ {route-bend} changes the corner.]" (WaffleKeymap.parts). Escape,
+Enter, the arrows and a modifier with the mouse are the same in every key set, so a sentence may name them."""
 
 from html.parser import HTMLParser
 from pathlib import Path
@@ -33,6 +36,35 @@ MENU_SHORTCUT = re.compile(r"(?<![\w$.])shortcut\s*:")
 MENU_LABEL = re.compile(r"(?<![\w$.])label\s*:")
 MENU_ADVICE = ("a menu command names its own key. Give it the keymap `action` instead "
                "(register a list's keys with WaffleKeymap.registerCommand `focus`, as app/lazy.js LIST_COMMANDS does)")
+
+# A sentence that names a key the user can move: in a chord, after "press", before what it does, or as a sequence or a
+# function key in parentheses. "Tab width", "(A)" and "R and C" name no key.
+NAMED = r"F(?:[1-9]|1\d|2[0-4])|Space(?:bar)?|Tab|Backspace|Delete|Home|End|Page ?(?:Up|Down)|[A-Z](?:,? [A-Z\d])+"
+MOVABLE = rf"(?:{NAMED}|[A-Z\d*+\[\],./])"
+DOES = (r"(?:accept|add|change|clear|close|cycle|delete|draw|drop|edit|end|finish|fit|flip|go|hide|keep|mirror|move|name|open|pan|"
+        r"pick|place|remove|restore|reverse|rotate|route|select|show|splits?|start|step|stop|switch(?:e)?|take|toggle|turn|undo|undoe|zoom)s")
+SENTENCE_KEY = re.compile(
+    rf"(?<![\w{{+-])(?:{MOD}|[⌘⌃⌥⇧])(?:\s*[+/]\s*(?:{MOD}|[⌘⌃⌥⇧]))*\s*\+\s*(?:{MOVABLE}|[a-z])(?![\w}}])|[⌘⌃⌥⇧]+{MOVABLE}(?!\w)"
+    rf"|\b(?:[Pp]ress(?:es|ing)?|[Hh]it|[Tt]ap|[Hh]old|key)\s+{MOVABLE}(?![\w'’}}-])"
+    rf"|(?<![\w{{.+(-])(?:{NAMED}|[A-Z*+])(?: key)? (?:again )?{DOES}\b"
+    r"|\((?:F(?:[1-9]|1\d|2[0-4])|[A-Z](?:,? [A-Z\d])+)\)")
+SLOT = re.compile(r"\{([\w:.-]+)\}")
+SECTION = re.compile(r"\[([^\[\]]*\{[\w:.-]+\}[^\[\]]*)\]")
+SENTENCE_ADVICE = "a sentence names a key that the user can move. Name the command: {command-id} (WaffleKeymap.parts)"
+PRESETS = "app/shell/commands-keymap/keymap-presets.js"  # Its notes on each set's own keys are for docs/shortcuts.md.
+# Texts about keys that no command has, or about another program or key set than the one in use: so many in each file.
+OWN_TEXT = {
+    "app/packages/eco-netlist/netlist-view.js": (1, "Tab moves the focus"),
+    "app/packages/editor-tools/clip-history.js": (1, "the clipboard history's own keys"),
+    "app/packages/history-diff-merge/diff-view.js": (2, "the comparison's own keys"),
+    "app/packages/notebook-authoring/sheet-overview.js": (1, "Tab moves the focus"),
+    "app/packages/onboarding-compat/tutorial.js": (1, "a key of KiCad"),
+    "app/packages/pcb-editing/component-classes-ui.js": (1, "the + button"),
+    "app/packages/review/review-annotate.js": (2, "Annotate mode's own keys"),
+    "app/shell/navigation/nets-table.js": (2, "the nets list's own keys"),
+    "app/shell/palette-search/palette-view.js": (1, "aria-keyshortcuts"),
+    "app/shell/prefs-theme-i18n/prefs-routing.js": (1, "the name of a preference about Space"),
+}
 
 
 def handwritten(text, badge=False):
@@ -81,7 +113,8 @@ def markup(source, line):
     return parser.problems
 
 
-def javascript(source, first_line):
+def js_literals(source):
+    """The strings of a script, those joined by + as one: (offset, end, text)."""
     literals = [part for part in JS_PART.finditer(source) if part["string"] is not None]
     index = 0
     while index < len(literals):
@@ -92,12 +125,17 @@ def javascript(source, first_line):
             value += js_text(literals[index]["string"])
             end = literals[index].end()
             index += 1
+        yield match.start(), end, value
+
+
+def javascript(source, first_line):
+    for start, end, value in js_literals(source):
         if "<" not in value and "+" not in value and not (
             value.lower() == "kbd" or any(glyph in value for glyph in "⌘⌃⌥⇧") or SINGLE.fullmatch(value)
         ):
             continue
-        prefix = source[max(0, match.start() - 160):match.start()]
-        line = first_line + source.count("\n", 0, match.start())
+        prefix = source[max(0, start - 160):start]
+        line = first_line + source.count("\n", 0, start)
         if value.lower() == "kbd" and (CREATE_KBD.search(prefix) or BRACKET_KBD.search(prefix)):
             yield line, "handwritten kbd constructor"
         if TAG.search(value):
@@ -153,6 +191,40 @@ def menu_shortcuts(source):
             yield 1 + code.count("\n", 0, match.start())
 
 
+def sentences(path, source):
+    """The texts of a script or a page that may be shown: (offset, text)."""
+    if path.endswith(".js"):
+        yield from ((start, value) for start, _, value in js_literals(source) if " " in value)
+    elif path.endswith(".html"):
+        for match in re.finditer(r"""(?:title|aria-label|placeholder)="([^"]*)"|>([^<>]+)<""", SCRIPT_ELEMENT.sub(blank, source)):
+            yield match.start(), match[1] or match[2]
+
+
+def sentence_keys(path, source):
+    """Lines of the sentences that name a movable key themselves."""
+    return [1 + source.count("\n", 0, at) for at, text in sentences(path, source) if SENTENCE_KEY.search(text)]
+
+
+def command_ids(texts):
+    """The ids in the scripts that register commands, and the parameterised ones of bus-route.js (bus:next for bus-next)."""
+    ids = {value for text in texts if "registerCommand" in text for _, _, value in js_literals(text) if re.fullmatch(r"[\w:.-]+", value)}
+    return ids | {"bus:" + name[4:] for name in ids if name.startswith("bus-")}
+
+
+def unknown_commands(path, source, ids):
+    """Lines and names of the {names} in a sentence that are neither a command nor a key or value the script gives."""
+    if not path.endswith(".js"):
+        return
+    code, command = None, re.compile(r"[a-z][a-z\d]*(?:-[\w.]+)+|(?:bus|camera|menu|power|rooms):[\w-]+")
+    for at, text in sentences(path, source):
+        names = {name for name in SLOT.findall(text) if command.fullmatch(name)}
+        names |= {name for section in SECTION.findall(text) for name in re.findall(r"\{(\w+)\}", section)}
+        for name in sorted(names - ids):
+            code = code or code_only(source)
+            if not name.isidentifier() or not re.search(rf"\b{name}\b(?=\s*[:,}}])", code):
+                yield 1 + source.count("\n", 0, at), name
+
+
 def problems(path, source):
     if not path.startswith("app/") or path == RENDERER:
         return
@@ -176,8 +248,16 @@ def problems(path, source):
 
 
 def check(root, app):
-    out = []
-    for path, text in sources(root, app):
+    out, files = [], list(sources(root, app))
+    ids = command_ids(text for path, text in files if path.endswith(".js"))
+    for path, text in files:
+        if path.startswith("app/") and path not in (RENDERER, PRESETS):
+            found, allowed = sentence_keys(path, text), OWN_TEXT.get(path, (0, ""))[0]
+            if len(found) > allowed:
+                out += [f"{path}:{line}: {SENTENCE_ADVICE}." for line in found]
+            elif len(found) < allowed:
+                out.append(f"{path}: names {len(found)} keys in its texts; OWN_TEXT still allows {allowed}.")
+            out += [f"{path}:{line}: {{{name}}} in a sentence is not a command." for line, name in unknown_commands(path, text, ids)]
         out += [f"{path}:{line}: {message}. Use WaffleShortcut.render." for line, message in problems(path, text)]
         if path.startswith("app/") and path.endswith(".js"):
             out += [f"{path}:{line}: {MENU_ADVICE}." for line in menu_shortcuts(text)]
@@ -200,13 +280,27 @@ def self_test():
       const bindings = [["Ctrl+S", "save"], ["⌘S", "save"]];
       const query = document.querySelector("kbd");
       if (event.key === "Enter") cancel();
-      node.textContent = "Press Ctrl+S to save";
+      node.textContent = "Ctrl+drag copies, Shift+click adds. Press Enter to finish or Escape to cancel. Tab width, current (A).";
+      host.info("Click to start.[ {route-bend} changes the corner.][ ({undo})]");
       node.setAttribute("aria-keyshortcuts", "Control+S");
       button.append(WaffleShortcut.render("Escape"));
     """
     assert len(list(problems("app/example.js", bad))) == 7
     assert not list(problems("app/example.js", good))
     assert not list(problems(RENDERER, bad))
+    said = """
+      node.textContent = "Press Ctrl+S to save";
+      host.info("Space flips the corner. Click to add a point.");
+      host.info("Placed. " + "Q switches the units.");
+      note(`Run the check (T, D) first`);
+      note("F8 or Page Up");
+    """
+    assert sentence_keys("app/example.js", said) == [2, 3, 4, 5]
+    assert sentence_keys("app/index.html", '<b title="Place via (P, V)">x</b><p>Press Q to go on.</p>') == [1, 1]
+    assert not sentence_keys("app/example.js", good)
+    ids = command_ids(['K.registerCommand({id: "route-bend"}); K.registerCommand({id: "undo", key: "bus-next"});'])
+    assert not list(unknown_commands("app/example.js", good + 'info("[{bus:next}] {name}[ {n}]", {n: 2})', ids))
+    assert [name for _, name in unknown_commands("app/example.js", 'info("A.[ {route-bnd} turns.][ ({redo})]")', ids)] == ["redo", "route-bnd"]
     assert len(list(problems("app/index.html", "<kbd>F1</kbd><span>⇧⌘S</span>"))) == 2
     assert len(list(problems("app/example.css", 'kbd.key{padding:0}.x::after{content:"Ctrl+S"}'))) == 2
     menus_bad = r"""
