@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
+if (!globalThis.WaffleKiCadLibraryExport && typeof require === "function") require("./kicad-library-export.js");
 globalThis.WaffleKiCadSchematic = (() => {
   const A = Waffle, KR = globalThis.WaffleKiCadRecords, q = KR.q;
   const datasheet = KR.datasheetOf;
@@ -19,97 +20,15 @@ globalThis.WaffleKiCadSchematic = (() => {
   const powerPinName = s => String(s).replaceAll(" ", "{space}");
 
   // passive: indices of hidden power pins written as passive (see the part export below).
-  // forcedMode: when non-null (>= 2), emit a single-style library symbol containing only that display mode's items.
+  // mode: the only display mode to write, when a part shows one past the two KiCad has.
   // cached: the symbol's name in lib_symbols ("Waffle:<entry>", or the entry itself for a variant placed by lib_name).
-  function makeLibrary(def, entry, local, pinPoints, report, passive, forcedMode = null, cached = "Waffle:" + entry) {
-    const symbol = def.symbol;
-    // Multi-gate symbols become KiCad units (unit 0 holds pins shared by every gate) and De Morgan
-    // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
-    const multiMode = A.displayModesOf(symbol).length > 1;
-    const activeMode = o => {
-      const m = A.itemDisplayMode(o);
-      if (forcedMode != null) return m == null || m === forcedMode;
-      return !(multiMode && m != null && m >= 2);
-    };
-    const gated = (A.unitCount(def) || 1) > 1 || (forcedMode == null && multiMode), sections = new Map();
-    const unitOf = o => gated && o.part > 0 ? o.part : 0;
-    const sec = o => {
-      if (!gated) return "1_1";
-      if (forcedMode != null || !multiMode) return unitOf(o) + "_1";
-      const m = A.itemDisplayMode(o);
-      return unitOf(o) + "_" + (m == null ? 0 : m === 0 ? 1 : 2);
-    };
-    const modeKey = o => forcedMode != null || !multiMode ? "" : "|" + (A.itemDisplayMode(o) ?? "");
-    const put = (k, line) => { if (!sections.has(k)) sections.set(k, []); sections.get(k).push(line); };
-    // Claim existing cardinal lead segments as native KiCad pins. A lead with
-    // unrecorded direction retains its graphic and an editable zero-length pin.
-    const leads = new Map();
-    const pinAt = new Set();
-    for (let i = 0; i < symbol.pins.length; i++) {
-      if (!activeMode(symbol.pins[i])) continue;
-      pinAt.add(point(pinPoints[i]) + "|" + unitOf(symbol.pins[i]) + modeKey(symbol.pins[i]));
-    }
-    const paths = symbol.shapes.map(shape => shape.points?.map(local));
-    for (let i = 0; i < paths.length; i++) {
-      const path = paths[i];
-      if (!activeMode(symbol.shapes[i]) || !path || path.length < 2 || symbol.shapes[i].closed || symbol.shapes[i].fill) continue;
-      for (const [end, next] of [[0,1],[path.length-1,path.length-2]]) {
-        const a = path[end], b = path[next], u = "|" + unitOf(symbol.shapes[i]) + modeKey(symbol.shapes[i]), key = point(a) + u;
-        if (!pinAt.has(key) || pinAt.has(point(b) + u) || same(a,b) || a[0] !== b[0] && a[1] !== b[1]) continue;
-        // Multiple geometries at the same terminal make direction ambiguous.
-        const value = {path:i, end, angle:a[1] === b[1] ? (b[0]>a[0]?0:180) : (b[1]>a[1]?90:270), length:Math.hypot(b[0]-a[0],b[1]-a[1])};
-        leads.set(key, leads.has(key) ? null : value);
-      }
-    }
-    // Pin names and numbers show as on the sheet (Waffle.pinTextShown); names an import drew as text go on the pins.
-    // A pin without a name has none to hide: KiCad's symbol-wide hide reads back on it, and the next export would differ.
-    const trim = new Map(), seenNumbers = new Set(), pinText = A.pinTextShown(def, symbol.pins), written = [];
-    for (const [index,pin] of symbol.pins.entries()) {
-      if (!activeMode(pin)) continue;
-      if (!pin.number) { report("Unnumbered electrical pins were omitted. Their source artwork remains visible."); continue; }
-      const p = pinPoints[index], lead = pin.hidden ? null : leads.get(point(p) + "|" + unitOf(pin) + modeKey(pin));
-      if (lead) {
-        if (!trim.has(lead.path)) trim.set(lead.path,new Set());
-        trim.get(lead.path).add(lead.end);
-      }
-      if (seenNumbers.has(pin.number) && !gated) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
-      seenNumbers.add(pin.number);
-      const type = passive?.has(index) ? "passive" : KR.wafflePinElectricalToKiCad(pin);
-      if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
-      if (pin.partSwapGroup != null && String(pin.partSwapGroup).trim() && String(pin.partSwapGroup).trim() !== "0")
-        report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
-      const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
-      if (!pin.hidden) written.push({named: shown.name && !!pin.name, unnamed: !shown.name && !!pin.name, numbered: shown.number, unnumbered: !shown.number});
-      const length = lead ? symbol.shapes[lead.path].pinArt && pin.length || lead.length : 0;
-      put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(length) +
-        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
-    }
-    for (const [index,s] of symbol.shapes.entries()) {
-      // KiCad draws a pin's bubble and clock wedge from its style.
-      if (!activeMode(s) || s.pinArt && s.style === "body") continue;
-      const fill = "(fill (type " + (s.fill ? "background" : "none") + "))";
-      if (s.kind === "path") {
-        const path = paths[index].filter((_,j)=>!trim.get(index)?.has(j));
-        if (path.length < 2) continue;
-        if ((s.closed || s.fill) && !same(path[0],path.at(-1))) path.push(path[0]);
-        put(sec(s), "(polyline " + pts(path) + " " + stroke(s.width) + " " + fill + ")");
-      } else if (s.kind === "circle") {
-        put(sec(s), "(circle (center " + point(local([s.x,s.y])) + ") (radius " + rounded(s.r) + ") " + stroke(s.width) + " " + fill + ")");
-      } else if (s.kind === "text") {
-        if (A.isPinText(s)) continue;
-        const p = local([s.x,s.y]);
-        const a = local([s.x+1,s.y]), angle = positiveAngle(Math.round(Math.atan2(a[1]-p[1],a[0]-p[0])*180/Math.PI-(s.angle||0)));
-        put(sec(s), "(text " + q(s.text) + " " + pos(p,angle*10) + " " + effects(s.size || 1.27, s.align==="center"?"bottom":s.align==="right"?"right bottom":"left bottom") + ")");
-      } else report("Unsupported library shape " + s.kind + " omitted.");
-    }
+  function makeLibrary(def, entry, local, pinPoints, report, passive, mode = null, cached = "Waffle:" + entry) {
+    const written = m => mode != null ? m == null || m === mode : !(m >= 2), pins = def.symbol.pins.filter(p => p.number && written(A.itemDisplayMode(p)));
+    if (!(A.unitCount(def) > 1) && A.displayModesOf(def.symbol).length < 2 && new Set(pins.map(p => p.number)).size < pins.length) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
+    if (pins.some(p => KR.wafflePinElectricalToKiCad(p) === "unspecified")) report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
+    const units = WaffleKiCadLibraryExport.symbolUnits(def, entry, {local, pinAt: n => pinPoints[n], mode, passive, note: report});
     const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
-    // KiCad shows or hides pin names, and pin numbers, for a whole symbol: a symbol that hides some of either shows them all.
-    if (written.some(p => p.named) && written.some(p => p.unnamed) || written.some(p => p.numbered) && written.some(p => p.unnumbered))
-      report("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
-    const names = written.some(p => p.named) ? "(pin_names (offset 0.508))" : "(pin_names (offset 0) hide)";
-    return ["(symbol "+q(cached),names+(written.some(p => p.numbered) ? "" : " (pin_numbers hide)")+" (in_bom yes) (on_board yes)",
-      ...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),
-      ...[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([k,body])=>["(symbol "+q(entry+"_"+k),...body,")"]),")"].join("\n      ");
+    return ["(symbol "+q(cached),...units.flags,"(in_bom yes) (on_board yes)",...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),...units.lines,")"].join("\n      ");
   }
 
   // KiCad power symbols for Waffle power ports: a hidden power-in pin whose name, like the

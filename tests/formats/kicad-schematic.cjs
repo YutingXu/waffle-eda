@@ -86,7 +86,7 @@ function verify(project,doc,dir){
     const props=Object.fromEntries(children(instance,"property").map(([_,k,v])=>[k,v]));assert.equal(props.Reference,item.ref);assert.equal(props.Value,item.value);
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
     assert.ok(x>=0&&y>=0);assert.ok([0,90,180,270].includes(angle));
-    const unit=child(lib,"symbol"),pins=children(unit,"pin"),source=A.pins(item,defMap.get(item.def),"schematic").filter(p=>p.number);
+    const pins=children(lib,"symbol").flatMap(unit=>children(unit,"pin")),source=A.pins(item,defMap.get(item.def),"schematic").filter(p=>p.number);
     assert.equal(source.length,pins.length);assert.equal(source.length,children(instance,"pin").length);
     const expectPins=[];
     for(const [n,pin] of pins.entries()){
@@ -497,7 +497,7 @@ try{
     assert.notEqual(libOf(sU3),libOf(sU1),"C4: mode 2 gets its own mode-specific embedded library symbol");
     const u1Lib=libSyms.get(libOf(sU1));
     const u1SecNames=children(u1Lib,"symbol").map(u=>u[1]);
-    assert.ok(u1SecNames.some(n=>n.endsWith("_0_0")),"C4: shared section 0_0 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_1_0")),"C4: shared section 1_0 emitted");
     assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"C4: mode 0 section 0_1 emitted");
     assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"C4: mode 1 section 0_2 emitted");
     assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"C4: mode 2 shape excluded from normal lib symbol");
