@@ -15,6 +15,7 @@
 //   - a bend zone keeps `transition` mm from every rigid region (the rigid-flex interface);
 //   - stiffeners stay `stiffenerGap` mm clear of bend zones;
 //   - bend zones do not overlap, and every bend line runs across the flex to an edge, slot or cutout;
+//   - openings leave a region at least a quarter of its coverlay (warning);
 //   - coverlay webs between neighbouring pad openings (pads grown by coverlayExpansion) are at
 //     least minWeb wide, or the openings touch and can be ganged into one (warning).
 //
@@ -210,9 +211,15 @@ globalThis.WaffleFlexDRC = (() => {
       const p = R.bends[i], q = R.bends[j];
       if (p.width > 0 && q.width > 0 && G.convexOverlap(p.zone, q.zone) && G.areaOverlap(p.zone, q.zone)) flag(r, {id:q.id, title:"Bends " + p.name + " and " + q.name, detail:"Bend zones overlap; separate the bend lines so each zone folds on its own", at:q.a});
     }
-    // Coverlay webs between pad openings.
-    if (r.minWeb > 0) for (const side of ["Top", "Bottom"]) {
-      const open = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion}).filter(o => o.region.flex).map((o, k) => ({...o, k, box:G.box(o.poly)}));
+    // What the openings leave of the coverlay, and the webs between them.
+    for (const side of ["Top", "Bottom"]) {
+      const all = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion});
+      if (all.length) for (const g of R.regions) {
+        const left = g.coverlay[side] ? RF().bareCoverlay(g, all) : null;
+        if (left != null) flag(r, {id:g.id, title:"Coverlay on " + g.name + " (" + side + ")", detail:"Warning: the openings leave " + Math.round(left * 100) + "% of the coverlay; make the shapes on the solder mask layer or the pads smaller, or take the coverlay out of the region's stack", at:g.points[0], severity:"warning", warning:true});
+      }
+      if (!(r.minWeb > 0)) continue;
+      const open = all.filter(o => o.region.flex).map((o, k) => ({...o, k, box:G.box(o.poly)}));
       const drawn = open.filter(o => o.drawn), covers = (o, p) => o !== p && G.boxesMeet(o.box, p.box) && G.areaOverlap(o.poly, p.poly);
       pairs(open, r.minWeb, (a, b) => {
         const gap = G.gap(a.poly, b.poly), [p, q] = a.k < b.k ? [a, b] : [b, a];

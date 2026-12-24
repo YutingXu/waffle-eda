@@ -2152,9 +2152,10 @@ globalThis.WaffleFabOutputs = (() => {
     return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
   const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
-  // Copper and solder mask are always plotted by default: an empty mask file
-  // still tells the fabricator that side is fully covered.
-  const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask");
+  // Copper, solder mask and coverlay are always plotted by default: an empty mask
+  // file still tells the fabricator that side is fully covered, and an empty
+  // coverlay file that the stack's coverlay has nothing left.
+  const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask" || / coverlay$/.test(l.key));
   function readme(model, p) {
     const o = p.options, shared = o.drillOrigin === "shared", bare = Object.keys(model.flex?.coverOpenings || {});
     const pnpCfg = WafflePickAndPlace.resolveProjectSettings(model, o);

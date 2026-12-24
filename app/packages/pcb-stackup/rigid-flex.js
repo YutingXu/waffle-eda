@@ -998,44 +998,47 @@ globalThis.WaffleRigidFlex = (() => {
   const flat = pts => pts.flatMap(p => [p[0], p[1]]);
   // Coverlay pad openings grow by the Flex Construction rule's expansion.
   const coverlayGrowth = (doc, project) => globalThis.WaffleRules?.query?.(doc, "flexBuild", {}, {project})?.coverlayExpansion ?? 0.1;
-  // The openings in one side's coverlay, which is what the solder mask film opens there: every pad and
-  // every via that is not covered, grown by the rule, and the artwork drawn on that side's solder mask
-  // layer, on the board or in a footprint (a filled shape makes a custom or ganged opening, a line is
-  // cut in pieces along its length). [{poly, at, id, label, region, drawn}]: region is the one with
-  // coverlay under its centre, or else one it reaches into. An opening cuts every coverlay it covers.
-  // `options.skipped(id)` hears of the text on that layer, which is not cut into a coverlay.
+  // The openings in one side's coverlay: every pad and every via that is not covered, grown by the rule, and the
+  // artwork on that side's solder mask layer (a filled shape makes a custom or ganged opening, a line is cut in
+  // pieces along its length). Artwork in a footprint always opens the coverlay. Artwork drawn on the board does
+  // where no stack in use names a solder mask on that side, so the layer has only the coverlay to describe; beside
+  // a solder mask it describes that mask, which is often opened over the whole flex to keep it off.
+  // [{poly, at, id, label, region, drawn}]: region is the one with coverlay under its centre, or else one it reaches
+  // into. An opening cuts every coverlay it covers. `options.skipped(id)` hears of the text that is not cut into a
+  // coverlay, and `options.kept(id)` of the board's artwork over a coverlay it does not open.
   function coverlayOpenings(doc, defs, side, options = {}) {
     const R = regionsResolved(doc, defs), regs = R.regions.filter(g => g.coverlay[side]), out = [];
     if (!regs.length) return out;
     const grow = options.expansion ?? coverlayGrowth(doc, options.project), L = WaffleResolvedLand, PCB = WafflePCBAppearance, M = WaffleMaskOpenings, film = side + " mask";
-    const rules = M.rulesFor(doc, options.project);
-    const add = (poly, at, id, label, drawn = false) => {
+    const rules = M.rulesFor(doc, options.project), solder = R.regions.some(g => namesMask(g, side));
+    const add = (poly, at, id, label, drawn = false, cuts = true) => {
       const b = box(poly), near = regs.filter(g => boxesMeet(b, g.box)), region = near.find(g => inside(at, g.points)) || near.find(g => areaOverlap(poly, g.points));
-      if (region) out.push({poly, at, id, label, region, drawn});
+      if (region) if (cuts) out.push({poly, at, id, label, region, drawn}); else options.kept(id);
     };
-    const addLand = (land, parent, id, label, drawn) => {
+    const addLand = (land, parent, id, label, drawn, cuts) => {
       if (!land || !(land.w > 0 && land.h > 0)) return;
       const {at, angle, mirror} = L.place(land, parent), frame = {x:at[0], y:at[1], angle, mirror};
-      add(WaffleLandContours.outline(land).map(q => Waffle.world(q, frame)), at, id, label, drawn);
+      add(WaffleLandContours.outline(land).map(q => Waffle.world(q, frame)), at, id, label, drawn, cuts);
     };
-    const C = WaffleGeometryCurves, addInk = (s, frame, id, label) => C.artworkInk(s, s.width > 0 ? s.width : frame ? 0.15 : 0.18, ink => {
+    const C = WaffleGeometryCurves, addInk = (s, frame, id, label, cuts) => C.artworkInk(s, s.width > 0 ? s.width : frame ? 0.15 : 0.18, ink => {
       // A full turn is cut as two halves: neither has a hole.
       const pieces = ink.kind === "region" ? ink.islands : C.strokePieces({...ink, centerline:ink.centerline.flatMap(e => Math.abs(e.sweep) >= 360 ? [{...e, sweep:180}, {...e, start:e.start + 180, sweep:180}] : [e])}, 0.005);
       for (const {outer} of C.placeArea(pieces, frame)) {
         const poly = C.project(outer, 0.005, {closed:true}).slice(0, -1), b = box(poly);
-        if (poly.length >= 3) add(poly, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], id, label, true);
+        if (poly.length >= 3) add(poly, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], id, label, true, cuts);
       }
     });
     const addShape = (s, layer, part, id, label) => {
       if (s.keepout || s.cutout) return;
       const frame = part && C.artworkFrame(part);
       for (const o of PCB.traceOpenings(s, layer)) if (o.layer === film) addInk(o, frame, id, label);
-      if (layer !== film || C.artworkPolarity(s) === "clear") return;
-      if (s.text != null) options.skipped?.(id); else addInk(s, frame, id, label);
+      const cuts = !!part || !solder;
+      if (layer !== film || C.artworkPolarity(s) === "clear" || !cuts && !options.kept) return;
+      if (s.text == null) addInk(s, frame, id, label, cuts); else if (cuts) options.skipped?.(id);
     };
     const addPad = (p, parent) => {
       const layer = WaffleLayers.padLayer(parent, p), id = parent?.id || p.id, via = p.kind === "via", label = (via ? "Via " : "Pad ") + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id);
-      if (layer === film && !p.drill) return addLand(L.geometry(p), parent, id, label, true);
+      if (layer === film && !p.drill) {if (parent || !solder || options.kept) addLand(L.geometry(p), parent, id, label, true, !!parent || !solder); return;}
       if (!via && !M.padFaces(layer, p.drill, WaffleLayers.index(layer) >= 0).includes(side)) return;
       for (const {mask, land} of M.maskSeeds(p, parent, [side], rules)) if ((land.min || p.drill > 0) && !M.decide(mask, M.DEFAULTS).covered) addLand(WaffleLandContours.expand(land, grow), parent, id, label);
     };
@@ -1049,6 +1052,19 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return out;
   }
+  // A region's coverlay with its openings cut out: [{outline, holes}]. Openings may overlap (a ganged opening over its
+  // pads) or cross the region edge, so they are cut together, all wound one way: a mirrored part's pad would otherwise
+  // cancel an opening over it.
+  const wind = ring => area(ring) > 0 ? ring : ring.slice().reverse();
+  const cutCoverlay = (g, openings) => WafflePolygonPour.boolean([[g.points], openings.filter(o => boxesMeet(box(o.poly), g.box)).map(o => wind(o.poly))], w => w[0] !== 0 && w[1] === 0, 1e6);
+  // The part of a region's coverlay its openings leave, when that is less than BARE of it, or else null.
+  const BARE = 0.25;
+  function bareCoverlay(g, openings, pieces = null) {
+    const whole = Math.abs(area(g.points));
+    if (!(whole > 0) || openings.reduce((sum, o) => boxesMeet(box(o.poly), g.box) ? sum + Math.abs(area(o.poly)) : sum, 0) < whole * (1 - BARE)) return null;
+    const left = (pieces || cutCoverlay(g, openings)).reduce((sum, p) => sum + Math.abs(area(p.outline)) - p.holes.reduce((h, q) => h + Math.abs(area(q)), 0), 0) / whole;
+    return left < BARE ? left : null;
+  }
   const REGION_DRAWING = "Rigid-flex regions";
   // File name and X2 function of a coverlay or stiffener film ("Top coverlay" … "Bottom stiffener") or of
   // the region drawing, which is written as mechanical layer `number` (fab-outputs.js regionDrawingNumber).
@@ -1057,12 +1073,13 @@ globalThis.WaffleRigidFlex = (() => {
     const [side, kind] = key.split(" "), title = kind === "coverlay" ? "Coverlay" : "Stiffener";
     return {key, ext:(kind === "coverlay" ? "GC" : "GST") + side[0], title:side + " " + title, group:"Rigid-flex", fileFunction:"Other," + title + (side === "Top" ? "Top" : "Bot"), polarity:"Positive"};
   }
-  // Whether a region's stack gives its face a solder mask. A rigid stack that names neither mask nor
-  // coverlay takes the usual mask.
-  function masked(g, side) {
-    const cu = g.layers.map(isCopper), at = side === "Top" ? cu.indexOf(true) : cu.lastIndexOf(true), rows = side === "Top" ? g.layers.slice(0, at) : g.layers.slice(at + 1);
-    return rows.some(l => l.type === "Solder Mask") || !g.flex && !rows.some(l => l.type === "Coverlay");
+  // Whether a region's stack names a solder mask on a side, and whether that face gets one: a rigid stack that
+  // names neither mask nor coverlay takes the usual mask.
+  function namesMask(g, side) {
+    const cu = g.layers.map(isCopper);
+    return (side === "Top" ? g.layers.slice(0, cu.indexOf(true)) : g.layers.slice(cu.lastIndexOf(true) + 1)).some(l => l.type === "Solder Mask");
   }
+  const masked = (g, side) => namesMask(g, side) || !g.flex && !g.coverlay[side];
   const flipped = (side, mirror) => mirror ? side === "Top" ? "Bottom" : "Top" : side;
   // The side a bend folds the board to: positive angles fold toward the top (flex-fold.js).
   const foldSide = (b, mirror) => flipped(b.angle < 0 ? "Bottom" : "Top", mirror).toLowerCase();
@@ -1136,20 +1153,22 @@ globalThis.WaffleRigidFlex = (() => {
   // records ({t:"pour"|"region"|"stroke", ...}). coverOpenings: for each side whose stacks
   // have no solder mask, what is open there, as mask film features. resolved: regionsResolved.
   function fabLayers(doc, defs, opts = {}) {
-    const R = regionsResolved(doc, defs), out = [], warnings = [], coverOpenings = {}, text = new Set();
-    const wind = ring => area(ring) > 0 ? ring : ring.slice().reverse();
+    const R = regionsResolved(doc, defs), out = [], warnings = [], coverOpenings = {}, text = new Set(), kept = new Set(), thin = [];
     for (const side of ["Top", "Bottom"]) {
       const regs = R.regions.filter(g => g.coverlay[side]), bare = R.flexBoard && !R.regions.some(g => masked(g, side));
       if (!regs.length && !bare) continue;
-      // Openings may overlap (a ganged opening over its pads) or cross the region edge, so they are cut out of the coverlay
-      // together, all wound one way: a mirrored part's pad would otherwise cancel an opening over it.
-      const openings = coverlayOpenings(doc, defs, side, {project:opts.project, skipped:id => text.add(id)});
+      const openings = coverlayOpenings(doc, defs, side, {project:opts.project, skipped:id => text.add(id), kept:id => kept.add(id)});
       if (bare) coverOpenings[side] = [...R.regions.filter(g => !g.coverlay[side]).map(g => g.points), ...openings.map(o => o.poly)].map(points => ({t:"region", points}));
       if (!regs.length) continue;
-      const features = regs.flatMap(g => WafflePolygonPour.boolean([[g.points], openings.filter(o => boxesMeet(box(o.poly), g.box)).map(o => wind(o.poly))], w => w[0] !== 0 && w[1] === 0, 1e6))
-        .map(p => ({t:"pour", fn:null, rings:[p.outline, ...p.holes].map(flat)}));
+      const features = regs.flatMap(g => {
+        const pieces = cutCoverlay(g, openings), left = bareCoverlay(g, openings, pieces);
+        if (left != null) thin.push(g.name + " " + side.toLowerCase() + " " + Math.round(left * 100) + "%");
+        return pieces;
+      }).map(p => ({t:"pour", fn:null, rings:[p.outline, ...p.holes].map(flat)}));
       out.push({...filmLayer(side + " coverlay"), features, openings});
     }
+    if (thin.length) warnings.push("Openings remove most of the coverlay. What is left: " + thin.join(", ") + ". Make the shapes on the solder mask layer or the pads there smaller, or take the coverlay out of the region's stack.");
+    if (kept.size) warnings.push("The coverlay stays closed under " + kept.size + " shape" + (kept.size === 1 ? "" : "s") + " drawn on a solder mask layer: beside a solder mask, that layer opens the mask only. To open the coverlay, use a pad, or a footprint with a shape on its solder mask layer.");
     if (text.size) warnings.push("Text on a solder mask layer is not cut into the coverlay (" + text.size + " object" + (text.size === 1 ? "" : "s") + ").");
     for (const side of ["Top", "Bottom"]) {
       const list = R.stiffeners.filter(s => s.side === side);
@@ -1267,7 +1286,7 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();

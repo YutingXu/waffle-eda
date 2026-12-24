@@ -409,6 +409,20 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   assert.deepEqual(invalid.layers,[]);
 }
 
+// Copper under a coverlay is bare where the coverlay opens, not where the solder mask film does.
+{
+  const p=A.project("STEP coverlay",[]),doc=p.documents.find(d=>d.kind==="pcb"),K=WaffleStackup,st=K.preset(4);delete st.derived;
+  const rect=(x0,x1)=>[[x0,0],[x1,0],[x1,20],[x0,20]];
+  doc.outline=rect(0,40);
+  doc.stackup=K.normalize({...st,main:{name:"Rigid"},substacks:[{id:"f",name:"Flex",flex:true,layers:K.flexLayers(["Inner 1","Inner 2"],st.layers.filter(K.isCopper))}],regions:[{id:"r",name:"R",stack:"main",points:rect(0,20)},{id:"t",name:"T",stack:"f",points:rect(20,40)}]});
+  const smd=(id,x)=>({id,kind:"pad",number:"1",x,y:10,w:2,h:2,shape:"rect",layer:"Top"});
+  doc.items=[smd("a",10),smd("b",30),{id:"off",kind:"graphic",layer:"Top mask",closed:true,fill:true,width:0,points:rect(20,41)}];
+  const open=S.layersFor(p,doc,S.model(p,doc,{}),{copper:true,maskOpenings:true}).layers.filter(l=>l.key==="Top mask");
+  const wide=open.flatMap(l=>l.prisms).map(q=>{const xs=q.loops[0].map(e=>e.a[0]);return [Math.min(...xs),Math.max(...xs)].map(v=>+v.toFixed(2));}).sort((a,b)=>a[0]-b[0]);
+  assert.deepEqual(wide.at(-1),[28.9,31.1],"only the pad opens the coverlay");assert.equal(wide.length,2);
+  assert.ok(open[0].prisms.some(q=>q.z1<1.5),"on the copper of the flex");
+}
+
 // The writer keeps source comments out of copied bodies and preserves complex part order.
 {
   const source = "ISO-10303-21;HEADER;ENDSEC;DATA;#1=FI/* comment */RST('O''Brien;()',*,\"0A\");#2=(A()A(1));endsec;END-ISO-10303-21;";
