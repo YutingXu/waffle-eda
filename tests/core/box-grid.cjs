@@ -40,7 +40,8 @@ for (let round = 0; round < 8; round++) {
   const sample = [], stride = Math.max(1, Math.floor(F.length / 1024));
   for (let i = 0; i < F.length; i += stride) sample.push(Math.max(F[i].box[2] - F[i].box[0], F[i].box[3] - F[i].box[1]));
   sample.sort((a, b) => a - b);
-  boxPairs(boxes, Math.max(sample[Math.floor(sample.length * .75)] || 0, reach, .05), reach, (i, j) => chosen.push(i + ">" + j));
+  // (pairs() gives the earlier feature first; here a box over many cells comes first)
+  boxPairs(boxes, Math.max(sample[Math.floor(sample.length * .75)] || 0, reach, .05), reach, (i, j) => chosen.push(Math.min(i, j) + ">" + Math.max(i, j)));
   assert.deepEqual(chosen, want, "round " + round + ": the pairs() order");
   if (E?.available) assert.deepEqual(Array.from(E.gridPairs(boxes, size, reach), String).join(), got.flatMap(v => v.split(">")).join(), "round " + round + ": the engine order");
 }

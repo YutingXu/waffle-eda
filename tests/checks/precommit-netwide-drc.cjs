@@ -753,6 +753,29 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
 
 // ------------------------------------------------------------------ Part 3: Perf & correctness regressions (Array selection, query lookup, waiver churn, netIndex)
 
+test("a waived finding marked beside the drag stays waived, however far its objects lie", () => withClean(() => {
+  if (!globalThis.WaffleDRCWaivers) require(appFile("drc-waivers.js"));
+  const {project, doc, defs} = makeBoardProject("WaivedDrag", [], {items: [
+    {id: "line", kind: "graphic", layer: "Silk", width: .15, points: [[20.1, -1], [20.1, 1]]}, {id: "wide", kind: "pad", layer: "Top", number: "1", net: "N", x: 0, y: 0, w: 40, h: 4, shape: "rect"}, {id: "by", kind: "pad", layer: "Top", number: "2", net: "N", x: 0, y: 9, w: .4, h: .4, shape: "rect"}
+  ]}, R.create({clearance: .2}));
+  U.touch(project); U.sync(project);
+  const host = makeHost({project, doc, defs, selection: new Set(["by"])}), found = startOnline(host, doc).violations.find(v => v.type === "silkToMask");
+  assert.deepEqual([found.id, found.otherId, found.otherAt], ["line", "wide", [0, 0]]);
+  WaffleDRCWaivers.add(doc, found); V.refresh();
+  // (what the canvas is given to draw)
+  const waived = () => {
+    const M = globalThis.WaffleDRCMarkers; let drawn = [];
+    globalThis.WaffleDRCMarkers = {...M, renderFor: (host, d, active, more) => { drawn = more.waived || []; return null; }};
+    try { for (const fn of host.renderers) fn(doc); } finally { globalThis.WaffleDRCMarkers = M; }
+    return drawn.map(v => [v.type, v.id, v.otherId]);
+  };
+  assert.deepEqual(waived(), [["silkToMask", "line", "wide"]]);
+  const by = doc.items[2], drag = {kind: "move", translation: {affected: [by]}};
+  beginDrag(host, drag); by.y = .5; host.emit("move-preview", drag); V.previewDrag({doc});
+  assert.deepEqual(waived(), [["silkToMask", "line", "wide"]], "during the drag");
+  assert.ok(!V.violations(doc.id).some(v => v.type === "silkToMask"));
+}));
+
 test("Array host.selection() works for pre-translation multi-item dragItems and Run DRC on Net", async () => withClean(async () => {
   const r = R.create({clearance: 0.2});
   r.list.push(makeRule("len_arr", "length", "LenArr", {scope: Q("net", "SEL_B"), min: 20, max: 100}));
