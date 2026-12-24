@@ -1,6 +1,6 @@
 "use strict";
 // What the design rule check reports for a pair of objects does not depend on the order it meets them in
-// (app/packages/drc/rules.js pairGap and closer, drc-certs.js, drc-online.js). The strokes of a text that a track
+// (app/packages/drc/rules.js pairGap and rank, drc-certs.js, drc-online.js). The strokes of a text that a track
 // crosses are all at 0 mm: the place reported is chosen by position, so a check of the whole board, of the part near
 // an edit and of the same board in another order all name the same one. And the part of the board an edit is checked
 // on reaches as far as a pad's own mask expansion, and reads the board's copper layers.
@@ -83,6 +83,87 @@ for (const seed of only || [1, 2, 3, 4]) {
 }
 console.log("ok - a finding and its place are the same in any order of the board, among any others, in the check and in the store");
 
+// Two objects with a land on every layer tie on each at one point, under another rule on each. The topmost layer's is
+// reported, by the check in any order and by the store after any edit, so that a waiver of it holds.
+const layered = seed => {
+  const r = rng(seed * 31), {p, doc, defs} = board(), set = R.migrate(R.defaults()), at = () => Math.floor(r() * 5) * .8;
+  const selector = layer => WaffleDesignQueryRecord.selector("layer", layer);
+  for (const [layer, gap] of [["Top", .3], ["Inner 1", .5], ["Bottom", .4]]) R.placeRule(set.list, R.make("clearance", "On " + layer, {id: "on-" + layer, gap, scope: selector(layer), scope2: selector(layer)}), 1);
+  doc.outline = [[-9, -9], [60, -9], [60, 60], [-9, 60]];
+  for (let k = 0; k < 14; k++) doc.items.push({id: "v" + Math.floor(r() * 1e6) + "_" + k, kind: "via", layer: "Multi", net: "N" + k % 4, x: at(), y: at(), diameter: .6, drill: .3, stackMode: "full", padStack: {"Inner 1": {diameter: .6}, Bottom: {diameter: .6}}});
+  for (let k = 0; k < 6; k++) doc.items.push({id: "p" + k, kind: "pad", layer: "Multi", number: "1", net: "M" + k % 3, x: at() + .4, y: at(), w: .6, h: .6, shape: "rect", drill: .3});
+  doc.items.push({id: "tk", kind: "track", layer: "Inner 1", net: "Z", width: .2, points: [[30, 30], [31, 30]]});
+  return {p, doc, defs, set, r};
+};
+const ruled = v => JSON.stringify([[v.id, v.otherId].sort(), v.ruleId, v.actual, v.required, v.at]), ruledList = list => list.filter(v => v.type === "clearance").map(ruled).sort();
+const shuffled = (list, r) => { list = list.slice(); for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
+for (const seed of only || [1, 2, 3]) {
+  const {p, doc, defs, set, r} = layered(seed), fresh = d => R.drc(d, defs, set, {project: p, types: ["clearance"], limit: Infinity, checkMode: "online"}).violations;
+  const want = ruledList(fresh(doc));
+  for (const items of [doc.items.slice().reverse(), shuffled(doc.items, r), shuffled(doc.items, r)]) assert.deepEqual(ruledList(fresh({...doc, items})), want, "seed " + seed + ": another order of the board");
+  const E = O.create(), hint = {project: p, outer: "o", pours: 0}; let at = 1;
+  const first = E.update(doc, defs, set, {...hint, from: null, to: at, ids: null, items: null}).violations;
+  drain(E.buildStore()); assert.ok(E.store());
+  for (const v of first) if (v.type === "clearance") WaffleDRCWaivers.add(doc, v, {note: "accepted"});
+  const step = (ids, items) => { const list = E.update(doc, defs, set, {...hint, from: at, to: ++at, ids, items}).violations; return list.filter(v => v.type === "clearance"); };
+  for (let n = 0; n < 30; n++) {
+    let held;
+    if (n % 5 === 4) { const q = set.list.find(x => x.id === "clearance-1"); q.gap = q.gap === .2 ? .19 : .2; held = step(new Set(), new Map()); }
+    else {
+      // There and back, by a nanometre: the board is the same, the store's own list is not.
+      const k = Math.floor(r() * doc.items.length), it = doc.items[k];
+      for (const now of [it.points ? {...it, points: it.points.map(([x, y]) => [x, y + 1e-6])} : {...it, y: it.y + 1e-6}, it]) { doc.items[k] = now; held = step(new Set([it.id]), new Map([[it.id, now]])); }
+      if (set.list.find(x => x.id === "clearance-1").gap === .2) assert.equal(WaffleDRCWaivers.split(doc, held).active.length, 0, "seed " + seed + " step " + n + ": a waived finding stays waived");
+    }
+    assert.deepEqual(ruledList(held), ruledList(fresh(doc)), "seed " + seed + " step " + n + ": online");
+    assert.deepEqual(ruledList(E.store().violations()), ruledList(fresh(doc)), "seed " + seed + " step " + n + ": the store");
+  }
+}
+// Hole cells: the hole of each of two pads to the other's copper is one finding, the same in any order.
+for (const seed of only || [1, 2, 3]) {
+  const {doc, defs, r} = layered(seed), set = R.migrate(R.defaults());
+  set.list.find(x => x.type === "clearance").objects = {"via-hole": .5, "th-hole": .5, "track-hole": .4};
+  const found = d => R.drc(d, defs, set, {types: ["clearance"], limit: Infinity, checkMode: "online"}).violations.filter(v => v.what === "Hole clearance");
+  const facts = list => list.map(v => JSON.stringify([v.id, v.otherId, v.title, v.actual, v.required, v.at, v.otherAt, v.kinds])).sort(), want = facts(found(doc));
+  assert.ok(want.length > 5);
+  for (const items of [doc.items.slice().reverse(), shuffled(doc.items, r), shuffled(doc.items, r)]) assert.deepEqual(facts(found({...doc, items})), want, "seed " + seed + ": holes in another order of the board");
+}
+// The ranking itself: of all the places two objects come too close at, no two that differ rank the same, and the
+// least is the one reported. (Every pair of features measured here, not by the check's own search.)
+{
+  const K = R.kit; let ties = 0;
+  for (const seed of [1, 2]) {
+    const {p, doc, defs, set} = layered(seed), F = K.extract(doc, defs, {project: p}).copper, C2 = K.compile(set, {doc, defs, project: p}), pairs = new Map();
+    F.forEach((x, i) => F.forEach((y, j) => {
+      if (j <= i || x.net === y.net || x.span[1] < y.span[0] || y.span[1] < x.span[0]) return;
+      const [a, b, first, second] = x.id < y.id ? [x, y, i, j] : [y, x, j, i], rule = C2.clearanceRule(x, y), required = K.clearanceGap(rule, x.ck, y.ck), g = K.pieceGap(a, b, required);
+      if (!(g.d + K.EPS < required)) return;
+      const key = a.obj + "|" + b.obj; if (!pairs.has(key)) pairs.set(key, []);
+      pairs.get(key).push({d: g.d, at: g.at, layer: Math.max(a.span[0], b.span[0]), first, second, rule: rule.id, required, ids: [a.id, b.id].sort()});
+    }));
+    for (const list of pairs.values()) for (const x of list) for (const y of list) {
+      const n = K.rank(x, y);
+      if (x === y) assert.equal(n, 0); else assert.ok(n && Math.sign(n) === -Math.sign(K.rank(y, x)), "two places of a pair rank the same: " + JSON.stringify([x, y]));
+      if (x !== y && x.d === y.d && String(x.at) === String(y.at) && x.rule !== y.rule) ties++;
+    }
+    const least = [...pairs.values()].map(list => list.sort(K.rank)[0]).map(c => JSON.stringify([c.ids, c.rule, c.d, c.required, c.at])).sort();
+    assert.deepEqual(least, ruledList(R.drc(doc, defs, set, {project: p, types: ["clearance"], limit: Infinity, checkMode: "online"}).violations));
+  }
+  assert.ok(ties > 20, "places that differ in the rule alone");
+  const base = {d: 0, at: [1, 1], layer: 5, first: 5, second: 5, rule: "m"};
+  for (const less of [{d: -1, at: [9, 9]}, {at: [0, 9]}, {at: [1, 0], layer: 9}, {layer: 0, first: 9}, {first: 0, second: 9}, {second: 0, rule: "z"}, {rule: "a"}])
+    assert.ok(K.rank({...base, ...less}, base) < 0 && K.rank(base, {...base, ...less}) > 0, JSON.stringify(less));
+  assert.ok(K.rank(base, {...base, at: null}) < 0 && K.rank({...base, at: null}, base) > 0, "a place before none");
+}
+// By name: a line that crosses a track three times is marked at the least x, wherever it starts.
+for (const points of [[[0, 0], [1, 2], [2, 0], [3, 2]], [[3, 2], [2, 0], [1, 2], [0, 0]]]) {
+  const {doc, defs} = board();
+  doc.items.push({id: "t", kind: "track", layer: "Top", net: "A", width: .1, points: [[-5, 1], [8, 1]]}, {id: "g", kind: "track", layer: "Top", net: "B", width: .1, points});
+  const [v] = check(doc, defs).filter(v => v.type === "clearance");
+  assert.equal(v.actual, 0); assert.ok(v.at[0] < .7, "at " + v.at);
+}
+console.log("ok - of equally close places one is reported, by layer, place and rule: in the check, in the store, and in the waiver of it");
+
 // After each edit the online engine holds what a fresh check finds, with the certificate store and without.
 for (const seed of only || [1, 2]) for (const stored of [true, false]) {
   const {p, doc, defs} = crowded(seed), r = rng(seed + 7), E = O.create(), hint = {project: p, outer: "o", pours: 0};
@@ -122,6 +203,18 @@ console.log("ok - after each move the online findings are a fresh check's, none 
     if (start.some(i => i.id === now.id)) for (const [how, list] of [["the engine's preview", dragged], ["a preview of its own", alone]]) assert.deepEqual(mask(list, "txt"), want, name + ": " + how);
     assert.deepEqual(mask(O.previewTentative(b.doc, b.defs, rules, [...changed], {project: b.p, budgetMs: 1e6}).violations, "txt"), want, name + ": before a commit");
   }
+  // The same opening on a part's pad: found by an edit of the text, of the part, and of its neighbour.
+  {
+    const def = {id: "d", name: "d", pins: [], footprint: {pads: [{number: "1", x: 1, y: 0, w: 1, h: 1, shape: "rect", layer: "Top", ...wide}], shapes: []}}, part = {id: "pad", kind: "part", def: "d", ref: "U1", x: far - 1, y: 0, angle: 0, layer: "Top", pinNets: {1: "N"}};
+    const {p, doc, defs} = board(), E = O.create(); defs.set("d", def); doc.items.push({...text, x: -5 * far}, part);
+    E.update(doc, defs, rules, {project: p, outer: "o", pours: 0, from: null, to: 1, ids: null, items: null});
+    const b = {p, doc, defs, E};
+    for (const [name, now] of [["the text comes near a part", text], ["the part moves", {...part, x: far - 1.1}], ["the text moves", {...text, x: .1}]]) {
+      const dragged = E.preview(doc, defs, rules, {items: [now]}, {project: p}).violations, alone = O.preview(doc, defs, rules, {items: [now]}, {project: p}).local, held = edit(b, now), want = mask(check(doc, defs), "txt");
+      assert.equal(want.length, 1, name);
+      for (const [how, list] of [["online", held], ["the engine's preview", dragged], ["a preview of its own", alone], ["before a commit", O.previewTentative(doc, defs, rules, [now.id], {project: p, budgetMs: 1e6}).violations]]) assert.deepEqual(mask(list, "txt"), want, name + ": " + how);
+    }
+  }
   // The place reported lies midway between the text and the land, well off the text: an edit beside that place, too
   // far from the text to look at it, keeps the finding.
   for (const grown of [false, true]) {
@@ -129,7 +222,7 @@ console.log("ok - after each move the online findings are a fresh check's, none 
     if (grown) edit(b, pad("pad", far, wide));
     const [found] = check(b.doc, b.defs).filter(v => v.type === "silkToMask"), by = {...pad("by", found.at[0] + .9 * reach + .1), w: .2, h: .2};
     assert.ok(by.x - .1 - 2 * reach > .4, "the text is out of the edit's reach");
-    const dragged = b.E.preview(b.doc, b.defs, rules, {items: [by]}, {project: b.p}).local;
+    const dragged = b.E.preview(b.doc, b.defs, rules, {items: [by]}, {project: b.p}).violations;
     const held = edit(b, by), want = mask(check(b.doc, b.defs), "txt");
     assert.equal(want.length, 1);
     assert.deepEqual(mask(held, "txt"), want, "an edit beside the place: online" + (grown ? ", the expansion from an edit" : ""));

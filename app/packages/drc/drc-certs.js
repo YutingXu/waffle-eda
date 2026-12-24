@@ -18,7 +18,7 @@
 //
 // Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
-// the batch DRC's order: by object id, rules.js pairGap), one result per object pair (rules.js closer),
+// the batch DRC's order: by object id, rules.js pairGap), one result per object pair (rules.js rank),
 // net ties skipped. Not covered (the caller runs them): keep-outs, stale teardrops and the
 // hole cells of the clearance matrix (supports() is false for rule sets with hole cells).
 //
@@ -454,15 +454,16 @@ globalThis.WaffleDRCCerts = (() => {
         const q = PQ.at(p), d = QD.at(q), at = PF.at(p) & NO_POINT ? null : [QX.at(q), QY.at(q)];
         if (!(d + X.EPS < GAP[PV.at(p)])) continue;
         // One result per object pair (a pad, a whole track), as the batch DRC takes it. It names them in board order.
-        const oa = featObj[PA.at(p)], ob = featObj[PB.at(p)], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob), v = best.get(k);
-        if (!v || X.closer(d, at, v.d, v.at)) best.set(k, {p, d, at});
+        const i = PA.at(p), j = PB.at(p), oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob), was = best.get(k);
+        const v = {p, d, at, layer: Math.max(SPAN0.at(i), SPAN0.at(j)), first: featOrd[i], second: featOrd[j], rule: CR[RULE[PV.at(p)]].id};
+        if (!was || X.rank(v, was) < 0) best.set(k, v);
       }
       const list = [...best.values()];
       for (const v of list) {
         const i = PA.at(v.p), j = PB.at(v.p), oi = order(i), oj = order(j);
-        [v.i, v.j, v.first, v.second] = oj < oi ? [j, i, oj, oi] : [i, j, oi, oj];
+        [v.i, v.j, v.row, v.col] = oj < oi ? [j, i, oj, oi] : [i, j, oi, oj];
       }
-      list.sort((x, y) => x.first - y.first || x.second - y.second);
+      list.sort((x, y) => x.row - y.row || x.col - y.col);
       const ruleSets = !!set.ruleSets, ruleSetOf = AR().ruleSetOf;
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
