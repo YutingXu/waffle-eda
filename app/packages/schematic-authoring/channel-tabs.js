@@ -36,13 +36,14 @@ globalThis.WaffleChannelTabs = (() => {
     ? H().instancesCached(project).instances.filter(i => i.doc.id === doc.id) : [];
   const activeInstance = (host, docId) => host && docId ? (stateFor(host).activeByDoc.get(docId) || null) : null;
   function setActiveInstance(host, docId, instanceId) {
-    const st = stateFor(host), next = instanceId || null;
-    if (st.activeByDoc.get(docId) === next) return false;
-    if (next) st.activeByDoc.set(docId, next); else st.activeByDoc.delete(docId);
-    st.crossRefCache = st.viewCache = null;
-    CP()?.activateInstance?.(docId, next);
-    host.instanceChanged();
-    return true;
+    const st = stateFor(host), next = instanceId || null, changed = activeInstance(host, docId) !== next;
+    if (changed) {
+      if (next) st.activeByDoc.set(docId, next); else st.activeByDoc.delete(docId);
+      st.crossRefCache = st.viewCache = null;
+    }
+    CP()?.activateInstance?.(docId, next); // also for the tab already chosen: a jump may have left its channel
+    if (changed) host.instanceChanged();
+    return changed;
   }
 
   function setCrossRefPaint(item, nextList) {

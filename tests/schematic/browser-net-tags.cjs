@@ -11,12 +11,14 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 // The channel each view of a sheet placed twice shows (the fixture "Channels" below, part-r selected, Properties, List and Nets on view).
+// canvas: the channel the calculation block was last drawn for, and what it said.
 const channelViews = page => page.evaluate(() => {
   const host = WaffleNavHost, bar = document.getElementById("channel-tab-bar"), doc = host.doc();
   const label = id => WaffleHierarchy.instancesCached(host.project()).instances.find(i => i.id === id)?.suffix ?? id ?? null;
   return {
     tab:bar.querySelector("[role=tab][aria-selected=true]").textContent, compiled:bar.querySelector(".channel-tab-meta").textContent,
     palette:label(WaffleNavCommon.paletteInstance(host, doc.id)), calculation:label(WaffleCalculationActions.activeInstance(host, doc)),
+    canvas:label(drawnCalculation.instance) + ": " + drawnCalculation.text,
     properties:document.querySelector('#inspector [aria-label="Channel designator override"]')?.placeholder ?? null,
     list:[...document.querySelectorAll(".pl-panel td")].find(td => /^SIG/.test(td.textContent))?.textContent,
     nets:WaffleNetsPanel.rows().find(r => /^SIG/.test(r.name))?.name
@@ -25,7 +27,7 @@ const channelViews = page => page.evaluate(() => {
 async function showsChannel(page, channel, step, tab = channel) {
   const suffix = channel && "_" + channel, net = "SIG" + (suffix || "");
   const expected = {tab:tab || "Editor", compiled:tab ? "Compiled · " + tab : "2 compiled channels", palette:suffix, calculation:suffix,
-    properties:suffix && "R1" + suffix, list:net};
+    canvas:suffix + ": " + (channel ? "6" : "Choose a sheet instance."), properties:suffix && "R1" + suffix, list:net};
   if (channel) expected.nets = net;
   let views;
   for (const until = Date.now() + 2000; Date.now() < until; await page.waitForTimeout(50)) {
@@ -138,13 +140,22 @@ async function netTags(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.allowsHover(WaffleNavHost.canvas())), false, "Space with nothing selected holds the pan");
     await page.keyboard.up("Space");
 
-    // A sheet placed twice: a tab, a return to the sheet, a jump and an edit that ends a channel each move every view.
+    // A sheet placed twice: a tab, a return to the sheet, a jump, Back and an edit that ends a
+    // channel each leave every view on one channel.
     await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleCalculationSheet");
+      const {draw} = WaffleCalculationDisplay;
+      globalThis.WaffleCalculationDisplay = {...WaffleCalculationDisplay, draw(ctx, item, evaluated, o) {
+        globalThis.drawnCalculation = {instance:WaffleCalculationActions.activeInstance(WaffleNavHost, WaffleNavHost.doc()),
+          text:evaluated?.result?.display ?? evaluated?.result?.diagnostic?.message ?? null};
+        return draw(ctx, item, evaluated, o);
+      }};
       const host = WaffleNavHost, S = WaffleSchObjects, def = Waffle.clone(WaffleParts.catalogue.find(d => d.prefix === "R"));
       const project = Waffle.project("Channels", [def]), [top] = project.documents;
       const sheet = {...Waffle.sheet("schematic", "Channel"), id:"channel"};
       sheet.items.push({id:"wire-sig", kind:"wire", points:[[0, 0], [60, 0]]}, {id:"label-sig", kind:"netlabel", x:0, y:0, text:"SIG"},
-        {...Waffle.instantiate(project, def, [30, 40]), id:"part-r", ref:"R1"});
+        {...Waffle.instantiate(project, def, [30, 40]), id:"part-r", ref:"R1"},
+        WaffleCalculationRecords.backing({id:"calculation", x:0, y:8, source:"2*3"}));
       project.documents.splice(1, 0, sheet);
       top.items.push({...S.make("sheetsymbol", [100, 0], {name:"Repeat(CH,1,2)", sheet:"channel"}), id:"symbol"});
       await host.replaceProject(project, {copy:true, force:true});
@@ -161,6 +172,14 @@ async function netTags(browser) {
       const host = WaffleNavHost, top = host.project().documents[0], symbol = top.items.find(i => i.id === "symbol");
       host.edit(() => { symbol.name = name; }, "Change channels", [{doc:top, items:[symbol]}]);
     }, name);
+    const ends = async () => {
+      await repeat("Repeat(CH,1,1)");
+      await page.waitForFunction(() => document.getElementById("channel-tab-bar").hidden && drawnCalculation.text === "6");
+      await repeat("Repeat(CH,1,2)"); await showsChannel(page, null, "the channel on view ended");
+    };
+    const jump = id => page.evaluate(id => WaffleCamera.jump(id ?? WaffleNavHost.project().documents[0].id,
+      () => { if (id) WaffleNavHost.select(["part-r"], "part-r"); }), id);
+    const back = () => page.evaluate(() => WaffleNavHost.act("view-back"));
     await showsChannel(page, null, "the sheet opened");
     for (const channel of ["CH1", "CH2"]) { await tab(channel); await showsChannel(page, channel, "the " + channel + " tab"); }
     await page.evaluate(() => {
@@ -168,6 +187,10 @@ async function netTags(browser) {
       host.selectDocument(host.project().documents[0].id); host.selectDocument("channel"); host.select(["part-r"], "part-r");
     });
     await showsChannel(page, "CH2", "leaving the sheet and returning");
+    await page.evaluate(() => WaffleNavHost.act("sheet-overview"));
+    await page.locator("#doc-view-sheet-overview .sheet-overview-node", {hasText:"Channel"}).click();
+    await page.evaluate(() => WaffleNavHost.select(["part-r"], "part-r"));
+    await showsChannel(page, "CH2", "Sheet Overview");
     const override = page.locator('#inspector [aria-label="Channel designator override"]');
     await override.fill("R7"); await override.press("Enter");
     assert.deepEqual(await page.evaluate(() => {
@@ -176,11 +199,19 @@ async function netTags(browser) {
     }), ["", "R7"], "Channel ref is written to the channel on view");
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.evaluate(() => WaffleNavHost.select(["part-r"], "part-r"));
-    await tab("CH1"); await activate("CH2"); await tab("CH2"); await showsChannel(page, "CH2", "a tab after a jump to its channel");
-    await repeat("Repeat(CH,1,1)");
-    await page.waitForFunction(() => document.getElementById("channel-tab-bar").hidden);
-    await repeat("Repeat(CH,1,2)"); await showsChannel(page, null, "the channel on view ended");
+    for (const before of ["CH1", "CH2"]) {
+      await tab(before); await activate(before === "CH1" ? "CH2" : "CH1"); await tab("CH2");
+      await showsChannel(page, "CH2", "the CH2 tab after the " + before + " tab and a jump to the other channel");
+    }
+    await tab("CH1"); await jump(); await jump("channel"); await tab("CH2"); await jump();
+    for (const step of ["first", "second", "third"]) {
+      await back();
+      if (step !== "second") await showsChannel(page, "CH2", "Back to the sheet, the " + step + " step");
+    }
+    await ends();
+    await activate("CH2"); await ends();
     for (const channel of ["CH2", "CH1"]) { await activate(channel); await showsChannel(page, channel, "a jump to " + channel + " with no tab chosen", null); }
+    await jump(); await back(); await showsChannel(page, "CH1", "Back to a jump with no tab chosen", null);
     await page.evaluate(() => { WaffleNavHost.act("nets-panel"); WafflePCBList.toggle(false); });
     await tab("CH2");
 
