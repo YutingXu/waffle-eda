@@ -36,10 +36,10 @@ globalThis.WaffleKiCadImport = (() => {
   }
   const CHILD_LOCK = "Locks on objects inside footprints not kept";
   const childLock = "The source lock state is omitted: an object inside a footprint has no lock of its own.";
-  // A drawing's dash style (dash, dot, dash_dot...): board and footprint graphics draw solid lines.
+  // Board and footprint drawings have solid lines and no hatched fill.
   const dashed = n => { const t = val(one(n, "stroke"), "type"); return typeof t === "string" && !["solid", "default"].includes(t); };
-  const solidLine = "The dash style is drawn as a solid line.";
   const reasons = (...list) => list.filter(Boolean).join(" ") || undefined;
+  const styleLoss = n => reasons(dashed(n) ? "The dash style is drawn as a solid line." : "", /hatch/.test(val(n, "fill")) ? "The hatched fill is left out: only the outline is drawn." : "");
   const nameOf = id => String(id || "").split(":").pop();
   const linkOf = uuid => "kicad-" + uuid;
   // KiCad 6+ UUIDs and earlier board timestamps identify source objects across revisions.
@@ -687,7 +687,7 @@ globalThis.WaffleKiCadImport = (() => {
             }
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
-            const reason = reasons(curved(k) && !target.arc ? tessellated : "", dashed(k) ? solidLine : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
+            const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
             audit.record(target.kind === "text" ? "label" : "graphic", reason ? "approximated" : "kept", k, target, reason);
           }
         }
@@ -759,7 +759,7 @@ globalThis.WaffleKiCadImport = (() => {
           let reason;
           if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
           else reason = reasons((curved(k) || head === "gr_circle") && !item.arc ? tessellated : "",
-            dashed(k) ? solidLine : "", head === "via" ? viaReason(k) : "", loss || "");
+            styleLoss(k), head === "via" ? viaReason(k) : "", loss || "");
           audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
           audit.produced("pcb", k, doc.items, first);
         }
