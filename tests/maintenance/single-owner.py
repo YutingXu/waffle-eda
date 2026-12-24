@@ -1208,6 +1208,57 @@ def key_text_findings(path, raw):
                 yield match.start(), reason
 
 
+# A key pressed on the page or a canvas is a command, and the key map finds it: the key sets and the user change the keys.
+# These listeners read a letter, a digit, Space, Delete or Backspace themselves, so many in each file. The list may only
+# get shorter.
+OWN_KEYS = {
+    "app/packages/library/symbol-wizard-ui.js": (1, "F fits the wizard's preview, which has no other command"),
+    "app/packages/onboarding-compat/welcome.js": (1, "Enter and Space press the picture as a button"),
+    "app/packages/pcb-pours/polygon-pour.js": (1, "T, G warms the pour engine up and runs nothing"),
+    "app/shell/navigation/docs-family.js": (1, "the slide keys, while a presentation runs"),
+    "app/shell/workbench/dock.js": (1, "Delete closes the panel whose tab has the focus"),
+}
+KEY_LISTENER = re.compile(r"""\b(?:addEventListener\??\.?\(\s*(?:["']key(?:down|up|press)["']|(\w+))\s*,|onkey(?:down|up|press)\s*=(?!=))""")
+KEY_PAGE = re.compile(r"(?:^|[^\w$.])(?:(?:[\w$]+\??\.)*(?:document|window|globalThis|win|childWin|doc|curDoc|D|G|\w*[cC]anvas\d?\w*(?:\(\))?)\)?\??\.)?$")
+KEY_TYPES = re.compile(r"""\[[^\]]*["']key(?:down|up|press)["'][^\]]*\]\s*\)[^;]*$""")
+FIXED_KEY = re.compile(r"""(?:[!=]==?\s*|\bcase\s*|[\[,]\s*)(["'`])(?:[A-Za-z\d ]|Space|Delete|Backspace|Key[A-Z]|Digit\d)\1"""
+                       r"""|\[(?:a-z|A-Z|0-9|\\d|[A-Za-z\d]{2,})[^\]\n]*\][^\n/]*/\w*\.test\(""")
+
+
+def key_listener_findings(path, raw):
+    if ".min." in path:
+        return
+    for match in re.finditer(r"\bspace(?:Held|Down)\b", raw):
+        yield match.start(), "the key for Pan followed by hand; ask WaffleNavHost.panHeld()"
+    if not re.search(r"key(?:down|up|press)", raw):
+        return
+    code, found = IGNORED.sub(lambda m: blank(m[0]), raw), []
+    for match in KEY_LISTENER.finditer(raw):
+        line = raw.rfind("\n", 0, match.start()) + 1
+        if code[match.start()] == " " or not KEY_PAGE.search(raw[max(line, match.start() - 80):match.start()]):
+            continue
+        # for (const type of ["keydown", …]) addEventListener(type, …)
+        if match[1] and not KEY_TYPES.search(raw[max(0, match.start() - 300):match.start()]):
+            continue
+        at, name = match.end(), re.match(r"\s*(\w+)\s*[,;)]", raw[match.end():])
+        if name:
+            handler = re.search(r"\bfunction\s+%s\s*\(|\b%s\s*=\s*(?:async\s*)?(?=\(|\w+\s*=>|function)" % (name[1], name[1]), code)
+            if not handler:
+                continue
+            at = handler.end()
+        brace, stop = code.find("{", at), code.find(";", at)
+        if brace >= 0 and not 0 <= stop < brace:
+            stop = end_of(code, brace, "}")
+        key = FIXED_KEY.search(raw[at:stop if stop >= 0 else None])
+        if key:
+            found.append((match.start(), "a key read by hand (" + key[0].strip() + "); name the command in the key map, or among a tool's commands (editor.js liveTools)"))
+    allowed = OWN_KEYS.get(path, (0, ""))[0]
+    if len(found) > allowed:
+        yield from found
+    elif len(found) < allowed:
+        yield 0, f"reads {len(found)} keys by hand; OWN_KEYS still allows {allowed}"
+
+
 def repository_scan(root):
     """The rules that hold in every script of app/ and mcp/, not at listed sites."""
     failed = False
@@ -1217,7 +1268,7 @@ def repository_scan(root):
             if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
                 continue
             source = file.read_text(encoding="utf-8", errors="replace")
-            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source)):
+            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source), *key_listener_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
     return failed
@@ -1444,6 +1495,14 @@ def controls():
                  r"if (!alt && !shift && /^[sozyxcvadmwgl\\]$/.test(key)) return null;", r"const reservedKey = /^(?:(?:Ctrl|Cmd|Mod)\+)+[SOZYXCVADMWGL]$/;"):
         if list(key_text_findings(keys, split)) or not list(key_text_findings(keys, split + "\n" + copy)):
             raise SystemExit("single-owner key text control failed: " + copy)
+    listens = """addEventListener("keydown", e => { if (e.key === "Escape") close(); }); field.addEventListener("keydown", e => { if (e.key === "a") add(); });"""
+    for copy in ("""document.addEventListener("keydown", e => { if (e.key === "Delete") remove(); }, true);""", """window.addEventListener("keydown", onKey, true); function onKey(e) { switch (e.key) { case "r": turn(); } }""",
+                 """H.canvas().addEventListener("keydown", e => { if (["w", "a"].includes(e.key)) go(); });""", """for (const type of ["keydown", "keyup"]) addEventListener(type, e => { if (e.code === "Space") hold(e.type); });""",
+                 """canvas.onkeydown = e => { if (/^[wasd]$/.test(e.key)) go(); };""", "let spaceHeld = false;"):
+        if list(key_listener_findings(EDITOR, listens)) or not list(key_listener_findings(EDITOR, listens + "\n" + copy)):
+            raise SystemExit("single-owner key listener control failed: " + copy)
+    if not list(key_listener_findings("app/shell/workbench/dock.js", listens)):
+        raise SystemExit("single-owner key listener control failed: a list entry with nothing behind it")
     kit = {
         "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
         "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),
