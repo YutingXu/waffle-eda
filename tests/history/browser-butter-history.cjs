@@ -84,6 +84,8 @@ async function openProject(page) {
   await page.waitForFunction(() => WaffleNavHost.folderProject() && !!WaffleHost.folderGitGrant);
 }
 const setFlag = (page, on) => page.evaluate(async on => { (await WaffleLazy.need("WafflePrefs")).set("butter.history", on); }, on);
+// An object scan makes some 80 Git reads in turn, each a process of its own: 18 s, or 65 s on slow cores.
+const SCAN = {timeout: 120000};
 const rowByText = (view, text) => view.locator(".hv-row", {hasText: text}).first();
 // Scroll a commit into view by its subject (rows outside the viewport are not mounted).
 async function reveal(page, view, subject) {
@@ -394,7 +396,7 @@ async function functional(browser, server) {
     await shot(page, view, "light", "no-match");
     // object: by designator. R1 is the board footprint here (the sheet symbol is still "R?").
     await search.fill("object:R1");
-    await page.waitForFunction(() => WaffleHistoryView.state().objectHits > 0 && !document.querySelector(".hv-foot .ui-spinner"), null, {timeout: 60000});
+    await page.waitForFunction(() => WaffleHistoryView.state().objectHits > 0 && !document.querySelector(".hv-foot .ui-spinner"), null, SCAN);
     assert.deepEqual((await view.locator(".hv-row .ui-row-title").allTextContents()).sort(), ["Add sensor interface", "Remove design", "Restore design"]);
     // Show history of this object (the old command) filters History to the selected sheet symbol.
     await page.evaluate(() => {
@@ -404,7 +406,7 @@ async function functional(browser, server) {
     await page.evaluate(() => WaffleNavHost.act("object-history"));
     await view.waitFor();
     await page.waitForFunction(() => WaffleHistoryView.state()?.query.object === "R?" && WaffleHistoryView.state().objectHits > 0 &&
-      !document.querySelector(".hv-foot .ui-spinner"), null, {timeout: 60000});
+      !document.querySelector(".hv-foot .ui-spinner"), null, SCAN);
     await rowByText(view, "Update regulator").click();
     await details.locator(".ui-section-title", {hasText: /^R\? · /}).waitFor();
     assert.match(await details.locator(".ui-diff").first().textContent(), /New regulator/);
@@ -471,7 +473,7 @@ async function functional(browser, server) {
       host.select([item.id], item.id);
       host.act("object-history");
     });
-    await page.waitForFunction(() => WaffleHistoryView.state()?.query.object === "R1" && WaffleHistoryView.state()?.objectHits > 0);
+    await page.waitForFunction(() => WaffleHistoryView.state()?.query.object === "R1" && WaffleHistoryView.state()?.objectHits > 0, null, SCAN);
     await page.evaluate(async () => {
       const history = await WaffleLazy.need("WaffleHistoryEntry");
       await history.open({target:{net:"VIN", label:"Net VIN"}});
