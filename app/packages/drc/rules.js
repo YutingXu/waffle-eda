@@ -1744,22 +1744,22 @@ globalThis.WaffleRules = (() => {
       if((s.net||"")!==net||s.layer!==t.layer)return "its junction track changed net or layer";
       return [poly[0],poly.at(-1)].every(p=>near(p,s.points,(s.width||0)*.7+TOL))?null:"its junction track moved";
     }
-    let at,r,padNet,span;
+    let axis,r,padNet,span;
     const k=anchor.indexOf(":"),it=k<0?byId.get(anchor):byId.get(anchor.slice(0,k));
     if(!it)return "its pad or via was removed";
     if(k<0){
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
-      at=[it.x,it.y];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;padNet=it.net||"";span=layerSpan(it,null);
+      const at=[it.x,it.y];axis=[at,at];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;if(it.kind==="pad")axis=WaffleLandContours.spine(it)?.axis||axis;padNet=it.net||"";span=layerSpan(it,null);
     }else{
       const number=anchor.slice(k+1),pad=it.kind==="part"&&A.placedFootprint(defs,it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
-      at=A.world([pad.x,pad.y],it);r=Math.min(pad.w||0,pad.h||0)/2;
+      const at=A.world([pad.x,pad.y],it);axis=WaffleLandContours.spine(pad,it)?.axis||[at,at];r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
     }
     if(padNet!==net)return "its pad or via changed net";
     const li=copperIndex(t.layer);
     if(!span||li==null||li<span[0]||li>span[1])return "its pad or via is no longer on "+layerLabel(t.layer);
-    if(dist(poly[0],at)>r+TOL||dist(poly.at(-1),at)>r+TOL)return "its pad or via moved";
+    if([poly[0],poly.at(-1)].some(p=>A.nearSegment(p,axis[0],axis[1])>r+TOL))return "its pad or via moved";
     return null;
   }
   function layerSpan(i,parent) {
@@ -1781,7 +1781,7 @@ globalThis.WaffleRules = (() => {
       else if(i.bounds)o.box=i.bounds;
     }
     else if(kind==="track"||kind==="arc")o.width=i.width;
-    else if(i.teardrop)o.teardrop=true;
+    else if(i.teardrop||String(i.groupId).startsWith("teardrop:"))o.teardrop=true;
     if(at)o.at=at;
     return o;
   }
@@ -1974,7 +1974,7 @@ globalThis.WaffleRules = (() => {
       const net=i.net||"",obj=geo.objects++;
       const pts=parent?i.points.map(p=>A.world(p,parent)):i.points;
       const subject=copperSubject(i,parent,i.fillRect?"fill":"region",pts[0]),kind=subject.kind;
-      const base={...subject,obj,label:(i.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
+      const base={...subject,obj,label:(subject.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
       if(!net)geo.unassigned++;
       const r=Math.max(0,(i.width||0)/2);
       const area=filled(base,i,pts,parent,r,i.strokeOutline?r:0);
