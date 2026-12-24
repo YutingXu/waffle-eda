@@ -213,25 +213,26 @@ BASELINE_PROJECT_KINDS = frozenset("document library layoutBlock importIndex rel
 PROJECT_RECORD_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 
 
+def known_project_row(row):
+    return (MEMBER_SUFFIX.get(str(row.get("docKind"))) in DOC_TYPES if row["kind"] == "document"
+            else row["kind"] in BASELINE_PROJECT_KINDS or row["kind"] in OPTIONAL_PROJECT_FIELDS)
+
+
 def ordinary_project(base, desired):
-    """Whether this version knows every row of both manifests: a plain 2.1 project then saves as a 2.0 one does."""
-    versions = []
+    """Whether this version knows both headers and every row: a 2.1 project then saves as a 2.0 one does."""
     for raw in (desired,) if base is None or base == desired else (base, desired):
         header = format_header(raw)
-        if (header is None or header["formatVersion"] not in ("2.0", "2.1") or header.get("requires")
+        if header is None or not table_profile(header) and (
+                header["formatVersion"] not in ("2.0", "2.1") or header.get("requires")
                 or "compatibleWith" in header or "tableBaseVersion" in header):
             return False
-        versions.append(header["formatVersion"])
-        for line in list(raw_lines(raw))[1:]:
-            row = additive_record(line)
-            if (row["kind"] not in BASELINE_PROJECT_KINDS and row["kind"] not in OPTIONAL_PROJECT_FIELDS
-                    or row["kind"] == "document" and MEMBER_SUFFIX.get(str(row.get("docKind"))) not in DOC_TYPES):
-                return False
-    return versions == sorted(versions)
+        if not all(known_project_row(additive_record(line)) for line in list(raw_lines(raw))[1:]):
+            return False
+    return True
 
 
-def optional_project(base, desired, identity, manifest):
-    """Check a 2.1 manifest. Beside a row of an unknown kind, only recognized optional metadata may change."""
+def optional_project(base, desired, identity, manifest, ordinary):
+    """Check a 2.1 manifest. Unless the save is ordinary, only recognized optional metadata may change."""
     refuse = "This change requires a compatible Waffle project writer."
 
     def parts(raw):
@@ -270,7 +271,6 @@ def optional_project(base, desired, identity, manifest):
         raise FolderError(refuse, paths=[manifest])
     if base == desired:
         return  # A recovered transaction may already have installed the manifest.
-    ordinary = ordinary_project(base, desired)
     previous = {}
     if base is not None:
         old_header, old_line, previous = parts(base)
@@ -520,8 +520,14 @@ def has_optional_rows(raw):
     return any(additive_record(line)["kind"] in OPTIONAL_PROJECT_FIELDS for line in list(raw_lines(raw))[1:])
 
 
-def project_write(base, desired, identity, manifest):
-    """Verify a manifest write that reaches or leaves 2.1, table transitions included."""
+def unknown_rows(raw):
+    return {bytes(line) for line in list(raw_lines(raw))[1:] if not known_project_row(additive_record(line))}
+
+
+def project_write(base, desired, identity, manifest, ordinary, *, replaying=False):
+    """Verify a manifest write that reaches or leaves 2.1, table transitions included.
+
+    `ordinary` is the decision made once for the whole save, its members included (_ordinary_save)."""
     refuse = FolderError("This change requires a compatible Waffle project writer.", paths=[manifest])
     before = format_header(base) if base is not None else None
     after = format_header(desired)
@@ -532,10 +538,13 @@ def project_write(base, desired, identity, manifest):
     new_table = table_profile(after)
     if not old_table and not new_table:
         if after["formatVersion"] == "2.1":
-            optional_project(base, desired, identity, manifest)
+            optional_project(base, desired, identity, manifest, ordinary)
         elif before is not None and before["formatVersion"] != "2.0":
             raise refuse
         return
+    # A journal that an earlier version published without this check still has to be recovered.
+    if base is not None and not ordinary and not replaying and not unknown_rows(base) <= unknown_rows(desired):
+        raise refuse
     if old_table and new_table:
         if before.get("tableBaseVersion") != after.get("tableBaseVersion"):
             raise refuse
@@ -545,7 +554,7 @@ def project_write(base, desired, identity, manifest):
             raise refuse
         return
     if after["formatVersion"] == "2.0":
-        if not old_table or "tableBaseVersion" in before or has_optional_rows(base):
+        if not old_table or "tableBaseVersion" in before or has_optional_rows(desired if ordinary else base):
             raise refuse
         return
     if before["formatVersion"] != "2.1" or before["id"] != identity:
@@ -553,8 +562,10 @@ def project_write(base, desired, identity, manifest):
     require_writable_header(before, manifest)
     table, plain = (after, before) if new_table else (before, after)
     if (plain.get("requires", []) or "compatibleWith" in plain
-            or table.get("tableBaseVersion") != "2.1" and (new_table or not has_optional_rows(base))):
+            or table.get("tableBaseVersion") != "2.1" and (new_table or not has_optional_rows(desired))):
         raise refuse
+    if ordinary:
+        return optional_project(base, desired, identity, manifest, True)
     old_lines, next_lines = list(raw_lines(base)), list(raw_lines(desired))
     x, y = additive_fields(old_lines[0]), additive_fields(next_lines[0])
     for key in ("tableBaseVersion","requires","readerRequires"):
@@ -1585,7 +1596,7 @@ class RootFolder:
             yield directory, verify
 
     def _ordinary_save(self, original, proposed, entries):
-        """Whether a 2.1 project takes the 2.0 path. A member that is itself newer keeps its scoped edits."""
+        """The one decision of a save: whether it takes the 2.0 path. A member that is itself newer keeps its scoped edits."""
         def newer(path):
             try:
                 with self.directory_at(relative(path)[:-1]) as (parent, _), self._file(parent, relative(path)[-1]) as (fd, _):
@@ -1635,11 +1646,10 @@ class RootFolder:
             # A stale base is refused when the targets are compared, after any interrupted save has finished.
             if root_change is not None and root_change["expected"] == sha:
                 proposed = self._assembly(root_change, original)
-                to_header = format_header(proposed)
-                if to_header is not None and table_profile(to_header):
-                    project_write(original,proposed,project,self.manifest)
-                    return
             regular = self._ordinary_save(original, proposed, entries)
+            if not regular and table_profile(format_header(proposed) or {}):
+                project_write(original, proposed, project, self.manifest, False)
+                regular = True
         if regular:
             for entry in entries:
                 if entry["expected"] is not None and Path(entry["path"]).suffix in MEMBER_SUFFIX.values():
@@ -1670,7 +1680,7 @@ class RootFolder:
             _, _, original, _ = self._read(path, FILE_CAP, collect=True, exact=True)
             assembled = self._assembly(entry, original)
             if path == self.manifest:
-                project_write(original, assembled, project, path)
+                project_write(original, assembled, project, path, False)
                 if original != assembled:
                     root = assembled
             else:
@@ -1721,8 +1731,7 @@ class RootFolder:
                 self._check_file(directory, wished["sha256"], fd, pin)
                 if (sha, length) != (wished["sha256"], wished["length"]):
                     raise FolderError("A staged save payload is corrupt.", paths=[path])
-            if path == self.manifest:
-                project_write(original, raw, format_header(original)["id"], path)
+            if path == self.manifest:  # _manifest_base has checked the change
                 if entry["expected"] != sha:
                     root = raw
             else:
@@ -1730,7 +1739,7 @@ class RootFolder:
         if pdfs and (root is None or any(not manifest_has_pdf(raw_lines(root), sha, length) for sha, length in pdfs)):
             raise FolderError("Save the selected PDF with its project manifest.")
 
-    def _manifest_base(self, desired, directory=None):
+    def _manifest_base(self, desired, directory=None, *, replaying=False):
         try:
             actual = self.header()
         except FileNotFoundError:
@@ -1738,7 +1747,6 @@ class RootFolder:
         target = next((e for e in desired["plan"] if e["path"] == self.manifest), None)
         advanced = actual is not None and actual["formatVersion"] != "2.0"
         original = self._read(self.manifest,FILE_CAP,collect=True,exact=True)[2] if advanced else None
-        raw = original
         if target is not None:
             if target["desired"] is None:
                 raise FolderError("A save cannot remove the project manifest.")
@@ -1752,7 +1760,8 @@ class RootFolder:
                     raw = read_stream(source,FILE_CAP,collect=True)[2]
                     if actual is not None and not advanced:
                         original = self._read(self.manifest,FILE_CAP,collect=True,exact=True)[2]
-                    project_write(original,raw,desired["projectId"],self.manifest)
+                    ordinary = self._ordinary_save(original, raw, desired["plan"])
+                    project_write(original, raw, desired["projectId"], self.manifest, ordinary, replaying=replaying)
                 if actual is not None and actual["formatVersion"]=="2.1" and table_profile(header):
                     return
         if actual is not None:
@@ -1760,8 +1769,11 @@ class RootFolder:
             if actual["id"] != desired["projectId"]:
                 raise FolderError("The save journal belongs to another project.")
             require_writable_header(actual, self.manifest)
-            if not regular_version(actual) and not self._ordinary_save(original, raw, desired["plan"]):
-                return self._additive_manifest(desired["projectId"], desired["plan"], durable=True)
+            if not regular_version(actual):
+                if target is None:
+                    ordinary = self._ordinary_save(original, original, desired["plan"])
+                if not ordinary:
+                    return self._additive_manifest(desired["projectId"], desired["plan"], durable=True)
         elif target is None or target["expected"] is not None:
             raise FolderError("The save could not verify the project manifest.")
 
@@ -1994,7 +2006,7 @@ class RootFolder:
         case_remove = {folded(e["path"]): e["path"] for e in plan if e["desired"] is None}
         case_create = {folded(e["path"]): e["path"] for e in plan if e["expected"] is None}
         with self._transaction(transaction) as (directory, verify):
-            additive = self._manifest_base(desired, directory)
+            additive = self._manifest_base(desired, directory, replaying=True)
             if additive is not None:
                 self._future_staged(additive, plan, directory)
             else:
@@ -2101,7 +2113,12 @@ class RootFolder:
         if raw is not None:
             self.state = "applying"
             try:
-                self._apply(lock, unpack_descriptor(raw, self.manifest))
+                desired = unpack_descriptor(raw, self.manifest)
+                # An outside change is a conflict to review, whatever a check of the now mixed files would say.
+                for entry, current in self._observed_targets(desired["plan"]):
+                    if self._changed(entry, current):
+                        raise self._recovery_conflict(entry["path"])
+                self._apply(lock, desired)
             except (OSError, FolderError) as error:
                 self._set_error(error)
                 raise
@@ -2249,62 +2266,6 @@ class RootFolder:
                 if read_stream(fd, len(data), collect=True)[2] != data:
                     raise FolderError("The preserved conflict record differs.")
 
-    def _additive_resolution(self, descriptor, current, choices):
-        try:
-            header = self.header()
-        except FileNotFoundError:
-            return None  # An accepted 2.0 creation can still lack the installed manifest.
-        if header is None:
-            raise FolderError("The selected project manifest is invalid.")
-        def selected_side(entry, choice, external, staged):
-            """The bytes the reviewed choice installs for one member."""
-            path, action = entry["path"], choice.get("use")
-            if action == "external":
-                return external
-            if action == "merged" and ("text" in choice) != ("data" in choice):
-                return complete_payload(choice, FILE_CAP)
-            if action != "staged":
-                raise FolderError("The conflict decision is invalid.", paths=[path])
-            wished = entry["desired"]
-            with self._file(staged, wished["sha256"]) as (fd, pin):
-                sha, length, selected = read_stream(fd, wished["length"], collect=True)
-                self._check_file(staged, wished["sha256"], fd, pin)
-                if (sha, length) != (wished["sha256"], wished["length"]):
-                    raise FolderError("A staged save payload is corrupt.", paths=[path])
-            return selected
-
-        regular = regular_version(header)
-        if header["formatVersion"] == "2.1" and not regular:
-            external = self._read(self.manifest, FILE_CAP, collect=True, exact=True)[2]
-            root = next((entry for entry, _ in current if entry["path"] == self.manifest), None)
-            with self._transaction(descriptor["transaction"]) as (staged, _):
-                selected = external if root is None else selected_side(
-                    root, choices.get(self.manifest, {"use": "staged"}), external, staged)
-            regular = self._ordinary_save(external, selected, descriptor["plan"])
-        if regular:
-            require_writable_header(header, self.manifest)
-            for entry, observed in current:
-                if observed is not None and Path(entry["path"]).suffix in MEMBER_SUFFIX.values():
-                    self._require_writable_owner(entry["path"])
-            return None
-        context = self._additive_manifest(descriptor["projectId"], descriptor["plan"], durable=True)
-        minor, members, _ = context
-        with self._transaction(descriptor["transaction"]) as (staged, verify):
-            for entry, observed in current:
-                path = entry["path"]
-                if observed is None:
-                    raise self._recovery_conflict(path)
-                hashed, _, external, current_pin = self._read(path, FILE_CAP, collect=True, exact=True)
-                if hashed != observed[0] or current_pin != observed[2]:
-                    raise self._recovery_conflict(path)
-                selected = selected_side(entry, choices.get(path, {"use": "staged"}), external, staged)
-                if path == self.manifest:
-                    optional_project(external, selected, descriptor["projectId"], path)
-                else:
-                    additive_owner(external, selected, members[path], minor)
-            verify()
-        return context
-
     def resolve(self, request, acknowledge):
         """Keep both reviewed versions, then atomically supersede the committed plan."""
         transaction, choices = request.get("transaction"), request.get("choices")
@@ -2329,26 +2290,20 @@ class RootFolder:
             conflicts = [entry["path"] for entry, value in current if self._changed(entry, value)]
             if not conflicts or any(path not in decisions for path in conflicts):
                 raise FolderError("Refresh the review and resolve every competing version.", "conflict", conflicts)
-            reviewed = self._additive_resolution(old, current, decisions)
             replacement = str(uuid.uuid4())
             plan, total, snapshots = [], 0, {}
             archive_parts = [".waffle", "local", "conflicts", transaction]
             with self.directory_at(relative(self.journal)) as (journal, verify_journal):
                 os.mkdir(replacement, 0o700, dir_fd=journal)
                 with (self._transaction(transaction) as (prior, _),
-                      self._transaction(replacement) as (stage, verify_stage),
-                      self.directory_at(archive_parts, create=True, private=True) as (archive, verify_archive)):
+                      self._transaction(replacement) as (stage, verify_stage)):
                     for index, (entry, occupied) in enumerate(current):
                         path, wished = entry["path"], entry["desired"]
-                        external = self._preserve_external(path, occupied, archive)
-                        snapshots[path] = external["sha256"] if external else None
-                        if wished is not None:
-                            with self._file(prior, wished["sha256"]) as (fd, _):
-                                self._preserve(fd, wished, archive)
+                        snapshots[path] = occupied[0] if occupied else None
                         choice = decisions.get(path, {"use": "staged"})
                         action = choice.get("use")
                         if action == "external":
-                            wished = external
+                            wished = self._preserve_external(path, occupied, stage)
                         elif action == "merged":
                             content = {key: choice[key] for key in ("text", "data") if key in choice}
                             if len(content) != 1:
@@ -2356,32 +2311,46 @@ class RootFolder:
                             wished = self._stage(stage, content, index, BATCH_CAP - total)
                         elif action != "staged":
                             raise FolderError("The conflict decision is invalid.")
+                        elif wished is not None:
+                            with self._file(prior, wished["sha256"]) as (fd, _):
+                                self._preserve(fd, wished, stage)
                         if wished is not None:
                             total += wished["length"]
                             if total > BATCH_CAP or (path.startswith("assets/") and path[7:] != wished["sha256"]):
                                 raise FolderError("The resolution exceeds the allowed content.")
-                            if action != "merged":
-                                with self._file(archive, wished["sha256"]) as (fd, _):
-                                    self._preserve(fd, wished, stage)
                         if wished is not None or occupied is not None:
                             plan.append({"path": path, "expected": snapshots[path], "desired": wished})
-                    if not plan:
+                    if all(e["desired"] and e["expected"] == e["desired"]["sha256"] for e in plan):
+                        # Every choice is the file on disk: nothing is overwritten, whatever the manifest now holds.
                         manifest = self._target(self.manifest)
                         wished = self._preserve_external(self.manifest, manifest, stage)
-                        plan.append({"path": self.manifest, "expected": wished["sha256"], "desired": wished})
+                        if wished is None:
+                            raise FolderError("The save could not verify the project manifest.")
+                        plan = [{"path": self.manifest, "expected": wished["sha256"], "desired": wished}]
                     check_order(plan, self.manifest)
                     desired = {"projectId": old["projectId"], "transaction": replacement, "plan": plan}
-                    additive = self._manifest_base(desired, stage)
-                    if additive != reviewed:
-                        raise self._recovery_conflict(self.manifest)
-                    if additive is None:
-                        self._verify_members(plan, stage, resolving=True)
-                    else:
-                        self._future_staged(additive, plan, stage)
-                    self._write_private(archive, "original.active", raw)
-                    self._write_private(archive, replacement + ".json", canonical_json({"observed": snapshots}))
-                    verify_archive()
-                    os.fsync(archive)
+                    try:
+                        additive = self._manifest_base(desired, stage)
+                        if additive is not None:
+                            self._future_staged(additive, plan, stage)
+                        else:
+                            for entry in plan:
+                                if entry["expected"] is not None and Path(entry["path"]).suffix in MEMBER_SUFFIX.values():
+                                    self._require_writable_owner(entry["path"])
+                            self._verify_members(plan, stage, resolving=True)
+                    except (OSError, FolderError):
+                        self._cleanup(replacement)
+                        raise
+                    with self.directory_at(archive_parts, create=True, private=True) as (archive, verify_archive):
+                        for entry, occupied in current:
+                            self._preserve_external(entry["path"], occupied, archive)
+                            if entry["desired"] is not None:
+                                with self._file(prior, entry["desired"]["sha256"]) as (fd, _):
+                                    self._preserve(fd, entry["desired"], archive)
+                        self._write_private(archive, "original.active", raw)
+                        self._write_private(archive, replacement + ".json", canonical_json({"observed": snapshots}))
+                        verify_archive()
+                        os.fsync(archive)
                     verify_stage()
                     os.fsync(stage)
                     os.fsync(journal)
@@ -2679,7 +2648,7 @@ class NativeMember(RootFolder):
     def _future_input(self, project, entries, *, native_copy_hashes=None):
         self._bound(project, entries)
 
-    def _manifest_base(self, desired, directory=None):
+    def _manifest_base(self, desired, directory=None, *, replaying=False):
         entry = self._bound(desired["projectId"], desired["plan"])
         if not entry["desired"]:
             raise FolderError("The selected native document cannot be removed.", paths=[self.manifest])

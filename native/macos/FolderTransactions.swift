@@ -549,43 +549,49 @@ private enum AdditiveFile {
             self.id = id; self.kind = kind; line = bytes; values = o
         }
     }
-    // Whether this version knows every row of both manifests: a plain 2.1 project then saves as a 2.0 one does.
-    static func ordinary(_ base: Data?, _ desired: Data) throws -> Bool {
-        var lowest = 0
-        for bytes in base == desired ? [desired] : [base,desired].compactMap({ $0 }) {
-            guard let head = nativeHeader(bytes), let version = minor(head), (lowest...1).contains(version), supports(head),
-                  head["compatibleWith"] == nil, head["tableBaseVersion"] == nil else { return false }
-            lowest = version
-            for line in bytes.split(separator:10).dropFirst() {
-                let known: Bool = try autoreleasepool {
-                    let row = try Record(line)
-                    if row.kind == "document" { return ["schematic","pcb","drawing","panel"].contains(row.values["docKind"] as? String) }
-                    return baselineProjectKinds.contains(row.kind) || optionalProjectKind(row.kind)
-                }
-                if !known { return false }
+    private static func unknownRows(_ bytes: Data) throws -> Set<Data> {
+        var found = Set<Data>()
+        for line in bytes.split(separator:10).dropFirst() {
+            try autoreleasepool {
+                let row = try Record(line)
+                let known = row.kind == "document" ? ["schematic","pcb","drawing","panel"].contains(row.values["docKind"] as? String) :
+                    baselineProjectKinds.contains(row.kind) || optionalProjectKind(row.kind)
+                if !known { found.insert(Data(line)) }
             }
         }
-        return true
+        return found
     }
-    // A manifest write that reaches or leaves 2.1. Beside a row of an unknown kind, only recognized
-    // optional metadata may change; every other physical line must keep its bytes.
-    static func verifyProjectWrite(_ base: Data?, _ desired: Data, id: String) throws {
+    // Whether this version knows both headers and every row: a 2.1 project then saves as a 2.0 one does.
+    static func ordinary(_ base: Data?, _ desired: Data) throws -> Bool {
+        try (base == desired ? [desired] : [base,desired].compactMap { $0 }).allSatisfy { bytes in
+            guard let head = nativeHeader(bytes), let version = minor(head), version <= 1,
+                  tableProfile(head) || supports(head) && head["compatibleWith"] == nil && head["tableBaseVersion"] == nil else { return false }
+            return try unknownRows(bytes).isEmpty
+        }
+    }
+    // A manifest write that reaches or leaves 2.1. `ordinary` is the decision made once for the whole save, its members
+    // included (ordinarySave). Without it only recognized optional metadata may change, and every other line keeps its bytes.
+    static func verifyProjectWrite(_ base: Data?, _ desired: Data, id: String, ordinary: Bool, replaying: Bool = false) throws {
         guard let head = nativeHeader(desired), head["kind"] as? String == "project",
               head["id"] as? String == id, let target = minor(head), target <= 1 else { throw refusal }
         try requireWritable(head,path:"Project manifest")
         let before = base.flatMap(nativeHeader), oldTable = tableProfile(before), newTable = tableProfile(head)
+        // A journal that an earlier version published without this check still has to be recovered.
+        if oldTable || newTable, let original = base, !ordinary, !replaying {
+            guard try unknownRows(original).isSubset(of:unknownRows(desired)) else { throw refusal }
+        }
         if !oldTable && !newTable {
-            if target == 1 { try verifyOptionalProject(base,desired,id:id) }
+            if target == 1 { try verifyOptionalProject(base,desired,id:id,ordinary:ordinary) }
             else if before != nil && minor(before) != 0 { throw refusal }
         } else if oldTable && newTable {
             guard before?["tableBaseVersion"] as? String == head["tableBaseVersion"] as? String else { throw refusal }
         } else if let original = base, minor(before) == 1 && target == 1 {
-            try verifyTableTransition(original,desired,id:id,promoting:newTable)
+            try verifyTableTransition(original,desired,id:id,promoting:newTable,ordinary:ordinary)
         } else if newTable {
             guard head["tableBaseVersion"] == nil, before == nil || minor(before) == 0 else { throw refusal }
         } else {
             guard before?["tableBaseVersion"] == nil, target == 0, let original = base,
-                  !containsOptionalRows(original) else { throw refusal }
+                  !containsOptionalRows(ordinary ? desired : original) else { throw refusal }
         }
     }
 
@@ -596,22 +602,23 @@ private enum AdditiveFile {
         }
     }
 
-    private static func verifyTableTransition(_ base: Data, _ desired: Data, id: String, promoting: Bool) throws {
+    private static func verifyTableTransition(_ base: Data, _ desired: Data, id: String, promoting: Bool, ordinary: Bool) throws {
         let old = base.split(separator:10,omittingEmptySubsequences:false)
         let next = desired.split(separator:10,omittingEmptySubsequences:false)
-        guard old.count == next.count, old.last?.isEmpty == true, next.last?.isEmpty == true,
+        guard old.last?.isEmpty == true, next.last?.isEmpty == true,
               let before = old.first, let after = next.first else { throw refusal }
         let a = try Record(Data(before)), b = try Record(Data(after))
         guard a.id == id, b.id == id, a.kind == "project", b.kind == "project" else { throw refusal }
         try requireWritable(a.values,path:"Project manifest")
         let table = promoting ? b : a, plain = promoting ? a : b
         guard supports(plain.values), plain.values["compatibleWith"] == nil,
-              table.values["tableBaseVersion"] as? String == "2.1" || (!promoting && containsOptionalRows(base)) else { throw refusal }
+              table.values["tableBaseVersion"] as? String == "2.1" || (!promoting && containsOptionalRows(desired)) else { throw refusal }
+        if ordinary { return try verifyOptionalProject(base,desired,id:id,ordinary:true) }
         var oldTokens = try fieldBytes(a.line), newTokens = try fieldBytes(b.line)
         for key in ["requires","readerRequires","tableBaseVersion"] {
             oldTokens.removeValue(forKey:key); newTokens.removeValue(forKey:key)
         }
-        guard oldTokens == newTokens else { throw refusal }
+        guard oldTokens == newTokens, old.count == next.count else { throw refusal }
         var changed = false
         for (left,right) in zip(old.dropFirst().dropLast(),next.dropFirst().dropLast()) where left != right {
             let first = try Record(Data(promoting ? left : right)), second = try Record(Data(promoting ? right : left))
@@ -626,7 +633,7 @@ private enum AdditiveFile {
         guard changed else { throw refusal }
     }
 
-    private static func verifyOptionalProject(_ base:Data?, _ desired:Data, id:String) throws {
+    private static func verifyOptionalProject(_ base:Data?, _ desired:Data, id:String, ordinary:Bool) throws {
         func parts(_ bytes:Data) throws -> (head:Record,rows:ArraySlice<Data>) {
             guard bytes.last == 10 else { throw refusal }
             let lines = bytes.split(separator:10,omittingEmptySubsequences:false).dropLast()
@@ -651,7 +658,6 @@ private enum AdditiveFile {
         guard next.head.id == id, next.head.kind == "project", minor(next.head.values) == 1 else { throw refusal }
         try requireWritable(next.head.values,path:"Project manifest")
         if base == desired { return } // An acknowledged manifest may already be installed.
-        let ordinary = try self.ordinary(base,desired)
         var old = RowReader(owner:id,lines:[])
         if let base = base {
             let prior = try parts(base)
@@ -1240,7 +1246,7 @@ final class FolderTransactions {
         guard let e = b[0..<n].firstIndex(of: 10) else { return nil }
         return decodeNativeHeader(Data(b[0..<e]))
     }
-    private func checkIdentity(_ id: String, plan: [Target], stage: FD?) throws {
+    private func checkIdentity(_ id: String, plan: [Target], stage: FD?, replaying: Bool = false) throws {
         let change = plan.first(where: { $0.path == manifest })
         if let file = try regular(tree.root,manifest) {
             guard let header = try Self.header(file), header["kind"] as? String == "project",
@@ -1255,9 +1261,9 @@ final class FolderTransactions {
             try AdditiveFile.requireWritable(header,path:manifest)
             let current = try regular(tree.root,manifest)
             let currentHeader = try current.flatMap { try Self.header($0) }
-            if minor == 1 || AdditiveFile.tableProfile(currentHeader) {
-                try AdditiveFile.verifyProjectWrite(try current?.read(folderCap),try file.read(folderCap),id:id)
-            } else if let current = current, !AdditiveFile.regular(try Self.header(current)) { throw AdditiveFile.refusal }
+            if minor == 1 || AdditiveFile.minor(currentHeader) == 1 {
+                try verifyManifest(try current?.read(folderCap),try file.read(folderCap),id:id,plan.map(\.path),replaying:replaying)
+            }
         }
         if let prior = projectID, prior != id { throw FolderFailure.conflict(manifest) }
     }
@@ -1319,14 +1325,17 @@ final class FolderTransactions {
         let data = try f.read(folderCap)
         return AdditiveProject(members:try membership(data,includeOpaque:true),minor:minor,hash:sha(data))
     }
-    // Whether a 2.1 project takes the 2.0 path. A member that is itself newer keeps its scoped edits.
-    private func ordinarySave(_ base: Data, _ desired: Data, _ paths: [String]) throws -> Bool {
+    // The one decision of a save: whether it takes the 2.0 path. A member that is itself newer keeps its scoped edits.
+    private func ordinarySave(_ base: Data?, _ desired: Data, _ paths: [String]) throws -> Bool {
         guard try AdditiveFile.ordinary(base,desired) else { return false }
         return try !paths.contains { path in
             guard Self.nativeOwner(path), let dir = try tree.parent(path),
                   let file = try regular(dir,(path as NSString).lastPathComponent) else { return false }
             return try !AdditiveFile.regular(Self.header(file))
         }
+    }
+    private func verifyManifest(_ base: Data?, _ desired: Data, id: String, _ paths: [String], replaying: Bool = false) throws {
+        try AdditiveFile.verifyProjectWrite(base,desired,id:id,ordinary:ordinarySave(base,desired,paths),replaying:replaying)
     }
     private func inputContext(_ id: String, _ request: [String:Any]) throws -> AdditiveProject? {
         guard let forward = try additiveProject(id) else { return nil }
@@ -1341,13 +1350,11 @@ final class FolderTransactions {
             else if let text = row["text"] as? String { desired = Data(text.utf8) }
             else { desired = (row["data"] as? String).flatMap { Data(base64Encoded:$0) } }
             guard let desired = desired else { return forward }
-            if AdditiveFile.tableProfile(nativeHeader(desired)) {
-                try AdditiveFile.verifyProjectWrite(base,desired,id:id)
-                return nil
-            }
             proposed = desired
         }
-        return try ordinarySave(base,proposed,plan.compactMap { $0["path"] as? String }) ? nil : forward
+        let paths = plan.compactMap { $0["path"] as? String }
+        if AdditiveFile.tableProfile(nativeHeader(proposed)) { try verifyManifest(base,proposed,id:id,paths); return nil }
+        return try ordinarySave(base,proposed,paths) ? nil : forward
     }
     private func oldMembership() throws -> [String:Member] {
         guard let f = try regular(tree.root,manifest) else { return [:] }
@@ -1694,9 +1701,9 @@ final class FolderTransactions {
             }
             if t.path == manifest, let proposed = data {
                 let currentHeader = try current.flatMap { try Self.header($0.file) }
-                if AdditiveFile.minor(nativeHeader(proposed)) == 1 || AdditiveFile.tableProfile(currentHeader) {
+                if AdditiveFile.minor(nativeHeader(proposed)) == 1 || AdditiveFile.minor(currentHeader) == 1 {
                     let base = try current?.bytes ?? current?.file.read(folderCap)
-                    try AdditiveFile.verifyProjectWrite(base,proposed,id:project)
+                    try verifyManifest(base,proposed,id:project,placeholders.map(\.path))
                 }
             }
             if let pinned = immutableDigest(t.path), let value = desired, value.sha256 != pinned { throw FolderFailure.conflict(t.path) }
@@ -1867,7 +1874,6 @@ final class FolderTransactions {
                 guard manifestEdit == nil || installed == manifestEdit?.expected || installed == manifestEdit?.desired?.sha256 else {
                     throw FolderFailure.conflict(manifest)
                 }
-                try AdditiveFile.verifyProjectWrite(old,next,id:project)
                 scoped = false
             } else if let next = next, try ordinarySave(old,next,plan.map(\.path)) { scoped = false }
         }
@@ -1879,7 +1885,6 @@ final class FolderTransactions {
                       else { throw AdditiveFile.refusal }
                 let old = try current.read(folderCap), hash = sha(old), next = try staged.read(folderCap)
                 guard hash == expected || hash == desired.sha256 else { throw FolderFailure.conflict(manifest) }
-                try AdditiveFile.verifyProjectWrite(old,next,id:project)
                 if expected != desired.sha256 { nextRoot = next }
             }
             for target in plan where target.path != manifest {
@@ -1972,7 +1977,12 @@ final class FolderTransactions {
         do {
             let descriptor = try Descriptor.decode(file.read(descriptorCap),manifest:manifest)
             guard let stage = try directory(j,descriptor.transaction) else { throw FolderFailure("Missing staged transaction.") }
-            try checkIdentity(descriptor.projectId,plan:descriptor.plan,stage:stage)
+            // An outside change is a conflict to review, whatever a check of the now mixed files would say.
+            for t in descriptor.plan {
+                let found = try occupant(t,plan:descriptor.plan)?.state
+                guard found == t.desired || found?.sha256 == t.expected else { throw FolderFailure.conflict(t.path) }
+            }
+            try checkIdentity(descriptor.projectId,plan:descriptor.plan,stage:stage,replaying:true)
             var verified = Set<String>()
             for t in descriptor.plan {
                 guard let d = t.desired, verified.insert(d.sha256).inserted else { continue }
@@ -2394,10 +2404,11 @@ extension FolderTransactions {
                 if current != nil || desired != nil { plan.append(Target(path:t.path,expected:current?.state.sha256,desired:desired)) }
             }
             guard hadConflict else { throw FolderFailure("The competing versions have changed. Refresh the conflict review.") }
-            if plan.isEmpty {
+            if plan.allSatisfy({ $0.expected != nil && $0.expected == $0.desired?.sha256 }) {
+                // Every choice is the file on disk: nothing is overwritten, whatever the manifest now holds.
                 guard let m = try regular(tree.root,manifest) else { throw folderBad }
                 let v = try m.digest(); try preserve(m,value:v,in:stage)
-                plan.append(Target(path:manifest,expected:v.sha256,desired:v))
+                plan = [Target(path:manifest,expected:v.sha256,desired:v)]
             }
             let d = Descriptor(projectId:old.projectId,transaction:newID,plan:plan)
             try d.validateOrder(manifest:manifest)

@@ -301,8 +301,8 @@ globalThis.WaffleMCPFolderSave = (() => {
         for (const field of metadataFields) metadata[field] = after[field];
         edits = M.manifestEdits(root, metadata, {revisionPacks});
       }
-      if (additive && !tableTransition) {
-        if (edits.header || edits.put.some(row => !F.isOptionalManifestKind(row.kind)) ||
+      if (additive) { // beside an unknown row, a first or last table changes nothing else in the manifest
+        if (tableTransition ? metadataFields.size : edits.header || edits.put.some(row => !F.isOptionalManifestKind(row.kind)) ||
             edits.remove.some(id => !F.isOptionalManifestKind(root.get(id)?.kind))) throw readOnly();
       }
       if (membershipChanged) {

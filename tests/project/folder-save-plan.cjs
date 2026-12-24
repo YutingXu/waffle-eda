@@ -12,11 +12,12 @@ require("../support/native-cad.cjs");
 for (const name of ["zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive",
   "browser-project", "folder-project-engine", "folder-project"]) require(paths.appFileFrom(app, name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, E = WaffleFolderProjectEngine;
-const utf8 = value => new TextEncoder().encode(value), attachment = p => p.startsWith("assets/"), owner = p => /\.(wsch|wpcb|wlib|wdraw|wpanel)$/.test(p);
+const utf8 = value => new TextEncoder().encode(value), attachment = p => /^(assets|models)\//.test(p), owner = p => /\.(wsch|wpcb|wlib|wdraw|wpanel)$/.test(p);
 
 function checkOrder(plan, manifest, what) {
   const at = plan.map(row => row.path), lastAttachment = at.findLastIndex(attachment), firstOwner = at.findIndex(owner);
   assert.ok(lastAttachment >= 0 && firstOwner >= 0, what + " has attachments and owners");
+  for (const folder of ["assets/", "models/"]) assert.ok(at.some(p => p.startsWith(folder)), what + " has a file under " + folder);
   assert.ok(lastAttachment < firstOwner, what + " installs " + at[lastAttachment] + " before " + at[firstOwner]);
   assert.equal(at.at(-1), manifest, what + " installs the manifest last");
   assert.equal(new Set(at).size, at.length);

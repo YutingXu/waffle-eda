@@ -182,6 +182,9 @@ namespace Waffle.Windows
                     }
                 }
                 disk.SyncParent(disk.Active);
+                // An outside change is a conflict to review, whatever a check of the now mixed files would say.
+                foreach (var e in active.Plan)
+                    if (Current(e, active) is var hash && hash != e.Expected && hash != e.Desired) throw new FolderConflict(e.Path);
                 Apply(active); projectId = active.ProjectId;
             }
             catch (Exception e) { Failure(e); throw; }
@@ -645,7 +648,7 @@ namespace Waffle.Windows
         {
             state = "applying";
             for (int i = 0; i < d.Plan.Count; i++) VerifyStaged(d, d.Plan[i]);
-            if (standalone) CheckStandalone(d); else CheckInstallCompatibility(d);
+            if (standalone) CheckStandalone(d); else CheckInstallCompatibility(d, true);
             for (int i = 0; i < d.Plan.Count; i++)
             {
                 var e = d.Plan[i]; checkpoint("before-install:" + i);

@@ -185,6 +185,8 @@ def run_case(case, cmd, names, scratch):
                 (case_dir / rel).mkdir(exist_ok=True)
             else:
                 (case_dir / rel).write_text(text, encoding="utf-8")
+        for private in case_dir.glob("*/.waffle/**/"):  # a journal is its user's alone, as the hosts create it
+            private.chmod(0o700)
         for step in case["steps"]:
             failure = run_step(cmd, names, case_dir, step)
             if failure:

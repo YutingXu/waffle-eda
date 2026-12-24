@@ -926,10 +926,11 @@ class FolderTests(unittest.TestCase):
     def test_recognized_optional_records_leave_ordinary_edits_writable(self):
         """A 2.1 manifest whose every row is known saves as a 2.0 one does; a row of an unknown kind keeps the guard."""
         metadata = ROOT / "tests/fixtures/format-2/butter-project-metadata/Project Metadata.waffle"
+        table = next((ROOT / "tests/fixtures/format-2/butter-table-query").glob("*.wsch"))
         known = [row for row in metadata.read_bytes().splitlines(keepends=True) if json.loads(row)["kind"] == "savedQuery"]
         script = node_preload("format-2-closure", "proposal") + """
           const fs = require('fs'), path = require('path');
-          const [manifest, change] = process.argv.slice(1);
+          const [manifest, change, tables] = process.argv.slice(1);
           const F = WaffleFormat2, M = WaffleFormat2Model;
           const read = name => fs.readFileSync(path.join(path.dirname(manifest), name));
           const root = M.parse(fs.readFileSync(manifest), {kind:'project'}), saved = M.manifest(root);
@@ -942,7 +943,9 @@ class FolderTests(unittest.TestCase):
           if (change === 'rename') sheet.name = 'Renamed';
           if (change === 'sheet') after.documents.push({...structuredClone(sheet), id:'01952010-a000-7000-8000-0000000000aa', name:'Output', items:[]});
           if (change === 'part') after.library.push({...structuredClone(after.library[0]), id:'second-part'});
-          if (change === 'setting') after.netClasses = [{id:'01952010-a000-7000-8000-0000000000bb', name:'Power', nets:[]}];
+          if (change === 'setting' || change === 'table-setting') after.netClasses = [{id:'01952010-a000-7000-8000-0000000000bb', name:'Power', nets:[]}];
+          if (change === 'table-query') after.savedQueries = after.savedQueries.map(query => ({...query, name:'Renamed'}));
+          if (change.startsWith('table')) sheet.items.push(M.document(M.parse(fs.readFileSync(tables)), {name:'Table'}).items.find(item => item.widget));
           WaffleFormat2Closure.verify(root, read).then(({sha256, members}) => {
             const packet = WaffleProposal.build(before,after,{source_sha256:sha256,allowV1:false}).proposal;
             packet.format2_base = {project_id:root.header.id,manifest_sha256:F.sha256(F.serialize(root)),members:members.map(({path,sha256}) => [path,sha256])};
@@ -955,7 +958,7 @@ class FolderTests(unittest.TestCase):
             manifest = folder / self.manifest.name
             with_rows(manifest, *known, *([UNKNOWN_ROW] if guarded else []))
             before = self.authored(folder)
-            (folder / "edit.waffle-ai").write_bytes(subprocess.check_output(["node", "-e", script, str(manifest), change]))
+            (folder / "edit.waffle-ai").write_bytes(subprocess.check_output(["node", "-e", script, str(manifest), change, str(table)]))
             with MCP(manifest, self.env, "--allow-write") as connection:
                 review = connection.tool("apply_proposal", {"file": "edit.waffle-ai"})
                 args = {"file": "edit.waffle-ai", "mode": "write", "proposal_sha256": review["proposal_sha256"],
@@ -966,10 +969,11 @@ class FolderTests(unittest.TestCase):
                     return
                 connection.tool("apply_proposal", args)
             self.assertNotEqual(self.authored(folder), before)
-            self.assertIn(known[0], manifest.read_bytes().splitlines(keepends=True))
+            if change != "table-query":
+                self.assertIn(known[0], manifest.read_bytes().splitlines(keepends=True))
             self.assertTrue(self.cli(manifest, "project_summary")["file_revision"])
 
-        cases = [(change, guarded) for change in ("rename", "sheet", "part", "setting") for guarded in (False, True)]
+        cases = [(change, guarded) for change in ("rename", "sheet", "part", "setting", "table-setting", "table-query") for guarded in (False, True)]
         with ThreadPoolExecutor(4) as pool:
             runs = [(case, pool.submit(check, *case)) for case in cases]
         for case, run in runs:

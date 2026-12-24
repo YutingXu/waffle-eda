@@ -204,8 +204,9 @@ namespace Waffle.Windows
                 if (!Digest.Same(bytes, descriptor.Encode())) throw Invalid("noncanonical journal");
                 return descriptor;
             }
-            // A save cut short must never leave a file naming an attachment the folder lacks. Only new saves are held
-            // to this: a journal that an earlier version published in another order still has to be recovered.
+            // Images and PDFs (assets/) go in before the files that name them, so a save cut short leaves none missing. The
+            // app orders 3D models (models/) the same way; no host checks that. Only new saves are held to this: a journal
+            // that an earlier version published in another order still has to be recovered.
             internal void CheckAttachmentOrder(string manifest)
             {
                 bool owner = false;

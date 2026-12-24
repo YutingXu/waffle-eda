@@ -95,34 +95,6 @@ namespace Waffle.Windows
             disk.SyncParent(file);
         }
 
-        // The reviewed choices follow the rule of a first save: the manifest that will be installed decides it.
-        void CheckResolution(WriteScope scope, Descriptor prior, Dictionary<string, string> current, Dictionary<string, byte[]> desired)
-        {
-            byte[] External(Entry e) => current[e.Path] == null ? null : disk.Read(e.Path);
-            if (scope.Minor == 1)
-            {
-                var saved = disk.Read(Manifest);
-                if (OrdinarySave(saved, desired.TryGetValue(Manifest, out var chosen) ? chosen : saved, prior.ProjectId, prior.Plan.Select(e => e.Path)))
-                    scope.Minor = 0;
-            }
-            foreach (var e in prior.Plan)
-            {
-                var external = External(e);
-                desired.TryGetValue(e.Path, out var data);
-                if (e.Path == Manifest && scope.Minor <= 1 && data != null && FolderFormat.Minor(First(data)) == 1)
-                    FolderAdditive.VerifyProjectWrite(external, data, prior.ProjectId, Manifest);
-                else if (scope.Minor > 0) VerifyOwner(scope, prior.ProjectId, e, external, data);
-                else if (!Auxiliary(e.Path) && (e.Path == Manifest || FolderFormat.MemberKind(e.Path) != null))
-                {
-                    if (external != null) FolderAdditive.RequireWritable(First(external), e.Path);
-                    if (data == null) continue;
-                    var header = First(data);
-                    FolderAdditive.RequireWritable(header, e.Path);
-                    if (!FolderAdditive.RegularVersion(header)) throw FolderAdditive.Refused();
-                }
-            }
-        }
-
         internal object Resolve(Map request, out Action apply)
         {
             apply = null;
@@ -183,25 +155,27 @@ namespace Waffle.Windows
                         replacement.Plan.Add(next); desired.Add(e.Path, data);
                     }
                     if (!found) throw new HostError("The competing versions changed. Refresh the conflict review.");
-                    CheckResolution(scope, prior, current, desired);
-                    if (replacement.Plan.Count == 0)
+                    if (replacement.Plan.All(e => e.Expected == e.Desired))
                     {
+                        // Every choice is the file on disk: nothing is overwritten, whatever the manifest now holds.
+                        replacement.Plan.Clear(); desired.Clear();
                         byte[] manifest = disk.Read(Manifest) ?? throw FolderFormat.Invalid("resolution manifest");
                         string hash = FolderFormat.Sha(manifest);
                         replacement.Plan.Add(new Entry { Path = Manifest, Expected = hash, Desired = hash, Length = manifest.Length });
                         desired.Add(Manifest, manifest);
                     }
                     replacement.CheckNames(Manifest);
-                    Preserve(archive, FolderFormat.Sha(original), original);
-                    foreach (var e in prior.Plan)
-                    {
-                        if (current[e.Path] != null) Preserve(archive, current[e.Path], disk.Read(e.Path));
-                        if (e.Desired != null) Preserve(archive, e.Desired, disk.Read(Payload(prior, e)));
-                    }
                     checkpoint("before-stage");
                     Action verify = () =>
                     {
                         VerifyScope(scope);
+                        CheckInstallCompatibility(replacement, false);
+                        Preserve(archive, FolderFormat.Sha(original), original);
+                        foreach (var e in prior.Plan)
+                        {
+                            if (current[e.Path] != null) Preserve(archive, current[e.Path], disk.Read(e.Path));
+                            if (e.Desired != null) Preserve(archive, e.Desired, disk.Read(Payload(prior, e)));
+                        }
                         foreach (var e in prior.Plan) if (Current(e, prior) != current[e.Path]) throw new FolderConflict(e.Path);
                         if (!Digest.Same(original, disk.Read(disk.Active, FolderFormat.MaxDescriptor))) throw FolderFormat.Invalid("changed recovery descriptor");
                     };

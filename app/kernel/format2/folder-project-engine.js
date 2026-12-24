@@ -616,10 +616,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
       }
       return {project:root.project};
     }
-    // The order every folder host installs a new project in: attachments, then the files that name them, then the
-    // manifest. A save that is interrupted then never leaves a file naming an attachment the folder lacks.
+    // The order every folder host installs a new project in: images, PDFs and 3D models, then the files that name them,
+    // then the manifest. A save that is interrupted then never leaves a file naming an attachment the folder lacks.
     function installOrder(rows, manifestPath) {
-      const place = ({path}) => path === manifestPath ? 2 : path.startsWith("assets/") ? 0 : 1;
+      const place = ({path}) => path === manifestPath ? 2 : /^(assets|models)\//.test(path) ? 0 : 1;
       return rows.slice().sort((a,b) => place(a) - place(b));
     }
     function copyPlan({files,plan,original,manifest:target}) {
