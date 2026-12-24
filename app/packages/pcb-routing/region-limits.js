@@ -17,11 +17,12 @@ globalThis.WaffleRegionLimits = (() => {
     const stack = board?.stackup;
     if (!stack?.regions?.length && !stack?.bends?.length) return null;
     const resolved = globalThis.WaffleStackup.regionsResolved(board, defs);
-    if (!cache.has(resolved)) cache.set(resolved, build(resolved, globalThis.WaffleStackup.copperLayers(board, defs)));
+    if (!cache.has(resolved)) cache.set(resolved, build(resolved, board, defs));
     return cache.get(resolved);
   }
 
-  function build(resolved, copper) {
+  function build(resolved, board, defs) {
+    const copper = globalThis.WaffleStackup.copperLayers(board, defs);
     const index = globalThis.WafflePCBAppearance.index, {inRing, pointSegmentDistanceSquared} = globalThis.WaffleGeometry;
     const {regions, bends} = resolved;
     const lacking = regions.map(r => copper.filter(layer => !r.copperIndex.has(index(layer))));
@@ -53,6 +54,14 @@ globalThis.WaffleRegionLimits = (() => {
     function denial(layer, at) {
       const area = tracks.find(t => t.points.length > 2 && t.layers.includes(layer) && distance(t.points, at[0], at[1]) < CLEAR);
       return area ? "Layer " + layer + " does not exist in board region " + area.region + "." : "";
+    }
+    // The first such reason along a path, in its order: a region it crosses lacks `layer`.
+    function denialAlong(layer, points) {
+      for (const {a, b} of globalThis.WaffleRigidFlex.piecesAlong(board, points, defs) || []) {
+        const why = denial(layer, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+        if (why) return why;
+      }
+      return "";
     }
     // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, why}]. Its
     // land (hole: its hole) keeps r from points. ask(type, subject) gives the design rule for a subject.
@@ -88,7 +97,7 @@ globalThis.WaffleRegionLimits = (() => {
           if (mask[j * nx + i] !== value && distance(z.points, x0 + i * pitch, y0 + j * pitch) < reach) mask[j * nx + i] = value;
       }
     }
-    return Object.freeze({tracks, denial, vias, viaDenial, stamp});
+    return Object.freeze({tracks, denial, denialAlong, vias, viaDenial, stamp});
   }
   return Object.freeze({GAP, CLEAR, of});
 })();

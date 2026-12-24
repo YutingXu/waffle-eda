@@ -2239,7 +2239,9 @@ globalThis.WaffleDiff = (() => {
   }
   function stackupDiff(a, b, o, push, m) {
     const sa = a.stackup, sb = b.stackup;
-    if (same(sa, sb, o)) return;
+    // A bend's angle is a fold: half a turn up and half a turn down differ, though they are one orientation.
+    const folds = st => Array.isArray(st?.bends) ? st.bends.map(b => b?.angle) : [];
+    if (same(sa, sb, o) && same(folds(sa), folds(sb), o)) return;
     const la = Array.isArray(sa?.layers) ? sa.layers : [], lb = Array.isArray(sb?.layers) ? sb.layers : [];
     const copper = l => l.filter(x => /copper|signal|plane/i.test(x.type || x.kind || "") || /^(Top|Bottom|Inner)/.test(x.name || "")).length;
     const bits = [];

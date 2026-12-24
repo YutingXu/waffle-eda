@@ -539,15 +539,24 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert.deepEqual([whole.doc.stackup.main,whole.doc.stackup.regions,whole.doc.stackup.substacks,whole.doc.stackup.bends.length],[{name:"Tail",flex:true},undefined,undefined,1]);
 
   // The exact Altium copy re-reads its source the way the board was imported, before and after this reader.
-  const file=CFB.utils.cfb_new();
-  for(const [key,data] of r.streams)CFB.utils.cfb_add(file,"/"+key.replace("board6/data","Board6/Data").replace("nets6/data","Nets6/Data").replace("boardregions/data","BoardRegions/Data").replace("boardregions/header","BoardRegions/Header"),data);
-  const bytes=Buffer.from(CFB.write(file,{type:"buffer"}));
+  const pack=streams=>{
+    const file=CFB.utils.cfb_new();
+    for(const [key,data] of streams)CFB.utils.cfb_add(file,"/"+key.replace("board6/data","Board6/Data").replace("nets6/data","Nets6/Data").replace("boardregions/data","BoardRegions/Data").replace("boardregions/header","BoardRegions/Header"),data);
+    return Buffer.from(CFB.write(file,{type:"buffer"}));
+  };
+  const bytes=pack(r.streams);
   for(const rigidFlex of [true,false]){
     const p=project(WaffleIO.read("Flex.PcbDoc",bytes)),d=p.documents[0];
     if(!rigidFlex){d.stackup=A.clone(older.doc.stackup);delete d.sourceFlexVersion;}
     const saved=JSON.parse(JSON.stringify(p));A.validate(saved);
     assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(saved.documents[0],saved.library,bytes).bytes),bytes);
     if(rigidFlex){saved.documents[0].stackup.bends[0].angle=5;assert.throws(()=>WaffleSourceCopy.prepare(saved.documents[0],saved.library,bytes),/stackup/i);}
+  }
+  // Half a turn up and half a turn down are one orientation and two folds.
+  {
+    const half=pack(load([left,tail([bend(0,"1.8E2",mm(2),1,mm(12),0,mm(12),mm(10))])]).streams),p=project(WaffleIO.read("Flex.PcbDoc",half)),row=p.documents[0].stackup.bends[0];
+    assert.equal(row.angle,180);WaffleSourceCopy.prepare(p.documents[0],p.library,half);
+    row.angle=-180;assert.throws(()=>WaffleSourceCopy.prepare(p.documents[0],p.library,half),/stackup/i);
   }
 
   // The ASCII form carries the same fields. A region without its outline is named with its bends.
