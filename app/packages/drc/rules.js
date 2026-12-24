@@ -1879,7 +1879,7 @@ globalThis.WaffleRules = (() => {
         const ring=base.plated&&i.drill<size-EPS
           ?axis.length===2?slotRing(axis,i.drill/2,lands,parent):(size-i.drill)/2
           :null;
-        geo.holes.push(feature({...base,ck:"hole",item:i,ring,
+        geo.holes.push(feature({...base,span:WaffleLayers.holeSpan(i,parent)??sp,ck:"hole",item:i,ring,
           what:"Pad",...(parent?{padIndex:slot,padCount}:null)},axis,i.drill/2));
       }
       if(!net&&widths.some(w=>!i.drill||i.drill<w-EPS))geo.unassigned++;

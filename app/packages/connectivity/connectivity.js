@@ -573,8 +573,8 @@ globalThis.WaffleConnectivity = (() => {
         }
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
-      // (every field a pass sets later, so that entities share one shape)
-      const entity={key,id,label,net,kind:i.kind,anchors:null,k:0,pin:undefined,twin:false,tie:null,fs:null,g:null,n:0,m:null,v:null};
+      // (every field a pass sets later, so that entities share one shape; pin: the land of an unplated hole, terminals())
+      const entity={key,id,label,net,kind:i.kind,anchors:null,k:0,pin:i.kind==="pad"&&i.plated===false&&i.drill>0?key:undefined,twin:false,tie:null,fs:null,g:null,n:0,m:null,v:null};
       entity.anchors=points.map((at,n)=>new Anchor(entity,[at[0],at[1]],n));
       entities.push(entity);
       if(!net)b.unassigned++;

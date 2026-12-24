@@ -1053,8 +1053,10 @@ globalThis.WaffleRouter = (() => {
         else for(const ring of land.shape==="custom"&&!convex(core)?globalThis.Waffle.triangulateRing(core):[core])
           addPolygon(W,o,ring,r,first,last,rec.net);
       }
-      if(W.holes&&it.drill>0)addCapsule(W,o,...c,...c,it.drill/2,lo,hi,HOLE);
-      if(it.drill>0&&declared!=="Multi")addCapsule(W,o,...c,...c,it.drill/2,0,127,rec.net);
+      const through=WaffleLayers.holeSpan(it,parent);
+      if(W.holes&&through)addCapsule(W,o,...c,...c,it.drill/2,...through,HOLE);
+      // (The barrel of a pad with its land on one layer is copper of its net on the others.)
+      if(through&&declared!=="Multi")addCapsule(W,o,...c,...c,it.drill/2,...through,rec.net);
       return finish();
     }
     return finish();

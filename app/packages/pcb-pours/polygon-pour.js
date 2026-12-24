@@ -21,7 +21,7 @@ if (!globalThis.WaffleCopper && typeof importScripts === "function") importScrip
 // most 2^24, so every orientation product is exact in a double.
 globalThis.WafflePolygonPour=(()=>{
   const ALTIUM_UNIT=.00000254,TAU=Math.PI*2,LIMIT=1.6e7,SAFE=2e-5,TRACK_CHORD_ERROR=.001;
-  const ARC_STAMP="resolved arc centerline";
+  const ARC_STAMP="resolved arc centerline",HOLE_STAMP="hole through every layer";
   const COPPER=/^(?:Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const now=()=>globalThis.performance?.now?.()??Date.now();
   const own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k);
@@ -3386,8 +3386,13 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(!full){out.push(cx+r*Math.cos(a0+sweep),cy+r*Math.sin(a0+sweep));if(av)tagRun(av,-1,1);}
   }
+  // A drilled pad with its land on one copper layer: a pour on another layer meets its hole alone, as it does
+  // that of a pad on Multi whose land was removed there.
+  const oneLand=p=>p.kind!=="via"&&WaffleLayers.index(p.layer)>=0&&WaffleLayers.holeSpan(p)!==null;
+  // Whether a pad or via on the layer `named` (WaffleLayers.padLayer) has a land or a hole for a pour on `layer`.
+  const reachesLayer=(p,named,layer)=>WaffleLayers.onLayer(named,layer,p)||oneLand(p);
   function padOnLayer(p,parent,layer){
-    const L=WaffleResolvedLand,source=L.geometry(p,layer),via=p.kind==="via";
+    const L=WaffleResolvedLand,source=oneLand(p)&&p.layer!==layer?null:L.geometry(p,layer),via=p.kind==="via";
     const nominal=p.drill>0?L.place(p,parent):null;
     let land=source;
     if(!land){
@@ -3686,6 +3691,7 @@ globalThis.WafflePolygonPour=(()=>{
     const otherSub=(ck,net,item,parent,at,core,radius,physicalKind)=>{
       const o=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at);
       o.ck=ck;o.net=net;
+      if(ck==="hole")o.span=WaffleLayers.holeSpan(o.item,parent)??o.span;
       if(core?.length)Object.assign(o,K.feature({},core,radius));
       return o;
     };
@@ -4156,11 +4162,11 @@ globalThis.WafflePolygonPour=(()=>{
   // reads only its layer's list, so a board of many layers is not read whole once a pour. An item is
   // listed for a layer exactly when prepareSteps' own first test would let it through there: a track,
   // graphic or label on the layer; a track or graphic on a keep-out layer (every layer); a via or pad
-  // the appearance module places on the layer; a cutout polygon on the layer or on Multi; a part with
+  // with a land or a hole on the layer (reachesLayer); a cutout polygon on the layer or on Multi; a part with
   // such a pad, or a footprint shape on the layer, on a keep-out layer or a Multi cutout.
   const keepoutLayer=l=>/^keep-?out/i.test(l||"");
   function itemsByLayer(doc,defs){
-    const by=new Map(),{padLayer,onLayer}=WaffleLayers;
+    const by=new Map(),{padLayer}=WaffleLayers;
     for(const i of doc.items||[])if(i.kind==="polygon"&&!i.cutout&&!by.has(i.layer))by.set(i.layer,[]);
     const layers=[...by.keys()],lists=layers.map(l=>by.get(l)),n=layers.length,on=new Uint8Array(n);
     for(const i of doc.items||[]){
@@ -4168,13 +4174,13 @@ globalThis.WafflePolygonPour=(()=>{
       switch(i.kind){
         case "track":case "graphic":if(keepoutLayer(i.layer))all=true;else{by.get(i.layer)?.push(i);continue;}break;
         case "label":by.get(i.layer)?.push(i);continue;
-        case "via":case "pad":{const l=padLayer(null,i);for(let k=0;k<n;k++)if(onLayer(l,layers[k],i))lists[k].push(i);continue;}
+        case "via":case "pad":{const l=padLayer(null,i);for(let k=0;k<n;k++)if(reachesLayer(i,l,layers[k]))lists[k].push(i);continue;}
         case "polygon":if(i.cutout){if(i.layer==="Multi")all=true;else by.get(i.layer)?.push(i);}break;
         case "part":{
           const fp=partFp(defs,i,doc);if(!fp)continue;
           for(const p of fp.pads||[]){
             const q={...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},l=padLayer(i,q);
-            for(let k=0;k<n;k++)if(!on[k]&&onLayer(l,layers[k],q))on[k]=1;
+            for(let k=0;k<n;k++)if(!on[k]&&reachesLayer(q,l,layers[k]))on[k]=1;
           }
           for(const sh of fp.shapes||[]){
             const l=sh.layer||(sh.style==="package"?"Mechanical":sh.style==="silk"?"Silk":i.layer||"Top");
@@ -4528,8 +4534,7 @@ globalThis.WafflePolygonPour=(()=>{
       else obstacle(pc.core,pc.radius,c);
     }
     function pad(p,parent,link,index){
-      const {padLayer,onLayer}=WaffleLayers,layerName=padLayer(parent,p);
-      if(!onLayer(layerName,layer,p))return;
+      if(!reachesLayer(p,WaffleLayers.padLayer(parent,p),layer))return;
       let pc=runLand(options.byLayer?.memo,p,parent,layer,index);if(!pc)return;
       const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
       if(!near(clipBox([...pc.center,...pc.center],extent)))return;
@@ -7373,6 +7378,7 @@ globalThis.WafflePolygonPour=(()=>{
 
       q.value(g?.shapes || []);
       if(g?.shapes?.some(s=>s.kind==="path"&&!s.fill&&s.arc?.kind==="arc"&&Waffle.pathArc(s)))q.value(ARC_STAMP);
+      if(pads.some(oneLand))q.value(HOLE_STAMP);
       fps.set(g,q.words());
     }
     return fps.get(g);
@@ -7582,6 +7588,8 @@ globalThis.WafflePolygonPour=(()=>{
           const h=fastHasher(projectPrecision);
           for(const f of geometryFields)if(i[f]!==undefined){h.value(f);h.value(i[f]);}
           if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i))h.value(ARC_STAMP);
+          // (Copper filled before a pour on another layer cleared such a pad's hole needs a fill.)
+          if(i.kind==="pad"&&oneLand(i))h.value(HOLE_STAMP);
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
           if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(i,entry);}
