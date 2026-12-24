@@ -2069,7 +2069,8 @@
     if(!edit(()=>WaffleRouter.apply(doc(),plan,touched),undefined,touched))return "";
     globalThis.WaffleRouteFeel?.committed(plan,pre);plan.applied?.();
     const meta=plan.lengthP!=null?" · "+len(plan.lengthP)+" (skew "+len(Math.abs(plan.skew||0))+")":plan.length?" · "+len(plan.length):"";
-    const text=plan.message||(tool==="route-diffpair"?"Differential pair placed":"Track placed")+meta;
+    const bend=globalThis.WaffleRouteFeel?.bendNote([...plan.add||[],...touched]);
+    const text=(plan.message||(tool==="route-diffpair"?"Differential pair placed":"Track placed")+meta)+(bend?" · "+bend:"");
     return info(lost?text+". Part of the route no longer fits: the board changed meanwhile.":text);
   }
   function dropRoute(){routeSession.cancel();routeSession=null;routePreview=null;routePointer=null;draw();return "";}
@@ -3250,7 +3251,7 @@
         const plan=d.reroute.commit();
         const touched=[];
         if(plan.modify.length||plan.add.length||plan.remove.length)WaffleRouter.apply(doc(),plan,touched);
-        d.routing=plan.message;
+        d.routing=[plan.message,globalThis.WaffleRouteFeel?.bendNote([...plan.add,...touched])].filter(Boolean).join(" · ");
         return touched;
       }catch(error){info(d.routing=error.message);return false;}
     }
