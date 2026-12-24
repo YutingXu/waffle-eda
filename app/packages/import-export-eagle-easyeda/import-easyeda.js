@@ -648,13 +648,13 @@ globalThis.WaffleEasyEDAImport = (() => {
     }
     const masks = stack.layers.filter(l => l.type === "Solder Mask");
     for (const [i, side] of ["Top mask", "Bottom mask"].entries()) { const m = phys.find(p => p.layer === side && p.mm > 0); if (m) put(masks[i], m); }
+    for (const r of rows) if (r[0] === "LAYER_PHYS") used(r.fidelity, null, "Thickness, material and dielectric constant kept in the layer stack.");
     return stack;
   }
-  function proBoard(name, rows, library, notes, defs, evidence) {
-    const doc = A.sheet("pcb", F().stem(name));
-    doc.sourceName = name; doc.sourceEncoding = "easyeda-pro";
-    const mm = p => [r4(p[0] * MIL), r4(-p[1] * MIL)], names = new Map(), edges = [], minor = minorNum(notes);
-    const outlineRecords = evidence && [], titles = new Map(), stiffeners = new Map();
+  // A board's layer table: {names: id -> native layer, titles: id -> the file's name of a stiffener layer or one of
+  // the designer's own, flexLayers: a stiffener layer is in use}.
+  function proLayers(rows) {
+    const names = new Map(), titles = new Map();
     let flexLayers = false;
     for (const r of rows) if (r[0] === "LAYER") {
       const id = +r[1], s = String(r[2] || r[3] || "").toUpperCase();
@@ -668,6 +668,14 @@ globalThis.WaffleEasyEDAImport = (() => {
         used(r.fidelity, null, "Kept as a drawing layer under its name when something is drawn on it; source styling omitted.");
       }
     }
+    return {names, titles, flexLayers};
+  }
+  function proBoard(name, rows, library, notes, defs, evidence) {
+    const doc = A.sheet("pcb", F().stem(name));
+    doc.sourceName = name; doc.sourceEncoding = "easyeda-pro";
+    const mm = p => [r4(p[0] * MIL), r4(-p[1] * MIL)], edges = [], minor = minorNum(notes);
+    const outlineRecords = evidence && [], stiffeners = new Map();
+    const {names, titles, flexLayers} = proLayers(rows);
     const own = F().ownLayers(id => titles.get(id));
     const layerOf = id => proLayer(id, names) || (titles.has(+id) ? own.key(+id) : null);
     const parts = new Map(), attrs = [], padNets = [];
@@ -798,10 +806,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     }
     finishOutline(doc, edges, outlineRecords, notes);
     const stack = proStack(rows, names);
-    if (stack) {
-      doc.stackup = stack;
-      for (const r of rows) if (r[0] === "LAYER_PHYS") used(r.fidelity, null, "Thickness, material and dielectric constant kept in the layer stack.");
-    } else notes.add(ASSUMED);
+    if (stack) doc.stackup = stack; else notes.add(ASSUMED);
     own.name(doc);
     if (stiffeners.size) notes.add("Stiffeners of the file: " + [...stiffeners].map(([what, n]) => what + (n > 1 ? " (" + n + ")" : "")).join(", "));
     if (flexLayers) notes.add("The board uses EasyEDA's stiffener layers, as a flexible board does, but the file does not say that it is flex. If it is, turn on Flex for the stack in the Layer Stack Manager and check the materials of its layers");

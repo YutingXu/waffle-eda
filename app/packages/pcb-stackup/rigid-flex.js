@@ -759,7 +759,8 @@ globalThis.WaffleRigidFlex = (() => {
   }
   // Called by WaffleRules.drc with api = {model (the resolved regions), geo, paths (copperPaths), active(type), first(type, o), flag(rule, v), notes}.
   const CONNECTOR = /^(J|P|CN|CON|X|FPC)\d/i;
-  const check = (doc, defs, api) => indexed(() => {
+  const check = (doc, defs, api) => indexed(() => checkBoard(doc, defs, api));
+  function checkBoard(doc, defs, api) {
     const R = api.model ?? regionsResolved(doc, defs);
     if (!R.flexBoard) return;
     const {geo, paths, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
@@ -992,7 +993,7 @@ globalThis.WaffleRigidFlex = (() => {
         if (g) flag(r, {id:e.id, title:e.label + " in " + g.name, detail:"Warning: " + (connector ? "connector" : e.pads.length + "-pad component") + " in flex without a " + back.toLowerCase() + " stiffener " + (through ? "under" : "behind") + " it", at:c, severity:"warning", warning:true});
       }
     }
-  });
+  }
 
   // ---------------------------------------------------------------- fabrication layers
   const flat = pts => pts.flatMap(p => [p[0], p[1]]);

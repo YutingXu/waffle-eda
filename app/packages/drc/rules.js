@@ -320,6 +320,9 @@ globalThis.WaffleRules = (() => {
   ]);
   const isCheckableType=t=>CHECKED.has(t)||t==="routingTopology";
   const CHECKABLE_TYPES=Object.freeze(ORDER.filter(isCheckableType));
+  // Does a check that runs the types `wants` names (all of them for a full check) ask for flex rules? Then its report
+  // also tells what they could not evaluate.
+  const flexAsked=wants=>CHECKABLE_TYPES.some(t=>TYPES[t].category==="Rigid-Flex"&&wants(t));
   const ALL_CHECK_TYPES=Object.freeze([...CHECKABLE_TYPES,...BUILTIN_CHECKS.map(c=>c.type)]);
   const CATEGORIES=["Electrical","Routing","Mask","Plane","Manufacturing","High Speed","Signal Integrity","Rigid-Flex","Placement"];
   const LEGACY=[["clearance","clearance","gap"],["width","trackWidth","min"],["viaStyle","viaDrill","holeMin"]];
@@ -3461,7 +3464,7 @@ globalThis.WaffleRules = (() => {
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},
     // The Rules and Constraints Editor (rules-editor.js) reads these too.
-    ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
+    ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,flexAsked,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn,
     // The Altium rule conversion (altium-rule-conversion.js) reads these too.
     MIL,TO_MM,TOPOLOGY,checkRule};
