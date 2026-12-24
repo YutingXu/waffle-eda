@@ -561,7 +561,7 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.deepEqual(shown("Waffle:MIX"), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad import keeps its own");
   assert.equal(children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:MIX"), "symbol").flatMap(u => children(u, "text")).length, 0, "its drawn names are written once, on the pins");
   const back = WaffleKiCadImport.readSheet(out.name, out.content).library.find(d => d.name === "MIX");
-  assert.deepEqual(back.symbol.shapes.filter(s => s.kicadPinName).map(s => s.text), ["B", "C"], "read back, the same names are drawn");
+  assert.deepEqual(A.shownPinText(back).map(t => [t.name, t.number]), [["", "1"], ["B", ""], ["C", "3"]], "read back, the same names and numbers are drawn");
   // KiCad shows pin names and numbers for a whole symbol, so a symbol that hides only some is reported.
   assert.ok(out.diagnostics.some(m => /hide only some of them/.test(m)));
   // A hidden pin shows nothing, so it does not decide whether the symbol shows its names.
