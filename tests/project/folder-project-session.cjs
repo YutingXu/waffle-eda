@@ -247,6 +247,94 @@ require("../support/async-suite.cjs")(async () => {
     } finally { globalThis.WaffleFormat2Model = model; await p.close(); }
   }
   {
+    // The undo store leaves the record of a board edit for later (undo-store.js recordLater). Whatever the session decides
+    // or captures has it recorded first; here nothing else does. edit(x) moves the first board's part and leaves its record;
+    // after(op, fn) runs fn between the worker's reply to op and what the session does with it.
+    const opened = async () => {
+      const disk = mock(), replies = new Map();
+      let waiting = null;
+      const settle = () => { const record = waiting; waiting = null; record?.(); };
+      const p = await C.open(disk.open,{host:disk.host,settle,workerFactory:() => {
+        const worker = workerFactory();
+        return {...worker,async run(op,...rest) {
+          const result = await worker.run(op,...rest), then = replies.get(op);
+          replies.delete(op); then?.();
+          return result;
+        }};
+      }});
+      const board = p.project.documents[0], path = disk.doc(1), part = () => board.items.find(item => item.id === "part-doc-1");
+      const edit = x => { settle(); const next = {...part(),x}; board.items[board.items.indexOf(part())] = next; waiting = () => p.record([{id:board.id,kind:board.kind,put:[next]}]); };
+      const written = bytes => codec.parse(bytes).get("part-doc-1").x;
+      const outside = async y => {
+        const file = codec.parse(disk.paths.get(path));
+        disk.paths.set(path,codec.serialize(codec.edit(file,{put:[{...file.get("part-doc-1"),y}]})));
+        await p.synchronize([path]);
+        await p.synchronize([]); // (a version refused for a late edit is read again)
+      };
+      return {disk,p,board,path,part,edit,written,outside,waits:() => !!waiting,after:(op,fn) => replies.set(op,fn),onDisk:() => written(disk.paths.get(path))};
+    };
+    const using = async run => { const w = await opened(); try { await run(w); } finally { await w.p.close(); } };
+    await using(async ({p,board,edit,waits,onDisk,disk}) => {
+      edit(1);
+      p.documents(); p.loadedDocument(board.id); p.ownerReady(board.id); p.completeFor("project");
+      assert.deepEqual([p.recordedDirty,waits()],[false,true],"what an edit's own display reads leaves its record for later");
+      assert.equal(p.modified(board.id),true);
+      edit(2);
+      await p.save({documentId:board.id});
+      assert.deepEqual([onDisk(),p.dirty],[2,false],"Save writes the edit just made");
+      edit(3);
+      let release;
+      disk.hold(new Promise(resolve => release = resolve));
+      const writes = disk.writes.length, saving = p.save({all:true});
+      while (disk.writes.length === writes) await new Promise(resolve => setTimeout(resolve));
+      edit(4); release(); disk.hold();
+      await saving;
+      assert.deepEqual([onDisk(),p.dirty],[3,true],"Save All writes the edit just made, and one made during the write stays unsaved");
+      await p.save({all:true});
+      assert.equal(onDisk(),4);
+    });
+    await using(async ({p,path,edit,written,after}) => {
+      edit(1);
+      const copy = await p.copyTo("Copy.waffle");
+      assert.equal(written(F.bytesOf(copy.plan.find(row => row.path === path))),1,"Save As has the edit just made");
+      after("copy",() => edit(2));
+      await assert.rejects(p.copyTo("Copy.waffle"),/changed while preparing the copy/,"an edit made during the copy is seen");
+    });
+    await using(async ({p,board,edit,after}) => {
+      await p.requireClosure();
+      after("savedOwners",() => edit(1));
+      assert.equal((await p.savedOwners()).has(board.id),false,"a document edited since is not its saved copy");
+      edit(2);
+      await assert.rejects(p.resolveGitOwner(board.id,"",() => [],() => {}),/any edits to this document/);
+    });
+    await using(async ({p,board,part,edit,after,outside}) => {
+      after("finishRead",() => edit(1));
+      await outside(5);
+      assert.deepEqual([p.conflicts.has(board.id),part().x],[true,1],"an edit made just before the disk version enters is a conflict");
+      after("acceptExternal",() => edit(2));
+      await assert.rejects(p.resolveConflict(board.id,"disk"),/changed during review/);
+      assert.equal(part().x,2,"a choice does not cover an edit made after it");
+      edit(3);
+      await p.resolveConflict(board.id,"keep");
+      assert.deepEqual([p.conflicts.size,p.dirty,p.project.documents[0].items[0].x],[0,true,3],"the choice covers the edit just made");
+    });
+    await using(async ({p,board,part,edit,after}) => {
+      const putBack = owner => Object.assign(board,owner);
+      edit(1);
+      assert.equal(await p.discardDocument(board.id,putBack),true);
+      assert.deepEqual([part().x,p.dirty],[0,false],"a discard takes back the edit just made");
+      edit(2);
+      after("savedOwner",() => edit(3));
+      await assert.rejects(p.discardDocument(board.id,putBack),/changed during review/);
+      assert.deepEqual([part().x,p.dirty],[3,true],"a discard does not take an edit made after it");
+    });
+    const fs = require("node:fs"), app = require("node:path").resolve(__dirname,"../../app");
+    const raw = fs.readdirSync(app,{recursive:true}).filter(file => file.endsWith(".js"))
+      .flatMap(file => (fs.readFileSync(app + "/" + file,"utf8").match(/\.recordedDirty\b/g) || []).map(() => file.replaceAll("\\","/")));
+    assert.deepEqual(raw,["shell/workbench/editor.js"],"only the edit itself reads the unsaved state without the edit that waits");
+    console.log("PASS Save, Save As, a review, a discard and an outside change see an edit whose record waits");
+  }
+  {
     const view = mock(), panel = {kind:"document",docKind:"panel",id:"panel",name:"Assembly",path:"Assembly.wpanel"};
     const original = codec.parse(view.paths.get(view.manifest));
     view.paths.set(view.manifest,codec.serialize(codec.create(original.header,[...original.records(),panel])));

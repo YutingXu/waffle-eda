@@ -100,6 +100,15 @@ const pxAt = (x, y) => {
 assert.equal(pxAt(30.5, 0.5), 1, "dark LPD region corner filled");
 assert.equal(pxAt(32.02, 2.02), 0, "LPC clear macro D11 cleared inside dark region");
 
+// The order of polarity: a clear region opens the dark region before it, and what is drawn after it stays.
+{
+  const box = (x, y, w) => ["G36*", `X${x}000000Y${y}000000D02*`, ...[[x + w, y], [x + w, y + w], [x, y + w], [x, y]].map(q => `X${q[0]}000000Y${q[1]}000000D01*`), "G37*"];
+  const file = P.parseGerber(["%FSLAX46Y46*%", "%MOMM*%", "%ADD10C,0.4*%", "%LPD*%", ...box(1, 1, 8), "%LPC*%", ...box(3, 3, 4), "%LPD*%", "D10*", "X4000000Y5000000D02*", "X6000000Y5000000D01*", "M02*"].join("\n"));
+  const grid = P.gridFor([[0, 0, 10, 10]], .05, 0), image = P.rasterize(file.shapes, grid);
+  const at = (x, y) => image[Math.floor((y - grid.y0) / grid.s) * grid.w + Math.floor((x - grid.x0) / grid.s)];
+  assert.deepEqual([[2, 2], [8.9, 8.9], [3.1, 3.1], [6.9, 5], [5, 5], [5, 5.15], [5, 5.25], [.9, 5]].map(q => at(...q)), [1, 1, 0, 0, 1, 1, 0, 0]);
+}
+
 // 2. hitInspect on X2 flash, G91 draw, and Excellon G91 drill/slot
 const hitFlash = P.hitInspect({ name: "top.gbr", kind: "gerber", parsed: g, shapes: g.shapes }, [20, 6], 0.05);
 assert.ok(hitFlash && hitFlash.kind === "Flash" && hitFlash.net === "VCC_3V3" && hitFlash.component === "U1");
