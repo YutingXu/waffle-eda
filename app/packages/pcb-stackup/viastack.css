@@ -5,9 +5,9 @@
 .vs-arrow {color:var(--muted);flex:none}
 .vs-bad {color:var(--err-mark)}
 .vs-msgs {display:flex;flex-direction:column;gap:var(--s-6)}
-.vs-title-row {display:flex;align-items:center;gap:var(--s-8);margin-block-end:var(--s-12)}
-.vs-title-row > .ui-field {flex:1 1 auto;min-width:0}
-.vs-title-row > .ui-button {flex:none}
+/* The template's name has the first line to itself; its state and buttons end the second. */
+.vs-title-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-8);margin-block-end:var(--s-12)}
+.vs-title-row > :first-child {flex:1 0 100%;min-width:0}
 .vs-svg {display:block;width:100%;height:auto;max-height:300px}
 /* "Top-Mid-Bot" is one word: its segment keeps it on one line. */
 .vs-modes {white-space:nowrap}

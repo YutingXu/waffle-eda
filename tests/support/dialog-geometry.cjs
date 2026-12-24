@@ -275,6 +275,7 @@ const CUT_LEFTOVERS = {
   docks:[
     ["Dock · calculators at 1024", "Layer", "a long option; its tooltip shows it in full"],
     ["Drawing · sheet and title block", "Sheet 1 orientation", "two selects share the row; the tooltip shows the option in full"],
+    ["Narrow · Rules", ".ui-status-text", "at 700 px the footer's status line gives way to its buttons"],
     ["Panel · selected board cell", "Board in this cell", "a long board name; its tooltip shows it in full"],
     ["Schematic · generic resistor", "E-series", "a long option at 1280 px; its tooltip shows it in full"],
     ["Schematic · generic resistor", "Description value", "a long value scrolls inside its field"],
@@ -294,9 +295,10 @@ function staleCuts(walk, rows) {
 }
 
 // Cut text (#528). Text that its box cuts short in the inline direction shows in full on hover: the tooltip owner
-// returns all of it, with the keys that stand in it as they are drawn. It also keeps 24 px of itself in view, except
-// in a dialog's status line, which gives way to the actions down to nothing (docs/ui-library.md, Dialogs). A box at
-// most 1 px wide hides its text for good, and a field's own text belongs to the clipped-field measurement above.
+// returns all of it, with the keys that stand in it as they are drawn. It also keeps 24 px of itself in view, and a
+// section title or a stat all of itself; only a dialog's status line gives way to the actions, down to nothing
+// (docs/ui-library.md, Dialogs). A workspace's settings and stage columns hold their content without a sideways
+// scroll. A field's own text belongs to the clipped-field measurement above.
 const CUT_TEXT_ROOM = 24;
 
 function measureCutText(root, room) {
@@ -323,11 +325,12 @@ function measureCutText(root, room) {
     const range = document.createRange(); range.selectNodeContents(run);
     const rects = [...range.getClientRects()].filter(rect => rect.width && rect.height);
     for (let box = parent; rects.length && root.contains(box); box = box.parentElement) {
-      const overflow = getComputedStyle(box).overflowX, left = box.getBoundingClientRect().left + box.clientLeft;
-      if (overflow === "visible" || !box.clientWidth) continue;
+      const {overflowX:overflow, display} = getComputedStyle(box), left = box.getBoundingClientRect().left + box.clientLeft;
+      if (overflow === "visible" || /^(inline|contents)$/.test(display)) continue;
       if (!rects.some(rect => rect.left < left - 1 || rect.right > left + box.clientWidth + 1)) continue;
       // Text beyond a scrolling box is a scroll away, not cut.
-      if (/auto|scroll/.test(overflow) || box.clientWidth <= 1 || seen.has(box)) break;
+      // A box of 1 px by 1 px hides its text for good.
+      if (/auto|scroll/.test(overflow) || Math.max(box.clientWidth, box.clientHeight) <= 1 || seen.has(box)) break;
       seen.add(box);
       const host = parent.closest(own) || parent.closest(hosts), said = host ? plain(WaffleTooltip.text(host)) : "";
       const says = text => said.toLowerCase().includes(text.toLowerCase());
@@ -337,10 +340,12 @@ function measureCutText(root, room) {
       const label = `${where} / ${text}`;
       result.push({kind:"cut text missing from its tooltip", label, box:where, said, actual:Number(!full), expected:0});
       if (!box.closest(".ui-dialog-status")) result.push({kind:"cut text squeezed out of view", label, box:where, room:box.clientWidth,
-        actual:Math.max(0, room - box.clientWidth), expected:0});
+        actual:Math.max(0, (box.matches(".ui-section-title,.ui-stat-label,.ui-stat-value") ? box.scrollWidth : room) - box.clientWidth), expected:0});
       break;
     }
   }
+  for (const column of root.querySelectorAll(".ui-workspace-controls,.ui-workspace-stage")) if (column.checkVisibility())
+    result.push({kind:"workspace column scrolls sideways", label:column.classList[0], actual:column.scrollWidth - column.clientWidth, expected:0});
   return result;
 }
 
