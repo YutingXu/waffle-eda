@@ -619,8 +619,8 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual(t, ["a", 'b "q" (x)', ["c", "1.5", "-2"], ["d", ["hide", "yes"]], "hide"]);
   assert.ok(WaffleSexpr.flag(t, "hide") && WaffleSexpr.flag(t[3], "hide"));
   // Strings, comments and hidden fields as KiCad reads them (kicad-cli 10.0.9, netlist export).
-  const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Users\\q" b"c" #d\n  # a line (of comment\n "#e")');
-  assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Users\\q", 'b"c"', "#d", "#e"]);
+  const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Parts\\q" b"c" #d\n  # a line (of comment\n "#e")');
+  assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Parts\\q", 'b"c"', "#d", "#e"]);
   assert.throws(() => WaffleSexpr.parse('(a "b\\'), /truncated/);
   const named = '(kicad_sch (version 20231120) (lib_symbols (symbol "x:R" (symbol "R_1_1" (text "hide" (at 0 0 0)) (pin input line (at 0 0 0) (length 1) (name "hide") (number "1") hide))))' +
     '(symbol (lib_id "x:R") (at 10 10 0) (unit 1) (property "Reference" "R1" (at 0 0 0) (hide yes)) (property "Value" "hide" (at 0 0 0))))';

@@ -199,7 +199,7 @@ globalThis.WaffleKiCad = (() => {
       const all=[...subjects.values()],same=(a,b)=>Math.abs((a??0)-(b??0))<1e-9,kinds=w=>w.body.map(x=>x.split(" ")[1]);
       const holds=(k,x,y)=>x.sides[k][0]&&y.sides[k][1]||y.sides[k][0]&&x.sides[k][1];
       // Whether the project file gives a rule's values to the nets of two subjects.
-      const SAYS={clearance:(r,x,y)=>same(r.gap,Math.max(x.c.clearance,y.c.clearance,limits.min_clearance)),
+      const classGap=(x,y)=>Math.max(x.c.clearance,y.c.clearance,limits.min_clearance),SAYS={clearance:(r,x,y)=>same(r.gap,classGap(x,y)),
         width:(r,{c})=>r.max==null&&same(r.min,limits.min_track_width)&&(r.preferred==null||same(r.preferred,c.track_width)),
         viaStyle:(r,{c})=>r.diameterMax==null&&r.holeMax==null&&(r.diameterMin||0)<=limits.min_via_diameter&&(r.holeMin||0)<=limits.min_through_hole_diameter&&
           (r.diameterPreferred==null||same(r.diameterPreferred,c.via_diameter))&&(r.holePreferred==null||same(r.holePreferred,c.via_drill)),
@@ -209,11 +209,12 @@ globalThis.WaffleKiCad = (() => {
       const hides=(o,r)=>o.type===r.type&&(r.type!=="viaStyle"||VALUES.every(v=>r[v]==null||o[v]!=null));
       // From the least of them: a rule stays where one below it that stays would hold instead.
       written.forEach((w,i)=>{
-        const {r}=w,says=w.byNet&&SAYS[r.type],at=written.map((v,k)=>k);if(!says)return;
+        const {r}=w,says=w.byNet&&SAYS[r.type],at=written.map((v,k)=>k);w.below=!w.byNet;if(!says)return;
         const over=at.filter(k=>k>i&&written[k].byNet&&hides(written[k].r,r)),
           under=at.filter(k=>k<i&&!written[k].said&&kinds(written[k]).some(kind=>kinds(w).includes(kind)));
         const firsts=all.filter(x=>x.sides[i][0]),seconds=R.types[r.type].two?all.filter(y=>y.sides[i][1]):null;
         const every=test=>firsts.every(x=>seconds?seconds.every(y=>test(x,y)):test(x,x)),hidden=(x,y)=>over.some(k=>holds(k,x,y));
+        w.below=r.type==="clearance"&&!every((x,y)=>hidden(x,y)||r.gap>=classGap(x,y)-1e-9);
         w.idle=every(hidden);w.said=w.idle||every((x,y)=>hidden(x,y)||says(r,x,y)&&!under.some(k=>holds(k,x,y)));
       });
       const out=[],write=(name,cond,layer,body)=>{
@@ -225,15 +226,16 @@ globalThis.WaffleKiCad = (() => {
       // KiCad does not hold a zone's clearance to bare holes, Waffle does for its own pours.
       const pours=doc.items.filter(o=>o.kind==="polygon"&&!o.cutout&&inRange(o.clearance)),zones=new Map(pours.map(o=>[+n(o.clearance),false]));
       for(const o of pours)if(o.clearanceMode!=="minimum")zones.set(+n(o.clearance),true);
-      const besideZones=(name,cond,layer,gap,hole)=>{
-        for(const [own,holes] of [...zones].sort((a,b)=>a[0]-b[0])){
+      // Not for the zones of a KiCad board and a rule that goes below the classes: in KiCad that rule is meant to replace their clearance.
+      const besideZones=(name,cond,layer,gap,hole,below)=>{
+        for(const [own,holes] of [...zones].filter(([,ours])=>ours||!below).sort((a,b)=>a[0]-b[0])){
           const zone=X=>"("+X+".Type == 'Zone' && "+X+".Clearance == "+mm(own)+")",min=" (min "+mm(own)+"))",
             body=[own>gap&&"(constraint clearance"+min,holes&&own>hole&&"(constraint hole_clearance"+min].filter(Boolean);
           if(body.length)write(name+" (zones of "+mm(own)+")",[cond,"("+zone("A")+" || "+zone("B")+")"].filter(Boolean).join(" && "),layer,body);
         }
       };
       besideZones("Hole clearance","","",Infinity,holeClearance);
-      for(const {r,body,cond,layer,beyond,notes:told,said,idle} of written){
+      for(const {r,body,cond,layer,beyond,notes:told,said,idle,below} of written){
         if(idle){skip(r,"rules without effect: they match no net, or rules above them hold every net they match");continue;}
         observer?.observed(doc,r,"Design rule",told.length||beyond.length&&!said?"approximated":"kept",told[0]);
         notes.push(...told);
@@ -241,7 +243,7 @@ globalThis.WaffleKiCad = (() => {
         if(!rest.length)continue;
         const name=write(r.name||r.type,cond,layer,rest);
         if(beyond.length)notes.push("In KiCad the rule "+name+" cannot tell apart: "+beyond.slice(0,6).join(", ")+(beyond.length>6?" and "+(beyond.length-6)+" more":"")+".");
-        if(r.type==="clearance")besideZones(name,cond,layer,said?Infinity:r.gap,ownHoleGap(r)?holeGap(r):Infinity);
+        if(r.type==="clearance")besideZones(name,cond,layer,said?Infinity:r.gap,ownHoleGap(r)?holeGap(r):Infinity,below);
       }
       return out;
     }

@@ -181,7 +181,7 @@ async function test() {
   for (const format of ['kicad','altium']) {
     const actual=await E.prepare({format,project:bare});
     assert.equal(usedRules(actual),3,format+' named or modified rules');
-    if (format==='kicad') assert.equal(actual.summary.lost.find(r=>r.label==='Design rule').count,1);
+    if (format==='kicad') assert.equal(actual.summary.lost.find(r=>r.label==='Design rule').count,2,'the disabled rule, and the one below a rule for the same objects');
   }
   const classic='(kicad_pcb (version 20211014) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net_class "Default" "" (clearance 0.2)) (segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu")))';
   const sourceRule=await C.import([{name:'one.kicad_pcb',bytes:new TextEncoder().encode(classic)}]);
