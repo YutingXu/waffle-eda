@@ -104,11 +104,14 @@ depend on which file defines a global or when it loads. Each global is declared 
 ## Undefined names, in every script
 
 A name that is not declared in its scope, or is read before it is initialised, stops the code that
-reads it. So `types/typecheck.py` runs tsc a second time over every script in `app/` and `mcp/`
-that Git tracks or would add (`.js`, `.mjs` and `.cjs`, without `vendor/` and `pdfjs/`). It keeps
+reads it. So `types/typecheck.py` runs tsc a second time over every script in `app/` and `mcp/`,
+generated ones included (`.js`, `.mjs` and `.cjs`, without `vendor/` and `pdfjs/`). It keeps
 only the error codes for such names (`UNDEFINED` in the script). **None is allowed.** The baseline
 is neither read nor written for these codes, also under `--update`, and they no longer count in
 the first pass.
+
+When one script does not parse, tsc checks names in none of them. The pass then fails with tsc's
+own reports, and `--update` writes nothing.
 
 - Each file is its own module here (`moduleDetection: force`), so a top-level function of one
   script is unknown in the next. The globals in `types/globals.d.ts` and the generated list are
@@ -118,7 +121,8 @@ the first pass.
   that host really has it. Do not declare it in `globals.d.ts`: a common word such as `load`
   would then pass in every file.
 - The pass cannot see a misspelt name that is also a browser global (`name`, `status`, `open`),
-  a missing member (`WaffleX.typo`), or whether a module has loaded yet.
+  a missing member (`WaffleX.typo`), whether a module has loaded yet, or a function called before
+  the `const` it reads is initialised. `@ts-ignore` and `@ts-nocheck` hide a name from it.
 
 ## Adding types to a module
 

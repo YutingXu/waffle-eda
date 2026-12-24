@@ -22,6 +22,8 @@ baseline says. HOST_NAMES lists what a host supplies.
 
 The check fails when:
   * a script reads an undefined name (also under --update);
+  * tsc stops before it checks names, as it does for all files when one does not parse (also under
+    --update, which then writes nothing);
   * a checked file has more errors of a code than `expected` allows (a new error);
   * types/tsconfig.json "files" and baseline "checked" differ;
   * tests/types-model.py finds model.d.ts out of step with app/model.js or the JSON schema;
@@ -48,10 +50,11 @@ BASELINE = os.path.join(TYPES, "baseline.json")
 TSCONFIG = os.path.join(TYPES, "tsconfig.json")
 ERROR = re.compile(r'^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$')
 # How tsc words "no such name": plain, with a suggestion (another name, a library, Node, a test
-# runner, jQuery, a class member), a shorthand property, a name that is only a type. Then a
-# let, const or class read before its declaration, or before a value is assigned.
-UNDEFINED = {"TS2304", "TS2552", "TS2583", "TS2591", "TS2592", "TS2593", "TS2662", "TS2663", "TS18004", "TS2693",
-             "TS2448", "TS2449", "TS2454"}
+# runner, jQuery, Bun, a class member), a shorthand property, a name that is only a type.
+UNDECLARED = {"TS2304", "TS2552", "TS2583", "TS2591", "TS2592", "TS2593", "TS2868", "TS2662", "TS2663", "TS18004", "TS2693"}
+# A let, const or class read before its declaration or before a value is assigned, and a parameter
+# default that reads its own or a later parameter.
+UNDEFINED = UNDECLARED | {"TS2448", "TS2449", "TS2454", "TS2372", "TS2373"}
 # Names a host supplies, by the scripts that run in it. They are kept out of the declarations so
 # that a common word such as `load` stays an error everywhere else.
 HOST_NAMES = {
@@ -108,11 +111,13 @@ def baseline_at(ref):
 
 
 def scripts():
-    """Every script in app/ and mcp/ that git tracks or would add, without vendored code."""
-    listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "app", "mcp"],
-                            capture_output=True, text=True, check=True).stdout.split("\0")
-    return sorted(f for f in set(listed) if f.endswith((".js", ".mjs", ".cjs")) and "/vendor/" not in f and "/pdfjs/" not in f
-                  and os.path.exists(os.path.join(ROOT, f)))
+    """Every script in app/ and mcp/, generated ones too, without vendored code."""
+    found = []
+    for top in ("app", "mcp"):
+        for folder, dirs, names in os.walk(os.path.join(ROOT, top)):
+            dirs[:] = [d for d in dirs if d not in ("vendor", "pdfjs", "node_modules")]
+            found += [os.path.relpath(os.path.join(folder, n), ROOT).replace(os.sep, "/") for n in names if n.endswith((".js", ".mjs", ".cjs"))]
+    return sorted(found)
 
 
 def run_tsc(tsc, tmp, files, options):
@@ -135,7 +140,9 @@ def run_tsc(tsc, tmp, files, options):
     return reports, f"tsc failed to run (exit {run.returncode}):\n" + output[-3000:] if failed else None, elapsed
 
 
-def from_host(path, text):
+def from_host(path, code, text):
+    if code not in UNDECLARED:
+        return False
     name = re.search(r"'([^']+)'", text).group(1)
     return any(path.startswith(where) and name in names for where, names in HOST_NAMES.items())
 
@@ -205,10 +212,17 @@ def main():
         # Each script is a module here, so what one file declares is unknown in the next, as in a worker or a
         # headless runner that loads its own subset. TS2454 needs the null checks.
         named = scripts()
-        name_reports, names_failed, names_elapsed = run_tsc(tsc, tmp, dts + [gen_path] + named, {"moduleDetection": "force", "strictNullChecks": True})
+        # tsc checks no names at all when any file does not parse. Its report on this file shows that it did.
+        probe = os.path.join(tmp, "probe.js")
+        with open(probe, "w") as f:
+            f.write("undeclaredProbe;\n")
+        name_reports, names_failed, names_elapsed = run_tsc(tsc, tmp, dts + [gen_path, probe] + named, {"moduleDetection": "force", "strictNullChecks": True})
         gen_lines = open(gen_path, encoding="utf-8").read().splitlines()
-    problems += [f for f in (failed, names_failed) if f]
-    undefined = [text for path, _, code, text in name_reports if code in UNDEFINED and path in named and not from_host(path, text)]
+    if not names_failed and not any("'undeclaredProbe'" in text for *_, text in name_reports):
+        names_failed = "tsc stopped before it checked any script for undefined names:\n  " + "\n  ".join(text for *_, text in name_reports[:40])
+    stopped = [f for f in (failed, names_failed) if f]
+    problems += stopped
+    undefined = [text for path, _, code, text in name_reports if code in UNDEFINED and path in named and not from_host(path, code, text)]
     if undefined:
         problems.append(f"{len(undefined)} undefined name(s). None is allowed; a name that a host supplies goes in HOST_NAMES (types/typecheck.py):\n  " +
                         "\n  ".join(undefined))
@@ -241,7 +255,7 @@ def main():
         if path in expected and "why" in expected[path]:
             new_expected.setdefault(path, {})["why"] = expected[path]["why"]
 
-    if update:
+    if update and not stopped:
         base["expected"] = {k: v for k, v in sorted(new_expected.items()) if k in checked and any(c.startswith("TS") for c in v)}
         with open(BASELINE, "w", encoding="utf-8") as f:
             json.dump(base, f, indent=2)
@@ -257,7 +271,7 @@ def main():
     print(f"typecheck: {len(present)} files ({lines} lines) checked in {elapsed:.1f}s; {total} known error(s) within the baseline; "
           f"{len(named)} scripts read no undefined name ({names_elapsed:.1f}s)"
           if not problems else f"typecheck: {len(problems)} problem(s)")
-    sys.exit(1 if undefined or (problems and not update) else 0)
+    sys.exit(1 if undefined or stopped or (problems and not update) else 0)
 
 
 if __name__ == "__main__":
