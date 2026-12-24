@@ -10,7 +10,7 @@ const hash = b => createHash("sha256").update(b).digest("hex");
 const td = new TextDecoder(), te = new TextEncoder();
 
 require("../support/async-suite.cjs")(async () => {
-  const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js"]});
+  const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js","packages/pcb-editing/pcb-draw.js"]});
   await WaffleLazy.need(["WaffleFormat2Closure","WaffleAI"]);
   const C = WaffleFormat2, M = WaffleFormat2Model, H = WaffleNavHost;
   const native = WaffleHost, writes = [], reads = [], acknowledgements = [], readGroups = [], closed = [];
@@ -25,7 +25,9 @@ require("../support/async-suite.cjs")(async () => {
     paths.set(ref.path,C.serialize(M.createDocument({...Waffle.sheet(ref.docKind,ref.name),id:ref.id,
       items:[{kind:"netlabel",id:"name-"+ref.id,x:1.27,y:2.54,text:"Design"},...(ref.docKind==="pcb" ? [
         {kind:"track",id:"track-a",layer:"Top",width:.2,net:"N",points:[[0,0],[1,0]]},
-        {kind:"track",id:"track-b",layer:"Top",width:.2,net:"N",points:[[5,0],[6,0]]}
+        {kind:"track",id:"track-b",layer:"Top",width:.2,net:"N",points:[[5,0],[6,0]]},
+        {kind:"graphic",id:"left-behind",layer:"Mechanical",width:.1,points:[[1,0],[4,0]],dimension:{type:"aligned",offset:2,
+          refs:[{id:"track-a",vertex:1,at:[1,0]},{id:"track-b",vertex:0,at:[4,0]}]}}
       ] : [])]})));
   }
   const workerPool = globalThis.WaffleWorkerPool;
@@ -163,7 +165,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(session.loadedDocument(board.id),undefined,"schematic-first open leaves the PCB unhydrated");
   assert.ok(!WaffleLazy.boardRenderers({documents:[{kind:"pcb",id:board.id}]}).includes("WaffleConnectivity"),
     "a board reference requests no physical solver");
-  assert.equal(globalThis.WaffleConnectivity,undefined,"a reference-only PCB leaves physical connectivity cold");
+  assert.deepEqual([globalThis.WaffleConnectivity,globalThis.WafflePCBDraw],[undefined,undefined],"a reference-only PCB leaves what a board needs cold");
   {
     const power = WafflePower.state();
     const savedSnapshot = () => session.requireClosure({purpose:"explicit saved verification",saved:true});
@@ -198,22 +200,26 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(atMaterialization?.selected,sheet.id,"board initialization precedes changing the active document");
   assert.equal(typeof atMaterialization?.solver?.inspectFull,"function","physical connectivity is ready when the deferred board materializes");
   assert.equal(H.currentId(),board.id);
+  // Its file has the dimension where its track was. A board read later loads what an edit of it needs first, so it shows
+  // the dimension on the track, as one opened does, and that is no unsaved change.
+  assert.deepEqual(H.doc().items.find(i=>i.id==="left-behind").points,[[1,0],[5,0]]);
+  assert.deepEqual([session.modified(board.id),session.dirty,H.isDirty(),H.undoSteps().history.length],[false,false,false,0]);
   const graph = H.connections();
   assert.deepEqual(graph,atMaterialization.solver.inspectFull(H.doc(),H.defs()));
   assert.equal(graph.airwires.length,1,"the first synchronous graph joins the two separate tracks");
   WafflePower.host({occluded:initialPower.occluded});
   const item=H.doc().items[0];
   H.edit(()=>{item.text="Changed";},"Edit label",[item.id],{documents:[board.id],items:[item.id]});
-  assert.equal(session.modified(board.id),true);
   const docs = H.project().documents, other = docs.findIndex(d => d.id === sheet.id);
   assert.ok(other >= 0);
   const own = Object.getOwnPropertyDescriptor(docs,other);
   let unrelated = 0, readerRefreshes = 0;
   const wasOccluded = WafflePower.state().occluded;
   WafflePower.host({occluded:true});
-  // The edit already queued a Problems status update and the views that follow it in the frame. Let them
-  // finish before watching Save.
+  // The edit left its record, a Problems status update and the views to the frame. Let them finish before
+  // watching Save.
   H.flushChrome(); await Promise.resolve();
+  assert.equal(session.modified(board.id),true);
   Object.defineProperty(docs,other,{configurable:true,get() {
     unrelated++; throw Error("Saving a board visited an unrelated sheet.");
   }});

@@ -182,7 +182,7 @@ globalThis.WaffleSchMarkers = (() => {
     }, {passive: true});
     document.addEventListener("pointerdown", e => {
       if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || G.WaffleCanvasInput?.isGrip?.(e)) return;
-      const p = paneOf(e.target), v = p && host.tool?.() === "select" ? markerAt(p, e.clientX, e.clientY) : null;
+      const p = paneOf(e.target), v = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
       if (!v) return;
       e.preventDefault(); e.stopPropagation();
       focused = v; host.invalidate?.();

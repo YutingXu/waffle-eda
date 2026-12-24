@@ -522,6 +522,12 @@ assert.throws(()=>KM.registerCommand({id:"test:reach",title:"x",reach:"view"}),/
 KM.registerCommand({id:"test:need",title:"x",needs:["Select a pin.",f=>f.pins>0]});
 assert.equal(KM.refusal("test:need",{pins:0}),"Select a pin.");assert.equal(KM.refusal("test:need",{pins:1}),"");KM.unregisterCommand("test:need");
 assert.equal(KM.refusal("test:need",{pins:0}),"");assert.equal(KM.refusal("delete",{items:[]}),"Select an object first.");
+// A board tool asks for a board before anything else; what is not one is asked only for its own need.
+{const board="Open a board layout first.",on=(a,kind,items=[])=>KM.refusal(a,{kind,items,parts:[],pours:[]});
+  for(const a of ["via","pcb-pad","pcb-polygon","measure-primitives","measure-selected","polygon-combine","route-diffpair","length-tune-pair","fence-edge","room-move","rooms-fit","arrange-rect","autoroute-net","waffle-icon"])
+    for(const kind of ["schematic","drawing","panel"])assert.equal(on(a,kind),board,a+" on a "+kind);
+  assert.equal(on("pcb-pad","pcb"),"");assert.match(on("measure-selected","pcb"),/^Select tracks/);
+  for(const a of ["measure","route","eco","drc","stackup","board-shape","pcb-annotate","pcb-list","route-gloss-effort","drag-reroute-toggle","view-3d"])assert.equal(on(a,"schematic"),"",a);}
 KM.resetAll();assert.deepEqual(KM.conflicts(),[]);
 
 // ------------------------------------------------------------ persistence, import and export
