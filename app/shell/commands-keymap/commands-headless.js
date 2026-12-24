@@ -235,7 +235,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       bends: R.bends.map(b => ({id: b.id, name: b.name, line: points([b.a, b.b]), radius: b.radius,
         minimum_radius: b.flex ? round(RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, ratios).radius) : null, angle: b.angle,
         width: round(b.width), ...(b.autoWidth && {auto_width: true}), order: b.order, dynamic: b.dynamic, region: b.region})),
-      stiffeners: R.stiffeners.map(s => ({...(s.region == null ? {id: s.id, name: s.name, points: points(s.points)} : {region: s.region}), side: s.side, material: s.material, thickness: round(s.thickness)}))};
+      stiffeners: R.stiffeners.map(s => ({...(s.region == null ? {id: s.id, name: s.name, points: points(s.points)} : {region: s.region}), side: s.side, material: s.material, thickness: round(s.thickness)})),
+      ...(R.skipped && {unusable: R.skipped + " saved without a usable shape"})};
   }
   // Region polygons are stored only when they tile the outline: WaffleRigidFlex cuts a list that does not again from the
   // outline where it can, so what it resolves must be what was given.
