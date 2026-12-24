@@ -207,7 +207,7 @@ HTML view type: extension text is always shown as text.
 
 - `contributes.settings` declares typed settings that the user edits in the manager. Read them with `api.settings.get()`.
 - `api.storage` is per-extension JSON storage of up to 256 KB. Never ask users to put API keys in the project. Keep them in `api.storage`, as the AI Assistant does.
-- `contributes.keybindings` default keys must use Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them.
+- `contributes.keybindings` default keys must use Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them. Where the key set already uses the key, its command runs and **Keyboard shortcuts** lists the clash.
 
 ## 6. Ship it
 
