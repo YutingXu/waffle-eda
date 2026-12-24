@@ -96,6 +96,12 @@ async function surfaces(page, sample, profile) {
   await page.keyboard.press("Escape");
   await snap.waitFor({state:"hidden"});
 
+  // The longest status message: a tool's whole instruction.
+  await openAction(page,"board-cutout-poly");
+  await page.waitForFunction(() => /Click to add vertices/.test(document.querySelector("#status").textContent));
+  await sample("Workbench · status bar",page.locator(".statusbar"),[]);
+  await page.keyboard.press("Escape");
+
   await openAction(page,"view-config");
   const view = page.getByRole("dialog",{name:"View configuration",exact:true});
   await click(view.getByRole("tab",{name:"View options"}));
@@ -330,7 +336,7 @@ async function narrowSurfaces(page, sample) {
 }
 
 async function run(browser) {
-  const reports = [];
+  const reports = [], cutRows = [];
   for (const profile of profiles) {
     const {theme,width,height,touch = false} = profile;
     const name = theme + (touch ? " touch" : "");
@@ -347,6 +353,11 @@ async function run(browser) {
       assert.equal(await page.evaluate(() => matchMedia("(any-pointer:coarse)").matches),touch);
       const probes = [], failures = [];
       const read = scope => geometry.measureFieldText(page,session,scope);
+      const cuts = async (title, scope) => {
+        const measurements = [...geometry.fieldClipResults(await geometry.fields(page,session,scope)), ...await geometry.cutText(scope)];
+        cutRows.push({name:title, measurements});
+        failures.push(...geometry.failures(measurements).filter(metric => !geometry.allowedCut("docks",title,metric)).map(item => ({surface:title, ...item})));
+      };
       await surfaces(page,async (title, scope, required, panel) => {
         await scope.waitFor();
         const results = await read(scope);
@@ -362,6 +373,17 @@ async function run(browser) {
         }
         failures.push(...geometry.failures([...geometry.fieldTextResults(results), ...metrics]).map(item => ({surface:title, ...item})));
         report.push({title,results,panel,census});
+        await cuts(title,scope);
+        // A narrow window: only whether the panel's text still fits.
+        if (panel && name === "light") {
+          const resize = async size => {
+            await page.setViewportSize(size);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          };
+          await resize({width:1024,height:720});
+          await cuts(title + " at 1024",scope);
+          await resize({width,height});
+        }
         const row = async expected => (await read(scope)).find(item => item.control === expected || item.label === expected);
         if (title === "PCB · placed component") {
           // Properties rows are library .ui-prop-row grids that centre their cells, so the caption sits on the
@@ -433,6 +455,7 @@ async function run(browser) {
       await page.close();
     }
   }
+  assert.deepEqual(geometry.staleCuts("docks",cutRows),[],"no longer cut; remove them from CUT_LEFTOVERS");
   return reports;
 }
 

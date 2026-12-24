@@ -36,6 +36,32 @@ const oldGap = A.clone(project);
     previous = current;
   }
   assert.equal(previous,original);
+  // The signature words of a via are the same at (x, y) and at (-x, -y); its box is not, and the
+  // copper reaches only one of them.
+  const via = {id:"via",kind:"via",x:5,y:9,diameter:.6,drill:.3,layer:"Multi",net:"POWER"};
+  copy.items.push(via);
+  assert.notEqual(signature(copy),original);
+  via.x = -5; via.y = -9;
+  assert.equal(signature(copy),original,"a via moved through the origin has left the copper");
+  // One pad taken in place through rows that a weaker content number (rowWord) reads as the row before.
+  const pad = {id:"pad",kind:"pad",angle:0,shape:"rect",layer:"Top",net:"POWER"};
+  copy.items[copy.items.indexOf(via)] = pad;
+  previous = "";
+  for (const [why,...steps] of [
+    ["the first lane is the same",{x:2.3,y:11,angle:271},{x:2.4,y:7.7,angle:256}],
+    ["the second lane is the same",{x:3.2,y:6.8,angle:0},{x:3.4,y:10.6}],
+    ["a sign needs the shift after a number",{x:10.75,y:7.9,angle:120},{x:-10.75,y:-7.9}],
+    ["a value goes from one field to another",{x:5,y:9,angle:0},{w:1},{w:undefined,h:1},{h:undefined,diameter:1},{diameter:undefined,drill:1}],
+    ["values of other types",...[0,false,"",null,false,1,true,2,null,"2",2,""].map(plated => ({plated}))],
+    ["another net, and none",{net:"SENSE"},{net:""},{net:false}],
+    ["a coordinate that is no number",{points:[[0,4],[9,5]]},{points:[["",4],[9,5]]},{points:[[null,4],[9,5]]}],
+  ]) for (const step of steps) {
+    Object.assign(pad,step);
+    const current = signature(copy), at = why + ": " + JSON.stringify(step);
+    assert.equal(current,signature(A.clone(copy)),at);
+    assert.notEqual(current,previous,at);
+    previous = current;
+  }
 }
 
 // Coordinates on coarse grids differ in their high bits alone. A row edited in place is taken for unchanged, and the
@@ -74,17 +100,21 @@ const oldGap = A.clone(project);
 
   // The same through a board: what its kept rows sign is what new ones sign.
   const copy = A.clone(board), base = copy.items[0], copper = copy.items[1];
-  const rows = [base,{...base,id:"fill",width:0,closed:true,fill:true},{id:"cutout",kind:"polygon",cutout:true,layer:"Top"}];
+  const rows = [base,{...base,id:"fill",width:0,closed:true,fill:true},{id:"cutout",kind:"polygon",cutout:true,layer:"Top"}],
+    placed = [{id:"pad",kind:"pad",angle:0,shape:"rect",layer:"Top",net:"POWER"},{id:"via",kind:"via",diameter:.6,drill:.3,layer:"Multi",net:"POWER"}];
   copy.outline = rectangle(-300,-300,300,300);copper.points = rectangle(-290,-290,290,290);
-  copy.items = [...rows,copper];
+  copy.items = [...rows,...placed,copper];
   const sign = d => P.polygonSignatures(d,defs,{project}).copper;
   for (const grid of grids) for (let n = 0; n < 60; n++) {
     let c = [random(21) - 10,random(21) - 10,1 + random(6),1 + random(6)].map(v => on(grid,v));
-    const lay = () => rows.forEach((row,k) => { row.points = shapes[["vertical","box","box"][k]](c); });
+    const lay = () => {
+      rows.forEach((row,k) => { row.points = shapes[["vertical","box","box"][k]](c); });
+      const [x,y,w,h] = c;Object.assign(placed[0],{x,y,w,h});Object.assign(placed[1],{x:y,y:x});
+    };
     lay();sign(copy);
-    const was = JSON.stringify(rows);
+    const was = JSON.stringify(c);
     c = step(c,grid);lay();
-    assert.equal(sign(copy),sign(A.clone(copy)),was + " to " + JSON.stringify(rows));
+    assert.equal(sign(copy),sign(A.clone(copy)),grid + ": " + was + " to " + JSON.stringify(c));
   }
 }
 

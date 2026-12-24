@@ -24,7 +24,7 @@ globalThis.WaffleToolbarsPage = (() => {
     "toolbars.kind_pcb": "PCB",
     "toolbars.kind_drawing": "Drawing",
     "toolbars.buttons": "Active bar buttons",
-    "toolbars.separator": "Separator",
+    "toolbars.separator": "Separator", "toolbars.separator_number": "Separator {number}",
     "toolbars.add_separator": "Add separator",
     "toolbars.reset": "Reset",
     "toolbars.reset_title": "Put this kind’s bar back to the default",
@@ -177,7 +177,8 @@ globalThis.WaffleToolbarsPage = (() => {
       reset.disabled = !B().listFor(kind) && !Object.keys(B().faces(kind)).length;
       items.forEach((x, i) => {
         if (x === SEP) {
-          meta.push({top:i}); rows.push(itemRow({title:t("toolbars.separator"), depth:0}, i, null)); return;
+          const number = items.slice(0, i + 1).filter(y => y === SEP).length;
+          meta.push({top:i}); rows.push(itemRow({title:t("toolbars.separator"), name:t("toolbars.separator_number", {number}), depth:0}, i, null)); return;
         }
         const id = idOf(x), info = B().info(id, kind), flyout = B().flyoutOf(x, kind), group = flyout.length > 1;
         const provided = !object(x) && info.provided;
@@ -196,12 +197,12 @@ globalThis.WaffleToolbarsPage = (() => {
       if (focus >= 0) queueMicrotask(() => list.children[Math.min(focus, list.children.length - 1)]?.focus());
       found();
     }
-    function itemRow({title, detail, icon, key, state, depth, expanded}, i, j, id) {
+    function itemRow({title, name = title, detail, icon, key, state, depth, expanded}, i, j, id) {
       const toggle = on => { if (on ?? !open.has(id)) open.add(id); else open.delete(id); draw(); };
       const actions = [];
-      const menu = K.iconButton("more", t("toolbars.more", {name:title}), {size:"sm"});
+      const menu = K.iconButton("more", t("toolbars.more", {name}), {size:"sm"});
       G.WaffleNavCommon.actionMenu(menu, () => commands(i, j));
-      actions.push(menu, K.iconButton("close", t("toolbars.remove", {name:title}), {size:"sm", run:() => remove(i, j)}));
+      actions.push(menu, K.iconButton("close", t("toolbars.remove", {name}), {size:"sm", run:() => remove(i, j)}));
       const badge = key ? G.WaffleShortcut.render(key, {variant:"inline"}) : undefined;
       const r = K.row({title, detail, icon:icon || undefined, meta:badge, actions, depth, expanded, state, role:"treeitem"});
       if (expanded != null) r.addEventListener("click", e => { if (!e.target.closest(".ui-row-actions,.ui-drag-handle")) toggle(); });
