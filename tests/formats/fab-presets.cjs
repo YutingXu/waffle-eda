@@ -13,6 +13,7 @@ for (const m of ["model", "altium-rules", "query", "rules", "connectivity", "drc
 const FP = WaffleFabPresets, ST = WaffleStackup, I = WaffleImpedance, J = WaffleOutputJobs, MIL = .0254;
 const APP = path.join(__dirname, "../../app"), GOLD = path.join(__dirname, "../goldens/fab-presets");
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
+const clone = v => JSON.parse(JSON.stringify(v));
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const json = JSON.parse(fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.json"), "utf8"));
 
@@ -426,6 +427,22 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
   FP.apply(saved, again, "jlcpcb-2l", {defs: defsOf(saved)});
   assert.equal(JSON.stringify(WaffleRules.stored(other, saved).list.map(({id, ...r}) => r)), rigid); assert.equal(WaffleRules.stored(again, saved).list.filter(r => /FPC/.test(r.comment || "")).length, 0);
   A.validate(JSON.parse(JSON.stringify(saved)));
+  // Every board takes a preset in turn: the last one too, and what it changes is still what a board added later starts from.
+  const line = A.project("Family"), all = [boardOf(line), ...["B", "C", "D"].map(n => A.sheet("pcb", n))], ids = ["jlcpcb-2l-fpc", "jlcpcb-2l", "jlcpcb-4l", "jlcpcb-2l-fpc"];
+  line.documents.push(...all.slice(1)); for (const d of all) d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
+  const list = d => JSON.stringify(WaffleRules.stored(d, line).list.map(({id, ...r}) => r));
+  all.forEach((d, i) => {
+    const rest = all.filter(x => x !== d), before = rest.map(list), plan = FP.plan(line, d, ids[i], {defs});
+    FP.apply(line, d, plan, {defs});
+    assert.deepEqual(rest.map(list), before, d.name + " takes its preset alone");
+    assert.equal(list(d), JSON.stringify(plan.rules.rules.list.map(({id, ...r}) => r)), d.name + " reads what the preview showed");
+  });
+  for (const [i, d] of all.entries()) assert.equal(FP.plan(line, d, ids[i], {defs}).noop, true, d.name + " is on its preset");
+  // A rule of one board's preset, given to another that has its own of that name: both stay editable.
+  const two = clone(WaffleRules.stored(all[1], line)), mine = two.list.find(r => r.type === "clearance" && /^JLCPCB/.test(r.name));
+  WaffleRules.store(all[1], line, two, new Map([[mine.id, {boards: [all[1].id, all[3].id], exceptBoards: null}]]));
+  for (const d of [all[1], all[3]]) { const set = clone(WaffleRules.stored(d, line)); set.list.find(r => r.type === "clearance").gap = .33; WaffleRules.store(d, line, set); }
+  FP.apply(line, all[3], ids[3], {defs}); A.validate(JSON.parse(JSON.stringify(line)));
   // A profile is one board's choice too.
   const flexRules = read(tail), profile = WaffleFabProfiles.list().find(x => !/jlc/i.test(x.id));
   WaffleFabProfiles.install(host, WaffleFabProfiles.applyProfile(host, profile.id, {project: p}), p);

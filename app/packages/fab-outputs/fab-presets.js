@@ -39,7 +39,7 @@ globalThis.WaffleFabPresets = (() => {
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = o => JSON.parse(JSON.stringify(o));
   const data = new Map();
-  const fail = m => { throw Error(m); };
+  const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
 
   // ---------------------------------------------------------------- data files
   function readData(raw) {

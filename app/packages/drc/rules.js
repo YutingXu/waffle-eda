@@ -32,7 +32,7 @@ globalThis.WaffleRules = (() => {
   const plain=o=>o!==null && typeof o==="object" && !Array.isArray(o);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
-  const fail=message=>{throw Error(message);};
+  const fail=message=>{throw Object.assign(Error(message),{quiet:true});}; // a refusal: the caller shows the reason
   const now=()=>globalThis.performance?.now?performance.now():Date.now();
   function setOwn(o,k,v){Object.defineProperty(o,k,{value:v,enumerable:true,writable:true,configurable:true});return v;}
   const newId=()=>globalThis.Waffle.id();
@@ -532,7 +532,7 @@ globalThis.WaffleRules = (() => {
     const lowered=globalThis.WaffleQueryExchange?.fromClassic(scope.value);
     if(lowered?.ok)return lowered.scope;
     const diagnostic=lowered?.diagnostics?.[0];
-    const error=Error(diagnostic?.message||"This filter expression could not be translated into a native rule scope.");
+    const error=Object.assign(Error(diagnostic?.message||"This filter expression could not be translated into a native rule scope."),{quiet:true});
     if(diagnostic)Object.assign(error,{code:diagnostic.code,span:diagnostic.span});
     throw error;
   }

@@ -415,6 +415,8 @@ async function rulesEditor(browser) {
     const stored = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().rules));
     const open = async () => { await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("rules", "pcb") || []); WaffleNavHost.act("rules"); }); await rules.waitFor(); };
     const untick = () => rules.locator("table.rules-table input[type=checkbox]").first().click();
+    // A project nobody gave rules reads the defaults: the first Apply stores them.
+    await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { delete h.project().rules; }, "Default rules", undefined, [{fields: ["rules"]}]); });
     await open();
     assert.match(await rules.locator(".rules-footer [role=status] .ui-status-text").textContent(), /^\d+ rules$/, "the footer counts the rules");
     const base = await stored();
@@ -422,8 +424,17 @@ async function rulesEditor(browser) {
     await rules.getByRole("button", {name: "Apply", exact: true}).click();
     await rules.locator(".rules-footer [role=status] .ui-status-text", {hasText: "Rules applied."}).waitFor();
     assert.ok(await rules.isVisible(), "Apply keeps the editor open");
-    const applied = await stored();
+    let applied = await stored();
     assert.notEqual(applied, base, "Apply stores the rules");
+    // The default rules are stored under new ids: a second Apply in the same editor changes those rules and keeps their
+    // ids, which waivers and typed formulas name.
+    const kept = () => page.evaluate(() => WaffleNavHost.project().rules.list.map(r => r.id).sort());
+    const ids = await kept();
+    await untick();
+    await rules.getByRole("button", {name: "Apply", exact: true}).click();
+    await page.waitForFunction(was => JSON.stringify(WaffleNavHost.project().rules) !== was, applied);
+    assert.deepEqual(await kept(), ids, "a second Apply keeps the rules' ids");
+    applied = await stored();
     // The tab's × on unsaved changes asks; Cancel keeps the tab, Don't save drops the changes.
     await untick();
     await page.evaluate(() => { const t = document.querySelector('#document-tabs .view-tab[data-view="rules"]'); t.dispatchEvent(new MouseEvent("auxclick", {button: 1, bubbles: true})); });
