@@ -947,8 +947,91 @@ async function tileCap() {
     workers = requests = releases = solversStarted = 0;
   }
 }
+// An object put back brings back the inputs a pour's copperBasis names. Where the refill makes other copper of them than
+// the basis has, it is stored once, with its own basis: the pour read stale behind every refill, without end. how:
+//   import  the basis has the source tool's own fill, as an import certifies it
+//   saved   the board was poured from a coordinate between two nanometres, which its file rounds
+//   page    as import, without a refill worker
+async function basisOfOtherCopper(how) {
+  P.live.reset();
+  U.reset();
+  let root = Waffle.project("Put back"), doc = root.documents.find(d => d.kind === "pcb");
+  const via = (net, x) => ({id:Waffle.id(),kind:"via",layer:"Multi",net,x,y:10,diameter:.65,drill:.3});
+  const map = new Map(root.library.map(d => [d.id, d])), stale = () => P.stale(doc, map, {project:root});
+  doc.outline = rect(0,0,40,30);
+  doc.items.push(via("SIG", how === "saved" ? (31.845755 + 1) - 1 : 31.845755), via("GND", 5), P.make(rect(1,1,39,29), {net:"GND",layer:"Top"}));
+  WaffleSignals.attach(root);
+  P.apply(doc, map, {project:root,reuse:false});
+  const named = d => d.items.find(i => i.kind === "polygon");
+  if (how !== "saved") {
+    const {id} = named(doc), drawing = doc.pcbDrawing;
+    drawing.pours = [WafflePCBPours.region([rect(1.5,1.5,30,28.5)],"Top","GND",{polygon:id,source:"altium"})];
+    named(doc).copperBasis = P.copperBases(doc, drawing.pourSignatures, [id]).get(id);
+  }
+  root = nativeRoundTrip(root); doc = root.documents.find(d => d.kind === "pcb");
+  const pour = named(doc), sig = doc.items.find(i => i.net === "SIG"), first = pour.copperBasis, x = sig.x;
+  assert.ok(first && !doc.pcbDrawing.pourSignatures, "the file vouches for its copper with the basis alone");
+  WaffleSignals.attach(root);
+  assert.deepEqual(stale(), []);
+  const changed = new Set(), before = [], after = [];
+  let rev = 0, landed = 0;
+  const tell = source => {rev++;for (const fn of changed) fn({source});};
+  const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},
+    on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
+    edit(fn) {U.checkpoint(before,after,U.mark(root));fn();U.record(root);tell("edit");},
+    // (recorded by what the landing says it changed, as the editor does)
+    derive(fn, {touched}) {fn();U.record(root, touched);landed++;tell("pours");},
+    jump(steps) {assert.ok(U.jump(before,after,U.mark(root),steps));tell("undo");}};
+  const quiet = async (label, refills) => {
+    const from = landed;
+    await until(() => !P.live.busy || landed > from + 5, label);
+    assert.equal(landed - from, refills, label);
+    assert.deepEqual(stale(), [], label);
+  };
+  U.mark(root);
+  P.live.setMode("live");P.live.useWorker(how !== "page");P.live.attach(H);
+  try {
+    H.edit(() => {sig.x = x + 1;});
+    await quiet("moved away", 1);
+    assert.equal(pour.copperBasis, first, "a refill for other inputs leaves the basis");
+    P.live.setMode("manual");
+    H.edit(() => {sig.x = x;});
+    // (outputs fill the pour on a copy, which has to settle too)
+    assert.equal(P.outputCopper(doc, map, {project:root}).state, "filled");
+    assert.equal(pour.copperBasis, first, "outputs leave the board's basis");
+    P.live.setMode("live");
+    await quiet("put back", 1);
+    assert.equal(pour.copperBasis.inputs, first.inputs, "the inputs are the ones the first basis names");
+    assert.notEqual(pour.copperBasis.contours, first.contours, "the refill made other copper of them");
+    assert.deepEqual(doc.pcbDrawing.pours, P.repourAll(doc, map, {project:root,reuse:false}).regions);
+    const healed = pour.copperBasis;
+    // (one row to the worker, whose board has to have the new basis too)
+    H.edit(() => {doc.items.push({id:Waffle.id(),kind:"track",layer:"Bottom",net:"SIG",width:.2,points:[[3,5],[9,5]]});});
+    await quiet("an edit no pour reads", 0);
+    H.edit(() => {sig.x = x + 1;}); await quiet("moved away again", 1);
+    H.edit(() => {sig.x = x;}); await quiet("put back again", 1);
+    assert.equal(pour.copperBasis, healed, "the same copper keeps its basis, as the same object: the row is not written again");
+    // Undo and Redo give the basis back with the copper it is of.
+    for (let k = 0; k < 5; k++) H.jump(-1);
+    await quiet("undone to the first copper", 0);
+    assert.deepEqual(named(doc).copperBasis, first);
+    H.jump(1); H.jump(1);
+    await quiet("redone to the refill's copper", 0);
+    assert.deepEqual(named(doc).copperBasis, healed);
+    // The basis still guards the copper: other copper behind a signature that holds reads stale.
+    const kept = doc.pcbDrawing.pours;
+    doc.pcbDrawing.pours = [WafflePCBPours.region([rect(2,2,9,9)],"Top","GND",{polygon:pour.id})];
+    rev++;
+    assert.deepEqual(stale(), [pour.id], "copper nobody poured is not current");
+    doc.pcbDrawing.pours = kept; rev++;
+    const saved = nativeRoundTrip(root), copy = saved.documents.find(d => d.kind === "pcb");
+    assert.deepEqual(P.stale(copy, map, {project:saved}), [], "a save vouches for the refill's copper");
+    console.log("put back ("+how+"): one refill, its copper stored with its own basis");
+  } finally {P.live.reset();P.live.useWorker(true);}
+}
 const cases = [
   [tileCap], [main], [dormantScope],
+  ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   [rejectedResult], [drcCopperDelta]
 ];

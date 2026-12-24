@@ -32,6 +32,8 @@ globalThis.WaffleHistoryPanel = (() => {
     for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) if (!same(a?.[k], b?.[k])) out.push(k);
     return out;
   }
+  // The keys an edit changed: the basis of a pour's copper comes from a refill that lands in the step.
+  const editedKeys = (a, b) => changedKeys(a, b).filter(k => k !== "copperBasis");
   function arrDiff(ca, cb) {
     const A = new Set(ca), B = new Set(cb);
     let onlyA = ca.filter(c => !B.has(c)), onlyB = cb.filter(c => !A.has(c));
@@ -100,7 +102,7 @@ globalThis.WaffleHistoryPanel = (() => {
     for (const c of changes) {
       if (c.doc?.id) docs.set(c.doc.id, c.doc);
       if (c.docAdded || c.docRemoved) continue;
-      if (c.path === "items") { added.push(...c.added); removed.push(...c.removed); modified.push(...c.modified); }
+      if (c.path === "items") { added.push(...c.added); removed.push(...c.removed); modified.push(...c.modified.filter(([a, b]) => b.kind !== "polygon" || editedKeys(a, b).length)); }
       else if (/(^|\.)pours$/.test(c.path)) pours.push(c);
       else if (/^pcbDrawing(\.|$)/.test(c.path)) continue; // derived drawing data
       else settings.push(c);
@@ -148,7 +150,7 @@ globalThis.WaffleHistoryPanel = (() => {
     }
     if (modified.length && !added.length && !removed.length) {
       const keys = new Set(), items = modified.map(m => m[1]);
-      for (const [a, b] of modified) for (const k of changedKeys(a, b)) keys.add(k);
+      for (const [a, b] of modified) for (const k of editedKeys(a, b)) keys.add(k);
       const only = set => [...keys].every(k => set.has(k));
       if (only(MOVE)) return r("Move " + names(items));
       if (keys.has("angle") && only(new Set([...MOVE, "angle"]))) return r("Rotate " + names(items));
