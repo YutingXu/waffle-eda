@@ -369,14 +369,15 @@ async function waitingRecord(browser) {
       };
       globalThis.saved=async()=>{await h.saveAll();return [folder.dirty,label()];};
     });
+    // (A design request still under way reads the journal at the next edit, which ends it. So the second edit is the one asked about.)
     assert.deepEqual(await page.evaluate(async()=>{
-      const folder=WaffleNavHost.folderProject(), records=[], off=WaffleUndoStore.onAuthored(()=>records.push(1));
-      edit("ONE");
-      const waits=[records.length,folder.recordedDirty];
+      const records=[], off=WaffleUndoStore.onAuthored(()=>records.push(1));
+      edit("ZERO");edit("ONE");
+      const before=records.length;
       await new Promise(done=>requestAnimationFrame(()=>setTimeout(done)));
       off();
-      return [waits,records.length,folder.recordedDirty];
-    }),[[0,false],1,true],"an ordinary edit leaves its record to the frame");
+      return [before,records.length];
+    }),[1,2],"an ordinary edit leaves its record to the frame");
     assert.deepEqual(await page.evaluate(()=>saved()),[false,"ONE"]);
     assert.deepEqual(await page.evaluate(async()=>{
       frames(false);edit("TWO");
@@ -423,11 +424,19 @@ async function waitingRecord(browser) {
       const before=hostTold;
       frames(false);edit("HIDDEN");
       Object.defineProperty(document,"visibilityState",{configurable:true,value:"hidden"});
+      Object.defineProperty(document,"hidden",{configurable:true,value:true});
       document.dispatchEvent(new Event("visibilitychange"));
       const told=[before,hostTold], held=await kept("HIDDEN");
-      delete document.visibilityState;document.dispatchEvent(new Event("visibilitychange"));frames(true);
-      return [told,held,await saved()];
-    }),[[false,true],true,[false,"HIDDEN"]],"a hidden page tells the host of the edit and keeps it in a draft");
+      // An edit made while the page stays hidden. (Only what the host was told is read, once the save has cleared the
+      // draft: asking the project, as that does too, would record the edit.)
+      const between=[await saved(),hostTold];
+      await WaffleNavHost.folderProject().flushDrafts();
+      edit("STILL HIDDEN");
+      for(let n=0;n<40 && !hostTold;n++) await new Promise(done=>setTimeout(done,50));
+      const later=hostTold;
+      delete document.visibilityState;delete document.hidden;document.dispatchEvent(new Event("visibilitychange"));frames(true);
+      return [told,held,between,later,await saved()];
+    }),[[false,true],true,[[false,"HIDDEN"],false],true,[false,"STILL HIDDEN"]],"a hidden page tells the host of each edit and keeps it in a draft");
     console.log("PASS the handover, a page that closes and a hidden page keep an edit whose record waits");
     assert.deepEqual(await page.evaluate(async()=>{
       const h=WaffleNavHost, folder=h.folderProject();
@@ -435,7 +444,7 @@ async function waitingRecord(browser) {
       const done=await WaffleFolderProjectUI.revertOwner(folder,"board",h);
       frames(true);
       return [done,label(),folder.dirty];
-    }),[true,"HIDDEN",false],"Don't Save takes back the edit just made");
+    }),[true,"STILL HIDDEN",false],"Don't Save takes back the edit just made");
     assert.deepEqual(await page.evaluate(async()=>{
       const h=WaffleNavHost, session=h.activeSession(), folder=h.folderProject();
       frames(false);edit("PARKED");

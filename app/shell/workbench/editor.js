@@ -3423,7 +3423,8 @@
   };
   function cancelInput(){pendingInput=[];coldContacts.clear();canvasInput?.clear();}
   addEventListener("blur",()=>{cancelInput();rightPress=null;endPan();});
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelInput();});
+  // (A frame asked for before the page was hidden does not run: what it owes is done now, and later edits take the timer.)
+  document.addEventListener("visibilitychange",()=>{if(document.hidden){cancelInput();if(viewFrame)flushChrome();}});
   function bindCanvas(c){
     const pane=()=>panes.find(p=>p.canvas===c),mine=()=>c===canvas,gesture=()=>pan||drag;
     c.addEventListener("pointerdown",e=>{const p=pane();if(!p?.view)return;if(!mine()){if(e.button!==0&&e.button!==1&&e.button!==2)return;activatePane(p);}pointerDown(e);});
