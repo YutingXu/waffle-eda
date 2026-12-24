@@ -94,10 +94,10 @@ globalThis.WaffleKiCad = (() => {
       const where=query.ast?expression(query.ast,X):"",type=query.kind==="object"?"":objects(query.kind,X);
       return where==null?null:[type,where].filter(Boolean).join(" && ");
     }
-    // KiCad has one hole clearance for the board, and rules that set another. A rule whose only cells are one gap for every Hole pair states it.
-    const holeGap=r=>{const cells=Object.entries(r.objects||{}),gap=cells[0]?.[1];
-      return cells.length===R.clearanceKinds.length-1&&cells.every(([key,v])=>key.endsWith("-hole")&&v===gap)?gap:null;};
-    const gaps=byType("clearance"),holeClearance=gaps.length&&gaps.every(r=>holeGap(r)!=null)?Math.min(...gaps.map(holeGap)):null;
+    // KiCad fills up to a bare hole but for the hole clearance: one for the board, and rules that set another.
+    const holeGap=r=>R.clearanceGap(r,"poly","hole"),gaps=byType("clearance"),holeClearance=allOf("clearance")?Math.min(...gaps.map(holeGap)):0;
+    // A rule states its hole clearance where the board's, or a larger one of a rule below it, would hold instead.
+    const ownHoleGap=r=>holeGap(r)>holeClearance||gaps.some(g=>g.priority>r.priority&&holeGap(g)>holeGap(r));
     const ZONE={direct:"solid",relief:"thermal_reliefs",none:"none"};
     function constraints(r,clipped){
       const range=(lo,opt,hi)=>[["min",lo],["opt",opt],["max",hi]].flatMap(([tag,v])=>{
@@ -107,7 +107,8 @@ globalThis.WaffleKiCad = (() => {
       }).join(" ");
       const c=[],add=(kind,body)=>{if(body)c.push("(constraint "+kind+" "+body+")");};
       switch(r.type){
-        case "clearance":add("clearance",range(r.gap));if(holeClearance!=null&&holeGap(r)>holeClearance)add("hole_clearance",range(holeGap(r)));if(holeClearance==null&&r.objects&&Object.keys(r.objects).length)notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
+        case "clearance":add("clearance",range(r.gap));if(ownHoleGap(r))add("hole_clearance",range(holeGap(r)));
+          if(Object.entries(r.objects||{}).some(([key,v])=>v!==(key.endsWith("-hole")?holeGap(r):r.gap)))notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
         case "width":if(r.impedanceProfile)notes.push("Width rules linked to an impedance profile export their stored values; KiCad does not read Waffle profiles.");add("track_width",range(r.min,r.preferred,r.max));break;
         case "viaStyle":add("via_diameter",range(r.diameterMin,r.diameterPreferred,r.diameterMax));add("hole_size",range(r.holeMin,r.holePreferred,r.holeMax));break;
         case "holeSize":add("hole_size",range(r.min,null,r.max));break;
@@ -129,7 +130,7 @@ globalThis.WaffleKiCad = (() => {
       return c;
     }
     const SKIP=new Set(["short","unrouted","routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask"]);
-    const rules=[],skipped=new Map(),seen=new Set();
+    const written=[],skipped=new Map(),seen=new Set();
     // A rule left out is named: a clearance KiCad does not hold can be a safety distance.
     const skip=(r,why,kind="")=>{
       const name=r.name||r.type;if(!skipped.has(why))skipped.set(why,[]);
@@ -179,14 +180,70 @@ globalThis.WaffleKiCad = (() => {
       const pair=anyPair?netsCond([...new Set(pairs.flatMap(p=>[p.positive,p.negative]))],"A"):"";
       if(pair==null){skip(r,"differential pair rules where a net has quotes in its name");continue;}
       const cond=[a,b,via,pair].filter(Boolean).join(" && ");
-      let name=String(r.name||r.type).replace(/["\\\n]/g,"_");while(seen.has(name))name+="_";seen.add(name);
-      if(beyond.size)notes.push("In KiCad the rule "+name+" cannot tell apart: "+[...beyond].slice(0,6).join(", ")+(beyond.size>6?" and "+(beyond.size-6)+" more":"")+".");
-      observer?.observed(doc,r,"Design rule",noteAt===notes.length?"kept":"approximated",notes[noteAt]);
-      rules.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
+      const byNet=!viaHole&&!layer&&!/\.(?!NetName\b|NetClass\b)\w/.test((a+b).replace(/'[^']*'/g,""));
+      written.push({r,body,cond,layer,byNet,beyond:[...beyond],notes:notes.splice(noteAt)});
     }
-    for(const [why,names] of skipped){
-      const k=names.length;
-      notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+" ("+names.slice(0,12).join(", ")+(k>12?" and "+(k-12)+" more":"")+").");
+    // The .kicad_dru holds what the project file does not say. There a clearance replaces a zone's own, where a class's
+    // or the board's only raises it.
+    function customRules(){
+      const compiled=new Map(Object.values(R.compiled(doc,{project,rules:{...set,list:written.map(w=>w.r)}}).byType).flat().map(r=>[r.id,r]));
+      // KiCad takes a net's values from the first of its classes: the lowest priority number, then the name.
+      const classOfNet=new Map(),order=c=>c.priority??-1;
+      for(const c of kicadClasses.slice(1).sort((a,b)=>order(b)-order(a)||(a.name<b.name?1:-1)))for(const net of c.nets)classOfNet.set(net,c);
+      // One subject for the nets that no rule and no class tells apart. sides: the rules whose first and second scope hold it.
+      const subjects=new Map();
+      for(const net of ["",...netNames]){
+        const c=classOfNet.get(net)||def,sides=written.map(({r,byNet})=>{const m=byNet&&compiled.get(r.id);return m?[m.m1({net}),!m.m2||m.m2({net})]:[true,true];});
+        subjects.set(c.name+"\u0000"+sides.map(([a,b])=>2*a+b).join(""),{c,sides});
+      }
+      const all=[...subjects.values()],same=(a,b)=>Math.abs((a??0)-(b??0))<1e-9,kinds=w=>w.body.map(x=>x.split(" ")[1]);
+      const holds=(k,x,y)=>x.sides[k][0]&&y.sides[k][1]||y.sides[k][0]&&x.sides[k][1];
+      // Whether the project file gives a rule's values to the nets of two subjects.
+      const SAYS={clearance:(r,x,y)=>same(r.gap,Math.max(x.c.clearance,y.c.clearance,limits.min_clearance)),
+        width:(r,{c})=>r.max==null&&same(r.min,limits.min_track_width)&&(r.preferred==null||same(r.preferred,c.track_width)),
+        viaStyle:(r,{c})=>r.diameterMax==null&&r.holeMax==null&&(r.diameterMin||0)<=limits.min_via_diameter&&(r.holeMin||0)<=limits.min_through_hole_diameter&&
+          (r.diameterPreferred==null||same(r.diameterPreferred,c.via_diameter))&&(r.holePreferred==null||same(r.holePreferred,c.via_drill)),
+        holeSize:r=>r.max==null&&same(r.min,limits.min_through_hole_diameter),holeToHole:r=>same(r.gap,limits.min_hole_to_hole),
+        annularRing:r=>same(r.min,limits.min_via_annular_width),boardOutlineClearance:r=>same(r.gap,limits.min_copper_edge_clearance)};
+      const VALUES=["diameterMin","diameterPreferred","holeMin","holePreferred"];
+      const hides=(o,r)=>o.type===r.type&&(r.type!=="viaStyle"||VALUES.every(v=>r[v]==null||o[v]!=null));
+      // From the least of them: a rule stays where one below it that stays would hold instead.
+      written.forEach((w,i)=>{
+        const {r}=w,says=w.byNet&&SAYS[r.type],at=written.map((v,k)=>k);if(!says)return;
+        const over=at.filter(k=>k>i&&written[k].byNet&&hides(written[k].r,r)),
+          under=at.filter(k=>k<i&&!written[k].said&&kinds(written[k]).some(kind=>kinds(w).includes(kind)));
+        const firsts=all.filter(x=>x.sides[i][0]),seconds=R.types[r.type].two?all.filter(y=>y.sides[i][1]):null;
+        const every=test=>firsts.every(x=>seconds?seconds.every(y=>test(x,y)):test(x,x)),hidden=(x,y)=>over.some(k=>holds(k,x,y));
+        w.idle=every(hidden);w.said=w.idle||every((x,y)=>hidden(x,y)||says(r,x,y)&&!under.some(k=>holds(k,x,y)));
+      });
+      const out=[],write=(name,cond,layer,body)=>{
+        name=String(name).replace(/["\\\n]/g,"_");while(seen.has(name))name+="_";seen.add(name);
+        out.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
+        return name;
+      };
+      // A zone keeps its own clearance where a smaller one is written: the same rule again, for zones with that clearance.
+      // KiCad does not hold a zone's clearance to bare holes, Waffle does for its own pours.
+      const pours=doc.items.filter(o=>o.kind==="polygon"&&!o.cutout&&inRange(o.clearance)),zones=new Map(pours.map(o=>[+n(o.clearance),false]));
+      for(const o of pours)if(o.clearanceMode!=="minimum")zones.set(+n(o.clearance),true);
+      const besideZones=(name,cond,layer,gap,hole)=>{
+        for(const [own,holes] of [...zones].sort((a,b)=>a[0]-b[0])){
+          const zone=X=>"("+X+".Type == 'Zone' && "+X+".Clearance == "+mm(own)+")",min=" (min "+mm(own)+"))",
+            body=[own>gap&&"(constraint clearance"+min,holes&&own>hole&&"(constraint hole_clearance"+min].filter(Boolean);
+          if(body.length)write(name+" (zones of "+mm(own)+")",[cond,"("+zone("A")+" || "+zone("B")+")"].filter(Boolean).join(" && "),layer,body);
+        }
+      };
+      besideZones("Hole clearance","","",Infinity,holeClearance);
+      for(const {r,body,cond,layer,beyond,notes:told,said,idle} of written){
+        if(idle){skip(r,"rules without effect: they match no net, or rules above them hold every net they match");continue;}
+        observer?.observed(doc,r,"Design rule",told.length||beyond.length&&!said?"approximated":"kept",told[0]);
+        notes.push(...told);
+        const rest=said?body.filter(x=>x.startsWith("(constraint hole_clearance ")):body;
+        if(!rest.length)continue;
+        const name=write(r.name||r.type,cond,layer,rest);
+        if(beyond.length)notes.push("In KiCad the rule "+name+" cannot tell apart: "+beyond.slice(0,6).join(", ")+(beyond.length>6?" and "+(beyond.length-6)+" more":"")+".");
+        if(r.type==="clearance")besideZones(name,cond,layer,said?Infinity:r.gap,ownHoleGap(r)?holeGap(r):Infinity);
+      }
+      return out;
     }
     // Net classes: each class's clearance, track width, via and pair sizes as the rules give them for one of its nets.
     // A probe net that belongs to the class (and to no net-specific rule) reads the class's values.
@@ -215,7 +272,7 @@ globalThis.WaffleKiCad = (() => {
     const sameVia=(a,b)=>a.via_diameter===b.via_diameter&&a.via_drill===b.via_drill;
     const classOf=(name,net)=>({name,nets:[],clearance:valueFor("clearance",net,"gap",0),track_width:(()=>{const w=valueFor("width",net,"preferred",null);return w??valueFor("width",net,"min",.25);})(),
       ...viaFor(resolveFor(net),PROBE),
-      diff_pair_width:valueFor("diffPairsRouting",net,"widthPreferred",null)??valueFor("diffPairsRouting",net,"widthMin",.2),diff_pair_gap:valueFor("diffPairsRouting",net,"gapPreferred",null)??valueFor("diffPairsRouting",net,"gapMin",0),
+      diff_pair_width:valueFor("diffPairsRouting",net,"widthPreferred",null)??valueFor("diffPairsRouting",net,"widthMin",.2),diff_pair_gap:valueFor("diffPairsRouting",net,"gapPreferred",null)??valueFor("diffPairsRouting",net,"gapMin",null),
       wire_width:6,bus_width:12,line_style:0,pcb_color:"rgba(0, 0, 0, 0.000)",schematic_color:"rgba(0, 0, 0, 0.000)"});
     const def=classOf("Default",""),assigned=new Set(),patterns=[],kicadClasses=[def];
     const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
@@ -262,9 +319,11 @@ globalThis.WaffleKiCad = (() => {
       own.get(key).nets.push(net);patterns.push({netclass:own.get(key).name,pattern:net});assigned.add(net);
     }
     if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+[...own.values()].reduce((s,c)=>s+c.nets.length,0)+" nets).");
+    // KiCad holds the two nets of a pair to the pair's gap where it is the smaller: 0 would let their pours touch.
+    for(const c of kicadClasses)c.diff_pair_gap??=c.clearance;
     // KiCad's board minimum holds every object: only a rule for all of them sets one, no higher than any other rule
     // allows, and it is 0 without one, where KiCad would take a limit of its own.
-    const floor=(t,key)=>allOf(t)?Math.min(...byType(t).map(r=>r[key]??0)):0;
+    const floor=(t,key)=>allOf(t)?Math.min(...byType(t).map(r=>r[key]??0)):0,wide=(t,key)=>allOf(t)?.[key]??0;
     // A gap of a micrometre is how the KiCad import writes KiCad's 0: it still finds an overlap.
     const silkGap=allOf("silkToSilk")?.gap;
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
@@ -274,11 +333,17 @@ globalThis.WaffleKiCad = (() => {
     const paste=inRange(rawPaste)?rawPaste:(notes.push("Paste mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
     out.film={mask,paste};out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
-    const pro={board:{design_settings:{defaults:{},rules:{min_clearance:floor("clearance","gap"),min_track_width:floor("width","min"),min_hole_clearance:holeClearance??0,
-        min_via_diameter:viaFloor,min_through_hole_diameter:floor("holeSize","min"),min_microvia_diameter:0,min_microvia_drill:0,
-        min_text_height:0,min_text_thickness:0,min_resolved_spokes:floor("polygonConnect","minEntries"),min_hole_to_hole:allOf("holeToHole")?.gap??0,
-        min_copper_edge_clearance:allOf("boardOutlineClearance")?.gap??0,min_via_annular_width:allOf("annularRing")?.min??0,min_silk_clearance:silkGap>.001?silkGap:0,
-        solder_mask_clearance:mask},
+    const limits={min_clearance:floor("clearance","gap"),min_track_width:floor("width","min"),min_hole_clearance:holeClearance,
+      min_via_diameter:viaFloor,min_through_hole_diameter:floor("holeSize","min"),min_microvia_diameter:0,min_microvia_drill:0,
+      min_text_height:0,min_text_thickness:0,min_resolved_spokes:floor("polygonConnect","minEntries"),min_hole_to_hole:wide("holeToHole","gap"),
+      min_copper_edge_clearance:wide("boardOutlineClearance","gap"),min_via_annular_width:wide("annularRing","min"),min_silk_clearance:silkGap>.001?silkGap:0,
+      solder_mask_clearance:mask};
+    const rules=customRules();
+    for(const [why,names] of skipped){
+      const k=names.length;
+      notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+" ("+names.slice(0,12).join(", ")+(k>12?" and "+(k-12)+" more":"")+").");
+    }
+    const pro={board:{design_settings:{defaults:{},rules:limits,
       track_widths:[],via_dimensions:[],diff_pair_dimensions:[]}},
       meta:{filename:base+".kicad_pro",version:1},
       // KiCad reads a pattern as a wildcard and as a regular expression; a net's own name is neither.
