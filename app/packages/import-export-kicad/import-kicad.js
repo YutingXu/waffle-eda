@@ -112,14 +112,18 @@ globalThis.WaffleKiCadImport = (() => {
   const tessellated = "The curve is represented by straight segments.";
   const curved = n => /(?:^|_)(?:bezier|curve|arc)$/.test(n[0]) || !!one(one(n, "pts"), "arc");
   const PAD_FIELDS = new Set(["at", "size", "drill", "layers", "net", "uuid", "tstamp", "roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta", "options", "primitives",
-    "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio"]);
+    "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio", "padstack", "backdrill", "tertiary_drill",
+    // The symbol's pin name and type, which KiCad copies to the pad, and the settings of pads that keep every land.
+    "pinfunction", "pintype"]);
+  const UNUSED_LANDS = new Set(["remove_unused_layers", "keep_end_layers", "zone_layer_connections"]);
+  const unreadFields = k => k.filter(n => isL(n) && !PAD_FIELDS.has(n[0]) && !(UNUSED_LANDS.has(n[0]) && !flag(k, "remove_unused_layers")));
   function padReason(k, pad, issues) {
     if (issues?.length) return issues.join(". ");
     if (!Object.hasOwn(PAD_SHAPES, k[3])) return "The unknown pad shape uses a rectangle.";
     if ((k[3] === "roundrect" || k[3] === "chamfered_rect") && num(val(k, "roundrect_rratio"), 0) > 0 && pad.shape === "custom")
       return "The rounded corners use sampled geometry.";
     if (!["smd", "thru_hole", "np_thru_hole"].includes(k[2])) return "The pad type maps to a native surface pad.";
-    if (k.some(n => isL(n) && !PAD_FIELDS.has(n[0]))) return "Additional padstack, fabrication or pin fields have no native pad property.";
+    if (unreadFields(k).length) return "Some pad fields have no native property: " + unreadFields(k).map(n => n[0]).join(", ") + ".";
     if (k[3] === "custom" && pad.shape !== "custom") return "The source copper primitives were reduced to the pad anchor.";
     if ((k[2] === "thru_hole" || k[2] === "np_thru_hole") && !one(k, "drill")) return "A through-hole pad without a size uses a generated drill.";
   }
@@ -558,11 +562,12 @@ globalThis.WaffleKiCadImport = (() => {
       function readFootprintItem(k, padNotes) {
         const head = k[0];
         if (head === "pad") {
-          const pad = readPad(k, ka, padNotes, netOf, fpMargins, margins, version);
-          if (!pad) return;
-          pads.push(pad);
-          if (pad.number && pad.net) F().put(item.pinNets, pad.number, pad.net);
-          if (pad.net) nets.add(pad.net);
+          const read = readPad(k, ka, padNotes, netOf, fpMargins, margins, version, L), [{number, net} = {}] = read;
+          pads.push(...read);
+          if (net) nets.add(net);
+          // A placed pad's net is its number's.
+          if (number && net && (item.pinNets[number] ?? net) !== net) padNotes.add("Pads of one number on different nets take the last pad's net (" + (item.ref || fpName) + " pad " + number + ")");
+          if (number && net) F().put(item.pinNets, number, net);
         } else if (/^fp_(line|rect|circle|arc|poly|curve)$/.test(head)) {
           const {name: ln, layer: l, opening} = drawnOn(k, L, margins), prim = primitive(k);
           if (!prim) return;
@@ -669,7 +674,7 @@ globalThis.WaffleKiCadImport = (() => {
             const reason = pad ? [padReason(k, pad, child.padIssues), lockedOf(k, 2) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
             audit.record("pad", !pad ? "dropped" : reason ? "approximated" : "kept", k, pad, reason);
             if (pad) {
-              const extra = k.filter(n => isL(n) && !PAD_FIELDS.has(n[0]));
+              const extra = unreadFields(k);
               if (extra.length) {
                 audit.children(k, audit.address(k));
                 for (const field of extra) audit.record("pad-field", "dropped", field, null, "This source field has no native pad property.");
@@ -890,13 +895,41 @@ globalThis.WaffleKiCadImport = (() => {
     }
     return out;
   }
-  function readPad(k, fpAngle, notes, netOf, fpMargins, boardMargins, version) {
-    const number = String(k[1] ?? ""), type = k[2], shape = k[3], at = one(k, "at"), size = one(k, "size");
-    if (!at || !size) return null;
-    let w = num(size[1]), h = num(size[2], w);
-    const layers = (one(k, "layers") || []).slice(1).map(String);
-    const [x, y] = requiredPoint(at);
-    const pad = {number, x, y, w, h, drill: 0, shape: Object.hasOwn(PAD_SHAPES, shape) ? PAD_SHAPES[shape] : "rect", angle: r4(norm(fpAngle - num(at[3])))};
+  // Drawn shapes as the copper they make together: the outline of each separate piece.
+  function fuse(shapes) {
+    if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");
+    const curves = WaffleGeometryCurves, tolerance = .002, rings = [];
+    const add = (edges, hole) => {
+      const ring = curves.project(edges, tolerance, {closed: true}).slice(0, -1);
+      F().spend(ring.length);
+      rings.push(G().area(ring) < 0 === hole ? ring : ring.reverse());
+    };
+    for (const shape of shapes) curves.artworkInk(shape, shape.width, ink => {
+      for (const area of ink.kind === "region" ? ink.islands : curves.strokePieces(ink, tolerance)) {
+        add(area.outer, false);
+        for (const hole of area.holes) add(hole, true);
+      }
+    });
+    return WafflePolygonPour.boolean([rings], ([winding]) => winding !== 0, 1e6).map(({outline, holes}) => cutHoles(outline, holes));
+  }
+  // An outline with its holes joined to it by a cut, as KiCad and Gerber regions draw one.
+  function cutHoles(outline, holes) {
+    if (!holes.length) return outline;
+    const edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]}));
+    return WaffleBoardShapeSources.cutInContours(edges(outline), holes.map(edges))?.map(e => e.a) ?? outline;
+  }
+  // A custom pad's primitive as a drawn shape. Before KiCad 6 a polygon, and a shape without a line, were filled unsaid.
+  function padPrimitive(n) {
+    const prim = primitive(n), width = strokeWidth(n);
+    if (!prim) return null;
+    const fill = one(n, "fill") ? prim.fill : n[0] === "gr_poly" || !(width > 0);
+    return prim.circle ? {kind: "circle", x: prim.circle.c[0], y: prim.circle.c[1], r: prim.circle.r, width, fill} :
+      {kind: "path", points: prim.points, ...drawnArc(prim.arc), closed: prim.closed, width, fill: prim.closed && fill, strokeOutline: true};
+  }
+  // The land a pad record, or one layer of its pad stack, draws: size, shape and outline about its own centre.
+  // rest: the copper of a custom pad that does not touch its anchor.
+  function landOf(k, shape, w, h) {
+    const pad = {w, h, shape: Object.hasOwn(PAD_SHAPES, shape) ? PAD_SHAPES[shape] : "rect"};
     // Shapes Waffle draws natively stay native; the rest become exact custom outlines
     // (pad.poly, pad-local and unrotated) with w and h as their centred extents.
     const custom = poly => {
@@ -916,80 +949,120 @@ globalThis.WaffleKiCadImport = (() => {
       if (dx || dy) custom([[-x - dy, y + dx], [x + dy, y - dx], [x - dy, -y + dx], [-x + dy, -y - dx]]);
       else pad.shape = "rect";
     } else if (shape === "custom") {
-      // The anchor plus every primitive: one polygon primitive enclosing the anchor is
-      // used as drawn; anything else becomes the convex hull of all of them.
-      const round = val(one(k, "options"), "anchor") === "circle";
-      const anchor = round ? G().circlePoints([0, 0], Math.min(w, h) / 2) : G().padOutline(w, h);
-      const prims = (one(k, "primitives") || []).filter(isL), outlines = [];
-      for (const p of prims) {
-        const g = primitive(p);
-        if (!g) continue;
-        const pw = strokeWidth(p) / 2;
-        if (g.circle) outlines.push(G().circlePoints(g.circle.c, g.circle.r + pw));
-        else if (g.points?.length) outlines.push(pw > 0 && !g.closed ? g.points.flatMap(q => [[q[0] - pw, q[1] - pw], [q[0] + pw, q[1] + pw], [q[0] - pw, q[1] + pw], [q[0] + pw, q[1] - pw]]) : g.points);
-      }
-      if (outlines.length === 1 && prims.length === 1 && prims[0][0] === "gr_poly" && A.landWithin(round, w, h, outlines[0])) custom(outlines[0]);
-      else if (outlines.length) { custom(G().hull([...anchor, ...outlines.flat()])); notes.add("Custom pads with several primitives import as the convex hull of their copper"); }
-      else pad.shape = round ? "round" : "rect";
+      // The anchor and every primitive, fused. One polygon without a line that encloses the anchor is used as drawn.
+      const round = val(one(k, "options"), "anchor") === "circle", shapes = (one(k, "primitives") || []).filter(isL).map(padPrimitive).filter(Boolean);
+      const [only] = shapes;
+      if (shapes.length === 1 && only.kind === "path" && only.fill && !only.width && A.landWithin(round, w, h, only.points)) custom(only.points);
+      else if (shapes.length) {
+        const anchor = round ? {kind: "circle", x: 0, y: 0, r: Math.min(w, h) / 2, fill: true} : {kind: "path", points: G().padOutline(w, h), closed: true, fill: true};
+        const pieces = fuse([anchor, ...shapes]), main = pieces.findIndex(piece => WaffleGeometry.inRing([0, 0], piece));
+        custom(pieces[Math.max(0, main)]);
+        pad.rest = pieces.filter((_, i) => i !== Math.max(0, main));
+      } else pad.shape = round ? "round" : "rect";
       // The anchor is the land at the pad origin that the primitives join. The outline already holds
       // its copper; its own shape and size are kept so that a save writes the same custom pad.
       if (pad.shape === "custom") pad.sourceAnchor = {shape: round ? "circle" : "rect", w, h};
     }
-    const drill = one(k, "drill"), throughHole = type === "thru_hole" || type === "np_thru_hole";
-    const copper = layers.some(l => /\.Cu$/.test(l));
+    return pad;
+  }
+  // The pad as the pads it needs: one per copper layer of a surface pad, another for each separate piece of a
+  // custom one, and apertures of their own (a pad on a mask or paste layer) for the openings its margins cannot give.
+  function readPad(k, fpAngle, notes, netOf, fpMargins, boardMargins, version, table) {
+    const type = k[2], shape = k[3], at = one(k, "at"), size = one(k, "size");
+    if (!at || !size) return [];
+    const w = num(size[1]), h = num(size[2], w), layers = (one(k, "layers") || []).slice(1).flatMap(l => KR.expandLayerWildcard(String(l), table.copperNames));
+    const [x, y] = requiredPoint(at), angle = r4(norm(fpAngle - num(at[3])));
+    const {rest = [], ...land} = landOf(k, shape, w, h);
+    const drill = one(k, "drill"), throughHole = type === "thru_hole" || type === "np_thru_hole", unplated = type === "np_thru_hole";
+    // KiCad puts copper on every layer of a plated hole, whichever its pad names.
+    const names = layers.filter(l => /\.Cu$/.test(l)), copper = names.length > 0 || type === "thru_hole";
+    const films = [...PAD_FILMS.keys()].filter(film => layers.includes(film)), hole = {drill: 0};
     if (drill && (throughHole || copper)) {
       const oval = drill[1] === "oval", dx = num(oval ? drill[2] : drill[1]);
       const dy = oval && typeof drill[3] === "string" ? num(drill[3]) : dx;
       const width = Math.min(dx, dy), length = Math.max(dx, dy);
       if (width > 0 && length < 1e6) {
-        pad.drill = width;
+        hole.drill = width;
         // Drill sizes are along the pad's local axes. The pad rotation is applied separately.
         if (oval && length > width) {
-          pad.slotLength = length;
-          if (dy > dx) pad.slotAngle = 90;
+          hole.slotLength = length;
+          if (dy > dx) hole.slotAngle = 90;
         }
       } else if (throughHole) notes.add("A through-hole pad with invalid drill dimensions uses a generated drill");
-      // KiCad stores the copper offset inside the drill record. The hole stays at the pad anchor.
-      if (xy(drill, "offset")?.some(value => value !== 0)) notes.add("Pad copper offsets were ignored");
     }
+    if (throughHole && !(hole.drill > 0)) hole.drill = r4(Math.min(w, h) / 2);
+    // KiCad stores the copper offset inside the drill record, turned with the pad. The hole stays at the pad's place.
+    const centre = node => {
+      const offset = xy(node, "offset"), [dx, dy] = offset ? A.rotate(offset, angle) : [0, 0];
+      return offset ? {x: G().r6(x + dx), y: G().r6(y + dy)} : {x, y};
+    };
+    const placed = {...land, ...centre(drill)};
+    const own = localMargins(k, version), margin = key => own[key] ?? fpMargins[key] ?? boardMargins[key];
+    const paste = margin("paste"), ratio = margin("ratio") ?? 0;
+    // The paste ratio is of each side; a custom or trapezoid pad's is of the anchor's short side.
+    const uneven = ratio !== 0 && land.shape !== "custom" && w !== h, grow = side => (paste ?? 0) + ratio * side;
+    // The pieces of a custom pad away from its anchor are pads of the same number about their own centres.
+    const pieces = pad => rest.map(outline => {
+      const box = A.bounds(outline), c = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], [dx, dy] = A.rotate(c, angle);
+      const {sourceAnchor, slotLength, slotAngle, padStack, stackMode, ...same} = pad;
+      return {...same, x: r4(pad.x + dx), y: r4(pad.y + dy), w: r4(box[2] - box[0]), h: r4(box[3] - box[1]), drill: 0, poly: outline.map(q => P([q[0] - c[0], q[1] - c[1]]))};
+    });
+    const aperture = (film, land = placed) => { const pad = {...land, number: "", drill: 0, angle, layer: PAD_FILMS.get(film)}; return [pad, ...pieces(pad)]; };
+    const pasted = film => {
+      const size = [w, h].map(side => G().r6(side + 2 * grow(uneven ? side : Math.min(w, h))));
+      if (land.shape === "custom" && size[0] !== w) notes.add("Paste margins of drilled custom pads were not applied");
+      return size.every(side => side > 0) ? aperture(film, land.shape === "custom" ? placed : {...placed, w: size[0], h: size[1]}) : [];
+    };
+    // Without copper each film is an aperture with its own geometry, no margin and no net, beside a bare hole.
+    if (!copper) {
+      const apertures = films.flatMap(film => aperture(film));
+      if (!throughHole) {
+        if (!films.length) notes.add("Pads without copper, paste or mask layers were omitted");
+        return apertures;
+      }
+      const across = hole.slotAngle ? [hole.drill, hole.slotLength] : [hole.slotLength || hole.drill, hole.drill];
+      const bare = {number: "", x, y, w: across[0], h: across[1], ...hole, shape: "round", angle, layer: "Multi", plated: false};
+      // An opening the hole's own shape, grown evenly, is the hole's mask margin.
+      const even = G().r6((w - bare.w) / 2), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * even) < 1e-6;
+      const tent = {...(!simple || !opened("F") ? {top: true} : {}), ...(!simple || !opened("B") ? {bottom: true} : {})};
+      return [{...bare, ...(simple ? {maskExpansion: even} : {}), ...(Object.keys(tent).length ? {tent} : {})},
+        ...apertures.filter(p => !(simple && / mask$/.test(p.layer)))];
+    }
+    const net = unplated ? "" : netOf(one(k, "net")), common = {angle, ...(net ? {net} : {})}, mask = margin("mask");
+    const tented = {...(layers.includes("F.Mask") ? {} : {top: true}), ...(layers.includes("B.Mask") ? {} : {bottom: true})};
+    const margins = mask === undefined ? {} : {maskExpansion: G().r6(mask)};
     if (throughHole) {
-      pad.layer = "Multi";
-      if (!(pad.drill > 0)) pad.drill = r4(Math.min(w, h) / 2);
-      if (type === "np_thru_hole") { pad.plated = false; pad.number = ""; }
+      const pad = {number: unplated ? "" : String(k[1] ?? ""), ...land, x, y, ...hole, ...common, ...margins, layer: "Multi", ...(Object.keys(tented).length ? {tent: tented} : {})};
+      if (unplated) pad.plated = false;
       // A slot, and an unnumbered hole the writers would otherwise take for a mechanical one, say they are plated.
       else if (pad.slotLength || !pad.number) pad.plated = true;
-    } else if (copper) {
-      const cu = layers.find(l => /\.Cu$/.test(l) && !l.startsWith("*"));
-      pad.layer = cu === "B.Cu" ? "Bottom" : /^In(\d+)\.Cu$/.test(cu || "") ? "Inner " + /\d+/.exec(cu)[0] : "Top";
-      if (type === "connect") notes.add("Connector pads import as surface pads");
-    } else {
-      // A pad on a paste or mask film is an aperture with its own geometry and no net.
-      const films = [...PAD_FILMS.keys()].filter(film => layers.includes(film) || layers.includes("*" + film.slice(1)));
-      if (!films.length) { notes.add("Pads without copper, paste or mask layers were omitted"); return null; }
-      if (films.length > 1) notes.add("Pads without copper on several paste or mask films import on one film");
-      return {...pad, layer: PAD_FILMS.get(films[0]), number: ""};
-    }
-    const on = (side, film) => layers.includes("*." + film) || layers.includes((side === "top" ? "F." : "B.") + film);
-    if (["Top", "Bottom", "Multi"].includes(pad.layer)) {
-      const top = pad.layer !== "Bottom" && !on("top", "Mask");
-      const bottom = pad.layer !== "Top" && !on("bottom", "Mask");
-      if (top || bottom) pad.tent = {...(top ? {top: true} : {}), ...(bottom ? {bottom: true} : {})};
-      if (!throughHole && !on(pad.layer === "Bottom" ? "bottom" : "top", "Paste")) {
-        pad.noPaste = true;
-        pad.pasteExpansion = G().r6(-Math.min(pad.w, pad.h) / 2);
+      // A land of its own on some layer, or off the hole, is a pad stack row (pcb-appearance.js padStackRow).
+      const lands = padStackOf(k, table, placed, (l, base) => {
+        const size = one(l, "size"), width = num(size?.[1], w), {rest, sourceAnchor, ...own} = landOf(l, val(l, "shape") ?? shape, width, num(size?.[2], width));
+        if (rest?.length) notes.add("Separate copper pieces of a custom pad stack layer were left out");
+        return {...own, ...centre(l)};
+      });
+      if (lands || placed.x !== x || placed.y !== y) {
+        const {sourceAnchor, ...row} = placed;
+        pad.stackMode = lands ? "full" : "tmb";
+        pad.padStack = lands ? Object.fromEntries([...lands].map(([name, own]) => [table.key(name), own])) : {Top: row, Mid: {...row}, Bottom: {...row}};
       }
+      if (pad.drill > Math.min(pad.w, pad.h)) { pad.w = Math.max(pad.w, pad.drill); pad.h = Math.max(pad.h, pad.drill); }
+      const drilled = backdrillOf(k, table);
+      if (drilled) pad.backdrill = drilled;
+      return [pad, ...rest.length ? table.copperNames.flatMap(name => pieces({...pad, ...placed, layer: table.key(name)})) : [],
+        ...films.filter(film => /Paste$/.test(film)).flatMap(pasted)];
     }
-    if (copper) {
-      const own = localMargins(k, version);
-      const pick = key => own[key] ?? fpMargins[key] ?? boardMargins[key];
-      const mask = pick("mask"), paste = pick("paste"), ratio = pick("ratio");
-      if (mask !== undefined) pad.maskExpansion = G().r6(mask);
-      if (!pad.noPaste && (paste !== undefined || ratio !== undefined)) pad.pasteExpansion = G().r6((paste ?? 0) + (ratio ?? 0) * Math.min(w, h));
-    }
-    if (pad.drill > Math.min(pad.w, pad.h)) { pad.w = Math.max(pad.w, pad.drill); pad.h = Math.max(pad.h, pad.drill); }
-    const net = netOf(one(k, "net"));
-    if (net) pad.net = net;
-    return pad;
+    if (type === "connect") notes.add("Connector pads import as surface pads");
+    return names.flatMap(name => {
+      const side = name === "F.Cu" ? "F" : name === "B.Cu" ? "B" : "", film = side + ".Paste", opened = side && layers.includes(side + ".Mask"), layer = table.key(name) || "Top";
+      const pad = {number: String(k[1] ?? ""), ...placed, ...hole, ...common, ...margins, layer, ...(side && !opened ? {tent: {[side === "F" ? "top" : "bottom"]: true}} : {})};
+      const flat = side && layers.includes(film);
+      // No paste: a stencil opening shrunk to nothing, for readers that know the margin alone.
+      if (side && (!flat || uneven)) Object.assign(pad, {noPaste: true, pasteExpansion: G().r6(-Math.min(pad.w, pad.h) / 2)});
+      else if (paste !== undefined || ratio) pad.pasteExpansion = G().r6(grow(Math.min(w, h)));
+      return [pad, ...pieces(pad), ...(flat && uneven ? pasted(film) : [])];
+    });
   }
   // KiCad's rule-area restrictions as the editor's keep-out kinds (model.js keepoutBits).
   const KEEPOUT_KINDS = {vias: ["via"], tracks: ["track"], copperpour: ["copper"], pads: ["smdPad", "throughPad"]};
