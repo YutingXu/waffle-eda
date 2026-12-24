@@ -105,6 +105,8 @@ for (const size of [.5, 3]) {
 {
   const grid = boxGrid(1), seen = [];
   grid.insert(0, 1, 1, 2, 2);
+  // (first with the far bound given low, which a grid that did not refuse it would end at once)
+  for (const box of [[1e18, 0, 1e17, 1], [0, 1e18, 1, 1e17], [1e18, 0, -1e17, 1]]) for (const step of [() => grid.insert(1, ...box), () => grid.walk(...box, () => {}), () => grid.remove(1, ...box)]) assert.throws(step, RangeError);
   assert.throws(() => grid.insert(1, 1e17, 0, 1e17 + 1, 1), RangeError);
   assert.throws(() => grid.walk(0, 0, Infinity, 1, () => {}), RangeError);
   grid.query(-1e300, -1e300, 1e300, 1e300, id => { seen.push(id); });
@@ -151,8 +153,6 @@ for (const size of [.5, 3]) {
     held = Math.max(held, fresh.held);
   }
   assert.ok(kept.held <= held, "no larger than the largest of them needs: " + kept.held);
-  {
-  }
 }
 
 console.log("ok   box grid self-join, queries and WaffleSpatial lookups");

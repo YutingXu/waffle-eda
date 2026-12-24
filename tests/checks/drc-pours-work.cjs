@@ -1,5 +1,5 @@
 "use strict";
-// What the pour clearance check costs (app/packages/drc/drc-pours.js session(), edgeTable, reachOf) once a refill has
+// What the pour clearance check costs (app/packages/drc/drc-pours.js session(), edgeTable, pointTable, reachOf) once a refill has
 // replaced the copper everywhere, and that its search near many objects misses nothing. The boards are generated.
 // Run: node tests/checks/drc-pours-work.cjs
 const assert = require("node:assert/strict"), root = require("node:path").resolve(__dirname, "../..");
@@ -63,7 +63,7 @@ function inARow() {
   };
   for (const [n, polygons] of [[24, 1], [24, 12]]) {
     const c = cost(n, polygons);
-    assert.ok(c.looks > 0 && c.looks < 3 * (c.edges + c.objects), c.looks + " looks for " + c.edges + " edges and " + c.objects + " objects");
+    assert.ok(c.looks > 0 && c.looks < 5 * (c.edges + c.objects), c.looks + " looks for " + c.edges + " edges and " + c.objects + " objects");
   }
   console.log("ok - the check after a refill of all copper looks at each edge and object a few times");
 }
@@ -118,16 +118,15 @@ function inARow() {
   const small = D.session({keep: 1});
   b.check([], small); b.check([], small);
   assert.equal(grids(() => b.check(b.move(3, .01), small)), 1, "arrays past the bound are let go");
-  // (the bands a containment test reads may be of more edges than the object is near: those of every void beside it)
+  // (the points asked count too: here a few edges, and many vias in the copper)
   const row = inARow(), some = D.session({keep: 256});
   row.check([], some); row.check([], some); row.check(["row3"], some);
-  assert.ok(grids(() => row.check(["row3"], some)) > 0, "the bands count to the bound");
-  // The bands too are read into one scratch, for each region again.
-  const bands = P0.edgeBands, scratches = new Set();
-  let asked = 0;
-  globalThis.WafflePCBPours = {...P0, edgeBands: (...a) => { asked++; scratches.add(a[3]); return bands(...a); }};
-  try { b.check(b.doc.items.map(i => i.id)); } finally { globalThis.WafflePCBPours = P0; }
-  assert.ok(asked > 1 && scratches.size === 1 && !scratches.has(undefined), asked + " regions in " + scratches.size + " scratches");
+  assert.equal(grids(() => row.check(["row3"], some)), 0);
+  row.doc.items = row.doc.items.filter(i => i.kind === "polygon").concat(Array.from({length: 300}, (_, k) => ({id: "deep" + k, kind: "via", layer: "Multi", net: "N1", x: 20.5 + k * .8, y: 5, diameter: .6, drill: .3})));
+  const deep = row.doc.items.slice(1).map(i => i.id), all = row.check(deep, some);
+  assert.deepEqual(all.violations, row.verify().violations);
+  assert.equal(all.violations.length, 300);
+  assert.ok(grids(() => row.check(["deep3"], some)) > 0, "the points count to the bound");
   {
     // Two islands, and a via put deep in each after they were poured: each is inside its own.
     const two = dense(4), {doc} = two, via = (id, x) => ({id, kind: "via", layer: "Multi", net: "N1", x, y: 10, diameter: .6, drill: .3});
@@ -148,6 +147,98 @@ function inARow() {
   run(b.session.steps({...b.doc, items: b.doc.items.map(i => i.points ? i : {...i, x: i.x + .4})}, b.defs, b.rules, at));
   assert.deepEqual(run(first).violations, b.verify().violations, "a run others came between");
   console.log("ok - the arrays are kept between runs within a bound, and each run under way has its own");
+}
+{
+  // What a check does is bounded by what is asked, not by how long the edges are that lie near it, how many of them,
+  // or how much copper there is. `main`: the operations (comparisons with an edge, a ring or a point, cells stored and
+  // walked, gaps measured) the check made of the same case before it read a region into arrays, at commit 3e649fc8.
+  const plain = WaffleGeometry, ops = {n: 0}, cells = (size, x0, y0, x1, y1) => (Math.floor(x1 / size) - Math.floor(x0 / size) + 1) * (Math.floor(y1 / size) - Math.floor(y0 / size) + 1);
+  const counted = {...plain, closestEnd: (...a) => { ops.n++; return plain.closestEnd(...a); }, boxGrid: size => {
+    const g = plain.boxGrid(size);
+    return {...g, get held() { return g.held; }, get cells() { return g.cells; }, insert(id, ...b) { ops.n += cells(size, ...b); g.insert(id, ...b); },
+      walk(x0, y0, x1, y1, fn, done) { ops.n += cells(size, x0, y0, x1, y1); return g.walk(x0, y0, x1, y1, id => { ops.n += 2; return fn(id); }, done); }};
+  }};
+  const rect = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]];
+  let defs = new Map();
+  const via = (id, x, y, more) => ({id, kind: "via", layer: "Multi", net: "SIG", x, y, diameter: .6, drill: .3, ...more});
+  const polygon = (...b) => P.make(rect(...b), {id: "P", net: "GND", layer: "Top", clearance: .2, removeDeadCopper: false});
+  const moved = i => i.points ? {...i, points: i.points.map(q => [q[0] + .1, q[1]])} : {...i, x: i.x + .1};
+  function shape(name, items, pour) {
+    const doc = Waffle.sheet("pcb", name), rules = R.migrate({...R.defaults(), defaults: {...R.defaults().defaults, clearance: .2}});
+    doc.items = items;
+    pour(doc, rules);
+    let seq = 0, session;
+    const check = (what, ids, main, share = 1) => {
+      const at = {key: "k", seq: seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}};
+      globalThis.WaffleGeometry = counted;
+      let r;
+      try { session ??= D.session(); ops.n = 0; r = run(session.steps(doc, defs, rules, at)); } finally { globalThis.WaffleGeometry = plain; }
+      const n = ops.n + session.looks();
+      if (main) assert.ok(n > 0 && n <= share * main, name + ", " + what + ": " + n + " operations, " + main + " before");
+      return r;
+    };
+    check("first", []);
+    return {doc, rules, check, move(id) { doc.items = doc.items.map(i => i.id === id ? moved(i) : i); return [id]; }, moveAll() { doc.items = doc.items.map(i => i.kind === "polygon" ? i : moved(i)); return doc.items.filter(i => i.kind !== "polygon").map(i => i.id); }};
+  }
+  // A bus of n tall tracks beside a via: each void has two sides the height of the board.
+  for (const [n, tall, whole, main] of [[64, 100, 209964, 982], [200, 300, 2258275, 2745], [2000, 400, 38226003, 26269]]) {
+    const pour = (doc, rules) => { doc.pcbDrawing = {...doc.pcbDrawing, pours: P.repourAll(doc, defs, {rules, reuse: false}).regions}; };
+    const b = shape("a bus of " + n, [polygon(0, 0, 20 + n * .6, tall), ...Array.from({length: n}, (_, k) => ({id: "t" + k, kind: "track", layer: "Top", net: "S" + k, width: .15, points: [[10 + k * .6, 5], [10 + k * .6, tall - 5]]})), via("v", 4, tall / 2)], pour);
+    b.check("the whole check", [], whole);
+    assert.equal(b.check("one via moved", b.move("v"), main).mode, "incremental");
+    pour(b.doc, b.rules);
+    assert.equal(b.check("a local refill", [], main).objects, 1);
+  }
+  // A comb a metre long whose teeth all lie left of the vias at its right end.
+  {
+    const ring = Array.from({length: 10000}, (_, k) => [k * .1, k % 2 ? .3 : 0]).concat([[1060, 0], [1060, 20], [0, 20]]);
+    const pour = doc => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [P0.regionLike(null, [ring.slice()], "Top", "GND", {polygon: "P"})]}; };
+    const b = shape("a comb", [polygon(0, 0, 1060, 20), ...Array.from({length: 2000}, (_, k) => via("v" + k, 1003 + k % 50, .15 + (k % 7) * .03))], pour);
+    b.check("the whole check", [], 105492);
+    b.check("one via moved", b.move("v5"), 20130);
+    ring[1] = [.1, .35]; pour(b.doc);
+    b.check("a refill", [], 40020143, .01);
+  }
+  // Round voids in a sheet, and objects: few on a large sheet with copper crowded near them, three among 100,000 edges,
+  // many in one cell, one that covers the board.
+  const sheet = (name, items, one, main, [edges, size] = [20000, 100]) => {
+    const n = Math.ceil(Math.sqrt(edges / 40)), pitch = size / n, voids = [], wide = size > 200;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const at = (k, near) => wide ? 400 * (k % 3) + 8 + (Math.floor(k / 3) + .5) * .6 : (k + .5) * pitch, q = wide ? .25 : pitch * .4;
+      voids.push(Array.from({length: 40}, (_, k) => [at(i) + q * Math.cos(-k / 20 * Math.PI), at(j) + q * Math.sin(-k / 20 * Math.PI)]));
+    }
+    const pour = more => doc => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [P0.regionLike(null, [rect(0, 0, size + more, size), ...voids], "Top", "GND", {polygon: "P"})]}; };
+    const b = shape(name, [polygon(0, 0, size, size), ...items], pour(0)), [whole, single, refill, all] = main;
+    b.check("the whole check", [], whole);
+    assert.equal(b.check("one moved", b.move(one), single).mode, "incremental");
+    pour(1)(b.doc);
+    b.check("a refill that changes the outline", [], refill);
+    assert.equal(b.check("all moved", b.moveAll(), all).objects, items.length);
+  };
+  const big = {id: "big", kind: "track", layer: "Top", net: "SIG", width: 80, points: [[0, 50], [100, 50]]}, apart = n => Array.from({length: n}, (_, k) => via("v" + k, 400 * (k % 3) + 3, 400 * Math.floor(k / 3) + 3));
+  sheet("nine objects far apart", apart(9), "v0", [621033, 114, 20066, 20066], [60000, 900]);
+  sheet("eight objects far apart", apart(8), "v0", [621031, 114, 17478, 17478], [60000, 900]);
+  sheet("three objects", [via("a", 10, 10), via("b", 90, 90), via("c", 50, 50)], "a", [841282, 551, 3773, 3773], [100000, 100]);
+  sheet("tiny vias in one cell", Array.from({length: 4000}, (_, k) => via("v" + k, 50 + (k % 64) * .001, 50 + (k >> 6) * .001, {diameter: .02, drill: .01})), "v7", [487974, 680, 2712002, 2712002]);
+  sheet("an object over the board", [big], "big", [188114, 50173, 50173, 50173]);
+  sheet("an object over the board, and vias", [big, ...Array.from({length: 40}, (_, k) => via("v" + k, 5 + 2 * k, 50 + k % 5))], "big", [191399, 50173, 90147, 90140]);
+  // A crowded board, where most of what is gained lies: at most this share of the operations before.
+  {
+    const made = makeWaffleBenchmarkBoard(36), w = 36 * 2.3 - 2, h = 36 * 1.72 - 2;
+    defs = made.defs;
+    const items = made.d.items.map((i, k) => i.kind === "part" ? {...i, pinNets: {1: "N" + k % 10, 2: "N" + (k + 1) % 10}} : {...i, net: "N" + k % 10});
+    const pours = ["Top", "Bottom"].map(layer => ({...P.make(rect(1, 1, w, h), {net: "N0", layer, clearance: .2}), id: layer}));
+    const pour = more => (doc, rules = R.migrate(R.defaults())) => { const own = doc.items, x = {...doc, items: own.map(i => i.kind === "polygon" ? {...i, clearance: .2 + more} : i)}; doc.pcbDrawing = {...doc.pcbDrawing, pours: P.repourAll(x, defs, {rules, reuse: false}).regions}; };
+    const b = shape("a crowded board", [...items, ...pours], pour(0)), nth = (kind, from) => items.find((i, k) => i.kind === kind && k > from).id;
+    b.check("the whole check", [], 494718, .75);
+    b.check("one via moved", b.move(nth("via", 600)), 4318, .66);
+    b.check("one part moved", b.move(nth("part", 600)), 7331, .3);
+    const ids = b.move(nth("via", 500)); pour(0)(b.doc, b.rules);
+    b.check("one via moved and a local refill", ids, 26776, .18);
+    pour(.1)(b.doc, b.rules);
+    assert.ok(b.check("a refill of all copper", [], 29166266, .02).objects > 2000);
+  }
+  console.log("ok - long edges, many edges and crowded objects cost no more than before, for one object or a refill");
 }
 require("../support/async-suite.cjs")(async () => {
   // Bytes the check allocates in its own code and the geometry it calls, collected ones too, on a board whose

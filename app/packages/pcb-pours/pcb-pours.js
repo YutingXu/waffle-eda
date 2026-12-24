@@ -911,53 +911,36 @@ globalThis.WafflePCBPours=(()=>{
   // Horizontal bands index the same stored edges for even-odd containment
   // and for the importer's bounded copper contact search. The DRC ray can
   // stop at edges that end left of it; contact searches also need flat edges.
-  // scratch: for a caller that asks of many regions in turn, an object of its own ({} at first) whose arrays
-  // each call fills again, so that a region makes none. They grow by doubling to the largest region asked of
-  // (40 bytes an edge, and at most 56 for each band it is in) and go with the object. What an earlier call with
-  // the same scratch returned may not be read after the next one: its inside() then throws. The answers are the
-  // same with a scratch and without; edges and lists are not given with one.
-  function edgeBands(rings,height,bounds,scratch){
+  function edgeBands(rings,height,bounds){
     const count=rings.reduce((n,ring)=>n+(ring.length>>1),0);
     const contact=!!bounds, countY=Math.max(1,Math.min(4096,Math.ceil(Math.sqrt(count))));
     const y0=contact?bounds[1]:0, h=contact?Math.max(1e-6,(bounds[3]-y0)/countY):height;
     const band=contact?y=>Math.min(countY-1,Math.max(0,Math.floor((y-y0)/h))):y=>Math.floor(y/h);
-    if(scratch&&!(scratch.edges?.length>=5*count))scratch.edges=new Float64Array(Math.max(5*count,2*(scratch.edges?.length||0)));
-    const edges=scratch?scratch.edges:new Float64Array(5*count),lists=scratch?null:new Map();
-    const rows=scratch&&(scratch.rows||=globalThis.WaffleGeometry.boxGrid(1)),turn=scratch&&(scratch.turn=(scratch.turn||0)+1);
-    rows?.clear();
+    const edges=new Float64Array(5*count),lists=new Map();
     let edge=0;
     for(const ring of rings)for(let i=0,j=ring.length-2;i<ring.length;j=i,i+=2,edge+=5){
       const a=contact?j:i,b=contact?i:j,ax=ring[a],ay=ring[a+1],bx=ring[b],by=ring[b+1];
       if(!contact&&ay===by)continue;
       edges[edge]=ax;edges[edge+1]=ay;edges[edge+2]=bx;edges[edge+3]=by;
       edges[edge+4]=Math.max(ax,bx)+1e-9*(1+Math.abs(ax)+Math.abs(bx));
-      if(rows){rows.insert(edge,0,band(ay<by?ay:by),0,band(ay<by?by:ay));continue;}
       for(let k=band(Math.min(ay,by)),last=band(Math.max(ay,by));k<=last;k++){
         let row=lists.get(k);
         if(!row)lists.set(k,row=[]);
         row.push(edge);
       }
     }
-    if(!contact&&lists)for(const [id,row] of lists)lists.set(id,Int32Array.from(row).sort((a,b)=>edges[b+4]-edges[a+4]));
-    const at=new Float64Array(2);
-    let odd=false;
-    // Whether the ray from the point in `at` meets an edge: it then turns.
-    const meet=edge=>{
-      const x=at[0],y=at[1],ax=edges[edge],ay=edges[edge+1],bx=edges[edge+2],by=edges[edge+3];
-      if((ay>y)!==(by>y)&&x<ax+(y-ay)*(bx-ax)/(by-ay))odd=!odd;
-    };
+    if(!contact)for(const [id,row] of lists)lists.set(id,Int32Array.from(row).sort((a,b)=>edges[b+4]-edges[a+4]));
     function inside(x,y){
-      if(scratch&&scratch.turn!==turn)throw Error("edgeBands: the scratch holds another region now");
       if(contact&&(x<bounds[0]||x>bounds[2]||y<bounds[1]||y>bounds[3]))return false;
-      at[0]=x;at[1]=y;odd=false;
-      if(rows){const k=band(y);if(globalThis.WaffleGeometry.safeCell(k))rows.walk(0,k,0,k,meet);return odd;}
+      let odd=false;
       for(const edge of lists.get(band(y))||[]){
         if(!contact&&edges[edge+4]<x)break;
-        meet(edge);
+        const ax=edges[edge],ay=edges[edge+1],bx=edges[edge+2],by=edges[edge+3];
+        if((ay>y)!==(by>y)&&x<ax+(y-ay)*(bx-ax)/(by-ay))odd=!odd;
       }
       return odd;
     }
-    return scratch?{inside,band}:{inside,band,edges,lists};
+    return {inside,band,edges,lists};
   }
   // The solver's accepted arc runs belong to stored copper, independently of its
   // rendering LOD. Read them in model millimetres before any fabrication quantization.
