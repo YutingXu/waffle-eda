@@ -108,6 +108,10 @@ async function edit(s, round, ci) {
       }
       for (const move of [...moves].reverse()) { h.act("undo"); verify(move, move.before, "Undo"); }
       for (const move of moves) { h.act("redo"); verify(move, move.x, "Redo"); }
+      // With --pressure the history fills its budget and is trimmed from then on: steps of about 40 KB, each batch
+      // moved and moved back.
+      const batch = pressure ? h.doc().items.filter(i => typeof i.x === "number" && i !== targets[0]).slice(0, 100) : [];
+      for (let k = 0; batch.length && k < 20; k++) h.edit(() => { for (const i of batch) i.x = Math.round((i.x + (k % 2 ? -.1 : .1)) * 1000) / 1000; }, "Move a batch", batch);
       if (model === "schematic") {
         // Stay on the sheet while the editor finishes its normal deferred analysis.
         const end = performance.now() + 20000;

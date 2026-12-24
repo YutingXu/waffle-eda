@@ -445,43 +445,72 @@ for (const big of [false, true]) {
   assert.ok(e.history.length > 1 && e.history.length < 40, "oldest steps dropped: " + e.history.length);
   budgetMB = 64;
 }
-// The budget is for the steps. The journal's copy of the project, which dropping steps cannot free, is apart from it: a
-// project larger than the budget keeps its steps (#817), and the steps are still held to the budget.
+// What the steps hold (the budget is for this): all the journal holds but its copy of the project.
+const held = () => { const st = U.stats(); return st.bytes - st.shadow; };
+// A project larger than the budget keeps its steps (#817), and the steps are still held to the budget.
+const LIMIT = 4 * 1048576, NOTE = "n".repeat(1000);
+const noted = n => { const p = board(n); for (const i of I(p)) i.note = NOTE + i.id; return p; };
 {
   budgetMB = 4;
-  const note = "n".repeat(1000), large = board(4000);
-  for (const i of I(large)) i.note = note + i.id;
-  const e = editor(large), move = k => e.edit(p => { I(p)[k].width = k; });
-  for (let k = 1; k <= 30; k++) move(k);
-  let st = U.stats();
-  assert.ok(st.shadow > st.budget, "the copy alone is larger than the budget: " + st.shadow);
+  const e = editor(noted(4000));
+  for (let k = 1; k <= 30; k++) e.edit(p => { I(p)[k].width = k; });
+  assert.ok(U.stats().shadow > LIMIT, "the copy alone is larger than the budget");
   assert.equal(e.history.length, 30, "every step is kept");
-  assert.ok(st.history < 100000 && st.bytes === st.history + st.shadow, "small steps cost little: " + json(st));
-  // A document that only moves is held by the project, not by the step.
-  e.edit(p => { p.documents.reverse(); });
-  move(31);
-  assert.equal(e.history.length, 32, "moving the board among the documents drops no step");
-  for (let k = 0; k < 6; k++) e.edit(p => { for (const i of I(p).slice(0, 1000)) i.note = note + k + i.id; });
-  st = U.stats();   // (as the last checkpoint trimmed it: its own edit is recorded after)
-  assert.ok(st.history <= st.budget && e.history.length > 1 && e.history.length < 6, "large steps are held to it: " + e.history.length + ", " + st.history);
-  budgetMB = 64;
+  assert.ok(held() < 100000, "small steps cost little: " + held());
+  for (let k = 0; k < 6; k++) e.edit(p => { for (const i of I(p).slice(0, 1000)) i.note = NOTE + k + i.id; });
+  assert.ok(held() <= LIMIT && e.history.length > 1 && e.history.length < 6, "large steps are held to it: " + e.history.length + ", " + held());
+  assert.equal(U.stats().history, held(), "stats() gives what the budget limits");
+}
+// A document that only moves is held by the project, not by the step.
+{
+  const e = editor(noted(2500));
+  e.edit(p => { p.name = "Before"; }); e.edit(p => { p.documents.reverse(); }); e.edit(p => { p.name = "After"; });
+  assert.equal(e.history.length, 3, "moving a large board among the documents drops no step");
+}
+// The copy's size is that of a copy made now, whatever was edited, undone and redone.
+const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = U.create(); other.record(e.project); assert.equal(now, other.stats().shadow, "the copy's size after " + what); other.dispose(); };
+{
+  const e = editor(board(200));
+  U.sync(e.project);
+  e.edit(p => { I(p).length = 50; }); sameCopy(e, "a delete");
+  e.go(-1); sameCopy(e, "its undo"); e.go(1); sameCopy(e, "its redo");
+  e.edit(p => { p.documents.pop(); }); e.go(-1); sameCopy(e, "a document's delete undone");
 }
 // A sheet counts with what it holds when it goes, not with what it held when the journal first saw it: sheets read late
-// and then deleted are held by their steps alone, so the budget must see them. The copy's own size follows every edit,
-// undo and redo.
+// and then deleted are held by their steps alone.
 {
-  budgetMB = 4;
-  const p = board(10), sheet = n => ({id: "late" + n, kind: "schematic", name: "Late " + n, items: []}), late = Array.from({length: 20}, (_, n) => sheet(n));
+  const p = board(10), late = Array.from({length: 20}, (_, n) => ({id: "late" + n, kind: "schematic", name: "Late " + n, items: []}));
   p.documents.push(...late);
-  const e = editor(p), whole = () => { U.sync(); const now = U.stats().shadow, other = U.create(); other.record(e.project); assert.equal(now, other.stats().shadow, "the copy's size is that of a copy made now"); other.dispose(); };
+  const e = editor(p);
   U.sync(p);
-  for (const d of late) U.reconcile(p, () => { for (let i = 0; i < 1000; i++) d.items.push({id: d.id + "-" + i, kind: "text", text: "x".repeat(1000)}); }, {doc: d});
-  whole();
+  for (const d of late) U.reconcile(p, () => { for (let i = 0; i < 1000; i++) d.items.push({id: d.id + "-" + i, kind: "text", text: NOTE}); }, {doc: d});
   for (const d of late) e.edit(q => { q.documents.splice(q.documents.indexOf(d), 1); });
-  const st = U.stats();
-  assert.ok(st.history > 3e6 && st.history <= st.budget, "the deleted sheets count: " + st.history);
+  assert.ok(held() > 3e6 && held() <= LIMIT, "the deleted sheets count: " + held());
   assert.ok(e.history.length > 1 && e.history.length < 5, "and the oldest are let go: " + e.history.length);
-  whole(); e.go(-2); whole(); e.go(1); whole();
+}
+// Poured copper held as text: a board, or its drawing, that a step took away counts with its copper, once, and only while
+// the history alone holds it. (Held as runs: tests/pcb/pour-copper-proportional.cjs.)
+{
+  const SIZE = 1500000, copper = c => c.repeat(SIZE), pcb = (id, c) => ({id, kind: "pcb", name: id, items: [], pcbDrawing: {annotations: {}, pours: [{polygon: "g", data: copper(c)}]}});
+  const counts = (n, what) => { U.sync(); const h = held(); assert.ok(h >= n * SIZE && h < n * SIZE + 20000, what + ": " + h + " for " + n + " of " + SIZE); };
+  const open = () => { const e = editor({name: "P", library: [], documents: [pcb("a", "a"), pcb("b", "b"), {id: "s", kind: "schematic", items: []}]}); U.sync(e.project); return e; };
+  budgetMB = 64;
+  let e = open();
+  e.edit(p => { p.documents.push(pcb("c", "c")); }); counts(0, "a board added is the project's");
+  e.edit(p => { p.documents.pop(); }); counts(1, "added and deleted: two steps, one copper");
+  e.go(-1); counts(0, "the delete undone"); e.go(-1); counts(1, "the addition undone: Redo holds it");
+  e.go(1); counts(0, "redone"); e.go(1); counts(1, "and deleted again");
+  e.go(-2); e.edit(p => { p.name = "Q"; }); assert.equal(U.branches().length, 1); counts(1, "kept by an alternate branch");
+  e = open();
+  e.edit(p => { p.documents[0] = {...p.documents[0], name: "A2"}; }); counts(0, "a board replaced that kept its copper");
+  e.edit(p => { p.documents[0].pcbDrawing = {...p.documents[0].pcbDrawing, note: 1}; }); counts(0, "a drawing replaced that kept its copper");
+  e.edit(p => { p.documents[0].pcbDrawing = {annotations: {}, pours: []}; }); counts(1, "a drawing replaced without it");
+  e.edit(p => { delete p.documents[1].pcbDrawing.pours; }); counts(2, "a list of pours deleted");
+  e.go(-4); counts(0, "all undone"); e.go(4); counts(2, "all redone");
+  budgetMB = 4;
+  e = open();
+  for (let k = 0; k < 10; k++) { const b = pcb("n" + k, String(k)); e.edit(p => { p.documents.push(b); }); e.edit(p => { p.documents.pop(); }); }
+  assert.ok(held() <= LIMIT && e.history.length > 1 && e.history.length < 8, "deleted boards are held to the budget: " + e.history.length + ", " + held());
   budgetMB = 64;
 }
 // ---- the 25.6k-object board: cost proportional to the edit ------------------------------------------

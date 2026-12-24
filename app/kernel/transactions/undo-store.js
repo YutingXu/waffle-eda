@@ -102,8 +102,8 @@ globalThis.WaffleUndoStore = (() => {
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
   // Poured regions (pcbDrawing.pours) are replaced, not edited, by the pour engine and hold large
   // encoded copper: the shadow keeps their fields by reference ({sh: [key, value, ...]}), which
-  // shares the strings with the live region instead of copying them into JSON. A record that keeps
-  // an old region counts its data (data) against the budget.
+  // shares the strings with the live region instead of copying them into JSON. Against the budget, the
+  // data (data) of the old regions records keep counts once each.
   // A region the pour engine holds as runs shares its copper (WafflePCBPours.copperOf: runs shared by
   // every version of the island) in place of its data text, which is never joined here. The budget
   // counts the distinct runs every retained record holds (Undo, Redo, alternate branches), each once,
@@ -129,7 +129,15 @@ globalThis.WaffleUndoStore = (() => {
   // A field back on an object: a shared copper through the pour engine (the region holds it again).
   const setField = (o, k, x) => { if (P()?.isCopper?.(x)) P().withCopper(o, x, k); else o[k] = x; };
   const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
-  const held = v => v && v.sh ? 64 + v.data : size(v);
+  // What the regions a value holds keep from being freed, those of a document or a drawing included: a region's shared
+  // copper, or a region held as text itself.
+  const pourSizes = (c, visit) => { if (c.sh) visit(c, c.data); else P()?.copperRunSizes?.(c, visit); };
+  function poursIn(v, out) {
+    if (v?.t) { if (v.t !== "a" || v.sh) for (const x of (v.kids || v.vals).values()) poursIn(x, out); }
+    else if (v?.sh) out.push(copperIn(v) || v);
+    return out;
+  }
+  const held = v => v && v.sh ? 64 + (copperIn(v) ? v.data : 0) : size(v);
   // A preference read once the preferences have loaded, then followed by their change event (a read per
   // edit would cost the edit more than the rest of the journal's bookkeeping).
   function followed(key, fallback) {
@@ -149,22 +157,29 @@ globalThis.WaffleUndoStore = (() => {
 
   function createInstance() {
   const epochBase = (instanceSeq++) * 1000000;
-  // The coppers a record holds (its before and after values, or the elements it removes and inserts).
-  const recordCoppers = new WeakMap(), NO_COPPER = Object.freeze([]);
-  function coppersOf(r) {
+  // The coppers a record holds (its before and after values, or the elements it removes and inserts). A container that
+  // leaves or comes (a document, a drawing) holds what its other side does not: the log keeps what left, a Redo state or
+  // a branch what comes with it (redo). The rest is the project's, or another record's.
+  const recordCoppers = new WeakMap(), NO_COPPER = Object.freeze([]), NONE_HELD = Object.freeze([NO_COPPER, NO_COPPER]);
+  function coppersOf(r, redo) {
     let l = recordCoppers.get(r);
-    if (l) return l;
-    l = [];
-    if (r.t === "e") { const {before, after} = valuesOf(r); for (const v of [before, after]) { const c = copperIn(v); if (c) l.push(c); } }
-    else if (r.t === "s") for (const ops of [r.removed, r.inserted]) for (const op of ops) { const c = copperIn(op[2]); if (c) l.push(c); }
-    if (!l.length) l = NO_COPPER;
-    recordCoppers.set(r, l);
-    return l;
+    if (!l) recordCoppers.set(r, l = listCoppers(r));
+    return l[redo ? 1 : 0];
+  }
+  function listCoppers(r) {
+    const list = r.t !== "r" && r.node.sh;
+    if (r.t === "e" && !list || r.t === "s" && !list && r.node.t !== "l" || r.t === "k" && !r.before?.t && !r.after?.t) return NONE_HELD;
+    const v = r.t === "s" ? null : valuesOf(r), out = [], came = [];
+    for (const x of v ? [v.before] : r.removed.map(op => op[2])) poursIn(x, out);
+    for (const x of v ? [v.after] : r.inserted.map(op => op[2])) poursIn(x, came);
+    if (list) { const all = out.concat(came); return [all, all]; }
+    const left = new Set(out), here = new Set(came);
+    return [out.filter(c => !here.has(c)), came.filter(c => !left.has(c))];
   }
   // Adds (d = 1) or takes out (d = -1) the runs of a record's coppers in an account {refs, bytes}: each
   // run counted while any record in the account holds it.
-  function countCopper(a, r, d, E) {
-    for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
+  function countCopper(a, r, d, redo) {
+    for (const c of coppersOf(r, redo)) pourSizes(c, (run, n) => {
       const k = (a.refs.get(run) || 0) + d;
       if (k > 0) a.refs.set(run, k); else a.refs.delete(run);
       if (d > 0 && k === 1) a.bytes += n; else if (d < 0 && k === 0) a.bytes -= n;
@@ -175,39 +190,36 @@ globalThis.WaffleUndoStore = (() => {
   // where they leave. It is counted afresh only for a new log or one extended at its start (lift).
   //   to: the absolute position up to which the log's records are counted
   let logCopper = null;
-  function logHeld(E) {
+  function logHeld() {
     let a = logCopper;
     if (!a || a.log !== log) a = logCopper = {log, to: base, refs: new Map(), bytes: 0};
-    for (let i = Math.max(0, a.to - base); i < log.length; i++) countCopper(a, log[i], 1, E);
+    for (let i = Math.max(0, a.to - base); i < log.length; i++) countCopper(a, log[i], 1);
     a.to = base + log.length;
     return a;
   }
   // Records leaving the log from absolute position `from` on (its end when cut, its start when dropped):
   // out of its account if they were counted.
   function logReleases(from, recs, cut) {
-    const a = logCopper, E = P();
+    const a = logCopper;
     if (!a || a.log !== log) return;
-    if (!E?.copperRunSizes) { logCopper = null; return; }
-    for (let i = 0; i < recs.length && from + i < a.to; i++) countCopper(a, recs[i], -1, E);
+    for (let i = 0; i < recs.length && from + i < a.to; i++) countCopper(a, recs[i], -1);
     if (cut) a.to = Math.min(a.to, from);
   }
   // The copper the retained records hold: {bytes, drop(recs)}, bytes the size of the distinct runs of
   // every record of the log, the Redo states and the alternate branches; drop(recs) takes records of the
   // Redo states or branches that are no longer retained out (the log's own leave through logReleases).
   // The log's part is kept (logHeld); the Redo states and branches, usually none, are counted here.
-  const coppersIn = recs => { let l = /** @type {any[]} */ (NO_COPPER); for (const r of recs) { const c = coppersOf(r); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
+  const coppersIn = recs => { let l = /** @type {any[]} */ (NO_COPPER); for (const r of recs) { const c = coppersOf(r, true); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
   function copperHeld() {
-    const E = P();
-    if (!E?.copperRunSizes) return {bytes: 0, drop() {}};
-    const kept = logHeld(E), more = new Map();   // run -> [count, size] for the Redo states and branches
+    const kept = logHeld(), more = new Map();   // run -> [count, size] for the Redo states and branches
     const each = (recs, d) => {
-      for (const r of recs || []) for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
+      for (const r of recs || []) for (const c of coppersOf(r, true)) pourSizes(c, (run, n) => {
         const e = more.get(run), k = (e ? e[0] : 0) + d;
         if (k > 0) more.set(run, [k, n]); else more.delete(run);
       });
     };
     // (The records of a Redo state or a branch do not change while it is one: its coppers are listed once.)
-    const count = list => { for (const c of list) E.copperRunSizes(c, (run, n) => { const e = more.get(run); more.set(run, [(e ? e[0] : 0) + 1, n]); }); };
+    const count = list => { for (const c of list) pourSizes(c, (run, n) => { const e = more.get(run); more.set(run, [(e ? e[0] : 0) + 1, n]); }); };
     if (F) for (const f of F) if (f.recs) count(f.coppers ??= coppersIn(f.recs));
     for (const br of branches) count(br.coppers ??= coppersIn(branchRecs(br)));
     // A run held both by the log and by a Redo state or branch counts once.
@@ -220,10 +232,9 @@ globalThis.WaffleUndoStore = (() => {
   }
   // The same bytes counted from every retained record, with nothing kept (a test compares the two).
   function copperCounted() {
-    const E = P(), a = {refs: new Map(), bytes: 0};
-    if (!E?.copperRunSizes) return 0;
-    const all = [...log, ...(F || []).flatMap(f => f.recs || []), ...branches.flatMap(branchRecs)];
-    for (const r of all) countCopper(a, r, 1, E);
+    const a = {refs: new Map(), bytes: 0};
+    for (const r of log) countCopper(a, r, 1);
+    for (const r of [...(F || []).flatMap(f => f.recs || []), ...branches.flatMap(branchRecs)]) countCopper(a, r, 1, true);
     return a.bytes;
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
@@ -782,7 +793,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   function element(n, e, was) {
     if (n.t === "l" && plain(e)) return build(e, "o", 1, "", null, typeof was === "object" ? was : null);
-    if (n.sh && plain(e)) return shallowOf(e);
+    if (n.sh && plain(e)) return was?.sh && sameShallow(e, was) ? was : shallowOf(e);
     const state=n.doc && n.path==="items" && tableState(e);
     if(state)return captureTable(e,state,was);
     let j = js(e);
@@ -1152,7 +1163,7 @@ globalThis.WaffleUndoStore = (() => {
     if (n.t === "l") for (const op of removed) if (typeof op[2] === "object") visit(op[2], out);
     for (const op of inserted) {
       // (A document that only moved keeps its node: the records of earlier steps are on it.)
-      op[2] = n.t === "l" && removed.find(r => r[1] === op[1])?.[2] || element(n, op[1]);
+      op[2] = n.t === "l" && removed.find(r => r[1] === op[1])?.[2] || element(n, op[1], n.t === "l" && removed.find(r => r[1]?.id === op[1]?.id)?.[2]);
       const state = isWire(n, op[1]) && captureWire(op[1]);
       if (state) wireSplices.set(op, state);
     }
@@ -1299,11 +1310,10 @@ globalThis.WaffleUndoStore = (() => {
   function weigh(r) {
     if (r.w) return r.w;
     let w = 48;
+    coppersOf(r);   // (listed now, while a container that came holds what this record brought)
     if (r.t === "e"){
       const {before,after}=valuesOf(r);
-      const cb = copperIn(before), ca = copperIn(after);
-      w+= r.cellOffset!==undefined ? 160+144*cellHeight(after.cells)+8*CELL_CHUNK :
-        cb || ca ? 128 + before.data + after.data : held(before)+held(after);
+      w+= r.cellOffset!==undefined ? 160+144*cellHeight(after.cells)+8*CELL_CHUNK : held(before)+held(after);
       w+=r.tableEdit?size(r.tableEdit.before)+size(r.tableEdit.after):0;
       const stretch = wireEdits.get(r);
       if (stretch) w += stretchSize(stretch[0]) + stretchSize(stretch[1]);

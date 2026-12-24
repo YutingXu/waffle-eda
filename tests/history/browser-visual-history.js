@@ -34,7 +34,7 @@ async function run(browser){
     await page.locator('.ui-dock-panel[data-dock="history"] .ui-dock-list:visible').first().waitFor();
     await page.locator(".hist-scrub").waitFor();
     assert.equal(await page.locator(".ui-dock-list > .hist-row").count(),0,"only reviewed Undo rows are mounted");
-    assert.match(await page.locator('.ui-dock-panel[data-dock="history"] .ui-dock-foot').textContent(),/^\d+ steps? · \S+ KB of 64 MB · project copy \S+ [KM]B$/,"the steps are shown against the budget, the project copy apart");
+    assert.match(await page.locator('.ui-dock-panel[data-dock="history"] .ui-dock-foot').textContent(),/^\d+ steps? · \S+ KB of 64 MB$/,"the footer shows the steps' size against the budget");
     await closeTab(page,"history");
     await page.evaluate(async()=>{
       const prefs=await WaffleLazy.need("WafflePrefs");
