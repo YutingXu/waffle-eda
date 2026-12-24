@@ -268,7 +268,9 @@ globalThis.WaffleKiCadImport = (() => {
     // The layers whose objects land on each key: two of them can share one (User.1 and Dwgs.User on Mechanical 1).
     const used = new Map();
     const layer = name => { const k = key(name); if (k) used.set(k, (used.get(k) || new Set()).add(name)); return k; };
-    return {key, layer, used, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    // Text on a layer, which may show the layer's own name.
+    const text = (written, on) => written.replaceAll("${LAYER}", () => (one(t, "layers") || []).find(l => isL(l) && l[1] === on)?.[3] || on);
+    return {key, layer, text, used, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   function stackupOf(t, L) {
@@ -465,6 +467,7 @@ globalThis.WaffleKiCadImport = (() => {
     doc.sourceName = name;
     const L = layerTable(t), netOf = netTable(t), edges = [];
     storedNets.set(doc, netOf.stored);
+    titleBlocks.set(doc, titleBlock(t));
     const edgeSources = audit && [], storedFills = audit && new WeakMap();
     const thickness = num(val(one(t, "general"), "thickness"), NaN);
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
@@ -556,14 +559,9 @@ globalThis.WaffleKiCadImport = (() => {
           // KiCad 5 wrote a footprint's own fields as %R and %V; KiCad reads them as ${REFERENCE} and ${VALUE}.
           const original = ({"%R": "${REFERENCE}", "%V": "${VALUE}"})[k[2]] || String(k[2] || "");
           // Text that names the footprint's fields (${REFERENCE}, ${VALUE}, ${MPN}) stays as written and shows
-          // the part's values as they change (Waffle.partText). Other text variables (${LAYER}) have no
-          // value here: a lone one is omitted, and ${REFERENCE} inside other text reads the designator.
-          const tokens = [...original.matchAll(/\$\{([^{}$]+)\}/g)].map(m => A.partParameters.paramKey(m[1]));
-          const field = name => name === "REFERENCE" || name === "VALUE" || Object.keys(params).some(key => A.partParameters.paramKey(key) === name);
-          const live = tokens.length > 0 && tokens.every(field);
-          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" :
-            live ? original : original.replace(/\$\{REFERENCE\}/g, item.ref);
-          if (!txt || !live && /^\$\{.*\}$/.test(txt)) return;
+          // the part's values as they change (Waffle.partText). textVariables fills in the others.
+          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" : L.text(original, ln);
+          if (!txt) return;
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
             angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
@@ -705,7 +703,7 @@ globalThis.WaffleKiCadImport = (() => {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
         // A knockout text is cut out of a filled box (pcb-text.js inverted).
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: L.text(String(k[1]), val(k, "layer")), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
           ...shapeStyle(k), ...(one(k, "layer")?.includes("knockout") ? {inverted: true} : {}), ...lockFields(k, 2)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
@@ -1193,6 +1191,7 @@ globalThis.WaffleKiCadImport = (() => {
     noteUnknown(t, head => SHEET_META.has(head) || SCHEMATIC_KINDS.has(head), version, notes);
     const doc = A.sheet("schematic", F().stem(name));
     doc.sourceName = name;
+    titleBlocks.set(doc, titleBlock(t));
     const paper=one(t,"paper"), paperNotes=[];
     readPaper(doc,paper,{add:msg=>{notes.add(msg);paperNotes.push(msg);}});
     const hasPaper = !!(doc.sheet?.size || doc.schDrawing);
@@ -1440,6 +1439,60 @@ globalThis.WaffleKiCadImport = (() => {
     else delete doc.sourceClasses;
   }
 
+  // ------------------------------------------------------------ text variables
+  // KiCad's names for the title block of a sheet or board.
+  const titleBlocks = new WeakMap();
+  function titleBlock(t) {
+    const block = one(t, "title_block"), named = {TITLE: "title", ISSUE_DATE: "date", REVISION: "rev", COMPANY: "company"};
+    return new Map([...Object.entries(named).map(([name, field]) => [name, val(block, field)]),
+      ...all(block, "comment").map(c => ["COMMENT" + c[1], c[2]])].filter(([, value]) => typeof value === "string" && value));
+  }
+  // KiCad shows ${NAME} as the part's field, the title block's or the project's text of that name, and ${R1:NAME} as the
+  // field of another part. Waffle's text and net names hold the value itself; what a footprint or symbol says about its own
+  // part stays a variable. parts: those that ${R1:NAME} can mean.
+  function textVariables(doc, parts, defs, project) {
+    const projectText = new Map(project ? [...Object.entries(project.variables), ["PROJECTNAME", project.name]] : []), used = projectReports.get(project)?.variables;
+    const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
+    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), shapes = new Set();
+    const has = text => typeof text === "string" && text.includes("${");
+    const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
+    function fill(text, part, {missing = unknown, live = false} = {}) {
+      if (!has(text)) return text;
+      let left = 200;
+      const expand = (text, seen) => text.replace(variable, (token, name) => {
+        if (token[0] === "\\") return token.slice(1);
+        if (live && !seen.length && field(part, name) != null) return token;
+        const [, ref, other] = /^([^:]+):(.+)$/.exec(name) || [];
+        const values = [field(part, name), ref ? field(parts.get(ref), other) : null, ...sources.map(source => source.get(name))];
+        const from = left-- > 0 ? values.findIndex((value, n) => value != null && !seen.includes(n + name)) : -1;
+        if (from < 0) { missing.add(token); return token; }
+        if (sources[from - 2] === projectText) used?.add(name);
+        return expand(values[from], [...seen, from + name]);
+      });
+      const filled = expand(text, []);
+      if (filled) return filled;
+      missing.add(text);
+      return text;
+    }
+    for (const i of doc.items) {
+      if (has(i.text)) i.text = fill(i.text);
+      if (i.kind === "sheetsymbol") {
+        i.name = fill(i.name);
+        for (const e of i.entries) e.name = fill(e.name);
+      }
+      if (i.kind !== "part") continue;
+      // Fields also hold paths (${KIPRJMOD}), which are not text to show.
+      for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
+      i.value = fill(i.value, i);
+      const def = defs.get(i.def);
+      for (const s of [...def?.footprint?.shapes || [], ...def?.symbol?.shapes || []]) if (has(s.text) && !shapes.has(s)) {
+        shapes.add(s);
+        s.text = fill(s.text, i, {live: true});
+      }
+    }
+    if (unknown.size) doc.notes.push("Text variables without a value stay as written: " + [...unknown].slice(0, 20).join(", ") + (unknown.size > 20 ? " and " + (unknown.size - 20) + " more" : "") + ".");
+  }
+
   // ------------------------------------------------------------ projects
   // Cross-file outcomes exist only until the selected project has been linked.
   const projectReports = new WeakMap(), sheetLinks = new WeakMap();
@@ -1453,6 +1506,7 @@ globalThis.WaffleKiCadImport = (() => {
     const limits = j?.board?.design_settings?.rules;
     // assignments: [net, class] as KiCad stores the net, from every place a project keeps them.
     const project = {name: F().stem(name), classes: F().dict(), assignments: [], patterns: [],
+      variables: Object.fromEntries(Object.entries(j?.text_variables || {}).filter(([, value]) => typeof value === "string")),
       limits: Object.fromEntries(Object.entries(BOARD_LIMITS).map(([key, field]) => [field, limit(limits?.[key])]))};
     const size = v => typeof v === "number" ? v : NaN;
     for (const c of classes) {
@@ -1465,7 +1519,7 @@ globalThis.WaffleKiCadImport = (() => {
       for (const [n, c] of Object.entries(ns.netclass_assignments)) for (const name of [c].flat()) project.assignments.push([n, name]);
     for (const p of Array.isArray(ns.netclass_patterns) ? ns.netclass_patterns : [])
       if (p && typeof p.pattern === "string" && typeof p.netclass === "string") project.patterns.push(p);
-    if (sink) projectReports.set(project, {audit: observations(sink, name), json: j, classes: new Set(), assignments: new Set(), patterns: new Set()});
+    if (sink) projectReports.set(project, {audit: observations(sink, name), json: j, classes: new Set(), assignments: new Set(), patterns: new Set(), variables: new Set()});
     const notes = [];
     if (classes.length) notes.push(classes.length + " net class(es) read from the project settings");
     return {documents: [], library: [], notes, kicadProject: project};
@@ -1513,7 +1567,7 @@ globalThis.WaffleKiCadImport = (() => {
     const evidence = projectReports.get(project);
     if (!evidence) return;
     projectReports.delete(project);
-    const {audit, json, classes, assignments, patterns} = evidence;
+    const {audit, json, classes, assignments, patterns, variables} = evidence;
     const object = v => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
     const settings = object(json?.net_settings), sourceClasses = Array.isArray(settings.classes) ? settings.classes : [];
     const last = new Map(sourceClasses.map((c, i) => [c?.name, i]));
@@ -1543,7 +1597,9 @@ globalThis.WaffleKiCadImport = (() => {
     });
     for (const key of Object.keys(settings)) if (!["classes", "netclass_assignments", "netclass_patterns", "meta"].includes(key))
       audit.record("project-setting", "dropped", "net_settings/" + key, null, unsupported);
-    for (const key of Object.keys(object(json))) if (!["net_settings", "meta", "board"].includes(key))
+    for (const name of Object.keys(object(json?.text_variables)))
+      audit.record("text-variable", variables.has(name) ? "kept" : "dropped", "text_variables/" + name, null, variables.has(name) ? undefined : "No selected sheet or board of this project uses this text variable.");
+    for (const key of Object.keys(object(json))) if (!["net_settings", "meta", "board", "text_variables"].includes(key))
       audit.record("project-setting", "dropped", key, null, unsupported);
     const board = object(json?.board);
     for (const key of Object.keys(board)) if (key !== "design_settings") audit.record("board-setting", "dropped", "board/" + key, null, unsupported);
@@ -1751,7 +1807,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
   function sheetGraph(docs) {
     const sch = docs.filter(d => d.kind === "schematic"), base = n => String(n || "").split(/[\\/]/).pop().toUpperCase();
-    const byId = new Map(sch.map(d => [d.id, d])), byFile = new Map(), bySheet = new Map(), uses = new Map();
+    const byId = new Map(sch.map(d => [d.id, d])), byFile = new Map(), bySheet = new Map(), uses = new Map(), parents = new Map();
     for (const d of sch) {
       const name = base(d.sourceName);
       byFile.set(name, byFile.has(name) ? null : d);
@@ -1760,9 +1816,9 @@ globalThis.WaffleKiCadImport = (() => {
       const child = s.file && byFile.get(base(s.file));
       if (!s.sheet && child && child !== d) s.sheet = child.id;
       if (s.kicadUuid) bySheet.set(s.kicadUuid, bySheet.has(s.kicadUuid) ? null : {sym: s, doc: d});
-      if (s.sheet) uses.set(s.sheet, (uses.get(s.sheet) || 0) + 1);
+      if (s.sheet) { uses.set(s.sheet, (uses.get(s.sheet) || 0) + 1); parents.set(s.sheet, d); }
     }
-    return {sch, byId, bySheet, uses};
+    return {sch, byId, bySheet, uses, parents};
   }
 
   // A child file can retain references for itself, other projects and old sheet placements.
@@ -1871,8 +1927,17 @@ globalThis.WaffleKiCadImport = (() => {
       const v = refs.get(String(p.link).replace(/^kicad-/, ""));
       if (v?.reference && (/\?/.test(p.ref) || !p.ref)) p.ref = v.reference;
     }
-    const tree = sheetGraph(docs);
+    const tree = sheetGraph(docs), projects = results.flatMap(r => r.kicadProject || []);
+    // KiCad reads the project file that has the root sheet's name.
+    function projectOf(sheet) {
+      const above = new Set();
+      while (sheet && !above.has(sheet)) { above.add(sheet); sheet = tree.parents.get(sheet.id) || sheet; }
+      return projects.find(p => p.name === F().stem(sheet.sourceName)) || (projects.length === 1 ? project : null);
+    }
     projectReferences(tree, project?.name);
+    const defs = new Map(results.flatMap(r => r.library || []).map(def => [def.id, def]));
+    const byName = parts => new Map(parts.map(part => [part.ref, part])), sheetParts = byName(schParts);
+    for (const sheet of tree.sch) textVariables(sheet, sheetParts, defs, projectOf(sheet));
     expandAliases(docs, results);
     for (const doc of tree.sch) {
       const links = sheetLinks.get(doc);
@@ -1897,12 +1962,10 @@ globalThis.WaffleKiCadImport = (() => {
     }
     const pours = globalThis.WafflePCBPours;
     const verifiedFills = [];
-    let definitions;
     // The board parser signs the source fill before the selected rule files are linked.
     function checkFillBeforeRules(board) {
       if (!pours || !board.sourcePourSignature || board.pcbDrawing?.sourceFill !== true) return;
-      definitions ??= new Map(results.flatMap(r => r.library || []).map(def => [def.id, def]));
-      if (board.sourcePourSignature === pours.signature(board, definitions)) verifiedFills.push(board);
+      if (board.sourcePourSignature === pours.signature(board, defs)) verifiedFills.push(board);
     }
     if (project) {
       for (const d of docs) d.sourceProject = project.name;
@@ -1940,10 +2003,11 @@ globalThis.WaffleKiCadImport = (() => {
         if (edgeClearance > 0) for (const zone of board.items) if (zone.kind === "polygon" && !(zone.boardClearance > 0)) zone.boardClearance = edgeClearance;
       }
       const own = projectBoards.includes(board) ? project : null;
+      textVariables(board, byName(board.items.filter(i => i.kind === "part")), defs, own);
       boardLimits(board, own);
       if (customFor.has(board)) applyCustomRules(board, customFor.get(board), own);
     }
-    for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, definitions);
+    for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards);
     channels(docs, results, tree);
     for (const r of results) { delete r.kicadInstances; delete r.kicadInstanceList; }

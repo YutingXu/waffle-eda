@@ -35,7 +35,7 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
   assert.ok(result.notes.some(note => /malformed required values/.test(note)));
 }
 // Footprint text that names the footprint's fields stays as written and shows the part's values
-// (Waffle.partText), so an edit to a field shows at once. Other text variables keep their old reading.
+// (Waffle.partText), so an edit to a field shows at once.
 {
   const board = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (37 "F.SilkS" user))
     (footprint "C" (layer "F.Cu") (at 5 5)
@@ -48,8 +48,8 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
   const [result] = I.readSet([file("fields.kicad_pcb", board)]);
   const part = result.documents[0].items.find(i => i.kind === "part"), def = result.library.find(d => d.id === part.def);
   const texts = def.footprint.shapes.filter(s => s.kind === "text");
-  assert.deepEqual(texts.map(s => s.text), ["${Voltage Rating}", "${REFERENCE} ${VALUE}/${VOLTAGE RATING}", "Rev C1 on ${LAYER}"], "a lone ${LAYER} is omitted");
-  assert.deepEqual(texts.map(s => A.special(s, part, def).text), ["25V", "C1 22u/25V", "Rev C1 on ${LAYER}"]);
+  assert.deepEqual(texts.map(s => s.text), ["${Voltage Rating}", "${REFERENCE} ${VALUE}/${VOLTAGE RATING}", "F.SilkS", "Rev ${REFERENCE} on F.SilkS"], "a layer shows its name");
+  assert.deepEqual(texts.map(s => A.special(s, part, def).text), ["25V", "C1 22u/25V", "F.SilkS", "Rev C1 on F.SilkS"]);
   assert.equal(A.special(texts[1], {...part, ref: "C9", parameters: {...part.parameters, "Voltage Rating": "50V"}}, def).text, "C9 22u/50V");
 }
 // Two placements of the same KiCad unit are distinct physical components.

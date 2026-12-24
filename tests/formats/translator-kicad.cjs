@@ -398,3 +398,38 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   assert.equal(report.notes.filter(n => /Net classes and board limits were not read/.test(n)).length, 1, "a note is in the report once");
   console.log("PASS a large KiCad board imports with a report that counts what it cannot list");
 }
+
+// Text variables: KiCad's netlist and plots of these files show the same texts (kicad-cli 10.0.9).
+{
+  const project = {name: "vars.kicad_pro", content: JSON.stringify({text_variables: {RAIL: "3V3", NEST: "${RAIL}_N", LOOP: "${LOOP}", TITLE: "Project title", EMPTY: "", UNUSED: "x"}})};
+  const at = "(at 0 0 0)", font = "(effects (font (size 1 1) (thickness 0.15)))";
+  const block = '(title_block (title "${TITLE}") (rev "7") (comment 1 "Remark"))';
+  const label = (text, n) => `(label "${text}" (at ${10 * n} 0 0) (uuid "e0000000-0000-4000-8000-00000000000${n}"))`;
+  const symbol = (ref, value, fields = "") => `(symbol (lib_id "X:R") (at 50 50 0) (unit 1) (uuid "e1000000-0000-4000-8000-0000000000${ref.slice(1).padStart(2, "0")}") (property "Reference" "${ref}" ${at}) (property "Value" "${value}" ${at}) ${fields})`;
+  const sheet = `(kicad_sch (version 20250114) (uuid "e2000000-0000-4000-8000-000000000001") ${block}
+    (lib_symbols (symbol "X:R" (property "Reference" "R" ${at}) (property "Value" "R" ${at}) (symbol "R_1_1" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1"))))
+      (symbol "power:V" (power) (property "Reference" "#PWR" ${at}) (property "Value" "V" ${at}) (symbol "V_1_1" (pin power_in line (at 0 0 90) (length 0) (name "V") (number "1")))))
+    ${["${RAIL}", "A_${NEST}", "${LOOP}", "${rail}", "\\\\${RAIL}"].map(label).join(" ")}
+    ${symbol("R1", "${myval}", `(property "MYVAL" "33k" ${at})`)} ${symbol("R2", "${R1:VALUE}/${RAIL}")} ${symbol("R3", "${RAIL}", `(property "RAIL" "own" ${at}) (property "Datasheet" "\${KIPRJMOD}/x.pdf" ${at})`)}
+    (symbol (lib_id "power:V") (at 90 90 0) (unit 1) (uuid "e1000000-0000-4000-8000-000000000099") (property "Reference" "#PWR01" ${at}) (property "Value" "\${RAIL}" ${at})))`;
+  const board = `(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user "Front ink")) ${block}
+    (footprint "L:F" (layer "F.Cu") (at 80 10) (property "Reference" "U1" ${at} (layer "F.SilkS") ${font}) (property "Value" "v\${RAIL}" ${at} (layer "F.SilkS") ${font}) (property "MPN" "m1" ${at} (layer "F.Fab") (hide yes) ${font})
+      ${["${REFERENCE} ${RAIL}", "${LAYER}", "${MPN}", "x${EMPTY}x", "${NONE}"].map(text => `(fp_text user "${text}" ${at} (layer "F.SilkS") ${font})`).join(" ")})
+    ${["r${RAIL}", "${TITLE}", "${REVISION} ${COMMENT1}", "${LAYER}", "${FILENAME}", "${PROJECTNAME}", "${U1:VALUE}"].map(text => `(gr_text "${text}" (at 20 10 0) (layer "F.SilkS") ${font})`).join(" ")})`;
+  const {model, report} = WaffleTranslators.import([project, {name: "vars.kicad_sch", content: sheet}, {name: "vars.kicad_pcb", content: board}].map(f => file(f.name, f.content)));
+  const doc = kind => model.documents.find(d => d.kind === kind), texts = (kind, item) => doc(kind).items.filter(i => i.kind === item).map(i => i.text);
+  const values = kind => doc(kind).items.filter(i => i.kind === "part").map(i => i.value);
+  assert.deepEqual(texts("schematic", "netlabel"), ["3V3", "A_3V3_N", "${LOOP}", "${rail}", "${RAIL}"]);
+  assert.deepEqual(texts("schematic", "power"), ["3V3"]);
+  assert.deepEqual(values("schematic"), ["33k", "33k/3V3", "own"]);
+  assert.deepEqual(texts("pcb", "label"), ["r3V3", "Project title", "7 Remark", "Front ink", "vars.kicad_pcb", "vars", "v3V3"]);
+  assert.deepEqual(values("pcb"), ["v3V3"]);
+  const part = doc("pcb").items.find(i => i.kind === "part"), def = model.library.find(d => d.id === part.def);
+  assert.deepEqual(def.footprint.shapes.filter(s => s.kind === "text").map(s => Waffle.partText(s.text, {...part, ref: "U9"}, def)), ["U9 3V3", "Front ink", "m1", "xx", "${NONE}"]);
+  const notes = report.notes.filter(n => /Text variables without a value/.test(n));
+  assert.equal(notes.length, 2, "one note for each file: " + notes);
+  assert.ok(notes.some(n => n.endsWith("${LOOP}, ${rail}.")) && notes.some(n => n.endsWith("${NONE}.")), String(notes));
+  const row = report.kinds.find(k => k.kind === "text-variable");
+  assert.deepEqual([row.kept, row.dropped], [5, 1], "no text names UNUSED");
+  console.log("PASS KiCad text variables in net names, values, board and footprint text");
+}
