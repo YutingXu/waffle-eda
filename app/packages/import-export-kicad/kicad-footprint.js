@@ -172,7 +172,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   // How far the solder mask opens past a line on outer copper (pcb-appearance.js traceOpenings), or undefined.
   // KiCad holds it from version 9 on, as the line's second layer.
   function opening(o, layer) {
-    const [, side] = /^([FB])\.Cu$/.exec(layer || "") || [];
+    const side = o.maskExpansion !== undefined && /^([FB])\.Cu$/.exec(layer || "")?.[1];
     return side && WafflePCBAppearance.traceOpenings(o, side === "F" ? "Top" : "Bottom").some(film => / mask$/.test(film.layer)) ? o.maskExpansion : undefined;
   }
   const onLayer = (layer, open) => open === undefined ? "(layer " + q(layer) + ")" : "(layers " + q(layer) + " " + q(layer[0] + ".Mask") + ") (solder_mask_margin " + n(open) + ")";

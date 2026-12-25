@@ -358,18 +358,18 @@ globalThis.WaffleKiCad = (() => {
   }
   function exportBoard(project,requested,observer){
     const doc=docFor(project,requested);if(doc?.kind!=="pcb")throw Error("Choose a PCB layout to export.");
-    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set();
+    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set(),layers=new Set();
     const counts={footprints:0,components:0,standalonePads:0,pads:0,vias:0,segments:0,arcs:0,graphics:0,outlineEdges:0,zones:0,zoneFills:0,keepouts:0,teardrops:0,dimensions:0};
     const addNote=observer?observer.diagnostics(notes.add):notes.add;
-    const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);};
     const padNet=(part,pad)=>part?.pinNets?.[pad.number]??pad.net??"";
     for(const item of doc.items){
-      if(item.net)nets.add(item.net);[item.layer,item.fromLayer,item.toLayer].forEach(markLayer);
+      if(item.net)nets.add(item.net);layers.add(item.layer).add(item.fromLayer).add(item.toLayer);
       const g=A.placedFootprint(defs,item,doc);
-      for(const pad of g?.pads||[]){const net=padNet(item,pad);if(net)nets.add(net);[pad.layer,pad.fromLayer,pad.toLayer].forEach(markLayer);}
-      for(const s of g?.shapes||[]){if(s.net)nets.add(s.net);markLayer(s.layer);}
-      for(const labels of [item.boardLabels,item.hiddenBoardLabels])for(const label of labels||[])markLayer(label.layer);
+      for(const pad of g?.pads||[]){const net=padNet(item,pad);if(net)nets.add(net);layers.add(pad.layer).add(pad.fromLayer).add(pad.toLayer);}
+      for(const s of g?.shapes||[]){if(s.net)nets.add(s.net);layers.add(s.layer);}
+      for(const labels of [item.boardLabels,item.hiddenBoardLabels])for(const label of labels||[])layers.add(label.layer);
     }
+    for(const l of layers){const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);}
     for(const r of WaffleCopper.regions(doc))if(r.net)nets.add(r.net);
     const names=["",...[...nets].sort()],netId=new Map(names.map((s,i)=>[s,i]));
     // A stored layer stack sets the copper count, plane layers, thickness and (setup (stackup)).
@@ -443,7 +443,7 @@ globalThis.WaffleKiCad = (() => {
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
     const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
-    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>opening(o,standardLayer(o.layer))!==undefined));
+    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>o.maskExpansion!==undefined&&opening(o,standardLayer(o.layer))!==undefined));
     target.modern=openVias||stacks||openLines||users.size>0;
     if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing",users.size&&"drawings on User.10 or above"].filter(Boolean).join(", ")+".");
     function segments(points,width,layer,net,key,locked="",source,open){
@@ -758,7 +758,7 @@ globalThis.WaffleKiCad = (() => {
     const header=['(kicad_pcb (version '+(target.modern?20241229:20211014)+') (generator waffle)','  (general (thickness '+n(stack?stack.thickness:doc.thickness??defaultThickness)+'))','  (paper "A4")','  (title_block (title '+q(doc.name)+') (comment 1 "Editable Waffle interchange. Verify stackup and design rules before fabrication."))','  (layers',
       ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+(userNames.has(l)?" "+q(userNames.get(l)):"")+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+setup,"  )"]:["  (setup "+setup+")"]),
       ...names.map((name,i)=>"  (net "+i+" "+q(name)+")")];
-    const content=[...header,...rows.map(row=>"  "+row),...boardObjects.map(row=>"  "+row),")",""].join("\n");
+    const content=header.join("\n")+"\n"+[...rows,...boardObjects].map(row=>"  "+row+"\n").join("")+")\n";
     const librarySources=new Set(doc.items.filter(i=>i.kind==="part").map(i=>defs.get(i.def)?.sourceName).filter(s=>s&&s!==doc.sourceName));
     const libraryNotes=(project.importNotes||[]).filter(note=>librarySources.has(note.split(" — ")[0]));
     const diagnostics=[...new Set([...(doc.notes||[]),...libraryNotes])];
