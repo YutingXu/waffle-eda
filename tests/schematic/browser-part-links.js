@@ -1,5 +1,5 @@
 "use strict";
-// Web links in Properties and on the sheet (run by integration-browser.cjs, --links-only):
+// Web links in Properties and on the sheet (run by integration-browser.cjs, --step browser-part-links):
 // a part's URL parameters are listed under Web links, on the sheet and on the board (from its linked
 // schematic part), and open through the host's external-link opener; a hyperlinked text shows and
 // edits its URL and opens it on Cmd/Ctrl+click. Values are made up.

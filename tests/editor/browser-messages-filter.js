@@ -2,7 +2,7 @@
 // Messages filter keystrokes stay cheap (incremental-first): a small list filters within the keystroke,
 // a long one once per frame however fast the keys come; a keystroke does not sort or rebuild the list,
 // keeps the elements of rows still shown, paints only the rows in view, and narrows a longer query from
-// the rows the shorter one kept. Synthetic rows only. Run: node tests/integration-browser.cjs --messages-filter-only
+// the rows the shorter one kept. Synthetic rows only. Run: node tests/integration-browser.cjs --step browser-messages-filter
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
