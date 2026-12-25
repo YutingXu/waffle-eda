@@ -108,11 +108,6 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return true;
   }
-  function polyOverlap(P, Q) {
-    if (P.some(p => inside(p, Q)) || Q.some(p => inside(p, P))) return true;
-    for (let i = 0, j = P.length - 1; i < P.length; j = i++) for (let k = 0, l = Q.length - 1; k < Q.length; l = k++) if (cross(P[j], P[i], Q[l], Q[k])) return true;
-    return false;
-  }
   // Distance from p to the boundary of poly.
   function edgeDist(p, poly) {
     let d = Infinity;
@@ -168,25 +163,11 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return null;
   }
-  // Does poured copper (a stored region) hold any of poly, whose box is
-  // [x0, y0, x1, y1]? Copper no deeper in it than GRAIN is not in it: a pour is cut on a grid
-  // (10 nm, coarser on a large board), so it can pass an edge it ends at, also the board's, by about a step.
+  // Does poured copper (a stored region) hold any of poly, whose box is b? Copper no deeper in it than GRAIN is not in it: a pour
+  // is cut on a grid (10 nm, coarser on a large board), so it can pass an edge it ends at, also the board's, by about a step.
   const GRAIN = 1e-4; // mm
-  function copperIn(region, poly, [x0, y0, x1, y1]) {
-    const G = globalThis.WaffleGeometry, meets = (a, b, c, d) => a <= x1 && c >= x0 && b <= y1 && d >= y0;
-    // With no edge of the copper inside poly, one point there answers for all of it.
-    const at = nearEdge(poly, m => strictlyInside(m, poly, GRAIN), 2 * GRAIN);
-    let covered = false;
-    if (at) for (const q of G.pouredCopper(globalThis.WafflePCBPours, region).each(meets)) {
-      if (!q) continue;
-      for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) {
-        if (meets(Math.min(q[i], q[j]), Math.min(q[i + 1], q[j + 1]), Math.max(q[i], q[j]), Math.max(q[i + 1], q[j + 1])) &&
-          segInside([q[j], q[j + 1]], [q[i], q[i + 1]], poly, GRAIN)) return true;
-      }
-      if (G.inFlatRing(at[0], at[1], q)) covered = !covered;
-    }
-    return covered;
-  }
+  const copperIn = (region, poly, b, at = nearEdge(poly, m => strictlyInside(m, poly, GRAIN), 2 * GRAIN)) =>
+    !!at && globalThis.WafflePCBPours.holdsAny(region, b, at, (p, q) => segInside(p, q, poly, GRAIN));
 
   // Split a simple polygon along segment ab. Every stretch of ab inside the
   // polygon cuts it; returns the pieces (one piece when ab misses it).
@@ -1514,5 +1495,5 @@ globalThis.WaffleRigidFlex = (() => {
   return Object.freeze({regions, misfit, bendLabel, nearestSpot, inPart, misdirected, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
     cutouts:holes, copperPaths, indexed,
-    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
+    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();
