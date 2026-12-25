@@ -793,7 +793,7 @@ globalThis.WaffleCollabPresence = (() => {
         const doc = session.editProject.documents.find(d => d.id === o);
         if (!doc || ["pcbDrawing", "sourcePourSignature"].includes(k)) continue;
         if (!docs.has(o)) docs.set(o, {name: doc.name, by, edits: []});
-        docs.get(o).edits.push([before, after, doc[k]].map(v => ({...doc, items: [], pcbDrawing: undefined, [k]: G.Waffle.clone(v)})));
+        docs.get(o).edits.push({gone: doc[k] == null, sides: [before, after, doc[k]].map(v => ({...doc, items: [], pcbDrawing: undefined, [k]: v === undefined ? v : G.Waffle.clone(v)}))});
       }
       if (!docs.size) return;
       const D = G.WaffleDiff || await G.WaffleLazy.need("WaffleDiff");
@@ -802,9 +802,9 @@ globalThis.WaffleCollabPresence = (() => {
       const target = c => c.target.type + ":" + (c.target.field || c.target.id);
       for (const {name, by, edits} of docs.values()) {
         const texts = new Set();
-        for (const [before, after, now] of edits) {
-          const missing = new Set(changes(now, after).map(target));
-          for (const c of changes(before, after)) if (missing.has(target(c))) texts.add(c.text);
+        for (const {gone, sides: [before, after, now]} of edits) {
+          const missing = new Set(gone ? [] : changes(now, after).map(target));
+          for (const c of changes(before, after)) if (gone || missing.has(target(c))) texts.add(c.text);
         }
         const all = [...texts], who = S.peers.get(by)?.name || "Someone else";
         if (all.length) say(who + " changed " + name + " at the same time, and " + (S.peers.has(by) ? "their" : "that") + " version was kept. Not in it: " + all.slice(0, 3).join("; ") +

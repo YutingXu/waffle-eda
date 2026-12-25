@@ -915,7 +915,8 @@ globalThis.WaffleFabOutputs = (() => {
     const list = [];
     model.stack.forEach((l, i) => {
       const ext = WaffleLayers.copperExtension(l);
-      const pos = l === "Top" ? "Top" : l === "Bottom" ? "Bot" : "Inr";
+      // The outer layers of a flex can be inner layers of the main stack: the position is that in the stack made.
+      const last = model.stack.length - 1, pos = l === "Bottom" || i === last && last > 0 ? "Bot" : i === 0 ? "Top" : "Inr";
       // Physical layer number. A stored stack adds the Plane/Signal type; a
       // derived stack does not know it, so the optional field is left out.
       let fileFunction = "Copper,L" + (i + 1) + "," + pos;

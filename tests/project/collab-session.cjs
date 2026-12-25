@@ -186,6 +186,21 @@ require("../support/async-suite.cjs")(async () => {
     edit(p => { p.documents[1].outline = [[0, 0], [20, 0], [20, 15], [0, 15]]; });
     assert.match((await told(late))[0], /Not in it: Board outline of .* changed: 20 × 9 mm → 20 × 15 mm/, "so for every property of the board");
     catchHostUp();
+    // One side may hold no value: both people add a board's first one, or one of them removes what the other changes.
+    late = hosts(d => { d.layerNames = {"Mechanical 3": "Glue"}; });
+    edit(p => { p.documents[1].layerNames = {"Mechanical 3": "Shield"}; });
+    assert.equal((await told(late)).length, 1, "two first values");
+    catchHostUp();
+    late = hosts(d => { delete d.stackup; });
+    edit(p => { p.documents[1].stackup.stiffeners[0].thickness = .4; });
+    assert.match((await told(late))[0], /Not in it: Stiffener Plate: thickness .* → 0\.4 mm\./, "a removed stack");
+    assert.equal(board().stackup, undefined);
+    catchHostUp();
+    hosts(d => { d.stackup = clone(stack); })(); sent.length = 0;
+    late = hosts(d => { d.stackup.stiffeners = [plate]; });
+    edit(p => { delete p.documents[1].stackup; });
+    assert.match((await told(late))[0], /Not in it: Stack-up of .* changed: \d+ → 0 layers/, "a removal that did not stand");
+    catchHostUp();
     late = hosts(d => { d.pcbDrawing = {annotations: {}}; });
     edit(p => { p.documents[1].pcbDrawing = {annotations: {"components/data#1": []}}; });
     assert.deepEqual(await told(late), [], "the drawing that holds poured copper is no one's edit");

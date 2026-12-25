@@ -84,6 +84,19 @@ const codes = c => c.items.map(i => i.code);
   const F = WaffleFabOutputs, single = F.build(p, b, {date}), file = (r, ext) => r.files.find(f => f.name.endsWith(ext));
   assert.ok(!file(single, ".GBL") && file(single, ".GTL")); assert.deepEqual(single.warnings, []);
   assert.match(file(single, ".GTL").content, /FileFunction,Copper,L1,Top/); assert.match(file(single, "-Plated.TXT").content, /Plated,1,1,PTH/);
+  // A part on the side without copper keeps its side in IPC-2581, and the outer layers of a flex on inner copper are Top and Bot.
+  {
+    const q = A.clone(p), own = q.documents.find(d => d.id === b.id); require(require("../support/app-source-paths.cjs").appFile("ipc2581.js"));
+    q.library.push({id: "c", name: "C", category: "C", prefix: "C", value: "", symbol: {pins: [], shapes: []}, footprint: {pads: [{number: "1", name: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Multi", drill: .5}], shapes: []}});
+    own.items.push({id: "c1", kind: "part", def: "c", ref: "C1", value: "", x: 20, y: 5, angle: 0, layer: "Bottom", mirror: true, pinNets: {1: "A"}});
+    const xml = WaffleIPC2581.build(q, own, {date}).content;
+    assert.deepEqual(WaffleIPC2581.check(xml).errors, []); assert.match(xml, /<Component refDes="C1"[^>]* layerRef="COMPONENT_BOTTOM"/);
+    const four = S.preset(4).layers.filter(S.isCopper);
+    own.items = own.items.filter(i => i.kind === "pad");
+    own.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.preset(4).layers, substacks: [{id: "one", name: "FPC 2L", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], four)}], regions: own.stackup.regions});
+    const inner = F.build(q, own, {date});
+    assert.match(file(inner, ".G1").content, /FileFunction,Copper,L1,Top/); assert.match(file(inner, ".G2").content, /FileFunction,Copper,L2,Bot/);
+  }
   const notes = P.orderNotes(p, b.id, {vendor: "JLCPCB", date}).text;
   assert.match(notes, /^Layers: +1\r$/m); assert.match(notes, /^Flex base material: +Polyimide coverlay\r$/m); assert.match(notes, /^Thickness: +0\.\d+ mm \(stack-up\)\r$/m); assert.doesNotMatch(notes, /rigid-flex/);
   const d = P.create(p, {board: b.id, rows: 1, cols: 2}); p.documents.push(d);
