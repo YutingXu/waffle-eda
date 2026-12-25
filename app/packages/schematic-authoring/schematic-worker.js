@@ -104,10 +104,10 @@ globalThis.WaffleSchematicWorker = (() => {
       if (!result) return {hierarchy, result:null};
       titles ??= Object.fromEntries(G.WaffleERC.CHECKS.map(({id,name}) => [id,name]));
       // The findings of the pass the page holds and of this one: the next pass sends only what differs from either.
-      const held = state.sent.get(args.from);
+      const held = args.from && state.sent.get(args.from);
       state.sent.clear();
       if (held) state.sent.set(args.from, held);
-      state.sent.set(args.pass, result.messages);
+      if (args.pass) state.sent.set(args.pass, result.messages);
       return {hierarchy, result:{...W.erc(result, held), titles}};
     }
     throw Error("Unknown schematic worker operation.");
