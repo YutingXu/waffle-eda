@@ -14,6 +14,18 @@ require("../support/async-suite.cjs")(async () => {
   try {
     const dir = path.join(tmp, "sensor");
     fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), dir, {recursive: true});
+    { // A new project in a window that has loaded next to nothing: the worker has no more than the page.
+      const page = await browser.newPage();
+      await page.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+      await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+      const r = await page.evaluate(async () => {
+        const early = !!globalThis.WaffleUndoStore;
+        await WaffleLazy.need("WaffleOutputJobs"); await WaffleLazy.need("WaffleReleaseUI");
+        const W = WaffleReleaseSession.open(), p = WaffleNavHost.project();
+        return [early, await W.check(p, WaffleOutputJobs.resolve(p, "Full release", {}), {git: {available: false}}).done.then(r => r.checks.length > 3, e => e.message).finally(() => W.close())];
+      });
+      assert.deepEqual(r, [false, true]); await page.close();
+    }
     const host = folderHost(browser, {url: "http://127.0.0.1:" + server.address().port + "/index.html"});
     host.pick(path.join(dir, "Board.waffle"));
     const {page, errors} = await host.session();
@@ -49,6 +61,15 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(r.pdf && r.outputs.every(o => !/ error$/.test(o)), JSON.stringify(r.outputs));
       assert.deepEqual([r.untouched, r.same, r.only, r.open], [true, true, ["frozen"], 0], "nothing is changed before the edit, and the edit is the one that freezing here makes");
       assert.equal(r.workers, 1, "one worker for the checks, the files and the copy");
+    }
+    { // a page with every module that the checks read: its worker can have them all
+      const r = await page.evaluate(async () => {
+        const lazy = new Set(WaffleLazy.modules()), names = [...WaffleRules.readModules, ...WaffleRelease.GATE_MODULES].filter(name => lazy.has(name));
+        for (const name of names) await WaffleLazy.need(name);
+        const W = WaffleReleaseSession.open(), {checks, error} = await W.check(WaffleNavHost.project(), K.set, K.opts).done.catch(e => ({error: e.message})); W.close();
+        return {loaded: names.filter(name => !globalThis[name]), count: names.length, error, checks: checks?.length};
+      });
+      assert.deepEqual([r.loaded, r.error], [[], undefined]); assert.ok(r.count > 20 && r.checks > 3, JSON.stringify(r));
     }
     { // a preview: each output with its files as it is done, the drawn PDF among them
       const r = await page.evaluate(async () => {

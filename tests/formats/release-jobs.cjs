@@ -48,16 +48,17 @@ function design() {
   return {p, b};
 }
 const raw = x => x.drc[0][1].all;
-// Everything but how long it took and how many 3D meshes were at hand from the check before (meshBuilds).
-const plain = x => JSON.stringify(x, (k, v) => k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
+// Everything but how long it took, how many 3D meshes were at hand from the check before (meshBuilds), and the undo
+// store, which a worker has and this process does not.
+const plain = x => JSON.stringify(x, (k, v) => k === "modules" ? v.split(",").filter(name => name !== "WaffleUndoStore") : k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
 function here(p) {
   const {drc, ...result} = WaffleRelease.examine(p, JOB, options);
-  return {...result, drc: [...drc], modules: R.readModules.filter(name => globalThis[name] && name !== "WaffleUndoStore")};
+  return {...result, drc: [...drc]};
 }
 const session = (p, files = ALL) => WaffleJobHost.open({init: () => WaffleReleaseJobs.design(p, {files})});
 async function there(p, {files, change} = {}) {
   const s = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: files || ALL})) yield change ? change(part) : part; }});
-  try { const {value} = await s.run("release.check", {ref: JOB, options}).done; value.modules = value.modules.filter(name => name !== "WaffleUndoStore"); return value; } finally { s.close(); }
+  try { const {value} = await s.run("release.check", {ref: JOB, options}).done; return value; } finally { s.close(); }
 }
 
 require("../support/async-suite.cjs")(async () => {

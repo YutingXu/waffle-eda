@@ -74,7 +74,7 @@ globalThis.WaffleReleaseJobs = (() => {
   const check = ({ref, options, revision}, tell) => {
     const {drc, ...result} = WaffleRelease.examine(under(revision), ref, {...options, tell});
     held.drc = drc;
-    return {...result, drc: [...drc], modules: WaffleRules.readModules.filter(name => globalThis[name])};
+    return {...result, drc: [...drc]};
   };
   // What the page gives a run: what each exporter needs of the open project (sources), and the outputs that only the
   // page can draw (drawings).

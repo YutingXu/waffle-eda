@@ -401,12 +401,14 @@ globalThis.WaffleRelease = (() => {
   // loaded, and nothing else the rule check read changed without an edit (WaffleRules.surroundings; copper that waited
   // for verification still does). same(): the rule check would also give the same result: no derived pour landed (it is
   // no authored edit, and a release settles pours itself, so it refuses none), and no copper waits.
+  const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join();
+  const STALE = "Something the checks read has changed since pre-flight. Run the checks again.";
   function readingOf(project, boards) {
     const host = openIn(project), held = host && WaffleProjectSession.capture(host), view = host?.revision?.(), drc = new Map();
     const surroundings = b => globalThis.WaffleRules?.surroundings(b), before = new Map(boards.map(b => [b, surroundings(b)]));
     const checked = () => boards.filter(b => drc.has(b.id)), waiting = b => drc.get(b.id).all.stats?.copperPending;
     const copper = b => WafflePolygonPour.inspectCopper(b, new Map(project.library.map(d => [d.id, d])), {project}).state;
-    const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join(), modules = loaded();
+    const modules = loaded();
     const ruled = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
     // Without a host: a private copy, or a project whose content hash is compared (checkKey).
     const unmoved = () => !host || view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
@@ -422,7 +424,7 @@ globalThis.WaffleRelease = (() => {
   // nothing remembered, since only the page can say whether they still hold.
   function examine(project, ref, opts = {}) {
     const drc = new Map();
-    return {...evaluate(project, plan(project, ref, opts), opts, {drc}), drc};
+    return {...evaluate(project, plan(project, ref, opts), opts, {drc}), drc, modules: loaded()};
   }
   function evaluate(project, selected, opts, {drc} = readingOf(project, selected.sourceBoards)) {
     const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
@@ -468,8 +470,10 @@ globalThis.WaffleRelease = (() => {
     const reading = readingOf(project, selected.sourceBoards);
     if (!opts.examine) return judge(evaluate(project, selected, {...opts, calculationSnapshot}, reading));
     // opts.examine: the same evaluation in the editor's worker (release-jobs.js), which sends each board's full check back.
-    const {checks, drc, ...result} = await opts.examine(selected.set, {...opts, calculationSnapshot});
+    const {checks, drc, modules, ...result} = await opts.examine(selected.set, {...opts, calculationSnapshot});
     unchanged();
+    // A gate does without a module that is not there, and passes: the worker must have what this window has.
+    if (modules !== loaded()) fail("The checks ran with other modules than this window has. Run the checks again.");
     for (const [id, raw] of drc) reading.drc.set(id, raw);
     checks.forEach(Object.freeze);
     return judge({...result, checks: Object.freeze(checks)});
@@ -817,7 +821,7 @@ globalThis.WaffleRelease = (() => {
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
     const prior = approval(opts.preflight?.checks, project, base, opts, source);
     if (!prior && reviewed.has(opts.preflight?.checks))
-      fail("Something the checks read has changed since pre-flight. Run the checks again.");
+      fail(STALE);
     const designH = designHash(project);
     // opts.judged: the raw checks behind opts.preflight, which the page judged for its worker (release-jobs.js).
     const reading = prior?.reading ?? (opts.judged ? {drc: new Map(opts.judged), same: () => true} : readingOf(project, sourceBoards));
@@ -908,8 +912,7 @@ globalThis.WaffleRelease = (() => {
       prior = approval(preflight.checks, source, set, opts, source);
     }
     unchanged();
-    const stale = () => fail("The design or job changed since pre-flight. Run the checks again.");
-    if (!prior) stale();
+    if (!prior) fail(STALE);
     gate(blocking(preflight.checks, opts.overrides), opts);
     const revision = J().revisionOf(source, set, opts, selected.board);
     const result = await opts.pack({set, packages: packagesOf(source, set, {...opts, date, revision}), options: {date, revision, variants: opts.variants, overrides: opts.overrides, notes: opts.notes,
@@ -917,7 +920,7 @@ globalThis.WaffleRelease = (() => {
       calculationSnapshot: await ercInputs(source, set, opts),
       preflight: {checks: preflight.checks}, judged: prior.reading.same() ? [...prior.reading.drc] : []}});
     unchanged();
-    if (!prior.reading.stands()) stale();
+    if (!prior.reading.stands()) fail(STALE);
     return result;
   }
   async function release(source, ref, opts = {}) {
