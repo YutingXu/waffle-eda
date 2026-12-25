@@ -1102,11 +1102,6 @@ globalThis.WaffleLibrarySources = (() => {
       o.signal?.removeEventListener("abort", cancelled);
     }
   }
-  async function scanAll(o = {}) { const out = []; for (const f of folders()) {
-    if (o.signal?.aborted) break;
-    if (state.jobs.has(f.id) || o.restoring && state.libraries.get(f.id)?.stats) continue;
-    try { out.push(await scan(f, o)); } catch (e) { out.push({error: e?.message || String(e), folder: f.id}); }
-  } return out; }
   // Open the persisted catalogue on demand, without listing a folder or opening an archive.
   function openMetadata(id) {
     const rec = folders().find(f => f.id === id || f.libraryId === id);
@@ -1346,5 +1341,5 @@ globalThis.WaffleLibrarySources = (() => {
     throw Error("Unknown library operation " + op + ".");
   }
   return Object.freeze({LIMITS, classify, installationCredit, plan, ingest, assemble, needs, materialise, notes, refresh, providers: {memory, archiveProvider, fileList, directoryHandle, nativeFolder},
-    folders, addFolder, removeFolder, library, libraries, scan, scanAll, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
+    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
 })();

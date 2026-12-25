@@ -210,7 +210,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   // A placed footprint's rule area has board coordinates, a library file's its own.
   function ruleArea(file, o, parent, key) {
     const {note, library} = file, cut = o.cutout === true, all = cut ? o.layer === "Multi" : o.keepout !== true;
-    const layer = all ? null : KR.waffleLayerToKiCad(o.layer || parent?.layer, {technical: false, wildcards: false});
+    const layer = all ? null : KR.waffleLayerToKiCad(o.layer || parent?.layer, {technical: false});
     if (!all && !isCu(layer)) { note((cut ? "Polygon cut-outs" : "Keep-outs") + " on layers KiCad cannot map omitted."); return []; }
     const disk = o.kind === "circle" && o.r > 0 && A.arcProjection({c: [o.x, o.y], r: o.r + (o.width || 0) / 2, start: 0, end: 360, ccw: true}).slice(0, -1);
     const outlines = (disk ? [disk] : cut ? [o.points || []] : WafflePCBDraw.keepoutOutlines(o)).filter(points => points.length > 2);
@@ -399,7 +399,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   // zoneConnect: KiCad's code for how it joins the zones of its net, where that is not by the zone's own setting.
   function pad(file, o, parent, p, key, source, zoneConnect) {
     const {note, id} = file, name = [parent.ref, o.number].filter(Boolean).join(" pad ") || "unnamed";
-    const d = o.drill || 0, layer = o.layer || (d > 0 ? "Multi" : parent.layer || "Top"), l = KR.waffleLayerToKiCad(layer, {technical: false, wildcards: false});
+    const d = o.drill || 0, layer = o.layer || (d > 0 ? "Multi" : parent.layer || "Top"), l = KR.waffleLayerToKiCad(layer, {technical: false});
     const given = o, boardMask = file.film?.mask || 0;
     // A hole without a land is written with one of its own size, along its slot. Its mask opening is measured from no land
     // at all, as Altium plots it, and KiCad's from the written one.
