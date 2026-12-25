@@ -10,6 +10,7 @@ require(app + "translator-worker-modules.js"); require(app + "worker-source.js")
 require(app + "shell/prefs-theme-i18n/i18n.js"); require(app + "shell/prefs-theme-i18n/i18n-core.js"); require(app + "locales/en-XA.js");
 const ALL = WaffleTranslatorWorkerModules.release;
 for (const name of ALL) require(app + name);
+for (const name of WaffleTranslatorWorkerModules["revision-store"]) require(app + name);
 for (const name of ["shell/loader-workers/worker-pool.js", "packages/library/parts.js"]) require(app + name);
 globalThis.WaffleDiagnostics = {performance: null};
 const page = threads.install();
@@ -107,6 +108,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(mine.packages.length === 2 && mine.files.length > 40 && mine.packages[0].report.outputs.every(o => o.status !== "error"), mine.files.length + JSON.stringify(mine.packages[0].report.outputs.filter(o => o.status === "error")));
     assert.ok(said.length === 2 * ref.outputs.length && said.every((x, i) => x.index === i && x.total === said.length && x.label), "one step per output and package");
     released = mine.files.length;
+  }
+
+  { // The frozen copy: the edit that the page makes of it leaves the project that freezing on the page leaves.
+    const S = WaffleRevisionStore, date = "2026-12-25", opts = {date, time: Date.UTC(2026, 11, 25), checks: [{id: "drc", status: "pass", summary: "OK"}], outputs: "Outputs/", release: "r1", notes: "First"};
+    const one = JSON.parse(JSON.stringify({...p, revision: {id: A.id(), letter: "A", status: "draft", date}}));
+    const files = q => { const {manifestPath, files, payloads} = WaffleFormat2Model.revisionFiles({...q, revision: undefined}); return {manifestPath, files, payloads}; };
+    const s = session(p), freeze = async (q, more) => (await s.run("release.freeze", {options: {...opts, ...more}, revision: q.revision, chunks: q.revisionStore && Object.keys(q.revisionStore)}).done).value;
+    const mine = JSON.parse(JSON.stringify(one)), theirs = JSON.parse(JSON.stringify(one));
+    const plan = await freeze(theirs); assert.equal(JSON.stringify(theirs), JSON.stringify(one), "making the copy changes nothing");
+    S.freeze(mine, opts); S.applyFreeze(theirs, plan);
+    assert.ok(mine.revisions.length === 1 && Object.keys(mine.revisionStore).length > 5); assert.deepEqual(theirs, mine);
+    // The next one, from the files a folder project gives, sends only what is new.
+    const next = {id: A.id(), letter: "B", status: "draft", date, from: "A"}; mine.revision = next; theirs.revision = {...next};
+    const given = files(one), second = await freeze(theirs, {files: given}); S.freeze(mine, {...opts, files: given}); S.applyFreeze(theirs, second);
+    assert.deepEqual(theirs, mine); assert.ok(second.packed.chunks.size < plan.packed.chunks.size, "the chunks it has are not sent again");
+    await assert.rejects(freeze({revision: {...next, letter: "bad letter!"}}), /./); s.close();
   }
 
   // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.

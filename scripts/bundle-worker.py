@@ -88,7 +88,7 @@ def design_files():
 
 def build():
     table = json.loads((APP / "translators.json").read_text(encoding="utf-8"))
-    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "release-jobs"}
+    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "release-jobs", "revision-store"}
     for row in table:
         for direction in ("import", "export"):
             if row[direction]:

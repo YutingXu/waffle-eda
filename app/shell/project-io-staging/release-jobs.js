@@ -57,17 +57,21 @@ globalThis.WaffleReleaseJobs = (() => {
       M.attach(held.project.documents.find(d => d.id === part.doc), part.enclosure);
     }
   }
-  // revision: the record that this request's design has (Board revisions releases the open design under a new one).
-  function project(revision) {
+  function project() {
     if (!held?.project) throw Error("The release's worker has no design.");
-    if (revision) held.project.revision = revision;
     if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); }
     return held.project;
+  }
+  // The design with the revision record that this request says: Board revisions releases the open design under a new one.
+  function under(revision) {
+    const p = project();
+    if (revision) p.revision = revision; else delete p.revision;
+    return p;
   }
 
   // The checks, and each board's full rule check for the reports of the same release (release.js readingOf).
   const check = ({ref, options, revision}) => {
-    const {drc, ...result} = WaffleRelease.examine(project(revision), ref, options);
+    const {drc, ...result} = WaffleRelease.examine(under(revision), ref, options);
     return {...result, drc: [...drc], modules: WaffleRules.readModules.filter(name => globalThis[name])};
   };
   // The release: judged is the raw check that the page found to stand still, else it is made here. given: what each
@@ -87,9 +91,15 @@ globalThis.WaffleReleaseJobs = (() => {
       if (row?.error) throw Error(row.error);
       return row?.result;
     };
-    return WaffleRelease.releaseSync(project(revision), ref, {...options, translate, made, tell});
+    return WaffleRelease.releaseSync(under(revision), ref, {...options, translate, made, tell});
   }
-  const works = {"release.check": check, "release.package": pack};
+  // The frozen copy (revision-store.js), for the page's edit to add. chunks: the names of those that the project has.
+  function freeze({options, chunks, revision}) {
+    const S = globalThis.WaffleRevisionStore;
+    if (!S) throw Error("The release's worker has no revision store.");
+    return S.prepareFreeze({...under(revision), ...(chunks && {revisionStore: Object.fromEntries(chunks.map(h => [h, ""]))})}, options);
+  }
+  const works = {"release.check": check, "release.package": pack, "release.freeze": freeze};
   const compute = (work, input, tell) => works[work](input, tell);
   for (const id of Object.keys(works)) J.work({id, owner: "release", compute: works[id]});
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
