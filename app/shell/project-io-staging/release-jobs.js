@@ -31,10 +31,10 @@ globalThis.WaffleReleaseJobs = (() => {
     for (const k of large) yield* cut(value[k], [...path, k]);
   }
   /** The open design for a release's worker. files: the scripts this page has loaded: the worker loads those and no
-   *  others, so its checks use the same rule modules. */
-  function* design(project, {files}) {
-    const I = globalThis.WaffleI18n, language = I?.locale?.() || "en";
-    yield {files, language, messages: I?.catalogue?.(language) || null};
+   *  others, so its checks use the same rule modules. settings: what the browser keeps for its user and a release reads
+   *  (release-session.js): {language, text: {name of a sch-appearance.js setting: value}, profiles}. */
+  function* design(project, {files, settings}) {
+    yield {files, ...settings, messages: globalThis.WaffleI18n?.catalogue?.(settings.language) || null};
     yield* cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
     for (const doc of project.documents) {
       const enclosure = globalThis.WaffleMCADStep?.sendable(doc);
@@ -52,6 +52,8 @@ globalThis.WaffleReleaseJobs = (() => {
   function take(part) {
     if (part.files) {
       held = {project: null, whole: false};
+      globalThis.WaffleFabProfiles?.readFrom(part.profiles);
+      for (const [name, value] of Object.entries(part.text)) globalThis.WaffleSchAppearance?.[name](value);
       if (part.language !== "en") { WaffleI18n.add(part.language, part.messages || {}); WaffleI18n.setLocale(part.language); }
     } else if (part.path) place(held, part);
     else {

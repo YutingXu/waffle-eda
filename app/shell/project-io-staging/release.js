@@ -368,7 +368,7 @@ globalThis.WaffleRelease = (() => {
     const reading = readingOf(project, selected.sourceBoards);
     if (!opts.examine) return judge(evaluate(project, selected, {...opts, calculationSnapshot}, reading));
     // opts.examine: the same evaluation in the editor's worker (release-jobs.js), which sends each board's full check back.
-    const {checks, drc, modules, ...result} = await opts.examine(selected.set, {...opts, calculationSnapshot});
+    const {checks, drc, modules, ...result} = await opts.examine(selected.set, {...opts, odbEnabled: J().odbAvailable(opts), calculationSnapshot});
     unchanged();
     // A gate does without a module that is not there, and passes: the worker must have what this window has.
     if (modules !== loaded()) fail("The checks ran with other modules than this window has. Run the checks again.");

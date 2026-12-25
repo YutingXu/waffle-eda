@@ -63,15 +63,19 @@ globalThis.WaffleReleaseSession = (() => {
       if (performance.now() - turn > 12) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
     }
   }
+  // What this browser keeps for its user and a release reads. A worker has no storage.
+  const TEXT = ["singleNegation", "convertSpecialStrings"];
+  const settings = () => ({language: WaffleI18n.locale(), profiles: WaffleFabProfiles.storedText(),
+    text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()]))});
   function open() {
     let session = null, told = null, scripts = 0, clean = true, checked = false;
     const state = () => {
       const H = WaffleNavHost;
-      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), H.project().activeVariant, WaffleI18n.locale()]);
+      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), H.project().activeVariant, settings()]);
     };
     // The page edits on between two parts; half of one design and half of another is no design.
     function* parts(project, files) {
-      const all = WaffleReleaseJobs.design(project, {files});
+      const all = WaffleReleaseJobs.design(project, {files, settings: settings()});
       for (let took;;) {
         const {done, value} = all.next(took);
         if (done) return;
@@ -155,5 +159,5 @@ globalThis.WaffleReleaseSession = (() => {
     });
     return Object.freeze({check, release, preview, words, close() { session?.close(); session = null; }});
   }
-  return Object.freeze({open, copy});
+  return Object.freeze({open, copy, settings});
 })();
