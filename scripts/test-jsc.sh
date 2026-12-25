@@ -73,7 +73,7 @@ for test_path in $test_paths; do
     drc-pours-work) reason="requires Node's inspector to count what a check allocates, and file names in a stack (the Node inventory runs it)" ;;
     insights-si-kept) reason="requires Node's v8 to write a heap snapshot for its memory checks (the Node inventory runs it)" ;;
     folder-project-arrival) reason="requires Node's v8 to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
-    copper-editor-edits) reason="requires Node worker threads (the Node inventory runs it)" ;;
+    copper-editor-edits|folder-worker-loss) reason="requires Node worker threads (the Node inventory runs it)" ;;
     shared-store) reason="runs each window in its own Node vm context (the Node inventory runs it)" ;;
     board-variant-defaults) reason="uses Node zlib to read the outputs it checks (the Node inventory runs it)" ;;
     design-worker-near) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
