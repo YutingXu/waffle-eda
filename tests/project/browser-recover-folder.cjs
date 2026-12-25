@@ -3,7 +3,8 @@
 // the page's own private drafts. A window that crashes leaves its draft: Recover lists it with its project, its changes
 // and its time, opens its folder and the offer follows. A folder that cannot be opened from here is said so and the draft
 // stays. A draft an open window is writing is not listed, and only its offer says "another window". An ordinary
-// project's snapshots are listed as before.
+// project's snapshots are listed as before. A draft restored, not saved and lost again is in the later draft: only that
+// one is offered, the newest first, and the earlier one is still there when the later one is undone or discarded.
 // SHOT=<file.png> saves the list there. Run: node tests/project/browser-recover-folder.cjs
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const {chromium} = require("../support/playwright.cjs");
@@ -21,7 +22,13 @@ require("../support/async-suite.cjs")(async () => {
   fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), dir, {recursive: true});
   host.pick(manifest);
   host.recents.push(manifest);
-  const start = async context => { const s = await host.session({context}); all.push(s); return s.page; };
+  // (A later window's draft sorts after an earlier one's by its random name too, so an order seen here was chosen.)
+  const start = async context => {
+    const s = await host.session({context});
+    all.push(s);
+    await s.page.evaluate(n => { const random = crypto.randomUUID.bind(crypto); crypto.randomUUID = () => n + random().slice(1); }, all.length.toString(16));
+    return s.page;
+  };
   const presented = page => page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
   const open = async page => { await page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); }); await presented(page); };
   const edit = (page, id) => page.evaluate(async id => {
@@ -99,6 +106,20 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded today at/);
     assert.doesNotMatch(text, /another window/);
 
+    // Open in one window with a crashed window's draft: another window says where to go.
+    const fourth = await start(context);
+    d = await recover(fourth);
+    const listed = d.locator(".ui-row"), say = async label => { await listed.first().hover(); await listed.first().getByRole("button", {name: label, exact: true}).click(); };
+    assert.equal(await listed.count(), 1);
+    await say("Open project");
+    await d.getByText(/Close “Sensor interface” in its other window, then open it here\. The draft is kept\./).waitFor();
+
+    // Discard asks first.
+    await say("Discard draft");
+    await dialog(fourth, "Discard draft").getByRole("button", {name: "Cancel", exact: true}).click();
+    assert.equal(await listed.count(), 1);
+    await fourth.close();
+
     // Kept for later: the project is open here now, and Recover asks again.
     assert.equal(await has(third, "lost-1"), false);
     d = await recover(third);
@@ -107,27 +128,53 @@ require("../support/async-suite.cjs")(async () => {
     await third.waitForFunction(() => WaffleNavHost.isDirty());
     assert.equal(await has(third, "lost-1"), true, "the draft's edit is back");
 
-    // Open in one window with a crashed window's draft: another window says where to go.
-    await third.evaluate(() => WaffleNavHost.folderProject().flushDrafts());
-    const fourth = await start(context);
-    d = await recover(fourth);
-    const listed = d.locator(".ui-row");
-    assert.equal(await listed.count(), 1, "the recovered draft stays until a save covers it");
-    await listed.hover();
-    await listed.getByRole("button", {name: "Open project", exact: true}).click();
-    await d.getByText(/Close “Sensor interface” in its other window, then open it here\. The draft is kept\./).waitFor();
+    // Restored, not saved, edited further and lost again: the later draft has it all, and is the one offered.
+    const drafts = page => page.evaluate(async () => (await WaffleFolderDrafts.storage.list()).length);
+    const settled = page => page.waitForFunction(() => WaffleNavHost.folderProject().workspaceRecoveryReady && !document.querySelector("dialog[open]"));
+    await edit(third, "lost-2");
+    await crash(third);
+    const fifth = await start(context);
+    d = await recover(fifth);
+    assert.equal(await d.locator(".ui-row").count(), 1, "one crashed piece of work is listed once");
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await open(fifth);
+    await answer(fifth, "Restore draft");
+    await settled(fifth);
+    assert.deepEqual([await has(fifth, "lost-1"), await has(fifth, "lost-2")], [true, true], "the first draft offered is the latest");
+    assert.equal(await drafts(fifth), 2, "both drafts stay until a save");
 
-    // Discard asks first.
-    const discard = async label => {
-      await listed.hover();
-      await listed.getByRole("button", {name: "Discard draft", exact: true}).click();
-      await dialog(fourth, "Discard draft").getByRole("button", {name: label, exact: true}).click();
-    };
-    await discard("Cancel");
-    assert.equal(await listed.count(), 1);
-    await discard("Discard draft");
-    await listed.waitFor({state: "detached"});
-    await fourth.close();
+    // Restoring undone, other work done, and lost: what was undone is in no later draft, so it is offered too, after the newest.
+    assert.deepEqual(await fifth.evaluate(async () => {
+      const left = async () => (await WaffleNavHost.folderProject().listDrafts()).length, seen = [await left()];
+      for (const step of [-1, 1]) { WaffleNavHost.historyGo(step); seen.push(await left()); }
+      const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb").id;
+      await WaffleFolderProjectUI.revertOwner(h.folderProject(), board, h);
+      seen.push(await left());
+      return seen;
+    }), [0, 1, 0, 1], "Undo gives the draft back to be offered, Redo takes it in again, and discarding the board's changes gives it back");
+    assert.equal(await has(fifth, "lost-1"), false);
+    await edit(fifth, "other");
+    await crash(fifth);
+    const sixth = await start(context);
+    d = await recover(sixth);
+    const rows = d.locator(".ui-row");
+    assert.equal(await rows.count(), 2);
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await open(sixth);
+    await answer(sixth, "Keep for later");
+    await answer(sixth, "Discard draft");
+    // With the later draft gone, the earlier one is the only copy of its work: it is offered now.
+    await answer(sixth, "Restore draft");
+    await settled(sixth);
+    assert.deepEqual([await has(sixth, "lost-1"), await has(sixth, "lost-2"), await has(sixth, "other")], [true, false, false]);
+    await sixth.evaluate(async () => { await WaffleNavHost.saveProject({all: true}); await WaffleNavHost.folderProject().flushDrafts(); });
+    assert.equal(await drafts(sixth), 1, "a save retires the draft it holds and no other");
+    d = await recover(sixth);
+    await rows.first().hover();
+    await rows.first().getByRole("button", {name: "Discard draft", exact: true}).click();
+    await dialog(sixth, "Discard draft").getByRole("button", {name: "Discard draft", exact: true}).click();
+    await rows.first().waitFor({state: "detached"});
+    assert.equal(await drafts(sixth), 0);
 
     // An ordinary project: its snapshots, as before.
     const plain = await start();

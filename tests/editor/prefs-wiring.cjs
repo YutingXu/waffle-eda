@@ -146,6 +146,9 @@ async function checkAutosave() {
     assert.equal(nextDelay(),600000,"a changed interval re-arms the pending checkpoint");
     P.set("general.autosaveMinutes",1);
     assert.equal(nextDelay(),60000);
+    P.set("general.autosaveMinutes",.5);
+    assert.deepEqual([nextDelay(),P.changed()["general.autosaveMinutes"]],[30000,undefined],"a draft every 30 seconds is the default");
+    P.set("general.autosaveMinutes",1);
     P.set("general.autosave",false);
     assert.equal(timers.size,0,"turning autosave off cancels the already-armed timer");
     await session.close();
@@ -206,9 +209,11 @@ async function checkAutosave() {
     await Promise.all([firstCheckpoint,secondCheckpoint]);
     store.write=write;
     assert.equal(session.draftMetrics().writes,1,"a timer queued behind a slow first checkpoint retains the configured interval");
-    assert.equal(nextDelay(),60000);
-    await advance(60000);
+    assert.equal(nextDelay(),75000,"after a draft that took 1.5 s the next waits 50 times as long, more than the minute chosen");
+    await advance(75000);
     assert.equal(session.draftMetrics().writes,2);
+    const {pause}=WaffleFolderDrafts;
+    assert.deepEqual([pause(),pause(100),pause(2000),pause(60000)],[60000,60000,100000,300000],"a stalled draft never holds the next back more than five minutes");
   } finally {
     await session.close();
     Date.now=real.now;globalThis.setTimeout=real.set;globalThis.clearTimeout=real.clear;

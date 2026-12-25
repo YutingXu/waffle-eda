@@ -1364,9 +1364,10 @@ globalThis.WaffleFolderProject = (() => {
     // revisions with work of this window (revision-store.js ownWork).
     async function draftSnapshot(changes,capture,existing) {
       await writeQueue;
-      const snapshot = changes.length ? await throughRestart(() => worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes)})) :
-        {rows:[],held:[]};
-      const assets = [], previous = new Set(existing);
+      const snapshot = changes.length ? await throughRestart(() => worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes),
+        bases:changes.map(row => row.baseHash).filter(hash => existing.includes("base/" + hash))})) :
+        {rows:[],held:[],bases:[]};
+      const assets = snapshot.bases.map(({sha256,bytes}) => ({key:"base/" + sha256,bytes})), previous = new Set(existing);
       const pending = new Map(capture.attachments.map(a => [originalKey(a.ownerId,a.assetRef),a]));
       const held = new Map([...Object.entries(capture.held),...snapshot.held.map(row => [row.path,row])]);
       async function keep(ownerId,path,live) {
@@ -1387,7 +1388,7 @@ globalThis.WaffleFolderProject = (() => {
         return key;
       }
       for (const row of snapshot.rows) {
-        row.originals = [];
+        row.originals = row.edits ? ["base/" + row.baseHash] : [];
         for (const raw of row.assetRefs || []) {
           const assetRef = {sha256:raw.sha256,byteLength:raw.byteLength,mediaType:raw.mediaType};
           const live = pending.get(originalKey(row.id,assetRef));
@@ -1542,6 +1543,12 @@ globalThis.WaffleFolderProject = (() => {
     }
     async function restoreDraft(bundle,separate) {
       if (closed || !o.restoreDraft) throw Error("Open this folder in an editable Waffle window to recover the draft.");
+      const originals = new Map(bundle.originals.map(a => [a.key,a]));
+      for (const row of bundle.rows) if (row.edits) {
+        Object.assign(row,await worker.run("draftOwner",{row,base:originals.get("base/" + row.baseHash)?.bytes}));
+        row.originals = row.originals.filter(key => !key.startsWith("base/"));
+      }
+      bundle.originals = bundle.originals.filter(a => !a.key.startsWith("base/"));
       if (separate) {
         for (const original of bundle.originals) {
           const verified = await verifyDraftOriginal(original);
@@ -1593,7 +1600,9 @@ globalThis.WaffleFolderProject = (() => {
         });
         const recovered = bundle.rows.map(r => [r.id,dirty.get(r.id)?.seq]);
         if (bundle.header.settings) recovered.push([project.id,sharedEdit?.seq]);
-        return () => recovered.length > 0 && recovered.every(([id,seq]) => seq && (savedSequences.get(id) || 0) >= seq);
+        return Object.assign(() => recovered.length > 0 && recovered.every(([id,seq]) => seq && (savedSequences.get(id) || 0) >= seq),
+          // (Not once it was undone, or a document of it discarded or read again from the folder.)
+          {applied:() => bundle.applied?.() !== false && !recovered.some(([id,seq]) => discardedSequences.get(id) >= seq)});
       } catch (error) {
         for (const discard of copies) discard();
         for (const a of issued) {

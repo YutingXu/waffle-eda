@@ -202,8 +202,16 @@ globalThis.WaffleFolderProjectUI = (() => {
       const saved = session.savedRevisions?.() ?? [], open = R && await parkedOpen(R,session,saved,bundle.header.settings?.value);
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
+      // Undo takes the draft's work out again, and Redo puts it back (folder-drafts.js: what this window's own draft holds).
+      let installed = false, record, applied = true;
+      (session.restoredDrafts ||= []).push((records,dir) => {
+        if (installed) record ??= records.at(-1);
+        if (record && records.includes(record)) applied = dir > 0;
+      });
+      bundle.applied = () => applied;
       return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
+        installed = true;
         say(recoverRevisions(R,session.project,saved,undefined,open));
       }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
@@ -229,15 +237,15 @@ globalThis.WaffleFolderProjectUI = (() => {
     return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
   };
   async function offerDrafts(session,ctx) {
-    const offers = await session.listDrafts();
-    for (let i=0; i<offers.length; i++) {
-      if (ctx.session() !== session) return;
-      const offer = i ? (await session.listDrafts()).find(o => o.head.writer === offers[i].head.writer) : offers[0];
-      if (!offer) continue;
+    // Listed again after each answer: a draft that a discarded one had taken in is offered then.
+    for (const asked = new Set();;) {
+      const offers = await session.listDrafts(), offer = offers.find(o => !asked.has(o.head.writer));
+      if (!offer || ctx.session() !== session) return;
+      asked.add(offer.head.writer);
       const changed = offer.state === "changed", unsupported = offer.state === "unsupported";
       const names = offer.head.rows?.filter(r => !r.used).map(r => r.name || r.id).join(", ") || "Project settings";
       const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
-      if (!changed && !unsupported && offers.length > 1) options.push({label:"Open as separate copy",value:"separate"});
+      if (!changed && !unsupported && (offers.length > 1 || asked.size > 1)) options.push({label:"Open as separate copy",value:"separate"});
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
       options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
       const message = unsupported ? "A newer Waffle version created this private draft." :
@@ -390,6 +398,7 @@ globalThis.WaffleFolderProjectUI = (() => {
 
     function publish(editor) {
       off = U.onAuthored((records, dir, project, action, restored) => {
+        for (const seen of session.restoredDrafts || []) seen(records,dir);
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
         const sheetStructure = changes.some(change => change.kind === "schematic" && (change.owner || change.deleted));

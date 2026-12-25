@@ -160,8 +160,7 @@ globalThis.WaffleForeignDrafts = (() => {
     const constants=G.WaffleAutosave?.constants || {}, now=Date.now();
     record.firstChange??=now;
     const quiet=G.WafflePower?.delay?.(constants.DEBOUNCE || 1500) ?? (constants.DEBOUNCE || 1500);
-    const minutes=Number(G.WafflePref?.get("general.autosaveMinutes",5)) || 5;
-    const after=record.lastEditWrite ? record.lastEditWrite+Math.min(120,Math.max(1,minutes))*60000 : 0;
+    const after=record.lastEditWrite ? record.lastEditWrite+G.WaffleFolderDrafts.pause(record.took) : 0;
     const due=Math.max(after,Math.min(now+quiet,record.firstChange+(constants.MAX_WAIT || 20000)));
     clearTimeout(record.timer);
     record.timer=setTimeout(()=>{
@@ -187,7 +186,8 @@ globalThis.WaffleForeignDrafts = (() => {
         const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports.retained();
         if (record.model===model && record.revision===revision) {record.edited=false;return true;}
         const same=()=>pendingOf(host)?.id===pending.id && host.project()===model && host.revision()===revision;
-        const written=await checkpoint(record,pending,model,entries,revision,same);
+        const began=Date.now(), written=await checkpoint(record,pending,model,entries,revision,same);
+        if (written) record.took=Date.now()-began;
         if (written && same()) {record.edited=false;record.lastEditWrite=Date.now();return true;}
       }
     });

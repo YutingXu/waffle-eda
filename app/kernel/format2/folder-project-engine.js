@@ -25,6 +25,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   // A step names what only an earlier worker held (folder-project.js lastingWorker). worker-restarted: its operation has
   // to begin again. worker-outdated: the window has already gone on from there, so this worker starts from it again.
   const replaced = code => Object.assign(Error("The project worker restarted during this step. Try again."),{code});
+  const SPLICED_ABOVE = 65536; // bytes
   function spliced(current, edits) {
     let offset = 0;
     const parts = [];
@@ -857,6 +858,14 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (kind === "project") model.manifest(file);
           return true;
         }
+        // What draftOwners sent as a saved file and its edits, whole again.
+        case "draftOwner": {
+          const {base,row} = m, bytes = base && codec.sha256(base) === row.baseHash && spliced(base,row.edits), sha256 = bytes && codec.sha256(bytes);
+          if (sha256 !== row.desiredHash) throw Error("The private draft of " + (row.name || row.id) + " is damaged.");
+          const entry = parsedMember({path:row.path,bytes,sha256},codec,model,{kind:row.kind,id:row.id});
+          const {owner,deps} = projected(row,entry);
+          return {owner,deps,binaries:model.dependencies(entry.file)};
+        }
         case "draftDependency": {
           const entry = parsedMember(m.record,codec,model,{kind:m.ref.kind,id:m.ref.id});
           const row = projected(m.ref,entry);
@@ -873,7 +882,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
           const staged = plan({...m,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);
           try {
-            const rows = m.changes.map(change => {
+            const bases = new Map(), rows = m.changes.map(change => {
               const before = saved.get(change.id), ref = members.get(change.id);
               // (A definition that is only used, not changed, is kept as it was read.)
               const next = change.put ? candidate.updates.get(change.id) : {file:before.file,path:ref.path};
@@ -881,15 +890,24 @@ globalThis.WaffleFolderProjectEngine = (() => {
               const description = {id:change.id, kind, name, baseHash:before?.sha256 || null, basePath:ref?.path || null,
                 path:next?.path || ref?.path, deleted:!!change.deleted, seq:change.seq, group:change.group, ...(change.used && {used:true})};
               if (!next) return {...description, owner:before && projected(ref,before).owner, desiredHash:null, assetRefs:[]};
+              const bytes = physical(next.file), kept = {...description,desiredHash:codec.sha256(bytes),newer:!!next.file.newer};
+              // The draft of a large saved file is that file, sent once, and what changes in it. Any other is the whole of it.
+              const edits = change.put && before && next.file !== before.file ? staged.plan.find(row => row.path === next.path)?.splice?.edits : before && [];
+              if (edits && before.file.byteLength > SPLICED_ABOVE && model.dependencies && !before.upgrade) {
+                const file = m.bases?.includes(before.sha256) ? null : bases.get(before.sha256) || physical(before.file);
+                if (!file || bases.has(before.sha256) || codec.sha256(file) === before.sha256) {
+                  if (file) bases.set(before.sha256,file);
+                  return {...kept,edits,assetRefs:model.dependencies(next.file)};
+                }
+              }
               const projectedOwner = projected({id:change.id,kind,name,path:next.path},next);
-              const bytes = physical(next.file);
               const binaries = model.dependencies ? model.dependencies(next.file) : projectedOwner.deps.assets;
-              return {...description,owner:projectedOwner.owner,desiredHash:codec.sha256(bytes),binaries,
+              return {...kept,owner:projectedOwner.owner,binaries,
                 ...(change.nativeCopy ? {nativeCopy: change.nativeCopy} : {}),
-                deps:projectedOwner.deps,newer:!!next.file.newer,assetRefs:binaries};
+                deps:projectedOwner.deps,assetRefs:binaries};
             });
             const held = model.heldBytes(candidate.encoded).map(({path,mediaType,bytes}) => ({path,mediaType,data:dataOf(bytes)}));
-            return {rows,held,verify:staged.existingAssets.map(a => a.sha256),newIds:staged.newIds};
+            return {rows,held,bases:[...bases].map(([sha256,bytes]) => ({sha256,bytes})),verify:staged.existingAssets.map(a => a.sha256),newIds:staged.newIds};
           } finally { drafts.delete(staged.token); }
         }
         case "validateNativeCopy": return validateNativeCopy(m,m.read);
