@@ -136,12 +136,13 @@ globalThis.WaffleDrawingTemplates = (() => {
     put("Units", f.units || "mm");
 
     // Live board / stackup derived tokens
-    let thickness = null, cuCount = null, outerOz = "", boardSize = "", holeCount = "";
+    let thickness = null, several = null, cuCount = null, outerOz = "", boardSize = "", holeCount = "";
     try {
       const board = ctx?.boardDoc?.();
       if (board) {
         let G = null;
         try { G = ctx.geometry?.({}); } catch { G = null; }
+        if (G?.stacks?.length > 1) several = [...new Set(G.stacks.map(s => s.thickness.toFixed(3)))].join(" / ");
         const stack = G?.stack || globalThis.WaffleStackup?.get?.(board) || null;
         if (stack?.layers?.length) {
           const cu = stack.layers.filter(l => l.type === "Signal" || l.type === "Plane");
@@ -162,7 +163,7 @@ globalThis.WaffleDrawingTemplates = (() => {
       }
     } catch { /* board optional */ }
 
-    put("BoardThickness", thickness != null ? thickness.toFixed(3) + " mm" : "");
+    put("BoardThickness", several ? several + " mm" : thickness != null ? thickness.toFixed(3) + " mm" : "");
     put("LayerCount", cuCount != null ? String(cuCount) : "");
     put("CopperWeight", outerOz);
     put("BoardSize", boardSize);
@@ -311,6 +312,8 @@ globalThis.WaffleDrawingTemplates = (() => {
     "Controlled-impedance traces shall meet targets and tolerances per the Impedance Table.",
     "Fabricate per IPC-6012 Class 2 unless otherwise specified. Remove burrs and sharp edges."
   ]);
+  // The last note on a flex or rigid-flex board, whose standard is another one.
+  const FLEX_NOTE = "Fabricate per IPC-6013 Class 2 unless otherwise specified. Remove burrs and sharp edges.";
 
   const BUILTIN_TEMPLATES = Object.freeze([
     {
@@ -590,7 +593,7 @@ globalThis.WaffleDrawingTemplates = (() => {
   }
 
   return Object.freeze({
-    TEMPLATE_VERSION, STORAGE_KEY, MAX_TEMPLATE_BYTES, TOKENS, TITLE_BLOCK_STYLES, FIELD_KEYS, BUILTIN_TEMPLATES, FAB_NOTES,
+    TEMPLATE_VERSION, STORAGE_KEY, MAX_TEMPLATE_BYTES, TOKENS, TITLE_BLOCK_STYLES, FIELD_KEYS, BUILTIN_TEMPLATES, FAB_NOTES, FLEX_NOTE,
     resolveTokens, buildTokenMap, normalizeTitleBlock, resolveTitleBlock, titleBlockRows,
     normalizeTemplate, validateTemplate, listTemplates, getTemplate, saveTemplate, deleteTemplate,
     captureTemplate, exportTemplateJSON, importTemplateJSON, labelOf

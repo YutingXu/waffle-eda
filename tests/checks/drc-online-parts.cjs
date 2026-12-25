@@ -191,4 +191,24 @@ test("edits and drags on a flex board match a full check", () => {
   assert.ok(stacks > 40 && findings > 500, "the boards have flex findings: " + stacks + ", " + findings);
 });
 
+// What the openings leave of a region's coverlay depends on all of them, also those far from the edit and from the mark.
+test("an edit that opens or closes coverlay measures all of it again", () => {
+  const A = globalThis.Waffle, S = globalThis.WaffleStackup, d = A.sheet("pcb", "FPC"), defs = new Map(), rules = R.defaults(), o = V.online();
+  d.outline = [[0, 0], [100, 0], [100, 30], [0, 30]];
+  d.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], S.preset(2).layers.filter(S.isCopper))});
+  const cover = (id, x0, x1) => ({id, kind: "graphic", layer: "Top mask", closed: true, fill: true, width: 0, points: [[x0, -1], [x1, -1], [x1, 31], [x0, 31]]});
+  const bare = {id: "t", kind: "track", layer: "Top", net: "A", width: 10, maskExpansion: 0, points: [[80, -9], [80, 39]]};
+  d.items.push(cover("a", 5, 50), {id: "far", kind: "via", x: 3, y: 3, diameter: .6, drill: .3, net: "B"});
+  let at = 1; o.update(d, defs, rules, {to: at});
+  const left = list => list.filter(v => v.check === "coverlay").map(v => v.measured.actual);
+  const edit = (id, change) => { change(); const item = d.items.find(i => i.id === id); const r = o.update(d, defs, rules, {from: at, to: ++at, ids: new Set([id]), items: new Map(item ? [[id, item]] : [])});
+    assert.equal(r.mode, "incremental"); assert.deepEqual(left(r.violations), left(R.drc(d, defs, rules, {types: ["flexBuild"]}).violations), id); return left(r.violations); };
+  assert.deepEqual(edit("b", () => d.items.push(cover("b", 60, 95))), [20]);
+  assert.deepEqual(edit("b", () => d.items.splice(d.items.findIndex(i => i.id === "b"), 1, cover("b", 60, 99))), [16]);
+  assert.deepEqual(edit("b", () => d.items.splice(d.items.findIndex(i => i.id === "b"), 1, cover("b", 60, 75))), []);
+  assert.deepEqual(edit("c", () => d.items.push(cover("c", 86, 99))), []);
+  assert.deepEqual(edit("t", () => d.items.push(bare)), [17], "an exposed track");
+  assert.deepEqual(edit("t", () => d.items.splice(d.items.indexOf(bare), 1)), []);
+});
+
 console.log(passed + " drc-online-parts tests passed");
