@@ -323,9 +323,10 @@ function xrefOK(bytes) {
   let now = 0, shown = null, turns = 0;
   globalThis.WaffleSchAppearance = {...S, setProject: p => { shown = p; set(p); }};
   globalThis.WaffleNavHost = {project: () => project}; performance.now = () => now += 20;
-  const other = setInterval(() => { turns++; assert(shown === project, "the editor's project is back at each turn"); }, 0);
+  let on = true, wrong = 0;
+  (function turn() { if (on) { turns++; if (shown && shown !== project) wrong++; setTimeout(turn, 0); } })();
   try { assert.deepEqual(await PR.preparePDF(project, o), mine); }
-  finally { clearInterval(other); performance.now = clock; globalThis.WaffleSchAppearance = S; delete globalThis.WaffleNavHost; }
-  assert(turns > 2, "turns between the pages: " + turns);
+  finally { on = false; performance.now = clock; globalThis.WaffleSchAppearance = S; delete globalThis.WaffleNavHost; }
+  assert(turns > 3, "turns between the pages: " + turns); assert.equal(wrong, 0, "the editor's project is back at each turn");
   console.log("print: ok");
 })().catch(e => { console.error(e); process.exit(1); });
