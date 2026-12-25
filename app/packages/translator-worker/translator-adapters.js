@@ -137,7 +137,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     };
     if (designs.filter(f=>/\.prjpcb$/i.test(f.name)).length > 1 || designs.filter(f=>/\.kicad_pro$/i.test(f.name)).length > 1)
       throw Error("Choose one project manifest of each format at a time.");
-    const libraryOrigins = new Map();
+    const libraryOrigins = new Map(), verified = new Set();
     const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb)$/i.test(f.name));
     // Altium reads file by file here. KiCad and the others report from readSet.
     const altiumRead = (f,i) => {
@@ -145,7 +145,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
       return WaffleIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
-      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
+      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,verified,progress:options.progress});
     if (onlyAltium) options.progress?.({done:designs.length,total:designs.length,name:""});
     let all = results;
     if (onlyAltium && designs.every(f=>/\.(schlib|pcblib|intlib)$/i.test(f.name))) {
@@ -228,8 +228,10 @@ globalThis.WaffleTranslatorAdapters = (() => {
     }
     for (const [e,ids] of libraryMembers) e.library = [...ids];
     WafflePCB.addProfileJobs(p,manifest);
-    P().adoptIdentities(p, provenance, options.identityBindings);
-    const linked = WaffleImportLink.reconcile(p, docs, manifest?.netScope);
+    const linked = WafflePCBPours.keepSigned(docs, p.library, () => {
+      P().adoptIdentities(p, provenance, options.identityBindings);
+      return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
+    }, {project:p, verified});
     // KiCad keeps its variants on the sheets.
     const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));

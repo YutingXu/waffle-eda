@@ -851,6 +851,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
         for (const [kind, targets] of Object.entries(kept)) if (targets.length) audit.record(kind, "kept", fp, targets);
       }
+      if (!libraryFootprint) fp.length = 1; // Read: most of a large board's tree.
     }
 
     // Board-level objects.
@@ -1566,7 +1567,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   function readSheet(name, text, sink) {
-    const t = WaffleSexpr.parse(text);
+    const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
     requireRecords(t);
     const audit = observations(sink, name);
@@ -2291,11 +2292,12 @@ globalThis.WaffleKiCadImport = (() => {
 
   // ------------------------------------------------------------ entry points
   function read(name, bytes, io) {
-    const text = io.utf8(bytes), e = name.toLowerCase();
-    if (e.endsWith(".kicad_pro")) return readProject(name, text, io.fidelity);
-    if (e.endsWith(".kicad_dru")) return readCustomRules(name,text,io.fidelity);
-    if (e.endsWith(".kicad_pcb") || /^\s*\(kicad_pcb/.test(text)) return readBoard(name, text, io.fidelity);
-    return readSheet(name, text, io.fidelity);
+    const e = name.toLowerCase();
+    if (e.endsWith(".kicad_pro")) return readProject(name, io.utf8(bytes), io.fidelity);
+    if (e.endsWith(".kicad_dru")) return readCustomRules(name,io.utf8(bytes),io.fidelity);
+    // Only the parser holds the text.
+    const parsed = () => WaffleSexpr.parse(io.utf8(bytes)), tree = parsed();
+    return (e.endsWith(".kicad_pcb") || tree[0] === "kicad_pcb" ? readBoard : readSheet)(name, tree, io.fidelity);
   }
   // KiCad reads a Sheetfile from the folder of the sheet that names it. Only when the selection does not show the
   // folders does a file name that one selected sheet has name the child.
@@ -2520,7 +2522,8 @@ globalThis.WaffleKiCadImport = (() => {
       else if (["netlabel", "port", "offsheet"].includes(i.kind)) i.text = expand(i.text);
     }
   }
-  function link(results, files = []) {
+  // verified: takes the boards whose stored copper holds, for a caller that signs them itself.
+  function link(results, files = [], {verified = null} = {}) {
     const project = results.find(r => r.kicadProject)?.kicadProject;
     const evidence = project && projectReports.get(project);
     const docs = results.flatMap(r => (r.documents || []).filter(d => /\.kicad_(sch|pcb)$/i.test(d.sourceName || "")));
@@ -2616,7 +2619,7 @@ globalThis.WaffleKiCadImport = (() => {
       boardLimits(board, own);
       applyCustomRules(board, customFor.get(board), own);
     }
-    for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
+    for (const board of verifiedFills) if (verified) verified.add(board); else board.sourcePourSignature = pours.signature(board, defs);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
     linkFootprints(docs, placed);
     for (const r of results) delete r.kicadInstances;

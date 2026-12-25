@@ -157,6 +157,24 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
   board.items[0].points[1][0] += 1;
   assert.equal(P.matchesSignature(board, defs), false, "a geometry edit invalidates the original fill");
 }
+{
+  // Work that changes what a signature reads keeps the boards that held, and only those.
+  const [held, edited, known] = [0, 1, 2].map(() => imported(raw)), boards = [held, edited, known], library = [...defs.values()];
+  for (const board of [held, edited]) P.storeSignature(board, defs);
+  edited.items[0].points[1][0] += 1;
+  const stale = edited.sourcePourSignature, holds = () => boards.map(board => P.matchesSignature(board, defs));
+  const move = by => { for (const board of boards) board.outline = board.outline.map(([x, y]) => [x + by, y]); };
+  const result = P.keepSigned(boards, library, () => {
+    move(1);
+    P.keepSigned(boards, library, () => move(1));
+    return "done";
+  }, {verified: new Set([known])});
+  assert.deepEqual([result, ...holds()], ["done", true, false, true]);
+  assert.equal(edited.sourcePourSignature, stale);
+  assert.throws(() => P.keepSigned(boards, library, () => { throw Error("stopped"); }), /stopped/);
+  P.keepSigned(boards, library, () => move(1));
+  assert.deepEqual(holds(), [true, false, true], "work that failed does not stop the next");
+}
 if(args("--fixtures")){
   const dump={};
   for(const [name,islands,holes] of [["qfsae-0",8,131],["qfsae-1",1,47],["RegressionA",1,3],["Panel",0,0],["Routing",0,0]]){

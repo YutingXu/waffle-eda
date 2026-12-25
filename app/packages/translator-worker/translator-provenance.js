@@ -105,6 +105,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
   // Keep the source key separate from the time-ordered native UUID. Ordinal
   // addresses are scoped to exact bytes, so a reordered revision cannot inherit
   // identities just because it has the same number of objects.
+  // Signatures of source copper read these IDs: the caller keeps them (WafflePCBPours.keepSigned).
   function adoptIdentities(project, provenance, prior) {
     const UUID = globalThis.WaffleUUID;
     const {files, fileName, digest, inputDigest, exact} = exactDigest(provenance);
@@ -170,17 +171,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
     }
     const {ids, bindings: identityBindings} = assignIdentities(proposed, previous, new Set(), new Set(), UUID);
     if (ids.size) {
-      // Source copper signatures can contain polygon IDs or scoped rules. Only a
-      // signature verified before rebinding can be reissued for the same geometry.
-      const pours = globalThis.WafflePCBPours;
-      const defs = new Map(project.library.map(def => [def.id, def]));
-      const signed = pours ? project.documents.filter(doc =>
-        doc.kind === "pcb" && pours.matchesSignature(doc, defs, project)) : [];
       rebindReferences(project, ids);
-      if (signed.length) {
-        const updated = new Map(project.library.map(def => [def.id, def]));
-        for (const doc of signed) pours.storeSignature(doc, updated, project);
-      }
       for (const file of provenance.files) {
         file.documents = file.documents.map(id => ids.get(id) ?? id);
         file.library = file.library.map(id => ids.get(id) ?? id);
