@@ -14,10 +14,11 @@ globalThis.WaffleKiCadImport = (() => {
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
+  const axis = v => typeof v === "string" && v.trim() ? Number(v) : NaN;
   function requiredPoint(tuple) {
-    const axes = [tuple?.[1], tuple?.[2]].map(v => typeof v === "string" && v.trim() ? Number(v) : NaN);
-    if (!axes.every(Number.isFinite)) throw Error("A KiCad point needs two numeric coordinates.");
-    return axes;
+    const x = axis(tuple?.[1]), y = axis(tuple?.[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error("A KiCad point needs two numeric coordinates.");
+    return [x, y];
   }
   // A stated size must be a length; one the file leaves out has KiCad's default.
   function sizeOf(node, head, fallback) {
@@ -39,12 +40,12 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
   // fp_text's before its type): (gr_text locked "Six" (at ...)). Read once here, so the text stays the
   // text and every reader below sees (locked yes). A text that reads "locked" has no word after it.
-  const LEADING_LOCK = {gr_text: n => typeof n[2] === "string", gr_text_box: n => typeof n[2] === "string",
+  const LEADING_LOCK = {__proto__: null, gr_text: n => typeof n[2] === "string", gr_text_box: n => typeof n[2] === "string",
     fp_text: n => ["reference", "value", "user"].includes(n[2])};
   function leadingLocks(node) {
     for (const k of node) {
       if (!isL(k)) continue;
-      if (Object.hasOwn(LEADING_LOCK, k[0]) && k[1] === "locked" && LEADING_LOCK[k[0]](k)) { k.splice(1, 1); k.push(["locked", "yes"]); }
+      if (k[1] === "locked" && LEADING_LOCK[k[0]]?.(k)) { k.splice(1, 1); k.push(["locked", "yes"]); }
       if (k[0] === "footprint" || k[0] === "module") leadingLocks(k);
     }
   }
@@ -539,8 +540,8 @@ globalThis.WaffleKiCadImport = (() => {
   // The layer a routed or drawn object is on, and the solder mask opening KiCad 9 and later write beside a
   // copper one, (layers "F.Cu" "F.Mask"): the object grown by its own margin, else the board's.
   function drawnOn(k, layers, boardMargins) {
-    const names = (one(k, "layers") || one(k, "layer") || []).slice(1).filter(n => n !== "knockout"), copper = names.find(n => /\.Cu$/.test(n));
-    const film = copper && names.find(n => /\.Mask$/.test(n)), name = copper ?? names[0];
+    const names = one(k, "layers") || one(k, "layer") || [], copper = names.find(n => /\.Cu$/.test(n));
+    const film = copper && names.find(n => /\.Mask$/.test(n)), name = copper ?? names.find((n, i) => i && n !== "knockout");
     return {name, layer: layers.layer(name), ...(film ? {opening: {layer: layers.layer(film), margin: num(val(k, "solder_mask_margin"), boardMargins.mask ?? 0)}} : {})};
   }
   // A stroked copper object holds its opening (pcb-appearance.js traceOpenings). A filled one, or a footprint's
