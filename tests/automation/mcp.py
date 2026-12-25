@@ -3368,7 +3368,7 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertGreater(drc["total"], 0, project.name)
             self.start()
             check = self.tool("check", {"domains": ["layout"]}, timeout=30)
-            self.assertEqual(check["notes"], ["demo-eagle: " + note for note in drc["notes"]], project.name)
+            self.assertEqual(check["notes"], [], project.name)  # (check passes on the notes of flex rules only)
             self.assertIn("layout.unrouted", check["by_check"], project.name)
 
     def test_outputs_cannot_overwrite_the_project_or_git(self):
