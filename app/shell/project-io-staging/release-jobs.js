@@ -44,14 +44,17 @@ globalThis.WaffleReleaseJobs = (() => {
 
   // ---------------------------------------------------------------- in the worker
   let held = null;
+  // Puts one part of cut() where it belongs in the copy.
+  function place(copy, part) {
+    const path = [...part.path], last = path.pop(), owner = path.reduce((at, k) => at[k], copy);
+    if (part.items) for (const item of part.items) owner[last].push(item); else owner[last] = part.value;
+  }
   function take(part) {
     if (part.files) {
       held = {project: null, whole: false};
       if (part.language !== "en") { WaffleI18n.add(part.language, part.messages || {}); WaffleI18n.setLocale(part.language); }
-    } else if (part.path) {
-      const path = [...part.path], last = path.pop(), owner = path.reduce((at, k) => at[k], held);
-      if (part.items) for (const item of part.items) owner[last].push(item); else owner[last] = part.value;
-    } else {
+    } else if (part.path) place(held, part);
+    else {
       const M = globalThis.WaffleMCADStep;   // the page has it, or it had no enclosure to send
       if (!M) throw Error("The release's worker has no enclosure module.");
       M.attach(held.project.documents.find(d => d.id === part.doc), part.enclosure);
@@ -97,7 +100,20 @@ globalThis.WaffleReleaseJobs = (() => {
     };
   }
   // options.judged: the raw checks that the page found to stand still, else they are made here.
-  const pack = ({ref, options, revision, ...page}, tell) => WaffleRelease.releaseSync(under(revision), ref, {...options, ...from(page), tell});
+  // options.archive: also the archives that Save writes, {name, data}: "packages", one of each package with more than one
+  // file, or {folder}, one of all files in that folder.
+  function pack({ref, options: {archive, ...options}, revision, ...page}, tell) {
+    const result = WaffleRelease.releaseSync(under(revision), ref, {...options, ...from(page), tell}), {files} = result;
+    if (!archive || !files.length) return result;
+    const all = archive === "packages" ? result.packages.map(({name}) => ({name, files: files.filter(f => f.name.startsWith(name + "/"))})).filter(x => x.files.length > 1) : [{name: "", folder: archive.folder + "/", files}];
+    return {...result, archives: all.map(x => ({name: x.name, data: archived(x.files, x.folder || "", new Date(result.record.date))}))};
+  }
+  // An archive stores its files as they are, so from here on they are views of it: nothing is held or sent twice.
+  function archived(files, folder, date) {
+    const data = WaffleZip.create(files.map(f => ({name: folder + f.name, data: f.data})), {date});
+    WaffleRelease.storedEntries(data)?.forEach((entry, i) => { files[i].data = entry.data; });
+    return data;
+  }
   // The outputs of one job set without its checks and its record, each told as it is done. The DRC reports read the check
   // of this worker, made before any exporter runs: those may load modules that the page does not have.
   function preview({ref, options, revision, ...page}, tell) {
@@ -121,5 +137,5 @@ globalThis.WaffleReleaseJobs = (() => {
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
     source: () => (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource});
   for (const id of Object.keys(works)) J.kind({id, owner: "release", worker, run: function* (input) { return yield {work: id, input}; }});
-  return Object.freeze({design, take, project, compute, same});
+  return Object.freeze({design, cut, place, take, project, compute, same});
 })();

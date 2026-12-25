@@ -1,8 +1,9 @@
 "use strict";
 // The releases of one dialog, made in the background (release-jobs.js): the page draws what only it can, gives the
 // exporters the retained source records, and judges the checks (release.js); one worker does the rest.
-//   open() -> {check(project, ref, opts), release(project, ref, opts), close()}
-// check and release give a handle {done, cancel(), subscribe(fn)} (WaffleJobHost.task). One runs at a time.
+//   open() -> {check(project, ref, opts), release(project, ref, opts), preview(project, ref, opts), close()}
+// Each gives a handle {done, cancel(), subscribe(fn)} (WaffleJobHost.task), as K.jobProgress shows it with words().
+// One runs at a time: the next ends the one before it.
 globalThis.WaffleReleaseSession = (() => {
   // The outputs that only the page can draw, made before the job, and the module that draws each: print.js draws with
   // the editor's renderer, which needs a canvas and the page's fonts and images.
@@ -47,6 +48,21 @@ globalThis.WaffleReleaseSession = (() => {
     }
     return rows;
   }
+  // How far a job is: the steps are counted, {index, total, label, part}, and a part has steps of its own.
+  const share = p => p ? (p.index + share(p.part)) / p.total : 0;
+  const task = body => WaffleJobHost.task(x => body({...x, show: p => x.show({...p, done: p.index, within: share(p.part)})}));
+  const words = ({label, part}) => label + (part && !part.label ? ": " + part.index + " of " + part.total : "");
+  /** A copy of the design without its history, made with turns for the page between the parts. Null if it changed meanwhile. */
+  async function copy(project) {
+    const revision = WaffleProjectSession.capture(WaffleNavHost, {revision: true}), out = {}, parts = WaffleReleaseJobs.cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
+    for (let took = 0, turn = performance.now();;) {
+      if (!revision()) return null;
+      const from = performance.now(), {done, value} = parts.next(took);
+      if (done) return out.project;
+      WaffleReleaseJobs.place(out, structuredClone(value)); took = performance.now() - from;
+      if (performance.now() - turn > 12) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
+    }
+  }
   function open() {
     let session = null, told = null, scripts = 0, clean = true, checked = false;
     const state = () => {
@@ -76,9 +92,7 @@ globalThis.WaffleReleaseSession = (() => {
       return session;
     }
     const input = (project, ref, options) => ({ref, options, revision: project.revision});
-    // How far a job is, as its worker told it last: the steps are counted, {index, total, label, part}, and a part has
-    // steps of its own. (A lost worker starts again; the bar waits for it.)
-    const share = p => p ? (p.index + share(p.part)) / p.total : 0;
+    // How far a job is, as its worker told it last. (A lost worker starts again; the bar waits for it.)
     function heard(job, show) {
       let most = -1;
       job.subscribe(({detail}) => { if (detail && share(detail) >= most) { most = share(detail); show(detail); } });
@@ -87,32 +101,35 @@ globalThis.WaffleReleaseSession = (() => {
     const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, provenance, preflight, freeze, ...options}) =>
       use(heard((await worker(project, true)).run("release.check", input(project, ref, options)), show));
 
-    const check = (project, ref, opts = {}) => WaffleJobHost.task(async ({signal, show, use}) => {
+    const check = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
       return WaffleRelease.preflightAsync(project, ref, {...opts, signal, examine: examine(project, use, show)});
     });
 
-    /** The release's files and record. opts.outputs false: no files, only the judged checks. opts.freeze: the frozen
-     *  copy too (result.frozen, for WaffleRevisionStore.applyFreeze), of {project, options, files()}: the open design
-     *  under its draft record, and what the project's own files hold of it (revisions-ui.js snapshotReady). */
-    const release = (project, ref, opts = {}) => WaffleJobHost.task(async ({signal, show, use}) => {
+    /** The release's files and record. opts.outputs false: no files, only the judged checks. opts.archive: the archives
+     *  that Save writes too (release-jobs.js). opts.freeze: the frozen copy too (result.frozen, for
+     *  WaffleRevisionStore.applyFreeze), of {project, options, files()}: the open design under its draft record, with the
+     *  checks as the release judged them, and what the project's own files hold of it (revisions-ui.js snapshotReady). */
+    const release = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
       const all = WaffleOutputJobs.resolve(project, ref, opts), packages = opts.outputs === false ? [] : WaffleRelease.packagesOf(project, all, opts);
       // The steps, all known now: prepare, check, each output and each package, and the frozen copy.
       const drawnFirst = packages.flatMap(({set}) => [...set.outputs.filter(o => o.enabled).map(drawn), false]);
       const total = 2 + drawnFirst.length + (opts.freeze ? 1 : 0), early = drawnFirst.filter(Boolean).length;
       const at = (index, label, part) => show({index, total, label, ...(part && {part})});
+      let judged = [];
       at(0, "Preparing");
       await modules(all);
       signal.throwIfAborted();
       const result = await WaffleRelease.releaseAsync(project, ref, {...opts, signal,
-        progress: e => { if (e.phase === "pours" && e.total) at(0, "Copper pours", {index: e.done, total: e.total}); },
+        progress: e => { if (e.phase === "pours" && e.total) at(0, "Filling copper pours", {index: e.done, total: e.total}); },
         examine: examine(project, use, part => at(1, part.label, part)),
         pack: async ({set, packages, options}) => {
+          judged = options.preflight.checks;
           if (opts.outputs === false) return null;
           const pages = await drawings(project, packages, options, {signal, show: (index, label) => at(2 + index, label)});
           const given = await sources(project, packages, options, signal), s = await worker(project);
           signal.throwIfAborted();
-          return use(heard(s.run("release.package", {...input(project, set, options), given, drawn: pages}),
+          return use(heard(s.run("release.package", {...input(project, set, {...options, archive: opts.archive}), given, drawn: pages}),
             e => { if (!drawnFirst[e.index]) at(2 + early + drawnFirst.slice(0, e.index).filter(x => !x).length, e.label); }));
         }});
       if (!opts.freeze) return result;
@@ -120,14 +137,14 @@ globalThis.WaffleReleaseSession = (() => {
       const {project: open, options, files} = opts.freeze, more = await files(), s = await worker(project);
       signal.throwIfAborted();
       const chunks = open.revisionStore && Object.keys(open.revisionStore);
-      const frozen = await use(s.run("release.freeze", {...input(open, null, {...options, release: result?.record.id, ...more}), chunks}));
+      const frozen = await use(s.run("release.freeze", {...input(open, null, {...options, checks: options.checks?.map(c => judged.find(j => j.id === c.id) || c), release: result?.record.id, ...more}), chunks}));
       return {...result, frozen};
     });
     /** One job set's outputs without its checks, to look at. subscribe hears each output begin ({index, total, label,
      *  id}) and end (with its row of the report and its files); done has the report. */
-    const preview = (project, ref, opts = {}) => WaffleJobHost.task(async ({signal, show, use}) => {
+    const preview = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
-      return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: e => { if (e.phase === "pours") show({index: 0, total: 1, label: "Copper pours", part: {index: e.done, total: e.total || 1}}); },
+      return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: e => { if (e.phase === "pours") show({index: 0, total: 1, label: "Filling copper pours", part: {index: e.done, total: e.total || 1}}); },
         make: async ({set, options}) => {
           const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
           const s = await worker(project, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
@@ -138,5 +155,5 @@ globalThis.WaffleReleaseSession = (() => {
     });
     return Object.freeze({check, release, preview, close() { session?.close(); session = null; }});
   }
-  return Object.freeze({open});
+  return Object.freeze({open, words, copy});
 })();

@@ -867,7 +867,8 @@ globalThis.WaffleUIKit = (() => {
   /** Shows a running job (a WaffleJobHost handle) at a status line: nothing for a second, then a spinner with what the
    *  job does, and from three seconds a progress row and Cancel, which is said once. They take the place of all that is
    *  in the footer the status line is in, a tool's or a dialog's, at its height; whatever is drawn there meanwhile shows
-   *  when the job ends. Outside a footer they take the status line's place. words(progress) names the job. At the end
+   *  when the job ends. Outside a footer they take the status line's place. words(progress) names the job; its progress
+   *  is {done, total}, with within, 0 to 1, for how far the step under way is. At the end
    *  the status line is as it was, for the caller to say what came of it.
    *  from is the button that started the job, if the keyboard was on it: disabled now, it leaves the keyboard to
    *  Cancel. The function returned gives the keyboard back to a button, unless the user has moved on.
@@ -886,10 +887,10 @@ globalThis.WaffleUIKit = (() => {
     d.addEventListener("pointerdown", press, true);
     const paint = () => {
       if (!last) return;
-      const label = words(last), {done, total} = last;
+      const label = words(last), {done, total, within = 0} = last;
       if (busy.isConnected) text.textContent = label + "…";
       name.textContent = label; bar.setAttribute("aria-label", label);
-      if (total > 1) row.set(done / total, done + " of " + total); else row.set(null);
+      if (total > 1) row.set((done + within) / total, done + " of " + total); else row.set(null);
     };
     const show = () => {
       const lost = left();

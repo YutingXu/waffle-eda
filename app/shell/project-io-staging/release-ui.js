@@ -17,7 +17,7 @@ globalThis.WaffleReleaseUI = (() => {
   const INSP_MIN = 320, INSP_MAX = 560, INSP_DEFAULT = 440, INSP_KEY = "atrium-rel-insp-w";
   const loadInspW = () => { try { const v = Number(globalThis.localStorage?.getItem(INSP_KEY)); return Number.isFinite(v) && v >= INSP_MIN && v <= INSP_MAX ? v : INSP_DEFAULT; } catch { return INSP_DEFAULT; } };
   const saveInspW = w => { try { globalThis.localStorage?.setItem(INSP_KEY, String(Math.round(w))); } catch {} };
-  // Kept for the session: the draft being edited, the preview cache and design snapshots per release.
+  // Kept for the session: the draft being edited and design snapshots per release.
   const sessions = new WeakMap();
   // The ODB++ card's progress, problem, fidelity and receipt lines (butter.odb, release-odb.js).
   globalThis.WaffleLazy?.register("WaffleODBCard", {scripts: ["packages/fab-outputs/release-odb.js"], css: ["packages/fab-outputs/release-odb.css"]});
@@ -64,15 +64,16 @@ globalThis.WaffleReleaseUI = (() => {
     const working = WaffleRevisionRecord.workingId(project);
     let memory = sessions.get(project);
     if (!memory || memory.working !== working) {
-      memory = {working, draft: null, tab: "outputs", cache: R().createCache(400), snapshots: new WeakMap(), notes: ""};
+      memory = {working, draft: null, tab: "outputs", snapshots: new WeakMap(), notes: ""};
       sessions.set(project, memory);
     }
-    const pool = R().workerPool();
-    let tab = options.tab || memory.tab || "outputs", current = null, run = null, lastRun = null, pre = null, reasons = {}, released = null, busy = false, pickA = null, pickB = null, compareOut = null;
+    // The checks, the previews and the releases of this dialog, one at a time, in one worker.
+    const session = WaffleReleaseSession.open(), provenance = () => globalThis.WaffleImportReports?.provenance();
+    let tab = options.tab || memory.tab || "outputs", current = null, run = null, lastRun = null, pre = null, reasons = {}, released = null, busy = false, work = null, releasing = false, unfinished = false, pickA = null, pickB = null, compareOut = null;
     let selectedId = null, inspEntry = null, inspW = loadInspW(), d = null;
     // Teardown runs once, on the close or before a jump elsewhere (Fix), whichever comes first.
     let torn = false, unsubscribe;
-    const teardown = () => { if (torn) return; torn = true; unsubscribe?.(); clearTimeout(timer); stopRun(); pool.close(); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; };
+    const teardown = () => { if (torn) return; torn = true; unsubscribe?.(); clearTimeout(timer); stopRun(); session.close(); if (releasing) globalThis.WaffleToast?.show("Release cancelled"); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; };
 
     // ------------------------------------------------------------ job set state
     function firstInGroupOrder(list) {
@@ -438,8 +439,7 @@ globalThis.WaffleReleaseUI = (() => {
     }
 
     function stateOf(row) {
-      const st = {ok: ["Ready", "ok"], warning: ["Warnings", "warn"], failed: ["Gate fails", "bad"], error: ["Error", "bad"], skipped: ["Skipped", "muted"]}[row.status] || [row.status, "muted"];
-      return [st[0] + (row.cached ? " · cached" : ""), st[1]];
+      return {ok: ["Ready", "ok"], warning: ["Warnings", "warn"], failed: ["Gate fails", "bad"], error: ["Error", "bad"], skipped: ["Skipped", "muted"]}[row.status] || [row.status, "muted"];
     }
     function fillRow(entry, out, row) {
       const [label, cls] = stateOf(row);
@@ -595,105 +595,92 @@ globalThis.WaffleReleaseUI = (() => {
 
     // ------------------------------------------------------------ live previews
     let timer = 0;
-    const poursText = e => "Filling copper pours before making outputs" + (e.total ? ": " + e.done + " of " + e.total : "") + "…";
     function schedule() { clearTimeout(timer); timer = setTimeout(refresh, 350); }
-    function stopRun() {
+    function stopRun(state = "Cancelled") {
       if (!run) return;
-      run.abort(); run = null; pool.cancel();
+      const job = run; run = null; job.cancel();
       for (const r of rows.values()) if (r.node.classList.contains("is-busy") || (!r.chip.textContent && !r.node.classList.contains("is-off"))) {
-        r.node.classList.remove("is-busy"); applyStateBadge(r.chip, "Cancelled", "muted");
+        r.node.classList.remove("is-busy"); applyStateBadge(r.chip, state, "muted");
       }
       if (inspEntry?.node.classList.contains("is-busy")) {
-        inspEntry.node.classList.remove("is-busy"); applyStateBadge(inspEntry.chip, "Cancelled", "muted");
+        inspEntry.node.classList.remove("is-busy"); applyStateBadge(inspEntry.chip, state, "muted");
         if (inspEntry.node.dataset.kind === "odb") odbCard(C => C.clear(inspEntry));
       }
     }
-    async function refresh() {
+    // quiet: made again after checks that they gave way to, whose result stays in the status line.
+    async function refresh(quiet = false) {
       if (!current || !active()) return;
-      stopRun();
-      const ac = new AbortController(), me = {abort: () => ac.abort()};
-      const pending = () => run === me && active();
-      run = me; paintActions();
-      const set = clone(current.set);
-      await needModules(set);
-      if (!pending()) return;
-      for (const [id, r] of rows) {
-        const o = set.outputs.find(x => x.id === id);
-        if (o?.enabled) { r.node.classList.add("is-busy"); applyStateBadge(r.chip, "Queued", "muted"); }
-      }
-      if (inspEntry) {
-        const o = set.outputs.find(x => x.id === inspEntry.id);
-        if (o?.enabled) { inspEntry.node.classList.add("is-busy"); applyStateBadge(inspEntry.chip, "Queued", "muted"); }
-      }
-      const byId = new Map();
-      say("Making previews…");
-      try {
-        const res = await R().generate(project, set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(), progress: e => {
-          if (!pending()) return;
-          if (e.phase === "pours") { say(poursText(e)); return; }
-          const r = rows.get(e.id), out = set.outputs.find(x => x.id === e.id);
-          if (e.phase === "start") {
-            if (r) applyStateBadge(r.chip, "Making…", "muted");
-            if (inspEntry?.id === e.id) {
-              applyStateBadge(inspEntry.chip, "Making…", "muted");
-              if (out?.kind === "odb") odbCard(C => { if (pending() && inspEntry?.id === e.id) C.busy(inspEntry); });
-            }
-          }
-          if (e.phase === "done") { byId.set(e.id, {row: e.row, files: e.files}); if (out?.enabled) fill(out, e.row, e.files); }
-        }});
-        if (!pending()) return;
-        for (const r of res.report.outputs) {
-          const x = byId.get(r.id); if (x) x.row = r;
-          const out = set.outputs.find(o => o.id === r.id);
-          if (out?.enabled && x) fill(out, r, x.files);
+      stopRun(); work?.cancel(); unfinished = false;
+      const set = clone(current.set), job = run = session.preview(project, set, {provenance: provenance()}), byId = new Map();
+      paintActions();
+      const wanted = id => set.outputs.find(o => o.id === id && o.enabled);
+      const queue = entry => { entry.node.classList.add("is-busy"); applyStateBadge(entry.chip, "Queued", "muted"); };
+      for (const [id, r] of rows) if (wanted(id)) queue(r);
+      if (inspEntry && wanted(inspEntry.id)) queue(inspEntry);
+      const tell = text => { if (!quiet) say(text); };
+      tell("Making previews…");
+      job.subscribe(p => {
+        if (run !== job) return;
+        const {id, row, files} = p, out = wanted(id);
+        if (!id) tell(WaffleReleaseSession.words(p) + "…");
+        else if (row) { byId.set(id, {row, files}); if (out) fill(out, row, files); }
+        else {
+          const r = rows.get(id);
+          if (r) applyStateBadge(r.chip, "Making…", "muted");
+          if (inspEntry?.id !== id) return;
+          applyStateBadge(inspEntry.chip, "Making…", "muted");
+          if (out?.kind === "odb") odbCard(C => { if (run === job && inspEntry?.id === id) C.busy(inspEntry); });
         }
-        lastRun = {byId, report: res.report, stats: res.stats};
-        const s = res.stats, made = s.page + s.worker;
-        say("Previews ready: " + plural(res.report.outputs.filter(o => o.status !== "skipped").length, "output") + (s.cached ? ", " + s.cached + " unchanged" : "") + (made ? ", " + made + " made" + (s.worker ? " (" + s.worker + " in the background)" : "") : "") + ".");
-      } catch (e) { if (pending()) say(e.message, true); }
-      finally { if (run === me) { run = null; if (active()) paintActions(); } }
-    }
-    // PDF and drawing outputs draw with print.js / drawing.js, which load on demand.
-    async function needModules(set) {
-      const L = globalThis.WaffleLazy;
-      if (!L) return;
-      const want = [];
-      if (!globalThis.WafflePrint && set.outputs.some(x => x.kind === "pdf" && x.enabled)) want.push("WafflePrint");
-      if (!globalThis.WaffleDrawing && set.outputs.some(x => x.kind === "drawing" && x.enabled)) want.push("WaffleDrawing");
-      for (const m of want) { try { await L.need(m); } catch { /* reported as skipped */ } }
+      });
+      try {
+        const {report} = await job.done;
+        if (run !== job) return;
+        for (const row of report.outputs) {
+          const x = byId.get(row.id), out = wanted(row.id);
+          if (!x) continue;
+          x.row = row;
+          if (out) fill(out, row, x.files);
+        }
+        lastRun = {byId, report};
+        tell("Previews ready: " + plural(report.outputs.filter(o => o.status !== "skipped").length, "output") + ".");
+      } catch (e) { if (run === job) say(e.message, true); }
+      finally { if (run === job) { run = null; if (active()) paintActions(); } }
     }
 
     // ------------------------------------------------------------ pre-flight tab
-    async function check() {
-      if (!current || !active()) return;
+    // Checks and releases show in the footer, with Cancel. Previews give way to them, and are made after checks.
+    async function follow(job) {
+      const line = K.statusLine("");
+      work = job; d.update({status: line});
+      K.jobProgress(line, job, WaffleReleaseSession.words);
+      try { return await job.done; } finally { work = null; }
+    }
+    function hold() { unfinished ||= !!run; stopRun("Queued"); busy = true; paintActions(); }
+    function letGo() { busy = false; if (!active()) return; paint(); if (unfinished) refresh(true); }
+    async function check(then = letGo) {
+      if (busy || !current || !active()) return;
       pre = null;
       const job = current, set = clone(job.set);
-      say("Running pre-flight checks…");
-      busy = true; paintActions();
-      await new Promise(r => setTimeout(r, 0));
+      hold();
       try {
-        if (!active()) return;
         const git = await gitState(project);
         if (!active()) return;
-        // Loaded before the checks, not after: a module that loads can change what they read.
-        await needModules(set);
-        if (!active()) return;
         const unsaved = !!host?.isDirty?.();
-        const checked = await R().preflightAsync(project, set, {git, unsaved});
+        const checked = await follow(session.check(project, set, {git, unsaved}));
         if (!active()) return;
         if (current !== job || JSON.stringify(set) !== JSON.stringify(job.set))
           throw Error("The design or job changed. Run the release checks again.");
         pre = {...checked, git, unsaved, overrides: []};
         const b = R().blocking(pre.checks, pre.overrides);
         say(b.length ? R().blockingMessage(b) : "Pre-flight passed. Ready to release.");
-      } catch (e) { say(e.message, true); }
-      finally { busy = false; if (active()) paint(); }
+      } catch (e) { say(e.cancelled ? "Checks cancelled." : e.message, !e.cancelled); }
+      finally { then(); }
     }
     // A check's state as a tone dot: passed, warnings, failed, overridden, not applicable.
     const TONE = {pass: "success", warn: "warning", fail: "danger", skip: null};
     function paintPreflight() {
       const wrap = el("div", null, "rel-pre");
-      if (!pre) { wrap.append(K.empty({text: "Checks have not run yet.", actions: [button("Run checks", check)]})); return wrap; }
+      if (!pre) { wrap.append(K.empty({text: "Checks have not run yet.", actions: [button("Run checks", () => check())]})); return wrap; }
       // Each check is a row; its items close under it, on the text edge.
       const checks = el("div", null, null, {"aria-label": "Pre-flight checks"});
       for (const c of pre.checks) {
@@ -759,28 +746,28 @@ globalThis.WaffleReleaseUI = (() => {
     // ------------------------------------------------------------ release
     async function doRelease() {
       if (busy || !current || !active()) return;
-      if (!pre) { await check(); }
-      if (!pre || !active()) return;
-      const b = R().blocking(pre.checks, pre.overrides);
-      if (b.length) { tab = "preflight"; paint(); say(R().blockingMessage(b), true); return; }
-      stopRun(); busy = true; paintActions();
-      const ac = new AbortController(); run = {abort: () => ac.abort()};
-      const set = clone(current.set), checked = pre;
+      releasing = true;
       try {
-        const res = await R().release(project, set, {preflight: checked, overrides: checked.overrides, notes: memory.notes, git: checked.git, unsaved: checked.unsaved, cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(),
-          progress: e => { if (!active() || ac.signal.aborted) return; if (e.phase === "pours") say(poursText(e)); if (e.phase === "start") say("Releasing: " + (e.variant ? e.variant + ", " : "") + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
-        if (!active() || checked !== pre || ac.signal.aborted) return;
+        if (!pre) await check(() => {});
+        if (!pre || !active()) return;
+        const b = R().blocking(pre.checks, pre.overrides);
+        if (b.length) { tab = "preflight"; say(R().blockingMessage(b), true); return; }
+        hold();
+        const set = clone(current.set), checked = pre;
+        const res = await follow(session.release(project, set, {preflight: checked, overrides: checked.overrides, notes: memory.notes, git: checked.git, unsaved: checked.unsaved,
+          provenance: provenance(), archive: "packages"}));
+        if (!active()) return;
+        if (checked !== pre) throw Error("The design or job changed. Run the release checks again.");
         Waffle.editOrThrow(ctx, () => R().add(project, res.record), undefined, RELEASES);
         // The stored copy owns its snapshot, so evicting a record also releases its design.
         const record = R().list(project).find(r => r.id === res.record.id);
         if (!record) throw Error("The release record was not saved.");
-        const {releases, ...design} = project;
-        memory.snapshots.set(record, clone(design));
-        released = res;
-        say("Released " + res.name + (res.ok ? "." : " with failed outputs (see Outputs).") + " Save the package below.", !res.ok);
+        WaffleReleaseSession.copy(project).then(design => { if (design) memory.snapshots.set(record, design); }, () => {});   // silent: probe: Compare says that it has no design
+        released = res; unfinished = false;
+        say("Released " + res.name + ", not saved yet." + (res.ok ? "" : " Some outputs failed (see Outputs).") + " Save the package below.", !res.ok);
         tab = "preflight";
-      } catch (e) { pre = null; say(e.message, true); }
-      finally { busy = false; run = null; if (active()) paint(); }
+      } catch (e) { if (!e.cancelled) pre = null; say(e.cancelled ? "Release cancelled." : e.message, !e.cancelled); }
+      finally { releasing = false; letGo(); }
     }
     // The release made: one row per package with its Save, and its single files for upload forms.
     function resultPanel() {
@@ -804,7 +791,7 @@ globalThis.WaffleReleaseUI = (() => {
       try {
         const file = files.length === 1 ? files[0] : null;
         const name = file ? (pkg ? file.name : file.name.split("/").pop()) : pkg.name + ".zip";
-        const data = file ? file.data : WaffleZip.create(files.map(f => ({name: f.name, data: f.data})), {date: new Date(pkg.manifest.date)});
+        const data = file ? file.data : released.archives.find(a => a.name === pkg.name).data;
         if (await ctx.exportFile(name, data, {manufacturing:true}) && active()) ctx.info?.("Saved " + name);
       } catch (e) { say(e.message, true); }
     }
@@ -901,13 +888,13 @@ globalThis.WaffleReleaseUI = (() => {
 
     // ------------------------------------------------------------ paint
     // The footer: Refresh previews (and, while outputs are made, Cancel, which stops them) at the start; Run checks · Close ·
-    // Release at the end. Close is the dismiss in every view and waits while checks or a release run. Releases has
+    // Release at the end. Close is the dismiss in every view and cancels checks or a release that run. Releases has
     // only Close. The actions keep their objects, so an update keeps the buttons it keeps.
-    const close = {label: "Close", role: "dismiss", run: () => busy ? false : undefined};
-    const again = {label: "Refresh previews", role: "utility", title: "Make every preview again", run: () => { memory.cache.clear(); refresh(); return false; }};
-    const stop = {label: "Cancel", role: "utility", title: "Stop making outputs", run: () => { stopRun(); say("Cancelled. Outputs made so far stay cached."); paintActions(); return false; }};
-    const checks = {label: "Run checks", run: () => { check(); return false; }};
-    const release = {label: "Release", role: "primary", default: false, title: "Run pre-flight, then make the versioned release package", run: () => { doRelease(); return false; }};
+    const close = {label: "Close", role: "dismiss"};
+    const again = {label: "Refresh previews", role: "utility", title: "Make every preview again", run: () => { refresh(); return false; }};
+    const stop = {label: "Cancel", role: "utility", title: "Stop making outputs", run: () => { stopRun(); say("Cancelled."); paintActions(); return false; }};
+    const checks = {label: "Run checks", run: async () => { await check(); return false; }};
+    const release = {label: "Release", role: "primary", default: false, title: "Run pre-flight, then make the versioned release package", run: async () => { await doRelease(); return false; }};
     function paintActions() {
       if (!d) return;
       const list = tab === "releases" ? [close] : [again, ...(run ? [stop] : []), checks, close, release];
