@@ -1621,6 +1621,15 @@ globalThis.WaffleCollision3D = (() => {
       }
     }
 
+    // The folded board against itself (flex-fold.js), told first.
+    if (B.folded && opts.board !== false) {
+      const F = globalThis.WaffleFlexFold, r = rules ? rules.find(x => x.board !== false && x.fold !== "flat") : null;
+      if (!rules || r) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t).reverse()) {
+        const [a, b] = names.map((ref, k) => ({id: null, ref, side: "Board", board: true, xy: at[k]}));
+        findings.unshift({a, b, rule: r, board: true, kind: "self", actual: 0, required: 0, penetration: 0, at: at[0], otherAt: at[1], at3d: p, otherAt3d: p, folded: true, foldProgress: B.t, geometry: "board"});
+      }
+    }
+
     // Enclosure checks (flat and folded), when an enclosure is attached, embedded, or supplied.
     const {enc, missing: missingEnclosure} = resolveEnclosure(doc, opts);
     if (enc) {
@@ -1654,7 +1663,7 @@ globalThis.WaffleCollision3D = (() => {
     const st = passT ? " (folded)" : "";
     for (const f of res.findings) {
       const aKey = f.board ? "board" : f.a.id;
-      const targetKey = f.enclosure ? "enc:" + f.enclosure : (f.b?.id || "board");
+      const targetKey = f.enclosure ? "enc:" + f.enclosure : f.kind === "self" ? "self:" + f.a.ref + "|" + f.b.ref : (f.b?.id || "board");
       const key = f.b ? (aKey < targetKey ? aKey + "|" + targetKey : targetKey + "|" + aKey) : aKey + "|" + targetKey;
       const prev = seen.get(key);
       if (prev !== undefined && f.actual >= prev - EPS) continue;
@@ -1665,15 +1674,16 @@ globalThis.WaffleCollision3D = (() => {
         vertical: "Vertical clearance",
         "3d": "3D clearance",
         board: "Body collides with the folded board",
+        self: "The folded board passes through itself",
         "enclosure-collision": f.board ? "Board collides with enclosure" : "Body collides with enclosure",
         enclosure: f.board ? "Board enclosure clearance" : "Enclosure clearance"
       }[f.kind] || "3D clearance";
       const rhs = f.enclosure || (f.b ? f.b.ref : "board");
       const title = f.a.ref + " ↔ " + rhs + st;
-      const isCollision = f.kind === "collision" || f.kind === "board" || f.kind === "enclosure-collision";
+      const isCollision = f.kind === "collision" || f.kind === "board" || f.kind === "self" || f.kind === "enclosure-collision";
       const penText = isCollision && f.penetration > EPS ? ": penetration " + fmt(f.penetration) : "";
       const geomTag = f.geometry === "step" ? " (STEP)" : f.approximate ? " (convex hulls)" : "";
-      const detail = what + (f.kind === "board" ? "" : st) +
+      const detail = what + (f.kind === "board" || f.kind === "self" ? "" : st) +
         (isCollision ? penText : ": " + fmt(f.actual) + ", minimum " + fmt(f.required)) +
         geomTag +
         (f.kind === "horizontal" && f.vertical > EPS ? "; vertical gap " + fmt(f.vertical) : "");
@@ -1683,7 +1693,7 @@ globalThis.WaffleCollision3D = (() => {
         ...(passT ? {folded: true} : null),
         clearanceKey: [
           f.board ? "board" : "",
-          f.enclosure ? "enc:" + f.enclosure : (!f.b ? "board" : ""),
+          f.enclosure ? "enc:" + f.enclosure : f.kind === "self" ? "self:" + f.a.ref + "|" + f.b.ref : (!f.b ? "board" : ""),
           passT ? "folded" : "flat"
         ].filter(Boolean).join("|")
       } : null;

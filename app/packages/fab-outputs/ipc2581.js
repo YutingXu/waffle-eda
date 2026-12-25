@@ -82,7 +82,7 @@ globalThis.WaffleIPC2581 = (() => {
     const copperName = key => key === "Top" ? "TOP" : key === "Bottom" ? "BOTTOM" : "INNER_" + (/\d+/.exec(key)?.[0] || key);
     const ST = globalThis.WaffleStackup;
     let stack = null;
-    try { stack = (!model.panel && model.physicalStack) || (ST ? ST.get(doc, defs) : null); } catch { stack = null; }
+    try { stack = (!model.panel && model.physicalStack) || (ST ? WaffleRigidFlex.builtStack(doc, defs) : null); } catch { stack = null; }
     const stackCopper = stack ? stack.layers.filter(l => l.type === "Signal" || l.type === "Plane") : [];
     const copperType = key => stackCopper.find(l => l.key === key)?.type === "Plane" ? "PLANE" : "SIGNAL";
     const rf = (!model.panel && globalThis.WaffleRigidFlex?.regionsResolved) ? (() => { try { return WaffleRigidFlex.regionsResolved(doc, defs); } catch { return null; } })() : null;
@@ -180,6 +180,10 @@ globalThis.WaffleIPC2581 = (() => {
       layerDefs.push({key: name, name, fn: g.slots ? "ROUT" : "DRILL", side, polarity: "POSITIVE", span: g.backdrill === "bottom" ? [to, from] : [from, to]});
       drillLayer.set(g, name);
     }
+    // A part refers to the outer copper of its side. On a side without copper, such as the back of a one-layer flex, it
+    // refers to a component layer.
+    const partLayer = side => layerName.get(side) ?? (side === "Bottom" ? addLayer("parts:bottom", "COMPONENT_BOTTOM", "COMPONENT_BOTTOM", "BOTTOM") : addLayer("parts:top", "COMPONENT_TOP", "COMPONENT_TOP", "TOP"));
+    for (const part of model.parts) partLayer(part.side === "Bottom" ? "Bottom" : "Top");
     if (groups.some(g => g.backdrill)) warnings.push("Back-drills are written as non-plated DRILL layers spanning the removed stub (from the drilled side).");
     stats.layers = layerDefs.length;
 
@@ -646,7 +650,7 @@ globalThis.WaffleIPC2581 = (() => {
       };
       out.push("<Bom name=\"" + esc(bomName) + "\">" + tag("BomHeader", {assembly: stepName, revision: options.revision || "1"}, tag("StepRef", {name: stepName})) +
         [...items].map(([oem, list]) => tag("BomItem", {OEMDesignNumberRef: oem, quantity: String(list.length), pinCount: String(list[0].pkg.pins.length), category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"},
-          list.map(c => tag("RefDes", {name: c.ref, packageRef: c.pkg.name, populate: c.dnp ? "false" : "true", layerRef: c.part.side === "Bottom" ? "BOTTOM" : "TOP"})).join("") +
+          list.map(c => tag("RefDes", {name: c.ref, packageRef: c.pkg.name, populate: c.dnp ? "false" : "true", layerRef: partLayer(c.part.side === "Bottom" ? "Bottom" : "Top")})).join("") +
           tag("Characteristics", {category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"}, bomTextuals(list[0])))).join("") + "</Bom>");
     }
     out.push("<Ecad name=\"" + esc(stepName) + "\">");
@@ -673,7 +677,7 @@ globalThis.WaffleIPC2581 = (() => {
     }
     for (const c of comps) {
       const it = c.part.item;
-      out.push(tag("Component", {refDes: c.ref, packageRef: c.pkg.name, layerRef: c.part.side === "Bottom" ? "BOTTOM" : "TOP", part: c.oem,
+      out.push(tag("Component", {refDes: c.ref, packageRef: c.pkg.name, layerRef: partLayer(c.part.side === "Bottom" ? "Bottom" : "Top"), part: c.oem,
         mountType: c.pkg.thru ? "THMT" : c.pkg.pins.length ? "SMT" : "OTHER", height: revC ? posStr(c.height) : undefined},
         rotation(-(it.angle || 0)) + tag("Location", xy([it.x, it.y]))));
     }
