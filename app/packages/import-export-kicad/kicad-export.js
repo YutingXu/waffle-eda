@@ -532,17 +532,24 @@ globalThis.WaffleKiCad = (() => {
     // is not enough. One setting of a pad is for all its zones: a pad they join in different ways goes by theirs.
     const drilledOnly=new Set(),zoneConnect=new Map();
     function padConnections(){
-      const zones=doc.items.filter(o=>o.kind==="polygon"&&!o.cutout&&o.net&&isCu(standardLayer(o.layer)));
-      if(!zones.some(o=>Object.keys(o.connectOverrides||{}).length))return;
+      const overridden=o=>Object.keys(o.connectOverrides||{}).length>0,zoneOf=o=>o.kind==="polygon"&&!o.cutout&&o.net&&isCu(standardLayer(o.layer));
+      // Only a pour with overrides joins a pad in another way than its zone says, so the other nets need no look.
+      const joined=new Map(doc.items.filter(o=>zoneOf(o)&&overridden(o)).map(o=>[o.net,new Set()]));
+      if(!joined.size)return;
       const engine=globalThis.WafflePolygonPour,pads=new Map();
       if(!engine)throw Error("Load the polygon pour engine before exporting this board.");
-      const options={project,connect:engine.connectContext(doc,defs,{project})};
-      for(const o of zones){
-        const own=o.connectStyle==="direct"||o.connectStyle==="none"?o.connectStyle:"relief",split=d=>d.kind==="th"?"relief":"direct";
-        const keyOf=d=>d.id+"/"+d.slot,joins=engine.connections(doc,defs,o,options),list=joins.filter(d=>d.kind!=="via").map(d=>({d,style:d.source==="auto"?own:d.style}));
+      for(const i of doc.items){
+        if(i.kind==="pad"||i.kind==="via")joined.get(i.net)?.add(i);
+        else if(i.kind==="part")for(const pad of A.placedFootprint(defs,i,doc)?.pads||[])joined.get(padNet(i,pad))?.add(i);
+      }
+      const options={project,connect:engine.connectContext(doc,defs,{project})},connections=(o,items)=>engine.connections({...doc,items},defs,o,options);
+      for(const o of doc.items.filter(o=>zoneOf(o)&&joined.has(o.net))){
+        const own=o.connectStyle==="direct"||o.connectStyle==="none"?o.connectStyle:"relief",split=d=>d.kind==="th"?"relief":"direct",items=[...joined.get(o.net)];
+        const keyOf=d=>d.id+"/"+d.slot,joins=connections(o,items),list=joins.filter(d=>d.kind!=="via").map(d=>({d,style:d.source==="auto"?own:d.style}));
         if(joins.some(d=>d.kind==="via"&&d.source==="override"&&d.style!=="direct"))addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
         // A connect rule is below a pad's own setting, but above the zone's.
-        const ruled=new Map((o.connectOverrides?engine.connections(doc,defs,{...o,connectOverrides:undefined},options):joins).filter(d=>d.source==="rule").map(d=>[keyOf(d),d.style]));
+        const set=new Set(list.filter(({d})=>d.source==="override").map(({d})=>d.id)),below=set.size?connections({...o,connectOverrides:undefined},items.filter(i=>set.has(i.id))):[];
+        const ruled=new Map([...joins,...below].filter(d=>d.source==="rule").map(d=>[keyOf(d),d.style]));
         const others=by=>list.filter(({d,style})=>!ruled.has(keyOf(d))&&style!==by(d)).length,partly=own==="relief"&&others(split)<others(()=>own);
         if(partly)drilledOnly.add(o.id);
         for(const {d,style} of list){
