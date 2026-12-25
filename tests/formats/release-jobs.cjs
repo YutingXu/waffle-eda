@@ -1,0 +1,108 @@
+"use strict";
+// A release's checks in its worker are the page's checks: the whole result, each board's full rule check included, from
+// the packaged worker on a real thread. The board is one whose checks read all that is not in its file: a folded flex
+// board with STEP parts, a loaded enclosure, voltages, waivers, a variant, a second language and the modules loaded.
+require("../support/utc.cjs");
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const threads = require("../support/worker-threads.cjs");
+const app = path.join(__dirname, "../../app/");
+require(app + "translator-worker-modules.js"); require(app + "worker-source.js");
+require(app + "shell/prefs-theme-i18n/i18n.js"); require(app + "shell/prefs-theme-i18n/i18n-core.js"); require(app + "locales/en-XA.js");
+const ALL = WaffleTranslatorWorkerModules.release;
+for (const name of ALL) require(app + name);
+for (const name of ["shell/loader-workers/worker-pool.js", "packages/library/parts.js"]) require(app + name);
+globalThis.WaffleDiagnostics = {performance: null};
+const page = threads.install();
+require(app + "shell/loader-workers/job-host.js");
+const A = Waffle, R = WaffleRules, RF = WaffleRigidFlex, ST = WaffleStackup, S = WaffleSTEP, options = {git: {available: false}};
+const JOB = {name: "Checks", outputs: [{id: "drc", kind: "drc"}, {id: "bom", kind: "bom"}]};
+const rect = (x0, y0, x1, y1) => { const p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; return p.map((a, i) => ({a, b: p[(i + 1) % 4]})); };
+const box = (x0, y0, x1, y1, z0, z1) => {
+  const doc = {id: "s", kind: "pcb", name: "Box", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
+  const m = S.model({name: "Box", documents: [doc], library: []}, "s", {components: false});
+  m.board.bodies = [{name: "Box", prism: {loops: [rect(x0, y0, x1, y1)], z0, z1}}]; m.parts = []; m.layers = [];
+  return S.step(m, {deterministic: true});
+};
+
+function design() {
+  const pad = (number, x) => ({number, x, y: 0, w: .8, h: .8});
+  const lib = [{id: "block", name: "Block", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "Block", pads: [pad("1", 0)], model3d: {stepText: box(-3, -3, 3, 3, 0, 6), offset: [0, 0, 0], rotation: [0, 0, 0]}}},
+    {id: "two", name: "Two", prefix: "J", value: "AC inlet IEC 60320 C14", symbol: {pins: [], shapes: []}, footprint: {name: "Two", pads: [pad("1", 0), pad("2", 1.6)], shapes: []}}];
+  const p = A.project("Release", lib), b = p.documents.find(d => d.kind === "pcb"), id = k => "i" + k;
+  b.outline = [[0, 0], [100, 0], [100, 30], [0, 30]];
+  const st = ST.preset(4); delete st.derived;
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], st.layers.filter(ST.isCopper))}];
+  b.stackup = JSON.parse(JSON.stringify(st));
+  ST.splitRegion(b, {a: [35, -1], b: [35, 31]}); ST.splitRegion(b, {a: [70, -1], b: [70, 31]});
+  ST.assignStack(b, RF.regions(b).find(g => RF.geometry.inside([50, 15], g.points)).id, "flex");
+  RF.addBend(b, {a: [50, 0], b: [50, 30], angle: 90, radius: 2, name: "B1"});
+  for (const [k, x] of [[1, 12], [2, 17], [3, 60]]) b.items.push({id: id("p" + k), kind: "part", def: "block", ref: "U" + k, x, y: 15, angle: 0, layer: "Top", pinNets: {}});
+  b.items.push({id: "j1", kind: "part", def: "two", ref: "J1", x: 80, y: 20, angle: 0, layer: "Top", pinNets: {1: "L", 2: "GND"}});
+  for (let i = 0; i < 260; i++) b.items.push({id: "thin" + i, kind: "track", layer: "Top", net: i % 2 ? "L" : "GND", width: .05, points: [[72 + i % 20, 2 + i * .1], [72.4 + i % 20, 2 + i * .1]]});
+  p.signals = {version: 1, signals: [], tags: [{name: "Mains", params: {voltage: 230}}], nets: {L: {tags: ["Mains"]}}};
+  WaffleSignals.attach(p);
+  const rule = (type, extra) => ({id: type + "-1", type, name: type, comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"},
+    ...R.types[type].fields.reduce((o, f) => (o[f.key] = f.def, o), {}), ...extra});
+  WaffleProjectRules.edit(p, book => { book.list.push(rule("creepage"), rule("componentClearance", {gap: .3, vertical: .3})); });
+  return {p, b};
+}
+const raw = x => x.drc[0][1].all;
+// Everything but how long it took and how many 3D meshes were at hand from the check before (meshBuilds).
+const plain = x => JSON.stringify(x, (k, v) => k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
+function here(p) {
+  const {drc, ...result} = WaffleRelease.examine(p, JOB, options);
+  return {...result, drc: [...drc], modules: R.readModules.filter(name => globalThis[name] && name !== "WaffleUndoStore")};
+}
+const session = (p, files = ALL) => WaffleJobHost.open({init: () => WaffleReleaseJobs.design(p, {files})});
+async function there(p, {files, change} = {}) {
+  const s = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: files || ALL})) yield change ? change(part) : part; }});
+  try { const {value} = await s.run("release.check", {ref: JOB, options}).done; value.modules = value.modules.filter(name => name !== "WaffleUndoStore"); return value; } finally { s.close(); }
+}
+
+require("../support/async-suite.cjs")(async () => {
+  const {p, b} = design(), defs = new Map(p.library.map(d => [d.id, d]));
+  const bare = here(p);
+  WaffleMCADStep.attach(b, WaffleMCADStep.enclosure(box(5, -25, 25, -5, 4, 5), {name: "lid.step"}));
+  WaffleVariants.create(p, {name: "Lite"});
+  const all = R.drc(b, defs, R.stored(b, p), {project: p, checkMode: "all", limit: 5000});
+  for (const v of all.violations.filter(v => v.type === "width").slice(0, 40)) WaffleDRCWaivers.add(b, v, {note: "Accepted"});
+  await WaffleI18n.setLocale("en-XA");
+  const mine = here(p);
+  // The board is one where each of these matters: without them the check says something else.
+  assert.ok(raw(mine).violations.some(v => v.enclosure === "lid.step"), "the loaded enclosure is hit");
+  assert.ok(!raw(bare).violations.some(v => v.enclosure), "and not without it");
+  assert.ok(raw(mine).violations.some(v => v.type === "componentClearance" && v.geometry === "step"), "STEP parts meet");
+  assert.ok(raw(mine).violations.some(v => v.type === "creepage" && /[^\x00-\x7f]{3}/.test(plain(v))), "creepage speaks the second language");
+  assert.match(mine.checks.find(c => c.id === "drc").summary, /40 waived/);
+  assert.ok(raw(mine).violations.length > 250);
+
+  assert.equal(plain(await there(p)), plain(mine), "the worker's check is the page's");
+  const without = {
+    "the enclosure": part => part.enclosure ? {doc: part.doc, enclosure: null} : part,
+    "the language": part => part.files ? {...part, language: "en"} : part,
+    "one item": part => part.items?.some(i => i.id === "thin7") ? {...part, items: part.items.filter(i => i.id !== "thin7")} : part
+  };
+  for (const [name, change] of Object.entries(without)) assert.notEqual(plain(await there(p, {change})), plain(mine), "without " + name + " it would not be");
+  // A page that has not loaded a rule module: the worker does not have it either.
+  const lacking = await there(p, {files: ALL.filter(name => !/creepage\.js$/.test(name))});
+  assert.ok(!lacking.modules.includes("WaffleCreepage") && !raw(lacking).violations.some(v => v.type === "creepage"));
+
+  // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.
+  const from = page.started.length, s = session(p), first = await s.run("release.check", {ref: JOB, options}).done, second = await s.run("release.check", {ref: JOB, options}).done;
+  assert.equal(plain(first.value), plain(second.value)); assert.equal(page.started.length - from, 1);
+  assert.equal(page.started.at(-1).asked.filter(m => m.type === "init" && m.part.files).length, 1);
+  s.close(); assert.equal(page.alive(), 0);
+  const moved = WaffleJobHost.open({init: function* () { yield* [...WaffleReleaseJobs.design(p, {files: ALL})].slice(0, 5); throw Error("The design changed."); }});
+  await assert.rejects(moved.run("release.check", {ref: JOB, options}).done, /^Error: The design changed\.$/);
+  assert.equal(page.alive(), 0, "a worker with half a design is not kept"); moved.close();
+  assert.deepEqual(WaffleTrace.openSpans(), []);
+
+  // The parts make the same project again, with the keys in the same order.
+  const parts = [...WaffleReleaseJobs.design(p, {files: ["none"]})];
+  await WaffleI18n.setLocale("en");
+  for (const part of parts) WaffleReleaseJobs.take(structuredClone(part.files ? {...part, language: "en"} : part));
+  assert.equal(JSON.stringify(WaffleReleaseJobs.project()), JSON.stringify(WaffleRevisionRecord.withoutSnapshotData(p)));
+  assert.equal(WaffleSignals.projectOf(WaffleReleaseJobs.project().documents.find(d => d.id === b.id)), WaffleReleaseJobs.project(), "a rule finds the board's project without an editor");
+  await Promise.all(page.started.map(w => w.ended)); page.restore();
+  console.log("PASS release-jobs: the worker's checks are the page's, " + raw(mine).violations.length + " findings and " + mine.checks.length + " checks alike");
+});

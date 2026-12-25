@@ -637,7 +637,6 @@
   "shell/prefs-theme-i18n/adaptive-prefs.js|dependency": 4,
   "shell/prefs-theme-i18n/i18n-core.js|.catch": 1,
   "shell/prefs-theme-i18n/i18n-core.js|catch": 6,
-  "shell/prefs-theme-i18n/i18n-core.js|dependency": 3,
   "shell/prefs-theme-i18n/i18n-dom.js|catch": 1,
   "shell/prefs-theme-i18n/i18n.js|.catch": 1,
   "shell/prefs-theme-i18n/i18n.js|catch": 1,

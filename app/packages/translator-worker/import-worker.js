@@ -51,6 +51,7 @@
     }
     return [...buffers];
   }
+  const answer = (id, value) => self.postMessage({type: "result", id, value}, transfers(value));
   function inputBytes(buffer) {
     const view = ArrayBuffer.isView(buffer) ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) :
       buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : null;
@@ -81,7 +82,24 @@
     if (!snapshot) throw Error("The output job snapshot is unavailable.");
     return journalled(snapshot.model, () => scope.export(data.translator,snapshot.model,{...options,provenance:snapshot.provenance}));
   }
+  // A release's own worker (WaffleJobHost): the open design comes in parts, then each request is a work on it.
+  // It loads the scripts that the page has, so that a check here is the page's check.
+  let release = null;
+  const report = (id, error) => self.postMessage({type: "error", id, message: String(error?.message || error)});
+  function releaseMessage({type, id, part, work, job}) {
+    try {
+      if (type === "init") {
+        if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; }
+        release.take(part);
+        self.postMessage({type: "more", id});
+        return;
+      }
+      const value = journalled(release.project(), () => release.compute(work, job, value => self.postMessage({type: "progress", id, value})));
+      answer(id, value);
+    } catch (error) { report(id, error); }
+  }
   self.onmessage = ({data}) => {
+    if (data?.type === "init" || data?.type === "solve") { releaseMessage(data); return; }
     if (data?.operation === "close-export-session") {
       exportSessions.delete(data.session);
       return;
@@ -119,7 +137,7 @@
         modules(["altium-io"]);
         value = WaffleIO.read(data.name, inputBytes(data.buffer));
       } else throw Error("Unknown translator operation.");
-      self.postMessage({type: "result", id, value}, transfers(value));
+      answer(id, value);
     } catch (error) {
       const code = error?.code;
       self.postMessage({type: "parse-error", id, ...(typeof code === "string" && {code}),

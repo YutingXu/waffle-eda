@@ -418,6 +418,12 @@ globalThis.WaffleRelease = (() => {
     if (!opts.reportOnly) remember(result.checks, project, {...review(project, selected.set, opts), reading});
     return result;
   }
+  // The checks for the release's worker (release-jobs.js), which has no editor: with each board's full rule check, and
+  // nothing remembered, since only the page can say whether they still hold.
+  function examine(project, ref, opts = {}) {
+    const drc = new Map();
+    return {...evaluate(project, plan(project, ref, opts), opts, {drc}), drc};
+  }
   function evaluate(project, selected, opts, {drc} = readingOf(project, selected.sourceBoards)) {
     const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
     const off = set.gates || {}, choice = opts.variants ?? set.variants;
@@ -1029,5 +1035,5 @@ globalThis.WaffleRelease = (() => {
   }
 
   return Object.freeze({VERSION, GATE_MODULES, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
-    preflight, preflightAsync, blocking, blockingMessage, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
+    preflight, preflightAsync, examine, blocking, blockingMessage, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

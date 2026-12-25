@@ -365,6 +365,9 @@ MODULES = ModuleTable({
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
+    # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "drc-waivers", "erc-findings", "dfm", "multichannel", "mcad-step",
+                         "sch-harness", "calculations", "library-store", "router", optional=True),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
