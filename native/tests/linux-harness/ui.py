@@ -101,7 +101,8 @@ class Probes:
             ok = True
         # Trackpad, touch and precise wheel events, and keycaps drawn with the system font, need AppKit.
         unknown, self.unknown = self.unknown, None
-        if not ok and (unknown or name.startswith("Native ")):
+        # A probe that threw is never excused.
+        if not ok and not name.endswith((" probe ran", " ran to the end")) and (unknown or name.startswith("Native ")):
             print("NOTE  not run on Linux: " + name + (" (needs " + unknown + ")" if unknown else ""), flush=True)
             return
         text = "" if detail is None else "  — " + str(detail).replace("\n", " ")[:400]

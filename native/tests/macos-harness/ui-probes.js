@@ -1479,7 +1479,8 @@ globalThis.__uiProbes = (() => {
         }));
         const labels = entries.filter(r => r.role);
         const checked = labels.filter(r => r.checked === "true").map(r => r.label);
-        log(checked.includes("Nets") &&
+        const listedAll = tabs().every(t => labels.some(r => r.label === t.textContent.trim()));
+        log(listedAll && checked.includes("Nets") &&
           labels.some(r => r.checked === "false") && new Set(labels.map(r => r.x)).size === 1 && Number.isInteger(rect(menu).left) && Number.isInteger(rect(menu).width),
           "the dock menu lists every panel and aligns checked and unchecked labels (" + tag + ")", entries);
         await shot("dock-menu-" + tag);

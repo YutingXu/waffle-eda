@@ -735,6 +735,7 @@ class ScriptSandboxTests(unittest.TestCase):
         self.assertEqual(out[0], str(64 << 20))
         self.assertLess(int(out[1]), 300)
 
+    @unittest.skipIf(os.name == "nt", "Windows has no resource module to read the peak from")
     def test_a_child_of_a_large_process_starts_at_its_own_peak(self):
         # Linux hands ru_maxrss on through fork and exec: a server that once used 1 GB had every script stopped at once.
         child = "import sys; sys.path.insert(0, %r); from board_runner import _peak_rss; print(_peak_rss() >> 20)" % str(ROOT / "mcp")
