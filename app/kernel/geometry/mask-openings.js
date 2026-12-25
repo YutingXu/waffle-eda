@@ -71,7 +71,7 @@ globalThis.WaffleMaskOpenings = (() => {
     // Preserve fabrication's span fallback for an unresolved pair, as well
     // as saved vias that used w in place of diameter.
     const via = diameter === item.diameter && (!span || (from === item.fromLayer && to === item.toLayer)
-      || (to === item.fromLayer && from === item.toLayer)) ? item : {...item, diameter, fromLayer: from, toLayer: to};
+      || (to === item.fromLayer && from === item.toLayer)) ? item : {...globalThis.WafflePackedBoard.plain(item), diameter, fromLayer: from, toLayer: to};
     const tent = via.tent?.[side];
     const opening = VS?.maskOpening(via, side, 0) ?? {land: diameter, open: typeof tent === "boolean" ? !tent : null};
     if (opening.open === false || !(opening.land > 0)) return null;

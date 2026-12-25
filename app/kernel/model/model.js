@@ -426,13 +426,15 @@ globalThis.Waffle = (() => {
   function pathArc(item) {
     // In older files arc:true annotates a polyline whose stored chords are the physical shape.
     const s = item.arc;
-    if (!validPathArc(s) || !item.points || item.points.length < 2) return null;
+    if (!validPathArc(s)) return null;
+    const {points} = item;
+    if (!points || points.length < 2) return null;
     // A polygon-only editor may have changed a vertex. Never plot stale copper over its edit.
     // Rotate the radius vector once per vertex, without evaluating trig per sample.
-    const a = rad(s.start), step = rad(-arcSweep(s) / (item.points.length - 1));
+    const a = rad(s.start), step = rad(-arcSweep(s) / (points.length - 1));
     const co = Math.cos(step), si = Math.sin(step), tol = 2e-6 + Math.max(Math.abs(s.c[0]), Math.abs(s.c[1]), s.r) * 1e-11;
     let x = s.r * Math.cos(a), y = -s.r * Math.sin(a);
-    for (const p of item.points) {
+    for (const p of points) {
       if (Math.abs(s.c[0] + x - p[0]) > tol || Math.abs(s.c[1] + y - p[1]) > tol) return null;
       const nx = co * x - si * y;
       y = si * x + co * y; x = nx;
@@ -1204,7 +1206,7 @@ globalThis.Waffle = (() => {
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
     // where the board draws it.
     function placed(item,fp){
-      return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
+      return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
     return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
   })();

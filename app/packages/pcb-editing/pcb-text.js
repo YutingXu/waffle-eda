@@ -275,7 +275,7 @@ globalThis.WafflePCBText = (() => {
     const old=sourceViews.get(item);
     if(old?.[sourceLetters]===letters)return old;
     if(!letterKeys.has(letters))letterKeys.set(letters,++nextLetterKey);
-    const view=Object.assign(Object.create(item),{[sourceLetters]:letters});
+    const view=Object.assign(Object.create(globalThis.WafflePackedBoard.plain(item)),{[sourceLetters]:letters});
     sourceViews.set(item,view);return view;
   }
   function importedGrid(item,box,height) {
@@ -564,7 +564,7 @@ globalThis.WafflePCBText = (() => {
     let text = projText ? A().projectText(project, item.text) : item.text;
     if (inlineField) text = globalThis.WaffleNoteFields.resolveInlineText(text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
-      Object.assign(Object.create(item), {text,[projectValue]:true});
+      Object.assign(Object.create(globalThis.WafflePackedBoard.plain(item)), {text,[projectValue]:true});
     projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }

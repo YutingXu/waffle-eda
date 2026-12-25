@@ -622,7 +622,7 @@ globalThis.WaffleDRCPours = (() => {
       // (A polygon's copperBasis, the record of the copper a refill made, which Repour All writes, is no
       // input of the check: the regions it records are compared below.)
       const polySig = keepPolygons && st.read.polygons === board && !st.read.regions.length === !regions.length ? st.polySig :
-        JSON.stringify([...polygons.values()], (k, v) => k === "copperBasis" ? undefined : v);
+        JSON.stringify([...polygons.values()].map(G.WafflePackedBoard.plain), (k, v) => k === "copperBasis" ? undefined : v);
       const changes = env ? S && {ids: S.ids, items: S.items} : o.changes, ids = changes?.ids;
       // The objects, beyond the changed ones, that a Clearance rule may now treat differently. The
       // table is asked on every run, so an answer covers the edits since the run before.

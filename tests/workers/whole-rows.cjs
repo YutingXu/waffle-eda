@@ -11,8 +11,7 @@
 //   a count that rose    pass the row through WafflePackedBoard.plain(row), or test a key with has(row, key).
 //                        When the operand is never a mirrored board's row, raise the count and say why.
 //   a count that fell    lower it (node tests/workers/whole-rows.cjs --update lowers counts, never raises one).
-// whole-rows.json: {mirrors: {design: "packed", ...}, files: {file: {count, why}}}. The design rule worker's
-// files are counted before its mirror is packed, so that step starts from a known number.
+// whole-rows.json: {mirrors: {design: "packed", ...}, files: {file: {count, why}}}.
 // Node: node tests/workers/whole-rows.cjs [--update] [--list]
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {execFileSync} = require("node:child_process");

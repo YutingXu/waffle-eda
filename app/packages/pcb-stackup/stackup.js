@@ -491,8 +491,8 @@ globalThis.WaffleStackup = (() => {
   // most of its length still takes it as its own: WaffleSI.nominalRefs). With no outline, any area counts.
   // references(layers, key, copper): [above, below], on each side of copper layer key the first copper
   // layer outward that is a Plane layer or in copper, null for none.
-  const copperFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
-    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  const copperFill = i => (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout) &&
+    globalThis.WafflePackedBoard.pointCount(i) >= 3;
   function referenceCopper(pours, items, isNet, outline) {
     const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
     for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }

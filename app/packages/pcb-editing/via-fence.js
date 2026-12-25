@@ -863,8 +863,14 @@ globalThis.WaffleViaFence = (() => {
     const refNets = new Set(o.referenceNets?.length ? o.referenceNets : [o.net || defaultNet(board, defs, null, [])]);
     const signalOk = typeof o.signal === "function" ? o.signal : o.nets ? (s => n => s.has(n))(new Set(o.nets)) : o.netClass ? (s => n => s.has(n))(new Set(classMembers(board, o.netClass, project))) : n => !!n && !GROUND.test(n);
     const items = board.items || [];
-    const tracksByNet = new Map();
-    for (const t of items) if (t.kind === "track" && t.net && Array.isArray(t.points)) { let l = tracksByNet.get(t.net); if (!l) tracksByNet.set(t.net, l = []); l.push(t); }
+    // The ends of each track, read once however many vias its net has.
+    const endsByNet = new Map();
+    for (const t of items) if (t.kind === "track" && t.net) {
+      const {points} = t;
+      if (!Array.isArray(points)) continue;
+      let l = endsByNet.get(t.net); if (!l) endsByNet.set(t.net, l = []);
+      l.push({layer: t.layer, hw: (t.width || 0) / 2, a: points[0], b: points.at(-1)});
+    }
     const keys = copperKeys(board, defs), order = new Map(keys.map((k, i) => [k, i]));
     const idxOf = k => order.has(k) ? order.get(k) : layerIdx(k);
     const fullSpan = [0, Math.max(keys.length - 1, 127)];
@@ -882,10 +888,8 @@ globalThis.WaffleViaFence = (() => {
     for (const v of items) {
       if (v.kind !== "via" || !v.net || refNets.has(v.net) || !signalOk(v.net, v)) continue;
       const r = (v.diameter || .6) / 2, layers = new Set();
-      for (const t of tracksByNet.get(v.net) || []) {
-        const hw = (t.width || 0) / 2, a = t.points[0], b = t.points.at(-1);
-        if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(t.layer);
-      }
+      for (const {layer, hw, a, b} of endsByNet.get(v.net) || [])
+        if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(layer);
       if (layers.size < 2) continue;
       const L = [...layers].sort((a, b) => idxOf(a) - idxOf(b));
       // Same reference plane on every layer (whatever its net): no reference change.

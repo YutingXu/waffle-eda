@@ -157,12 +157,7 @@ globalThis.WafflePackedBoard = (() => {
         case FLOAT: return c.data[slot];
         case STRING: return this.board.strings.list[c.data[slot]];
         case FLAG: return c.data[slot] === 1;
-        case POINTS: {
-          const flat = [], out = [];
-          this.board.points.read(c.data[slot], c.count[slot], this.exact, flat);
-          for (let i = 0; i < flat.length; i += 2) out.push([flat[i], flat[i + 1]]);
-          return out;
-        }
+        case POINTS: return this.board.points.list(c.data[slot], c.count[slot], this.exact);
         case SAME: return c.data;
         default: return c.data[slot];
       }
@@ -242,6 +237,12 @@ globalThis.WafflePackedBoard = (() => {
       return start;
     }
     drop(count, exact) { this.garbage += exact ? count : 2 * count; }
+    list(start, count, exact) {
+      const out = [];
+      if (exact) for (let k = 2 * start; count > 0; count--, k += 2) out.push([this.grid[k] / GRID, this.grid[k + 1] / GRID]);
+      else for (let k = start; count > 0; count--, k += 2) out.push([this.wide[k], this.wide[k + 1]]);
+      return out;
+    }
     read(start, count, exact, out) {
       if (exact) for (let i = 0, k = 2 * start; i < 2 * count; i++, k++) out[i] = this.grid[k] / GRID;
       else for (let i = 0; i < 2 * count; i++) out[i] = this.wide[start + i];

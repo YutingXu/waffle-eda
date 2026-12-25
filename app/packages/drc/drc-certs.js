@@ -93,9 +93,9 @@ globalThis.WaffleDRCCerts = (() => {
     // a feature table the store keeps these items' features (kept: feature -> it).
     // key: what those texts print, read without making their features (WafflePCBText.inkKey).
     const texts = new Map(), kept = new Map(), T = globalThis.WafflePCBText, onCopper = l => X.copperIndex(l) != null;
-    const inkKey = item => item.kind === "label" || item.kind === "part" ? T?.inkKey(item, doc, project, defs, onCopper) : undefined;
+    const inkKey = item => {const {kind} = item; return kind === "label" || kind === "part" ? T?.inkKey(item, doc, project, defs, onCopper) : undefined;};
     let lettering = T?.lettering();
-    const follow = item => {const key = inkKey(item); if (key !== undefined) texts.set(item.id, {item, key}); else texts.delete(item.id);};
+    const follow = (item, id = item.id) => {const key = inkKey(item); if (key !== undefined) texts.set(id, {item, key}); else texts.delete(id);};
     const size0 = f => Math.max(BX1.at(f) - BX0.at(f), BY1.at(f) - BY0.at(f));
     // Feature f, as it was when the store last read its item.
     const feat = f => own ? own[f] : kept.get(f) ?? features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
@@ -294,8 +294,8 @@ globalThis.WaffleDRCCerts = (() => {
     }
     function featuresOf(item) {return features ? features.of(doc, defs, item, project).copper : X.extract(doc, defs, {items: [item], project, stackKeys}).copper;}
     const place = () => {SPAN0.push(0); SPAN1.push(0); BX0.push(0); BY0.push(0); BX1.push(0); BY1.push(0); return HEAD.push(-1);};
-    function addFeatures(item, list) {
-      const obj = new Map(), id = item.id;
+    function addFeatures(item, list, id = item.id) {
+      const obj = new Map();
       const fs = list.map((f, k) => {
         let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
         const n = spare.pop() ?? place();
@@ -318,7 +318,7 @@ globalThis.WaffleDRCCerts = (() => {
     for (let k = 0; k < list.length; k += CHUNK) {
       const part = list.slice(k, k + CHUNK), groups = features ? null : new Map();
       if (groups) for (const f of X.extract(doc, defs, {items: part, project, stackKeys}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
-      for (const i of part) {seq.set(i.id, nextSeq++); follow(i); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i, g);}
+      for (const i of part) {const {id} = i; seq.set(id, nextSeq++); follow(i, id); const g = groups ? groups.get(id) : featuresOf(i); if (g?.length) addFeatures(i, g, id);}
       pause(); yield; resume();
     }
     const featuresMs = work;

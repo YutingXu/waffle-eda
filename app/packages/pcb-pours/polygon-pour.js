@@ -3976,14 +3976,16 @@ globalThis.WafflePolygonPour=(()=>{
     const layer=P.layer,net=P.net;if(!net)return null;
     const {padLayer,onLayer}=WaffleLayers;
     const l=padLayer(parent,p);if(!onLayer(l,layer,p))return null;
-    const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";if(itemNet!==net)return null;
-    let pc=runLand(memo,p,parent,layer,index);if(!pc||p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9||(pc.drill>0&&p.plated===false))return null;
-    const kind=p.kind==="via"?"via":pc.drill>0?"th":"smd";
-    if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[kind==="via"?"via":"pad"]?.expansion||0);
+    const nets=parent?.pinNets,itemNet=parent&&own(nets,p.number)?nets[p.number]:p.net||"";if(itemNet!==net)return null;
+    const land=runLand(memo,p,parent,layer,index);let pc=land;if(!pc)return null;
+    if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0);
+    // The outline before the pad's own fields: it leaves out most pads of a net with many polygons.
     if(reached){
       const r=Math.max(pc.w,pc.h)/2,[x,y]=pc.center;
       if(!(ringHas(reached,x,y)||ringHas(reached,x-r,y-r)||ringHas(reached,x+r,y-r)||ringHas(reached,x+r,y+r)||ringHas(reached,x-r,y+r)))return null;
     }
+    if(p.holeOnly||land.drill>=Math.min(land.w,land.h)-1e-9||(land.drill>0&&p.plated===false))return null;
+    const kind=p.kind==="via"?"via":land.drill>0?"th":"smd";id??=p.id;
     const key=parent?parent.id+":"+(p.number!=null&&p.number!==""?p.number:"#"+index):id;
     const label=parent?parent.ref+"-"+(p.number||"#"+index):kind==="via"?"Via":"Pad "+(p.number||"");
     return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot};
@@ -3994,11 +3996,11 @@ globalThis.WafflePolygonPour=(()=>{
     const outline=P.outline.flatMap(q=>[+q[0],+q[1]]);if(outline.length<6)return;
     const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(P,p,parent,id,slot,index,fp,def,outline,memo);if(o)visit(o);};
     for(const i of items||doc.items||[]){
-      if(i.kind==="via")take(i,null,i.id,0);
-      else if(i.kind==="pad")take(i,null,i.id,0);
-      else if(i.kind==="part"){
-        const def=defs?.get?.(i.def),fp=partFp(defs,i,doc);if(!fp)continue;
-        runPads(memo,i,fp).forEach((p,j)=>take(p,i,i.id,"pad"+j,j,fp,def));
+      const {kind}=i;
+      if(kind==="via"||kind==="pad")take(i,null,null,0);
+      else if(kind==="part"){
+        const {id}=i,def=defs?.get?.(i.def),fp=partFp(defs,i,doc);if(!fp)continue;
+        runPads(memo,i,fp).forEach((p,j)=>take(p,i,id,"pad"+j,j,fp,def));
       }
     }
   }
@@ -4081,7 +4083,8 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),out=[];
     for(const r of WaffleCopper.regions(doc))if(r.polygon!=null){let l=byPolygon.get(r.polygon);if(!l)byPolygon.set(r.polygon,l=[]);l.push(r);}
     if(!byPolygon.size)return out;
-    const cx=options.connect||connectContext(doc,defs,options);
+    // options.memo: a padMemo() for calls that ask about one board, polygon by polygon.
+    const cx=options.connect||connectContext(doc,defs,options),memo=options.memo||padMemo();
     const inside=(x,y,regs)=>regs.some(g=>{const b=g.bounds;if(x<b[0]||x>b[2]||y<b[1]||y>b[3])return false;
       const rs=rings(g);if(!ringHas(rs[0],x,y))return false;for(let k=1;k<rs.length;k++)if(ringHas(rs[k],x,y))return false;return true;});
     for(const polygon of polygons(doc)){
@@ -4099,7 +4102,7 @@ globalThis.WafflePolygonPour=(()=>{
           if(inside(gap[0],gap[1],regs)&&inside(beyond[0],beyond[1],regs))connected++;
         }
         out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
-      });
+      },null,memo);
     }
     return out;
   }
@@ -4259,18 +4262,19 @@ globalThis.WafflePolygonPour=(()=>{
       }
       if(all)for(let k=0;k<n;k++)lists[k].push(i);
     }
-    return Object.assign(by,{memo:{lands:new Map(),pads:new WeakMap()}});
+    return Object.assign(by,{memo:padMemo()});
   }
   // The same for a run, read when the first pour asks for its layer's list: a refill whose pours all
   // stand or prepare only their changed rows (prepareSteps) never does, and the board is not read.
   // The memo (runLand, runPads) is the run's from the start.
   function runItemsByLayer(doc,defs){
     let by=null;
-    return {memo:{lands:new Map(),pads:new WeakMap()},get(layer){by||=itemsByLayer(doc,defs);return by.get(layer);}};
+    return {memo:padMemo(),get(layer){by||=itemsByLayer(doc,defs);return by.get(layer);}};
   }
   // What a run's index remembers besides the lists (byLayer.memo): pours on one layer ask the same of
   // the same pads. runLand: a pad's land on a layer (padOnLayer, never changed by its readers);
   // runPads: a part's pads as prepareSteps and connectTargets read them.
+  const padMemo=()=>({lands:new Map(),pads:new WeakMap()});
   function runLand(memo,p,parent,layer,index){
     if(!memo||parent&&index==null)return padOnLayer(p,parent,layer);
     let owners=memo.lands.get(layer);if(!owners)memo.lands.set(layer,owners=new WeakMap());
@@ -12277,7 +12281,7 @@ globalThis.WafflePolygonPour=(()=>{
     speculation:Object.freeze({mode:specMode,setMode(m){SPEC.mode=m==="off"||m==="always"||m==="auto"?m:null;if(specMode()==="off")specOnChange();return specMode();},
       intent,run:speculate,get running(){return SPEC.run;},get stats(){const p=[...reuseEntries()].filter(e=>e.spec).length;return {...SPEC.stats,intents:{...SPEC.stats.intents},pending:p};},
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
-    connections,thermals,connectContext,currents:currentsOf,ipcWidth,
+    connections,thermals,padMemo,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,defaultNet,
