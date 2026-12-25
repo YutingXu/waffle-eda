@@ -1,5 +1,5 @@
 "use strict";
-// Part text and pens on an imported Altium schematic (run by integration-browser.cjs, --fields-only):
+// Part text and pens on an imported Altium schematic (run by integration-browser.cjs, --step browser-sch-fields):
 // pressing a Designator or a visible parameter drags that text only, with its part outlined, in one
 // undo step; Space turns the text. Pin numbers sit above their pin lines with Altium's gap. On the
 // imported board, a component's designator silkscreen moves without the component. Symbol text that names a

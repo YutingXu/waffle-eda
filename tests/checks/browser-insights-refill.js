@@ -3,7 +3,7 @@
 // stitching via added beside another net's layer change clears that net's insight, and a live
 // refill, which edits no object, brings the return-path check up to date with the new copper.
 // After each step the editor's list equals a from-scratch analysis of the board.
-// Driven by tests/integration-browser.cjs; alone: node tests/integration-browser.cjs --insights-refill-only
+// Driven by tests/integration-browser.cjs; alone: node tests/integration-browser.cjs --step browser-insights-refill
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

@@ -16,6 +16,8 @@
 const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
+// The worker runs in this global, which has the modules it would import; its board's rows are guarded.
+require("../support/packed-mirror.cjs").guard();
 
 function load(names) {
   for (const name of names) require(appFile(name + ".js"));
@@ -47,7 +49,8 @@ load([
   "live-pour-client",
   "adaptive-stats",
   "adaptive",
-  "adaptive-sensors"
+  "adaptive-sensors",
+  "packed-board"
 ]);
 
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
@@ -999,6 +1002,42 @@ async function main() {
     } finally {
       h.cleanup();
     }
+  });
+
+  // The refill promoted from a drag brings back the inputs the pour's basis names, and other copper than the basis has.
+  await test("e2e: an object dragged back over an import's own fill gets one promoted refill, with its own basis", async () => {
+    const h = makeTestHarness("DragBack"), {project, doc, defs, sigVia, pour, canvas, fakeDoc, host} = h;
+    try {
+      doc.pcbDrawing.pours = [globalThis.WafflePCBPours.region([rect(2, 2, 30, 28)], "Top", "GND", {polygon: pour.id, source: "altium"})];
+      const first = pour.copperBasis = PP.copperBases(doc, doc.pcbDrawing.pourSignatures, [pour.id]).get(pour.id);
+      Undo.record(project);
+      host.edit(() => { sigVia.x = 24; });
+      await until(() => !PP.live.busy && h.workerPort !== null, "the refill away from its place settles");
+      assert.equal(pour.copperBasis, first);
+      const sent = type => h.workerPort.sentToWorker.filter(m => m.type === type).length, refills = sent("refill");
+      host.setDrag({kind: "move", before: {pos: 1}, items: [sigVia], lastDelta: [-14, 0]}, [sigVia.id]);
+      sigVia.x = 10;
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 140, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 100, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      h.advance(200);
+      await until(() => h.workerPort.sentFromWorker.some(m => m.type === "result" && m.speculative === true), "the drag's refill is solved ahead");
+      await wait(10);
+      fakeDoc.emit("pointerup", {target: canvas, clientX: 100, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      host.setDrag(null, []);
+      host.edit(() => { sigVia.x = 10; });
+      host.emit("move-end");
+      await until(() => !PP.live.busy, "the promoted refill settles");
+      assert.deepEqual([sent("acceptSpeculate"), sent("refill")], [1, refills]);
+      assert.equal(pour.copperBasis.inputs, first.inputs);
+      assert.notEqual(pour.copperBasis.contours, first.contours);
+      assert.deepEqual(PP.stale(doc, defs, {project}), []);
+      const copper = doc.pcbDrawing.pours;
+      host.edit(() => { doc.items.push({id: "t-bottom", kind: "track", layer: "Bottom", net: "SIG", width: 0.2, points: [[3, 5], [9, 5]]}); });
+      await until(() => !PP.live.busy, "an edit no pour reads settles");
+      assert.equal(sent("refill"), refills + 1);
+      assert.ok(doc.pcbDrawing.pours === copper, "the worker's board has the new basis too");
+    } finally { h.cleanup(); }
   });
 
   // ---------------------------------------------------------------------------

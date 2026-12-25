@@ -195,7 +195,7 @@ assert.ok(L.columns().some(f => f.pcb) && !L.columns().some(f => f.sch));
   try {
     L.attach({
       project: () => project, doc: () => sch, defs: () => defs, units: () => "mm", revision: () => 1,
-      selection: () => new Set([note.id]), select() {}, canvas: () => ({focus() {}}),
+      selection: () => new Set([note.id]), select() {}, canvas: () => ({focus() {}}), focusMoved: () => false,
       registerAction() {}, on() {}, info: m => infos.push(m), edit: fn => fn()
     });
     L.open({scope: "all", kind: "note"});

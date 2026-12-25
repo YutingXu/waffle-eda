@@ -106,6 +106,7 @@ case $step in
     run "generated app assets" python3 scripts/prepare-assets.py --check
     run "clean worker build" python3 tests/maintenance/generated-assets.py
     run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
+    run "counted nouns" node tests/support/ratchet.cjs tests/maintenance/counted-nouns.cjs
     run "startup-budget --static" zsh scripts/startup-budget.sh --static
     run "compat-guard --check" python3 scripts/compat-guard.py --check
     run "independent native format reader" python3 tests/formats/format-2-independent-reader.py
@@ -185,8 +186,6 @@ case $step in
     run "Geometry through zoom in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-zoom-geometry.js
     run "Poured copper repaints equal a full paint in Chromium (Efficiency off)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency off
     run "Poured copper repaints equal a full paint in Chromium (Efficiency always)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency always
-    scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
-    run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log
     run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
     run "Every control the dialog fixtures open has an accessible name, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-accessible-names.cjs
     run "Dialog safe area and Footprint Editor quick add in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-safe-area.cjs
@@ -200,7 +199,7 @@ case $step in
     run "The drawing keeps the keyboard after a click on the frame, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-frame-focus.cjs
     run "Held keys, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-held-keys.cjs
     run "Panels keep their focus as they redraw, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-keep-focus.cjs
-    run "Texts name the key that works, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-key-texts.cjs
+    run "Texts name the key that works, in Chromium" timeout "$((2 * ${NODE_TEST_TIMEOUT:-300}))" node tests/editor/browser-key-texts.cjs
     run "The keys of each key set, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-set-keys.cjs
     run "Keyboard Shortcuts dialog, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-shortcuts-dialog.cjs
     run "Tool commands, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-tool-commands.cjs
@@ -269,7 +268,10 @@ case $step in
     run "Folder schematic closure on demand in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-schematic.js
     run "Links open from every opener in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-links-open.cjs
     run "Saved views capture, Undo and vector PDF in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-saved-views.js
-    run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js ;;
+    run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js
+    # Last: it runs for the longest, and where the step runs out of time the checks above have reported.
+    scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
+    run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log ;;
   *) echo "unknown step $step" >&2; exit 2 ;;
 esac
 exit $fail

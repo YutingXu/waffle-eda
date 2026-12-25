@@ -4,7 +4,7 @@
 // import (Keep for later keeps its private draft, Don’t save removes it). Each answer in a fresh page, opened through the geometry suite's fixtures.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const {cases} = require("../support/dialog-geometry-native.cjs");
-const waitForAsync = require("../support/wait-for-async.cjs");
+const {waitUntil} = require("../support/page-checks.cjs");
 
 async function fresh(browser) {
   const page = await browser.newPage({viewport:{width:1280, height:800}});
@@ -46,7 +46,7 @@ async function closeImport(browser, answer) {
     await page.getByRole("dialog", {name:/^Save changes to “.+” before closing\?$/}).getByRole("button", {name:answer, exact:true}).click();
     assert.equal(await page.evaluate(() => geometryDraftReview), true);
     if (answer === "Keep for later") assert.equal(await kept(), true, "Keep for later keeps the private draft");
-    else await waitForAsync(page, async id => !(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), id);
+    else await waitUntil(page, async id => !(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), id);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

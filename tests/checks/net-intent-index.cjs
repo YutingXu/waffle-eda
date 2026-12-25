@@ -269,12 +269,22 @@ test("shape: kept while an edit only adds to or takes from named nets; a new or 
     same(edit(() => board.items.splice(board.items.findIndex(i => i.id === "a2"), 1)), "a track taken from a net still named");
     moved(edit(() => board.items.push(t("e", "SE", 6))), "a track on a new net");
     moved(edit(() => board.items.splice(board.items.findIndex(i => i.id === "e"), 1)), "the last track of a net taken");
+    same(edit(() => board.items.push(t("a2b", "SA", 6))), "a second track on a named net");
+    const on = () => ["SA", "SB"].map(n => F.names.get(n).board), were = on();
+    same(edit(() => { board.items.find(i => i.id === "a2b").net = "SB"; }), "a track's net changed in place to another named net");
+    assert.deepEqual(on(), [were[0] - 1, were[1] + 1]);
     moved(edit(() => { part.pinNets = {"1": "SD", "2": "SB", "3": "SC"}; }), "a pin moved to a named net (SA keeps its track)");
     assert.deepEqual([...F.names.keys()].sort(), ["+48V", "GND", "SA", "SB", "SC", "SD"].filter(n => F.names.has(n)).sort(), "no name came or went");
     moved(edit(() => { part.value = "inlet"; }), "a part's value");
     const r = {id: "bp2", kind: "part", def: "two", ref: "R9", value: "", x: 0, y: 0, angle: 0, pinNets: {"1": "SA", "2": "SB"}};
     moved(edit(() => board.items.push(r)), "a two-pin part on named nets");
     assert.equal(edit(() => { r.x = 5; }), F, "a part moved: the facts are kept");
+    const places = F => ["SA", "SB"].map(n => [F.names.get(n).board, F.boardPins.get(n)?.size || 0]);
+    const before = places(F), at = board.items.indexOf(r);
+    moved(edit(() => { board.items[at] = t("bp2", "SA", 7); }), "a track in the place of a part, under its id");
+    assert.deepEqual(places(F), [[before[0][0], before[0][1] - 1], [before[1][0] - 1, before[1][1] - 1]]);
+    moved(edit(() => { board.items[at] = r; }), "the part again");
+    assert.deepEqual(places(F), before);
   } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
 });
 test("MCP: conventions and completion read as the Naming view does", () => {

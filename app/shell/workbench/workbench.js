@@ -474,7 +474,7 @@ globalThis.WaffleWorkbench = (() => {
   function openProjectDetails(details, summary, event) {
     if (!details) return;
     const body = details.querySelector(":scope > .ui-collapse");
-    if (details.open && !details.classList.contains("ui-detail-closing")) {
+    if (WaffleUI.disclosed(details)) {
       if (body) body.inert = false;
       return;
     }

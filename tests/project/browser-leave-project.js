@@ -4,7 +4,7 @@
 // and every piece of work; work changed while the destination loads asks again; and a foreign import's Discard deletes
 // its recovery copy only when the switch commits, so a cancel after it keeps the copy.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), {pathToFileURL} = require("node:url");
-const waitForAsync = require("../support/wait-for-async.cjs");
+const {waitUntil} = require("../support/page-checks.cjs");
 const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const kicad = fs.readFileSync(path.join(__dirname, "../fixtures/import/review/proto/p.kicad_pcb"), "utf8");
 const PROMPTS = {tab: "Discard the probe tab?", note: "Discard the unfinished review note?", table: "Discard the table entry you have not applied?"};
@@ -178,7 +178,7 @@ module.exports = async function leaveProject(browser) {
     await page.evaluate(() => { WaffleDocViews.close("probe-late"); globalThis.__closing = WaffleNavHost.act("close-project"); });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" && !WaffleNavHost.importSession());
-    await waitForAsync(page, async id => !(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), recovery.id);
+    await waitUntil(page, async id => !(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), recovery.id);
     assert.deepEqual(page.errors, []);
     await page.close();
 

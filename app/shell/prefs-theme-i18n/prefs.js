@@ -825,7 +825,7 @@ globalThis.WafflePrefs = (() => {
   const bootButter = () => globalThis.WaffleLazy?.need("WaffleButterEditor").catch(error => globalThis.console?.warn?.(error));
   on("butter.", ({value}) => {if (value === true) bootButter();});
   if ([...Object.keys(values), ...GRADUATED.map(feature => "butter." + feature)].some(key => key.startsWith("butter.") && get(key) === true)) bootButter();
-  try { const L = globalThis.WaffleLazy; L.register("WaffleVSCode", {scripts: ["packages/onboarding-compat/vscode-theme.js"]}); L.register("WafflePrefsStorage", {scripts: ["shell/prefs-theme-i18n/prefs-storage.js"]}); L.need("WafflePrefsStorage").catch(() => {}); } catch {}
+  try { const L = globalThis.WaffleLazy; L.register("WaffleVSCode", {scripts: ["packages/onboarding-compat/vscode-theme.js"], css: ["packages/onboarding-compat/vscode-theme.css"]}); L.register("WafflePrefsStorage", {scripts: ["shell/prefs-theme-i18n/prefs-storage.js"]}); L.need("WafflePrefsStorage").catch(() => {}); } catch {}
   if (doc) {
     const ready = () => {
       const h = host();

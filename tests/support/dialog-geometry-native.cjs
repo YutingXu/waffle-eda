@@ -327,7 +327,7 @@ function cases(page) {
       await setGit(); await run("project-history");
       const view = page.locator(".hv-view");
       await view.locator('.hv-row[data-key^="1234567890"]').click();
-      await button(view.locator(".hv-details"),"More actions").click();
+      await button(view.locator(".hv-details"),"More commit actions").click();
       await page.getByRole("menuitem",{name:"Create branch here…",exact:true}).click();
       await modal("Create Git branch").getByRole("textbox",{name:"Branch name",exact:true}).waitFor();
     }},

@@ -20,7 +20,7 @@ globalThis.WaffleBOMUI = (() => {
     catch { return {}; }
   }
   function savePrefs(v) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(v)); } catch {} }
-  const DEFAULT_WIDTH = {line: 54, status: 110, comment: 150, description: 220, designator: 170, footprint: 150, libref: 120, quantity: 72,
+  const DEFAULT_WIDTH = {line: 58, status: 110, comment: 150, description: 220, designator: 170, footprint: 150, libref: 120, quantity: 72,
     manufacturer: 130, mpn: 180, supplier: 110, supplierPn: 140, stock: 80, price: 80, lifecycle: 90, dnp: 56, document: 150};
   const SEVERE = new Set(["duplicate", "out-of-stock", "obsolete", "eol"]);
   const DNP_HELP = "DNP means do not populate: the part stays in the design but is not fitted on the assembled board, so it is left out of the lines. " +
@@ -352,7 +352,7 @@ globalThis.WaffleBOMUI = (() => {
         state.columns = state.order.filter(k => state.columns.includes(k));
         cols = state.columns.map(k => all.find(c => c.key === k)).filter(Boolean);
       }
-      const keep = flat[state.active.r]?.row.parts[0]?.id;
+      const keep = activeId();
       if (rebuild) rebuildRows();
       else if (cols.length !== previous.length || cols.some(c => !previous.includes(c))) indexRows();
       refilter(keep);
@@ -410,6 +410,8 @@ globalThis.WaffleBOMUI = (() => {
       if (!hold) { paintRows(); paintDetail(); }
     }
     const lineKey = row => row.parts[0]?.id || row.first;
+    const sameParts = (a, b) => a.parts.length === b.parts.length && a.parts.every((p, i) => p === b.parts[i]);
+    const activeId = () => flat[state.active.r]?.row.parts[0]?.id;
     function flatten() {
       flat = [];
       for (const row of shown) {
@@ -857,7 +859,7 @@ globalThis.WaffleBOMUI = (() => {
       hintData = hintAnalysis && state.hints ? O.hints(hintAnalysis, {dismissed}) : null;
       lineHints = hintData ? rowHints(rows, hintData) : new Map();
       if (state.hintsOnly && !lineHints.size) state.hintsOnly = false;
-      if (state.hintsOnly) refilter(); else { locateStrip(); paintRows(); paintDetail(); }
+      if (state.hintsOnly) refilter(activeId()); else { locateStrip(); paintRows(); paintDetail(); }
       paintHintUI(); paintSummary();
       d.dataset.hintMs = (hintMs + performance.now() - t0).toFixed(1);
     }
@@ -1095,12 +1097,19 @@ globalThis.WaffleBOMUI = (() => {
       const mpn = row.parts.find(p => p.mpn)?.mpn;
       const providers = supplierProviders();
       if (!providers.length) { say("Enable a supplier in Optimise › Suppliers first. Waffle stays offline until you do."); return; }
-      say("Looking up " + (mpn || row.values.comment) + "…");
+      const looking = "Looking up " + (mpn || row.values.comment) + "…";
+      say(looking);
       const line = {key: "x", refs: row.refs, qty: row.parts.length, comment: row.values.comment, mpn, manufacturer: row.parts.find(p => p.manufacturer)?.manufacturer,
         supplierPn: row.parts.find(p => p.supplierPn)?.supplierPn};
+      // Another line's reply makes the rows anew. A reply whose line was taken apart or collected anew is dropped, and said so.
+      const dropped = () => {
+        if (currentCollection(source) && rows.some(r => sameParts(r, row))) return false;
+        if (d.open && message === looking) say("The lines have changed. Find offers again.");
+        return true;
+      };
       try {
         const res = await O.price([line], {providers});
-        if (!currentCollection(source) || !rows.includes(row)) return;
+        if (dropped()) return;
         const offers = res.lines.get("x")?.offers || [];
         state.offers.set(lineKey(row), offers);
         const qty = row.parts.length * Math.max(1, O.loadSettings().quantity || 1);
@@ -1108,8 +1117,8 @@ globalThis.WaffleBOMUI = (() => {
         if (mpn && ranked[0]) state.solutions.set(upper(mpn), {supplier: ranked[0].offer.supplier, sku: ranked[0].offer.sku, stock: ranked[0].offer.stock,
           unit: ranked[0].unit, currency: ranked[0].offer.currency, lifecycle: ranked[0].offer.lifecycle});
         say(offers.length ? count(offers.length, "offer") + " found." : "No exact match." + (res.errors[0] ? " " + res.errors[0].message : ""));
-        rebuildRows(); applyFilter(row.parts[0].id);
-      } catch (e) { if (currentCollection(source)) say(e.message || String(e)); }
+        rebuildRows(); applyFilter(activeId());
+      } catch (e) { if (!dropped()) say(e.message || String(e)); }
     }
     // Offers that cover the quantity first, then by price at that quantity.
     function rank(offers, qty) {
@@ -1118,11 +1127,15 @@ globalThis.WaffleBOMUI = (() => {
         return {offer: o, unit: p?.unit ?? Infinity, ok: o.stock >= qty && !!p};
       }).sort((a, b) => (b.ok - a.ok) || a.unit - b.unit || (b.offer.stock - a.offer.stock));
     }
+    // What the part choices on show were made for: the row's parts, which a saved edit or an undo collects anew, and
+    // the maker's number in their head. While both stand, a repaint (the hints and the offers arrive late) leaves the
+    // form, with what is typed in it, in place.
+    let form = null;
     function paintDetail() {
       if (hold) return;
-      detail.replaceChildren();
       const f = flat[state.active.r];
       if (!f) {
+        form = null; detail.replaceChildren();
         const hint = el("span", null, "bom-hint");
         hint.append("Select a line. ", WaffleShortcut.render("Enter", {variant:"inline"}), " edits a cell, ",
           WaffleShortcut.render("Space", {variant:"inline"}), " expands a line, ",
@@ -1153,8 +1166,17 @@ globalThis.WaffleBOMUI = (() => {
       if (row.parts.length > 60) chips.append(el("span", "+" + (row.parts.length - 60), "bom-hint"));
       const left = el("div", null, "bom-sol-parts");
       left.append(K.section("Line " + row.line + " · " + count(row.parts.length, "component"), {quiet: true, actions: marks}, chips));
-      const sol = el("div", null, "bom-solutions");
-      const mpn = row.values.mpn, maker = row.values.manufacturer;
+      const {mpn, manufacturer: maker} = row.values;
+      if (form?.mpn === mpn && form.maker === maker && sameParts(form, row)) {
+        detail.firstElementChild.replaceWith(left);
+      } else {
+        form = {mpn, maker, parts: row.parts, ...partChoices(row)};
+        detail.replaceChildren(left, form.sol);
+      }
+      paintOffers(row, form);
+    }
+    function partChoices(row) {
+      const sol = el("div", null, "bom-solutions"), {mpn, manufacturer: maker} = row.values;
       const PC = globalThis.WafflePartChoices, firstPart = row.parts[0], liveDef = firstPart?.primaryDef || firstPart?.def || null;
       const currentChoices = firstPart?.partChoices || PC.resolve(firstPart?.item, liveDef, firstPart?.params);
       const saveRowChoices = (nextChoices, what) => {
@@ -1195,8 +1217,14 @@ globalThis.WaffleBOMUI = (() => {
       PC.renderEditor(pcHost, {choices: currentChoices, relatedAlternates: liveDef?.related || [], onSave: saveRowChoices});
       const pcMeta = currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : mpn ? mpn + (maker ? " · " + maker : "") : "";
       sol.append(K.section("Part choices (ranked)", {quiet: true, actions: pcMeta ? [el("span", pcMeta, "ui-split-meta")] : []}, pcHost));
-      const offers = state.offers.get(lineKey(row));
+      return {sol, currentChoices, saveRowChoices};
+    }
+    // The offers found for the line, or the button that asks for them (which stays while it is what applies).
+    function paintOffers(row, {sol, currentChoices, saveRowChoices}) {
+      const offers = state.offers.get(lineKey(row)), find = sol.querySelector(".bom-find-offers");
+      sol.querySelector(".bom-offers")?.remove();
       if (offers?.length) {
+        find?.remove();
         const qty = row.parts.length * Math.max(1, O?.loadSettings().quantity || 1);
         const list = el("ol", null, "bom-offers");
         for (const [i, r] of rank(offers, qty).slice(0, 6).entries()) {
@@ -1218,11 +1246,11 @@ globalThis.WaffleBOMUI = (() => {
           list.append(li);
         }
         sol.append(list);
-      } else if (O) {
-        const b = K.button("Find offers", {variant: "quiet", size: "sm", run: () => findOffers(row), title: "Look up this line at your enabled suppliers (sends only the MPN or value)"});
-        (pcHost.querySelector(".pc-add-form") || sol).append(b);
+      } else if (O && !find) {
+        const b = K.button("Find offers", {variant: "quiet", size: "sm", run: () => findOffers(flat[state.active.r].row), title: "Look up this line at your enabled suppliers (sends only the MPN or value)"});
+        b.classList.add("bom-find-offers");
+        (sol.querySelector(".pc-add-form") || sol).append(b);
       }
-      detail.append(left, sol);
     }
 
     // ---------------------------------------------------------- notes

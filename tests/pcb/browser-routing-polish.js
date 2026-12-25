@@ -254,8 +254,11 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await d.getByLabel("Starting corner style", {exact:true}).selectOption("45arc"); await d.getByLabel("Neck down at pads", {exact:true}).check();
       await setJitter(d, 150);
       await shot("preferences"); await d.getByRole("button", {name: "Close Preferences", exact:true}).click();
-      const values = await page.evaluate(() => JSON.parse(localStorage.getItem("atrium.prefs")).values);
-      assert.equal(values["routing.cornerStyle"], "45arc"); assert.equal(values["routing.jitterTolerance"], 150);
+      // Settings are stored a moment after they change (WaffleShared, theme.js).
+      await page.waitForFunction(() => {
+        const {values = {}} = JSON.parse(localStorage.getItem("atrium.prefs") || "{}");
+        return values["routing.cornerStyle"] === "45arc" && values["routing.jitterTolerance"] === 150;
+      });
 
       await page.evaluate(() => {
         const h = WaffleNavHost, v = h.view(), c = h.canvas();

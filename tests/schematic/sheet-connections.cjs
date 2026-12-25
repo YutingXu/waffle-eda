@@ -71,7 +71,7 @@ go(-2); go(2);
   let disconnected = 0, aborted = false;
   const listeners = new Map();
   const host = {
-    project: () => project, doc: () => child, docById: id => project.documents.find(d => d.id === id),
+    project: () => project, doc: () => child, currentId: () => child.id, docById: id => project.documents.find(d => d.id === id),
     revision: () => 1, panes: () => [], selection: () => [], drag: () => null, info() {},
     on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
     ui: {section: p => { const s = miniNode("section"); p.append(s); return s; }}

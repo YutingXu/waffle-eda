@@ -445,7 +445,7 @@ globalThis.WafflePCBList = (() => {
     if (!panel) build();
     const on = show ?? panel.hidden;
     panel.hidden = !on; C.setChecked("pcb-list", on);
-    if (on) { refresh(); ui.scroller.focus({preventScroll: true}); }
+    if (on) { refresh(); if (!host.focusMoved()) ui.scroller.focus({preventScroll: true}); }
     else { clearData(); ui.grid.refresh([]); host.canvas()?.focus(); }
   }
   function open({scope = null, kind = null} = {}) {
@@ -458,7 +458,7 @@ globalThis.WafflePCBList = (() => {
   function attach(h) {
     host = h;
     host.registerAction("pcb-list", () => toggle());
-    host.on("change", schedule); host.on("document", schedule);
+    for (const event of ["change", "document", "instance"]) host.on(event, schedule);
     host.on("replace", () => { clearData(); schedule(); });
     host.onProjectScope?.(s => s.add(clearData));
     host.on("selection", () => { if (state.scope === "selection") schedule(); });

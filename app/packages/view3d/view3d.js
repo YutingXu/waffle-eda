@@ -2143,7 +2143,7 @@ void main(){
     let parts = 0;
     for (const item of board?.items || []) if (item.kind === "part" && !excluded.has(item)) parts++;
     ctx.info?.("3D layout mode · " + parts + " component" + (parts === 1 ? "" : "s") + " · Drag to orbit · Shift-drag or trackpad scroll to pan · Mouse wheel or pinch to zoom");
-    if (visible()) canvas.focus({preventScroll: true});
+    if (visible() && !ctx.focusMoved?.()) canvas.focus({preventScroll: true});
     return v;
   }
 

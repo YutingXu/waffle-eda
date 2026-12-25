@@ -9,6 +9,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {audit} = require("./browser-button-audit.js");
 const {closeTab} = require("../support/window-panels.cjs");
+const {watchPicker} = require("../support/page-checks.cjs");
 
 const MPN = "TPS7A4700RGWR-LONG-ORDERING-CODE-0123456789ABCDEF0123456789";
 const URL_PARAM = "https://www.example.com/a/very/long/path/to/the/datasheet/tps7a4700-revision-c-final.pdf";
@@ -53,11 +54,13 @@ async function inspectorControls(page, {touch = false} = {}) {
 
   // A real pointer opens the app's own option list (shell/ui/select-popup.js) below the field; touch keeps
   // the platform picker. Escape closes either and returns focus to the field, where type-to-select works.
-  if (touch) await filter.tap(); else await filter.click();
   if (touch) {
+    const pickerOpened = await watchPicker(filter);
+    await filter.tap();
     assert.ok(await filter.evaluate(node => node === document.activeElement));
-    await inspector.locator("select[aria-label='Component class filter']:open").waitFor();
+    await pickerOpened();
   } else {
+    await filter.click();
     const list = page.getByRole("listbox", {name:"Component class filter", exact:true});
     await list.waitFor();
     assert.equal(await filter.getAttribute("aria-expanded"), "true", "the field reports its open list");

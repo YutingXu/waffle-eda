@@ -43,6 +43,7 @@ function reencode(doc) {
   doc.pcbDrawing.pourSignatures = Object.fromEntries(Object.keys(doc.pcbDrawing.pourSignatures || {}).map(k => [k, "3:" + k]));
   doc.pcbDrawing.pourSignatureVersion = 3;
   doc.sourcePourSignature = "0123456789abcdef";
+  for (const p of doc.items) if (p.copperBasis) p.copperBasis = {inputs: "3:" + p.id, contours: "0123456789abcdef"};
 }
 const project = () => {
   const p = nativeCAD("design-diff");

@@ -49,7 +49,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     tabs.append(tab("signals", "Signals"), tab("naming", "Naming"));
     const naming = el("div", null, "sig-naming"); naming.hidden = true; naming.setAttribute("role", "tabpanel");
     const tools = el("div", null, "sig-tools");
-    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter signals…"; search.setAttribute("aria-label", "Filter signals");
+    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter"; search.setAttribute("aria-label", "Filter signals");
     let searchTimer = 0;
     search.oninput = () => {
       state.query = search.value;
@@ -196,7 +196,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     }
     out.push(kinds);
     const naming = el("label", null, "sig-create-row sig-value-row"), name = el("input", null, "ui-field");
-    name.type = "text"; name.value = make.name; name.placeholder = make.kind === "tag" ? "Tag name" : "Name (from the nets when empty)"; name.setAttribute("aria-label", make.kind === "tag" ? "Tag" : "Name");
+    name.type = "text"; name.value = make.name; name.placeholder = make.kind === "tag" ? "Tag name" : "Taken from the nets"; name.setAttribute("aria-label", make.kind === "tag" ? "Tag" : "Name");
     name.oninput = () => { make.name = name.value; paintPreview(); };
     naming.append(el("span", make.kind === "tag" ? "Tag" : "Name", "sig-input-label"), name);
     out.push(naming);
@@ -310,7 +310,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     panel.hidden = !on;
     if (on && !G.WaffleDock) document.body.classList.remove("hide-right");
     C()?.setChecked?.("signals-panel", on);
-    if (on) { paint(); ui.list.focus({preventScroll: true}); } else host.canvas?.()?.focus?.();
+    if (on) { paint(); if (!host.focusMoved()) ui.list.focus({preventScroll: true}); } else host.canvas?.()?.focus?.();
     return on;
   }
   function install(h) {

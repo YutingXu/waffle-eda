@@ -1,0 +1,3 @@
+/* Import VS Code keybindings (vscode-theme.js keysDialog): what comes of a binding takes the rest of the row, and the
+   whole sentence is the cell's tooltip. */
+.vsc-plan td:last-child {inline-size:100%;min-inline-size:160px;max-inline-size:0}

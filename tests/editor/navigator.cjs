@@ -255,7 +255,7 @@ function multichannelPinCounterpart() {
       panes: () => [activePane, otherPane],
       showInOther: id => id === board.id,
       setHighlight() {}, highlight: () => "", zoomTo() {}, invalidate() {},
-      registerAction() {}, info() {}, canvas: () => null, on() {}
+      registerAction() {}, info() {}, canvas: () => null, focusMoved: () => false, on() {}
     });
     N.toggle(true);
     const rows = N.rows();
@@ -300,7 +300,7 @@ async function panelEdits(parseHTML) {
   globalThis.document=document;
   globalThis.WaffleQueryView={applyIds(docId,ids){picked=[docId,ids];}};
   N.attach({project:()=>p,currentId:()=>main.id,defs:()=>{reads++;return defs;},docById:id=>p.documents.find(d=>d.id===id),
-    registerAction(){},info(){},canvas:()=>null,on:(name,callback)=>events.set(name,callback)});
+    registerAction(){},info(){},canvas:()=>null,focusMoved:()=>false,on:(name,callback)=>events.set(name,callback)});
   const edit=(fn,commit=true)=>{
     const before=U.mark(p,{current:main.id});fn();U.checkpoint(history,future,before);
     if(commit)U.record(p);else U.touch(p);
