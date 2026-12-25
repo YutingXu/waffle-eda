@@ -28,7 +28,7 @@ globalThis.WafflePCBAppearance = (() => {
     hole:"#2c2e33", padHole:"#1d6d8c", drillEdge:"#9c9c9c", dim:"#545454", selection:"#ffffff",
     connection:"#b4b4b4", origin:"#e8e8e8", padText:"#fffffe", marquee:"#4f9bff"
   });
-  const defaultOpacity=Object.freeze({track:1,pad:1,via:1,pour:.55});
+  const defaultOpacity=Object.freeze({track:1,pad:1,via:1,pour:.55,flex:.8});
   const overrides={colors:{},system:{},opacity:{}};
   // System colours the UI theme supplies (WaffleTheme.canvasPalette("pcb")), e.g. a
   // black workspace for high contrast. They sit between the Altium defaults and the
@@ -372,8 +372,16 @@ globalThis.WafflePCBAppearance = (() => {
     const land=landGeometry(p,layer,copperLayers);
     return land&&(!(p.drill>0)||p.drill<land.min-1e-6||p.plotLand===true)?land:null;
   }
+  // The spine of a pad, in its part's frame or its own: the largest circles inside the land have their centres on it. A
+  // point for a round, square or free-form land, else a line along the longer side. {axis: [a, b], r}, or null without a land.
+  function landSpine(p,part){
+    const land=landGeometry(p);
+    if(!land)return null;
+    const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
+    return {axis:[core[0],core.at(-1)],r};
+  }
   globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,
-    shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,distance:landDistance,radius:landRadius});
+    shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
   const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
   const footprintPlacement=part=>Waffle.placement(part,true);
   const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);

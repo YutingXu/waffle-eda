@@ -7,7 +7,7 @@
 // Runs under Node and the JSC shim. `--print-golden` prints the corpus results for make-corpus.py.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review", "diff"])
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review", "diff", "diff-model"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const D = WaffleDiff;
 const {nativeCAD} = require("../support/native-cad.cjs");
@@ -236,6 +236,29 @@ for (const c of corpus) {
   s1.documents[1].stackup = {version: 1, layers: [{name: "Top", type: "copper", thickness: .035}, {name: "Core", type: "dielectric", thickness: 1.5}, {name: "Bottom", type: "copper", thickness: .035}]};
   s2.documents[1].stackup = {version: 1, layers: [{name: "Top", type: "copper", thickness: .035}, {name: "Core", type: "dielectric", thickness: 1.2}, {name: "Bottom", type: "copper", thickness: .035}]};
   assert.ok(find(D.compare(s1, s2, {validate: false}), "board.stackup", c => /thickness 1\.57 → 1\.27 mm/.test(c.text)));
+  // Each bend line, stiffener, region and substack is a change of its own, named with what changed.
+  const square = [[0, 0], [9, 0], [9, 9], [0, 9]], flex = clone(s1), stack = flex.documents[1].stackup;
+  Object.assign(stack, {main: {name: "Rigid", flex: false}, substacks: [{id: "tail", name: "Tail", flex: true, layers: [{name: "Core", type: "dielectric", thickness: .1}]}],
+    regions: [{id: "r1", name: "Left", stack: "main", points: square}, {id: "r2", name: "Right", stack: "tail", points: square.map(([x, y]) => [x + 9, y])}],
+    bends: [{id: "b1", name: "Fold", a: [12, 0], b: [12, 9], angle: 90, radius: 1, width: 0, dynamic: false}],
+    stiffeners: [{id: "s1", name: "Plate", side: "Top", material: "FR-4", thickness: .2, points: square}]});
+  const edits = [
+    [s => s.bends[0].angle = -90, "Bend line Fold: angle 90° → -90°"], [s => { s.bends[0].radius = 2; s.bends[0].width = 3; }, "Bend line Fold: inside radius 1 mm → 2 mm; zone width automatic → 3 mm"],
+    [s => { s.bends[0].order = 2; s.bends[0].dynamic = true; }, "Bend line Fold: dynamic; fold order first → 2"], [s => { s.bends[0].a = [13, 0]; s.bends[0].b = [13, 9]; }, "Bend line Fold: moved"],
+    [s => s.bends.push({id: "b2", name: "New", a: [14, 0], b: [14, 9], angle: 45}), "Bend line New added"], [s => delete s.bends, "Bend line Fold removed"],
+    [s => { s.stiffeners[0].thickness = .3; s.stiffeners[0].side = "Bottom"; }, "Stiffener Plate: side Top → Bottom; thickness 0.2 mm → 0.3 mm"], [s => s.stiffeners[0].points[2] = [8, 8], "Stiffener Plate: new outline"],
+    [s => s.regions[0].stack = "tail", "Board region Left: substack Rigid → Tail"], [s => s.regions[0].fixed = true, "Board region Left: stays flat"], [s => s.regions[1].name = "End", "Board region End: renamed from Right"],
+    [s => s.substacks[0].layers[0].thickness = .15, "Substack Tail: thickness 0.1 → 0.15 mm"], [s => s.substacks[0].name = "Arm", "Substack Arm: renamed from Tail"],
+    [s => s.main.flex = true, "Stack-up of " + flex.documents[1].name + " changed: flexible"], [s => s.drillPairs = [{from: "Top", to: "Bottom"}], "Stack-up of " + flex.documents[1].name + " changed: drill pairs"]];
+  for (const [edit, want] of edits) {
+    const next = clone(flex); edit(next.documents[1].stackup);
+    assert.deepEqual(D.compare(flex, next, {validate: false}).changes.map(c => c.text), [want]);
+  }
+  // The compare view: the changed fields in words, and where the change is.
+  const folded = clone(flex); Object.assign(folded.documents[1].stackup.bends[0], {angle: 45, order: 3}); folded.documents[1].stackup.regions[0].stack = "tail";
+  const shown = WaffleDiffModel.fromEngine(D.compare(flex, folded, {validate: false}), flex, folded), rows = c => c.fields.map(f => [f.label, f.before, f.after, !!f.hidden]);
+  assert.deepEqual(shown.map(rows), [[["Angle", "90°", "45°", false], ["Fold order", "—", "3", false]], [["Substack", "Rigid", "Tail", false]]]);
+  assert.deepEqual(shown[0].engineGeometry.box, [12, 0, 12, 9]);
 }
 
 // ------------------------------------------------------------------ reports: design text stays text

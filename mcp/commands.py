@@ -772,7 +772,7 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
              "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
              "additionalProperties": {"enum": ["vscore", "mousebite", None]}},
     "fab_profile": S(80)}}
-_PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair"]  # app/packages/panelize/panel.js PRESETS
+_PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair", "flex-frame"]  # app/packages/panelize/panel.js PRESETS
 COMMANDS.update({
     "panel_report": cmd("Read-only panel report: size, boards and their positions, tabs, mouse bites, V-score lines, the approximate panel check "
                         "(tabs on components or edge connectors, V-score through components, overhangs, gaps, fab limits) and the output files. "

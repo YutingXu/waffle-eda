@@ -17,8 +17,8 @@ function vertices(points) {
   points.forEach(([x,y],i)=>{b.writeDoubleLE(tick(x),4+16*i);b.writeDoubleLE(tick(y),12+16*i);});
   return b;
 }
-function raw(outer,holes=[],{shape=false,arc,layer=1,kind=0,cut=false,keep=false,scope,resolution,cavity,owner=none,polygon=none,net=none}={}) {
-  const h=Buffer.alloc(18);h[0]=layer;h[2]=keep?2:0;h.writeUInt16LE(net,3);h.writeUInt16LE(polygon,5);h.writeUInt16LE(owner,7);h.writeUInt16LE(holes.length,14);
+function raw(outer,holes=[],{shape=false,arc,layer=1,kind=0,cut=false,keep=false,scope,resolution,cavity,owner=none,polygon=none,net=none,teardrop=false}={}) {
+  const h=Buffer.alloc(18);h[0]=layer;h[1]=teardrop?16:0;h[2]=keep?2:0;h.writeUInt16LE(net,3);h.writeUInt16LE(polygon,5);h.writeUInt16LE(owner,7);h.writeUInt16LE(holes.length,14);
   let edge=vertices(outer);
   if(shape){
     edge=Buffer.alloc(4+37*(outer.length+1));edge.writeUInt32LE(outer.length);
@@ -46,6 +46,15 @@ function read(flat,shape,extra=[]) {
 function project(input) {const p=A.project("Regions",input.library);p.documents=input.documents;return p;}
 function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);return {out,back:project(WaffleIO.read("Regions.PcbDoc",out.bytes))};}
 
+{
+  // Altium marks the regions it draws as teardrops. They join the teardrop tools and queries, one group each, and are
+  // not taken for one of Waffle's own, which names its track. An ordinary region stays as it is.
+  const drops=[rect(3,3,1,1),rect(8,3,1,1)],read1=()=>read([...drops,rect(3,8,1,1)].map((r,k)=>raw(r,[],{teardrop:k<2,net:0})),[]).documents[0].items.filter(i=>i.kind==="graphic");
+  const items=read1(),groups=items.map(i=>i.groupId);
+  assert.deepEqual(items.map(i=>[/^teardrop:/.test(i.groupId||""),i.teardrop]),[[true,undefined],[true,undefined],[false,undefined]]);
+  assert.notEqual(groups[0],groups[1]);assert.deepEqual(read1().map(i=>i.groupId),groups,"the same file gives the same groups");
+  assert.deepEqual(WaffleRules.staleTeardrops({items},new Map()),[]);
+}
 {
   // Synthetic source records using the independently documented binary
   // primitive layouts. Geometry and names are authored here.
