@@ -2612,7 +2612,7 @@ globalThis.WaffleFolderProject = (() => {
     // that this window owed does not say again what was just said).
     let reported = null;
     function synchronizeUnattended(paths, uncertain, review) {
-      synchronize(paths,uncertain,review).catch(e => {
+      synchronize(paths,uncertain,review).then(() => { reported = null; }, e => {
         const message = located(e);
         if (e.name === "AbortError" || review?.owed && message === reported) return;
         reported = message;
