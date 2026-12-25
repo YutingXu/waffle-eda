@@ -1653,9 +1653,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
         const def = entry.def, parameters = {};
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
-        const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle};
-        Object.assign(item, sourceIdentity(k));
-        item.kicadUuid = uuid;
+        const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle, ...sourceIdentity(k), kicadUuid: uuid};
         if (paths.length) item.kicadPaths = paths;
         if (mirrored) item.mirror = true;
         if (entry.parts > 1) { item.unit = clampUnit(instance?.unit ?? num(val(k, "unit"), 1), entry.parts); multiUnit = true; }
@@ -1882,6 +1880,8 @@ globalThis.WaffleKiCadImport = (() => {
     const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
     const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), drawings = new Set();
     const has = text => typeof text === "string" && text.includes("${");
+    // Each definition's artwork is filled once, for the first part that has it.
+    const drawn = def => !def || drawings.has(def) ? [] : (drawings.add(def), [def.footprint, def.symbol].flatMap(art => art?.shapes || []));
     const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
     function fill(text, part, {missing = unknown, live = false} = {}) {
       if (!has(text)) return text;
@@ -1911,13 +1911,9 @@ globalThis.WaffleKiCadImport = (() => {
       // Fields also hold paths (${KIPRJMOD}), which are not text to show.
       for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
       i.value = fill(i.value, i);
-      const def = defs.get(i.def);
-      for (const art of [def?.footprint, def?.symbol]) if (art && !drawings.has(art)) {
-        drawings.add(art);
-        for (const s of art.shapes || []) if (has(s.text) && !drawings.has(s)) {
-          drawings.add(s);
-          s.text = fill(s.text, i, {live: true});
-        }
+      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !drawings.has(s)) {
+        drawings.add(s);
+        s.text = fill(s.text, i, {live: true});
       }
     }
     if (unknown.size) doc.notes.push("Text variables without a value stay as written: " + named(unknown) + ".");
@@ -2626,7 +2622,7 @@ globalThis.WaffleKiCadImport = (() => {
     // What linking had to say belongs to the file it said it about.
     for (const r of results) for (const d of r.documents || []) if (docs.includes(d)) r.notes = [...new Set([...r.notes, ...d.notes])];
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
-    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
+    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; delete i.kicadUuid; } }
   }
   return {read, link, readBoard, readSheet, readProject, symbolGeometry, pinNumbers, propertyOf, plain, observations, pendingObservations};
 })();
