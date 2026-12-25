@@ -47,10 +47,10 @@ const capacityRules = () => { const set = WaffleRules.create(); set.list.push({i
 const RUNS = [
   ["pdn.rail", d => ({doc: d, defs, net: d.pdn.nets[0], setup: P.read(d), opts: {includeAC: true}}), 2],
   ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 6],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 18],
-  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 7],
-  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 7]
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 7],
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 24],
+  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 6],
+  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 6]
 ];
 async function check([kind, input, requests]) {
   const want = same(now(kind, input(board())));
@@ -118,6 +118,8 @@ async function check([kind, input, requests]) {
     let read = 0;
     const rail = drive("pdn.rail", RUNS[0][1](board()), r => { const value = P.core.compute(r.input), {power} = value; return Object.defineProperty(value, "power", {enumerable: true, get() { if (!read++) throw Error("no sweep"); return power; }}); });
     assert.equal(rail.ac, null); assert.ok(rail.report.notes.includes("AC analysis not completed: no sweep"), "an AC sweep that fails is a note, and the drop stands");
+    const unread = board(); let reads = 0; Object.defineProperty(unread.items.find(i => i.id === "c5V"), "value", {enumerable: true, get() { reads++; throw Error("no value"); }}); // read for AC only
+    const bare = now("pdn.rail", RUNS[0][1](unread)); assert.ok(reads); assert.equal(bare.ac, null); assert.ok(bare.report.notes.includes("AC analysis not completed: no value"), "and so is a board that AC cannot read");
     quiet("refusals");
   }
   { // every solve of the PDN dies: the run fails, and does not finish without its losses

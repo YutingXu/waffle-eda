@@ -124,6 +124,10 @@ for (let at = 0; at < 3; at++) {
   const a = J.start("sum", [1], {key: "panel"}), other = J.start("sum", [1], {key: "other"}), free = J.start("sum", [1]);
   const b = J.start("sum", [2], {key: "panel"});
   assert.deepEqual([b.replaced.id, b.replaced.state, b.replaced.error.cancelled], [a.id, "cancelled", true]);
+  J.kind({id: "refuses", owner: "test", run() { throw Error("Choose the source component."); }});
+  const c = J.start("sum", [1], {key: "third"}), refused = J.start("refuses", null, {key: "third", revision: 7});
+  assert.deepEqual([refused.do, refused.state, refused.error.message, refused.revision, refused.replaced.id, refused.replaced.state], ["end", "failed", "Choose the source component.", 7, c.id, "cancelled"], "a run that cannot be planned is a failed job, and still takes the place of the one before");
+  assert.ok(!T.openSpans().some(s => s.id === c.id || s.id === refused.id)); assert.throws(() => J.runNow("refuses"), /Choose the source component\./);
   assert.equal(J.start("sum", [3]).replaced, null, "runs without a key never replace each other");
   assert.equal(J.answer(a.id, a.request.id, {value: 1}), null);
   assert.equal(J.answer(other.id, other.request.id, {value: 1}).value, 1, "another key is left alone");

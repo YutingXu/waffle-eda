@@ -111,6 +111,22 @@ module.exports = async function analysisDialogs(browser) {
     await analyse.click();
     await pdn.getByText(/solved in/).waitFor({timeout: 30000});
 
+    // 5b. A rail that cannot be planned: both buttons say why, and the run is over. A net added beside a rail with its id gets its own.
+    const source = pdn.getByLabel("Source component", {exact: true}), had = await source.inputValue(), rail = await pdn.getByLabel("Power net", {exact: true}).inputValue();
+    await source.selectOption("");
+    for (const name of ["Analyse", "Analyse all rails"]) {
+      await pdn.getByRole("button", {name, exact: true}).click();
+      await pdn.getByText("Choose the source component for " + rail + ".", {exact: true}).waitFor();
+      assert.deepEqual([await analyse.isDisabled(), await page.evaluate(() => WaffleTrace.openSpans().length)], [false, 0], name);
+      await source.selectOption(had); await analyse.click(); await pdn.getByText(/solved in/).waitFor({timeout: 30000}); await source.selectOption("");
+    }
+    await source.selectOption(had);
+    const ids = await page.evaluate(() => { const S = WafflePDNView.state().setup, used = S.nets.map(n => n.net), next = WafflePDN.nets(WaffleNavHost.doc(), WaffleNavHost.defs()).find(n => WafflePDN.isSupply(n) && !used.includes(n)); S.nets[0].id = "pdn-" + (next || "").replace(/[^\w.+-]/g, "_"); return S.nets[0].id; });
+    await pdn.getByRole("button", {name: "Add net", exact: true}).click();
+    const now = await page.evaluate(() => WafflePDNView.state().setup.nets.map(n => n.id));
+    assert.deepEqual(now, [ids, ids + "-2"]);
+    await pdn.getByRole("button", {name: "Remove", exact: true}).click(); await analyse.click(); await page.waitForFunction(() => WafflePDNView.state().result, null, {timeout: 30000});
+
     // 6. Another board whose rail has the same setup id does not show this board's result as its own.
     const boards = await page.evaluate(async () => {
       const H = WaffleNavHost, one = H.doc(), two = structuredClone(one); two.id = "second-board"; two.name = "Second";
@@ -138,7 +154,7 @@ module.exports = async function analysisDialogs(browser) {
     await thermal.getByRole("tab", {name: "Temperature rise map"}).click();
     await thermalFoot.getByRole("button", {name: "Cancel", exact: true}).focus(); await page.keyboard.press("Enter"); await thermal.getByText("Analysis cancelled.", {exact: true}).waitFor();
     await page.evaluate(() => { Worker = window.realWorker; });
-    const messages = group => page.evaluate(group => WaffleMessages.messages(group).map(m => m.class + ": " + m.text), group);
+    const messages = group => page.evaluate(group => WaffleMessages.messages().filter(m => m.group === group).map(m => m.class + ": " + m.text), group);
     for (const [button, group] of [["Analyse temperatures", "Thermal"], ["Analyse current capacity", "Current Capacity"]]) {
       if (group !== "Thermal") await thermal.getByRole("tab", {name: /Current capacity/}).click();
       await thermal.getByRole("button", {name: button, exact: true}).focus(); await page.keyboard.press("Enter");
@@ -147,6 +163,43 @@ module.exports = async function analysisDialogs(browser) {
       assert.ok((await messages(group)).includes("Warning: 1 rail not solved: " + net + ". No component J9 on the board. None of its current is counted."), group + " in Messages");
       assert.equal(await focused(), button, "the keyboard is back on the button, which was drawn again");
     }
+
+    // 7b. A small board: two 1.5 A rails share the 1 mm GND track g, over what it may carry with both on. The whole table is in view as the panel opens, and a return net that no supply reaches is said.
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, at = (ref, x, y, net) => ({id: ref, kind: "part", ref, def: "two-pads", value: "", x, y, angle: 0, layer: "Top", pinNets: {1: net, 2: "GND"}}), track = (id, net, width, points) => ({id, kind: "track", net, layer: "Top", width, points});
+      const items = [at("J1", 10, 10, "5V"), at("U1", 60, 10, "5V"), at("J2", 10, 22, "3V3"), at("U2", 60, 22, "3V3"), track("s1", "5V", 3, [[10, 10], [60, 10]]), track("s2", "3V3", 3, [[10, 22], [60, 22]]),
+        track("gl", "GND", 4, [[10, 16], [5, 16], [5, 28], [10, 28]]), track("gr", "GND", 4, [[60, 16], [65, 16], [65, 28], [60, 28]]), track("g", "GND", 1, [[10, 16], [60, 16]])];
+      const pdn = WafflePDN.normalize({minPitch: .25, nets: [["5V", 5, "J1", "U1"], ["3V3", 3.3, "J2", "U2"]].map(([net, voltage, ref, load]) => ({net, voltage, source: {ref}, loads: [{ref: load, current: 1.5}], returnNet: "GND"}))});
+      const board = {kind: "pcb", id: "two-rails", name: "Two rails", grid: .25, outline: [[0, 0], [70, 0], [70, 35], [0, 35]], notes: [], items, stackup: {version: 1, layers: WaffleStackup.build(["Signal", "Signal"]).layers}, pdn};
+      H.edit(() => { H.project().library.push({id: "two-pads", name: "two-pads", footprint: {pads: [0, 6].map((y, i) => ({number: String(i + 1), x: 0, y, w: 2, h: 2, shape: "rect"})), shapes: []}}); H.project().documents.push(board); }, "Board", H.touchedAll);
+      await H.selectDocument(board.id);
+      window.held = null; window.ended = 0; // held: the solves asked for, while it is a list
+      Worker = class extends window.realWorker { postMessage(m, t) { const go = () => super.postMessage(m, t); if (window.held && m?.type === "solve") window.held.push(go); else go(); } terminate() { window.ended++; super.terminate(); } };
+    });
+    const capacity = thermal.getByRole("button", {name: "Analyse current capacity", exact: true}), over = thermal.locator(".thm-res-body tbody tr").first();
+    await thermal.getByRole("tab", {name: /Current capacity/}).click(); await capacity.click(); await status.getByText(/^Checked 5 conductors/).waitFor();
+    assert.deepEqual(await over.evaluate(tr => [tr.cells[3].textContent, tr.lastChild.textContent, tr.lastChild.getBoundingClientRect().right <= tr.closest(".thm-res-body").getBoundingClientRect().right]), ["3.00 A all", "Over", true]);
+    await over.locator("td").nth(3).hover(); await page.locator(".ui-tooltip").getByText("PDN, all rails together", {exact: true}).waitFor(); await page.mouse.move(0, 0);
+    const returnTo = net => page.evaluate(net => { const H = WaffleNavHost, doc = H.doc(), saved = WafflePDN.read(doc); saved.nets[1].returnNet = net; H.edit(() => { WafflePDN.write(doc, saved); }, "PDN setup", H.touchedAll); }, net);
+    await returnTo("GNDX"); await capacity.click(); await status.getByText(/^1 return net not solved: GNDX · Checked/).waitFor(); assert.equal(await status.getAttribute("data-tone"), "warning");
+    assert.ok((await messages("Current Capacity")).includes("Warning: 1 return net not solved: GNDX. J2 has no pin on GNDX. None of its current is counted.")); await returnTo("GND");
+
+    // An edit during a run is said with its answer; a run that ends when the user is on another board says whose it is; closing the panel ends the run.
+    const release = () => page.evaluate(() => { const waiting = window.held; window.held = null; for (const go of waiting) go(); });
+    for (const [tool, view, tab, button] of [[pdn, "WafflePDNView", null, "Analyse all rails"], [thermal, "WaffleThermalView", "Temperature rise map", "Analyse temperatures"], [thermal, "WaffleThermalView", /Current capacity/, "Analyse current capacity"]]) {
+      const widen = () => page.evaluate(() => { const H = WaffleNavHost; H.edit(() => { H.doc().items.find(i => i.id === "s1").width += .1; }, "Widen", H.touchedAll); });
+      const start = async () => { await widen(); /* the check keeps the currents of a board it knows */ await page.evaluate(() => { window.held = []; }); await tool.getByRole("button", {name: button, exact: true}).click(); await page.waitForFunction(() => window.held.length); };
+      await page.evaluate(async view => { (await WaffleLazy.need(view)).open(WaffleNavHost); }, view); if (tab) await tool.getByRole("tab", {name: tab}).click();
+      const stale = tool.getByText(/^Board changed since the analysis; analyse again/);
+      await tool.getByRole("button", {name: button, exact: true}).click(); await page.waitForFunction(() => !WaffleTrace.openSpans().length); assert.equal(await stale.count(), 0, button + ": the board is as it was solved");
+      await start(); await widen(); await release(); await stale.waitFor();
+      await start(); await page.evaluate(id => { WaffleMessages.set("Thermal", []); WaffleMessages.set("Current Capacity", []); return WaffleNavHost.selectDocument(id); }, boards[0]); await release(); await tool.locator(".ui-split-foot-start .ui-status-text").getByText(/^Two rails: /).waitFor();
+      if (tab) assert.deepEqual(await page.evaluate(() => [...new Set(WaffleMessages.messages().filter(m => ["Thermal", "Current Capacity"].includes(m.group)).map(m => m.document))]), ["Two rails"], button + ": and so do its messages");
+      await page.evaluate(() => WaffleNavHost.selectDocument("two-rails"));
+      await start(); const ended = await page.evaluate(() => { window.held = null; return window.ended; }); await page.locator("[data-dock-tab=" + await tool.getAttribute("data-tool-surface") + "]").press("Delete"); await tool.waitFor({state: "detached"});
+      assert.deepEqual(await page.evaluate(() => [window.ended, WaffleTrace.openSpans()]), [ended + 1, []], button + ": closing the panel ends its run");
+    }
+    await page.evaluate(() => { Worker = window.realWorker; });
 
     // 8. A dialog uses the same row: its action's run awaits the job, and its footer is as it was afterwards.
     for (const frame of ["plain", "banded"]) {
@@ -167,7 +220,7 @@ module.exports = async function analysisDialogs(browser) {
     }
 
     assert.deepEqual(errors, [], "no page errors");
-    console.log("PASS analysis dialogs: keybinding import skips conflicts, stress filters issues, Simulate resumes extensions, PDN analyses all rails, a long run can be cancelled by keyboard and a rail that is not solved is said");
+    console.log("PASS analysis dialogs: keybinding import skips conflicts, stress filters issues, Simulate resumes extensions, PDN analyses all rails, a long run can be cancelled by keyboard, a rail that is not solved is said, and so is an edit or a change of board during a run");
   } finally { await page.close(); }
 };
 
