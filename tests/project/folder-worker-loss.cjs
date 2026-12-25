@@ -21,7 +21,8 @@ const closeWorkers = require("../support/folder-worker.cjs")();
 // The next losses, in order: {op, when}. "asked": the worker dies on the request. "answered": it did the work, and its
 // answer is lost. then() runs before the session knows.
 const losses = [], answered = [];
-let live = 0, started = 0;
+// What kills every worker it is sent to: a function of the request.
+let live = 0, started = 0, deadly = null;
 const script = WaffleWorkerPool.script;
 WaffleWorkerPool.script = name => {
   const inner = script(name), last = new Map(), ops = new Map();
@@ -32,7 +33,7 @@ WaffleWorkerPool.script = name => {
   const outer = {terminate: end, postMessage(message) {
     if (ended) return;
     const loss = message.op && message.op === losses[0]?.op && !(losses[0].skip-- > 0) && losses.shift();
-    if (loss?.when === "asked") die(loss); else { if (loss) last.set(message.requestId, loss); if (message.op) ops.set(message.requestId, message.op); inner.postMessage(message); }
+    if (loss?.when === "asked" || message.op && deadly?.(message)) die(loss || {}); else { if (loss) last.set(message.requestId, loss); if (message.op) ops.set(message.requestId, message.op); inner.postMessage(message); }
   }};
   async function die(loss) {
     end();
@@ -262,7 +263,7 @@ checks["a step that loses the worker twice fails, and the others go on"] = async
   draw(session, track("one"));
   lose("designFiles"); lose("designFiles");
   const [snapshot, read] = await Promise.allSettled([session.designFiles(), readSheet(session)]);
-  assert.match(snapshot.reason?.message || "", /stopped twice on the same step\. Your changes are still open in this window\..*Out of memory/);
+  assert.match(snapshot.reason?.message || "", /stopped twice on the same step\. If memory is short, close other projects, then try again\..*Out of memory/);
   assert.equal(read.status, "fulfilled", "another request goes on");
   assert.ok(session.dirty && !session.readOnly);
   assert.equal(folder.plans.length, 0);
@@ -475,6 +476,93 @@ checks["a project of a newer format is read on when its project file changed mea
   await settled(session); await session.synchronize([], true);
   assert.equal(session.project.name, "Renamed");
   assert.equal((await session.ensureDocument(id)).id, id);
+  await session.close();
+};
+
+// A file that kills every worker that reads it.
+const extra = async session => { add(session, {...Waffle.sheet("schematic", "Extra"), id: "extra"}); await saved(session); return session.project.documents.find(d => d.id === "extra"); };
+const wired = (files, item) => { const file = M.parse(files.get("Schematic.wsch")); return F.serialize(F.applyDelta(file, M.documentEdits(file, M.document(file, {name: "Schematic"}), {put: [item]})).file); };
+const told = session => { const messages = []; session.on((event, detail) => { if (event === "diagnostic") messages.push(detail.message); }); return messages; };
+const boardRead = m => m.op === "owner" && m.ref.path === "Board layout.wpcb";
+for (const named of [false, true]) checks["a changed file no worker can read is tried once, and the others are read" + (named ? ", when only it was named" : "")] = async start => {
+  const folder = await open(start), {session} = folder, messages = told(session), other = await extra(session);
+  try {
+    await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3)), "Schematic.wsch": wired(folder.files, wire("theirs", 3))});
+    deadly = boardRead;
+    const before = started, again = async () => { await new Promise(resolve => setTimeout(resolve, 60)); await settled(session); };
+    await assert.rejects(session.synchronize(named ? ["Board layout.wpcb"] : [], !named), /^Error: Board layout changed on disk, but the new version could not be read\..*reopen the project.*Out of memory/);
+    await again();
+    assert.ok(started - before <= 3, "workers started: " + (started - before));
+    assert.ok(sheet(session).items.some(i => i.id === "theirs"), "the other changed sheet is read");
+    // Work on another sheet goes on, with a worker lost once more, and nothing is read or said again.
+    draw(session, wire("mine", 1), other); lose("plan");
+    const at = started;
+    assert.equal((await session.save({documentId: "extra", only: ["extra"]})).saved, true);
+    await again();
+    assert.equal(started - at, 1); assert.deepEqual(messages, []);
+    // The user saves the board: tried again, and said once.
+    draw(session, track("one"));
+    await assert.rejects(session.save({all: true}), /^Error: Board layout changed on disk, or could not be read, .*save again/);
+    await again();
+    assert.equal(messages.length, 1, messages.join("\n")); assert.match(messages[0], /could not be read/);
+    assert.ok(session.dirty && started - at <= 4, "workers started: " + (started - at));
+    // The same file asked for again, and a worker that can read it. Then it changes once more.
+    deadly = null;
+    await session.synchronize(named ? ["Board layout.wpcb"] : [], !named);
+    assert.ok(session.conflicts.has(board(session).id));
+    await folder.write({"Board layout.wpcb": redrawn(folder.files, track("later", 4))});
+    await session.synchronize(["Board layout.wpcb"]);
+    await session.resolveConflict(board(session).id, "keep"); await saved(session);
+    assert.deepEqual(tracks(folder.files), ["first", "later", "one", "theirs"]);
+  } finally { deadly = null; await session.close(); }
+};
+checks["a project file no worker can read is tried once"] = async start => {
+  const folder = await open(start), {session} = folder, messages = told(session);
+  try {
+    await folder.write({[MANIFEST]: Buffer.from(text(start.get(MANIFEST)).replace('"Loss"', '"Renamed"')), "Schematic.wsch": wired(folder.files, wire("theirs", 3))});
+    deadly = m => m.op === "manifest";
+    const before = started;
+    await assert.rejects(session.synchronize([], true), /stopped twice/);
+    lose("designFiles"); // (Another worker is lost over something else: it does not set the reload off again.)
+    for (let n = 0; n < 3; n++) { await session.designFiles().catch(() => {}); await new Promise(resolve => setTimeout(resolve, 30)); await settled(session); }
+    assert.ok(!losses.length && started - before <= 4, "workers started: " + (started - before)); assert.deepEqual(messages, []);
+    deadly = null;
+    await session.synchronize([MANIFEST]); await settled(session);
+    assert.equal(session.project.name, "Renamed");
+    assert.ok(sheet(session).items.some(i => i.id === "theirs"));
+  } finally { deadly = null; await session.close(); }
+};
+for (const which of ["Schematic.wsch", ""]) checks["Save As once " + (which ? "a file" : "the folder") + " can be read again"] = async start => {
+  const folder = await open(start), {session} = folder, {folderRead} = folder.host;
+  let denied = false;
+  folder.host.folderRead = q => { if (denied && (!which || q.paths.includes(which))) throw Error("The file is in use"); return folderRead(q); };
+  draw(session, track("one"));
+  lose("designFiles", "asked", {then: () => { denied = true; }});
+  await session.designFiles().catch(() => {}); await settled(session);
+  denied = false;
+  draw(session, wire("wire", 1), sheet(session));
+  const {plan} = await session.copyTo("Copy.waffle");
+  assert.ok(plan.length); assert.equal(session.conflicts.size, 0);
+  await saved(session);
+  await session.close();
+};
+checks["of two requests waiting at once, only the one that loses the worker twice fails"] = async start => {
+  const folder = await open(start), {session} = folder;
+  draw(session, track("one"));
+  lose("designFiles"); lose("designFiles");
+  const [snapshot, owners] = await Promise.allSettled([session.designFiles(), session.savedOwners()]);
+  assert.match(snapshot.reason?.message || "", /stopped twice/);
+  assert.equal(owners.status, "fulfilled", owners.reason?.message);
+  await session.close();
+};
+checks["a document deleted here and changed there is left out of a revision and a draft"] = async start => {
+  const folder = await open(start), {session} = folder, gone = sheet(session);
+  session.project.documents = session.project.documents.filter(d => d !== gone);
+  session.record([{id: gone.id, kind: gone.kind, deleted: true}]);
+  lose("designFiles", "asked", {then: () => folder.write({"Schematic.wsch": wired(folder.files, wire("theirs", 3))})});
+  const {files} = await session.designFiles();
+  assert.ok(!files.some(f => f.path === "Schematic.wsch"));
+  await session.flushDrafts({required: true}); await settled(session);
   await session.close();
 };
 

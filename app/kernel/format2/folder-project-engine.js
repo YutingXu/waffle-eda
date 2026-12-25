@@ -24,7 +24,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
   // A step names what only an earlier worker held (folder-project.js lastingWorker). worker-restarted: its operation has
   // to begin again. worker-outdated: the window has already gone on from there, so this worker starts from it again.
-  const replaced = code => Object.assign(Error("The project worker restarted during this step. Your changes are still open. Try again."),{code});
+  const replaced = code => Object.assign(Error("The project worker restarted during this step. Try again."),{code});
   function spliced(current, edits) {
     let offset = 0;
     const parts = [];

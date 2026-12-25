@@ -902,9 +902,9 @@ async function save(w, what = {all: true}) {
       if (nameTaken(refused) && rename(w)) { attempt--; continue; }
       // The other window saved first and its change has not reached this one yet: the host's change event would
       // bring it, as here, and the changed file is then reviewed.
-      if (/changed before Save|changed on disk|saved from another window since/.test(error.message)) await OPS.deliver(w);
-      if (/changed before Save|saved from another window since/.test(error.message) && !w.session.conflicts.size) continue;
-      if (!/changed file|changed on disk|changed before Save|saved from another window since|Resolve/.test(error.message) || !w.session.conflicts.size) throw Object.assign(Error("save failed: " + error.message), {path: error.path});
+      if (/changed before Save|changed on disk|This window reads it now/.test(error.message)) await OPS.deliver(w);
+      if (/changed before Save|This window reads it now/.test(error.message) && !w.session.conflicts.size) continue;
+      if (!/changed file|changed on disk|changed before Save|This window reads it now|Resolve/.test(error.message) || !w.session.conflicts.size) throw Object.assign(Error("save failed: " + error.message), {path: error.path});
       await review(w);
     }
   }

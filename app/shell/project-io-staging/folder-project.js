@@ -193,7 +193,7 @@ globalThis.WaffleFolderProject = (() => {
         job.asked = null;
         if (told(job)) done(job,true);
         else if (lost && ++job.losses > 1)
-          fail(job,Error("The project worker stopped twice on the same step. Your changes are still open in this window. " + error.message));
+          fail(job,Object.assign(Error("The project worker stopped twice on the same step. If memory is short, close other projects, then try again. " + error.message,{cause:error}),{code:"worker-stopped"}));
         if (asked !== io) return;
         if (lost) { io = null; globalThis.console?.warn?.("The project worker is replaced. " + error.message); } else renew();
       }).then(send);
@@ -207,7 +207,7 @@ globalThis.WaffleFolderProject = (() => {
         // (Its plans are numbered apart from those of the workers before it.)
         const changed = await restore(next,{tokens:starts * 2 ** 32,newIds});
         for (const job of jobs) if (outrun(job,changed))
-          fail(job,Object.assign(Error("The project changed on disk while the project worker restarted. This window reads it now: try again."),{code:"worker-restarted"}));
+          fail(job,Object.assign(Error("The project changed on disk, or could not be read, while the project worker restarted. This window reads it now: try again."),{code:"worker-restarted"}));
       } catch (error) {
         next?.close(); io = null;
         for (const job of jobs) if (told(job)) done(job,true); else fail(job,error);
@@ -548,7 +548,7 @@ globalThis.WaffleFolderProject = (() => {
         for (const {id,path,disk,record} of [...conflicts.values()]) if (disk && member(id))
           await io.run("restore",{record,ref:{...member(id),path},install:false});
       });
-      if (baseless.size) synchronizeUnattended([],true);
+      if (baseless.size) oweRead();
       return baseless;
     }
     const whole = row => baseless.has(row.id) && !row.deleted && !row.owner && owners.has(row.id) ?
@@ -1265,6 +1265,8 @@ globalThis.WaffleFolderProject = (() => {
         try { await synchronize([],true); } finally { followAnyway = false; }
         if (switchedAway) throw Error(switchedAway.pending || "This window's edits could not be kept as a draft, so no copy was made.");
       }
+      // (A document with no saved copy in the worker is read first, as a save does: its file can be back as it was.)
+      if (baseless.size) await synchronize([],true);
       // A Save under way is this window's own change: the copy starts from what it wrote.
       await writeQueue;
       const base = manifestHash, before = dirty.seq;
@@ -1642,6 +1644,17 @@ globalThis.WaffleFolderProject = (() => {
       if (used.size) notify("loaded",{kind:"project",purpose:"disk"});
       return used;
     }
+    // The project as this window read it: if another window saved the manifest since (its revisions, its open draft, a
+    // release), or a document while a change of the open revision made here is unsaved (a release, a draft opened or
+    // started, of the design this window read), this window reads the folder first (and follows it, as prepareFollow
+    // says), and the save is made again from there. So does one of a document with no saved copy in the worker. Returns
+    // what to say then. (The written files' own bases are checked by the host as always.)
+    async function movedOn(reader, written) {
+      const away = [...written].filter(id => baseless.has(id));
+      if (away.length) return away.map(id => member(id)?.name ?? id).join(", ") + " changed on disk, or could not be read, while the project worker restarted.";
+      const same = (await reader.read([manifestPath]))[0]?.sha256 === manifestHash && !(unsavedHere() && await documentsMoved(reader, new Set(), true));
+      return same ? "" : "The project changed on disk since this window read it.";
+    }
     // A written row is saved. An edit made to its owner during the write is not.
     function rowSaved(row) {
       savedSequences.set(row.id,row.seq);
@@ -1721,22 +1734,18 @@ globalThis.WaffleFolderProject = (() => {
         let rows = use.filter(row => !(discardedSequences.get(row.id) >= row.seq));
         const written = new Set(rows.map(row => row.id));
         if (activeUpgrade) written.add(activeUpgrade);
-        // The project as this window read it: if another window saved the manifest since (its revisions, its open
-        // draft, a release), or a document while a change of the open revision made here is unsaved (a release, a draft
-        // opened or started, of the design this window read), this window reads the folder first (and follows it, as
-        // prepareFollow says), and the save is made again from there. (The written files' own bases are checked by the
-        // host as always.)
         const stale = await withLease({purpose:"save",duringWrite:true,hydrate:true}, async reader => {
-          if ((await reader.read([manifestPath]))[0]?.sha256 !== manifestHash || [...written].some(id => baseless.has(id)) || unsavedHere() && await documentsMoved(reader, new Set(), true)) return true;
+          const moved = await movedOn(reader,written);
+          if (moved) return moved;
           const stay = await definitionsFirst(reader,rows,removed,written);
           rows = rows.filter(row => !stay.has(row.id));
           for (const id of stay) written.delete(id);
-          return false;
+          return "";
         });
         if (stale) {
           saveAgain = true;
           queueMicrotask(() => { synchronizeUnattended([],true); });
-          throw Object.assign(Error("The project was saved from another window since this window read it. This window reads it now: save again."), {code:"followed"});
+          throw Object.assign(Error(stale + " This window reads it now: save again."), {code:"followed"});
         }
         timing?.start();
         const locks = globalThis.WaffleCollabLock;
@@ -2106,16 +2115,36 @@ globalThis.WaffleFolderProject = (() => {
     }
     // Batch notices and prompts once per reload, independently of the journal boundary.
     let synchronizing = false, pendingSync = 0;
+    // The whole folder is to be read again: a worker was replaced while files changed (restoreWorker). One such read is
+    // owed at most. A reload that lost the worker twice is not made again for it (halted): the next change on disk, or the
+    // user, has the whole folder read.
+    let owed = false, halted = false;
+    // The files a worker was lost on twice, by their digest: the owed read leaves them alone, any other tries again.
+    const unreadable = new Map();
+    function oweRead() {
+      if (owed || halted) return;
+      owed = true;
+      synchronizeUnattended([],true,{owed:true});
+    }
     async function reload(paths, uncertain, review) {
-      if (closed) return;
-      const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[]}, wanted = new Set(paths);
-      synchronizing = true;
+      if (closed || review?.owed && !owed) return;
+      const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[], unread:[]}, wanted = new Set(paths);
+      uncertain ||= halted;
+      if (!review?.owed) if (uncertain) unreadable.clear(); else for (const path of paths) unreadable.delete(byPath(path)?.id);
+      synchronizing = true; halted = false;
+      if (uncertain) owed = false;
       try {
         // A lazy read commits its saved cursor when it releases the lease.
         // Finish installation and commit before staging a different revision.
         if (hydrating.size) await Promise.all(hydrating);
         await throughRestart(() => reloadInto(outcome, paths, wanted, uncertain, review));
+      } catch (error) {
+        if (error.code === "worker-stopped") { halted = true; owed = false; }
+        throw error;
       } finally { synchronizing = false; tell(outcome); }
+      const {unread} = outcome, one = unread.length === 1;
+      if (unread.length) throw Error(unread.map(row => row.name).join(", ") + " changed on disk, but the new version could not be read. This window still shows the earlier one. " +
+        "Save your other work, then reopen the project to read " + (one ? "it" : "them") + " again. " + unread[0].error.cause.message);
     }
     // The open draft is a fact of the folder. When the folder's open revision is no longer the one this window has open
     // (another window opened a parked draft, started one, started from a revision, released and started the next,
@@ -2489,6 +2518,7 @@ globalThis.WaffleFolderProject = (() => {
           // it waits on are still there: once Undo took them back, the disk version is installed as any other).
           if (prior?.disk && prior.record?.sha256 === record.sha256 && prior.path === ref.path && dirty.has(ref.id)) continue;
           if (parked) { changedPaths.add(ref.path); continue; }
+          if (unreadable.get(ref.id) === record.sha256) continue;
           // Undo may change the working revision while a document or one of its
           // dependencies is decoding. Keep both the worker and editor cursors
           // private until we know the saved draft still owns this read.
@@ -2517,6 +2547,11 @@ globalThis.WaffleFolderProject = (() => {
               for (const {id,kind} of incoming.values()) notify("loaded",{id,kind,purpose:"disk"});
               return true;
             });
+          }).catch(error => {
+            // (The others are read all the same, and reload says which were not.)
+            if (error.code !== "worker-stopped") throw error;
+            unreadable.set(ref.id,record.sha256);
+            outcome.unread.push({name:ref.name,error});
           });
         }
       });
@@ -2565,8 +2600,8 @@ globalThis.WaffleFolderProject = (() => {
       return result;
     }
     // A caller that waits for synchronize reports its failure. Nobody waits for these reads, so they report their own.
-    function synchronizeUnattended(paths, uncertain) {
-      synchronize(paths,uncertain).catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); });
+    function synchronizeUnattended(paths, uncertain, review) {
+      synchronize(paths,uncertain,review).catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); });
     }
     function watched(event) {
       const m = event.detail;
