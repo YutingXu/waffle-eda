@@ -34,11 +34,11 @@ globalThis.WaffleRulesEditor = (() => {
   // The Rules and Constraints Editor: non-modal, from the schematic or the layout (the project's board), one
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
   // their severity and boards, and the schematic (ERC) rules; Signals and Tags are the signal model's.
-  function open(ctx) {
+  function open(ctx,focusMoved=globalThis.WaffleNavHost.watchFocus()) {
     if(ctx.isCurrent?.()===false)return null;
     const lazy=globalThis.WaffleLazy;
-    if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx),e=>ctx.info?.(e.message));
-    if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx),e=>ctx.info?.(e.message));
+    if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
+    if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
     const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
@@ -1133,14 +1133,17 @@ globalThis.WaffleRulesEditor = (() => {
       openEditor=null;
       if(tabbed)V.close("rules");
     },{once:true});
+    const moved=focusMoved();
     if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     else if(ctx.section==="checks")sel={kind:"checks"};
     globalThis.WaffleShell?.adoptDialog?.(d,{defaultAction:false});
-    paintTree();paintPane();if(typeof d.show==="function")d.show();else d.setAttribute("open","");
+    paintTree();paintPane();
+    // show() takes the keyboard; the attribute does not.
+    if(!moved&&typeof d.show==="function")d.show();else d.setAttribute("open","");
     applyTreeW(treeW);
     if(ctx.importRulesFile)safe(loadRuleFile)(ctx.importRulesFile);
-    (tree.querySelector('.rules-node[tabindex="0"]')||tree.querySelector(".rules-node"))?.focus();
+    if(!moved)(tree.querySelector('.rules-node[tabindex="0"]')||tree.querySelector(".rules-node"))?.focus();
     return d;
   }
   return {open,rulesFor};

@@ -40,11 +40,11 @@ globalThis.WaffleEditorWorkflows = (() => {
   async function checkDRC(ctx) {
     const host = globalThis.WaffleNavHost, d = ctx?.doc;
     const current = () => !host || globalThis.WaffleNavHost === host && ctx.isCurrent();
-    const L = globalThis.WaffleLazy, M = () => globalThis.WaffleMessages;
+    const L = globalThis.WaffleLazy, M = () => globalThis.WaffleMessages, at = host?.messageContext() || ctx;
     const status = text => {
       if (!current()) return;
       ctx?.info?.(text);
-      M()?.show(host?.messageContext() || ctx, {title:"Design Rule Check", group:"DRC", detail:true, status:text,
+      M()?.show(at, {title:"Design Rule Check", group:"DRC", detail:true, status:text,
         rerun:host && (() => host.act("drc"))});
     };
     if (!host) {
@@ -63,7 +63,7 @@ globalThis.WaffleEditorWorkflows = (() => {
       }
       if (!current()) return null;
       if (!globalThis.WaffleDRCView) throw Error("Design Rule Check is unavailable.");
-      return await WaffleDRCView.run(ctx);
+      return await WaffleDRCView.run({...ctx, focusMoved:at.focusMoved});
     } catch (error) {status("Could not run Design Rule Check. " + error.message); return null;}
   }
   function open(a,{selectBoard,retry,context,info}){

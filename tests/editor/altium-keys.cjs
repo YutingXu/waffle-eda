@@ -136,6 +136,7 @@ require("../support/async-suite.cjs")(async () => {
   const actions = {}, rooms = WaffleRooms, lazy = globalThis.WaffleLazy;
   let project, revision, picked, effects, messages;
   const host = {
+    watchFocus: () => () => false,
     registerAction: (key, run) => { actions[key] = run; }, addRenderer() {}, highlight: () => "",
     project: () => project, doc: () => project.documents[0], defs: () => defs, revision: () => revision,
     selection: () => picked, hitAt: () => host.doc().items[0], info: text => messages.push(text),

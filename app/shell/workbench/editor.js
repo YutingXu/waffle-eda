@@ -783,6 +783,23 @@
   // Whether a command that has waited must leave the canvas alone: since it was asked a tool was taken up, or a dialog
   // or a drag begun is still there. What it does without the canvas (an export, a report, a check) it still does.
   const late=(wait=replaying)=>!!wait&&(wait.order<startedAt||!wait.under&&modalDialog()||!wait.held&&!!drag?.before);
+  // Whether the person has given the keyboard to something else since a command was asked: what it opens then comes to the
+  // front without taking it. A command with steps of its own to wait for takes watchFocus() as it starts and asks the
+  // answer after them, or runs what is left in afterWait(); focusMoved() is false outside a wait.
+  // (The drawing gets the keyboard back from a menu or a palette that closed.)
+  let keyboardAsked=null;
+  const watchFocus=()=>{
+    if(keyboardAsked)return keyboardAsked;
+    const from=document.activeElement;
+    return ()=>{
+      const now=document.activeElement;
+      return !!from&&!!now&&now!==from&&now!==document.body&&!(now.localName==="canvas"&&(from===document.body||!WaffleUI.available(from)));
+    };
+  };
+  const focusMoved=()=>!!keyboardAsked?.();
+  // The rest (run) of a command that has waited: what it opens then asks the answer the command took as it started.
+  function afterWait(moved,run){const outer=keyboardAsked;keyboardAsked=moved;try{return run();}finally{keyboardAsked=outer;}}
+  const focusCanvas=(moved=focusMoved)=>{if(!moved())canvas.focus();};
   function noteStart(){if(replaying)startedAt=replaying.order;else {startedAt=++commandsAsked;takeBack("view-3d");}}
   const editPipeline=globalThis.WaffleEditPipeline?.create(globalThis.WaffleIdle,()=>viewportVisible);
   let rendererPref;
@@ -1086,7 +1103,7 @@
   function pickPoint(prompt,o){
     const signal=o?.signal;if(signal?.aborted)return Promise.resolve(null);
     if(setTool("pick-point",o)===false)return Promise.resolve(null);
-    pickFrom=o?.from||null;info(prompt||"Click a point.");canvas.focus();
+    pickFrom=o?.from||null;info(prompt||"Click a point.");focusCanvas(o?.focusMoved);
     return new Promise(resolve=>{
       const abort=()=>{if(pickResolve===finish)setTool("select");};
       const finish=point=>{signal?.removeEventListener("abort",abort);resolve(point);};
@@ -1593,7 +1610,7 @@
         ready.then(resume,resume);
       }
     }
-    useTool("place");canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+".[ {rotate-ccw} rotates.]");draw();
+    useTool("place");focusCanvas();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+".[ {rotate-ccw} rotates.]");draw();
   }
   function placeDefinition(def,kind=doc().kind,close=false){
     if(!def&&!close)return false;
@@ -1844,7 +1861,7 @@
     if(!mayStart())throw Error(said);
     const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
     resetTools();single(null);paste=plan;pointer=at;useTool("paste");
-    if(document.activeElement!==canvas)canvas.focus();
+    if(document.activeElement!==canvas)focusCanvas();
     syncTools();if(refreshProperties)inspect();drawPointer();
   }
   function beginPaste(clip,message){
@@ -2358,9 +2375,9 @@
   // Layer names that no layer has, told once when a project opens.
   const layersTold=new WeakSet();
   function tellLayers(){
-    const owner=project,notes=layersTold.has(owner)?[]:WaffleLayers.unknownNotes(owner);
+    const owner=project,ctx=navHost.messageContext(),notes=layersTold.has(owner)?[]:WaffleLayers.unknownNotes(owner);
     layersTold.add(owner);
-    if(notes.length)WaffleLazy.need("WaffleMessages").then(M=>{if(project===owner)M.show(navHost,{title:"Layers",group:"Layers",messages:notes.map(text=>({class:"Warning",source:"Layers",text}))});},e=>info(e.message));
+    if(notes.length)WaffleLazy.need("WaffleMessages").then(M=>{if(project===owner)M.show(ctx,{title:"Layers",group:"Layers",messages:notes.map(text=>({class:"Warning",source:"Layers",text}))});},e=>info(e.message));
   }
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
   // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
@@ -2521,11 +2538,12 @@
   // asked: another project shares the load and owns its replay. was: the status text to return to, which is what stood
   // there before the first of those still loading.
   function waitForAction(a,names,run){
-    if(lazyWaiting.get(a)?.current())return true;
+    const asked=lazyWaiting.get(a);
+    if(asked?.current()){asked.focusMoved=watchFocus();return true;}
     const was=loadingStatus()?(routeArm||[...lazyWaiting.values()].at(-1))?.was:$("status")?.textContent;
     takeBack(a);
     const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog(),
-      held:replaying?.held??!!(drag?.before||drag?.sticky)};
+      held:replaying?.held??!!(drag?.before||drag?.sticky),focusMoved:watchFocus()};
     if(a==="view-3d"){
       const pane=activePane,board=doc();
       Object.assign(wait,{pane,release:editPipeline?.holdIdle(250),current:()=>current()&&pane===activePane&&board===doc()&&viewportVisible});
@@ -2540,7 +2558,7 @@
       attachExtensions();
       if(!take())return;
       replaying=wait;wait.live=liveTool();
-      try{run(a);}finally{replaying=null;}
+      try{afterWait(wait.focusMoved,()=>run(a));}finally{replaying=null;}
       syncChecks();
     },e=>{if(take())info(e.message);});
     return true;
@@ -2721,7 +2739,7 @@
     if(!ready(a,()=>dispatchAction(a))||lazyGate(a,dispatchAction))return;installPCBEdit();const i=active();if(pcbEdit?.act(a)){if(a==="hud")prefOut("pcb.hud",!!pcbEdit.state?.hud);return;}switch(a){
     case "unrouted":showUnrouted=!showUnrouted;prefOut("pcb.showRatsnest",showUnrouted);inspect();draw();navEmit("unrouted");info(showUnrouted?"Unrouted connections shown":"Unrouted connections hidden");break;
     case "extensions":globalThis.WaffleExtensions?.openManager();break;
-    case "scripting-console":globalThis.WaffleScripting?.toggle();break;
+    case "scripting-console":globalThis.WaffleScripting?.toggle(undefined,watchFocus());break;
     case "print":case "export-pdf":if(!printTarget(a))workflow(a);break;
     case "board-shape":case "board-dimensions":case "board-cutouts":case "board-wizard":case "import-dxf":case "export-dxf":
     case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "annotate-quiet":case "annotate-force":case "annotate-reset":case "pcb-annotate":case "board-channel-overrides":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "waffle-icon":case "waffle-typemark":case "waffle-lockup":case "waffle-icon-copper":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
@@ -2775,7 +2793,7 @@
     case "keyboard-shortcuts":WaffleKeymap.open({kind:doc().kind,exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile});break;
     case "swap-components":case "swap-components-origin":case "swap-variant":case "swap-variant-back":case "swap-variant-pick":case "swap-library":
       WaffleSwap.run(a,{project:()=>project,doc,defs:()=>defs,selection:()=>[...selectedIds],edit,info});break;
-    case "move-object":if(setTool("move-object")!==false)canvas.focus();break;
+    case "move-object":if(setTool("move-object")!==false)focusCanvas();break;
     case "library-panel":case "library-sources":case "footprint-wizard":case "footprint-editor":case "symbol-editor":case "edit-footprint":case "edit-symbol":case "symbol-wizard":workflow(a);break;
     case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog?.close();swapFootprint=null;break;
     case "copy":designClipboard.copy(false);break;
@@ -2793,7 +2811,7 @@
       const at=pointer&&snapAt(pointer);
       if(chain.length){const finishing=wireAtCursor;commitRoute();if(finishing)break;}
       if(setTool("route")===false)break;
-      wireAtCursor=true;canvas.focus();
+      wireAtCursor=true;focusCanvas();
       if(at)clickTool(at);
       break;}
     case "select":noteStart();rest();break;
@@ -3654,7 +3672,7 @@
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
       case "view-2d":close3D();if(globalThis.WaffleStackup?.isPlanning()){WaffleStackup.setPlanning(false);inspect();}info("2D layout mode");draw();return;
-      case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;rest();Waffle3D.open(view3dCtx());});return;
+      case "view-3d":{if(!pcb())return;const focusMoved=watchFocus();load3D(()=>{if(!pcb())return;rest();Waffle3D.open({...view3dCtx(),focusMoved});});return;}
       case "view-planning":if(!pcb())return;close3D();if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":if(keyEvent)holdPan(keyEvent);return;
@@ -4029,10 +4047,11 @@
       if(t.mode){if(!mayStart(!!t.edits))return false;endModes(t);setTool("select");}
       if(liveTools.includes(t))liveTools.splice(liveTools.indexOf(t),1);
       liveTools.unshift(t);takeUp(t);
-      if(t.mode){toolNewest=false;canvas.focus();}
+      if(t.mode){toolNewest=false;focusCanvas();}
     },
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
+    focusMoved,watchFocus,afterWait,
     // Whether Escape has something to end before it comes to the selection.
     takesEscape:()=>lazyWaiting.size>0||tool!=="select"||held.live()||liveTools.some(t=>t.live()),
     captureViewState(){
@@ -4092,7 +4111,8 @@
     },
     zoomTo(box,options){if(!box||!globalThis.WaffleNavCommon)return;glide(()=>view.restoreCamera(WaffleNavCommon.cameraFor(box,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),options)));draw();},
     centerOn(p){glide(()=>view.restoreCamera({...view.camera(),cx:p[0],cy:p[1]}));pointer=p;keyboardPoint=true;writeCoords(p);canvas.focus();draw();},
-    messageContext:()=>({project,currentProject:()=>project,info,exportFile:WaffleIO.exportFile,
+    // Taken as a command starts: focusMoved then tells Messages whether to take the keyboard.
+    messageContext:()=>({project,currentProject:()=>project,info,exportFile:WaffleIO.exportFile,focusMoved:watchFocus(),
       select:id=>{const owner=project.documents.find(d=>d.items.some(i=>i.id===id));if(owner&&owner.id!==current)selectDocument(owner.id);choose(id,true);},
       locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}}),
     redraw,redrawPourLOD,invalidate({overlay=false}={}){navVersion++;if(overlay)drawPointer();else draw();},
@@ -4139,7 +4159,7 @@
       const pair=globalThis.WaffleDiffPair?.find(doc(),net);
       if(setTool(pair?"route-diffpair":"route")===false)return;
       routeFromNet=pair?[pair.positive,pair.negative]:[net];
-      setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
+      setHighlight(net);armRouter();focusCanvas();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
     addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(!mayStart()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();inspect();draw();},
     registerAction(id,f){navActions.set(id,f);},

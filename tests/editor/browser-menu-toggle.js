@@ -9,7 +9,7 @@
 // PCB and schematic editors, Preferences and Release), so a new menu button is covered without listing it.
 // It runs with the mouse, with the mouse as WebKit (the Mac app) handles it, and with touch. WebKit does
 // not focus a pressed button: focus leaves an open menu for the body before the click, which is what made
-// every dropdown flash in the Mac app. Run standalone or with integration-browser.cjs --menu-toggle-only.
+// every dropdown flash in the Mac app. Run standalone or with integration-browser.cjs --step browser-menu-toggle.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

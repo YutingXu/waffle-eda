@@ -299,16 +299,18 @@ globalThis.WaffleRooms = (() => {
     let polygons = [];
     for (const i of doc.items) if (ids.has(i.id)) {A().moveItem(i, dx, dy); if (i.kind === "polygon") polygons.push(i.id);}
     plan.dropped = A().moveMeanders(doc, [...ids].map(id => [id, dx, dy]))?.dropped || 0;
-    if (polygons.length) repour(doc, defs, polygons);
+    plan.pours = polygons.length ? repour(doc, defs, polygons) : null;
     return ids.size;
   }
   // Moved or copied pours are refilled when the pour engine is loaded; otherwise their old
-  // copper regions are dropped so nothing stale is plotted (Repour All refills them).
+  // copper regions are dropped so nothing stale is plotted (Repour All refills them). Returns what became of
+  // them (WafflePolygonPour.pourOutcome).
   function repour(doc, defs, ids) {
     const P = globalThis.WafflePolygonPour;
-    if (P?.apply && defs) {try {P.apply(doc, defs, {only:ids}); return true;} catch {}}
+    let reason = "the pour engine is not loaded";
+    if (P && defs) {try {return P.repourWithin(doc, defs, ids);} catch (e) {reason = e.message.replace(/\.$/, "");}}
     WaffleCopper.drop(doc, ids);
-    return false;
+    return {repoured:[], regions:0, failed:ids.map(id => ({id, reason})), blocked:[], why:". The pours have no copper: " + reason};
   }
 
   // ------------------------------------------------------------------ check
@@ -444,7 +446,7 @@ globalThis.WaffleRooms = (() => {
     // The room, the objects that move with it and the pours refilled after them.
     H.edit(() => applyMove(doc, plan, H.defs()), undefined, [{doc, items:[...plan.parts, ...plan.copper], fields:["rooms", "pcbDrawing", "sourcePourSignature"]}]);
     H.info(("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
-      (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + ". " + A().lostMeanders(plan.dropped)).trim());
+      (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + (plan.pours?.why || "") + ". " + A().lostMeanders(plan.dropped)).trim());
   }
   // One room pick for the room commands: the editor's pickPoint, then the room under the pointer.
   async function pickRoom(doc, what) {

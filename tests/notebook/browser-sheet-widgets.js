@@ -1,5 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
+const {takesTouch}=require("../support/page-checks.cjs");
 module.exports=async function(browser){
   for(const theme of ["light","dark"]){
     const page=await browser.newPage({viewport:{width:1250,height:900},hasTouch:true}),errors=[];
@@ -23,8 +24,7 @@ module.exports=async function(browser){
       await editor.getByRole("button",{name:"Add item",exact:true}).tap();await editor.locator(".ui-row[data-editing] input").press("Enter");
       await page.waitForFunction(()=>document.querySelectorAll(".sw-editor input[type=checkbox]").length===2);
       // A dialog button paints at 28 px and takes a touch over 44 (docs/ui-library.md, Touch, #669).
-      assert(await editor.getByRole("button",{name:"Close",exact:true}).evaluate(b=>{const r=b.getBoundingClientRect(),y=r.y+r.height/2;
-        return [-21.5,21.5].every(d=>document.elementFromPoint(r.x+r.width/2,y+d)===b);}));
+      assert(await takesTouch(editor.getByRole("button",{name:"Close",exact:true})));
       if(process.env.WIDGET_SCREENSHOTS) await page.screenshot({path:path.join(process.env.WIDGET_SCREENSHOTS,"sheet-widget-"+theme+".png")});
       await editor.getByRole("button",{name:"Close",exact:true}).tap();
       const selected=await page.evaluate(()=>{const h=WaffleNavHost,i=h.doc().items.find(i=>i.widget);return {i:i.widget.state.rows,select:h.selection()};});

@@ -244,7 +244,11 @@ module.exports = async function multiProject(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Sensor board rev B", "Sensor interface redo works");
 
     // Re-focus pane[1] before switching to Power supply, select an item in pane[1], and move its camera.
-    const splitBeforeSwitch = await page.evaluate(() => {
+    // Follow is off here: it would ease panes[0] to the selected item after its camera is set.
+    const splitBeforeSwitch = await page.evaluate(async () => {
+      const follow = await WaffleLazy.need("WaffleSplitFollow");
+      if (follow.follow()) WaffleNavHost.act("split-follow");
+      if (follow.follow()) throw Error("Follow did not turn off");
       const panes = WaffleNavHost.panes();
       if (panes[1]) WaffleNavHost.activatePane(panes[1]);
       const sch = WaffleNavHost.doc();
