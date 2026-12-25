@@ -749,6 +749,7 @@ require("../support/async-suite.cjs")(async () => {
       view: () => ({scale: () => 10}), redrawOverlay: () => { redrawCount++; }, redraw: () => { redrawCount++; }
     };
     require(path.join(APP, "packages/pcb-editing/pcb-appearance.js"));
+    require(path.join(APP, "shell/commands-keymap/keymap.js")); // the chip's tooltip names its keys
     require(path.join(APP, "packages/pcb-routing/route-feel.js"));
     const RF = globalThis.WaffleRouteFeel;
 

@@ -38,6 +38,20 @@ run_integration_browser() {
   return "$browser_result"
 }
 
+# live-operations is longer than the limit in one process: its four parts (PART) run side by side, each with the limit.
+run_live_operations() {
+  parts_dir=$(mktemp -d) || return 1
+  part_pids= parts_result=0
+  for part in 1 2 3 4; do
+    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$1" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!"
+  done
+  for pid in $part_pids; do
+    wait "$pid" || parts_result=$?
+  done
+  cat "$parts_dir"/*; rm -r "$parts_dir"
+  return "$parts_result"
+}
+
 fail=0
 while IFS= read -r f <&3; do
   [ -n "$f" ] || continue
@@ -69,6 +83,8 @@ while IFS= read -r f <&3; do
     out=$(timeout "${NODE_TEST_TIMEOUT:-300}" node "$f" --fixtures "$fixture_dir" 2>&1); rc=$?
   elif [ "$n" = integration-browser ]; then
     out=$(run_integration_browser "$f" 2>&1); rc=$?
+  elif [ "$n" = live-operations ]; then
+    out=$(run_live_operations "$f" 2>&1); rc=$?
   else
     case $f in
       *.py) set -- python3 -B "$f" ;;

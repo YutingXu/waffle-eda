@@ -104,7 +104,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   const keymap = globalThis.WaffleKeymap;
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
-    const bindings = [{key: "Mod+S", when: "", index: 0}];
+    const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
     const added = [];
     const api = {
       ...keymap,
@@ -112,7 +112,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
       table: () => ({byCommand: new Map([["save", bindings]])}),
       commands: () => [{id: "save", title: "Save", category: "File", when: ""}],
       kinds: () => ({schematic: true, pcb: true}), describeWhen: w => w || "",
-      replaceBinding: (id, i, text) => added.push(text),
+      replaceBinding: (id, row, text) => added.push(text),
       addBinding: (id, text) => added.push(text), removeBinding() {}, setWhen() {}, resetCommand() {}, onChange: () => () => {},
       importJSON: () => [], exportJSON: () => "{}"};
     const I = {setOpen() {}, presetName: () => "atrium", presetTitle: () => "Waffle", userCount: () => 0,

@@ -735,6 +735,13 @@ class ScriptSandboxTests(unittest.TestCase):
         self.assertEqual(out[0], str(64 << 20))
         self.assertLess(int(out[1]), 300)
 
+    def test_a_child_of_a_large_process_starts_at_its_own_peak(self):
+        # Linux hands ru_maxrss on through fork and exec: a server that once used 1 GB had every script stopped at once.
+        child = "import sys; sys.path.insert(0, %r); from board_runner import _peak_rss; print(_peak_rss() >> 20)" % str(ROOT / "mcp")
+        parent = "import subprocess, sys; held = b'x' * (400 << 20); subprocess.run([sys.executable, '-I', '-c', %r], check=True)" % child
+        out = subprocess.run([sys.executable, "-I", "-c", parent], capture_output=True, text=True, timeout=60, check=True).stdout
+        self.assertLess(int(out), 300)
+
     def test_a_translation_stopped_within_its_first_line_says_why(self):
         from board_runner import MemoryLimit, _run_child
 

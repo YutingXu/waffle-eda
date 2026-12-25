@@ -3,7 +3,8 @@
 
 Runs the same page-side probes (native/tests/macos-harness/ui-probes.js and css-audit.js) in a
 WebKitGTK 4.1 WebView, and answers their "harness" messages the way ui-probes.swift does on macOS:
-  mouse, key   real X input through xdotool (XTEST), so WebKitGTK itself turns them into DOM
+  mouse, wheel, other, key
+               real X input through xdotool (XTEST), so WebKitGTK itself turns them into DOM
                events (isTrusted, Ctrl/Alt modifiers, right-click and contextmenu as a user gets them)
   nativeMenus  WebKitGTK's own context menu (the "context-menu" signal), recorded and suppressed
   shot, pixels snapshots of the web view (PNG files, pixel statistics of a page rectangle)
@@ -64,6 +65,7 @@ class Probes:
         self.work, self.shots = work, work / "shots"
         self.shots.mkdir(parents=True, exist_ok=True)
         self.failures, self.native_menus, self.done = 0, [], False
+        self.unknown = None  # the operation since the last result that only ui-probes.swift has
         manager = WebKit2.UserContentManager()
         manager.register_script_message_handler_with_reply("harness", None)
         manager.connect("script-message-with-reply-received::harness", self.on_message)
@@ -97,6 +99,11 @@ class Probes:
         if not ok and name.startswith("Ctrl/\u2318+click") and self.only_cmd_click(detail):
             print("NOTE  known on Linux, not counted: " + name + " failed only for \u2318+click (no \u2318 key)", flush=True)
             ok = True
+        # Trackpad, touch and precise wheel events, and keycaps drawn with the system font, need AppKit.
+        unknown, self.unknown = self.unknown, None
+        if not ok and (unknown or name.startswith("Native ")):
+            print("NOTE  not run on Linux: " + name + (" (needs " + unknown + ")" if unknown else ""), flush=True)
+            return
         text = "" if detail is None else "  — " + str(detail).replace("\n", " ")[:400]
         print(("PASS  " if ok else "FAIL  ") + name + text, flush=True)
         if not ok:
@@ -157,11 +164,11 @@ class Probes:
             return False
 
         op = args.get("op", "")
-        if op in ("mouse", "key"):
+        if op in ("mouse", "key", "wheel", "other"):
             # xdotool blocks; run it off the GTK thread so WebKit keeps processing the events.
             def work():
                 try:
-                    self.mouse(args) if op == "mouse" else self.key(args)
+                    self.key(args) if op == "key" else self.buttons(op, args) if op != "mouse" else self.mouse(args)
                 except subprocess.SubprocessError as error:
                     GLib.idle_add(self.log, False, "dispatch X input", str(error))
                     GLib.idle_add(answer, False)
@@ -205,6 +212,7 @@ class Probes:
                 self.note("probe summary: " + json.dumps(a.get("result")))
             GLib.idle_add(self.finish)
         else:
+            self.unknown = op
             return "unknown op " + op
         return True
 
@@ -243,6 +251,17 @@ class Probes:
         if mods:
             self.xdo("keyup", *mods)
         time.sleep(0.08)
+
+    def buttons(self, op, a):
+        """Notched wheels and thumb buttons, which are buttons 4 to 9 of an X mouse."""
+        self.xdo("mousemove", *(str(round(a.get(axis, 0) * self.scale)) for axis in ("x", "y"))); time.sleep(0.06)
+        if op == "other":
+            self.xdo("click", str(int(a.get("button") or 3) + 5))
+        for axis, (plus, minus) in {"dy": ("4", "5"), "dx": ("6", "7")}.items() if op == "wheel" else ():
+            notches = round(a.get(axis, 0))
+            if notches:
+                self.xdo("click", "--repeat", str(abs(notches)), "--delay", "20", plus if notches > 0 else minus)
+        time.sleep(0.2)
 
     def key(self, a):
         name = a.get("key", "")

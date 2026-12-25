@@ -2913,8 +2913,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             window.set_title("Waffle •" if dirty else "Waffle")
             return
         try:
-            if action == "recoverySession":
-                reply(request["id"], None)
+            if action == "recoverySession":  # A notice without an id: the page waits for no answer.
                 return
             if action == "readUpdateFile":
                 threading.Thread(target=answer, args=(request["id"], lambda: self_update.read_update_file(ROOT, request)),

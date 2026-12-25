@@ -84,7 +84,7 @@ async function launch(browser, theme, touch = false) {
         await extension.hover();await extension.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+G");
         await page.keyboard.press("Enter");
-        await keys.getByRole("status").filter({hasText:"in the same context"}).waitFor();
+        await keys.getByRole("status").filter({hasText:"also runs"}).waitFor();
         await extension.getByRole("button",{name:/Change/}).click();
         await page.keyboard.press("Control+Alt+Shift+Y");
         await page.keyboard.press("Enter");

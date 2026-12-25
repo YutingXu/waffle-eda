@@ -5,6 +5,7 @@ const {createHash} = require("node:crypto");
 const {pathToFileURL} = require("node:url");
 const {appFile} = require("../support/app-source-paths.cjs");
 const serveApp = require("../support/browser-app-server.cjs");
+const waitForAsync = require("../support/wait-for-async.cjs");
 const fixture = path.join(__dirname,"../fixtures/butter-acceptance/slides");
 const names = ["Slide study.waffle","Top.wsch","Sensor.wsch"];
 const files = Object.fromEntries(names.map(name => [name,fs.readFileSync(path.join(fixture,name),"utf8")]));
@@ -205,12 +206,12 @@ async function preparedExports(browser) {
     }
     assert.ok(result.pdfs[1].data.includes("waffle://"+result.projectId+"/"+viewId));
     assert.ok(result.pdfs[2].data.includes("waffle://"+result.projectId+"/"+result.firstId));
-    await page.waitForFunction(async firstId =>
+    await waitForAsync(page, async firstId =>
       (await WaffleButter.run("butter.slides.presenter")).result.current?.id === firstId,result.firstId);
     await page.evaluate(() => WaffleKeymap.commands().find(row => row.id === "butter.slides.step").run());
-    await page.waitForFunction(async id => (await WaffleButter.run("butter.slides.presenter")).result.current?.id === id,result.secondId);
+    await waitForAsync(page, async id => (await WaffleButter.run("butter.slides.presenter")).result.current?.id === id,result.secondId);
     await page.evaluate(() => WaffleKeymap.commands().find(row => row.id === "butter.slides.stop").run());
-    await page.waitForFunction(async () => (await WaffleButter.run("butter.slides.presenter")).result.status === "inactive");
+    await waitForAsync(page, async () => (await WaffleButter.run("butter.slides.presenter")).result.status === "inactive");
     assert.deepEqual(errors,[]);
     console.log("PASS cold folder view, three prepared image PDFs, bounded asset reads, source links and palette playback");
   } finally {

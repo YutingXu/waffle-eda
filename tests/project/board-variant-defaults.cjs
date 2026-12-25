@@ -274,4 +274,7 @@ async function outputsCoverTheirTarget() {
   panel.panel.cells = {};
   assert.equal(A.boardSelection(p, {board: board.id, panel: panel.id}, incomplete).board, board);
 }
-outputsCoverTheirTarget().then(() => console.log("board and variant defaults ok"));
+require("../support/async-suite.cjs")(async () => {
+  await outputsCoverTheirTarget();
+  console.log("board and variant defaults ok");
+});

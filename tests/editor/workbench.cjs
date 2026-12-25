@@ -9,7 +9,7 @@ const {createContext,runInContext}=require("node:vm");
 
 function checkThemeEvents(window){
   const doc=new window.DOMParser().parseFromString('<html><body><button data-action="theme-toggle"><span>Toggle</span></button></body></html>',"text/html");
-  const realm=createContext({document:doc,addEventListener:doc.addEventListener.bind(doc)});
+  const realm=createContext({document:doc,setTimeout,clearTimeout,addEventListener:doc.addEventListener.bind(doc)});
   runInContext(readFileSync(require.resolve("../../app/shell/prefs-theme-i18n/theme.js"),"utf8"),realm);
   const button=doc.querySelector("button"), label=button.firstElementChild;
   const click=()=>label.dispatchEvent(new window.Event("click",{bubbles:true}));

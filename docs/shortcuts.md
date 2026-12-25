@@ -556,8 +556,8 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Cross probe to the other document | `T` `C` | Always |
 | Next violation | `F8` | Always |
 | Previous violation | `Shift+F8` | Always |
-| Next design insight | `Alt+F8` | Always |
-|  | `Mod+F8` | Always |
+| Next design insight | `Mod+F8` | Always |
+|  | `Alt+F8` | Always |
 | Previous design insight | `Alt+Shift+F8` | Always |
 |  | `Mod+Shift+F8` | Always |
 | Design rule check… | `T` `D` | Always |

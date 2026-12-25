@@ -4,6 +4,7 @@
 // The harness supplies only the user's file picker selections.
 const assert = require("node:assert/strict"), fs = require("node:fs/promises");
 const {createStaticServer} = require("../support/browser-app-server.cjs");
+const waitForAsync = require("../support/wait-for-async.cjs");
 const path = require("node:path"), {createHash} = require("node:crypto");
 const ROOT = path.resolve(__dirname, "../.."), p = name => path.join(ROOT,"tests/fixtures/import",name);
 const pickerButton = page => page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true});
@@ -330,7 +331,7 @@ async function run(browser) {
     },beforeRecovery.track);
     assert.deepEqual(restored,{id:beforeRecovery.id,width:.79,handle:false,dirty:true});
     assert.ok((await downloadWaffle(recovery)).length>0);
-    await recovery.waitForFunction(async id=>!(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(draft=>draft.writer===id),beforeRecovery.id);
+    await waitForAsync(recovery,async id=>!(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(draft=>draft.writer===id),beforeRecovery.id);
     assert.equal(await recovery.evaluate(()=>saveCalls),0);
     assert.equal(await outputHash(recovery,otherOutput),otherSecond);
     console.log("PASS actual Open, multi-select, cross-window handle, current manifest and ZIP, cancel, bounded discovery, renamed inputs, HTML fallback, independent remembered destinations for byte-identical copies, and ordinary recovered draft");
