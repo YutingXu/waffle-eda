@@ -854,6 +854,7 @@ globalThis.WaffleThermal = (() => {
   }
   // The PDN behind the I²R losses: every enabled rail, coupled through its stages and shared returns. A rail that
   // cannot be solved adds no current anywhere, and is named (failed) with the reason as a note.
+  // Its currents, and so its heat, are those of WafflePDN.currentsOf, which the current capacity check reads too.
   function planPdn(doc, defs, {pdnSetup, project}) {
     const P = globalThis.WafflePDN, notes = [], failed = [];
     if (!P) return {notes: ["PDN losses need the PDN Analyzer module."], failed, solves: 0};
@@ -861,18 +862,18 @@ globalThis.WaffleThermal = (() => {
     const onFail = (n, e) => { failed.push({net: n.net || "(no net)", reason: e.message}); notes.push("PDN " + n.net + ": " + e.message); };
     if (!enabled.length) notes.push("No PDN Analyzer setup is saved with this board, so I²R losses are not included.");
     for (const n of enabled) if (!n.net) onFail(n, Error("Choose the power net."));
-    const plan = P.prepareSystem(doc, defs, saved, {project, autoUpstream: true, onFail});
-    return {rho: P.rhoAt(saved.temperature), notes, failed, plan, solves: plan?.solves || 0};
+    const plan = P.prepareSystem(doc, defs, saved, {project, autoUpstream: true, currents: true, onFail});
+    return {rho: P.rhoAt(saved.temperature), notes, failed, plan, solves: P.currentsOf(plan).jobs.length};
   }
   // {out: solved nets, reports, notes, failed}. A supply the solver refuses (its cap on cells) takes all rails with it.
-  function* solvePdn({rho, notes, failed, plan}, tempField, tell) {
+  // The reports (drops) are for the coupled map's history and convergence.
+  function* solvePdn({rho, notes, failed, plan}, tempField, tell, drops) {
     if (!plan) return {out: [], reports: [], notes, failed};
     let sys;
-    try { sys = yield* globalThis.WafflePDN.solveSystem(plan, {tempField, tell}); }
+    try { sys = yield* globalThis.WafflePDN.solveCurrents(plan, {tempField, tell, drops}); }
     catch (e) { return {out: [], reports: [], notes: [...notes, "PDN: " + e.message], failed: [...failed, ...plan.railsOrder.map(n => ({net: n.net, reason: e.message}))]}; }
-    const out = [...sys.rails.map(r => r.supply), ...[...sys.returns.values()].map(r => r.res)];
-    for (const res of out) res.rho = rho;
-    return {out, reports: sys.rails.map(r => r.report), notes, failed};
+    for (const field of sys.fields) field.rho = rho;
+    return {out: sys.fields, reports: sys.reports, notes: [...notes, ...sys.notes], failed};
   }
   // One map in the making: the board's job without the PDN's heat, and the coupled iteration's state. It reads the
   // board now; what it needs later (the parts, for the report) is a copy, since the board may be edited meanwhile.
@@ -976,7 +977,7 @@ globalThis.WaffleThermal = (() => {
     for (let iter = 0; iter < rounds; iter++) {
       // How many rounds a coupled map takes is not known, so it has no total.
       const tell = label => ({progress: coupled ? {label: "Iteration " + (iter + 1) + " of " + rounds + ", " + label} : {label, done: done++, total}});
-      const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell) : {out: given || [], reports: [], notes: [], failed: []};
+      const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell, coupled) : {out: given || [], reports: [], notes: [], failed: []};
       const iterJob = state.buildIterJob(pdn);
       yield tell("temperatures");
       const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);

@@ -1138,6 +1138,7 @@ globalThis.WafflePDN = (() => {
 
   // Shared-ground return job: superposes return currents from ALL rails sharing `returnNet` in one solve.
   // `railEntries`: [{setup: N, loads: [...], supplyNets?: Set, isRoot: boolean, regReturnCurrent?: number (I_out - I_in)}]
+  // An entry's sign (1 when absent) is the direction of its load current: a rail below 0 V returns the other way.
   function jobSharedReturn(doc, defs, returnNet, railEntries, setup = {}, opts = {}) {
     if (doc?.kind !== "pcb") fail("Choose a PCB layout for the PDN analysis.");
     if (!returnNet) fail("No shared return net.");
@@ -1167,7 +1168,7 @@ globalThis.WafflePDN = (() => {
         const gPins = matchedLoadPins(doc, ld.ref, [], rootSet).pins;
         if (!gPins.length) { notes.push(ld.ref + " has no pin on shared return net " + returnNet + "."); return; }
         const totalI = loadCurrent(doc, ld, supplyNets);
-        bindLoadPins(termOf, bindTerm, loadBindings, N.id, ld, li, gPins, totalI, -1);
+        bindLoadPins(termOf, bindTerm, loadBindings, N.id, ld, li, gPins, totalI, -(entry.sign || 1));
       });
     }
     if (!hasSource) fail("No root source pin carries copper of shared return net " + returnNet + ".");
@@ -1666,6 +1667,7 @@ globalThis.WafflePDN = (() => {
   // onFail(rail, error): a rail that cannot be solved is left out and the rest planned without it, so that it adds no
   // current to the rail that feeds it or to a shared return either (null when none is left). Without onFail the
   // plan fails.
+  // opts.currents: the plan is for the current in the copper (currentsOf), so each return net also has its flows.
   function prepareSystem(doc, defs, setup, opts = {}) {
     const rawSetup = normalize(setup);
     const variantState = resolveVariants(doc, opts), runOpts = {...opts, variantState};
@@ -1735,30 +1737,66 @@ globalThis.WafflePDN = (() => {
       if (!byRet.has(n.returnNet)) byRet.set(n.returnNet, []);
       byRet.get(n.returnNet).push(n);
     }
-    const returnJobs = [];
+    const returnJobs = [], notes = [];
     for (const [rNet, list] of byRet) {
+      const groupNets = new Set(list.map(x => x.net));
+      const entry = n => ({
+        setup: n,
+        loads: effectiveLoads.get(n.id),
+        supplyNets: new Set(discByRail.get(n.id).nets),
+        isRoot: !n.upstream?.net || !groupNets.has(n.upstream.net),
+        regReturnCurrent: stageInfo.get(n.net)?.regReturnCurrent || 0
+      });
       try {
         let rj;
         if (list.length === 1) {
           const n = list[0];
           rj = decorate(job(doc, defs, n, rawSetup, "return", {...runOpts, stopNets, loads: effectiveLoads.get(n.id)}));
         } else {
-          const groupNets = new Set(list.map(x => x.net));
-          const entries = list.map(n => ({
-            setup: n,
-            loads: effectiveLoads.get(n.id),
-            supplyNets: new Set(discByRail.get(n.id).nets),
-            isRoot: !n.upstream?.net || !groupNets.has(n.upstream.net),
-            regReturnCurrent: stageInfo.get(n.net)?.regReturnCurrent || 0
-          }));
-          rj = decorate(jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets}));
+          rj = decorate(jobSharedReturn(doc, defs, rNet, list.map(entry), rawSetup, {...runOpts, stopNets}));
         }
-        returnJobs.push({rNet, rails: list, job: rj, error: null});
+        returnJobs.push({rNet, rails: list, job: rj, error: null, ...(opts.currents ? {flows: planFlows(rNet, list, rj, entry)} : {})});
       } catch (e) {
         returnJobs.push({rNet, rails: list, job: null, error: e.message});
       }
     }
-    return {rawSetup, railsOrder, stageInfo, supplyJobs, returnJobs, solves: supplyJobs.size + returnJobs.filter(r => r.job).length};
+    if (opts.currents) for (const {setup: n, disc} of supplyJobs.values()) for (const {rNet} of returnJobs) if (disc.nets.length > 1 && disc.nets.includes(rNet)) {
+      notes.push(rNet + " is a supply of " + n.net + " through series parts and a return net too: the two currents in it are not added.");
+    }
+    // The solves whose signed sum is the current in a return net with all rails on: one for each supply, with the
+    // return of all that it feeds. [{rails, job, sign}]. One supply is the return job as it is.
+    function planFlows(rNet, list, whole, entry) {
+      const bySupply = new Map(), sign = n => n.voltage < 0 ? -1 : 1, onNet = ref => whole.terms.some(t => t.kind === "source" && t.ref === ref);
+      for (const n of list) {
+        let root = n;
+        const seen = new Set();
+        while (!entry(root).isRoot && !seen.has(root)) { seen.add(root); root = byNet.get(root.upstream.net); }
+        const ref = root.source.ref;
+        if (!bySupply.has(ref)) bySupply.set(ref, {root, rails: []});
+        bySupply.get(ref).rails.push(n);
+      }
+      const supplies = [...bySupply.values()], others = supplies.filter(s => onNet(s.root.source.ref));
+      return supplies.map(({root, rails}) => {
+        const mixed = rails.some(n => sign(n) !== sign(rails[0])), own = onNet(root.source.ref);
+        if (supplies.length === 1 && !mixed) return {rails, job: whole, sign: sign(rails[0])};
+        const entries = rails.map(entry);
+        if (mixed) for (const e of entries) {
+          const st = stageInfo.get(e.setup.net), up = byNet.get(e.setup.upstream?.net);
+          e.sign = sign(e.setup);
+          if (up) e.regReturnCurrent = r6(e.sign * (st.totalCurrent || 0) - sign(up) * (st.inputCurrent || 0));
+        }
+        // Nothing says which supply takes a return whose own supply has no pin on the net.
+        if (!own) {
+          const to = [...new Set(others.map(s => s.root.source.ref))].sort(natural).join(", ");
+          entries.push(...others.map(s => ({setup: s.root, loads: [], isRoot: true})));
+          notes.push(rails.map(n => n.net).join(", ") + ": " + root.source.ref + " has no pin on " + rNet + ", so the return current is assumed to go to " + to + ".");
+        }
+        const job1 = own && rails.length === 1 ? job(doc, defs, rails[0], rawSetup, "return", {...runOpts, stopNets, loads: effectiveLoads.get(rails[0].id)})
+          : jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets});
+        return {rails, job: decorate(job1), sign: mixed ? 1 : sign(rails[0])};
+      });
+    }
+    return {rawSetup, railsOrder, stageInfo, supplyJobs, returnJobs, notes, solves: supplyJobs.size + returnJobs.filter(r => r.job).length};
   }
 
   function trackSharedViolation(seen, rep, v) {
@@ -1767,6 +1805,75 @@ globalThis.WafflePDN = (() => {
     if (seen.has(vk)) return true;
     seen.add(vk);
     return false;
+  }
+
+  // The current in the copper with all rails of a plan on (opts.currents), for every reader of it: the current capacity
+  // check and the temperature maps. The copper is a linear network, so the current in a net is the signed sum of a solve
+  // for each supply, in which its return goes to that supply alone. (The return job of solveSystem holds the return
+  // points of all supplies at 0 V, which is what the drops are measured from; there one supply can take another's current.)
+  // jobs: the solves needed. add(job, result, notes) gives a net's field once its last solve is in, else null; the result
+  // null says that the job failed, and its net has no field. The field of a single solve is its result; of more, the
+  // parts of a result that say where current flows and what it heats: meta, layers, chain, pads, series and power.
+  function currentsOf(plan) {
+    const nets = new Map(), of = new Map();
+    const join = (job, sign, rails) => {
+      const key = (job.meta.nets || [job.meta.net]).join("\u0001"), net = nets.get(key) || {open: 0, sum: null, lost: false};
+      net.open++; nets.set(key, net); of.set(job, {net, sign, rails});
+    };
+    for (const s of plan?.supplyJobs.values() || []) join(s.job, s.setup.voltage < 0 ? -1 : 1, [s.setup]);
+    for (const r of plan?.returnJobs || []) for (const f of r.flows || []) join(f.job, f.sign, f.rails);
+    const add = (job, res, notes) => {
+      const {net, sign, rails} = of.get(job), single = !net.sum && net.open === 1;
+      net.open--;
+      if (!res) net.lost = true;
+      if (net.lost) { net.sum = null; return null; }
+      if (job.meta.which === "return" && res.unreached.length) notes?.push(rails.map(n => n.net).join(", ") + ": part of the return current has no copper path on " + job.meta.net + " to its supply and is not counted.");
+      if (single) return res;
+      net.sum = addSolve(net.sum, job, res, sign);
+      return net.open ? null : finishSum(net.sum);
+    };
+    return {jobs: [...of.keys()], add, notes: plan?.notes || []};
+  }
+  // Copper that a solve's supply does not reach has no potential in it (NaN) and none of its current.
+  function plus(a, b, sign) { for (let k = 0; k < a.length; k++) { const v = b[k]; if (v === v) a[k] = a[k] === a[k] ? a[k] + sign * v : sign * v; } }
+  function addSolve(sum, job, res, sign) {
+    const nan = n => new Float32Array(n).fill(NaN), {chain} = res;
+    sum ||= {meta: res.meta, series: res.series, power: 0,
+      layers: res.layers.map(l => ({key: l.key, grid: l.grid && {...l.grid, u: null, j: null, jx: new Float32Array(l.grid.jx.length), jy: new Float32Array(l.grid.jy.length)}})),
+      chain: {n: chain.n, layer: chain.layer, track: chain.track, geo: chain.geo, i: nan(chain.n), ua: nan(chain.n), ub: nan(chain.n)},
+      pads: res.pads.map(p => ({u: p.u.map(() => NaN), i: 0, into: 0, sections: p.sections.map(s => ({from: s.from, to: s.to, i: NaN, ohms: 0}))}))};
+    sum.layers.forEach(({grid}, l) => { if (grid) { plus(grid.jx, res.layers[l].grid.jx, sign); plus(grid.jy, res.layers[l].grid.jy, sign); } });
+    for (const k of ["i", "ua", "ub"]) plus(sum.chain[k], chain[k], sign);
+    sum.pads.forEach((p, k) => {
+      const from = res.pads[k], t = job.pads[k].term, term = t == null ? null : res.terms[t];
+      plus(p.u, from.u, sign);
+      if (term?.reached) p.into += sign * (job.terms[t].kind === "source" ? -term.i : term.i);
+      p.sections.forEach((s, q) => { const {i, power} = from.sections[q]; if (i) s.ohms ||= power / (i * i); if (i === i) s.i = (s.i === s.i ? s.i : 0) + sign * i; });
+    });
+    return sum;
+  }
+  function finishSum(sum) {
+    for (const {grid} of sum.layers) if (grid) grid.j = grid.jx.map((x, c) => Math.hypot(x, grid.jy[c]));
+    for (const p of sum.pads) {
+      for (const s of p.sections) { s.power = s.i === s.i ? s.i * s.i * s.ohms : 0; if (Math.abs(s.i) > Math.abs(p.i)) p.i = s.i; }
+      if (p.into) sum.power += p.into * p.u[0]; // the power that enters at the pins is the heat in the copper
+    }
+    return sum;
+  }
+  // The fields of a plan, solved. With drops, the rails' reports as solveSystem gives them too.
+  function* solveCurrents(plan, {tempField, tell, drops}) {
+    const sum = currentsOf(plan), fields = [], notes = [...sum.notes], wanted = new Set(sum.jobs), got = new Map();
+    for (const j of drops ? new Set([...sum.jobs, ...plan.returnJobs.flatMap(r => r.job || [])]) : sum.jobs) {
+      yield tell(j.meta.net);
+      let res = null, error = null;
+      try { res = yield* solvePlanned(j, tempField); }
+      catch (e) { if (j.meta.which === "supply") throw e; error = e.message; } // the others' currents include this supply's
+      if (drops) got.set(j, res ? {res} : {error});
+      const field = wanted.has(j) ? sum.add(j, res, notes) : null;
+      if (field) fields.push(field);
+    }
+    const reports = drops ? finalizeSystem(plan, new Map([...plan.supplyJobs].map(([id, s]) => [id, got.get(s.job).res])), new Map(plan.returnJobs.map(r => [r.rNet, got.get(r.job)]))).rails.map(r => r.report) : [];
+    return {fields, reports, notes};
   }
 
   // All rails of a plan. A supply the solver refuses ends the run: the others' currents include its own.
@@ -1907,6 +2014,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, planRail, solveRail, prepareSystem, solveSystem, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, planRail, solveRail, prepareSystem, solveSystem, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
     worker, coreFactory: WafflePDNCore});
 })();

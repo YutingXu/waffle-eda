@@ -45,10 +45,10 @@ const capacityRules = () => { const set = WaffleRules.create(); set.list.push({i
 const RUNS = [
   ["pdn.rail", d => ({doc: d, defs, net: d.pdn.nets[0], setup: P.read(d), opts: {includeAC: true}}), 2],
   ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 6],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 18],
-  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 7],
-  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 7]
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 7],
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 24],
+  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 6],
+  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 6]
 ];
 async function check([kind, input, requests]) {
   const want = same(now(kind, input(board())));

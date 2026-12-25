@@ -212,9 +212,8 @@ globalThis.WaffleIPC2152 = (() => {
   // ---------------------------------------------------------------- PDN currents
   // Per-object currents from the PDN Analyzer setups saved with the board (doc.pdn): tracks
   // (max |I| over their pieces; wide tracks on the grid: J·w·t sampled along the centreline) and
-  // vias (barrel current). Each is the larger of two solves: of its rail alone, and of all rails together
-  // (together: true), which adds up what the rails share but takes the return points of separate supplies as
-  // one, so that a return to the second supply can show no current. Cached per board. With a journal's versions of the board and of all it
+  // vias (barrel current). Each is the larger, in size, of its rail alone (a rail can run while the others are off)
+  // and the signed sum of all rails (together: true; WafflePDN.currentsOf, as in the temperature map). Cached per board. With a journal's versions of the board and of all it
   // reads (other documents, project, library), the key is those versions with the items array and
   // defs, and a hit builds nothing. The journal is the caller's (opts.journal: the one the DRC engine
   // reads, the undo store on the main thread or the board mirror's in the DRC worker), else the undo
@@ -246,22 +245,21 @@ globalThis.WaffleIPC2152 = (() => {
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     const lost = (n, reason) => { out.failed.push({net: n.net || "(no net)", reason}); out.notes.push("PDN " + n.net + ": " + reason); };
     for (const n of setup) if (!n.net) lost(n, "Choose the power net.");
-    const plan = P.prepareSystem(doc, defs, saved, {autoUpstream: true, onFail: (n, e) => lost(n, e.message)});
-    // A rail that feeds no other and shares no return is the same job alone and together, solved once.
-    const together = [], rails = setup.flatMap(n => {
+    const plan = P.prepareSystem(doc, defs, saved, {autoUpstream: true, currents: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan);
+    // A rail that feeds no other is the same job alone and in the sum, solved once.
+    const rails = setup.flatMap(n => {
       const s = plan?.supplyJobs.get(n.id), r = plan?.returnJobs.find(x => x.rails.some(y => y.id === n.id)), feeds = s?.loads.some(l => l.derivedFrom);
       if (!s) return [];
       const alone = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } };
-      if (feeds) together.push(s.job);
-      if (r?.job && (feeds || r.rails.length > 1) && !together.includes(r.job)) together.push(r.job);
-      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (feeds || r.rails.length > 1 ? alone("return") : r.job || r.error)]}];
+      const flow = r?.flows?.find(f => f.rails.includes(s.setup));
+      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (feeds || flow?.rails.length !== 1 ? r.error || alone("return") : flow.job)]}];
     });
-    const jobs = [...rails.map(r => r.jobs), together];
+    const jobs = [...rails.map(r => r.jobs), all.jobs.filter(j => !rails.some(r => r.jobs.includes(j)))];
     const fp = stamp ? null : fingerprint([saved, out.failed, jobs]);
     if (fp && hit?.fp === fp) return hit.out;
     const entry = {stamp, items: doc.items, defs, fp, out};
     if (!setup.length) { out.notes.push("No PDN analyser setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
-    const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current * (v.together ? 1 + 1e-9 : 1)) map.set(id, v); };
+    const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current * (v.together ? 1 + 1e-6 : 1)) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
     const nets = new Set(jobs.flat().map(j => j?.meta?.net)), lines = (doc.items || []).filter(it => it.kind === "track" && nets.has(it.net) && !it.fill && Array.isArray(it.points))
       .map(({id, net, layer, width, points}) => ({id, net, layer: layer || "Top", width, points: points.map(p => [p[0], p[1]])}));
@@ -274,46 +272,52 @@ globalThis.WaffleIPC2152 = (() => {
       yield {progress: {label: j.meta.net, done: done++, total}};
       try { return yield* WaffleCopperSolver.step("pdn.solve", j); } catch (e) { return e.message; }
     };
-    let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
-    for (const {rail, jobs: list, ...set} of [...rails, {jobs: together, together: true}]) {
-      if (set.together && refused) break;
-      for (const [k, j] of list.entries()) {
-        const res = yield* solve(j);
-        if (rail && !k && typeof res === "string") { lost(rail, res); refused = true; break; }
-        if (!res || typeof res === "string") continue;
-        out.ran = true;
-        const m = res.meta, ids = m.ids, ch = res.chain;
-        out.nets.add(m.net);
-        for (let k = 0; k < ch.n; k++) {
-          const cur = Math.abs(ch.i[k]);
-          if (!(cur === cur)) continue;
-          put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net, ...set});
-        }
-        // Wide tracks (on the grid): sample J along the centreline.
-        const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
-        for (let k = 0; k < ch.n; k++) wide.add(ch.track[k]);
-        for (const it of lines) {
-          if (it.net !== m.net) continue;
-          const k = trackIndex.get(it.id) ?? -1;
-          if (k < 0 || wide.has(k)) continue;
-          const li = res.layers.findIndex(l => l.key === it.layer), g = li >= 0 ? res.layers[li].grid : null;
-          if (!g) continue;
-          const t = tMap.get(it.layer) || .035;
-          let best = 0, at = null;
-          for (let s = 1; s < it.points.length; s++) {
-            const a = it.points[s - 1], b = it.points[s], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n2 = Math.max(2, Math.ceil(L / g.h));
-            for (let q = 1; q < n2; q++) {
-              const x = a[0] + (b[0] - a[0]) * q / n2, y = a[1] + (b[1] - a[1]) * q / n2, ix = Math.floor((x - g.x0) / g.h), iy = Math.floor((y - g.y0) / g.h);
-              if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) continue;
-              const j = g.j[iy * g.nx + ix];
-              if (j > best) { best = j; at = [x, y]; }
-            }
+    const read = (res, set) => {
+      out.ran = true;
+      const m = res.meta, ids = m.ids, ch = res.chain;
+      out.nets.add(m.net);
+      for (let k = 0; k < ch.n; k++) {
+        const cur = Math.abs(ch.i[k]);
+        if (!(cur === cur)) continue;
+        put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net, ...set});
+      }
+      // Wide tracks (on the grid): sample J along the centreline.
+      const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
+      for (let k = 0; k < ch.n; k++) wide.add(ch.track[k]);
+      for (const it of lines) {
+        if (it.net !== m.net) continue;
+        const k = trackIndex.get(it.id) ?? -1;
+        if (k < 0 || wide.has(k)) continue;
+        const li = res.layers.findIndex(l => l.key === it.layer), g = li >= 0 ? res.layers[li].grid : null;
+        if (!g) continue;
+        const t = tMap.get(it.layer) || .035;
+        let best = 0, at = null;
+        for (let s = 1; s < it.points.length; s++) {
+          const a = it.points[s - 1], b = it.points[s], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n2 = Math.max(2, Math.ceil(L / g.h));
+          for (let q = 1; q < n2; q++) {
+            const x = a[0] + (b[0] - a[0]) * q / n2, y = a[1] + (b[1] - a[1]) * q / n2, ix = Math.floor((x - g.x0) / g.h), iy = Math.floor((y - g.y0) / g.h);
+            if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) continue;
+            const j = g.j[iy * g.nx + ix];
+            if (j > best) { best = j; at = [x, y]; }
           }
-          if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true, ...set});
         }
-        res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net, ...set}); });
+        if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true, ...set});
+      }
+      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net, ...set}); });
+    };
+    let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
+    const together = new Set(all.jobs);
+    for (const {rail, jobs: list} of [...rails, {jobs: jobs.at(-1)}]) {
+      if (!rail && refused) break;
+      for (const [k, j] of list.entries()) {
+        const res = yield* solve(j), ok = !!res && typeof res !== "string";
+        if (rail && !k && !ok) { lost(rail, res); refused = true; break; }
+        if (ok && rail) read(res);
+        const field = together.has(j) ? all.add(j, ok ? res : null, out.notes) : null;
+        if (field && (field !== res || !rail)) read(field, {together: true});
       }
     }
+    if (!refused) out.notes.push(...all.notes);
     pdnCache.set(doc, entry);
     return out;
   }

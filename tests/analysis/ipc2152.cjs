@@ -4,8 +4,8 @@
 // width ↔ current ↔ rise solver, via barrels, the direction of every modifier, and the
 // Current Capacity design rule (positive and negative cases, PDN-driven currents).
 const assert = require("node:assert/strict");
-for (const m of ["model", "stackup", "pcb-pours", "pdn", "rules", "ipc2152", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, U = WaffleUndoStore, MIL = .0254, UM2 = 1e6 * MIL * MIL;
+for (const m of ["model", "stackup", "pcb-pours", "pdn", "thermal", "rules", "ipc2152", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, TH = WaffleThermal, U = WaffleUndoStore, MIL = .0254, UM2 = 1e6 * MIL * MIL;
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");
 const log = s => globalThis.print ? print(s) : console.log(s);
@@ -150,7 +150,7 @@ const rules = (props, extra = {}) => {
   assert.equal(mcp.rows.length, 1); assert.equal(mcp.rows[0].id, "t1"); assert.equal(mcp.rows[0].current_basis, "pdn");
   log("PDN-driven: t1 carries " + v[0].current.actual + " A (fails), t2 0.2 A (passes); check() " + chk.summary.ms + " ms");
 }
-// ---- 6b. rails that share a track or feed each other: the larger of each rail alone and all rails together
+// ---- 6b. rails that share a track or feed each other: the larger of each rail alone and the signed sum of all rails
 {
   // Two rails between parts at x 10 and x 60, returning over one 1 mm GND track g. The second supply's return point is
   // reached by gl only, the second load's by gr. fed: the second supply is a regulator fed by 5V.
@@ -169,21 +169,78 @@ const rules = (props, extra = {}) => {
   near(two.by.g.current, 3, .01, "a track that two rails share carries both");
   assert.deepEqual([two.by.g.ok, two.by.g.together, two.violations.map(v => v.id)], [false, true, ["g"]]);
   assert.match(two.violations[0].detail, /^3\.00 A \(PDN, all rails together\) raises/);
-  assert.ok(two.by.gl.current > 1.5 && !two.by.gl.together, "the return to the second supply keeps its own rail's current, which the rails together do not show (" + two.by.gl.current + " A)");
+  assert.ok(two.by.gl.current > 1.5 && !two.by.gl.together, "the return to the second supply keeps its own rail's current, the only one there (" + two.by.gl.current + " A)");
   assert.equal(two.by.s1.together, false, "a supply that feeds no other is as it is alone");
   const fed = checked(rails(true)), iin = 1.5 * 3.3 / (.88 * 5);
   near(fed.by.in.current, iin, .01, "the track into a regulator carries its input current");
   assert.deepEqual([fed.by.s1, fed.by.in].map(r => r.together), [true, true]);
   assert.ok(fed.by.s1.current > 1.5 + iin, "and the supply before it both");
   near(fed.by.g.current, 3.05, .02, "a shared return in a cascade"); assert.equal(fed.by.g.ok, false);
-  // Solves: rails 4, and those that differ with all rails together: the shared return, and a supply that feeds another. The total is said right.
+  // Solves: rails 4, and those of the sum that are not a rail alone: a supply that feeds another, and the return of a supply with two rails. The total is said right.
   const run = (d, refuse) => { const said = []; let act = WaffleJobs.start("thermal.capacity", {doc: d, defs: defs3, opts: {source: "pdn"}}); while (act.do === "ask") { said.push(act.progress.done + "/" + act.progress.total); act = WaffleJobs.answer(act.id, act.request.id, said.length === refuse ? {error: Error("Too many cells.")} : {value: P.core.compute(act.request.input)}); } return {said, value: act.value}; }, solves = d => run(d).said;
-  assert.deepEqual(solves(rails(false)), ["0/5", "1/5", "2/5", "3/5", "4/5"]); assert.equal(solves(rails(true)).length, 6);
+  assert.deepEqual(solves(rails(false)), ["0/4", "1/4", "2/4", "3/4"], "the sum of two supplies' own returns needs no solve more"); assert.equal(solves(rails(true)).length, 6);
   const apart = rails(false); apart.pdn.nets[1].returnNet = ""; assert.equal(solves(apart).length, 3, "rails that share nothing need no more solves");
   const refused = run(rails(false), 3), g = refused.value.rows.find(r => r.id === "g"); // the second supply
   assert.deepEqual([refused.said.length, g.together, g.ok, refused.value.summary.railsNotSolved], [3, false, true, [{net: "3V3", reason: "Too many cells."}]], "a rail the solver refuses adds no current to the shared track");
+  assert.equal(run(rails(true), 3).value.rows.find(r => r.id === "s1").together, false, "nor to the supply that feeds it");
   const host = {project: () => ({documents: [rails(false)], library: [], rules: null}), board: p => p.documents[0], defsOf: () => defs3};
   assert.deepEqual(Object.fromEntries(C.headless({source: "pdn"}, host).rows.map(r => [r.id, r.pdn_rails])), {g: "together", gl: "alone", gr: "alone", s1: "alone", s2: "alone"});
+
+  // Supplies on the left (or right, side 1) of a GND trunk g, loads on the other side. By hand: the currents in g and gl are sums of 1.5 A and 1 A.
+  const bank = (list, items) => { const d = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [], pdn: null}; d.pdn = P.normalize({minPitch: .25, nets: list.map(([net, voltage, ref, load, current]) => ({net, voltage, source: {ref}, loads: [{ref: load, current}], returnNet: "GND"}))});
+    for (const [net,, ref, load] of list) for (const [r, x] of [[ref, items[ref][0]], [load, items[load][0]]]) { const y = items[r][1], old = d.items.find(i => i.ref === r); if (old) old.pinNets[3] = net; else d.items.push(place(r, x, y, {1: net, 2: "GND"})); }
+    for (const [net,, ref, load] of list) d.items.push(track("s" + net, net, 3, [items[ref], items[load]].map(([x, y], k) => [x + (k === 0 && d.items.find(i => i.ref === ref).pinNets[3] === net ? 6 : 0), y])));
+    d.items.push(...items.gnd.map(([id, width, ...points]) => track(id, "GND", width, points))); return d; };
+  const says = (d, id) => { const r = checked(d); return [+r.by[id].current.toFixed(1), r.by[id].ok, r.by[id].together]; }, notes = d => C.pdnCurrents(d, defs3).notes;
+  // Three supplies, the second and third behind one 1 mm branch gl: 3.0 A of 2.0 A allowed. With all supplies' return points tied, gl would show none.
+  const three = {J1: [10, 10], J2: [10, 22], J3: [10, 34], U1: [60, 10], U2: [60, 22], U3: [60, 34], gnd: [["g", 4, [10, 16], [60, 16]], ["gj", 4, [10, 16], [5, 16]], ["gl", 1, [5, 16], [5, 28]], ["gb", 4, [10, 28], [5, 28], [5, 40], [10, 40]], ["gr", 4, [60, 16], [65, 16], [65, 40], [60, 40]], ["gu", 4, [65, 28], [60, 28]]]};
+  const v3 = [["5V", 5, "J1", "U1", 1], ["3V3", 3.3, "J2", "U2", 1.5], ["1V8", 1.8, "J3", "U3", 1.5]], branch = checked(bank(v3, three)).by.gl;
+  near(branch.current, 3, .02, "two supplies' returns add in the branch they share"); near(branch.allowed, 2, .01, "which may carry 2 A");
+  assert.deepEqual([branch.ok, branch.together], [false, true]);
+  assert.deepEqual(says(bank(v3.slice(0, 2), three), "gl"), [1.5, true, false], "with one supply behind it, the branch is that rail's alone");
+  // Two supplies whose returns run against each other in g: none in the sum, and each rail alone still counts.
+  const against = {J1: [10, 10], U2: [10, 22], U1: [60, 10], J2: [60, 22], gnd: [["g", 1, [10, 16], [60, 16]], ["gl", 4, [10, 16], [5, 16], [5, 28], [10, 28]], ["gr", 4, [60, 16], [65, 16], [65, 28], [60, 28]]]}, pair = (v, a = 1.5) => [["5V", 5, "J1", "U1", 1.5], ["3V3", v, "J2", "U2", a]];
+  const all = d => { const saved = P.read(d), sum = P.solveCurrents(P.prepareSystem(d, defs3, saved, {currents: true}), {tell: label => label}); let step = sum.next(); while (!step.done) step = sum.next(step.value?.work ? P.core.compute(step.value.input) : undefined); return step.value; };
+  const inTrunk = f => { const g = f.layers[0].grid, x = Math.floor((35 - g.x0) / g.h); let a = 0; for (let y = Math.floor((14 - g.y0) / g.h); y < (18 - g.y0) / g.h; y++) a += g.jx[y * g.nx + x] * g.h * .035 * g.cov[y * g.nx + x] / 255; return a; };
+  assert.deepEqual(says(bank(pair(3.3), against), "g"), [1.5, true, false]);
+  near(inTrunk(all(bank(pair(3.3), against)).fields.at(-1)) + 1, 1, .001, "equal and opposite currents cancel");
+  near(Math.abs(inTrunk(all(bank(pair(3.3, 1), against)).fields.at(-1))), .5, .005, "1.5 A against 1 A leaves 0.5 A");
+  const thin = bank(pair(3.3, 1), against); thin.items.find(i => i.id === "g").width = .5; // a track narrow enough to be solved as a wire
+  near(Math.max(...all(thin).fields.at(-1).chain.i.map(Math.abs)), .5, .005, "and in a narrow track too");
+  // A rail below 0 V returns the other way: against each other becomes with each other.
+  assert.deepEqual(says(bank(pair(-3.3), against), "g"), [3, false, true]);
+  const beside = {...against, J1: [10, 10], J2: [10, 22], U1: [60, 10], U2: [60, 22]};
+  assert.deepEqual([says(bank(pair(3.3), beside), "g"), says(bank(pair(-3.3), beside), "g")], [[3, false, true], [1.5, true, false]]);
+  const bipolar = [["5V", 5, "J1", "U1", 1.5], ["N5", -5, "J1", "U2", 1]];
+  near(Math.abs(inTrunk(all(bank(bipolar, beside)).fields.at(-1))), .5, .005, "one supply with a rail on each side of 0 V");
+  // The sum itself: two rails of one supply, solved apart and added, are their solve in one, in tracks, areas, vias and heat.
+  {
+    const d = bank([["5V", 5, "J1", "U1", 1.5], ["3V3", 3.3, "J1", "U2", 1]], beside); Object.assign(d.items.find(i => i.id === "gr"), {layer: "Bottom", width: .1});
+    d.items.push(...[[60, 16], [60, 28]].map(([x, y], k) => ({id: "v" + k, kind: "via", net: "GND", x, y, diameter: .6, drill: .3})));
+    const saved = P.read(d), plan = P.prepareSystem(d, defs3, saved, {currents: true}), r = plan.returnJobs[0], whole = P.solve(r.job);
+    assert.equal(r.flows[0].job, r.job); r.flows = r.rails.map(n => ({rails: [n], job: P.job(d, defs3, n, saved, "return"), sign: 1}));
+    const sum = P.currentsOf(plan), parts = r.flows.map(f => sum.add(f.job, P.solve(f.job))), f = parts.at(-1), same = (a, b, m) => { let top = 0, off = 0; b.forEach((v, k) => { top = Math.max(top, Math.abs(v)); off = Math.max(off, Math.abs(a[k] - v)); }); assert.ok(top > 0 && off < 1e-5 * top, m + ": " + off + " of " + top); };
+    assert.equal(parts[0], null, "no field before the last solve"); near(f.power, whole.power, 1e-6, "power");
+    same(f.chain.i, whole.chain.i, "narrow tracks"); same(f.layers[0].grid.j, whole.layers[0].grid.j, "areas");
+    same(f.pads.map(x => x.i), whole.pads.map(x => x.i), "vias"); same(f.pads.flatMap(x => x.sections.map(s => s.power)), whole.pads.flatMap(x => x.sections.map(s => s.power)), "heat in vias");
+  }
+  // One supply: the return job itself, so the same answer to the last digit. No pin on the return net: said, and what is assumed.
+  for (const d of [bank(v3.slice(0, 1), three), rails(true)]) { const plan = P.prepareSystem(d, defs3, P.read(d), {autoUpstream: true, currents: true}), sum = P.currentsOf(plan), last = sum.jobs.at(-1), res = {unreached: []}; assert.ok(last === plan.returnJobs[0].job && sum.add(last, res) === res); }
+  const lost = bank(v3, three); delete lost.items.find(i => i.ref === "J3").pinNets[2];
+  assert.deepEqual(notes(lost), ["1V8: J3 has no pin on GND, so the return current is assumed to go to J1, J2."]);
+  const cut = bank(v3, three); cut.items = cut.items.filter(i => i.id !== "gl"); assert.match(notes(cut).join(), /3V3: part of the return current has no copper path on GND to its supply and is not counted\./);
+  // Heat, uncoupled and coupled (its first round is at the PDN's temperature) and from MCP: GND + supplies, in mW, from the signed sum of the rails' own returns by a separate script.
+  const heat = (d, coupled) => TH.analyze(d, defs3, {pitch: 1, includeParts: false, coupled, maxCoupledIter: 2}, {}), w = (id, width, d) => { d.items.find(i => i.id === id).width = width; d.pdn = P.normalize({...d.pdn, minPitch: .25}); return d; };
+  const trio = () => { const d = rails(false); d.outline = [[0, 0], [70, 0], [70, 45], [0, 45]]; d.items.push(place("J3", 10, 34, {1: "1V8", 2: "GND"}), place("U3", 60, 34, {1: "1V8", 2: "GND"}), track("s3", "1V8", 3, [[10, 34], [60, 34]]), track("gl3", "GND", 4, [[10, 28], [10, 40]]), track("gr3", "GND", 4, [[60, 28], [60, 40]]));
+    d.pdn = P.normalize({...d.pdn, nets: [{...d.pdn.nets[0], loads: [{ref: "U1", current: 1}]}, d.pdn.nets[1], {net: "1V8", voltage: 1.8, source: {ref: "J3"}, loads: [{ref: "U3", current: 1.5}], returnNet: "GND"}]}); d.items.find(i => i.id === "g").width = 4; return w("gl", 1, d); };
+  for (const [name, d, gnd, supplies] of [["gl 4 mm", w("gl", 4, rails(false)), 223, 36.2], ["gl 1 mm", w("gl", 1, rails(false)), 241.5, 36.2], ["gl 0.5 mm", w("gl", .5, rails(false)), 265.2, 36.2], ["three supplies", trio(), 203.6, 44.3]]) {
+    const map = heat(d), mw = 1000 * map.report.summary.pdnPower; near(mw, gnd + supplies, .002, name + ": heat with all rails on");
+    near(1000 * heat(d, true).coupled.history[0].pdnPowerW, mw, .001, name + ": the coupled map starts from the same currents");
+    const works = {"pdn.solve": P.core, "thermal.solve": TH.core()}, said = [];
+    for (let act = WaffleJobs.start("thermal.map", {doc: d, defs: defs3, setup: TH.normalize({pitch: 1})}); act.do === "ask"; act = WaffleJobs.answer(act.id, act.request.id, {value: works[act.request.work].compute(act.request.input)})) said.push(act.progress.done + 1 + "/" + act.progress.total);
+    assert.deepEqual(said, said.map((_, k) => k + 1 + "/" + (2 * d.pdn.nets.length + 1)), name + ": a solve for each rail's supply and return, one for the map, and progress counts them");
+    near(1000 * TH.headless({pitch: 1, include_pdn: true}, {project: () => ({documents: [d], library: []}), board: p => p.documents[0], defsOf: () => defs3}).summary.pdnPower, mw, .001, name + ": and so does MCP");
+  }
   log("Shared tracks: two 1.5 A rails over one GND track are checked at " + two.by.g.current.toFixed(2) + " A, a regulator's input at " + fed.by.in.current.toFixed(2) + " A");
 }
 // ---- 7. the PDN current cache is keyed on the solver input: any edit the solve sees misses it
