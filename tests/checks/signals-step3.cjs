@@ -17,7 +17,7 @@ function project() {
   A.validate(p);
   return {p, b};
 }
-const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said = m; }, act: () => {}});
+const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said = m; }, act: () => {}, watchFocus: () => () => false, afterWait: (moved, run) => run()});
 
 // ---------------------------------------------------------------- Constraint Manager: Signals and Tags
 {

@@ -165,17 +165,17 @@ module.exports = async function projectConnections(browser) {
       await p.getByRole("button", {name:"Continue to editor", exact:true}).click();
       return p;
     }
-    // In the default profile (Links enabled), Properties › Links mounts a collapsed disclosure so
-    // the Links stack and WaffleDesignQueryRecord stay unloaded at cold start until expanded or selected.
+    // In the default profile (Links enabled), Properties › Links mounts a collapsed disclosure so the Links stack
+    // stays unloaded at cold start until expanded or selected. (A visible sheet itself loads
+    // WaffleDesignQueryRecord, through WaffleConnectionPreview and WaffleLiveSchematic.)
     const cold = await fresh();
     try {
       await cold.locator("#inspector .intel-links").waitFor();
       assert.deepEqual(await cold.evaluate(() => ({
         open: !!document.querySelector("#inspector .intel-links")?.open,
-        queryRecord: !!globalThis.WaffleDesignQueryRecord,
         linksUi: !!globalThis.WaffleLinksUI,
         linksDesktop: !!globalThis.WaffleLinksDesktop
-      })), {open:false, queryRecord:false, linksUi:false, linksDesktop:false});
+      })), {open:false, linksUi:false, linksDesktop:false});
       const initial = await cold.evaluate(async () => {
         const h = WaffleNavHost, project = Waffle.project("First schematic edit");
         project.documents = [project.documents[0]];
@@ -237,9 +237,12 @@ module.exports = async function projectConnections(browser) {
       assert.deepEqual(await raced.evaluate(async () => {
         const standIn = document.querySelector("#inspector .intel-links"), cold = !globalThis.WaffleLinksUI;
         window.racedStandIn = standIn;
-        // This listener runs after the stand-in's own, in the same task, before links-ui can load.
-        standIn.addEventListener("toggle", () => { standIn.open = false; }, {once:true});
+        // Its toggle listener starts the load; the collapse follows in the same task, before links-ui can load or
+        // Properties can be rebuilt.
         standIn.open = true;
+        standIn.dispatchEvent(new Event("toggle"));
+        standIn.open = false;
+        WaffleNavHost.inspect(); // a rebuild before the collapse's own toggle event
         await WaffleIntelUI.view("links");
         return {cold};
       }), {cold:true});
@@ -263,18 +266,13 @@ module.exports = async function projectConnections(browser) {
         return {open:section.open, busy:!!section.querySelector("[aria-busy]"), desktop:!!globalThis.WaffleLinksDesktop};
       }), {open:false, busy:false, desktop:false});
       // Expanding Links in #inspector when WaffleLinksDesktop fails clears aria-busy, renders a danger notice,
-      // and collapsing + re-expanding retries and succeeds.
+      // and collapsing + re-expanding retries and succeeds. The load fails until the notice has been seen:
+      // Properties can be rebuilt meanwhile, and the new section then loads again.
       await raced.evaluate(() => {
         const realLazy = globalThis.WaffleLazy;
-        let failed = false;
-        globalThis.WaffleLazy = {...realLazy, need(name) {
-          if (name === "WaffleLinksDesktop" && !failed) {
-            failed = true;
-            globalThis.WaffleLazy = realLazy;
-            return Promise.reject(Error("Links desktop unavailable"));
-          }
-          return realLazy.need(name);
-        }};
+        window.restoreLazy = () => { globalThis.WaffleLazy = realLazy; };
+        globalThis.WaffleLazy = {...realLazy, need: name => name === "WaffleLinksDesktop" ?
+          Promise.reject(Error("Links desktop unavailable")) : realLazy.need(name)};
       });
       const summary = raced.locator("#inspector .intel-links > summary");
       await summary.click();
@@ -285,12 +283,34 @@ module.exports = async function projectConnections(browser) {
       }), {open:true, busy:false, desktop:false});
       await summary.click();
       await raced.waitForFunction(() => !document.querySelector("#inspector .intel-links")?.open);
+      await raced.evaluate(() => window.restoreLazy());
       await summary.click();
       await raced.waitForFunction(() => {
         const section = document.querySelector("#inspector .intel-links");
         return !!globalThis.WaffleLinksDesktop && !!section?.open && !section.querySelector("[aria-busy]") && !section.querySelector(".ui-notice");
       });
       assert.ok(await raced.locator("#inspector .intel-links .ui-empty, #inspector .intel-links .ui-section").count() > 0);
+      // A section fades out after a real click. Properties rebuilt meanwhile keeps it closed: Links, and a section of
+      // the inspector's own.
+      for (const kind of [".intel-links", "[data-disclosure-key]"]) {
+        const section = raced.locator("#inspector details" + kind).first();
+        if (!await section.evaluate(n => n.open)) await section.locator(":scope > summary").click();
+        await raced.waitForFunction(kind => document.querySelector("#inspector details" + kind + "[open]:not(.ui-detail-closing)"), kind);
+        await section.evaluate(n => n.querySelector("summary").addEventListener("click", () => setTimeout(() => {
+          window.closedSection = {node:n, fading:n.open && n.classList.contains("ui-detail-closing")};
+          WaffleNavHost.inspect();
+        }), {once:true}));
+        await section.locator(":scope > summary").click();
+        await raced.waitForFunction(kind => {
+          const now = document.querySelector("#inspector details" + kind);
+          return !!window.closedSection && !!now && now !== window.closedSection.node;
+        }, kind);
+        assert.deepEqual(await raced.evaluate(kind => {
+          const {fading} = window.closedSection;
+          delete window.closedSection;
+          return {fading, open:document.querySelector("#inspector details" + kind).open};
+        }, kind), {fading:true, open:false}, kind + " closed with a click stays closed when Properties is rebuilt during the fade");
+      }
     } finally {await raced.close();}
     // Loading WaffleLinksUI via assist.open-link on cold start must not auto-expand Links on the next
     // unselected inspector rebuild, and submitting an empty URL in Open Waffle Link must load

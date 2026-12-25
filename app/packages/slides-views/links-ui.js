@@ -39,11 +39,11 @@ globalThis.WaffleLinksUI = (() => {
     U.probe({url:G.WaffleLinks.format({projectId, objectId, ...(fragment && {fragment})})}, {focus:false});
 
   // ------------------------------------------------------------------ Properties section
-  // The section matches the inspector's own disclosures and stays open unless the user closes it.
-  let closed = false;
+  // The section matches the inspector's own disclosures and stays open unless the user closes it. A new one takes the
+  // state of the one it replaces from the element: its toggle event comes after the click, and may not come at all
+  // once Properties has been rebuilt.
   async function inspect(inspector, {open} = {}) {
     if (!U.enabled("links")) return;
-    if (typeof open === "boolean") closed = !open;
     const h = host(), project = h.project(), selection = h.selection();
     const subject = selection.length === 1 ? selection[0] : null;
     const token = ++version;
@@ -54,7 +54,7 @@ globalThis.WaffleLinksUI = (() => {
     const collapse = K.el("div", "ui-collapse"), content = K.el("div", "ui-collapse-content"), body = K.el("div", "inspector-disclosure-body");
     summary.dataset.t = "Links";
     content.append(body); collapse.append(content); details.append(summary, collapse);
-    details.open = !closed;
+    details.open = open ?? (!section || G.WaffleUI.disclosed(section));
     let populated = false, wasOpen = details.open;
     const done = (...nodes) => { if (token !== version || !details.isConnected) return; body.replaceChildren(...nodes.filter(Boolean)); body.removeAttribute("aria-busy"); };
     const populate = async () => {
@@ -98,7 +98,6 @@ globalThis.WaffleLinksUI = (() => {
     details.addEventListener("toggle", () => {
       if (!details.isConnected || details.open === wasOpen) return;
       wasOpen = details.open;
-      closed = !details.open;
       if (details.open) void populate();
     });
     section = details;

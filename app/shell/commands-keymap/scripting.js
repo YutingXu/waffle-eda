@@ -352,17 +352,17 @@ return parts.length + " rows";`}
     if (!edit) throw Error("Saving into the project needs the editor.");
     edit(fn, touched);
   }
-  function toggle(force) {
+  function toggle(force, focusMoved) {
     if (!doc) return false;
     // The console is built from the UI kit (lazy, usually prefetched at idle): the first open may wait for it.
-    if (!panel && !globalThis.WaffleUIKit) { globalThis.WaffleLazy?.need("WaffleUIKit").then(() => toggle(force)); return force !== false; }
+    if (!panel && !globalThis.WaffleUIKit) { globalThis.WaffleLazy?.need("WaffleUIKit").then(() => toggle(force, focusMoved)); return force !== false; }
     panel ??= build(globalThis.WaffleUIKit);
     const open = typeof force === "boolean" ? force : panel.root.hidden;
     panel.root.hidden = !open;
     doc.body.classList.toggle("script-console-open", open);
     globalThis.WaffleNavCommon?.setChecked?.("scripting-console", open);
     for (const n of doc.querySelectorAll('[data-action="scripting-console"]:not([data-checkable])')) n.setAttribute("aria-pressed", String(open));
-    if (open) { panel.fillScripts(); panel.area.focus(); }
+    if (open) { panel.fillScripts(); if (!focusMoved?.()) panel.area.focus(); }
     return open;
   }
   // The editor (or a test page) connects saving-to-project here.

@@ -124,6 +124,7 @@ globalThis.WaffleSelectionMemory = (() => {
   // Open: shown and in the page (a card whose pane went away is closed).
   const isOpen = () => !!panel && panel.isConnected && !panel.hidden;
   async function show(on = !isOpen()) {
+    const focusMoved = host()?.watchFocus?.();
     if (on) K ??= await WaffleLazy.need("WaffleUIKit");
     if (on && !panel) build();
     if (panel) {
@@ -133,7 +134,7 @@ globalThis.WaffleSelectionMemory = (() => {
       else panel.hidden = !on;
     }
     globalThis.WaffleNavCommon?.setChecked?.("selection-memory", !!on);
-    if (on) { chosen = null; render(); WafflePaneHost.placeCard(panel); (panel.querySelector(".ui-row button") || panel.querySelector(".ui-close"))?.focus({preventScroll: true}); }
+    if (on) { chosen = null; render(); WafflePaneHost.placeCard(panel); if (!focusMoved?.()) (panel.querySelector(".ui-row button") || panel.querySelector(".ui-close"))?.focus({preventScroll: true}); }
     else host()?.canvas?.()?.focus?.();
   }
 

@@ -226,7 +226,7 @@ require("../support/async-suite.cjs")(async () => {
   let active = source, selected = board, revision = 0, resume, opens = 0;
   for (const mod of ["revision-record.js", "project-session.js", "gerber-parse.js"])
     new Function("globalThis", fs.readFileSync(appFile(mod), "utf8"))(sandbox);
-  sandbox.WaffleNavHost = {project:()=>active, doc:()=>selected, authoredRevision:()=>revision};
+  sandbox.WaffleNavHost = {project:()=>active, doc:()=>selected, authoredRevision:()=>revision, watchFocus:()=>()=>false};
   sandbox.WaffleLazy = {need:()=>new Promise(resolve=>{resume=resolve;})};
   sandbox.WaffleDocViews = {open(){opens++;}};
   const overlay = sandbox.WaffleGerberOverlay;

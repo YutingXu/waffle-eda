@@ -2887,7 +2887,7 @@ globalThis.WaffleSchChannels = (() => {
   async function openDialog(seedIdsOverride) {
     if (!HOST) return;
     let doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
-    const cmd = WaffleProjectSession.command(HOST, {live: true});
+    const cmd = WaffleProjectSession.command(HOST, {live: true}), focusMoved = HOST.watchFocus();
     if (!doc || doc.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
 
     const seedIds = seedIdsOverride || HOST.selection?.() || [];
@@ -3141,6 +3141,7 @@ globalThis.WaffleSchChannels = (() => {
     watchCard(card);
     if (session.plan && !inFreeArea(session.plan.bounds)) fitBeside(session.plan.bounds);
     G.WaffleSurfaceMotion?.popover?.(card, true);
+    if (focusMoved()) return;
     countStepper.input.focus({preventScroll: true});
     countStepper.input.select();
   }

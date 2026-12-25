@@ -122,7 +122,8 @@ globalThis.WaffleCommandBar = (() => {
   // A small floating tool (WaffleShell.openTool): its dock tab is its title and closes it. The Command field's help
   // line is the syntax; a preview, a result or an error takes its place while there is one.
   const HINT = "x X Y · ix DX · iy DY · done · oops · cancel";
-  function build(K, ctx) {
+  function build(ctx) {
+    const K = G.WaffleUIKit;
     input = K.field({label: "Command"}); input.classList.add("cmdbar-input"); input.autocomplete = "off"; input.spellcheck = false;
     const row = K.propRow("Command", input, {help: HINT});
     note = row.querySelector(".ui-prop-help"); note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
@@ -130,7 +131,7 @@ globalThis.WaffleCommandBar = (() => {
     let timer, controller, closed = false;
     stop = () => { clearTimeout(timer); controller?.abort(); controller = null; };
     async function interpret(apply) {
-      stop(); const h = host(), text = input.value, job = controller = new AbortController();
+      stop(); const h = host(), text = input.value, focusMoved = h.watchFocus?.(), job = controller = new AbortController();
       try {
         const result = await parseExpressions(text, h.units?.() || "mm", {host: h, project: h.project?.(), signal: job.signal});
         if (job.signal.aborted || closed || input.value !== text) return;
@@ -142,7 +143,7 @@ globalThis.WaffleCommandBar = (() => {
         input.removeAttribute("aria-invalid"); delete input.dataset.errorStart; delete input.dataset.errorEnd;
         if (!apply) { say(result.v?.map(v => G.Waffle.units.format(v, h.units?.() || "mm")).join(", ")); return; }
         if (text) { history = [...history.filter(v => v !== text), text].slice(-30); at = history.length; }
-        say(execute(result, h)); input.value = ""; if (!closed) input.focus();
+        const stay = !focusMoved?.(); say(execute(result, h)); input.value = ""; if (!closed && stay) input.focus();
       } catch (err) { if (err.name !== "AbortError") say(err.message, true); }
     }
     input.addEventListener("input", () => { stop(); if (input.value.trim() && G.WaffleNumericFields?.presentationEnabled()) timer = setTimeout(() => interpret(false), 60); else say(""); });
@@ -165,14 +166,11 @@ globalThis.WaffleCommandBar = (() => {
     if (!input.value && h && active(h)) input.value = "x ";
     input.focus(); input.select();
   }
-  async function show() {
+  function show() {
     if (typeof document === "undefined") return null;
-    const K = await G.WaffleLazy.need("WaffleUIKit");
-    const handle = await G.WaffleShell.openTool({id: "coordinate-entry", title: "Coordinate entry", scope: "any", defaultHost: "float",
+    return G.WaffleShell.openTool({id: "coordinate-entry", title: "Coordinate entry", scope: "any", defaultHost: "float",
       isCurrent: G.WaffleProjectSession.command(host(), {live: true}).isCurrent,
-      defaultSize: {w: 560, h: 140}, minSize: {w: 320, h: 140}, labelWidth: 120, build: ctx => build(K, ctx), onReuse: focusField, onClose: () => teardown?.()});
-    focusField();
-    return handle;
+      defaultSize: {w: 560, h: 140}, minSize: {w: 320, h: 140}, labelWidth: 120, build, focus: focusField, onClose: () => teardown?.()});
   }
   function hide() { G.WaffleToolSurface?.get("coordinate-entry")?.close(); }
   function attach(h) {
