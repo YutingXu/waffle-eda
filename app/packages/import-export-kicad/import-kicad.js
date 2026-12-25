@@ -1585,9 +1585,7 @@ globalThis.WaffleKiCadImport = (() => {
     const hasPaper = !!(doc.sheet?.size || doc.schDrawing);
     if (hasPaper) doc.sheetOrigin = "top-left";
     if (paper) audit?.record("page-setting", hasPaper ? (paperNotes.length ? "approximated" : "kept") : "dropped",paper,null,paperNotes.join(" ") || undefined);
-    const libs = new Map();
-    for (const s of all(one(t, "lib_symbols"), "symbol")) libs.set(String(s[1]), s);
-    const instances = new Map();
+    const libs = new Map(all(libNodes, "symbol").map(s => [String(s[1]), s])), instances = new Map();
     for (const p of all(one(t, "symbol_instances"), "path")) {
       const path = String(p[1]), cut = path.lastIndexOf("/"), uuid = path.slice(cut + 1);
       if (!instances.has(uuid)) instances.set(uuid, []);
@@ -1596,7 +1594,7 @@ globalThis.WaffleKiCadImport = (() => {
     const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map(), powerPins = new Map();
     let multiUnit = false;
     function readSheetItem(k, loss) {
-      const head = k[0];
+      const head = k[0], add = (kind, fields) => doc.items.push({id: A.id(), ...sourceIdentity(k), kind, ...fields});
       if (head === "symbol") {
         const libId = String(val(k, "lib_name") ?? val(k, "lib_id") ?? ""), lib = libs.get(libId) || libs.get(String(val(k, "lib_id")));
         if (!lib) { loss?.("part", "The placed symbol has no embedded library geometry."); notes.add("Symbols without embedded library geometry omitted"); return; }
@@ -1630,14 +1628,14 @@ globalThis.WaffleKiCadImport = (() => {
           if (scope?.[1] === "local") {
             const reason = "Local power symbols import as net labels, which stay on their sheet as KiCad's do";
             loss?.("power", reason + "."); notes.add(reason);
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
+            add("netlabel", {x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
             return;
           }
           loss?.("power", "The source symbol is drawn with a native power-port style.");
           const pstyle = powerStyle(libId, value), base = pstyle === "bar" ? 1 : 3;
           // Rotate the symbol's direction, then mirror it (x: up and down swap, y: left and right).
           const turned = ((base + Math.round(ka / 90)) % 4 + 4) % 4;
-          doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "power", x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
+          add("power", {x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
             direction: my < 0 ? (4 - turned) % 4 : mirror === "y" ? (6 - turned) % 4 : turned, showName: !hidden(fields.Value || [])});
           return;
         }
@@ -1673,30 +1671,29 @@ globalThis.WaffleKiCadImport = (() => {
         if (wires.length) notes.add("Hidden power pins joined their implicit global nets through zero-length named wires");
       } else if (head === "wire" || head === "bus") {
         const p = pts(k).map(P);
-        if (p.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: head, points: p});
-      } else if (head === "junction") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "junction", x: p[0], y: p[1]}); }
-      else if (head === "no_connect") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "noerc", x: p[0], y: p[1]}); }
+        if (p.length >= 2) add(head, {points: p});
+      } else if (head === "junction" || head === "no_connect") add(SCHEMATIC_KINDS.get(head), pointXY(xy(k, "at")));
       else if (head === "bus_entry") {
         const p = xy(k, "at"), s = xy(k, "size") || [2.54, 2.54], size = Math.hypot(s[0], s[1]) / Math.SQRT2;
-        if (size > 0) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "busentry", x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
+        if (size > 0) add("busentry", {x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
       } else if (head === "label" || head === "global_label" || head === "hierarchical_label") {
         const at = one(k, "at"), x = num(at?.[1]), y = num(at?.[2]), angle = r4(norm(-num(at?.[3]))), textV = unescape(k[1]);
         if (!textV) return;
         const classes = netClassFields(k), bus = !!globalThis.WaffleSchObjects?.isBus?.(textV), netClass = classes.length && !bus ? {netClass: classes.join(",")} : {};
         if (classes.length && bus) notes.add("Net classes set on bus labels are not kept (" + textV + ": " + classes.join(", ") + ")");
-        if (head === "label") doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x, y, text: textV, angle, ...netClass});
+        if (head === "label") add("netlabel", {x, y, text: textV, angle, ...netClass});
         else {
           const shape = val(k, "shape"), io = Object.hasOwn(LABEL_IO, shape) ? LABEL_IO[shape] : "unspecified";
           if (head === "global_label") {
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
+            add("offsheet", {x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
             const loss = globalShapeLoss(shape);
             if (loss) notes.add(loss);
-          } else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "port", x, y, text: textV, io, angle, ...netClass});
+          } else add("port", {x, y, text: textV, io, angle, ...netClass});
         }
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || !k[1]) return;
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
+        add("label", {x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
       } else if (head === "text_box") {
         const at = xy(k, "at") || xy(k, "start"), size = xy(k, "size");
         if (at && size && size[0] > 0 && size[1] > 0) doc.items.push({id: A.id(), kind: "textframe", x: at[0], y: at[1], w: size[0], h: size[1], text: plain(k[1])});
@@ -1707,7 +1704,7 @@ globalThis.WaffleKiCadImport = (() => {
         else if (head === "rectangle") { const a = xy(k, "start"), b = xy(k, "end"); p = [a, [b[0], a[1]], b, [a[0], b[1]], a]; }
         else if (head === "circle") p = G().circlePoints(xy(k, "center"), num(val(k, "radius"), 1));
         else { const through = {a: xy(k, "start"), m: xy(k, "mid"), b: xy(k, "end")}; p = G().arc3(through.a, through.m, through.b); exact = drawnArc(through); }
-        if (p?.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "graphic", points: p.map(P), ...exact, width: strokeWidth(k)});
+        if (p?.length >= 2) add("graphic", {points: p.map(P), ...exact, width: strokeWidth(k)});
       } else if (head === "sheet") {
         const at = xy(k, "at"), size = xy(k, "size");
         if (!at || !size) return;
@@ -1726,7 +1723,7 @@ globalThis.WaffleKiCadImport = (() => {
             audit.record("sheet-entry", reason ? "approximated" : "kept", p, entries.at(-1), reason);
           }
         }
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
+        add("sheetsymbol", {x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
       } else if (head === "image") {
         const data=one(k,"data"),center=xy(k,"at"),scale=num(val(k,"scale"),1);
         const encoded=data?.slice(1).join("")||"";
