@@ -173,6 +173,8 @@ class DiffDesigns(unittest.TestCase):
         added = subprocess.run([str(TOOL), "/dev/null", str(self.board), "--format", "markdown", "--exit-zero"], capture_output=True, text=True, timeout=120)
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added", added.stdout)
+        text = subprocess.run([str(TOOL), "/dev/null", str(self.board)], capture_output=True, text=True, timeout=120)
+        self.assertIn("\n  NOTE  The schematic netlists come from different sources", text.stdout, "the text report prints the warnings")
         refs = subprocess.run([str(TOOL), "--project", str(self.board), "--before", "HEAD~1", "--after", "HEAD", "--format", "json"], capture_output=True, text=True, timeout=120)
         self.assertEqual(refs.returncode, 1, refs.stderr)
         self.assertEqual(json.loads(refs.stdout)["changes"][0]["kind"], "pin.swapped")

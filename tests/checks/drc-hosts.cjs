@@ -178,8 +178,14 @@ require("../support/async-suite.cjs")(async () => {
     for (const name of WaffleDRCPours.NEEDS) for (const check of [WaffleDRCPours.verify, (...a) => WaffleDRCPours.session().steps(...a).next()])
       assert.throws(() => without(name, () => check(board, defs, rules, {project: after})), {message: "Poured copper cannot be checked: " + name + " is not loaded."});
     const {changes, stats} = without("WaffleNetTies", () => WaffleDiff.compare(before, after, {drc: true}));
+    const failed = ["The design rule check failed for 5 boards: their violations are not compared."];
     assert.equal(changes.filter(c => c.category === "drc").length, 0);
-    assert.deepEqual(stats.warnings, ["The design rule check failed for 5 boards: their violations are not compared."]);
+    assert.deepEqual(stats.warnings, failed);
+    // (without the rules a project's rule book cannot be validated either)
+    assert.deepEqual(without("WaffleRules", () => WaffleDiff.compare(before, after, {drc: true, validate: false})).stats.warnings, failed);
+    // A page whose rules came without the check of poured copper. (CommonJS loads it with the rules.)
+    const G = host(page("WaffleRules", "WaffleDesignQuery").filter(f => !f.endsWith("/drc-pours.js")));
+    assert.throws(() => found(after, G), {message: "The check of poured copper is not loaded."});
   });
   console.log("PASS " + passed + " tests: every host checks poured copper as Manual DRC does");
 });

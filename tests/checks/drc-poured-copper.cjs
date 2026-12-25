@@ -511,7 +511,7 @@ test("of thousands of regions only those near each other are compared, and a ref
 });
 
 require("../support/async-suite.cjs")(async () => {
-  for (const m of ["design-query", "query-service", "diff", "diff-model", "drc-fixes", "drc-inspector", "fab-presets", "fab-profiles", "merge-ui"]) require(appFile(m + ".js"));
+  for (const m of ["design-query", "query-service", "diff", "diff-model", "diff-export", "drc-fixes", "drc-inspector", "fab-presets", "fab-profiles", "merge-ui"]) require(appFile(m + ".js"));
   test("the preview of a Clearance rule lists what poured copper breaks", () => {
     const b = later(), rule = book(b).list.find(r => r.type === "clearance");
     const {violations} = WaffleQueryService.applicability(rule.id, {project: b.p, documentId: b.d.id, enabled: true});
@@ -555,7 +555,20 @@ require("../support/async-suite.cjs")(async () => {
   const {added, fixed} = await model.drcDelta();
   assert.deepEqual([added.map(v => v.type).sort(), fixed], [["clearance", "pourClearance", "short"], []]);
   console.log("ok - the comparison of two designs lists what poured copper newly breaks");
+  // A board whose check fails is named where the comparison and its reports give the counts, and has none.
+  const ties = globalThis.WaffleNetTies;
+  delete globalThis.WaffleNetTies;
+  let failed;
+  try { failed = await model.drcDelta(); } finally { globalThis.WaffleNetTies = ties; }
+  assert.deepEqual(failed, {added: [], fixed: [], boards: 0, skipped: [], failed: [b.d.name]});
+  const left = " (check failed: " + b.d.name + ")";
+  assert.equal(WaffleDiffExport.lines({model}).drc.left, left);
+  // (without the change list, whose pictures need a page)
+  let report;
+  await WaffleDiffExport.html({model: Object.create(model, {changes: {value: []}})}, {project: () => b.p, exportFile: (name, text) => { report = text; }});
+  assert.ok(report.includes("<p>0 new · 0 fixed" + left + "</p>"), "the exported page names the board");
+  console.log("ok - the comparison of two designs names the boards whose check failed");
   assert.equal((await WaffleMergeUI.checks(b.p)).drc, 3);
   console.log("ok - a merge counts what poured copper breaks");
-  console.log(passed + 2 + " poured copper tests passed");
+  console.log(passed + 3 + " poured copper tests passed");
 });
