@@ -124,12 +124,13 @@ def main():
             os.environ[key] = str(Path(folder) / key.lower())
             os.mkdir(os.environ[key])
         probe = ThumbButtons(Path(folder), waffle)
+        sys.excepthook = probe.callback_failed
         driver = threading.Thread(target=probe.run, daemon=True)
         GLib.idle_add(lambda: driver.start() or False)
         sys.argv = ["waffle"]
         code = waffle.main()
         driver.join(10)
-    return 0 if code == 0 and probe.ok else 1
+    return 0 if code == 0 and probe.ok and not probe.callback_errors else 1
 
 
 if __name__ == "__main__":
