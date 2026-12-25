@@ -19,7 +19,7 @@ globalThis.WaffleTrace = (() => {
       const value = clock && Object.hasOwn(clock, "__waffleDiagnosticsNow") ? Reflect.get(clock, "__waffleDiagnosticsNow")?.()
         : clock?.now?.() ?? Date.now();
       if (Number.isFinite(value) && value >= 0) return value;
-    } catch { /* no clock */ }
+    } catch { /* silent: probe (without a clock a span has no times) */ }
     return NaN;
   }
   // An app package is one plain word. A manifest's id (publisher.name) could be private, so it is not kept.
@@ -101,7 +101,7 @@ globalThis.WaffleTrace = (() => {
       for (const s of spans) for (const [name, n] of Object.entries(s.counts)) counts[name] = (counts[name] || 0) + n;
       const line = [what + (spans.length > 1 ? " x" + spans.length : ""), span.outcome || "open",
         ...(span.ended ? [round(Math.max(...spans.map(s => s.ended - s.at)))] : []),
-        ...(steps ? ["held " + round(sum("held")) + (steps > spans.length ? " in " + steps + " steps, longest " + round(Math.max(...spans.map(s => s.longest))) : "")] : []),
+        ...(steps ? ["held " + round(sum("held")) + (steps > spans.length ? ", steps " + steps + ", longest " + round(Math.max(...spans.map(s => s.longest))) : "")] : []),
         ...Object.entries(counts).map(([name, n]) => name + " " + n)].join(", ");
       return [indent + line, ...lines(spans.flatMap(s => under.get(s.id) || []), indent + "  ", under)];
     });

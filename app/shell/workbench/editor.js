@@ -605,14 +605,16 @@
   function persist(){return folder()?.flushDrafts() ?? globalThis.WaffleAutosave?.flush();}
   const mirrorWorkspace=()=>globalThis.WaffleProjectWindowClient?.isMirror() ? globalThis.WaffleProjectWindowClient : null;
   function forwardMirror(kind,data){return mirrorWorkspace().forward(kind,data).catch(e=>{info(e.message);return false;});}
+  // Null unless someone records. carry: what fn asks for later, after a wait, still belongs to the work that runs now.
+  const recorder=()=>globalThis.WaffleDiagnostics?.performance, carry=fn=>recorder()?.carry(fn)??fn;
   function change(options){
-    const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit",options?.source??"");
+    const span=recorder()?.begin("editor","edit",options?.source??"");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
   // What a frame shows was asked for by the last command or edit that asked for it.
-  let frameCause=null;
-  const byFrame=fn=>(...a)=>frameCause?frameCause(fn,...a):fn(...a);
-  function askFrame(){const P=globalThis.WaffleDiagnostics?.performance;if(P&&globalThis.WaffleTrace.current)frameCause=P.carry((fn,...a)=>fn(...a));else if(!frame&&!viewFrame)frameCause=null;}
+  const call=(fn,...a)=>fn(...a), byFrame=fn=>(...a)=>frameCause(fn,...a);
+  let frameCause=call;
+  function askFrame(){const cause=carry(call);if(cause!==call||!frame&&!viewFrame)frameCause=cause;}
   function advanceRevision(authored=true){
     revision++;
     if(authored)authoredRevision++;
@@ -1540,7 +1542,7 @@
     if(paints)apart(measurePanes);
     inViewsFrame=true;
     try{flushChrome();}finally{inViewsFrame=false;}
-    if(frame===PAINT_AFTER_VIEWS)queueMicrotask((globalThis.WaffleDiagnostics?.performance?.carry??(f=>f))(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);}));
+    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(carry(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);}));
   }
   function chromeLater(reuseOverview){
     // (An edit and a change of selection in one task: the panel is asked as for the selection.)
@@ -2559,7 +2561,7 @@
       if(wanted)takeBack(a);
       return runs;
     };
-    (names.then?names:L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names)).then((globalThis.WaffleDiagnostics?.performance?.carry??(f=>f))(()=>{
+    (names.then?names:L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names)).then(carry(()=>{
       attachExtensions();
       if(!take())return;
       replaying=wait;wait.live=liveTool();
@@ -2715,7 +2717,7 @@
       if(!lazyGate(a,act))navActions.get(a)?.();
       return;
     }
-    const perf=globalThis.WaffleDiagnostics?.performance;
+    const perf=recorder();
     const component=perf&&globalThis.WaffleLazy?.diagnosticAction?.(a,in3D(activePane)?"3d":doc()?.kind);
     const span=component&&perf.begin(component,"command",a);
     // Command spans measure dispatch only. Promises and queued work retain their owners.

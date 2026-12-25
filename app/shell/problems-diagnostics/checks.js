@@ -407,7 +407,9 @@ globalThis.WaffleChecks = (() => {
     const clients = new Map();
     // edits: the number of edits seen (each task and timer notes it when it is made).
     let host = null, project = null, attached = false, edits = 0;
-    const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn;
+    // In the trace a check belongs to the edit it is for: byEdit runs what the last edit's plan asks for, until it is planned.
+    const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn, call = (fn, ...a) => fn(...a);
+    let byEdit = call;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -621,11 +623,10 @@ globalThis.WaffleChecks = (() => {
       // edit (painted with it, not in a frame of their own). The edits made after it and before the next frame
       // are planned once, in that frame: one check request carries them all, and at most one leaves between two
       // frames.
-      let owed = false, sent = false, post = null, edited = false, planner = null; // edited: an owed change is more than a landed refill
+      let owed = false, sent = false, post = null, edited = false; // edited: an owed change is more than a landed refill
       // (In a task of its own, a failure is reported as a listener's is, not thrown.)
-      const planEdits = () => (planner || planNow)();
+      const planEdits = () => { const by = byEdit; byEdit = call; by(planNow); };
       const planNow = () => {
-        planner = null;
         if (!owed) return;
         const refill = !edited;
         owed = edited = false; sent = true;
@@ -633,7 +634,7 @@ globalThis.WaffleChecks = (() => {
         catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", detail => {
-        edits++; planner = carry(planNow);
+        edits++; byEdit = carry(call);
         if (detail?.source !== "pours") edited = true;
         if (owed) return;
         owed = true;
@@ -670,7 +671,7 @@ globalThis.WaffleChecks = (() => {
       // The delayed heavier pass in Efficiency mode is optional after the ordinary pass.
       return c?.enabled?.() !== false && !!(c?.timer?.docs.includes(d) || task?.d === d && !task.o.heavy);
     }
-    return Object.freeze({WAIT, attach, client, plan, queue: (id, d, phase, o) => { const c = clients.get(id); if (c && host) queue(c, d, phase || "idle", o); }, cancel, resume, pending,
+    return Object.freeze({WAIT, attach, client, plan: (id, o) => byEdit(plan, id, o), queue: (id, d, phase, o) => { const c = clients.get(id); if (c && host) queue(c, d, phase || "idle", o); }, cancel, resume, pending,
       host: () => host, clients: () => [...clients.keys()], running: id => [...(id ? [clients.get(id)] : clients.values())].some(c => c && [...c.tasks.values()].some(k => k.it && !k.done)),
       // armed: clients with a debounce or Efficiency-mode heavy timer still to fire (perf probes wait for none).
       stats: () => ({...stats, last: {...stats.last}, armed: [...clients.values()].filter(c => c.timer || c.heavyTimer).map(c => c.id)}), reset() { cancel(); clients.clear(); host = project = null; attached = false; }});
