@@ -22,6 +22,8 @@ globalThis.WaffleSexpr = (() => {
     while (i > 0) { const c = text.charCodeAt(--i); if (c === 10) return true; if (c > 32) return false; }
     return true;
   }
+  // A part of a text keeps the whole text in memory. A longer word is a copy (engines copy the short ones).
+  const own = word => word.length > 12 ? (" " + word).slice(1) : word;
   function parse(text) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
     // values: the members of every open list, each from its place in starts. A closed list is cut out of it at its
@@ -61,7 +63,7 @@ globalThis.WaffleSexpr = (() => {
           while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }
           s += text.slice(j, k); j = k;
         }
-        values[size++] = s; i = j + 1;
+        values[size++] = own(s); i = j + 1;
       } else {
         let j = i, hash = 0;
         while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; hash = Math.imul(hash, 31) + x | 0; j++; }
@@ -70,9 +72,9 @@ globalThis.WaffleSexpr = (() => {
         if (word.length !== j - i || !text.startsWith(word, i)) {
           word = text.slice(i, j);
           if (word === "<<<<<<<" || word === ">>>>>>>") throw Error(CONFLICT);
-          if (j - i < 24) words[slot] = word;
+          if (j - i < 13) words[slot] = word;
         }
-        values[size++] = word; i = j;
+        values[size++] = own(word); i = j;
       }
     }
     if (starts.length) throw Error("Unbalanced parentheses: the file is truncated.");
