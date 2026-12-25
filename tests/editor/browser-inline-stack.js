@@ -4,7 +4,7 @@
 // Properties do: template, span, pad stack mode and lands, drill, IPC-4761 protection, the mask on each
 // side, via-in-pad and back-drill. Nothing needs the Via Stack dialog, which stays as Cross-section… for
 // the drawing. A pad shows its mask and paste openings and its plating in place too. Each change is one
-// undo step. Run standalone or with integration-browser.cjs --inline-stack-only.
+// undo step. Run standalone or with integration-browser.cjs --step browser-inline-stack.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

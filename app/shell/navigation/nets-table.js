@@ -324,7 +324,7 @@ globalThis.WaffleNetsTable = (() => {
     panel.hidden = !on;
     if (on && !globalThis.WaffleDock) document.body.classList.remove("hide-right");
     C.setChecked("nets-panel", on);
-    if (on) {dirty = true; paint(); ui.table.focus({preventScroll:true});}
+    if (on) {dirty = true; paint(); if (!host.focusMoved()) ui.table.focus({preventScroll:true});}
     else {cancelRequest(); revealTarget = null; host.canvas()?.focus();}
   }
   function reveal(net) {

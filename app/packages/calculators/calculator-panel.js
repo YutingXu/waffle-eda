@@ -372,8 +372,8 @@ globalThis.WaffleCalculatorPanel = (() => {
     } catch (e) { host.info(e.message); }
     refresh(true);
   }
-  function toggle(show) {
-    if (!root && !Kit()) { G.WaffleLazy.need("WaffleUIKit").then(() => toggle(show), e => host.info(e.message)); return false; }
+  function toggle(show, focusMoved = host.watchFocus()) {
+    if (!root && !Kit()) { G.WaffleLazy.need("WaffleUIKit").then(() => toggle(show, focusMoved), e => host.info(e.message)); return false; }
     if (!root) build();
     const on = show ?? !active();
     root.hidden = !on;
@@ -386,7 +386,7 @@ globalThis.WaffleCalculatorPanel = (() => {
         observer.observe(document.body,{attributes:true,attributeFilter:["class"]});
         document.addEventListener("visibilitychange",visibility);
       }
-      visibility(); controls.picker.focus({preventScroll:true});
+      visibility(); if (!focusMoved()) controls.picker.focus({preventScroll:true});
     } else {
       stopListening(); observer?.disconnect(); observer = null;
       document.removeEventListener("visibilitychange",visibility); host.canvas()?.focus();
@@ -395,9 +395,9 @@ globalThis.WaffleCalculatorPanel = (() => {
     G.WaffleNavCommon?.setChecked("calculators",on);
     return on;
   }
-  function open(id) {
-    if (!root && !Kit()) { G.WaffleLazy.need("WaffleUIKit").then(() => open(id), e => host.info(e.message)); return null; }
-    toggle(true);
+  function open(id, focusMoved = host.watchFocus()) {
+    if (!root && !Kit()) { G.WaffleLazy.need("WaffleUIKit").then(() => open(id, focusMoved), e => host.info(e.message)); return null; }
+    toggle(true, focusMoved);
     if (specs.has(id)) { current = id; manualPick = true; render(); }
     return root;
   }

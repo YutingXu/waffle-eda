@@ -256,7 +256,7 @@ globalThis.WaffleAltiumKeys = (() => {
     host.info(ids.length + " object" + (ids.length === 1 ? "" : "s") + " selected " + (outside ? "outside" : "inside") + " the area.");
   }
   async function unrouteCommand(scope) {
-    const d = host.doc();
+    const d = host.doc(), focusMoved = host.watchFocus();
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (!current()) return;}
     let ids = sel(), point = null;
@@ -264,7 +264,7 @@ globalThis.WaffleAltiumKeys = (() => {
       room:() => !globalThis.WaffleRooms || WaffleRooms.roomFor(d, {selection:ids})}[scope];
     if (need && !need()) {
       const p = await host.pickPoint({connection:"Un-Route Connection: click a track or via of the connection.", component:"Un-Route Component: click a component.",
-        room:"Un-Route Room: click inside the room."}[scope] + " Escape cancels.");
+        room:"Un-Route Room: click inside the room."}[scope] + " Escape cancels.", {focusMoved});
       if (!p || !current()) return;
       if (scope === "room") point = raw(p);
       else {const hit = host.hitAt(raw(p)); ids = hit ? [hit.id] : [];}

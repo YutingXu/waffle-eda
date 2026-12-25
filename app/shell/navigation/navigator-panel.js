@@ -685,7 +685,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (on) {
       if (usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "")) {dirty = true; refreshWorker(true, true);}
       else {compute(); refresh(); host.info("Navigator: " + (current.parts.length) + " components, " + current.nets.length + " nets");}
-      ui.scroller.focus({preventScroll:true});
+      if (!host.focusMoved()) ui.scroller.focus({preventScroll:true});
     }
     else {unfilteredRows = null; host.canvas()?.focus();}
   }

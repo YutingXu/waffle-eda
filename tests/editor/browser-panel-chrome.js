@@ -6,19 +6,21 @@
 //    thumbs, shell/ui/overlay-scroll.js), checked with Chrome's classic scrollbars turned on;
 //  - Properties shows only properties: an imported design's report lives in Reports › Import report and the
 //    project's ⋯ menu, not in a Properties section;
-//  - a dock panel's list never scrolls sideways: its rows fit its width (issue 528).
-// Run standalone or with integration-browser.cjs --panel-chrome-only.
+//  - a dock panel's list never scrolls sideways: its rows fit its width (issue 528);
+//  - what a command opens late (its code, or its own steps after that) does not take the keyboard from where it has gone since.
+// Run standalone.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 const APP = path.join(__dirname, "../../app");
 
-async function boot(browser, viewport = {width:1400, height:900}) {
+async function boot(browser, viewport = {width:1400, height:900}, prepare = null) {
   const page = await browser.newPage({viewport, reducedMotion:"reduce"});
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(8000);
+  await prepare?.(page);
   await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
   const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
   await demo.click();
@@ -319,11 +321,18 @@ async function scrollbars(browser) {
     assert.equal(await fieldWidth(), before, "Properties keeps its width when its content starts to scroll");
     // Other scrolling surfaces: Messages, the Library and Preferences.
     for (const a of ["messages", "library-panel"]) await page.evaluate(a => WaffleNavHost.act(a), a);
+    await page.locator('[data-dock-panel="messages"]').waitFor({state:"attached"});
+    await page.locator('[data-dock-panel="library"]').waitFor();
     await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); });
-    await page.getByRole("dialog", {name:"Preferences", exact:true}).waitFor();
-    for (const id of ["messages", "library"]) await page.locator(`[data-dock-panel="${id}"]`).waitFor({state:"attached"});
+    const preferences = page.getByRole("dialog", {name:"Preferences", exact:true});
+    await preferences.waitFor();
     assert.deepEqual(await page.evaluate(gutters), [], "no scroll container gives width to a scrollbar");
+    // Escape closes Preferences alone; the Library stays in front of Properties until that is asked for.
     await page.keyboard.press("Escape");
+    await preferences.waitFor({state:"hidden"});
+    assert.equal(await page.locator('[data-dock-panel="library"]').isVisible(), true, "the Library stays open behind Preferences");
+    await page.evaluate(() => WaffleDock.reveal("properties"));
+    await page.locator("#inspector").waitFor();
     // Scrolling shows an overlay thumb on the scroller's edge; it fades once the scrolling stops.
     const box = await page.locator("#inspector").boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -426,6 +435,59 @@ async function importReport(browser) {
   } finally { await page.close(); }
 }
 
+// A panel whose code arrives late comes to the front, and takes the keyboard only if it has not moved since the command.
+async function latePanels(browser) {
+  const dock = id => `[data-dock-panel="${id}"]`;
+  const cases = [
+    // These wait for the code of their command,
+    {act:"messages", panel:dock("messages"), script:"messages.js"}, {act:"library-panel", panel:dock("library"), script:"library-panel-ui.js"},
+    {act:"nets-panel", panel:dock("nets"), script:"nets-table.js"},
+    // these have steps of their own to wait for after it,
+    {act:"drc", panel:dock("messages"), script:"messages.js"}, {act:"design-query-panel", panel:dock("design-query"), script:"query-ui.js"},
+    {act:"find-text", panel:dock("find-replace"), script:"tool-surface.js"}, {act:"history", panel:".hv-view", script:"history-view.js"},
+    // (Messages is open already, behind Properties.)
+    {first:"messages", act:"compile", panel:dock("messages"), script:"erc-ui.js"},
+    // and a menu row and a button load the code themselves.
+    {first:"context-menu", press:'.nav-menu [data-menu-action="rules"]', panel:"#doc-view-rules", script:"rules-editor.js"},
+    {first:"library-panel", press:'[aria-label="Open full Library tab"]', panel:"#doc-view-library", script:"library-workspace.js"}];
+  for (const {first, act, press, panel, script} of cases)
+    for (const to of ["nothing", "Preferences", "a field"]) {
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      const {page, errors} = await boot(browser, undefined, page =>
+        page.route(url => url.pathname.endsWith("/" + script), async route => { await held; await route.continue(); }));
+      try {
+        const node = page.locator(panel), name = act || press;
+        await page.evaluate(async first => {
+          await WaffleLazy.need("WafflePrefs");
+          const host = WaffleNavHost, part = host.doc().items.find(i => i.kind === "part").id;
+          host.canvas().focus();
+          if (first) { host.select([part], part); host.act(first); }
+        }, first);
+        if (press) await page.locator(press).waitFor();
+        else if (first) { await node.waitFor(); await page.evaluate(() => WaffleWorkbench.revealPanel("properties")); }
+        await page.evaluate(([act, press, to]) => {
+          if (press) document.querySelector(press).click();
+          else { WaffleNavHost.canvas().focus(); WaffleNavHost.act(act); }
+          if (to === "Preferences") WafflePrefs.open("general");
+          if (to === "a field") document.body.appendChild(Object.assign(document.createElement("input"), {id:"elsewhere"})).focus();
+        }, [act, press, to]);
+        if (to === "Preferences") await page.waitForFunction(() => document.activeElement.closest("dialog[open]"));
+        // (Preferences may paint its buttons anew: the keyboard then stays in the dialog.)
+        const place = await page.evaluateHandle(() => document.activeElement.closest("dialog[open]") || document.activeElement);
+        assert.equal(await node.isVisible(), false, name + " is still loading");
+        release();
+        await node.waitFor();
+        if (to === "nothing") await page.waitForFunction(panel => document.querySelector(panel).contains(document.activeElement), panel);
+        else {
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+          assert.equal(await place.evaluate(n => n.contains(document.activeElement)), true, name + " leaves the keyboard in " + to);
+        }
+        assert.deepEqual(errors, [], "no page errors");
+      } finally { await page.close(); }
+    }
+}
+
 module.exports = async function panelChrome(browser) {
   await loneTabs(browser);
   await defaultStrip(browser);
@@ -433,7 +495,8 @@ module.exports = async function panelChrome(browser) {
   await headers(browser);
   await scrollbars(browser);
   await importReport(browser);
-  console.log("panel chrome: lone panels keep their tab, floating windows one title row, one Close per panel, header buttons centred, overlay scrollbars, import report out of Properties: ok");
+  await latePanels(browser);
+  console.log("panel chrome: lone panels keep their tab, floating windows one title row, one Close per panel, header buttons centred, overlay scrollbars, import report out of Properties, a late panel leaves the keyboard where it went: ok");
 };
 
 if (require.main === module) {

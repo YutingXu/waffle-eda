@@ -72,7 +72,7 @@ const host = {
   highlight: () => highlighted,
   setHighlight(name) { highlighted = name; },
   units: () => "mm",
-  canvas: () => ({focus() {}}),
+  canvas: () => ({focus() {}}), focusMoved: () => false,
   info: msg => infos.push(msg),
   on() {},
   registerAction() {},

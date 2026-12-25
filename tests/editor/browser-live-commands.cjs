@@ -65,6 +65,7 @@ const PAGE = async ({DEF, ITEMS, leaves}) => {
       await H.replaceProject(p, {force:true, copy:true}); H.selectDocument(d.id); H.act("split-close"); H.selectDocument(d.id); H.act("view-2d"); H.setTool("select");
       H.view().restoreCamera({...H.view().camera(), cx:30, cy:20, scale:14}); H.canvas().focus();
       await until(() => { if (String(H.selection()) !== String(ids)) H.select(ids, ids[0] || null); return String(H.selection()) === String(ids) && H.doc().id === d.id; }, "selected");
+      await new Promise(requestAnimationFrame); // the view takes a canvas size changed by the document's own bars in the next frame
     },
     START:{
       async move() { await T.setup(H.doc().kind, {ids:["r1"]}); H.act("move-selection"); await until(() => H.tool() === "pick-point", "picking"); click([10, 10]); await until(() => H.drag(), "held"); fire("pointermove", [14, 14]); },
