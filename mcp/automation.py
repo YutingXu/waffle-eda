@@ -166,7 +166,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
-                  "polygon-pour", "drc", "drc-pours", "length", "api", "scripting")
+                  "polygon-pour", "drc", "length", "api", "scripting")
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
@@ -2213,7 +2213,7 @@ class Automation:
         return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     DRC_MODULES = ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets",
-                   "dfa", "drc", "drc-pours", "polygon-pour", "si", "ipc2152")
+                   "dfa", "drc", "polygon-pour", "si", "ipc2152")
 
     def tool_run_drc(self, a):
         return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest, untrusted_design_text=True)

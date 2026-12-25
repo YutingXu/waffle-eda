@@ -182,7 +182,7 @@ const zip=F.zip(result);assert.equal(new DataView(zip.buffer).getUint16(zip.leng
 
 // ---- Options --------------------------------------------------------------
 {
-  const r=F.build(project,doc,{date,units:"in",format:"2:5",drillUnits:"in",drillFormat:"2:4",pnpUnits:"mil",tentVias:false,maskExpansion:.2,layers:{GTO:false,GKO:true}});
+  const r=F.build(project,doc,{date,units:"in",format:"2:5",drillUnits:"in",drillFormat:"2:4",pnpUnits:"mil",tentVias:false,overrideExpansions:true,maskExpansion:.2,layers:{GTO:false,GKO:true}});
   const names=r.files.map(f=>f.name);
   assert.ok(!names.includes("Sensor board.GTO")&&names.includes("Sensor board.GKO"));
   const top=readFilm(r.files.find(f=>f.name.endsWith(".GTL")).content),mask=readFilm(r.files.find(f=>f.name.endsWith(".GTS")).content);

@@ -760,7 +760,7 @@ globalThis.WaffleRules = (() => {
     const pairOrSignal=(o,name)=>pairName(o)===name||!!env&&!!o.net&&env.signalOf(o.net)?.kind==="diff"&&env.signalOf(o.net).name===name;
     const project = cx?.project ?? globalThis.WaffleSignals?.projectOf?.(cx?.doc);
     const profiles = new Map(), byType = {}, diagnostics = [], dependencies = new Set();
-    let clearanceReady=true;
+    const waiting=new Set();   // the types with a rule whose scope compiler is not loaded
     for (const type of ORDER) byType[type] = [];
     let lengths;
     let queryContext;
@@ -832,7 +832,7 @@ globalThis.WaffleRules = (() => {
     const off=disabledRuleSets(set);
     for (const r of set.list) if (ruleActive(set,r,off)) {
       const a = plans(r.scope), b = r.scope2 && plans(r.scope2);
-      if (r.type==="clearance" && (a.unavailable || b?.unavailable)) clearanceReady=false;
+      if (a.unavailable || b?.unavailable) waiting.add(r.type);
       const issues = [];
       for (const [side, entry] of [["scope",a],["scope2",b]]) if (entry) {
         for (const d of entry.diagnostics) issues.push(scopeDiagnostic(r,side,d));
@@ -1130,7 +1130,7 @@ globalThis.WaffleRules = (() => {
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,waiting,clearanceReady:!waiting.has("clearance"),classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1361,14 +1361,18 @@ globalThis.WaffleRules = (() => {
     return [...out];
   }
   // The whole check of a board: drc()'s, and that of poured copper (drc-pours.js), which drc() leaves out. For all who ask
-  // what breaks a board's rules. options as drc()'s, and onPours(list): the findings of poured copper listed.
+  // what breaks a board's rules; it throws where that of poured copper is not loaded with what it needs. options as
+  // drc()'s, and onPours(list): the findings of poured copper listed.
   function checkBoard(doc, defs, rules, options = {}) {
+    // @ts-ignore CommonJS entry point. Browser and worker loaders declare the check. Before drc(), so that every run has the same modules.
+    if (!globalThis.WaffleDRCPours && typeof module !== "undefined" && typeof require === "function") require("./drc-pours.js");
     const result = drc(doc, defs, rules, options);
     const types = pourChecks(doc, options);
-    if (!types.length || !globalThis.WaffleDRCPours) {
+    if (!types.length) {
       options.onPours?.([]);
       return result;
     }
+    if (!globalThis.WaffleDRCPours) throw Error("The check of poured copper is not loaded.");
     const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
     let netIdx = options.netIndex ?? null, byId, count = 0;

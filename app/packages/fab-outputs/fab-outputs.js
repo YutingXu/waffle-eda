@@ -3,6 +3,7 @@ if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePickAndPlace && typeof require === "function") require("./pick-and-place.js");
+if (!globalThis.WaffleDRCPours && typeof require === "function") require("../drc/drc-pours.js");
 
 // Fabrication and assembly outputs modelled on Altium's Output Job: Gerber
 // RS-274X with X2 attributes, Excellon NC drill, pick and place CSV and
@@ -895,7 +896,7 @@ globalThis.WaffleFabOutputs = (() => {
     // plot: outputs never leave with a fill DRC has not seen. The pour engine trusts the polygon's own clearance, so
     // this is the only check of what the fab will etch.
     let pourClearance = null;
-    if (pours === "current" && options?.pourCheck !== false && globalThis.WaffleDRCPours && globalThis.WaffleRules) {
+    if (pours === "current" && options?.pourCheck !== false) {
       try {
         pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
         const [first] = pourClearance, mm = x => Math.round(x * 1e4) / 1e4;

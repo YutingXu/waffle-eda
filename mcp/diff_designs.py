@@ -183,7 +183,7 @@ def run(runner, before, after, request, timeout=120, memory=4 << 30):
     if b"\0" in before or b"\0" in after:
         raise ValueError("Invalid project JSON.")
     request = dict(request, key=hashlib.sha256(before).hexdigest() + hashlib.sha256(after).hexdigest() + json.dumps(request.get("options", {}), sort_keys=True))
-    modules = ("diff-runner", "rules", "drc-pours") if request.get("options", {}).get("drc") else ("diff-runner",)
+    modules = ("diff-runner", "drc-pours") if request.get("options", {}).get("drc") else ("diff-runner",)
     # Only snapshots containing a typed notebook record need its reader in JavaScriptCore.
     for keys, module in ((("calculation",), "calculations"), (("widget",), "sheet-widgets"),
                          (("sticky", "callout", "ink"), "review-notes-model")):

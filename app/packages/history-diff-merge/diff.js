@@ -1990,10 +1990,11 @@ globalThis.WaffleDiff = (() => {
     phase("project");
 
     // ---------------- DRC delta
+    const unchecked = new Set();   // the boards whose rule check failed
     if (o.drc && globalThis.WaffleRules?.check) {
       for (const [id, B] of boardsB) {
         const Aa = boardsA.get(id); if (!Aa?.doc) continue;
-        const run = (ix, d, p) => { try { return WaffleRules.check(d, ix.defs, WaffleRules.stored(d, p) || WaffleRules.defaults()).issues; } catch { return null; } };
+        const run = (ix, d, p) => { try { return WaffleRules.check(d, ix.defs, WaffleRules.stored(d, p) || WaffleRules.defaults()).issues; } catch { unchecked.add(id); return null; } };
         const ia = run(IA, Aa.doc, before), ib = run(IB, B.doc, after);
         if (!ia || !ib) continue;
         const keyA = v => [v.rule, [v.id ? canonA(v.id) : "", v.otherId ? canonA(v.otherId) : "", v.copper || ""].sort().join("+")].join("|");
@@ -2016,7 +2017,7 @@ globalThis.WaffleDiff = (() => {
         yield;
       }
       phase("drc");
-    }
+    } else if (o.drc) for (const id of boardsB.keys()) if (boardsA.get(id)?.doc) unchecked.add(id);
 
     // ---------------- ordering, indexes, summary
     const catRank = Object.fromEntries(CATEGORIES.map((c, i) => [c, i]));
@@ -2057,6 +2058,7 @@ globalThis.WaffleDiff = (() => {
       prepared:{before:{signatures:IA.prepared.signatures-previously.signatures,footprints:IA.prepared.footprints-previously.footprints},after:IB.prepared},
       confidence: matchConfidence(M), suppressed, options: publicOptions(o),
       netlistSource: {before: netLists.a.schematic.source || "none", after: netLists.b.schematic.source || "none"}, warnings: []};
+    if (unchecked.size) stats.warnings.push("The design rule check failed for " + unchecked.size + " board" + (unchecked.size === 1 ? "" : "s") + ": their violations are not compared.");
     const {before: from, after: to} = stats.netlistSource;
     if (from !== to) stats.warnings.push("The schematic netlists come from different sources (before: " + sourceLabel(from) + ", after: " + sourceLabel(to) + "), so connectivity changes may reflect that.");
     const routing = changes.filter(c => c.kind === "routing.changed").map(c => ({net: c.target.net, doc: c.target.doc, docName: c.target.docName,

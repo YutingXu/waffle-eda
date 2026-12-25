@@ -296,14 +296,12 @@ test("the check counts the copper regions it can read, and none while a rule que
   assert.deepEqual(q.checked,[r,other,invalid,nonCopper]);
   assert.equal(q.result.checked,2);
   assert.deepEqual(q.result.violations,[]);
-  const prior = PP.queryPending;
-  globalThis.WafflePolygonPour={...PP,queryPending:()=>true};
-  try {
-    const pending=observePourWork(d,rules(0),options);
-    assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
-    assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
-  } finally {globalThis.WafflePolygonPour=PP;}
-  assert.equal(WafflePolygonPour.queryPending,prior);
+  // (a scope whose compiler is not loaded: WaffleRules.compiled().waiting)
+  const waiting = type => ({...R.compiled(d,{rules:rules(0)}),waiting:new Set([type])});
+  const pending = observePourWork(d, rules(0), {...options,compiled:waiting("clearance")});
+  assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
+  assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
+  assert.equal(observePourWork(d, rules(0), {...options,compiled:waiting("width")}).result.checked,2,"a rule it does not read holds nothing up");
 });
 
 test("with a zero clearance rule copper that touches a pour is a short alone", () => {

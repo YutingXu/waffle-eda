@@ -1,6 +1,17 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
+if (typeof require === "function") {
+  if (!globalThis.Waffle) require("../../kernel/model/model.js");
+  if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
+  if (!globalThis.WaffleSignals) require("../../kernel/model/signals.js");
+  if (!globalThis.WaffleNetTies) require("../../kernel/model/net-ties.js");
+  if (!globalThis.WafflePCBPours) require("../pcb-pours/pcb-pours.js");
+  if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
+  if (!globalThis.WaffleRooms) require("../pcb-editing/rooms.js");
+  if (!globalThis.WaffleComponentClasses) require("../pcb-editing/component-classes.js");
+  if (!globalThis.WafflePCBDraw) require("../pcb-editing/pcb-draw.js");
+  if (!globalThis.WaffleRules) require("./rules.js");
+  if (!globalThis.WaffleProjectRules) require("../../kernel/records/project-rules.js");
+}
 // The rule check of poured copper: every region of the board's copper (a pour's, or an imported one with no pour)
 // against all other copper, other regions, keep-outs and the board's edge. The rules engine (rules.js drc) checks
 // everything else and leaves these rule types to this check for poured copper (rules.js pourChecks). The regions are
@@ -31,11 +42,19 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //   - Board Outline Clearance ("boardOutlineClearance"): a region nearer to the outline or a board cutout than the rule
 //     asks, or off the board. An internal plane that has an edge distance of its own is held to that.
 // It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
-// always in full before outputs (fab-outputs.js), which report what it finds. Loaded with the rules engine
-// (app/lazy.js).
+// always in full before outputs (fab-outputs.js), which report what it finds. What it needs loaded is NEEDS: it throws
+// without one of them, and each loader names them (app/lazy.js WaffleRules, mcp/board_runner.py "drc-pours",
+// diff-worker.js, release-worker-modules.js; tests/checks/drc-hosts.cjs compares them).
 globalThis.WaffleDRCPours = (() => {
   const G = globalThis, R = () => G.WaffleRules, P = () => G.WafflePCBPours;
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
+  // The modules that the check, or what it reads of the rules engine, takes a part of its answer from.
+  const NEEDS = Object.freeze(["Waffle", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleSpatial", "WaffleBoardShape", "WaffleSignals", "WaffleNetTies", "WafflePCBPours",
+    "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WafflePCBDraw", "WaffleRules", "WaffleProjectRules"]);
+  function loaded() {
+    const absent = NEEDS.filter(name => !G[name]);
+    if (absent.length) throw Error("Poured copper cannot be checked: " + absent.join(", ") + (absent.length > 1 ? " are" : " is") + " not loaded.");
+  }
   // How much a check does to find which of its points lie in copper before it gives way: points taken and put in order,
   // rings and edges read, points tested. One count for all regions of a run, so many small ones make no step each.
   const SLICE = 1 << 16;
@@ -439,6 +458,8 @@ globalThis.WaffleDRCPours = (() => {
   const pouredOf = list => list.filter(r => !!r?.count);
   // Which of the rule types checked here (rules.js pourChecks; types: a caller's fewer) a rule of the board is of.
   const judged = (C, types = R().pourChecks(null)) => Object.fromEntries(types.map(t => [t, !!C.byType[t]?.length]));
+  // Whether a rule of one of them has a scope that cannot be read yet, as the page is loading the query compiler.
+  const waiting = (C, on) => Object.keys(on).some(t => C.waiting.has(t));
   // The bounds of records.
   const around = recs => recs.reduce((b, {box}) => [Math.min(b[0], box[0]), Math.min(b[1], box[1]), Math.max(b[2], box[2]), Math.max(b[3], box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
   // The item of an object's ref (records()).
@@ -470,7 +491,7 @@ globalThis.WaffleDRCPours = (() => {
       }
     }
     const D = G.WafflePCBDraw;
-    if (on.clearance) (D?.boardKeepouts(items ? {...doc, items} : doc, defs) || []).forEach(keepout => {
+    if (on.clearance) D.boardKeepouts(items ? {...doc, items} : doc, defs).forEach(keepout => {
       const id = keepout.k.id, list = byItem.get(id) || [];
       list.push({id, ref: id + "#k" + list.length, seq: list.length, f: {keepout, draw: D}, net: null, span: [0, 127], box: keepout.box});
       byItem.set(id, list);
@@ -491,7 +512,7 @@ globalThis.WaffleDRCPours = (() => {
     const about = (r, nets = [r.net]) => ({poured: true, layer: r.layer, subject: {nets: [...new Set(nets)].filter(Boolean).sort()}, ...(r.polygon == null && {copper: whose(r)})});
     // The clearance two regions keep where it is not the rule's: an internal plane's own, if it is filled after the other.
     let turns = null;
-    const turn = r => (turns ??= new Map(G.WafflePolygonPour?.pourOrder({items: [...polygons.values()]}).map((p, k) => [p.id, k]))).get(r.polygon) ?? -1;
+    const turn = r => (turns ??= new Map(P().pourOrder({items: [...polygons.values()]}).map((p, k) => [p.id, k]))).get(r.polygon) ?? -1;
     const planeGap = (a, b) => { const own = planeOf(turn(a) > turn(b) ? a : b)?.clearance; return Number.isFinite(own) && own >= 0 ? own : null; };
     return {pourOf, planeOf, planeGap, label, about};
   }
@@ -556,7 +577,7 @@ globalThis.WaffleDRCPours = (() => {
     const nodeAt = ({region, rec}) => nodeOf(rec, K.copperIndex(region.layer));
     let layers = null;
     function meeting(ref, idx, source) {
-      layers ??= (G.WaffleStackup?.copperLayers(doc, defs) || ["Top", "Bottom"]).map(K.copperIndex);
+      layers ??= G.WaffleStackup.copperLayers(doc, defs).map(K.copperIndex);
       const own = source.of(ref).filter(rec => isCopper(rec) && (!rec.unplated || within(idx, rec))), meets = new Map();
       for (const a of own) for (const b of source.near(near(a.box))) {
         if (b.ref === ref || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
@@ -644,7 +665,7 @@ globalThis.WaffleDRCPours = (() => {
     const own = [...polygons.values()].filter(p => p.powerPlane).flatMap(p => [on.clearance && p.clearance, edges && p.boardClearance]).filter(Number.isFinite);
     const reach = Math.max(2 * CONTACT, ...on.clearance ? rules("clearance").map(K.clearanceMax) : [], ...edges ? rules("boardOutlineClearance").map(r => r.gap) : [], ...own);
     const cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2), grown = (b, d = reach) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
-    const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, places = new Map(regions.map((r, k) => [r, k]));
+    const ties = G.WaffleNetTies.drcTies(doc, defs), places = new Map(regions.map((r, k) => [r, k]));
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
     const {larger, placeOf, contacts} = placing(K, places);
@@ -791,14 +812,15 @@ globalThis.WaffleDRCPours = (() => {
     return found.filter(({ruleId}) => { const n = (counts.get(ruleId) || 0) + 1; counts.set(ruleId, n); return n <= cap; });
   }
   function* steps(doc, defs, rules, o = {}) {
-    const t0 = Date.now(), K = R()?.kit, facts = [];
+    const t0 = Date.now(), facts = [];
     let out = [];
     const done = (checked, more) => ({violations: out, checked, ms: Date.now() - t0, ...more});
-    if (!K || !P()?.contours || doc?.kind !== "pcb") return done(0);
-    const polygons = polygonsOf(doc), regions = pouredOf(o.regions || WaffleCopper.regions(doc));
+    if (doc?.kind !== "pcb") return done(0);
+    loaded();
+    const K = R().kit, polygons = polygonsOf(doc), regions = pouredOf(o.regions || WaffleCopper.regions(doc));
     if (!regions.length && !polygons.size) return done(0);
-    if (G.WafflePolygonPour?.queryPending(doc, {project: o.project, rules: o.compiled?.set ?? rules})) return done(0, {pending: true});
     const C = o.compiled ?? R().compiled(doc, {rules, defs, project: o.project, ...(o.journal && {store: o.journal})}), on = judged(C, o.types);
+    if (waiting(C, on)) return done(0, {pending: true});
     const order = G.WaffleSpatial.boardOrder(doc).ranks();
     const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => order.get(id) ?? -1});
     const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on), facts) : {checked: 0};
@@ -872,10 +894,12 @@ globalThis.WaffleDRCPours = (() => {
       return m;
     }
     function* run(doc, defs, rules, o = {}) {
-      const t0 = Date.now(), K = R()?.kit;
+      const t0 = Date.now();
       let out = [];
       const done = (checked, mode) => ({violations: out, checked, ms: Date.now() - t0, mode});
-      if (!K || !P()?.contours || doc?.kind !== "pcb") { st = null; return done(0, "full"); }
+      if (doc?.kind !== "pcb") { st = null; return done(0, "full"); }
+      loaded();
+      const K = R().kit;
       // The edits since the last completed run, and a summary at this position: the rules compiled
       // for it are shared with the thread's other consumers, and the scope table is stepped to it.
       const E = G.WaffleEditSummary, env = o.journal && E ? {store: o.journal, defs, project: o.project} : null;
@@ -892,11 +916,11 @@ globalThis.WaffleDRCPours = (() => {
       const keepPours = held && !S.outside.pours && st.read.source === source && st.read.n === source.length;
       const all = keepPours ? st.pours : source.slice(), regions = keepPours ? st.read.regions : pouredOf(all);
       if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
-      if (G.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
       const cursor = env ? S?.cursor ?? E.cursor(doc, env) : null, here = S ?? (cursor && E.of(doc, cursor, env));
       const C = here?.compiled({rules}) ?? R().compiled(doc, {rules, defs, project: o.project, ...(o.journal && {store: o.journal})});
       // The rules that can change a finding, including those their predicates depend on.
       const on = judged(C, o.types), SCOPES = Object.keys(on).filter(t => on[t]), types = SCOPES.join();
+      if (waiting(C, on)) return {...done(0, "full"), pending: true};
       let order = o.board?.order || null, ranks = null;
       const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => ranks.get(id) ?? -1}), {reach} = check;
       if (!regions.length || !SCOPES.length) { st = null; out = listed(check.findings([]), o.limit); return done(0, "full"); }
@@ -918,7 +942,7 @@ globalThis.WaffleDRCPours = (() => {
       const inputs = K.boardInputs(doc, defs, {key: o.key, layers: o.board?.layers}), moved = st?.inputs && K.inputMoved(st.inputs, inputs);
       const same = !!st && st.doc === doc && o.key != null && !moved && st.rulesSig === rulesSig &&
         st.polySig === polySig && st.types === types && st.reach === reach && ids instanceof Set && !st.cold && !o.board === !!st.own && narrow;
-      const copper = same ? all === st.pours ? {changes: [], same: true} : P().copperChange?.(st.pours, all) : null;
+      const copper = same ? all === st.pours ? {changes: [], same: true} : P().copperChange(st.pours, all) : null;
       // Why this run is a full one (reported with its result).
       const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" :
         o.key == null ? "board dependencies changed" : moved ? moved + " changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
@@ -1041,5 +1065,5 @@ globalThis.WaffleDRCPours = (() => {
       size: () => st && !st.cold ? {items: st.own?.size() ?? 0, findings: st.facts.length} : null};
   }
 
-  return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, pointTable, edgeGrid});
+  return Object.freeze({TYPE, TITLE, NEEDS, verify, steps, session, gapTo, inside, pointTable, edgeGrid});
 })();
