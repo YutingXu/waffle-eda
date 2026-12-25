@@ -31,7 +31,8 @@ namespace Waffle.Windows.Tests
         public List<string> ShellRecent = new List<string>();
         public List<IList<string>> OpenWindows = new List<IList<string>>();
 
-        public void PickOpen(OpenRequest request, Action<IList<string>> done) { LastOpen = request; done(Opens.Count > 0 ? Opens.Dequeue() : null); }
+        internal Action BeforeOpen;
+        public void PickOpen(OpenRequest request, Action<IList<string>> done) { LastOpen = request; BeforeOpen?.Invoke(); done(Opens.Count > 0 ? Opens.Dequeue() : null); }
         public void OpenProjectWindow(IList<string> paths) => OpenWindows.Add(paths);
         public void PickSave(SaveRequest request, Action<string> done) { LastSave = request; done(Saves.Count > 0 ? Saves.Dequeue() : null); }
         public void Post(string json) { lock (Posts) Posts.Add((Dictionary<string, object>)Json.Parse(json)); }
@@ -717,6 +718,7 @@ namespace Waffle.Windows.Tests
             var fresh=new Host(fs,ui,new FakeGit(),support,testTranslators);
             fresh.Receive(Policy.PageUri,Msg("id",3,"action","folderReadLease","grant",grant));
             Check(ui.Last["error"] is string && File.ReadAllText(path)==before,"renderer death revokes the grant and preserves the saved folder");
+            RestartTests(scratch);
 
             for (int i = 0; i < 33; i++) host.RecordProcessFailure("exited");
             host.RecordProcessFailure(path);
@@ -726,6 +728,95 @@ namespace Waffle.Windows.Tests
             Check(history.Count == 32 && history.All(row => row.Count == 4 && (string)row["reason"] == "exited"
                   && (string)row["kind"] == "renderer" && (string)row["type"] == "Windows" && row.ContainsKey("at")),
                   "the next editor sees only bounded, local renderer codes and timestamps");
+        }
+
+        // The page ended: the window offers it again once, with the same project and nothing saved or lost.
+        static void RestartTests(string scratch)
+        {
+            string page = Policy.PageUri, path = Path.Combine(Directory.CreateDirectory(Path.Combine(scratch, "restart")).FullName, "Board.waffle");
+            var ui = new FakeUi();
+            var host = new Host(new PortableFs(), ui, new FakeGit(), Path.Combine(scratch, "restart-support"), testTranslators);
+            foreach (var refused in new object[] { null, 7, "", "A", new string('a', 33), "a\n", "a');alert(1)//" })
+                host.Receive(page, Msg("action", "recoverySession", "session", refused));
+            Check(new EditorRestart().Begin().StartsWith("window.__waffleRendererRestart={};", StringComparison.Ordinal), "a page without a session is still a restart");
+            host.Receive(page, Msg("action", "recoverySession", "session", "m1abc9"));
+            Check(ui.Posts.Count == 0, "the recovery session needs no reply");
+            var grant = OpenFolder(host, ui, path);
+            var saved = File.ReadAllBytes(path);
+            host.PageReady();
+            host.Receive(page, Msg("action", "dirty", "dirty", true, "projectName", "Board"));
+
+            bool closed = false;
+            Check(!host.OkayToClose(() => { host.EditorFailed(); return CloseChoice.DontSave; }, () => closed = true) && !closed,
+                "an answer to the lost page's close prompt decides nothing");
+            Check(host.OkayToClose(() => throw new InvalidOperationException(), null), "a window whose page ended closes without a question");
+            Check(host.DesignPath == null && host.HasIncoming && host.OwnsOrOpening(path), "the folder is released, and this window still answers for it");
+            Check(host.Restart.Offered && host.Restart.Message == "The editor closed unexpectedly." &&
+                host.Restart.Detail == "Restart the editor to review your autosaved work.", "the first failure offers a restart");
+            Check(host.Restart.Begin() == "window.__waffleRendererRestart={\"session\":\"m1abc9\"};window.__waffleBridgeRequestBase=16777216;",
+                "the next page learns the lost session and numbers its requests apart");
+
+            host.EditorRestarted();
+            Check(!host.Dirty && !ui.Dirty && host.ProjectName == null, "a restarted window has nothing unsaved yet");
+            host.PageGone();   // the fresh page's own navigation
+            ui.Posts.Clear();
+            host.PageReady();
+            Check((string)ui.Last["command"] == "open", "the fresh page is asked to open the project");
+            host.Receive(page, Msg("id", 16777217, "action", "open"));
+            var opened = (Dictionary<string, object>)((List<object>)ui.Last["result"]).Single();
+            var next = (string)((Dictionary<string, object>)opened["folderProject"])["grant"];
+            Check((double)ui.Last["id"] == 16777217 && next != grant && ui.OpenWindows.Count == 0, "the same folder opens in this window with a new grant");
+            host.Receive(page, Msg("id", 16777218, "action", "folderReadLease", "grant", grant));
+            Check(ui.Last["error"] is string, "the lost page's grant stays revoked");
+            host.Receive(page, Msg("id", 16777219, "action", "folderAdopt", "grant", next));
+            Check(host.DesignPath == new PortableFs().Canonical(path) && File.ReadAllBytes(path).SequenceEqual(saved), "a restart writes nothing to the project");
+
+            // A file chosen while the page was failing goes first.
+            var chosen = Path.Combine(Directory.CreateDirectory(Path.Combine(scratch, "restart-other")).FullName, "Other.waffle");
+            File.WriteAllText(chosen, SheetManifest());
+            host.OpenAtStartup(chosen);
+            host.EditorFailed();
+            Check(host.OwnsOrOpening(chosen) && !host.OwnsOrOpening(path), "an explicit choice replaces the lost project");
+            Check(!host.Restart.Offered && host.Restart.Message == "The editor closed unexpectedly again." &&
+                host.Restart.Detail == "Reopen Waffle and choose File › Recover to review your autosaved work.", "a second failure only closes the window");
+            // The user may still restart a page that stopped answering; ids stay valid however often.
+            for (int i = 2; i < 300; i++)
+            {
+                var script = host.Restart.Begin();
+                var number = double.Parse(script.Substring(script.LastIndexOf('=') + 1).TrimEnd(';'));
+                if (number < 0 || number + (1 << 24) - 1 > int.MaxValue || host.Restart.Offered) { Check(false, "restart " + i + " numbers its requests from " + number); break; }
+            }
+            host.Closing();
+
+            // The page ends while its file dialog is open and its save is being installed. The dialog then
+            // opens nothing, and the restarted page's open waits for that save instead of being refused.
+            ui = new FakeUi();
+            host = new Host(new PortableFs(), ui, new FakeGit(), Path.Combine(scratch, "restart-support"), testTranslators);
+            grant = OpenFolder(host, ui, path);
+            var jobs = new Queue<Action>();
+            ui.ScheduleBackground = jobs.Enqueue;
+            string sheet = Path.Combine(Path.GetDirectoryName(path), SheetName), text = File.ReadAllText(sheet);
+            string edited = text + Line(new Dictionary<string, object> { ["kind"] = "netlabel", ["id"] = "n1", ["at"] = new List<object> { 0, 0 }, ["text"] = "SAVED" });
+            host.Receive(page, Msg("id", 103, "action", "folderCommit", "grant", grant, "projectId", "p1", "manifest", "Board.waffle", "plan", new List<object> {
+                new Dictionary<string, object> { ["path"] = SheetName, ["expected"] = FolderFormat.Sha(Encoding.UTF8.GetBytes(text)), ["text"] = edited } }));
+            jobs.Dequeue()();
+            Check(ui.Last["error"] == null && File.ReadAllText(sheet) == text && jobs.Count == 1, "the save is accepted and not yet installed: " + ui.Last["error"]);
+            var install = jobs.Dequeue();
+            ui.Opens.Enqueue(new List<string> { chosen });
+            ui.BeforeOpen = host.EditorFailed;
+            host.Receive(page, Msg("id", 104, "action", "open"));
+            Check(ui.OpenWindows.Count == 0 && host.OwnsOrOpening(path) && !host.OwnsOrOpening(chosen), "a file dialog of the lost page opens nothing");
+            host.EditorRestarted();
+            host.PageReady();
+            jobs.Clear();
+            host.Receive(page, Msg("id", 105, "action", "open"));
+            var opening = System.Threading.Tasks.Task.Run(() => { while (jobs.TryDequeue(out var job)) job(); });
+            Check(!opening.Wait(300), "the open waits for the save");
+            install();
+            Check(opening.Wait(30000) && (double)ui.Last["id"] == 105 && ui.Last["error"] == null && File.ReadAllText(sheet) == edited,
+                "the save ends whole, then the project opens: " + ui.Last["error"]);
+            ui.ScheduleBackground = null;
+            host.Closing();
         }
 
         // Document lock and presence sidecars (CollabLocks, docs/collaboration.md).

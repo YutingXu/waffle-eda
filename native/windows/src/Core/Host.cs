@@ -102,6 +102,7 @@ namespace Waffle.Windows
         // Save chosen on the close prompt: runs once the page reports that save finished, clean.
         Action closeAfterSave;
         bool editorFailed;
+        public readonly EditorRestart Restart = new EditorRestart();
         const string CrashLog = "renderer-crashes.json";
         const int CrashLimit = 32;
 
@@ -109,7 +110,9 @@ namespace Waffle.Windows
         /// The page's project name (its "dirty" reports); null with no project open.
         public string ProjectName { get; private set; }
         public string DesignPath => AdoptedPath;
-        public string OpeningPath => editorFailed ? null : (openingProject ? openingProjectPath : (incoming.Count == 1 ? TryCanonical(incoming[0]) : null));
+        public string OpeningPath => openingProject ? openingProjectPath : (incoming.Count == 1 ? TryCanonical(incoming[0]) : null);
+        /// A project waits for the page to ask for it.
+        public bool HasIncoming => incoming.Count > 0;
         void ClearOpening() { openingProject = false; openingProjectPath = null; }
         string TryCanonical(string path) { try { return path != null ? fs.Canonical(path) : null; } catch (HostError) { return null; } }
         bool MatchesProjectTarget(string a, string b)
@@ -214,7 +217,24 @@ namespace Waffle.Windows
             HostLists.Store(fs, supportFolder, CrashLog, log);
         }
 
-        public void EditorFailed() { PageGone(); incoming.Clear(); editorFailed = true; }
+        /// The page's process ended. A restarted page asks for this project again, unless the user
+        /// already chose another file.
+        public void EditorFailed()
+        {
+            var project = AdoptedPath;
+            if (project != null) failedProject = folders[adoptedFolder].Project;
+            PageGone();
+            if (incoming.Count == 0 && project != null) incoming = new List<string> { project };
+            editorFailed = true;
+        }
+
+        /// A fresh page follows a failed one: this window has no project until that page opens one.
+        public void EditorRestarted()
+        {
+            editorFailed = hasProject = discardApproved = Dirty = false;
+            ProjectName = null;
+            ui.SetDirty(false);
+        }
 
         public void Command(string action)
         {
@@ -260,7 +280,10 @@ namespace Waffle.Windows
                 ui.Post(Json.Write(new Dictionary<string, object> { { "command", "review-foreign-close" }, { "importId", foreignCloseRequested } }));
                 return false;
             }
-            switch (ask())
+            var page = pageGeneration;
+            var choice = ask();
+            if (page != pageGeneration) return false;   // the page ended under the question
+            switch (choice)
             {
                 case CloseChoice.DontSave:
                     discardApproved = true;
@@ -423,6 +446,7 @@ namespace Waffle.Windows
                     if (pickedHistory.HasValue && Str(request, "token") == pickedHistory.Value.Key)
                     { gitSource = pickedHistory; pickedHistory = null; }
                     return;
+                case "recoverySession": Restart.Remember(Str(request, "session")); return;
                 case "bindRestoredImportSave": BindRestoredChoice(request); return;
                 case "bindImportSave": BindImportedSave(request); return;
                 case "cancelImportSave": CancelImported(Str(request,"operation")); return;
@@ -625,7 +649,6 @@ namespace Waffle.Windows
                     }));
                     return;
                 }
-                case "recoverySession": Reply(id, null); return;
                 case "recentFiles":
                     Reply(id, Recent.Listing(checkAvailability: !True(request, "metadataOnly")));
                     return;
@@ -696,8 +719,10 @@ namespace Waffle.Windows
             if (types.Count == 0) { Reply(id, null, "The import formats could not be loaded."); return; }
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.
             bool library = picking && types.Contains("atrlib") && types.TrueForAll(Policy.LibraryTypes.Contains);
+            var page = pageGeneration;
             ui.PickOpen(new OpenRequest { Multiple = !picking, Title = "Open in Waffle", Extensions = types }, paths =>
             {
+                if (page != pageGeneration) return;   // the page that asked has gone
                 if (paths == null || paths.Count == 0) { Reply(id, new List<object>()); return; }
                 foreach (var p in paths)
                     if (!types.Contains(Policy.Extension(p))) { Reply(id, null, "Choose one of the requested document types."); return; }

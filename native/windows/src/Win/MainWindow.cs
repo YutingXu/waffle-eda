@@ -21,7 +21,6 @@ namespace Waffle.Windows
 
         readonly string root;
         readonly string support;
-        readonly bool openingAtStartup;
         readonly Action<IList<string>> openProjectWindow;
         readonly bool qualification;
         readonly TranslatorFiles translators;
@@ -34,7 +33,8 @@ namespace Waffle.Windows
         readonly ToolWindowGate toolWindowGate = new ToolWindowGate();
         readonly Dictionary<string, ToolWindowForm> toolWindows = new Dictionary<string, ToolWindowForm>(StringComparer.Ordinal);
         bool dark;
-        bool showingProcessFailure;
+        bool showingProcessFailure, editorGone;
+        string restartScript;
         bool launchFailed;
         bool fullScreen;
         bool active = true;
@@ -317,7 +317,6 @@ namespace Waffle.Windows
             this.translators = translators;
             this.startupLink = startupLink;
             this.qualification = qualification;
-            openingAtStartup = startup.Count > 0;
             host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture);
             host.ExternalUi = this;
             host.Lan = new LanRelay(new DnsSdDiscovery(), () => LanNetworks.Inventory(Native.HardwareInterface));
@@ -338,7 +337,7 @@ namespace Waffle.Windows
             MinimumSize = new Size((int)(770 * scale), (int)(500 * scale));
             RestoreFrame(scale);
             ApplyTheme();
-            if (openingAtStartup) host.OpenAtStartup(startup);
+            if (startup.Count > 0) host.OpenAtStartup(startup);
             DpiChanged += (s, e) => { double k = ToolWindowGate.SafeScale(e.DeviceDpiNew); MinimumSize = new Size((int)(770 * k), (int)(500 * k)); };
         }
 
@@ -426,6 +425,11 @@ namespace Waffle.Windows
             base.OnShown(e);
             if (OpeningDetached) launchFallback.Interval = 15000;
             launchFallback.Start();
+            await LoadEditor();
+        }
+
+        async Task LoadEditor()
+        {
             try { await StartWebView(); }
             catch (WebView2RuntimeNotFoundException)
             {
@@ -592,8 +596,9 @@ namespace Waffle.Windows
                 bridge = "if(window.top===window)window.__waffleWorkspaceLaunch=true;\n" + bridge;
             if (UpdateReadiness != null) bridge = "if(window.top===window)window.__waffleUpdateReady=true;\n" + bridge;
             if (!qualification) bridge = "if(window.top===window)window.__waffleUpdateInstall=true;\n" + bridge;
-            if (openingAtStartup || OpeningDetached)
+            if (host.HasIncoming || OpeningDetached)
                 bridge = "if(window.top===window)window.__waffleOpeningProject=true;\n" + bridge;
+            if (restartScript != null) bridge = "if(window.top===window){" + restartScript + "}\n" + bridge;
             if (captionScript != null)
             {
                 lastCaptionState = CaptionState();
@@ -657,40 +662,62 @@ namespace Waffle.Windows
 
         void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs a)
         {
-            if (showingProcessFailure) return;
+            string reason;
             switch (a.ProcessFailedKind)
             {
-                case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive:
-                    // WebView2 reports a page that stopped answering input. Wait, or close the window:
-                    // the recovery sidecar is kept and reopening Waffle offers the autosaved work.
-                    showingProcessFailure = true;
-                    if (!OpeningDetached) Reveal();
-                    host.RecordProcessFailure("unresponsive");
-                    var wait = MessageBox.Show(this, "The editor is not responding. It may be busy with a long task.\n\n" +
-                        "Choose Retry to wait for it, or Cancel to close this window. Reopening Waffle offers your autosaved work; nothing is written to your files without asking.",
-                        "Waffle", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) == DialogResult.Retry;
-                    if (wait) { showingProcessFailure = false; return; }
-                    host.EditorFailed();
-                    workspace?.RendererFailed(this);
-                    CloseAllToolWindows();
-                    try { controller?.Close(); } catch (Exception) { }
-                    controller = null; core = null;
-                    Close();
-                    return;
-                case CoreWebView2ProcessFailedKind.BrowserProcessExited: host.RecordProcessFailure("browser-exited"); break;
-                case CoreWebView2ProcessFailedKind.RenderProcessExited: host.RecordProcessFailure("exited"); break;
+                case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive: reason = "unresponsive"; break;
+                case CoreWebView2ProcessFailedKind.BrowserProcessExited: reason = "browser-exited"; break;
+                case CoreWebView2ProcessFailedKind.RenderProcessExited: reason = "exited"; break;
                 default: return;
             }
+            bool hung = reason == "unresponsive";
+            // WebView2 repeats the hang report while the question is open, and the page can end under it.
+            if (hung && showingProcessFailure || editorGone) return;
+            host.RecordProcessFailure(reason);
+            if (!hung) EditorGone();
+            if (showingProcessFailure) return;
             showingProcessFailure = true;
             if (!OpeningDetached) Reveal();
+            // After WebView2's event returns: a question must not run inside its callback.
+            BeginInvoke((Action)(() => { if (!IsDisposed) AnswerProcessFailure(hung); }));
+        }
+
+        void EditorGone()
+        {
+            editorGone = true;
             host.EditorFailed();
             workspace?.RendererFailed(this);
             CloseAllToolWindows();
-            MessageBox.Show(this, "Waffle's editor closed unexpectedly. Reopen Waffle and choose File › Recover to review your autosaved work.",
-                            "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        // The same questions as macOS and Linux (EditorRestart).
+        void AnswerProcessFailure(bool hung)
+        {
+            bool restart = false;
+            if (hung)
+            {
+                restart = Dialogs.Ask(this, "The editor is not responding.", "It may be busy with a long task. Wait for it, or restart the editor: " +
+                    "Waffle then offers your autosaved work, and nothing is written to your files without asking.", "Restart Editor", "Wait", acceptIsDefault: false);
+                if (IsDisposed) return;
+                if (!restart && !editorGone) { showingProcessFailure = false; return; }
+                if (!editorGone) EditorGone();
+            }
+            if (!restart)
+            {
+                // The other windows of this project wait for it: restart without a question.
+                if (host.Restart.Offered) restart = workspace != null ||
+                    Dialogs.Ask(this, host.Restart.Message, host.Restart.Detail, "Restart Editor", "Close Window");
+                else if (OpeningDetached && Opacity < 1) { FailWorkspaceLaunch(); return; }
+                else Dialogs.Ask(this, host.Restart.Message, host.Restart.Detail, "Close Window", null);
+            }
+            if (IsDisposed) return;
             try { controller?.Close(); } catch (Exception) { }
             controller = null; core = null;
-            Close();
+            if (!restart) { Close(); return; }   // the autosaved work stays
+            restartScript = host.Restart.Begin();
+            host.EditorRestarted();
+            showingProcessFailure = editorGone = false;
+            _ = LoadEditor();
         }
 
         void OnAcceleratorKey(object sender, CoreWebView2AcceleratorKeyPressedEventArgs a)
