@@ -237,14 +237,14 @@ globalThis.WaffleRelease = (() => {
   // ---------------------------------------------------------------- pre-flight
   const check = (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items: items.slice(0, 50), more: Math.max(0, items.length - 50), fix});
   // keep: the findings per rule the job's DRC reports list. measured(board, raw) takes each check they can use.
-  function drcCheck(project, boards, keep, measured) {
+  function drcCheck(project, boards, keep, measured, begin) {
     if (!boards.length) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
     const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
     const items = [], summaries = [];
     let total = 0;
     for (const board of boards) {
-      const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep});
+      const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep, tell: begin(board.name)});
       measured(board, raw);
       total += result.total;
       for (const v of result.violations) items.push({
@@ -434,14 +434,28 @@ globalThis.WaffleRelease = (() => {
       // A missing assembly cannot be waived or disabled like a quality check.
       selectionError = {...check("variants", GATE_LABEL.variants, "fail", error.message, [], {action: "variants", label: "Open variants"}), overridable: false};
     }
-    const run = (id, fn) => {
-      if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
-      try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
-    };
-    const checks = [run("drc", () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => drc.set(board.id, raw))), run("erc", () => ercCheck(project, about, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
-      selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set, about)), run("git", () => gitCheck(opts)),
+    // One step for each board's rule check and for each other gate; opts.tell({index, total, label, part}) hears them begin.
+    const gates = {
+      drc: () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => drc.set(board.id, raw), name => begin(GATE_LABEL.drc + (sourceBoards.length > 1 ? ": " + name : ""))),
+      erc: () => ercCheck(project, about, opts.calculationSnapshot), bom: () => bomCheck(project, selected, tgts),
+      variants: () => variantCheck(project, checked), placeholders: () => placeholderCheck(project, set, about), git: () => gitCheck(opts),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
-      ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
+      ...(globalThis.WaffleDFM?.releaseGate && {dfm: () => WaffleDFM.releaseGate(project, set, check)})
+    };
+    const on = Object.keys(gates).filter(id => off[id] !== false), total = on.length + (off.drc === false ? 0 : sourceBoards.length - 1);
+    let index = -1;
+    const begin = label => {
+      const step = {index: ++index, total, label};
+      opts.tell?.(step);
+      return opts.tell && (part => opts.tell({...step, part}));
+    };
+    const run = id => {
+      if (id === "variants" && selectionError) return selectionError;
+      if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
+      if (id !== "drc") begin(GATE_LABEL[id]);
+      try { return gates[id](); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
+    };
+    const checks = [...Object.keys(gates).map(run).filter(Boolean), outputsCheck(set)];
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);
     return {...scopeOf(selected), checks: Object.freeze(checks), ok: !checks.some(c => c.status === "fail"), targets: tgts};
@@ -797,7 +811,7 @@ globalThis.WaffleRelease = (() => {
     const designH = designHash(project);
     // opts.judged: the raw checks behind opts.preflight, which the page judged for its worker (release-jobs.js).
     const reading = prior?.reading ?? (opts.judged ? {drc: new Map(opts.judged), same: () => true} : readingOf(project, sourceBoards));
-    const pf = prior || opts.judged ? opts.preflight : evaluate(project, selected, opts, reading);
+    const pf = prior || opts.judged ? opts.preflight : evaluate(project, selected, {...opts, tell: null}, reading);
     // The DRC report reads the check the gate made. Not for a variant's copy of the design, which that check did not read.
     const ruleChecks = (p, doc) => p === project && reading.same() ? reading.drc.get(doc.id) : undefined;
     const overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
@@ -810,7 +824,7 @@ globalThis.WaffleRelease = (() => {
     const packages = [], files = [];
     {
       for (const [t, {tg, name, named, set}] of planned.entries()) {
-        const run = yield {set, tg, t, date, revision, designH, ruleChecks, count: planned.length};
+        const run = yield {set, tg, name, t, date, revision, designH, ruleChecks, count: planned.length};
         if (opts.signal?.aborted) fail("Cancelled.");
         const r = run.report;
         // The runner already hashed the exact bytes shipped in folder packages.
@@ -915,9 +929,12 @@ globalThis.WaffleRelease = (() => {
     const {odbEnabled, provenance, translate, made, tell, calculationSnapshot} = opts, g = steps(project, plan(project, ref, opts), opts);
     let step = g.next();
     while (!step.done) {
-      const {set, date, revision, ruleChecks, t, count} = step.value;
-      step = g.next(J().run(project, set, {date, revision, ruleChecks, odbEnabled, provenance, translate, made, calculationSnapshot,
-        tell: tell && (e => tell({...e, index: t * e.total + e.index, total: count * e.total}))}));
+      const {set, name, date, revision, ruleChecks, t, count} = step.value;
+      let done = 0, total = 0;   // one step for each output, and one to pack the package
+      const run = J().run(project, set, {date, revision, ruleChecks, odbEnabled, provenance, translate, made, calculationSnapshot,
+        tell: tell && (e => { done = t * (e.total + 1); total = count * (e.total + 1); tell({index: done + e.index, total, label: e.label}); done += e.total; })});
+      tell?.({index: done, total, label: name});
+      step = g.next(run);
     }
     return step.value;
   }

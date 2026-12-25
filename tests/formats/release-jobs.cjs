@@ -106,7 +106,7 @@ require("../support/async-suite.cjs")(async () => {
     const text = r => JSON.stringify([r.record, r.packages.map(x => ({...x, report: {...x.report, ms: 0, outputs: x.report.outputs.map(({ms, translationReports, ...o}) => o)}}))]);
     assert.deepEqual(bytes(value), bytes(mine)); assert.equal(text(value), text(mine));
     assert.ok(mine.packages.length === 2 && mine.files.length > 40 && mine.packages[0].report.outputs.every(o => o.status !== "error"), mine.files.length + JSON.stringify(mine.packages[0].report.outputs.filter(o => o.status === "error")));
-    assert.ok(said.length === 2 * ref.outputs.length && said.every((x, i) => x.index === i && x.total === said.length && x.label), "one step per output and package");
+    assert.ok(said.length === 2 * (ref.outputs.length + 1) && said.every((x, i) => x.index === i && x.total === said.length && x.label), "one step for each output and each package");
     released = mine.files.length;
   }
 

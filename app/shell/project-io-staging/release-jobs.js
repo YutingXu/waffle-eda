@@ -70,8 +70,8 @@ globalThis.WaffleReleaseJobs = (() => {
   }
 
   // The checks, and each board's full rule check for the reports of the same release (release.js readingOf).
-  const check = ({ref, options, revision}) => {
-    const {drc, ...result} = WaffleRelease.examine(under(revision), ref, options);
+  const check = ({ref, options, revision}, tell) => {
+    const {drc, ...result} = WaffleRelease.examine(under(revision), ref, {...options, tell});
     return {...result, drc: [...drc], modules: WaffleRules.readModules.filter(name => globalThis[name])};
   };
   // The release: judged is the raw check that the page found to stand still, else it is made here. given: what each
