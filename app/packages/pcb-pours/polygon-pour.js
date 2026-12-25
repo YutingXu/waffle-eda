@@ -11157,14 +11157,16 @@ globalThis.WafflePolygonPour=(()=>{
       clearTimeout(live.timer);live.timer=null;live.again=false;
       known.clear();noteKnown();
     }
-    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();});
+    // A project shown drops the refills staged before its "change" (the edit pipeline), so its board asks then.
+    let projectShown=false;
+    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();projectShown=true;});
+    host.on?.("change",()=>{if(projectShown){projectShown=false;scheduleShown();}});
     host.on?.("document",()=>{
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       const owner=tiles.state?.doc||tiles.building?.doc||tiles.warm?.doc;
       if(owner&&owner!==host.doc?.())forgetTilePreview();
       scheduleShown();
     });
-    host.on?.("change",detail=>{if(detail?.shown)scheduleShown();});
     live.offPower?.();
     let wasVisible=editorVisible();
     live.offPower=globalThis.WafflePower?.onChange?.(state=>{

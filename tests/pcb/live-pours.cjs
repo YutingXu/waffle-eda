@@ -541,9 +541,12 @@ async function refillStarts() {
   delete globalThis.document;
   const board = H.doc(), sheet = H.project().documents.find(d => d.kind === "schematic"), via = board.items.find(i => i.kind === "via");
   const pipeline = WaffleEditPipeline.create({afterFrame:fn => setTimeout(fn, 4)}, () => true, undefined, () => 0);
-  let shown = board, ran = [];
+  let shown = board, ran = [], staged = [];
   H.doc = () => shown;
-  H.stageEdit = (phase, key, fn, options) => pipeline.stage(phase, key, (...a) => { ran.push(key); return fn(...a); }, options);
+  H.stageEdit = (phase, key, fn, options) => {
+    staged.push(key);
+    return pipeline.stage(phase, key, (...a) => { ran.push(key); return fn(...a); }, options);
+  };
   const paint = () => PP.displayState(board, defs);
   const ready = async () => {
     await until(() => !PP.stale(board, defs).length, "the board is at rest", {attempts:500, advance:paint});
@@ -607,10 +610,11 @@ async function refillStarts() {
     if (value && !running) patched.push(tiles.patches.size);
     running = value;
   }});
+  staged = [];
   H.edit(() => { via.x += .3; });
+  assert.deepEqual(staged, ["live-pour-tiles", "exact-pour"], "the edit's tile pass is staged before its refill");
   await refilled("an ordinary edit");
   Object.defineProperty(live, "running", {configurable:true, enumerable:true, writable:true, value:running});
-  assert.deepEqual(ran.slice(0, 2), ["live-pour-tiles", "exact-pour"], "the edit's tile pass is staged before its refill");
   assert.ok(patched[0] > 0, "the refill waits for the pass and its patch");
 
   // The refill does not wait out a slower pass: the pass that ends after it leaves no patch on the exact copper.
@@ -644,6 +648,7 @@ async function refillStarts() {
   show(sheet);
   await until(() => !PP.live.busy, "the refill stops");
   shown = board;
+  H.emit("replace");
   H.emit("change", {shown:true});
   await current("the project is shown again at the board");
 
