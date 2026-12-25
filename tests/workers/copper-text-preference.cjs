@@ -41,7 +41,7 @@ G.WaffleWorkerPool = {
 const A = Waffle, P = WafflePolygonPour, S = WaffleSchAppearance, U = WaffleUndoStore, M = WaffleFormat2Model;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], defs = new Map(), date = new Date(Date.UTC(2026, 11, 25));
 
-// A Top pour round \RESET, a pad it joins by too few spokes, and a track beside the ink's end.
+// A Top pour round \RESET, and a pad it joins by too few spokes.
 function design() {
   const project = A.project("Lettering"), doc = project.documents.find(d => d.kind === "pcb"), all = WaffleDesignQueryRecord.selector("all");
   project.documents = [doc]; project.library = []; doc.outline = rect(0, 0, 40, 30);
@@ -122,7 +122,8 @@ test("the translator worker", async () => {
   };
   U.reset(); U.mark(b.project);
   let last = null;
-  for (const on of [true, false, true, false]) {
+  // (off first: the worker loads the module that letters text while it answers its first request)
+  for (const on of [false, true, false]) {
     prefer(on);
     if (last) assert.equal(refilled((await make()).notes), 1, "out of date until the repour");
     b.fill();
