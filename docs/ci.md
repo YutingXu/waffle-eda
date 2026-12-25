@@ -14,6 +14,7 @@ repository scripts, so CI and a local run do exactly the same thing.
 | Rust/WebAssembly kernels (`engine/`, `app/engine-core.js`) | `scripts/build-engine.py --check`; toolchain `engine/rust-toolchain.toml`, `scripts/ci/install-rust.sh` (macOS), `rust` image stage (Linux) |
 | Known test failures (one list for every runner) | `tests/known-failures.txt`, checked by `scripts/ci/check-results.py` |
 | WebKitGTK UI probes (the Linux counterpart of the macOS harness's `ui.sh`) | `native/tests/linux-harness/ui.py` |
+| The GTK app after its web process ends or hangs | `native/tests/linux-harness/restart.py` |
 | Installed Debian package UI and native bridge probes | `native/tests/linux-harness/package.py` |
 | Registering and removing runners | `scripts/runners/` and its `README.md` |
 

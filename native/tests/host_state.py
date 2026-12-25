@@ -172,6 +172,42 @@ def linux_tests(tmp):
     closing.abandon()
     assert not closing.pending and not closing.finished(True, False), "a crashed page abandons the save"
 
+    # The page's process ended: one restart for the window, then only a close.
+    restart = app.EditorRestart()
+    for refused in (None, 7, "", "A" * 8, "a" * 33, "a\n", "a');alert(1)//"):
+        restart.remember(refused)
+        assert restart.session is None, "only a plain recovery session is kept"
+    restart.remember("m1abc9")
+    assert restart.offered and restart.message() == (
+        "The editor closed unexpectedly.", "Restart the editor to review your autosaved work.")
+    first = restart.begin()
+    assert '__waffleRendererRestart = {"session": "m1abc9"};' in first
+    assert "__waffleBridgeRequestBase = 4294967296;" in first, "a late answer cannot reach the new page's requests"
+    assert not restart.offered and restart.message() == (
+        "The editor closed unexpectedly again.", "Reopen Waffle and choose File \u203a Recover to review your autosaved work.")
+    second = restart.begin()  # the user may still restart a page that stopped answering
+    assert "__waffleRendererRestart = {};" in second, "the lost page's session is offered once"
+    assert "__waffleBridgeRequestBase = 8589934592;" in second and not restart.offered
+
+    # A restarted writer keeps its other windows and takes requests again under its new grant.
+    sent = []
+    def peer(key):
+        return {"id": key, "scope": lambda: scope, "reply": lambda *a, **k: sent.append((key, a, k)),
+                "send": lambda event: sent.append((key, event)), "visible": lambda: True, "tab": key, "capture": lambda: None}
+    scope = ("Board.waffle", "p1", "old")
+    writer, other = peer("writer"), peer("other")
+    group = app.WorkspaceWindows("p1", scope, writer, None)
+    group.members["other"] = other
+    group.request(other, {"id": 1, "operation": "snapshot"})
+    group.renderer_failed(writer)
+    assert ("other", {"type": "writer-unavailable"}) in sent
+    assert sent[-1] == ("other", (1,), {"error": "The project window writer is unavailable."})
+    expect_error(lambda: group.request(other, {"id": 2, "operation": "snapshot"}), "writer is unavailable")
+    scope = ("Board.waffle", "p1", "new")
+    group.adopt_scope(scope)
+    group.request(other, {"id": 3, "operation": "snapshot"})
+    assert sent[-1][0] == "writer" and sent[-1][1]["type"] == "rpc" and group.members["other"] is other
+
     # Library reads: only chosen .atrlib/.json files, regular, capped, JSON objects.
     library = work / "parts.atrlib"
     library.write_text('{"format":"atrium-library","version":1,"defs":[]}')
