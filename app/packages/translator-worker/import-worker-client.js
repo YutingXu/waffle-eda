@@ -203,12 +203,9 @@ globalThis.WaffleImport = (() => {
     if (first) bySource.set(provenance,snapshot = ++scope.nextSnapshot);
     return {...payload,session:scope.id,snapshot,...(first && {model,provenance})};
   }
-  async function translateExport(id, model, options = {}, session) {
-    const job = session && manufacturing.has(id) ? session : null;
-    // A panel can depend on retained records from several boards. Re-read source data
-    // for each request and share the snapshot only when the writer received none.
-    const sourceJob = options.panelId ? null : job;
-    if (session?.closed) throw Error("The output job has closed.");
+  // What a writer needs from the open project besides the model: retained source records, notebook drawings. Only the
+  // page can read them. owner: the open project the model was made from. sourceJob: keeps them between the writers of a job.
+  async function exportOptions(id, model, options, owner = model, sourceJob = null) {
     if (id === "odb") {
       if (options.odbEnabled === false || (options.odbEnabled !== true && (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") === false))
         throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
@@ -217,7 +214,6 @@ globalThis.WaffleImport = (() => {
     const host = globalThis.WaffleNavHost;
     // An applied assembly is a private model. Its retained records still
     // belong to the authored project captured by the manufacturing job.
-    const owner = job?.project ?? model;
     const folder = host?.project?.() === owner ? host.folderProject?.() : null;
     // The notebook projection and retained source records are both keyed by document ID.
     const ref = options.documentId ?? options.document_id;
@@ -268,6 +264,15 @@ globalThis.WaffleImport = (() => {
         options={...options,provenance:await WaffleImportReports.withOriginals(options.provenance,options.signal,options.scope==="project"?null:options.documentId)};
       }
     }
+    return options;
+  }
+  async function translateExport(id, model, options = {}, session) {
+    const job = session && manufacturing.has(id) ? session : null;
+    // A panel can depend on retained records from several boards. Re-read source data
+    // for each request and share the snapshot only when the writer received none.
+    const sourceJob = options.panelId ? null : job;
+    if (session?.closed) throw Error("The output job has closed.");
+    options = await exportOptions(id, model, options, job?.project ?? model, sourceJob);
     const snapshot = options.panelId && exportSource(options.provenance) ? null : job;
     return translatedRequest("export", worker => {
       // Retained records and the snapshot cache both depend on original object identity.
@@ -451,7 +456,7 @@ globalThis.WaffleImport = (() => {
     if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
-  return Object.freeze({detect, import: translateImport, export: translateExport, exportSession, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
+  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, exportSession, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
     get mode() {return connection ? "worker" : unavailable ? "unavailable" : "idle";}});
 })();
 

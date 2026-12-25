@@ -142,6 +142,18 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
     const idle = H.open(); await settled(idle.run("good", [1])); assert.equal(page.alive(), 1); page.started.at(-1).onerror({}); assert.equal(page.alive(), 0, "a kept worker that dies is let go");
     assert.deepEqual((await settled(idle.run("good", [1]))).value, [2]); idle.close(); quiet("a kept worker's end");
   }
+  { // a task: the page's own work and its jobs under one handle
+    const ends = h => h.done.then(value => ({value}), error => ({error: error.message, cancelled: !!error.cancelled}));
+    const seen = [], both = H.task(async ({show, use}) => { show({phase: "draw"}); return [await use(H.run("good", [1])), await use(H.run("good", [2]))]; });
+    both.subscribe(p => seen.push(p.phase)); assert.deepEqual(await ends(both), {value: [[2], [3]]}); assert.deepEqual(seen, ["draw"], "who comes later sees where it is");
+    assert.deepEqual(await ends(H.task(async () => { throw Error("No design."); })), {error: "No design.", cancelled: false});
+    let aborted = null, late = "nothing", go; const held = new Promise(resolve => go = resolve);
+    const waits = H.task(async ({signal, use}) => { await held; aborted = signal.aborted; try { return await use({get done() { late = "asked"; return Promise.resolve({value: 1}); }}); } catch (e) { late = e.message; throw e; } });
+    waits.cancel(); waits.cancel(); assert.deepEqual(await ends(waits), {error: "Cancelled.", cancelled: true}, "it does not wait for what the page waits for");
+    go(); await new Promise(r => setTimeout(r)); assert.deepEqual([aborted, late], [true, "Cancelled."], "and starts no job afterwards");
+    const slow = H.task(({use}) => use(H.run("slow", [1]))); await new Promise(r => setTimeout(r)); slow.cancel(); assert.equal((await ends(slow)).cancelled, true); quiet("a cancelled task's job");
+    both.cancel(); assert.deepEqual(await ends(both), {value: [[2], [3]]}, "a task that ended stays as it ended");
+  }
   { // a run that ended keeps neither its input, nor what listened to it while its handle is still held
     setFlagsFromString("--expose-gc");
     const gc = runInNewContext("gc"), held = [], refs = {};

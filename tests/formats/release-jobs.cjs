@@ -26,7 +26,7 @@ const box = (x0, y0, x1, y1, z0, z1) => {
 
 function design() {
   const pad = (number, x) => ({number, x, y: 0, w: .8, h: .8});
-  const lib = [{id: "block", name: "Block", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "Block", pads: [pad("1", 0)], model3d: {stepText: box(-3, -3, 3, 3, 0, 6), offset: [0, 0, 0], rotation: [0, 0, 0]}}},
+  const lib = [{id: "block", name: "Block", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "Block", shapes: [], pads: [pad("1", 0)], model3d: {stepText: box(-3, -3, 3, 3, 0, 6), offset: [0, 0, 0], rotation: [0, 0, 0]}}},
     {id: "two", name: "Two", prefix: "J", value: "AC inlet IEC 60320 C14", symbol: {pins: [], shapes: []}, footprint: {name: "Two", pads: [pad("1", 0), pad("2", 1.6)], shapes: []}}];
   const p = A.project("Release", lib), b = p.documents.find(d => d.kind === "pcb"), id = k => "i" + k;
   b.outline = [[0, 0], [100, 0], [100, 30], [0, 30]];
@@ -60,6 +60,7 @@ async function there(p, {files, change} = {}) {
 }
 
 require("../support/async-suite.cjs")(async () => {
+  let released = 0;
   const {p, b} = design(), defs = new Map(p.library.map(d => [d.id, d]));
   const bare = here(p);
   WaffleMCADStep.attach(b, WaffleMCADStep.enclosure(box(5, -25, 25, -5, 4, 5), {name: "lid.step"}));
@@ -87,6 +88,27 @@ require("../support/async-suite.cjs")(async () => {
   const lacking = await there(p, {files: ALL.filter(name => !/creepage\.js$/.test(name))});
   assert.ok(!lacking.modules.includes("WaffleCreepage") && !raw(lacking).violations.some(v => v.type === "creepage"));
 
+  { // The whole release: the bytes, the record and the reports of the same call without a worker, and a count that only rises.
+    const everything = WaffleOutputJobs.resolve(p, "Everything", {}), drawn = everything.outputs.filter(o => o.kind === "pdf");
+    const ref = {...everything, package: {mode: "folder"}, variants: "all", outputs: everything.outputs.map(o => ({...o, enabled: true}))}, date = new Date(Date.UTC(2026, 11, 25, 12));
+    const made = {files: [{name: "Drawn.pdf", data: new Uint8Array([37, 80, 68, 70])}], warnings: [], summary: "1 PDF file"};
+    const {drc, ...preflight} = WaffleRelease.examine(p, ref, options), opts = {date, revision: "A", force: true, git: {available: false}, odbEnabled: true, preflight, judged: [...drc], toolVersion: "1.2.3"};
+    // The editor's files come from the translators, whose KiCad export has one more warning than an agent's.
+    for (const name of ["translator-table.js", "shell/project-io-staging/translator-registry.js", "packages/translator-worker/translators.js"]) require(app + name);
+    globalThis.WaffleLoadTranslator = (row, direction, script) => { for (const root of row.modules[direction]) for (const name of WaffleTranslatorWorkerModules[root]) require(app + name); require(app + "packages/translator-worker/translator-provenance.js"); require(app + script); };
+    const mine = WaffleRelease.releaseSync(p, ref, {...opts, translate: WaffleTranslators.exportSession(), made: out => out.kind === "pdf" ? made : undefined});
+    const s = session(p), said = [], job = s.run("release.package", {ref, options: opts, given: [],
+      drawn: WaffleRelease.packagesOf(p, ref, opts).flatMap(({set}) => drawn.map(({id}) => ({folder: set.folder, id, result: made})))});
+    job.subscribe(x => { if (x.detail) said.push(x.detail); });
+    const {value} = await job.done; s.close();
+    const bytes = r => r.files.map(f => [f.name, WaffleOutputJobs.sha256(f.data)]);
+    const text = r => JSON.stringify([r.record, r.packages.map(x => ({...x, report: {...x.report, ms: 0, outputs: x.report.outputs.map(({ms, translationReports, ...o}) => o)}}))]);
+    assert.deepEqual(bytes(value), bytes(mine)); assert.equal(text(value), text(mine));
+    assert.ok(mine.packages.length === 2 && mine.files.length > 40 && mine.packages[0].report.outputs.every(o => o.status !== "error"), mine.files.length + JSON.stringify(mine.packages[0].report.outputs.filter(o => o.status === "error")));
+    assert.ok(said.length === 2 * ref.outputs.length && said.every((x, i) => x.index === i && x.total === said.length && x.label), "one step per output and package");
+    released = mine.files.length;
+  }
+
   // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.
   const from = page.started.length, s = session(p), first = await s.run("release.check", {ref: JOB, options}).done, second = await s.run("release.check", {ref: JOB, options}).done;
   assert.equal(plain(first.value), plain(second.value)); assert.equal(page.started.length - from, 1);
@@ -104,5 +126,5 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(JSON.stringify(WaffleReleaseJobs.project()), JSON.stringify(WaffleRevisionRecord.withoutSnapshotData(p)));
   assert.equal(WaffleSignals.projectOf(WaffleReleaseJobs.project().documents.find(d => d.id === b.id)), WaffleReleaseJobs.project(), "a rule finds the board's project without an editor");
   await Promise.all(page.started.map(w => w.ended)); page.restore();
-  console.log("PASS release-jobs: the worker's checks are the page's, " + raw(mine).violations.length + " findings and " + mine.checks.length + " checks alike");
+  console.log("PASS release-jobs: the worker's checks are the page's, " + raw(mine).violations.length + " findings and " + mine.checks.length + " checks alike; its release has the same " + released + " files");
 });

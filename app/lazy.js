@@ -510,6 +510,8 @@ globalThis.WaffleLazy = (() => {
   // Long calculations as jobs, and the trace of what ran; loaded with their first user.
   register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
   register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
+  // File > Release and the outputs of Board revisions: release.js decides, release-session.js runs it in a worker.
+  register("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-jobs.js", "shell/project-io-staging/release-session.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool", "WaffleJobHost", "WaffleUIKit"]}); // fab-presets: the DFM gate
   register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});

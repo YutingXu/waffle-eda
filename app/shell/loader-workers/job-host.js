@@ -142,5 +142,32 @@ globalThis.WaffleJobHost = (() => {
       close() { session.closed = true; current?.cancel(); fresh(); }
     });
   }
-  return Object.freeze({run, open});
+  /** Work of the page around its jobs, under the one handle that a dialog shows: the same as run() gives. Cancel ends
+   *  it at once, whatever it waits for; what comes later is dropped. body is given
+   *    signal      aborted by a cancel
+   *    show(p)     its own progress
+   *    use(job)    waits for a job, which a cancel ends too, and resolves to its value */
+  function task(body) {
+    const stop = new AbortController(), watching = new Set();
+    let progress = null, job = null, over = false, give, refuse;
+    const done = new Promise((resolve, reject) => { give = resolve; refuse = reject; });
+    const end = (how, x) => { if (over) return; over = true; watching.clear(); how(x); };
+    const show = p => { if (over) return; progress = p; for (const fn of watching) fn(p); };
+    async function use(next) {
+      stop.signal.throwIfAborted();
+      job = next;
+      try { return (await next.done).value; } finally { job = null; }
+    }
+    body({signal: stop.signal, show, use}).then(x => end(give, x), error => { end(refuse, error); }); // silent: cancelled; else done has it
+    return Object.freeze({
+      done,
+      cancel() {
+        if (over) return;
+        const reason = Object.assign(Error("Cancelled."), {cancelled: true});
+        stop.abort(reason); job?.cancel(); end(refuse, reason);
+      },
+      subscribe(fn) { if (over) return () => {}; watching.add(fn); if (progress) fn(progress); return () => watching.delete(fn); }
+    });
+  }
+  return Object.freeze({run, open, task});
 })();

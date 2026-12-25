@@ -57,22 +57,43 @@ globalThis.WaffleReleaseJobs = (() => {
       M.attach(held.project.documents.find(d => d.id === part.doc), part.enclosure);
     }
   }
-  function project() {
+  // revision: the record that this request's design has (Board revisions releases the open design under a new one).
+  function project(revision) {
     if (!held?.project) throw Error("The release's worker has no design.");
+    if (revision) held.project.revision = revision;
     if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); }
     return held.project;
   }
 
   // The checks, and each board's full rule check for the reports of the same release (release.js readingOf).
-  const check = ({ref, options}) => {
-    const {drc, ...result} = WaffleRelease.examine(project(), ref, options);
+  const check = ({ref, options, revision}) => {
+    const {drc, ...result} = WaffleRelease.examine(project(revision), ref, options);
     return {...result, drc: [...drc], modules: WaffleRules.readModules.filter(name => globalThis[name])};
   };
-  const works = {"release.check": check};
+  // The release: judged is the raw check that the page found to stand still, else it is made here. given: what each
+  // exporter needs of the page (sources). drawn: the outputs that only the page can draw (drawings).
+  const same = (a, b) => a.id === b.id && a.documentId === b.documentId && a.panelId === b.panelId;
+  function pack({ref, options, given, drawn, revision}, tell) {
+    const T = globalThis.WaffleTranslators;   // the worker's own
+    if (!T) throw Error("The release's worker has no translators.");
+    const write = T.exportSession();
+    const translate = (id, model, o) => {
+      const own = given.find(g => same(g, {id, documentId: o.documentId, panelId: o.panelId}));
+      if (own?.error) throw Error(own.error);
+      return write(id, model, {...o, ...own?.options});
+    };
+    const made = (out, set) => {
+      const row = drawn.find(d => d.folder === set.folder && d.id === out.id);
+      if (row?.error) throw Error(row.error);
+      return row?.result;
+    };
+    return WaffleRelease.releaseSync(project(revision), ref, {...options, translate, made, tell});
+  }
+  const works = {"release.check": check, "release.package": pack};
   const compute = (work, input, tell) => works[work](input, tell);
   for (const id of Object.keys(works)) J.work({id, owner: "release", compute: works[id]});
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
     source: () => (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource});
-  J.kind({id: "release.check", owner: "release", worker, run: function* (input) { return yield {work: "release.check", input}; }});
-  return Object.freeze({design, take, project, compute});
+  for (const id of Object.keys(works)) J.kind({id, owner: "release", worker, run: function* (input) { return yield {work: id, input}; }});
+  return Object.freeze({design, take, project, compute, same});
 })();

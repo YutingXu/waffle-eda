@@ -923,6 +923,8 @@ globalThis.WaffleOutputJobs = (() => {
     const gen = GEN[out.kind];
     if (!gen) return {skip: "Unknown output kind " + out.kind + " (from a newer Waffle?)."};
     if (BOARD_KINDS.has(out.kind) && !run.ctx.board) return {skip: "The project has no PCB layout."};
+    const made = run.made?.(out, run.set);
+    if (made) return {res: made};
     const ctx = out.kind==="odb" ? run.ctx : variantContext(run.ctx,out.options||{});
     return {res:ctx.translate ? translatedOutput(ctx, out, ctx.translate) : gen(ctx, out.options || {})};
   }
@@ -967,10 +969,14 @@ globalThis.WaffleOutputJobs = (() => {
     report.ms = Math.round(Date.now() - started);
     return {files: opts.files === false ? files.map(f => ({name: f.name})) : files, report, ...(run.boms ? {boms: run.boms} : {})};
   }
+  // opts.made(out, set): the result, or the thrown error, of an output made before the run (a PDF, which the page
+  // draws); undefined for every other. opts.tell({index, total, label}): before each output.
   function run(project, ref, opts = {}) {
     const started = Date.now(), r = begin(project, ref, opts);
-    for (const step of r.steps) {
+    r.made = opts.made;
+    for (const [index, step] of r.steps.entries()) {
       const t0 = Date.now();
+      opts.tell?.({index, total: r.steps.length, label: step.label});
       let p;
       try { p = produce(r, step); } catch (e) { settleStep(r, step, null, Date.now() - t0, e); continue; }
       if (p.skip) skip(r, step, p.skip);
@@ -1090,10 +1096,7 @@ globalThis.WaffleOutputJobs = (() => {
 
   // ---------------------------------------------------------------- Release page
   // File › Release… (the "output-jobs" action) opens the Release page (release-ui.js), which
-  // loads with release.js and release-preview.js on first use. Registered here so the eager
-  // index.html stays the same size.
-  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool", "WaffleUIKit"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
-  globalThis.WaffleLazy?.register?.("WaffleReleaseJobs", {scripts: ["shell/project-io-staging/release-jobs.js"], deps: ["WaffleReleaseUI", "WaffleJobHost", "WaffleImportWorkerSource"]});
+  // loads with release.js and release-preview.js on first use (lazy.js).
   async function open(ctx, options) {
     const UI = globalThis.WaffleReleaseUI || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleReleaseUI") : null);
     if (ctx?.isCurrent?.() === false) return null;

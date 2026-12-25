@@ -44,7 +44,7 @@
       if (ArrayBuffer.isView(bytes) && bytes.buffer instanceof ArrayBuffer) buffers.add(bytes.buffer);
     }
     take(value?.bytes);
-    for (const file of value?.files || []) take(file.bytes);
+    for (const file of value?.files || []) take(file.bytes ?? file.data);
     for (const file of value?.provenance?.files || []) take(file.bytes);
     for (const part of value?.provenance?.mechanical?.mesh?.parts || []) {
       take(part.positions); take(part.indices); take(part.normals);
