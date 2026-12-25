@@ -53,9 +53,9 @@ globalThis.WaffleImportLink=(()=>{
     // @ts-ignore: CommonJS (tests, tools); the browser loads it first (lazy.js)
     if(!globalThis.WaffleProjectRules&&typeof require==="function"&&(netScope||docs.some(d=>d.rules!=null)))require("../drc/rules.js");
     const P=globalThis.WaffleProjectRules,PS=globalThis.WafflePCBPours,libDefs=new Map(project.library.map(d=>[d.id,d]));
-    // A board's imported pour artwork is signed over the rules it reads (pcb-pours.js): signed as imported, it is
-    // signed again once those rules are the project's.
-    const signed=PS?docs.filter(d=>d.kind==="pcb"&&PS.matchesSignature(d,libDefs)):[];
+    // A board's imported pour artwork is signed over the rules it reads (pcb-pours.js): signed as imported, or not
+    // yet (a KiCad board, all zeros), it is signed once those rules are the project's.
+    const signed=PS?docs.filter(d=>d.kind==="pcb"&&(/^0+$/.test(d.sourcePourSignature)||PS.matchesSignature(d,libDefs))):[];
     if(P){
       P.absorb(project,docs);
       if(netScope) {

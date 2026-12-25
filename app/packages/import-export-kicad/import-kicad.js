@@ -954,7 +954,8 @@ globalThis.WaffleKiCadImport = (() => {
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
     joinPads(L.pours, padsOf, notes);
     padClearances.set(doc, clearances);
-    if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
+    // The project the board joins signs its stored fill, over the rules it gives it (import-link.js reconcile).
+    if (doc.pcbDrawing?.pours?.length) { doc.sourcePourSignature = "0".repeat(16); objectsRead.set(doc, objectCount(doc, defs.list)); }
     const layerNames = L.drawingNames();
     if (Object.keys(layerNames).length) doc.layerNames = layerNames;
     if (!libraryFootprint) for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "KiCad")) notes.add(n);
@@ -1038,6 +1039,9 @@ globalThis.WaffleKiCadImport = (() => {
       audit.record("pour-fill", !target ? "dropped" : reason ? "approximated" : "kept", f, target, reason);
     }
   }
+  // The number of objects read on each board with a stored fill.
+  const objectsRead = new WeakMap();
+  const objectCount = (doc, library) => library.reduce((n, {footprint: g}) => n + (g?.pads.length ?? 0) + (g?.shapes.length ?? 0), doc.items.length);
   // KiCad's solder mask and paste margins resolve pad, then footprint, then board (setup), and a clearance of
   // its own pad, then footprint. Before KiCad 9 a local 0 means "inherit"; from KiCad 9 (format 20241229) a
   // written local value overrides.
@@ -2568,13 +2572,6 @@ globalThis.WaffleKiCadImport = (() => {
       const shared = group.find(p => boardLinks.has(p.link))?.link || group[0].link;
       for (const p of group) p.link = shared;
     }
-    const pours = globalThis.WafflePCBPours;
-    const verifiedFills = [];
-    // The board parser signs the source fill before the selected rule files are linked.
-    function checkFillBeforeRules(board) {
-      if (!pours || !board.sourcePourSignature || board.pcbDrawing?.sourceFill !== true) return;
-      if (board.sourcePourSignature === pours.signature(board, defs)) verifiedFills.push(board);
-    }
     if (project) {
       for (const d of docs) d.sourceProject = project.name;
       if (project.classes.Default) evidence?.classes.add("Default");
@@ -2596,7 +2593,6 @@ globalThis.WaffleKiCadImport = (() => {
     const key = stamp(results.findIndex(r => r.kicadProject === project)), beside = sameName.filter(board => boardsByName.get(key) === board);
     const projectBoards = beside.length ? beside : sameName;
     for (const board of boards) {
-      checkFillBeforeRules(board);
       if (!projectBoards.includes(board)) {
         if (!ownClasses.has(board)) board.notes.push("Net classes and board limits were not read: KiCad keeps them in " + F().stem(board.sourceName) + ".kicad_pro, which was not selected" +
           (project ? ". " + project.name + ".kicad_pro is another board's." : "."));
@@ -2616,7 +2612,9 @@ globalThis.WaffleKiCadImport = (() => {
       boardLimits(board, own);
       applyCustomRules(board, customFor.get(board), own);
     }
-    for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
+    // A board that lost an invalid object since (sexpr.js scrub) is not the one its fill was made on: that fill reads stale.
+    for (const r of results) for (const board of r.documents || [])
+      if (objectsRead.has(board) && objectsRead.get(board) !== objectCount(board, r.library)) board.sourcePourSignature = "f".repeat(16);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
     linkFootprints(docs, placed);
     for (const r of results) delete r.kicadInstances;
