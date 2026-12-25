@@ -1030,9 +1030,9 @@ globalThis.WaffleKiCadImport = (() => {
       outcome(audit, "pour-fill", f, target, curved(f) && tessellated, !target && "The stored fill has no usable ring on an imported polygon layer.");
     }
   }
-  // The number of objects read on each board with a stored fill.
+  // The number of objects and outline points read on each board with a stored fill.
   const objectsRead = new WeakMap();
-  const objectCount = (doc, library) => library.reduce((n, {footprint: g}) => n + (g?.pads.length ?? 0) + (g?.shapes.length ?? 0), doc.items.length);
+  const objectCount = (doc, library) => library.reduce((n, {footprint: g}) => n + (g?.pads.length ?? 0) + (g?.shapes.length ?? 0), doc.items.length + (doc.outline?.length ?? 0));
   // KiCad's solder mask and paste margins resolve pad, then footprint, then board (setup), and a clearance of
   // its own pad, then footprint. Before KiCad 9 a local 0 means "inherit"; from KiCad 9 (format 20241229) a
   // written local value overrides.

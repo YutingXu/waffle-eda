@@ -11388,7 +11388,7 @@ globalThis.WafflePolygonPour=(()=>{
     // On a board with other layer names a verdict kept for this revision rests on what was asked before.
     WaffleLayers.signed.again();
     if(WaffleLayers.named(doc,defs,context.project)){stateMemo.delete(doc);if(live.cache?.doc===doc)live.cache=null;}
-    const report=inspectCopper(doc,defs,context);
+    const known=stateMemo.get(doc)?.report,report=inspectCopper(doc,defs,context);
     const importedOf=regions=>{const count=artworkOf(regions).length;return count?{count,fresh:report.imported?.fresh??false}:null;};
     const imported=importedOf(report.regions);
     const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported});
@@ -11415,8 +11415,8 @@ globalThis.WafflePolygonPour=(()=>{
     const viewOptions=scopedBoardView(doc,defs,context);
     if(drawing.pours)drawing.pours=adoptSource?drawing.pours.map(r=>r.polygon==null?r:{...r}):[...drawing.pours];
     if(drawing.pourSignatures)drawing.pourSignatures={...drawing.pourSignatures};
-    // (The stamp was verified for the report, and the adopted copper is signed as the board stands.)
-    const publication={drawing,saved:doc.sourcePourSignature??drawing.sourceHatchSignature,verified:true};
+    // (A report made now has verified the stamp; one that was remembered has not seen an edit nobody reported.)
+    const publication=report===known?{}:{drawing,saved:doc.sourcePourSignature??drawing.sourceHatchSignature,verified:true};
     if(adoptSource&&adopt(view,defs,{...context,detached:true},false,publication)){
       ids=requested(publication.signatures?staleFromSignatures(view,publication.signatures):inspectCopper(view,defs,context).stale);
       if(!ids.length)return ready(WaffleCopper.regions(view));

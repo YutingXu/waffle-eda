@@ -489,14 +489,15 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // The project a board joins signs its fill, custom rules and all. It does not sign the fill of a board that lost an
   // object on the way (a via without a size), or of one that changed since it was signed.
   const custom = file("demo.kicad_dru", '(version 1) (rule "Via" (constraint via_diameter (min 0.7mm)))');
-  const joined = more => {
-    const p = projectOf(I.readSet([files[0], file("demo.kicad_pcb", fixture(files[3].name).trim().replace(/\)$/, more + ")")), custom]));
+  const joined = (more, text = fixture(files[3].name)) => {
+    const p = projectOf(I.readSet([files[0], file("demo.kicad_pcb", text.trim().replace(/\)$/, more + ")")), custom]));
     return [p.documents.find(d => d.kind === "pcb"), new Map(p.library.map(d => [d.id, d])), p];
   };
-  const [ruled, , ruledProject] = joined(""), signed = more => WafflePCBPours.matchesSignature(...joined(more));
+  const [ruled, , ruledProject] = joined(""), signed = (...board) => WafflePCBPours.matchesSignature(...joined(...board));
   assert.ok(WaffleRules.stored(ruled, ruledProject).list.some(rule => rule.diameterMin === .7));
   assert.ok(signed(""), "signed over the rules of its project");
   assert.ok(!signed('(via (at 5 5) (size 0) (drill 0) (layers "F.Cu" "B.Cu") (net 0))'), "an object that was left out");
+  assert.ok(!signed("", fixture(files[3].name).replace("(end 40 0)", "(end 2000000 0)").replace("(start 40 0)", "(start 2000000 0)")), "an outline that was left out");
   ruled.items.find(i => i.kind === "track").points[0][0] += 1;
   const stamp = ruled.sourcePourSignature;
   WaffleImportLink.reconcile(ruledProject, [ruled]);
