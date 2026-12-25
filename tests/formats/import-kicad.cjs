@@ -626,6 +626,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Parts\\q" b"c" #d\n  # a line (of comment\n "#e")');
   assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Parts\\q", 'b"c"', "#d", "#e"]);
   assert.throws(() => WaffleSexpr.parse('(a "b\\'), /truncated/);
+  // More words than the reader remembers, each read twice, short and long.
+  const words = Array.from({length: 40000}, (_, i) => (i * 7919).toString(36) + (i % 3 ? "" : "-longer-than-12"));
+  assert.deepEqual(WaffleSexpr.parse("(" + words.map(w => w + " (" + w + ' "' + w + '")').join(" ") + ")"), words.flatMap(w => [w, [w, w]]));
   const named = '(kicad_sch (version 20231120) (lib_symbols (symbol "x:R" (symbol "R_1_1" (text "hide" (at 0 0 0)) (pin input line (at 0 0 0) (length 1) (name "hide") (number "1") hide))))' +
     '(symbol (lib_id "x:R") (at 10 10 0) (unit 1) (property "Reference" "R1" (at 0 0 0) (hide yes)) (property "Value" "hide" (at 0 0 0))))';
   const [{documents: [sheet], library: [symbol]}] = I.readSet([file("hide.kicad_sch", named)]), placed = sheet.items.find(i => i.kind === "part");

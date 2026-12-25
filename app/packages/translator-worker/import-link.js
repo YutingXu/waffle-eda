@@ -52,21 +52,21 @@ globalThis.WaffleImportLink=(()=>{
     const docs=project.documents.filter(d=>incoming.has(d.id));
     // @ts-ignore: CommonJS (tests, tools); the browser loads it first (lazy.js)
     if(!globalThis.WaffleProjectRules&&typeof require==="function"&&(netScope||docs.some(d=>d.rules!=null)))require("../drc/rules.js");
-    const P=globalThis.WaffleProjectRules,PS=globalThis.WafflePCBPours,libDefs=new Map(project.library.map(d=>[d.id,d]));
-    // A board's imported pour artwork is signed over the rules it reads (pcb-pours.js): signed as imported, or not
-    // yet (a KiCad board, all zeros), it is signed once those rules are the project's.
-    const signed=PS?docs.filter(d=>d.kind==="pcb"&&(/^0+$/.test(d.sourcePourSignature)||PS.matchesSignature(d,libDefs))):[];
-    if(P){
-      P.absorb(project,docs);
-      if(netScope) {
-        // Retain both the source declaration and the imported electrical behavior.
-        // A later manual edit must not reinterpret a source project under Automatic.
-        for(const d of docs)d.netScope=netScope;
-        P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
-      }
-    }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
-    globalThis.WaffleSignals?.attach(project);
-    for(const d of signed)PS.storeSignature(d,libDefs);
+    const P=globalThis.WaffleProjectRules,PS=globalThis.WafflePCBPours;
+    function adoptRules(){
+      if(P){
+        P.absorb(project,docs);
+        if(netScope) {
+          // Retain both the source declaration and the imported electrical behavior.
+          // A later manual edit must not reinterpret a source project under Automatic.
+          for(const d of docs)d.netScope=netScope;
+          P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
+        }
+      }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
+      globalThis.WaffleSignals?.attach(project);
+    }
+    // A board's imported pour artwork is signed over the rules it reads, and these are now the project's.
+    if(PS)PS.keepSigned(docs,project.library,adoptRules);else adoptRules();
     // Imported sheet symbols name their child by file; link them to the first sheet of that name. Between two sheets
     // of a KiCad import the reader has already decided, by folder (import-kicad.js linkSheets), and a KiCad sheet
     // joins another import only by a name that one sheet has, one of this import before others.

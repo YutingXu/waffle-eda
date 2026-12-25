@@ -228,8 +228,10 @@ globalThis.WaffleTranslatorAdapters = (() => {
     }
     for (const [e,ids] of libraryMembers) e.library = [...ids];
     WafflePCB.addProfileJobs(p,manifest);
-    P().adoptIdentities(p, provenance, options.identityBindings);
-    const linked = WaffleImportLink.reconcile(p, docs, manifest?.netScope);
+    const linked = WafflePCBPours.keepSigned(docs, p.library, () => {
+      P().adoptIdentities(p, provenance, options.identityBindings);
+      return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
+    }, p);
     // KiCad keeps its variants on the sheets.
     const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));

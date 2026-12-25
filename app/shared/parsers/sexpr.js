@@ -22,18 +22,26 @@ globalThis.WaffleSexpr = (() => {
     while (i > 0) { const c = text.charCodeAt(--i); if (c === 10) return true; if (c > 32) return false; }
     return true;
   }
+  // A part of a text keeps the whole text in memory. A longer word is a copy (engines copy the short ones).
+  const own = word => word.length > 12 ? (" " + word).slice(1) : word;
   function parse(text) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
-    const n = text.length, root = [], stack = [root];
-    let i = 0, top = root, lists = 0;
+    // values: the members of every open list, each from its place in starts. A closed list is cut out of it at its
+    // exact length. words: the last short word of each hash, so that a repeated one is one string.
+    const n = text.length, values = [], starts = [], words = Array(16384).fill("");
+    let i = 0, size = 0, lists = 0;
     while (i < n) {
       const c = text.charCodeAt(i);
       if (c === 40) {
-        if (stack.length > MAX_DEPTH) throw Error("The file nests lists too deeply (over " + MAX_DEPTH + " levels).");
+        if (starts.length >= MAX_DEPTH) throw Error("The file nests lists too deeply (over " + MAX_DEPTH + " levels).");
         if (++lists > MAX_LISTS) throw Error("The file has too many objects to import (over " + MAX_LISTS.toLocaleString("en") + " lists).");
-        const l = []; top.push(l); stack.push(l); top = l; i++;
+        starts.push(size); i++;
       }
-      else if (c === 41) { if (stack.length < 2) throw Error("Unbalanced ')' at character " + i + "."); stack.pop(); top = stack[stack.length - 1]; i++; }
+      else if (c === 41) {
+        if (!starts.length) throw Error("Unbalanced ')' at character " + i + ".");
+        const start = starts.pop(), list = values.slice(start, size);
+        values[start] = list; size = start + 1; i++;
+      }
       else if (c <= 32) i++;
       else if (c === 35 && startsLine(text, i)) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c === 34) {
@@ -55,18 +63,23 @@ globalThis.WaffleSexpr = (() => {
           while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }
           s += text.slice(j, k); j = k;
         }
-        top.push(s); i = j + 1;
+        values[size++] = own(s); i = j + 1;
       } else {
-        let j = i;
-        while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; j++; }
-        const word = text.slice(i, j);
-        if (word === "<<<<<<<" || word === ">>>>>>>") throw Error(CONFLICT);
-        top.push(word); i = j;
+        let j = i, hash = 0;
+        while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; hash = Math.imul(hash, 31) + x | 0; j++; }
+        const slot = (hash ^ hash >>> 14) & 16383;
+        let word = words[slot];
+        if (word.length !== j - i || !text.startsWith(word, i)) {
+          word = text.slice(i, j);
+          if (word === "<<<<<<<" || word === ">>>>>>>") throw Error(CONFLICT);
+          if (j - i < 13) words[slot] = word;
+        }
+        values[size++] = own(word); i = j;
       }
     }
-    if (stack.length !== 1) throw Error("Unbalanced parentheses: the file is truncated.");
-    if (!Array.isArray(root[0])) throw Error("This is not an S-expression file.");
-    return root[0];
+    if (starts.length) throw Error("Unbalanced parentheses: the file is truncated.");
+    if (!Array.isArray(values[0])) throw Error("This is not an S-expression file.");
+    return values[0];
   }
   const isList = Array.isArray;
   const all = (node, head) => node ? node.filter(x => isList(x) && x[0] === head) : [];

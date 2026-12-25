@@ -849,6 +849,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
         for (const [kind, targets] of Object.entries(kept)) if (targets.length) audit.record(kind, "kept", fp, targets);
       }
+      if (!libraryFootprint) fp.length = 1; // Read: most of a large board's tree.
     }
 
     // Board-level objects.
@@ -948,7 +949,7 @@ globalThis.WaffleKiCadImport = (() => {
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
     joinPads(L.pours, padsOf, notes);
     padClearances.set(doc, clearances);
-    // The project the board joins signs its stored fill, over the rules it gives it (import-link.js reconcile).
+    // The project the board joins signs its stored fill, over the rules it gives it (pcb-pours.js keepSigned).
     if (doc.pcbDrawing?.pours?.length) { doc.sourcePourSignature = "0".repeat(16); objectsRead.set(doc, objectCount(doc, defs.list)); }
     const layerNames = L.drawingNames();
     if (Object.keys(layerNames).length) doc.layerNames = layerNames;
@@ -1557,7 +1558,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   function readSheet(name, text, sink) {
-    const t = WaffleSexpr.parse(text);
+    const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
     requireRecords(t);
     const audit = observations(sink, name);
@@ -2273,11 +2274,12 @@ globalThis.WaffleKiCadImport = (() => {
 
   // ------------------------------------------------------------ entry points
   function read(name, bytes, io) {
-    const text = io.utf8(bytes), e = name.toLowerCase();
-    if (e.endsWith(".kicad_pro")) return readProject(name, text, io.fidelity);
-    if (e.endsWith(".kicad_dru")) return readCustomRules(name,text,io.fidelity);
-    if (e.endsWith(".kicad_pcb") || /^\s*\(kicad_pcb/.test(text)) return readBoard(name, text, io.fidelity);
-    return readSheet(name, text, io.fidelity);
+    const e = name.toLowerCase();
+    if (e.endsWith(".kicad_pro")) return readProject(name, io.utf8(bytes), io.fidelity);
+    if (e.endsWith(".kicad_dru")) return readCustomRules(name,io.utf8(bytes),io.fidelity);
+    // Only the parser holds the text.
+    const parsed = () => WaffleSexpr.parse(io.utf8(bytes)), tree = parsed();
+    return (e.endsWith(".kicad_pcb") || tree[0] === "kicad_pcb" ? readBoard : readSheet)(name, tree, io.fidelity);
   }
   // KiCad reads a Sheetfile from the folder of the sheet that names it. Only when the selection does not show the
   // folders does a file name that one selected sheet has name the child.
