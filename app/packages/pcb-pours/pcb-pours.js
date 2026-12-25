@@ -388,11 +388,12 @@ globalThis.WafflePCBPours=(()=>{
     }
   }
   // work changes names and rules that a signature reads, but no copper: the boards whose signature held before it are
-  // signed again after it, once for a work within another. verified: boards known to hold, not signed yet.
+  // signed again after it, once for a work within another. A board just read from KiCad holds and has no signature
+  // yet: its stamp is all zeros (import-kicad.js).
   let resigning=false;
-  function keepSigned(boards,library,work,{project=undefined,verified=null}={}){
+  function keepSigned(boards,library,work,project){
     if(resigning)return work();
-    const defs=()=>new Map(library.map(d=>[d.id,d])),now=defs(),held=boards.filter(d=>d.kind==="pcb"&&(verified?.has(d)||matchesSignature(d,now,project)));
+    const defs=()=>new Map(library.map(d=>[d.id,d])),now=defs(),held=boards.filter(d=>d.kind==="pcb"&&(/^0+$/.test(d.sourcePourSignature)||matchesSignature(d,now,project)));
     resigning=true;
     let result;
     try{result=work();}finally{resigning=false;}

@@ -14,10 +14,11 @@ globalThis.WaffleKiCadImport = (() => {
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
+  const axis = v => typeof v === "string" && v.trim() ? Number(v) : NaN;
   function requiredPoint(tuple) {
-    const axes = [tuple?.[1], tuple?.[2]].map(v => typeof v === "string" && v.trim() ? Number(v) : NaN);
-    if (!axes.every(Number.isFinite)) throw Error("A KiCad point needs two numeric coordinates.");
-    return axes;
+    const x = axis(tuple?.[1]), y = axis(tuple?.[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error("A KiCad point needs two numeric coordinates.");
+    return [x, y];
   }
   // A stated size must be a length; one the file leaves out has KiCad's default.
   function sizeOf(node, head, fallback) {
@@ -39,12 +40,12 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
   // fp_text's before its type): (gr_text locked "Six" (at ...)). Read once here, so the text stays the
   // text and every reader below sees (locked yes). A text that reads "locked" has no word after it.
-  const LEADING_LOCK = {gr_text: n => typeof n[2] === "string", gr_text_box: n => typeof n[2] === "string",
+  const LEADING_LOCK = {__proto__: null, gr_text: n => typeof n[2] === "string", gr_text_box: n => typeof n[2] === "string",
     fp_text: n => ["reference", "value", "user"].includes(n[2])};
   function leadingLocks(node) {
     for (const k of node) {
       if (!isL(k)) continue;
-      if (Object.hasOwn(LEADING_LOCK, k[0]) && k[1] === "locked" && LEADING_LOCK[k[0]](k)) { k.splice(1, 1); k.push(["locked", "yes"]); }
+      if (k[1] === "locked" && LEADING_LOCK[k[0]]?.(k)) { k.splice(1, 1); k.push(["locked", "yes"]); }
       if (k[0] === "footprint" || k[0] === "module") leadingLocks(k);
     }
   }
@@ -56,6 +57,7 @@ globalThis.WaffleKiCadImport = (() => {
   const styleLoss = n => reasons(dashed(n) ? "The dash style is drawn as a solid line." : "", /hatch/.test(val(n, "fill")) ? "The hatched fill is left out: only the outline is drawn." : "");
   // A note's list of names, each once.
   const named = (names, most = 20) => { const list = [...new Set(names)]; return list.slice(0, most).join(", ") + (list.length > most ? " and " + (list.length - most) + " more" : ""); };
+  const listAt = (map, key) => map.get(key) ?? map.set(key, []).get(key);
   const partsOf = doc => doc.items.filter(i => i.kind === "part");
   const nameOf = id => String(id || "").split(":").pop();
   const linkOf = uuid => "kicad-" + uuid;
@@ -85,18 +87,19 @@ globalThis.WaffleKiCadImport = (() => {
   // S-expression sibling position even when two placements carry the same ID or name.
   function observations(sink, file) {
     if (!sink) return null;
-    const refs = new WeakMap();
+    const places = new WeakMap();
     function children(node, parent = "") {
-      for (let i = 1; i < node.length; i++) {
-        const child = node[i];
-        if (!isL(child)) continue;
-        const head = typeof child[0] === "string" ? child[0].slice(0, 48) : "record", id = val(child, "uuid") || val(child, "tstamp");
-        const uuid = typeof id === "string" ? id : "";
-        const label = uuid || (["footprint", "module", "pad", "symbol", "property"].includes(head) && typeof child[1] === "string" ? child[1] : "");
-        refs.set(child, (parent ? parent + "/" : "") + head + (label ? " " + String(label).slice(0, 72) : "") + " #" + i);
-      }
+      for (let i = 1; i < node.length; i++) if (isL(node[i])) places.set(node[i], {parent, i});
     }
-    function address(node) { return typeof node === "string" ? node : refs.get(node) || (typeof node[0] === "string" ? node[0].slice(0, 48) : "record"); }
+    // Put together when asked for: a large board has several hundred thousand drawings that nothing asks about.
+    function address(node) {
+      if (typeof node === "string") return node;
+      const place = places.get(node), head = typeof node[0] === "string" ? node[0].slice(0, 48) : "record";
+      if (!place) return head;
+      const id = val(node, "uuid") || val(node, "tstamp");
+      const label = typeof id === "string" ? id : ["footprint", "module", "pad", "symbol", "property"].includes(head) && typeof node[1] === "string" ? node[1] : "";
+      return (place.parent && place.parent + "/") + head + (label && " " + label.slice(0, 72)) + " #" + place.i;
+    }
     function record(kind, status, node, target, reason) {
       const source = {file, object: address(node)};
       if (target && sink.track) sink.track(kind, status, source, target, reason);
@@ -109,6 +112,8 @@ globalThis.WaffleKiCadImport = (() => {
     }
     return {children, address, record, produced, sink, note: message => sink.note?.(message)};
   }
+  // A record that is kept, kept with a loss, or dropped.
+  const outcome = (audit, kind, node, target, loss, dropped) => audit.record(kind, dropped ? "dropped" : loss ? "approximated" : "kept", node, dropped ? null : target, dropped || loss || undefined);
   // Nested records may have been decoded before their whole definition is rejected, or
   // before library pairing chooses its actual footprint. Commit their outcomes together.
   function pendingObservations(audit) {
@@ -127,6 +132,7 @@ globalThis.WaffleKiCadImport = (() => {
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
     "property", "fp_text", "tags", "descr", "attr", "placed", "locked", "net_tie_pad_groups"]);
+  const FP_FIELDS = {__proto__: null, reference: "Reference", value: "Value"};
   const SCHEMATIC_KINDS = new Map(Object.entries({symbol: "part", wire: "wire", bus: "bus", junction: "junction", no_connect: "noerc", bus_entry: "busentry",
     label: "netlabel", global_label: "offsheet", hierarchical_label: "port", text: "label", text_box: "textframe", polyline: "graphic", rectangle: "graphic",
     circle: "graphic", arc: "graphic", bezier: "graphic", sheet: "sheetsymbol", image: "image", netclass_flag: "directive", directive_label: "directive",
@@ -539,8 +545,8 @@ globalThis.WaffleKiCadImport = (() => {
   // The layer a routed or drawn object is on, and the solder mask opening KiCad 9 and later write beside a
   // copper one, (layers "F.Cu" "F.Mask"): the object grown by its own margin, else the board's.
   function drawnOn(k, layers, boardMargins) {
-    const names = (one(k, "layers") || one(k, "layer") || []).slice(1).filter(n => n !== "knockout"), copper = names.find(n => /\.Cu$/.test(n));
-    const film = copper && names.find(n => /\.Mask$/.test(n)), name = copper ?? names[0];
+    const names = one(k, "layers") || one(k, "layer") || [], copper = names.find(n => /\.Cu$/.test(n));
+    const film = copper && names.find(n => /\.Mask$/.test(n)), name = copper ?? names.find((n, i) => i && n !== "knockout");
     return {name, layer: layers.layer(name), ...(film ? {opening: {layer: layers.layer(film), margin: num(val(k, "solder_mask_margin"), boardMargins.mask ?? 0)}} : {})};
   }
   // A stroked copper object holds its opening (pcb-appearance.js traceOpenings). A filled one, or a footprint's
@@ -678,18 +684,16 @@ globalThis.WaffleKiCadImport = (() => {
       // reads the same (a turn added or taken off is rounded back to the source's digits).
       const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
-      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
-      if (lockedOf(fp)) item.locked = true;
+      const pathV = val(fp, "path"), identity = sourceIdentity(fp, pathV);
+      /** @type {Record<string, any> & {x: number, y: number}} */
+      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp), ...identity};
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
-      const pathV = val(fp, "path");
-      const identity = sourceIdentity(fp, pathV);
-      Object.assign(item, identity);
       item.link = pathV ? linkOf(String(pathV).split("/").filter(Boolean).pop()) : identity.kicadSourceId ? "kicad-footprint-" + identity.kicadSourceId : A.id();
       if (pathV) item.kicadPath = String(pathV);
       const fields = F().dict();
       for (const p of all(fp, "property")) fields[p[1]] = p;
-      for (const p of all(fp, "fp_text")) if (p[1] === "reference" || p[1] === "value") fields[p[1] === "reference" ? "Reference" : "Value"] = ["property", ...p.slice(1)];
+      for (const p of all(fp, "fp_text")) if (FP_FIELDS[p[1]]) fields[FP_FIELDS[p[1]]] = ["property", ...p.slice(1)];
       const refN = fields.Reference, valN = fields.Value;
       item.ref = String(refN?.[2] ?? "");
       item.value = String(valN?.[2] ?? "");
@@ -721,8 +725,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (head === "pad") {
           const read = readPad(k, ka, padNotes, netOf, fpMargins, margins, version, L), [{number, net} = {}] = read, connect = zoneConnect(k);
           for (const [i, pad] of read.entries()) if (pad.net) {
-            if (!padsOf.has(pad.net)) padsOf.set(pad.net, []);
-            padsOf.get(pad.net).push({part: item, index: pads.length + i, number: pad.number, layer: pad.layer, drilled: k[2] === "thru_hole", own: connect !== undefined, connect: connect ?? fpConnect});
+            listAt(padsOf, pad.net).push({part: item, index: pads.length + i, number: pad.number, layer: pad.layer, drilled: k[2] === "thru_hole", own: connect !== undefined, connect: connect ?? fpConnect});
           }
           const clearance = localMargins(k, version).clearance ?? fpMargins.clearance ?? 0;
           for (const pad of read) if (pad.layer === "Multi" || isCopper(pad.layer)) ownClearances[pad.number] = (ownClearances[pad.number] ?? clearance) === clearance ? clearance : NaN;
@@ -779,7 +782,7 @@ globalThis.WaffleKiCadImport = (() => {
           } else if (FOOTPRINT_GRAPHIC.test(k[0]) || k[0] === "fp_text_box" || k[0] === "dimension" || k[0] === "fp_text" && k[1] === "user") {
             audit.record(k[0] === "dimension" ? "dimension" : k[0].includes("text") ? "label" : "graphic", "dropped", k, null, "The footprint drawing has no supported geometry, text or layer.");
           } else if (k[0] === "fp_text" || k[0] === "property") {
-            const field = k[0] === "property" ? k[1] : k[1] === "reference" ? "Reference" : k[1] === "value" ? "Value" : "";
+            const field = k[0] === "property" ? k[1] : FP_FIELDS[k[1]];
             if (field === "Reference" || field === "Value") {
               const label=fieldLabels.get(field==="Reference"?"ref":"value");
               const reason=libraryFootprint?"A library footprint holds no designator or value position.":!label?"The field text is retained, but its placement or layer could not be read.":
@@ -787,11 +790,9 @@ globalThis.WaffleKiCadImport = (() => {
                 label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
                 !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
                   "Field placement is retained. Characters or formatted text outside the bundled KiCad stroke glyphs use Waffle’s stroke font.":null;
-              const why=reasons(reason||"",lockedOf(k)?childLock:"");
-              audit.record("component-field", why?"approximated":"kept", k, null, why);
+              outcome(audit, "component-field", k, null, reasons(reason, lockedOf(k) && childLock));
             } else if (field && Object.hasOwn(params, field)) {
-              const why = reasons(hidden(k) && one(k, "at") ? "The value is kept as a parameter; a hidden field's placement and font are not kept." : "", lockedOf(k) ? childLock : "");
-              audit.record("component-field", why ? "approximated" : "kept", k, null, why);
+              outcome(audit, "component-field", k, null, reasons(hidden(k) && one(k, "at") && "The value is kept as a parameter; a hidden field's placement and font are not kept.", lockedOf(k) && childLock));
             }
             else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
           } else if ((Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "") || k[0] === "zone_connect") && !(libraryFootprint && PLACED_ONLY.has(k[0]))) audit.record("footprint-setting", "kept", k, null);
@@ -804,11 +805,10 @@ globalThis.WaffleKiCadImport = (() => {
       const about = libraryFootprint ? {} : {...(typeof descr === "string" && descr ? {description: descr} : {}),
         ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
         ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
-      const def = {id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
-        value: fpName, footprint: {name: fpName, pads, shapes, ...netTieOf(fp)}, sourceName: name, ...about};
       // Pad nets live on the placement; identical footprints share one definition.
-      const geometry = {...def.footprint, pads: pads.map(p => { const c = {...p}; if (c.number) delete c.net; return c; })};
-      const shared = defs.add({...def, footprint: geometry}, JSON.stringify([libraryFootprint ? fpName : fpId, about, geometry]));
+      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }), shapes, ...netTieOf(fp)};
+      const shared = defs.add({id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
+        value: fpName, footprint, sourceName: name, ...about}, JSON.stringify([libraryFootprint ? fpName : fpId, about, footprint]));
       item.def = shared.id;
       doc.items.push(item);
       if (Object.values(ownClearances).some(gap => gap !== 0)) clearances.set(item, ownClearances);
@@ -823,7 +823,7 @@ globalThis.WaffleKiCadImport = (() => {
             attrs.includes("exclude_from_pos_files") && !attrs.includes("exclude_from_bom") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
             exemptions.length ? "KiCad DRC exemptions are not kept (" + exemptions.join(", ") + ")." : "",
             marked(fp, "placed") ? "KiCad's placed mark is not kept." : "");
-          audit.record("part", why ? "approximated" : "kept", fp, item, why);
+          outcome(audit, "part", fp, item, why);
           audit.produced("pcb", fp, [item], 0);
         }
         // A large board has several hundred thousand footprint drawings: those kept as they are share their footprint's address.
@@ -832,8 +832,7 @@ globalThis.WaffleKiCadImport = (() => {
           const {k} = child;
           if (k[0] === "pad") {
             const pad = shared.footprint.pads[child.padIndex];
-            const reason = pad ? [padReason(k, pad, child.padIssues, libraryFootprint), lockedOf(k) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
-            audit.record("pad", !pad ? "dropped" : reason ? "approximated" : "kept", k, pad, reason);
+            outcome(audit, "pad", k, pad, pad && reasons(padReason(k, pad, child.padIssues, libraryFootprint), lockedOf(k) && childLock), !pad && (child.padIssues?.join(". ") || malformed));
             if (pad) {
               const extra = unreadFields(k, libraryFootprint);
               if (extra.length) {
@@ -864,9 +863,8 @@ globalThis.WaffleKiCadImport = (() => {
         doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", ...path, layer: l, width: sizeOf(k, "width", .25), net, ...lockFields(k)}, opening));
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
-        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: sizeOf(k, "size", .6), drill: sizeOf(k, "drill", .3), layer: "Multi", net};
-        if (lockedOf(k)) v.locked = true;
-        Object.assign(v, sourceIdentity(k));
+        /** @type {Record<string, any>} */
+        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: sizeOf(k, "size", .6), drill: sizeOf(k, "drill", .3), layer: "Multi", net, ...lockFields(k), ...sourceIdentity(k)};
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
         const through = [a, b].includes("Top") && [a, b].includes("Bottom");
         if (isCopper(a) && isCopper(b) && !through) { v.fromLayer = a; v.toLayer = b; }
@@ -910,11 +908,8 @@ globalThis.WaffleKiCadImport = (() => {
         else if (head === "zone") observeZone(audit, k, doc, first, storedFills, false, false);
         else {
           const kind = item?.kind || BOARD_KINDS.get(head) || (BOARD_GRAPHIC.test(head) ? "graphic" : "unknown");
-          let reason;
-          if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
-          else reason = reasons((curved(k) || head === "gr_circle") && !item.arc ? tessellated : "",
-            styleLoss(k), roughOpenings.has(k) ? roughOpening : "", head === "via" ? viaReason(k) : "", loss || "");
-          audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
+          outcome(audit, kind, k, item, item && reasons((curved(k) || head === "gr_circle") && !item.arc && tessellated, styleLoss(k), roughOpenings.has(k) && roughOpening, head === "via" && viaReason(k), loss),
+            !item && (["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported));
           audit.produced("pcb", k, doc.items, first);
         }
       }
@@ -955,7 +950,8 @@ globalThis.WaffleKiCadImport = (() => {
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
     joinPads(L.pours, padsOf, notes);
     padClearances.set(doc, clearances);
-    if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
+    // The project the board joins signs its stored fill, over the rules it gives it (pcb-pours.js keepSigned).
+    if (doc.pcbDrawing?.pours?.length) { doc.sourcePourSignature = "0".repeat(16); objectsRead.set(doc, objectCount(doc, defs.list)); }
     const layerNames = L.drawingNames();
     if (Object.keys(layerNames).length) doc.layerNames = layerNames;
     if (!libraryFootprint) for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "KiCad")) notes.add(n);
@@ -975,23 +971,21 @@ globalThis.WaffleKiCadImport = (() => {
     const nets = boardNets(doc);
     for (const n of all(t, "net")) {
       if (!n[2]) continue; // KiCad's mandatory empty net is a sentinel.
-      const used = nets.has(unescape(n[2]));
-      audit.record("net", used ? "kept" : "dropped", n, null, used ? undefined : "No imported object uses this net declaration.");
+      outcome(audit, "net", n, null, "", !nets.has(unescape(n[2])) && "No imported object uses this net declaration.");
     }
     const table = one(t, "layers"), setup = one(t, "setup"), stack = one(setup, "stackup");
     if (table) {
       audit.children(table, "layers");
       for (const l of table.filter(isL)) {
-        const mapped = L.key(l[1]) || l[1] === "Edge.Cuts";
-        audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names are kept for drawing layers in use; display settings are omitted." +
-          (l[2] === "mixed" ? " A mixed layer imports as a signal layer." : "") : "This KiCad layer has no native mapping.");
+        outcome(audit, "layer", l, null, "Objects use a native layer. Custom layer names are kept for drawing layers in use; display settings are omitted." +
+          (l[2] === "mixed" ? " A mixed layer imports as a signal layer." : ""), !L.key(l[1]) && l[1] !== "Edge.Cuts" && "This KiCad layer has no native mapping.");
       }
     }
     if (setup) {
       audit.children(setup, "setup");
       for (const field of setup.filter(isL)) if (field !== stack) {
-        const kept = marginFields.has(field) || VIA_PROTECTION.has(field[0]), vias = field[0] === "pcbplotparams" && one(field, "viasonmask");
-        audit.record("board-setting", kept ? "kept" : vias ? "approximated" : "dropped", field, null, kept ? undefined : vias ? "Only the via mask opening is used; the other plot settings are omitted." : unsupported);
+        const vias = field[0] === "pcbplotparams" && one(field, "viasonmask");
+        outcome(audit, "board-setting", field, null, vias && "Only the via mask opening is used; the other plot settings are omitted.", !vias && !marginFields.has(field) && !VIA_PROTECTION.has(field[0]) && unsupported);
       }
     }
     if (stack) {
@@ -999,16 +993,14 @@ globalThis.WaffleKiCadImport = (() => {
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
         const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.key(l[1])));
-        const colour = kept && one(l, "color") && !["core", "prepreg"].includes(type) ? "The layer colour is not kept." : undefined;
-        audit.record("stackup-layer", kept ? colour ? "approximated" : "kept" : "dropped", l, null, kept ? colour : "This layer was omitted from the imported stackup.");
+        outcome(audit, "stackup-layer", l, null, one(l, "color") && !["core", "prepreg"].includes(type) && "The layer colour is not kept.", !kept && "This layer was omitted from the imported stackup.");
       }
       for (const field of stack.filter(isL)) if (field[0] !== "layer") audit.record("stackup-setting", "dropped", field, null, unsupported);
     }
     const classFields=new Set(["clearance","trace_width","via_dia","via_drill","add_net"]);
     for(const c of all(t,"net_class")){
       const extra=c.slice(3).find(field=>isL(field)&&!classFields.has(field[0]));
-      audit.record("netclass",!className(c[1])?"dropped":extra?"approximated":"kept",c,null,
-        !className(c[1])?"The net class name cannot be represented.":extra?"Unsupported net class field: "+extra[0]+".":undefined);
+      outcome(audit,"netclass",c,null,extra&&"Unsupported net class field: "+extra[0]+".",!className(c[1])&&"The net class name cannot be represented.");
     }
   }
   function observeZone(audit, k, doc, first, storedFills, footprintOwned, libraryFootprint) {
@@ -1016,8 +1008,8 @@ globalThis.WaffleKiCadImport = (() => {
     const kind = keepout ? "keepout" : "polygon";
     const fill = one(k, "fill"), smoothing = val(fill, "smoothing"), hatchExtras = ["hatch_smoothing_level", "hatch_smoothing_value", "hatch_border_algorithm", "hatch_min_hole_area"]
       .filter(f => one(fill, f) && !(f !== "hatch_border_algorithm" && num(val(fill, f)) === 0));
-    const reason = libraryFootprint ? "A library footprint cannot retain a board-level pour or keepout." :
-      !item ? "The zone has no usable contour on a copper layer, or no stored fill on another." : reasons(
+    const dropped = libraryFootprint ? "A library footprint cannot retain a board-level pour or keepout." :
+      !item && "The zone has no usable contour on a copper layer, or no stored fill on another.", loss = !dropped && reasons(
         footprintOwned ? "The zone becomes a board object and no longer moves with the footprint." : "",
         keepout && val(one(k, "keepout"), "footprints") === "not_allowed" ? "The rule area's footprint restriction is not kept." : "",
         keepout && val(k, "name") ? "The rule area's name is not kept." : "",
@@ -1030,15 +1022,17 @@ globalThis.WaffleKiCadImport = (() => {
         !keepout && item.kind === "graphic" ? "A zone off copper imports as filled artwork, its stored fill: it does not refill." : "",
         placement && flag(placement, "enabled") ? "The rule area's placement link is not kept (" + placement.filter(n => isL(n) && n[0] !== "enabled").map(n => n[0] + " " + n[1]).join(", ") + ")." : "",
         curved(one(k, "polygon") || []) ? tessellated : "");
-    audit.record(kind, !item || libraryFootprint ? "dropped" : reason ? "approximated" : "kept", k, libraryFootprint ? null : item, reason);
+    outcome(audit, kind, k, item, loss, dropped);
     if (!libraryFootprint) audit.produced("pcb", k, doc.items, first);
     audit.children(k, audit.address(k));
     for (const f of all(k, "filled_polygon")) {
       const target = !libraryFootprint && storedFills.get(f);
-      const reason = !target ? "The stored fill has no usable ring on an imported polygon layer." : curved(f) ? tessellated : undefined;
-      audit.record("pour-fill", !target ? "dropped" : reason ? "approximated" : "kept", f, target, reason);
+      outcome(audit, "pour-fill", f, target, curved(f) && tessellated, !target && "The stored fill has no usable ring on an imported polygon layer.");
     }
   }
+  // The number of objects read on each board with a stored fill.
+  const objectsRead = new WeakMap();
+  const objectCount = (doc, library) => library.reduce((n, {footprint: g}) => n + (g?.pads.length ?? 0) + (g?.shapes.length ?? 0), doc.items.length);
   // KiCad's solder mask and paste margins resolve pad, then footprint, then board (setup), and a clearance of
   // its own pad, then footprint. Before KiCad 9 a local 0 means "inherit"; from KiCad 9 (format 20241229) a
   // written local value overrides.
@@ -1302,13 +1296,12 @@ globalThis.WaffleKiCadImport = (() => {
         continue;
       }
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
+      /** @type {Record<string, any>} */
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: "direct", pourOverSameNet: true,
-        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
-      Object.assign(item, sourceIdentity(k));
-      if (lockedOf(k)) item.locked = true;
-      // KiCad fills at the larger of the zone's clearance and the rules'.
-      if (clearance >= 0) Object.assign(item, {clearance, clearanceMode: "minimum"});
+        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid", ...sourceIdentity(k), ...lockFields(k),
+        // KiCad fills at the larger of the zone's clearance and the rules'.
+        ...(clearance >= 0 ? {clearance, clearanceMode: "minimum"} : {})};
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
       // narrower survives and convex corners round to that radius: Remove Necks at that width.
       const minWidth = num(val(k, "min_thickness"), NaN);
@@ -1351,8 +1344,7 @@ globalThis.WaffleKiCadImport = (() => {
       for (const p of pads) {
         const connect = p.connect ?? (drilledOnly ? DRILLED_ONLY : undefined), key = p.part.id + ":" + (p.number || "#" + p.index);
         const style = connect === DRILLED_ONLY ? p.drilled ? "relief" : "direct" : ZONE_CONNECT[connect] ?? pour.connectStyle;
-        if (!byKey.has(key)) byKey.set(key, []);
-        byKey.get(key).push({place: p.part.id + ":#" + p.index, style});
+        listAt(byKey, key).push({place: p.part.id + ":#" + p.index, style});
       }
       for (const [key, joins] of byKey) {
         // Pads of one number that join in different ways are named by their place in the footprint.
@@ -1586,18 +1578,16 @@ globalThis.WaffleKiCadImport = (() => {
     const hasPaper = !!(doc.sheet?.size || doc.schDrawing);
     if (hasPaper) doc.sheetOrigin = "top-left";
     if (paper) audit?.record("page-setting", hasPaper ? (paperNotes.length ? "approximated" : "kept") : "dropped",paper,null,paperNotes.join(" ") || undefined);
-    const libs = new Map();
-    for (const s of all(one(t, "lib_symbols"), "symbol")) libs.set(String(s[1]), s);
-    const instances = new Map();
+    const libs = new Map(all(libNodes, "symbol").map(s => [String(s[1]), s])), instances = new Map();
     for (const p of all(one(t, "symbol_instances"), "path")) {
       const path = String(p[1]), cut = path.lastIndexOf("/"), uuid = path.slice(cut + 1);
       if (!instances.has(uuid)) instances.set(uuid, []);
       instances.get(uuid).push({below: path.slice(0, cut), reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1)});
     }
-    const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map();
+    const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map(), powerPins = new Map();
     let multiUnit = false;
     function readSheetItem(k, loss) {
-      const head = k[0];
+      const head = k[0], add = (kind, fields) => doc.items.push({id: A.id(), ...sourceIdentity(k), kind, ...fields});
       if (head === "symbol") {
         const libId = String(val(k, "lib_name") ?? val(k, "lib_id") ?? ""), lib = libs.get(libId) || libs.get(String(val(k, "lib_id")));
         if (!lib) { loss?.("part", "The placed symbol has no embedded library geometry."); notes.add("Symbols without embedded library geometry omitted"); return; }
@@ -1621,7 +1611,8 @@ globalThis.WaffleKiCadImport = (() => {
         const value = String(fields.Value?.[2] ?? lp.Value ?? "");
         const frame = {x, y, angle, ...(mirrored ? {mirror: true} : {})};
         if (one(lib, "power") || ref.startsWith("#PWR")) {
-          const geo = symbolGeometry(lib), first = geo.symbol.pins[0];
+          if (!powerPins.has(lib)) powerPins.set(lib, symbolGeometry(lib).symbol.pins[0]);
+          const first = powerPins.get(lib);
           const pin = first ? A.world([first.x, first.y], frame) : [x, y];
           // The Value names the net since KiCad 8's format; before it, and without the power flag, a hidden pin does.
           const scope = one(lib, "power"), pinNet = first && A.implicitPowerNet(first), net = pinNet && (!scope || version < 20230221) ? pinNet : value;
@@ -1630,14 +1621,14 @@ globalThis.WaffleKiCadImport = (() => {
           if (scope?.[1] === "local") {
             const reason = "Local power symbols import as net labels, which stay on their sheet as KiCad's do";
             loss?.("power", reason + "."); notes.add(reason);
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
+            add("netlabel", {x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
             return;
           }
           loss?.("power", "The source symbol is drawn with a native power-port style.");
           const pstyle = powerStyle(libId, value), base = pstyle === "bar" ? 1 : 3;
           // Rotate the symbol's direction, then mirror it (x: up and down swap, y: left and right).
           const turned = ((base + Math.round(ka / 90)) % 4 + 4) % 4;
-          doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "power", x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
+          add("power", {x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
             direction: my < 0 ? (4 - turned) % 4 : mirror === "y" ? (6 - turned) % 4 : turned, showName: !hidden(fields.Value || [])});
           return;
         }
@@ -1656,8 +1647,7 @@ globalThis.WaffleKiCadImport = (() => {
         const def = entry.def, parameters = {};
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
         const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle};
-        Object.assign(item, sourceIdentity(k));
-        item.kicadUuid = uuid;
+        Object.assign(item, sourceIdentity(k), {kicadUuid: uuid});
         if (paths.length) item.kicadPaths = paths;
         if (mirrored) item.mirror = true;
         if (entry.parts > 1) { item.unit = clampUnit(instance?.unit ?? num(val(k, "unit"), 1), entry.parts); multiUnit = true; }
@@ -1673,30 +1663,29 @@ globalThis.WaffleKiCadImport = (() => {
         if (wires.length) notes.add("Hidden power pins joined their implicit global nets through zero-length named wires");
       } else if (head === "wire" || head === "bus") {
         const p = pts(k).map(P);
-        if (p.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: head, points: p});
-      } else if (head === "junction") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "junction", x: p[0], y: p[1]}); }
-      else if (head === "no_connect") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "noerc", x: p[0], y: p[1]}); }
+        if (p.length >= 2) add(head, {points: p});
+      } else if (head === "junction" || head === "no_connect") add(SCHEMATIC_KINDS.get(head), pointXY(xy(k, "at")));
       else if (head === "bus_entry") {
         const p = xy(k, "at"), s = xy(k, "size") || [2.54, 2.54], size = Math.hypot(s[0], s[1]) / Math.SQRT2;
-        if (size > 0) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "busentry", x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
+        if (size > 0) add("busentry", {x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
       } else if (head === "label" || head === "global_label" || head === "hierarchical_label") {
         const at = one(k, "at"), x = num(at?.[1]), y = num(at?.[2]), angle = r4(norm(-num(at?.[3]))), textV = unescape(k[1]);
         if (!textV) return;
         const classes = netClassFields(k), bus = !!globalThis.WaffleSchObjects?.isBus?.(textV), netClass = classes.length && !bus ? {netClass: classes.join(",")} : {};
         if (classes.length && bus) notes.add("Net classes set on bus labels are not kept (" + textV + ": " + classes.join(", ") + ")");
-        if (head === "label") doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x, y, text: textV, angle, ...netClass});
+        if (head === "label") add("netlabel", {x, y, text: textV, angle, ...netClass});
         else {
           const shape = val(k, "shape"), io = Object.hasOwn(LABEL_IO, shape) ? LABEL_IO[shape] : "unspecified";
           if (head === "global_label") {
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
+            add("offsheet", {x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
             const loss = globalShapeLoss(shape);
             if (loss) notes.add(loss);
-          } else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "port", x, y, text: textV, io, angle, ...netClass});
+          } else add("port", {x, y, text: textV, io, angle, ...netClass});
         }
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || !k[1]) return;
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
+        add("label", {x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
       } else if (head === "text_box") {
         const at = xy(k, "at") || xy(k, "start"), size = xy(k, "size");
         if (at && size && size[0] > 0 && size[1] > 0) doc.items.push({id: A.id(), kind: "textframe", x: at[0], y: at[1], w: size[0], h: size[1], text: plain(k[1])});
@@ -1707,7 +1696,7 @@ globalThis.WaffleKiCadImport = (() => {
         else if (head === "rectangle") { const a = xy(k, "start"), b = xy(k, "end"); p = [a, [b[0], a[1]], b, [a[0], b[1]], a]; }
         else if (head === "circle") p = G().circlePoints(xy(k, "center"), num(val(k, "radius"), 1));
         else { const through = {a: xy(k, "start"), m: xy(k, "mid"), b: xy(k, "end")}; p = G().arc3(through.a, through.m, through.b); exact = drawnArc(through); }
-        if (p?.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "graphic", points: p.map(P), ...exact, width: strokeWidth(k)});
+        if (p?.length >= 2) add("graphic", {points: p.map(P), ...exact, width: strokeWidth(k)});
       } else if (head === "sheet") {
         const at = xy(k, "at"), size = xy(k, "size");
         if (!at || !size) return;
@@ -1726,14 +1715,14 @@ globalThis.WaffleKiCadImport = (() => {
             audit.record("sheet-entry", reason ? "approximated" : "kept", p, entries.at(-1), reason);
           }
         }
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
+        add("sheetsymbol", {x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
       } else if (head === "image") {
         const data=one(k,"data"),center=xy(k,"at"),scale=num(val(k,"scale"),1);
         const encoded=data?.slice(1).join("")||"";
         if(!center || !(scale>0) || !encoded || encoded.length>7999900 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)){
           notes.add("Unsupported embedded image data or dimensions.");return;
         }
-        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),meta=WaffleSexpr.pngInfo(bytes);
+        const bytes=F().base64(encoded),meta=WaffleSexpr.pngInfo(bytes);
         if(!meta){notes.add("Unsupported embedded image encoding.");return;}
         const w=meta.width*25.4/meta.ppi*scale,h=meta.height*25.4/meta.ppi*scale;
         doc.items.push({id:A.id(),kind:"image",x:r4(center[0]-w/2),y:r4(center[1]-h/2),w:r4(w),h:r4(h),
@@ -1849,6 +1838,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad joins a hidden power-input pin to the global net of its name. A zero-length named wire on the
   // pin makes that connection explicit.
   function hiddenPowerWires(part, def) {
+    if (!def.symbol.pins.some(pin => A.implicitPowerNet(pin))) return [];
     const wires = new Map();
     for (const pin of A.pins(part, def, "schematic")) {
       const net = A.implicitPowerNet(pin), at = net && pin.at.map(r4);
@@ -1882,8 +1872,10 @@ globalThis.WaffleKiCadImport = (() => {
   function textVariables(doc, parts, defs, project) {
     const projectText = new Map(project ? [...Object.entries(project.variables), ["PROJECTNAME", project.name]] : []), used = projectReports.get(project)?.variables;
     const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
-    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), shapes = new Set();
-    const has = text => typeof text === "string" && text.includes("${"), drawn = def => [def?.footprint, def?.symbol].flatMap(art => art?.shapes || []);
+    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), drawings = new Set();
+    const has = text => typeof text === "string" && text.includes("${");
+    // Each definition's artwork is filled once, for the first part that has it.
+    const drawn = def => !def || drawings.has(def) ? [] : (drawings.add(def), [def.footprint, def.symbol].flatMap(art => art?.shapes || []));
     const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
     function fill(text, part, {missing = unknown, live = false} = {}) {
       if (!has(text)) return text;
@@ -1913,8 +1905,8 @@ globalThis.WaffleKiCadImport = (() => {
       // Fields also hold paths (${KIPRJMOD}), which are not text to show.
       for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
       i.value = fill(i.value, i);
-      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !shapes.has(s)) {
-        shapes.add(s);
+      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !drawings.has(s)) {
+        drawings.add(s);
         s.text = fill(s.text, i, {live: true});
       }
     }
@@ -2000,33 +1992,25 @@ globalThis.WaffleKiCadImport = (() => {
     const settings = object(json?.net_settings), sourceClasses = Array.isArray(settings.classes) ? settings.classes : [];
     const last = new Map(sourceClasses.map((c, i) => [c?.name, i]));
     const validRule = v => dimension(+v)!=null;
+    const assignment = (ref, used) => outcome(audit, "netclass-assignment", ref, null, "", !used && "No selected board net uses this assignment.");
     const ruleFields=["clearance","track_width","via_diameter","via_drill"], knownFields=new Set(["name","nets",...ruleFields]);
     sourceClasses.forEach((c, i) => {
       const ref = "net_settings/classes/" + i;
       const hasRule=c&&ruleFields.some(k=>validRule(c[k]));
       const used=c&&last.get(c.name)===i&&classes.has(c.name)&&(hasRule||c.name!=="Default");
       const dropped=used&&Object.keys(c).filter(k=>!knownFields.has(k)||ruleFields.includes(k)&&!validRule(c[k]));
-      const reason=!used?"No supported value from this class was used by the selected board." :
-        dropped.length?"Net class settings omitted: "+dropped.join(", ")+".":undefined;
-      audit.record("netclass", !used ? "dropped" : reason ? "approximated" : "kept", ref, null, reason);
-      for (const [n, net] of (Array.isArray(c?.nets) ? c.nets : []).entries()) {
-        const kept = used && assignments.has(net);
-        audit.record("netclass-assignment", kept ? "kept" : "dropped", ref + "/nets/" + n, null, kept ? undefined : "No selected board net uses this assignment.");
-      }
+      outcome(audit, "netclass", ref, null, used && dropped.length && "Net class settings omitted: " + dropped.join(", ") + ".", !used && "No supported value from this class was used by the selected board.");
+      for (const [n, net] of (Array.isArray(c?.nets) ? c.nets : []).entries()) assignment(ref + "/nets/" + n, used && assignments.has(net));
     });
-    for (const net of Object.keys(object(settings.netclass_assignments))) {
-      const used = assignments.has(net);
-      audit.record("netclass-assignment", used ? "kept" : "dropped", "net_settings/netclass_assignments/" + net, null, used ? undefined : "No selected board net uses this assignment.");
-    }
+    for (const net of Object.keys(object(settings.netclass_assignments))) assignment("net_settings/netclass_assignments/" + net, assignments.has(net));
     if (Array.isArray(settings.netclass_patterns)) settings.netclass_patterns.forEach((p, i) => {
-      const used = patterns.has(p);
-      audit.record("netclass-pattern", used ? "approximated" : "dropped", "net_settings/netclass_patterns/" + i, null, used ?
-        "The expression is applied to matching board nets at import time." : project.classes[p?.netclass] ? "The pattern matches no selected board net." : "The project has no such net class.");
+      outcome(audit, "netclass-pattern", "net_settings/netclass_patterns/" + i, null, "The expression is applied to matching board nets at import time.",
+        !patterns.has(p) && (project.classes[p?.netclass] ? "The pattern matches no selected board net." : "The project has no such net class."));
     });
     for (const key of Object.keys(settings)) if (!["classes", "netclass_assignments", "netclass_patterns", "meta"].includes(key))
       audit.record("project-setting", "dropped", "net_settings/" + key, null, unsupported);
     for (const name of Object.keys(object(json?.text_variables)))
-      audit.record("text-variable", variables.has(name) ? "kept" : "dropped", "text_variables/" + name, null, variables.has(name) ? undefined : "No selected sheet or board of this project uses this text variable.");
+      outcome(audit, "text-variable", "text_variables/" + name, null, "", !variables.has(name) && "No selected sheet or board of this project uses this text variable.");
     for (const key of Object.keys(object(json))) if (!["net_settings", "meta", "board", "text_variables"].includes(key))
       audit.record("project-setting", "dropped", key, null, unsupported);
     const board = object(json?.board);
@@ -2038,8 +2022,7 @@ globalThis.WaffleKiCadImport = (() => {
         const holes = kept && value > 0 && ["min_through_hole_diameter", "min_hole_to_hole"].includes(rule);
         const extra = holes && [selectedBoards.some(d => d.items.some(i => i.kind === "via" && i.fromLayer)) && "micro vias",
           rule === "min_hole_to_hole" && selectedBoards.some(d => d.items.some(i => i.kind === "part" && A.placedFootprint(defs, i, d)?.pads.some(pad => pad.slotLength))) && "slots"].filter(Boolean).join(" and ");
-        audit.record("board-rule", !kept ? "dropped" : extra ? "approximated" : "kept", "board/design_settings/rules/" + rule, null, !kept ? "This KiCad project constraint has no imported native rule." :
-          extra ? "KiCad leaves " + extra + " out of this check; Waffle includes them." : undefined);
+        outcome(audit, "board-rule", "board/design_settings/rules/" + rule, null, extra && "KiCad leaves " + extra + " out of this check; Waffle includes them.", !kept && "This KiCad project constraint has no imported native rule.");
       }
       else audit.record("board-setting", "dropped", "board/design_settings/" + key, null, unsupported);
     }
@@ -2150,7 +2133,7 @@ globalThis.WaffleKiCadImport = (() => {
     const spellings={netclass:new Map(),net:new Map()};
     const stored=storedNets.get(board), netName=n=>stored?.get(n)??n, classNamed=n=>storedClasses.get(board)?.get(n)??n;
     for(const [kind,names] of board?[["netclass",Object.keys(project?.classes??{})],["net",boardNets(board)]]:[])
-      for(const n of names){const key=(kind==="net"?netName(n):n).toLowerCase(), own=kind==="net"?n:classNamed(n), all=spellings[kind].get(key);if(all)all.push(own);else spellings[kind].set(key,[own]);}
+      for(const n of names){listAt(spellings[kind],(kind==="net"?netName(n):n).toLowerCase()).push(kind==="net"?n:classNamed(n));}
     // A rule names a net as KiCad stores it. One the board lacks keeps its name, unless that is what Waffle calls another net.
     const spelled=(kind,name,exact)=>exact?[classNamed(name)]:spellings[kind].get(name.toLowerCase())??(kind==="netclass"?[name]:netName(name)===name?[unescape(name)]:null);
     function add(type,scope,fields,name){
@@ -2240,7 +2223,7 @@ globalThis.WaffleKiCadImport = (() => {
             }
           }
         }
-        audit?.record("custom constraint",reason?"dropped":approximation?"approximated":"kept",c,null,reason??approximation);
+        if(audit)outcome(audit,"custom constraint",c,null,approximation,reason);
         // A clearance left out can be an isolation distance: name it, not only its kind.
         if(reason)notes.add(isGap&&board?"Clearance rule "+JSON.stringify(String(entry[1]??""))+" ("+c.slice(2).filter(isL).map(f=>f.join(" ")).join(", ")+") was not imported: "+reason:reason);
       }
@@ -2270,8 +2253,8 @@ globalThis.WaffleKiCadImport = (() => {
         if(gap===0)continue;
         if(!part.ref||!twins.get(part.ref)||!(gap>0)){unclear.push((part.ref||"?")+(whole?"":" pad "+(number||"without a number")));continue;}
         const value=Math.max(gap,limits.minimumClearance??0);
-        if(!numbers.has(value))numbers.set(value,[]);
-        if(!whole)numbers.get(value).push("pin.number = "+Q.quote(number));
+        const pins=listAt(numbers,value);
+        if(!whole)pins.push("pin.number = "+Q.quote(number));
       }
       for(const [value,pins] of numbers){
         const key=JSON.stringify(pins.sort()),byPins=scopes.get(value)??new Map(),group=byPins.get(key)??{pins,parts:new Set()};
@@ -2522,8 +2505,7 @@ globalThis.WaffleKiCadImport = (() => {
       else if (["netlabel", "port", "offsheet"].includes(i.kind)) i.text = expand(i.text);
     }
   }
-  // verified: takes the boards whose stored copper holds, for a caller that signs them itself.
-  function link(results, files = [], {verified = null} = {}) {
+  function link(results, files = []) {
     const project = results.find(r => r.kicadProject)?.kicadProject;
     const evidence = project && projectReports.get(project);
     const docs = results.flatMap(r => (r.documents || []).filter(d => /\.kicad_(sch|pcb)$/i.test(d.sourceName || "")));
@@ -2532,11 +2514,7 @@ globalThis.WaffleKiCadImport = (() => {
     for(const [i,result] of results.entries()){
       const board=result.documents?.find(d=>d.kind==="pcb"&&docs.includes(d)), key=stamp(i);
       if(board&&key)boardsByName.set(key,boardsByName.has(key)?null:board);
-      if(result.kicadRules){
-        const sources=customByName.get(key)??[];
-        sources.push(result);
-        customByName.set(key,sources);
-      }
+      if(result.kicadRules)listAt(customByName,key).push(result);
     }
     linkSheets(docs.filter(d => d.kind === "schematic"), new Map(results.flatMap((r, i) => (r.documents || []).map(d => [d, files[i]?.path ?? files[i]?.name]))));
     const placed = placeSheets(results, docs, project?.name), schParts = placed.sheets.flatMap(partsOf);
@@ -2571,13 +2549,6 @@ globalThis.WaffleKiCadImport = (() => {
       const shared = group.find(p => boardLinks.has(p.link))?.link || group[0].link;
       for (const p of group) p.link = shared;
     }
-    const pours = globalThis.WafflePCBPours;
-    const verifiedFills = [];
-    // The board parser signs the source fill before the selected rule files are linked.
-    function checkFillBeforeRules(board) {
-      if (!pours || !board.sourcePourSignature || board.pcbDrawing?.sourceFill !== true) return;
-      if (board.sourcePourSignature === pours.signature(board, defs)) verifiedFills.push(board);
-    }
     if (project) {
       for (const d of docs) d.sourceProject = project.name;
       if (project.classes.Default) evidence?.classes.add("Default");
@@ -2599,7 +2570,6 @@ globalThis.WaffleKiCadImport = (() => {
     const key = stamp(results.findIndex(r => r.kicadProject === project)), beside = sameName.filter(board => boardsByName.get(key) === board);
     const projectBoards = beside.length ? beside : sameName;
     for (const board of boards) {
-      checkFillBeforeRules(board);
       if (!projectBoards.includes(board)) {
         if (!ownClasses.has(board)) board.notes.push("Net classes and board limits were not read: KiCad keeps them in " + F().stem(board.sourceName) + ".kicad_pro, which was not selected" +
           (project ? ". " + project.name + ".kicad_pro is another board's." : "."));
@@ -2619,14 +2589,16 @@ globalThis.WaffleKiCadImport = (() => {
       boardLimits(board, own);
       applyCustomRules(board, customFor.get(board), own);
     }
-    for (const board of verifiedFills) if (verified) verified.add(board); else board.sourcePourSignature = pours.signature(board, defs);
+    // A board that lost an invalid object since (sexpr.js scrub) is not the one its fill was made on: that fill reads stale.
+    for (const r of results) for (const board of r.documents || [])
+      if (objectsRead.has(board) && objectsRead.get(board) !== objectCount(board, r.library)) board.sourcePourSignature = "f".repeat(16);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
     linkFootprints(docs, placed);
     for (const r of results) delete r.kicadInstances;
     // What linking had to say belongs to the file it said it about.
     for (const r of results) for (const d of r.documents || []) if (docs.includes(d)) r.notes = [...new Set([...r.notes, ...d.notes])];
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
-    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
+    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; delete i.kicadUuid; } }
   }
   return {read, link, readBoard, readSheet, readProject, symbolGeometry, pinNumbers, propertyOf, plain, observations, pendingObservations};
 })();

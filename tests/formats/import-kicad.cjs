@@ -486,17 +486,21 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.equal(WafflePolygonPour.state(board, defs, {project}), "source");
   assert.equal(board.pcbDrawing.pours[0], fill[0], "inspection keeps the native KiCad fill geometry");
 
-  // Applying the project rules must not certify a fill whose board already changed.
-  const edited = I.read(files[3].name, files[3].bytes), editedBoard = edited.documents[0];
-  const originalSignature = editedBoard.sourcePourSignature;
-  editedBoard.items.find(i => i.kind === "track").points[0][0] += 1;
+  // The project a board joins signs its fill, custom rules and all. It does not sign the fill of a board that lost an
+  // object on the way (a via without a size), or of one that changed since it was signed.
   const custom = file("demo.kicad_dru", '(version 1) (rule "Via" (constraint via_diameter (min 0.7mm)))');
-  WaffleKiCadImport.link([WaffleKiCadImport.readProject(files[0].name, fixture(files[0].name)), edited,
-    WaffleKiCadImport.read(custom.name, custom.bytes, I)], [files[0], files[3], custom]);
-  assert.ok(editedBoard.rules.list.some(rule => rule.diameterMin === .7));
-  const editedDefs = new Map(edited.library.map(d => [d.id, d]));
-  assert.equal(editedBoard.sourcePourSignature, originalSignature);
-  assert.notEqual(editedBoard.sourcePourSignature, WafflePCBPours.signature(editedBoard, editedDefs));
+  const joined = more => {
+    const p = projectOf(I.readSet([files[0], file("demo.kicad_pcb", fixture(files[3].name).trim().replace(/\)$/, more + ")")), custom]));
+    return [p.documents.find(d => d.kind === "pcb"), new Map(p.library.map(d => [d.id, d])), p];
+  };
+  const [ruled, , ruledProject] = joined(""), signed = more => WafflePCBPours.matchesSignature(...joined(more));
+  assert.ok(WaffleRules.stored(ruled, ruledProject).list.some(rule => rule.diameterMin === .7));
+  assert.ok(signed(""), "signed over the rules of its project");
+  assert.ok(!signed('(via (at 5 5) (size 0) (drill 0) (layers "F.Cu" "B.Cu") (net 0))'), "an object that was left out");
+  ruled.items.find(i => i.kind === "track").points[0][0] += 1;
+  const stamp = ruled.sourcePourSignature;
+  WaffleImportLink.reconcile(ruledProject, [ruled]);
+  assert.equal(ruled.sourcePourSignature, stamp, "a board that changed since");
 
   // Schematic: parts, power, labels, hierarchy, mirror, multi-unit.
   const parts = root.items.filter(i => i.kind === "part");
@@ -1096,7 +1100,8 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual(joins("no").named, {"U2:1": "relief", "U2:3": "relief", "U2:4": "direct"});
   assert.ok(partly.rows.every(r => r.kind === "part" || !/connect|reliefs/i.test(r.reason || "")) && partly.doc.notes.some(n => /without a zone.*\(U4 pad 1\)/.test(n)), partly.doc.notes.join("\n"));
   const filled = joins("thru_hole_only", '(filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 30 0) (xy 30 9) (xy 0 9)))');
-  assert.equal(filled.doc.sourcePourSignature, WafflePCBPours.signature(filled.doc, new Map(filled.library.map(d => [d.id, d]))), "the stored fill is of the board with its pad settings");
+  const filledProject = projectOf([{documents: [filled.doc], library: filled.library}]);
+  assert.ok(WafflePCBPours.matchesSignature(filled.doc, new Map(filled.library.map(d => [d.id, d])), filledProject), "the stored fill is of the board with its pad settings");
   // One pad number, two nets: the placement holds one, and the report names the pad.
   const shared = read(20240108, `(net 0 "") (net 1 "A") (net 2 "B") (footprint "T:X" (layer "F.Cu") (at 5 5) (property "Reference" "X1" (at 0 0) (layer "F.SilkS"))
     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "A")) (pad "1" smd rect (at 2 0) (size 1 1) (layers "F.Cu") (net 2 "B")))`);

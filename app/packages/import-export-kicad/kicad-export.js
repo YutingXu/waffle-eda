@@ -7,17 +7,11 @@ if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("..
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
   const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
-  const uid=KR.uid, q=KR.q, n=KR.n, point=KR.point, at=KR.at;
-  const nameFor=KR.nameFor;
+  const {uid,q,n,point,at,nameFor,symbolUuid,footprintId,signedArea,TECH_LAYERS:tech,isKiCadCopperLayer:isCu}=KR;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
-  const symbolUuid=KR.symbolUuid;
-  const footprintId=KR.footprintId;
-  const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false,wildcards:false});
-  // KiCad footprint field layers use the importer's technical-layer projection.
-  const fieldLayer=layer=>KR.waffleLayerToKiCad(layer,{technical:true,wildcards:false});
-  const signedArea=KR.signedArea;
-  const tech=KR.TECH_LAYERS;
-  const isCu=KR.isKiCadCopperLayer;
+  const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false});
+  // As the importer reads technical layers.
+  const fieldLayer=layer=>KR.waffleLayerToKiCad(layer);
   // ---- design rules: .kicad_pro net classes and board minimums, .kicad_dru custom rules ----
   // The KiCad custom rule language (public KiCad documentation): (rule name (condition "…")
   // (layer …) (constraint kind (min …) (opt …) (max …))). Later rules take precedence, so
@@ -329,9 +323,8 @@ globalThis.WaffleKiCad = (() => {
     const silkGap=allOf("silkToSilk")?.gap;
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
     const viaFloor=viaBounds.some(r=>scopes.isAll(r.scope))?Math.min(...viaBounds.map(r=>r.diameterMin??0)):0;
-    const rawMask=allOf("solderMask")?.expansion??0,rawPaste=allOf("pasteMask")?.expansion??0;
-    const mask=inRange(rawMask)?rawMask:(notes.push("Solder mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
-    const paste=inRange(rawPaste)?rawPaste:(notes.push("Paste mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
+    const film=(type,name)=>{const v=allOf(type)?.expansion??0;if(inRange(v))return v;notes.push(name+" mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0.");return 0;};
+    const mask=film("solderMask","Solder"),paste=film("pasteMask","Paste");
     out.film={mask,paste};out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
     const limits={min_clearance:floor("clearance","gap"),min_track_width:floor("width","min"),min_hole_clearance:holeClearance,
@@ -358,18 +351,18 @@ globalThis.WaffleKiCad = (() => {
   }
   function exportBoard(project,requested,observer){
     const doc=docFor(project,requested);if(doc?.kind!=="pcb")throw Error("Choose a PCB layout to export.");
-    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set();
+    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set(),layers=new Set();
     const counts={footprints:0,components:0,standalonePads:0,pads:0,vias:0,segments:0,arcs:0,graphics:0,outlineEdges:0,zones:0,zoneFills:0,keepouts:0,teardrops:0,dimensions:0};
     const addNote=observer?observer.diagnostics(notes.add):notes.add;
-    const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);};
     const padNet=(part,pad)=>part?.pinNets?.[pad.number]??pad.net??"";
     for(const item of doc.items){
-      if(item.net)nets.add(item.net);[item.layer,item.fromLayer,item.toLayer].forEach(markLayer);
+      if(item.net)nets.add(item.net);layers.add(item.layer).add(item.fromLayer).add(item.toLayer);
       const g=A.placedFootprint(defs,item,doc);
-      for(const pad of g?.pads||[]){const net=padNet(item,pad);if(net)nets.add(net);[pad.layer,pad.fromLayer,pad.toLayer].forEach(markLayer);}
-      for(const s of g?.shapes||[]){if(s.net)nets.add(s.net);markLayer(s.layer);}
-      for(const labels of [item.boardLabels,item.hiddenBoardLabels])for(const label of labels||[])markLayer(label.layer);
+      for(const pad of g?.pads||[]){const net=padNet(item,pad);if(net)nets.add(net);layers.add(pad.layer).add(pad.fromLayer).add(pad.toLayer);}
+      for(const s of g?.shapes||[]){if(s.net)nets.add(s.net);layers.add(s.layer);}
+      for(const labels of [item.boardLabels,item.hiddenBoardLabels])for(const label of labels||[])layers.add(label.layer);
     }
+    for(const l of layers){const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);}
     for(const r of WaffleCopper.regions(doc))if(r.net)nets.add(r.net);
     const names=["",...[...nets].sort()],netId=new Map(names.map((s,i)=>[s,i]));
     // A stored layer stack sets the copper count, plane layers, thickness and (setup (stackup)).
@@ -443,7 +436,7 @@ globalThis.WaffleKiCad = (() => {
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
     const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
-    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>opening(o,standardLayer(o.layer))!==undefined));
+    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>o.maskExpansion!==undefined&&opening(o,standardLayer(o.layer))!==undefined));
     target.modern=openVias||stacks||openLines||users.size>0;
     if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing",users.size&&"drawings on User.10 or above"].filter(Boolean).join(", ")+".");
     function segments(points,width,layer,net,key,locked="",source,open){
@@ -530,19 +523,26 @@ globalThis.WaffleKiCad = (() => {
     // How each pad joins the pours of its net (polygon-pour.js connections), as KiCad says it: a zone has reliefs
     // on through-hole pads only where that is its nearest setting, and a pad has its own zone_connect where that
     // is not enough. One setting of a pad is for all its zones: a pad they join in different ways goes by theirs.
-    const drilledOnly=new Set(),zoneConnect=new Map();
+    const drilledOnly=new Set(),zoneConnect=new Map(),viaJoinNote=()=>addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
     function padConnections(){
       const zones=doc.items.filter(o=>o.kind==="polygon"&&!o.cutout&&o.net&&isCu(standardLayer(o.layer)));
-      if(!zones.some(o=>Object.keys(o.connectOverrides||{}).length))return;
+      // Only a pour with overrides joins a pad otherwise than its zone says: the nets of the others need no look.
+      const joined=new Map(zones.filter(o=>Object.keys(o.connectOverrides||{}).length).map(o=>[o.net,new Set()]));
+      if(!joined.size)return;
       const engine=globalThis.WafflePolygonPour,pads=new Map();
       if(!engine)throw Error("Load the polygon pour engine before exporting this board.");
-      const options={project,connect:engine.connectContext(doc,defs,{project})};
-      for(const o of zones){
-        const own=o.connectStyle==="direct"||o.connectStyle==="none"?o.connectStyle:"relief",split=d=>d.kind==="th"?"relief":"direct";
-        const keyOf=d=>d.id+"/"+d.slot,joins=engine.connections(doc,defs,o,options),list=joins.filter(d=>d.kind!=="via").map(d=>({d,style:d.source==="auto"?own:d.style}));
-        if(joins.some(d=>d.kind==="via"&&d.source==="override"&&d.style!=="direct"))addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
+      for(const i of doc.items){
+        if(i.kind==="pad"||i.kind==="via")joined.get(i.net)?.add(i);
+        else if(i.kind==="part")for(const pad of A.placedFootprint(defs,i,doc)?.pads||[])joined.get(padNet(i,pad))?.add(i);
+      }
+      const options={project,connect:engine.connectContext(doc,defs,{project})},connections=(o,items)=>engine.connections({...doc,items},defs,o,options);
+      for(const o of zones.filter(o=>joined.has(o.net))){
+        const own=o.connectStyle==="direct"||o.connectStyle==="none"?o.connectStyle:"relief",split=d=>d.kind==="th"?"relief":"direct",items=[...joined.get(o.net)];
+        const keyOf=d=>d.id+"/"+d.slot,joins=connections(o,items),list=joins.filter(d=>d.kind!=="via").map(d=>({d,style:d.source==="auto"?own:d.style}));
+        if(joins.some(d=>d.kind==="via"&&d.source==="override"&&d.style!=="direct"))viaJoinNote();
         // A connect rule is below a pad's own setting, but above the zone's.
-        const ruled=new Map((o.connectOverrides?engine.connections(doc,defs,{...o,connectOverrides:undefined},options):joins).filter(d=>d.source==="rule").map(d=>[keyOf(d),d.style]));
+        const set=new Set(list.map(({d})=>d.source==="override"&&d.id)),below=connections({...o,connectOverrides:undefined},items.filter(i=>set.has(i.id)));
+        const ruled=new Map([...joins,...below].filter(d=>d.source==="rule").map(d=>[keyOf(d),d.style]));
         const others=by=>list.filter(({d,style})=>!ruled.has(keyOf(d))&&style!==by(d)).length,partly=own==="relief"&&others(split)<others(()=>own);
         if(partly)drilledOnly.add(o.id);
         for(const {d,style} of list){
@@ -568,7 +568,7 @@ globalThis.WaffleKiCad = (() => {
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
-      if((o.viaConnectStyle||"direct")!=="direct")addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
+      if((o.viaConnectStyle||"direct")!=="direct")viaJoinNote();
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
@@ -688,7 +688,7 @@ globalThis.WaffleKiCad = (() => {
       lines.push(")");rows.push(lines.join("\n  "));counts.footprints++;if(wrapper)counts.standalonePads++;else counts.components++;
     }
     // An outline edge's UUID follows from where it runs (no two edges run alike), so a board read back writes the same.
-    const edgeStamp=head=>KR.tstamp(uid("Edge.Cuts\u001f"+head));
+    const edge=head=>{boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+KR.tstamp(uid("Edge.Cuts\u001f"+head))+")");counts.outlineEdges++;};
     const exact=doc.outline?.length>=3&&globalThis.WaffleBoardShape?WaffleBoardShape.fresh(doc):null;
     if(exact){
       // Exact board shape: Edge.Cuts lines, arcs (start/mid/end) and circles, cutouts included.
@@ -697,18 +697,14 @@ globalThis.WaffleKiCad = (() => {
       const kept=c=>c.length<2?c:c.filter(g=>g.kind==="arc"?Math.abs(S.sweep(g))*Math.PI/180*g.r>1e-3:Math.hypot(g.b[0]-g.a[0],g.b[1]-g.a[1])>1e-3);
       [exact.contour,...(exact.cutouts||[])].map(kept).forEach(c=>c.forEach((g,i)=>{
         const whole=g.kind==="arc"&&Math.abs(S.sweep(g))>359.999,next=S.head(c[(i+1)%c.length]),end=Math.hypot(next[0]-S.tail(g)[0],next[1]-S.tail(g)[1])<1e-2?next:S.tail(g);
-        const head=whole?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
+        edge(whole?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
           g.kind==="arc"?"(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+S.sweep(g)/2))+") (end "+point(end)+")":
-          "(gr_line (start "+point(g.a)+") (end "+point(end)+")";
-        boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
+          "(gr_line (start "+point(g.a)+") (end "+point(end)+")");
       }));
     }else if(doc.outline?.length>=3){
       const pts=doc.outline.filter((v,i,all)=>{const last=all.at(i-1);return Math.hypot(v[0]-last[0],v[1]-last[1])>1e-3;});
       if(A.validOutline && !A.validOutline(pts))addNote("The perimeter is invalid. Its editable edges require repair in KiCad.");
-      for(let i=0;i<pts.length;i++){
-        const head="(gr_line (start "+point(pts[i])+") (end "+point(pts[(i+1)%pts.length])+")";
-        boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
-      }
+      pts.forEach((v,i)=>edge("(gr_line (start "+point(v)+") (end "+point(pts[(i+1)%pts.length])+")"));
     }else addNote("No closed board outline available.");
     for(const o of observer?observer.items(doc,doc.items,()=>rows.length+boardObjects.length):doc.items){
       if(o.kind==="part"){
@@ -751,10 +747,9 @@ globalThis.WaffleKiCad = (() => {
     const header=['(kicad_pcb (version '+(target.modern?20241229:20211014)+') (generator waffle)','  (general (thickness '+n(stack?stack.thickness:doc.thickness??defaultThickness)+'))','  (paper "A4")','  (title_block (title '+q(doc.name)+') (comment 1 "Editable Waffle interchange. Verify stackup and design rules before fabrication."))','  (layers',
       ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+(userNames.has(l)?" "+q(userNames.get(l)):"")+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+setup,"  )"]:["  (setup "+setup+")"]),
       ...names.map((name,i)=>"  (net "+i+" "+q(name)+")")];
-    const content=[...header,...rows.map(row=>"  "+row),...boardObjects.map(row=>"  "+row),")",""].join("\n");
-    const librarySources=new Set(doc.items.filter(i=>i.kind==="part").map(i=>defs.get(i.def)?.sourceName).filter(s=>s&&s!==doc.sourceName));
-    const libraryNotes=(project.importNotes||[]).filter(note=>librarySources.has(note.split(" — ")[0]));
-    const diagnostics=[...new Set([...(doc.notes||[]),...libraryNotes])];
+    const content=header.join("\n")+"\n"+[...rows,...boardObjects].map(row=>"  "+row+"\n").join("")+")\n";
+    const sources=new Set(doc.items.map(i=>i.kind==="part"&&defs.get(i.def)?.sourceName).filter(s=>s&&s!==doc.sourceName));
+    const diagnostics=[...new Set([...(doc.notes||[]),...(project.importNotes||[]).filter(note=>sources.has(note.split(" — ")[0]))])];
     if(design.files.length)diagnostics.push("Design rules travel in "+design.files.map(f=>f.ext).join(" and ")+" next to the board (net classes, board minimums and custom rules). Save them with the same name in the same folder, or use the KiCad project (.zip) export.");
     else diagnostics.push("Waffle design rules are not transferred to KiCad. Recreate and verify them before fabrication.");
     if(doc.sourceRules?.length)diagnostics.push("The source design's original rule records ("+doc.sourceRules.length+") are not transferred; only Waffle's rules are.");

@@ -123,10 +123,10 @@ globalThis.WaffleLibrarySources = (() => {
   // The file or folder that is one KiCad library: a .kicad_sym, a .kicad_symdir, or the folder of the footprints.
   const kicadLibraryPath = p => /\.kicad_mod$/i.test(p) || /\.kicad_symdir$/i.test(dirOf(p)) ? dirOf(p) : p;
   function tableAliases(files, root, report) {
-    const paths = new Set(), aliases = new Map();
+    const paths = new Set(), aliases = new Map(), tables = Object.entries(files).filter(([, file]) => file.kind === "kicad-table");
+    if (!tables.length) return () => undefined;
     for (const [p, file] of Object.entries(files)) if (file.kind === "kicad-sym" || file.kind === "kicad-mod") paths.add(kicadLibraryPath(p));
-    for (const [p, file] of Object.entries(files)) {
-      if (file.kind !== "kicad-table") continue;
+    for (const [p, file] of tables) {
       for (const {symbol, nickname, uri: source} of file.rows) {
         const uri = source.replace(/\\/g, "/"), variable = /^\$\{([^}]+)\}\//.exec(uri), rest = variable ? uri.slice(variable[0].length) : uri;
         const standard = variable && new RegExp("^KICAD[0-9]*_" + (symbol ? "SYMBOL" : "FOOTPRINT") + "_DIR$").test(variable[1]);
@@ -1102,11 +1102,6 @@ globalThis.WaffleLibrarySources = (() => {
       o.signal?.removeEventListener("abort", cancelled);
     }
   }
-  async function scanAll(o = {}) { const out = []; for (const f of folders()) {
-    if (o.signal?.aborted) break;
-    if (state.jobs.has(f.id) || o.restoring && state.libraries.get(f.id)?.stats) continue;
-    try { out.push(await scan(f, o)); } catch (e) { out.push({error: e?.message || String(e), folder: f.id}); }
-  } return out; }
   // Open the persisted catalogue on demand, without listing a folder or opening an archive.
   function openMetadata(id) {
     const rec = folders().find(f => f.id === id || f.libraryId === id);
@@ -1346,5 +1341,5 @@ globalThis.WaffleLibrarySources = (() => {
     throw Error("Unknown library operation " + op + ".");
   }
   return Object.freeze({LIMITS, classify, installationCredit, plan, ingest, assemble, needs, materialise, notes, refresh, providers: {memory, archiveProvider, fileList, directoryHandle, nativeFolder},
-    folders, addFolder, removeFolder, library, libraries, scan, scanAll, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
+    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
 })();

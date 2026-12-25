@@ -162,13 +162,14 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
   const [held, edited, known] = [0, 1, 2].map(() => imported(raw)), boards = [held, edited, known], library = [...defs.values()];
   for (const board of [held, edited]) P.storeSignature(board, defs);
   edited.items[0].points[1][0] += 1;
+  known.sourcePourSignature = "0".repeat(16);
   const stale = edited.sourcePourSignature, holds = () => boards.map(board => P.matchesSignature(board, defs));
   const move = by => { for (const board of boards) board.outline = board.outline.map(([x, y]) => [x + by, y]); };
   const result = P.keepSigned(boards, library, () => {
     move(1);
     P.keepSigned(boards, library, () => move(1));
     return "done";
-  }, {verified: new Set([known])});
+  });
   assert.deepEqual([result, ...holds()], ["done", true, false, true]);
   assert.equal(edited.sourcePourSignature, stale);
   assert.throws(() => P.keepSigned(boards, library, () => { throw Error("stopped"); }), /stopped/);
