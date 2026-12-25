@@ -109,7 +109,8 @@ globalThis.WaffleNetsPanel = (() => {
   }
   function withTable(use) {
     if (globalThis.WaffleNetsTable) return use(WaffleNetsTable);
-    return globalThis.WaffleLazy?.need("WaffleNetsTable").then(use, e => host?.info(e.message));
+    const focusMoved = host.watchFocus();
+    return globalThis.WaffleLazy?.need("WaffleNetsTable").then(t => host.afterWait(focusMoved, () => use(t)), e => host.info(e.message));
   }
   function toggle(show) {return withTable(t => t.toggle(host, show));}
   function reveal(net) {return withTable(t => t.reveal(host, net));}

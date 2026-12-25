@@ -58,7 +58,8 @@ globalThis.WaffleHistoryEdits = (() => {
   }
   function walk(before, after, path, emit) {
     if (before === after) return;
-    if (object(before) && object(after)) {
+    // A pour's copperBasis says which copper was made from which inputs: half of it restored would vouch for a stale fill.
+    if (object(before) && object(after) && path.at(-1) !== "copperBasis") {
       const delta=path.length===6 && tableStatePath(path) ? tableChanges(before,after) : null;
       for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
         if (k === "cells" && delta) {

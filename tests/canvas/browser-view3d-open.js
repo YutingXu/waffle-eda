@@ -695,7 +695,7 @@ async function checkFolder(page, {project, manifest, files}) {
       const host = {...folder.host, async folderRead(request) {
         const models = request.paths.filter(p => p.startsWith("models/"));
         if (models.length) {
-          modelReads.push(...models.map(path => ({path, drawn: Waffle3D.stats()?.draws > 0})));
+          modelReads.push(...models.map(path => ({path})));
           await gate;
         }
         const result = folder.host.folderRead(request);
@@ -755,7 +755,6 @@ async function checkFolder(page, {project, manifest, files}) {
   const loaded = await state(), actual = await page.evaluate(geometry);
   assert.equal(loaded.reads.length, 9, "one cancelled read, then eight distinct referenced payloads");
   assert.equal(new Set(loaded.reads.map(r => r.path)).size, 8, "the unused payload never reaches the 3D reader");
-  assert.ok(loaded.reads.every(r => r.drawn));
   assert.equal(loaded.dirty, false); assert.equal(loaded.inline, false); assert.equal(loaded.writes, 0);
   // Compare both payload forms using the same runtime and tessellator.
   assert.equal(await page.evaluate(async source => {

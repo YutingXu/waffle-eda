@@ -876,18 +876,14 @@ globalThis.WafflePCBDraw = (() => {
   /**
    * Polygon modify (one undo step; call inside the editor's edit()): set a cleaned outline and,
    * for a polygon pour, repour it and every pour it affects at once. Throws on an invalid outline.
-   * Returns {points, repoured:[ids], touched:[ids of the pours it refilled or tried to], ms, error}.
+   * Returns {points, ms} and what became of the pours (WafflePolygonPour.repourWithin).
    */
   function modifyOutline(doc, defs, item, pts, o = {}) {
     const bad = outlineProblem(pts); if (bad) throw Error(bad);
     item.points = cleanPoints(pts); if (item.fillRect) delete item.fillRect;
-    const out = {points: item.points, repoured: [], touched: [], ms: 0, error: null}, PP = globalThis.WafflePolygonPour;
-    if (item.kind !== "polygon" || !PP?.apply) return out;
-    const ids = out.touched = affectedPours(doc, item, defs, o); if (!ids.length) return out;
-    const t0 = Date.now();
-    try { PP.apply(doc, defs, {project: o.project, only: ids, reuse: false}); out.repoured = ids; } catch (err) { out.error = err.message; }
-    out.ms = Date.now() - t0;
-    return out;
+    const PP = globalThis.WafflePolygonPour, t0 = Date.now(), none = {repoured: [], failed: [], touched: [], said: ""};
+    const pours = item.kind === "polygon" && PP ? PP.repourWithin(doc, defs, affectedPours(doc, item, defs, o), {project: o.project, reuse: false, keep: true}) : none;
+    return {points: item.points, ...pours, ms: Date.now() - t0};
   }
 
   // ------------------------------------------------------------------ headless creation (MCP, extensions)

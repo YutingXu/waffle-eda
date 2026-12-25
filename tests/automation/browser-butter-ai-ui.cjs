@@ -6,6 +6,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const H = require("./butter-intel-ui-shared.cjs");
+const {waitUntil} = require("../support/page-checks.cjs");
 
 const hosted = {
   "waffle-extension.json":JSON.stringify({id:"waffle.hosted-ai-example", name:"Hosted AI example", version:"1.0.0", apiVersion:1, main:"provider.js",
@@ -57,7 +58,7 @@ async function walk(browser, profile, shots) {
     await page.locator(".panel-ask .ui-notice").getByRole("button", {name:"Allow…"}).click();
     await page.getByRole("switch", {name:"Allow AI requests for this project"}).check();
     await page.getByRole("checkbox", {name:"Design queries"}).check();
-    await page.waitForFunction(async () => (await WaffleButter.run("butter.ai.policy")).result.tools.includes("query"));
+    await waitUntil(page, async () => (await WaffleButter.run("butter.ai.policy")).result.tools.includes("query"));
     await page.evaluate(async pkg => {
       let saved = false;
       globalThis.WaffleHost = Object.assign(globalThis.WaffleHost ?? {}, {async aiCredential(operation) {

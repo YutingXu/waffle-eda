@@ -188,7 +188,7 @@ globalThis.WaffleThemePicker = (() => {
     qp = {d, input, clear, list, items: [], active: 0, snapshot: null, committed: false, previous: null};
   }
   let focusBack = null;
-  const restoreFocus = () => { const f = focusBack; focusBack = null; (f?.isConnected ? f : doc.getElementById("canvas"))?.focus?.(); };
+  const restoreFocus = () => { const f = focusBack; focusBack = null; if (f?.isConnected) f.focus?.(); else WaffleShell.focusEditor(); };
   function renderPicker(keep, typed) {
     const current = qp.snapshot ? (qp.snapshot.followSystem ? T.effectivePreset() : qp.snapshot.preset) : T.effectivePreset();
     const frag = doc.createDocumentFragment(); qp.items = [];

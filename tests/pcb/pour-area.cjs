@@ -143,7 +143,7 @@ assert.ok(lowered.mode==="full"||lowered.mode==="local"&&lowered.mm2>0&&lowered.
 // Global edits are explicitly sent through the ordinary full worker solve.
 area.dirtyBoxes=null;area.changedItems=null;
 find("lower").clearance=null;
-doc.rules={format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.32}};
+doc.rules={format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.32,trackWidth:.15,viaDrill:.3},nets:{}};
 find("lower").pourIndex=-1;
 find("upper").layer="Inner 1";
 find("upper").powerPlane={sourceLayer:"PLANE1",via:{expansion:.3,width:.25,airGap:.25,entries:4}};

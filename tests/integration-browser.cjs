@@ -1,26 +1,33 @@
 "use strict";
 
-// Real Chromium smoke test with an isolated profile. Requires playwright-core and an installed
-// Chrome/Chromium. Run: node tests/integration-browser.cjs [--executable PATH] [--snapshot PATH]
-// The Demo workflow can also write its shared capture with --performance-snapshot PATH.
-// Use --group NAME for a complete group (listed by --list-groups) or a CI subgroup
-// (listed by --list-ci-groups), or a --*-only switch for one check.
+// Real Chromium smoke test with isolated profiles. Requires playwright-core and an installed Chrome/Chromium.
+// Run: node tests/integration-browser.cjs [--group NAME | --step NAME] [--executable PATH] [--snapshot DIR]
+// Each step runs in a process and a browser of its own. A failed step is named and the run carries on.
+// --list-steps prints every group and step. --snapshot saves the pictures some steps take in DIR.
+// demoProjectWorkflow also writes its performance capture to --performance-snapshot PATH.
+// A module's own switches, such as --file-focus-only of browser-menu-toggle, need the module run by itself.
 const assert=require("node:assert/strict");
+const {spawn}=require("node:child_process");
+const {once}=require("node:events");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {pathToFileURL}=require("node:url");
-const {chromium,errors:{TimeoutError}}=require("./support/playwright.cjs");
 const {windowPanel,showPanel,closeTab}=require("./support/window-panels.cjs");
 const {onDrawing}=require("./support/frame-keyboard.cjs");
 const {readProjectZIP}=require("./support/browser-native-project.cjs");
 const {projectFromRecords}=require("./support/native-cad.cjs");
+
+const STEP_LIMIT=900; // seconds
+
+// Loaded by a step, so that listing the steps needs only Node.
+const playwright=()=>require("./support/playwright.cjs");
 
 // Retry readiness observations in place. The action that produced the state and
 // any assertions about it run once, so the same page retains any errors.
 async function retryWait(wait){
   try{return await wait();}
   catch(error){
-    if(!(error instanceof TimeoutError))throw error;
+    if(!(error instanceof playwright().errors.TimeoutError))throw error;
     console.log("browser readiness retry after "+error.message.split("\n")[0]);
     return wait();
   }
@@ -28,12 +35,13 @@ async function retryWait(wait){
 const waitFor=(locator,options)=>retryWait(()=>locator.waitFor(options));
 const waitForFunction=(page,check,arg,options)=>retryWait(()=>page.waitForFunction(check,arg,options));
 
-function arg(name){
+function option(name){
   const i=process.argv.indexOf(name);
   if(i<0)return undefined;
   assert.ok(process.argv[i+1] && !process.argv[i+1].startsWith("--"),"missing value for "+name);
-  return path.resolve(process.argv[i+1]);
+  return process.argv[i+1];
 }
+const snapshot=(file="")=>option("--snapshot")&&path.resolve(option("--snapshot"),file);
 
 async function keyboardProfiles(browser){
   const page=await browser.newPage({viewport:{width:1400,height:960}});
@@ -499,9 +507,9 @@ async function firstUseDialogs(browser){
   console.log("PASS cold Preferences focus and settings search, grid, shortcut, snap, via, matching-object and schematic placement dialogs, and nested sheet settings after a document switch");
 }
 
-async function accessibility(browser, screenshotDir){
+async function accessibility(browser){
   const check = require("./editor/browser-accessibility.js");
-  await check(browser, {screenshotDir});
+  await check(browser, {screenshotDir:snapshot()});
   let scans = 0;
   const audit = async (page, state) => {await check.check(page, state); scans++;};
   await require("./pcb/browser-routing-polish.js")(browser, {audit});
@@ -510,523 +518,518 @@ async function accessibility(browser, screenshotDir){
   console.log("PASS accessibility: ten live routing and Design Insights axe scans");
 }
 
-async function importSurfaces(browser){
-  await require("./formats/browser-import-demand.js")(browser);
-  await require("./formats/browser-import-report-only.js")(browser);
-  await require("./pcb/browser-pour-open-connectivity.js")(browser);
-  await require("./pcb/browser-near-rule-open.js")(browser);
-  await require("./formats/browser-translator-surfaces.js")(browser);
-  await require("./pcb/browser-placement-identity.js")(browser);
-  await require("./formats/browser-translator-exchange.js")(browser);
-  await require("./formats/browser-translator-rule-views.js")(browser);
-  await require("./editor/browser-menu-downloads.js")(browser);
-  await require("./project/browser-project-archive.js")(browser);
-  await require("./editor/browser-doc-tabs-saved.js")(browser);
+async function demoProjectWorkflow(browser){
+  const context=await browser.newContext({viewport:{width:1400,height:960},acceptDownloads:true});
+  const page=await context.newPage(),errors=[];
+  page.setDefaultTimeout(5000);
+  page.on("pageerror",e=>errors.push(e.message));
+  context.on("page",next=>next.on("pageerror",e=>errors.push(e.message)));
+  await page.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href);
+  const action=async name=>{
+    const selector='[data-action="'+name+'"]';
+    if(!await page.locator(selector+":visible").count()){
+      const menu=page.locator(".work-menu").filter({has:page.locator(selector+":not([hidden])")}).first();
+      if(await menu.count())await menu.locator("summary").click();
+    }
+    await page.locator(selector+":visible").first().click();
+  };
+  const save=async()=>{
+    const wait=page.waitForEvent("download");
+    await action("save");const file=await wait;
+    assert.match(file.suggestedFilename(),/\.zip$/);
+    await waitFor(page.locator("#status").filter({hasText:"Saved "+file.suggestedFilename()+"."}));
+    assert.equal(await file.failure(),null);
+    const {manifest,files}=await readProjectZIP(await fs.readFile(await file.path()));
+    return projectFromRecords(manifest,name=>files.get(name),{nativeAssets:true});
+  };
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+  await waitFor(page.locator("#doc-name").filter({hasText:"Sensor board"}));
+  // The final picture can use more than one canvas when the GPU draws the board.
+  // Sample a browser screenshot so both supported rendering paths count.
+  await retryWait(async()=>{
+    const deadline=performance.now()+5000;
+    do {
+      const png=await page.locator("#canvas").screenshot();
+      const painted=await page.evaluate(async encoded=>{
+        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+        const img=await createImageBitmap(new Blob([bytes],{type:"image/png"}));
+        const c=document.createElement("canvas");c.width=96;c.height=64;
+        const ctx=c.getContext("2d");
+        ctx.drawImage(img,0,0,c.width,c.height);img.close();
+        const colours=new Set(new Uint32Array(ctx.getImageData(0,0,c.width,c.height).data.buffer));
+        return colours.size>10;
+      },png.toString("base64"));
+      if(painted)return;
+    } while(performance.now()<deadline);
+    throw new (playwright().errors.TimeoutError)("Timed out waiting for copper, silkscreen and substrate on the visible board canvas");
+  });
+  if(snapshot())await page.screenshot({path:snapshot("demo.png")});
+  const initial=await page.evaluate(async()=>{
+    const D=globalThis.WaffleDiagnostics;
+    const off=D.performanceSnapshot(), enabledWhileOff=D.performance!==null;
+    const loadedWhileOff=!!globalThis.WafflePerformanceDiagnostics;
+    await WaffleLazy.need("WafflePerformanceDiagnostics");
+    globalThis.demoPerformanceLease=D.startPerformance();
+    return {off,enabledWhileOff,loadedWhileOff,active:D.performanceSnapshot()};
+  });
+  assert.deepEqual(initial.off,{version:1,recording:false,rows:[]},"the ordinary Demo opens and paints without recording");
+  assert.equal(initial.enabledWhileOff,false);
+  assert.equal(initial.loadedWhileOff,false,"the recorder stays unloaded during ordinary Demo startup");
+  assert.deepEqual(initial.active,{version:1,recording:true,rows:[]});
+  assert.deepEqual(await page.evaluate(()=>[!!globalThis.WafflePCBTextInspector,!!globalThis.WafflePCBSelectionInspector,
+    !!globalThis.WaffleSchObjectInspector,!!globalThis.WaffleSheetInspector]),[false,false,false,false]);
+  const pcbText=await page.evaluate(async()=>{
+    const host=WaffleNavHost,[first,second]=host.doc().items.filter(i=>i.kind==="label");
+    host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
+    const stale=document.querySelector("#inspector .pcbtext-inspector");
+    const requested=["WafflePCBTextInspector","WafflePCBSelectionInspector"].every(n=>WaffleLazy.pending(n));
+    const clipboard=new DataTransfer();
+    document.querySelector("#canvas").dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:clipboard}));
+    const copied=JSON.parse(clipboard.getData(WaffleSelectionClipboard.mime)).items[0];
+    host.select([second.id]);host.flushChrome(); // the reselection replaces Properties (in its frame, or now)
+    await WaffleLazy.need("WafflePCBTextInspector");
+    return {id:second.id,text:second.text,requested,staleEmpty:!stale.children.length,copiedFirst:copied.id===first.id};
+  });
+  assert.ok(pcbText.requested && pcbText.staleEmpty,"first PCB text selection requests controls and a superseded selection gets none");
+  assert.ok(pcbText.copiedFirst,"the very first selection can be copied while its Properties controls load");
+  const silk=page.locator('#inspector .pcbtext-inspector [aria-label="Text"]');
+  assert.equal(await silk.inputValue(),pcbText.text);
+  await silk.fill("Assembly\nA");await silk.press("Tab");
+  assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).text,pcbText.id),"Assembly\nA");
+  // (Properties follows an undo or redo in its frame.)
+  await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await silk.inputValue(),pcbText.text);
+  const tracks=await page.evaluate(async()=>{
+    const host=WaffleNavHost,ids=host.doc().items.filter(i=>i.kind==="track").slice(0,2).map(i=>i.id);
+    await WaffleLazy.need("WaffleRules");
+    host.select(ids);
+    return ids;
+  });
+  const width=page.locator('#inspector [aria-label="Width"]');
+  await width.fill("0.001mm");await width.press("Tab");
+  await page.getByRole("dialog",{name:"Design rule check"}).getByRole("button",{name:"Cancel"}).click();
+  const lock=page.locator('#inspector [aria-label="Locked"]');
+  await lock.check();
+  assert.ok(await page.evaluate(ids=>ids.every(id=>WaffleNavHost.doc().items.find(i=>i.id===id).locked),tracks));
+  await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await lock.isChecked(),false);
+  await page.evaluate(()=>WaffleNavHost.select([]));
+  const priorDrc=await page.evaluate(()=>WaffleDiagnostics.performanceSnapshot().rows.find(
+    row=>row.component==="drc" && row.operation==="publish")?.counts.completed ?? 0);
+  await action("drc");
+  const messages=page.getByRole("region",{name:"Messages",exact:true});
+  await waitForFunction(page,prior=>{
+    const row=WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="drc" && row.operation==="publish");
+    return row?.counts.completed>prior && globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.source==="Rule summary");
+  },priorDrc);
+  const messagesTab=page.getByRole("tab",{name:"Messages",exact:true});
+  const dock=page.locator("#properties .dock-group").filter({has:messagesTab});
+  await waitFor(dock);
+  await waitFor(messages);
+  assert.equal(await messagesTab.getAttribute("aria-selected"),"true","DRC activates the right-dock Messages tab");
+  assert.equal(await messagesTab.getAttribute("aria-controls"),await messages.getAttribute("id"),"the selected Messages tab controls the result region");
+  await waitForFunction(page,()=>document.activeElement?.matches(".msg-panel .msg-grid"));
+  const closeName={name:"Close Messages",exact:true};
+  const closeMessages=dock.getByRole("button",closeName);
+  assert.equal(await page.getByRole("button",closeName).count(),1,"a docked Messages panel exposes one Close control");
+  assert.equal(await closeMessages.getAttribute("data-dock-close"),"messages","the selected tab owns the visible Close control");
+  await closeTab(page,"messages");
+  await waitFor(messages,{state:"hidden"});
+  await waitFor(messagesTab,{state:"hidden"});
+  await waitForFunction(page,()=>!WaffleMessages.isOpen() &&
+    document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
+  await waitForFunction(page,onDrawing);
+  await page.locator("#project-name").click({button:"right"});
+  await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+  assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
+  await page.keyboard.press("Escape");
+  const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
+  await sheet.click({button:"right"});
+  await waitFor(page.getByRole("menuitem",{name:/Rename/}));
+  assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
+  for(const panel of ["nets","library"]){
+    await windowPanel(page,panel);
+    await waitFor(page.locator('#properties .dock-tabs [aria-selected="true"]').filter({hasText:new RegExp(panel,"i")}));
+    if(panel==="nets")await waitForFunction(page,()=>WaffleNetsPanel.rows().some(r=>r.name==="VIN"));
+  }
+  await sheet.click();
+  await showPanel(page,"properties");
+  const settings=page.locator('#inspector summary').filter({hasText:"Document settings"});
+  assert.equal(await page.evaluate(()=>!!globalThis.WaffleSheetInspector),false);
+  await settings.click();
+  const orientation=page.locator('#inspector [aria-label="Orientation"]');
+  const originalOrientation=await orientation.inputValue(),other=originalOrientation==="portrait"?"landscape":"portrait";
+  await orientation.selectOption(other);
+  assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
+  // (Properties follows the undo in its frame.)
+  await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await orientation.inputValue(),originalOrientation);
+  assert.ok(await page.evaluate(async()=>{
+    const host=WaffleNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
+    host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
+    const requested=WaffleLazy.pending("WaffleSchObjectInspector");
+    WaffleNavHost.select(["s-R1"]);host.flushChrome();
+    const input=document.querySelector('#inspector [aria-label="Comment"]');
+    input.focus();
+    await WaffleLazy.need(["WafflePartInspector","WaffleSchObjectInspector"]);
+    return requested && document.activeElement===input && !!document.querySelector('#inspector [aria-label="Show designator"]') &&
+      document.querySelectorAll("#inspector .sch-params").length===1;
+  }),"first-use fields preserve input focus and attach only to the current schematic part");
+  await showPanel(page,"components");
+  await page.locator('#parts [data-part="s-R1"]').click();
+  await showPanel(page,"properties");
+  const value=page.getByRole("textbox",{name:"Comment",exact:true});
+  const readComment=()=>page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value);
+  const orig=await value.inputValue(), updatedComment="47 kΩ";
+  await value.fill(updatedComment);await value.press("Tab");
+  await waitForFunction(page,expected=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value===expected,updatedComment);
+  await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
+  await action("redo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
+  await action("eco");
+  await page.getByRole("button",{name:/^Execute \d+ changes?$/}).click();
+  const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
+  if(await confirm.isVisible())await confirm.click();
+  await waitForFunction(page,()=>globalThis.WaffleNavHost.doc().kind==="pcb");
+  await showPanel(page,"components");
+  const boardRef=await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.kind==="part"&&i.ref==="R1").id);
+  await page.locator('#parts [data-part="'+boardRef+'"]').click();
+  await showPanel(page,"properties");
+  assert.equal(await value.inputValue(),updatedComment);
+  const before=await save();const board=p=>p.documents.find(d=>d.kind==="pcb");
+  const catalogue=page.getByRole("dialog",{name:"Component library",exact:true}),librarySearch=catalogue.getByRole("searchbox",{name:"Search component library"});
+  await action("library-catalogue");
+  await librarySearch.fill("test point");
+  // The library search field: Escape clears the query first, then closes the dialog.
+  await librarySearch.press("Escape");
+  assert.equal(await librarySearch.inputValue(),"","Escape clears the library search first");
+  assert.ok(await catalogue.isVisible(),"the dialog stays open while the search had text");
+  await librarySearch.press("Escape");
+  await waitFor(catalogue,{state:"hidden"});
+  // A press selects a row; a double-click (or Enter, or Place) places it.
+  await action("library-catalogue");await librarySearch.fill("test point");
+  await catalogue.locator(".library-row").filter({hasText:/Test point/i}).first().dblclick();
+  const canvas=page.locator("#canvas");await canvas.click({position:{x:60,y:100}});
+  const [start,end]=await page.evaluate(()=>{
+    const h=WaffleNavHost, part=h.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
+    const pad=Waffle.pins(part,h.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]);
+    const to=[pad.at[0]+3,pad.at[1]],view=h.view();
+    view.restoreCamera({...view.camera(),cx:pad.at[0]+1.5,cy:pad.at[1],scale:40});h.redraw();
+    return [pad.at,to].map(p=>{const [x,y]=view.worldToScreen(p);return {x,y};});
+  });
+  await action("route");
+  await canvas.click({position:start});
+  await waitForFunction(page,()=>!!WaffleNavHost.liveRoute());
+  await canvas.click({position:end});await canvas.press("Escape");
+  const after=await save(), count=(p,kind)=>board(p).items.filter(i=>i.kind===kind).length;
+  assert.equal(count(after,"part"),count(before,"part")+1,"placed Test point");
+  assert.ok(count(after,"track")>count(before,"track"),"committed copper from J1");
+  const capture=await page.evaluate(()=>{
+    const D=globalThis.WaffleDiagnostics, running=D.performanceSnapshot();
+    const stopped=globalThis.demoPerformanceLease.stop();
+    delete globalThis.demoPerformanceLease;
+    return {running,stopped,retained:D.performanceSnapshot()};
+  });
+  assert.equal(capture.running.recording,true);
+  assert.equal(capture.stopped,true);
+  assert.deepEqual(capture.retained,{...capture.running,recording:false});
+  for(const [component,operation,outcome] of [
+    ["pcb","draw","visible"],["schematic","draw","visible"],["drc","publish","completed"],
+    ["library","search","completed"],["routing","compute","completed"],["save","save","completed"]
+  ]){
+    const row=capture.running.rows.find(row=>row.component===component && row.operation===operation);
+    assert.ok(row?.counts[outcome]>0,component+"/"+operation+" records "+outcome+" real work");
+    assert.ok(Number.isFinite(row.runP95) && row.runP95>=0,component+"/"+operation+" has a run duration");
+    assert.ok(Number.isFinite(row.endToEndP95) && row.endToEndP95>=0,component+"/"+operation+" has an end-to-end duration");
+    if(component==="save"){
+      assert.ok(row.counts.completed>=2 && row.counts.queued>0,"both downloads complete, including a queued folder save");
+      assert.equal(row.counts.durable,0,"browser ZIP downloads do not report native durable writes");
+    }
+  }
+  await action("library-catalogue");
+  await librarySearch.fill("resistor");
+  await waitFor(catalogue.locator(".library-row").filter({hasText:/resistor/i}).first());
+  await librarySearch.press("Escape");
+  await librarySearch.press("Escape");
+  const afterStop=await page.evaluate(async()=>{
+    const D=globalThis.WaffleDiagnostics, R=await WaffleLazy.need("WaffleRecover");
+    return {snapshot:D.performanceSnapshot(), disabled:D.performance===null,
+      shareable:D.performanceSnapshot({shareable:true}), report:JSON.parse(await R.report()).performance.activity};
+  });
+  assert.equal(afterStop.disabled,true);
+  assert.deepEqual(afterStop.snapshot,capture.retained,"a real catalogue search after Stop leaves the capture unchanged");
+  assert.deepEqual(afterStop.report,afterStop.shareable,"Crash Diagnostics reads the shared, bucketed capture");
+  const performancePath=option("--performance-snapshot");
+  if(performancePath)await fs.writeFile(performancePath,JSON.stringify(capture.retained,null,2)+"\n");
+  const sibling="Second project.kicad_pcb";
+  const buffer=await fs.readFile(path.join(__dirname,"fixtures/import/demo.kicad_pcb"));
+  await page.locator("#file-input").setInputFiles({name:sibling,mimeType:"application/octet-stream",buffer});
+  const popup=page.waitForEvent("popup");
+  await page.getByRole("button",{name:"Open in new window"}).click();
+  const second=await popup;
+  await waitForFunction(second,name=>globalThis.WaffleNavHost?.project().name==="Second project" &&
+    WaffleNavHost.importSession()?.sourceLabel===name,sibling,{timeout:10000}).catch(async error=>{
+    const details=await Promise.all([page,second].map(p=>p.evaluate(()=>({
+      project:globalThis.WaffleNavHost?.project().name,status:document.querySelector("#status")?.textContent,
+      dialog:document.querySelector("dialog[open]")?.textContent?.slice(0,150),explicitOpen:!!window.__waffleOpeningProject
+    }))));
+    throw Error(error.message+" "+JSON.stringify({windows:details,errors}));
+  });
+  assert.equal(await second.locator("dialog.sp-dialog[open]").count(),0);
+  assert.equal(await page.evaluate(()=>WaffleNavHost.project().name),after.name);
+  await second.close();
+  assert.deepEqual(errors,[]);
+  console.log("PASS browser canvas pixels, schematic edits, undo/redo, DRC, ECO, cross-probe, placement, routing, downloads, shared performance capture, explorer menus, panels, Escape, and separate project windows");
+}
+
+function resolvedGeometry(browser){return require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser);}
+function titlebarWindows(browser){return require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});}
+
+// A step is a module that takes the browser, [module, browser => its arguments], or a function in this file.
+// Its name is the name of the module's file or of the function. Write each path in full: ci-suites.py reads them.
+const groups={
+  projects:[
+    extensionPackages,
+    "./editor/browser-startup-demand.js",
+    firstUseDialogs,
+    "./ui/browser-ui-tooltips.js",
+    "./history/browser-review-composer.js",
+    "./project/browser-collab-review-dialogs.js",
+    "./notebook/browser-notebook-integration.js",
+    "./formats/browser-print-unify.js",
+    "./formats/browser-outputs-dialogs.js",
+    "./motion/diff-blink-browser.cjs",
+    "./analysis/browser-calculators.js",
+    "./formats/browser-import-demand.js",
+    "./formats/browser-import-report-only.js",
+    "./pcb/browser-pour-open-connectivity.js",
+    "./pcb/browser-near-rule-open.js",
+    "./formats/browser-translator-surfaces.js",
+    "./pcb/browser-placement-identity.js",
+    "./formats/browser-translator-exchange.js",
+    "./formats/browser-translator-rule-views.js",
+    "./editor/browser-menu-downloads.js",
+    "./project/browser-project-archive.js",
+    "./editor/browser-doc-tabs-saved.js",
+    demoProjectWorkflow,
+  ],
+  "editor-interaction":[
+    "./editor/browser-touch-navigation.js",
+    "./editor/browser-touch-precision.js",
+    "./editor/browser-touch-gestures.js",
+    "./editor/browser-touch-scheme.js",
+    ["./checks/browser-problem-hover.js",browser=>[browser,{screenshotDir:snapshot()}]],
+    "./editor/browser-canvas-hover.js",
+    "./editor/browser-cursor-ownership.js",
+    "./editor/browser-command-targets.cjs",
+    "./editor/browser-mirror-window-tools.js",
+    "./checks/browser-annular-problems.js",
+    "./checks/browser-drc-messages.js",
+    "./checks/browser-drc-unrouted.js",
+    "./checks/browser-insights-refill.js",
+    "./checks/browser-show-in-messages.js",
+    "./canvas/browser-schematic-net-navigation.js",
+    "./canvas/browser-minimap-clusters.js",
+    "./editor/browser-schematic-worker.cjs",
+    ["./canvas/browser-view3d-open.js",browser=>[browser,["navigation","open","folder"]]],
+    "./editor/browser-editing-input.js",
+    "./schematic/browser-sch-terminal-drag.js",
+    "./schematic/browser-sch-transform.js",
+    "./schematic/browser-sch-one-change.js",
+    "./schematic/browser-scripted-poses.js",
+    "./pcb/browser-route-no-op.cjs",
+    "./pcb/browser-cold-drag-reroute.js",
+    "./pcb/browser-track-slide.js",
+    "./pcb/browser-bus-reroute.cjs",
+    "./pcb/browser-route-corridor.js",
+    "./pcb/browser-polygon-actions.cjs",
+    "./pcb/browser-live-tools.cjs",
+    "./editor/browser-live-commands.cjs",
+    "./editor/browser-command-edits.cjs",
+    "./editor/browser-panel-edits.cjs",
+    "./pcb/browser-board-cutouts.cjs",
+    "./pcb/browser-pour-cutout.cjs",
+    "./pcb/browser-waffle-icon.cjs",
+    "./pcb/browser-board-transform.cjs",
+    "./pcb/browser-view3d-editing.cjs",
+    "./pcb/browser-keepout-restrictions.cjs",
+    "./pcb/browser-property-edits.cjs",
+    "./pcb/browser-stackup-field-solver.cjs",
+    "./pcb/browser-pcb-tool-dialogs.cjs",
+    "./checks/browser-rule-check-selection.js",
+    "./analysis/browser-spice-plot.js",
+    "./checks/browser-rules-query-ui.cjs",
+    "./notebook/browser-annotate-quick.cjs",
+    "./canvas/browser-dense-edit-refresh.js",
+    "./editor/browser-properties-keep.js",
+    "./editor/browser-views-frame.js",
+  ],
+  "editor-gpu":[
+    ["./canvas/browser-zoom-geometry.js",()=>[["surfaces","settle"]]],
+    ["./canvas/browser-gpu-pour-lod.cjs",()=>[]],
+  ],
+  "editor-interface":[
+    "./schematic/browser-sch-fields.js",
+    "./schematic/browser-part-links.js",
+    "./schematic/browser-channels.js",
+    "./notebook/browser-infinite-frames.js",
+    "./pcb/browser-pcb-text.js",
+    "./project/browser-welcome-open.js",
+    "./library/browser-library-families.js",
+    "./library/browser-library-preview.js",
+    "./library/browser-symbol-wizard.js",
+    "./library/browser-library-editors.js",
+    "./project/browser-close-editors.js",
+    "./library/browser-library-dialogs.js",
+    "./library/browser-library-demand.js",
+    "./library/browser-group-library.js",
+    "./library/browser-component-match.js",
+    "./editor/browser-ux-consistency.js",
+    "./ui/browser-ui-kit.js",
+    "./ui/browser-ui-gallery.cjs",
+    "./editor/browser-preferences-layout.js",
+    "./adaptive/browser-adaptive.js",
+    "./editor/browser-prefs-held.js",
+    "./editor/browser-prefs-search.js",
+    "./editor/browser-editor-chrome.js",
+    "./editor/browser-chrome-pixels.js",
+    "./editor/browser-menu-toggle.js",
+    "./editor/browser-messages-fonts.js",
+    "./editor/browser-messages-filter.js",
+    "./editor/browser-inline-stack.js",
+    "./editor/browser-panel-chrome.js",
+    "./ui/browser-owner-layers.cjs",
+    "./ui/browser-pointer-drag.js",
+    "./editor/browser-scripting-console.cjs",
+  ],
+  audits:[
+    accessibility,
+    "./editor/browser-focus-rings.js",
+    "./editor/browser-no-quirks.js",
+    "./history/browser-project-history.js",
+    "./history/browser-visual-history.js",
+    "./history/browser-history-refs.js",
+    "./history/browser-butter-history.cjs",
+    "./history/browser-compare-release.js",
+    "./history/browser-history-dialogs.cjs",
+    "./editor/browser-inspector-layout.js",
+    "./checks/browser-class-filter.js",
+    "./formats/browser-bom-ui.js",
+    "./analysis/browser-analysis-dialogs.cjs",
+    "./formats/browser-gerber-tools.js",
+    "./editor/browser-interface-field-alignment.js",
+    "./editor/browser-workbench-tree.js",
+    "./editor/browser-panels-menu.js",
+    "./editor/browser-tab-overflow.js",
+    ["./canvas/browser-frame-monitor.js",browser=>[browser,snapshot("frame-monitor.png")]],
+    "./project/browser-project-connections.js",
+    "./editor/browser-shortcut-labels.js",
+    "./editor/browser-keymap-cold.js",
+    "./editor/browser-status-bar.js",
+    "./canvas/browser-object-snap.js",
+    "./editor/browser-palette-engine.js",
+    "./checks/browser-query-filter.js",
+    "./editor/browser-update-demand.js",
+    "./editor/browser-workbench-dialogs.js",
+    "./editor/browser-palette-lifecycle.js",
+    "./project/browser-crash-safety.js",
+    "./editor/browser-soak.js",
+    "./project/browser-home-projects.js",
+    keyboardProfiles,
+  ],
+  // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
+  "declared-edits":[
+    "./history/browser-declared-edits-board.cjs",
+    "./history/browser-declared-edits-board2.cjs",
+    "./history/browser-declared-edits-rules.cjs",
+    "./history/browser-declared-edits-rules2.cjs",
+    "./history/browser-declared-edits-schematic.cjs",
+    "./history/browser-declared-edits-library.cjs",
+    "./history/browser-declared-edits-library2.cjs",
+    "./history/browser-declared-edits-shell.cjs",
+    "./history/browser-declared-edits-shell2.cjs",
+  ],
+  "object-locks":["./editor/browser-object-locks.cjs"],
+  "lock-scope":["./editor/browser-lock-scope.cjs"],
+  "resolved-geometry":[resolvedGeometry],
+  saveback:[["./formats/browser-saveback-journey.js",browser=>[browser,{screenshotDir:snapshot()}]]],
+  titlebar:[
+    "./editor/browser-titlebar-safe-area.cjs",
+    titlebarWindows,
+    "./editor/browser-windows-caption.cjs",
+    "./editor/browser-appbar-contrast.js",
+    "./editor/browser-search-keys.js",
+    "./project/browser-split-controls.js",
+  ],
+};
+
+const stepName=step=>typeof step==="function"?step.name:path.parse([].concat(step)[0]).name;
+
+async function runStep(step){
+  let ended=false;
+  // A wait that a failed step left pending rejects when its page closes. It must not end Node before the
+  // step's own error is printed.
+  process.on("unhandledRejection",e=>{console.error("Unhandled rejection:",e);process.exitCode=1;});
+  // A wait that never ends leaves Node with nothing to do. That is not a pass.
+  process.once("beforeExit",()=>{if(!ended){console.error("The step stopped before its end.");process.exitCode=1;}});
+  // Out of time: Playwright closes the browser, so the waiting call reports where it stood. Then exit.
+  process.once("SIGTERM",()=>setTimeout(()=>process.exit(1),10000).unref());
+  // The runner was stopped, however that happened: end the same way. The channel alone must not keep Node running.
+  process.once("disconnect",()=>process.kill(process.pid,"SIGTERM"));
+  process.channel?.unref();
+  const executable=option("--executable")&&path.resolve(option("--executable"));
+  if(executable)process.env.CHROME=executable; // for a step that starts a Chromium of its own
+  const browser=await retryWait(()=>playwright().chromium.launch({
+    headless:true, timeout:8000, ...(executable?{executablePath:executable}:{channel:"chrome"})
+  }));
+  try{
+    const [run,args=browser=>[browser]]=[].concat(step);
+    await (typeof run==="function"?run:require(run))(...args(browser));
+  }finally{await browser.close();}
+  ended=true;
+}
+
+async function runSteps(steps,passOn){
+  const failed=[];
+  for(const step of steps){
+    const name=stepName(step),start=performance.now();
+    // The channel carries no messages. It closes when this process ends, which tells the step to end too.
+    const child=spawn(process.execPath,[...process.execArgv,__filename,"--step",name,...passOn],
+      {stdio:["inherit","inherit","inherit","ipc"],timeout:STEP_LIMIT*1000});
+    // A step stuck in a loop of its own never acts on the SIGTERM.
+    const hard=setTimeout(()=>child.kill("SIGKILL"),(STEP_LIMIT+30)*1000);
+    const [status,signal,error]=await once(child,"exit").catch(error=>[null,null,error]);
+    clearTimeout(hard);
+    const ok=status===0&&!child.killed,seconds=((performance.now()-start)/1000).toFixed(1);
+    // Playwright handles SIGTERM, so only child.killed tells that the time ran out.
+    const why=child.killed?`, ran out of time (limit ${STEP_LIMIT} s)`:error?", "+error.message:signal?", "+signal:"";
+    if(!ok)failed.push(name);
+    console.log(`${ok?"ok  ":"FAIL"}  ${name}: ${seconds} s${why}`);
+  }
+  if(!failed.length)return;
+  console.error(`FAIL ${failed.length} of ${steps.length} steps: ${failed.join(", ")}`);
+  process.exitCode=1;
 }
 
 async function main(){
-  const groups=[
-    {name:"projects", run:projectChecks},
-    {name:"editor", parts:[
-      {name:"editor-interaction", run:editorInteractionChecks},
-      {name:"editor-gpu", run:editorGpuChecks},
-      {name:"editor-interface", run:editorInterfaceChecks},
-    ]},
-    {name:"audits", run:auditChecks},
-    // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
-    {name:"declared-edits", run:async()=>{for(const m of ["board","board2","rules","rules2","schematic","library","library2","shell","shell2"])await require("./history/browser-declared-edits-"+m+".cjs")(browser);}},
-    {name:"object-locks", run:()=>require("./editor/browser-object-locks.cjs")(browser)},
-    {name:"lock-scope", run:()=>require("./editor/browser-lock-scope.cjs")(browser)},
-    {name:"resolved-geometry", run:()=>require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser)},
-    {name:"saveback", run:()=>require("./formats/browser-saveback-journey.js")(browser,{screenshotDir:snapshot})},
-    {name:"titlebar", run:async()=>{await require("./editor/browser-titlebar-safe-area.cjs")(browser);await require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});await require("./editor/browser-windows-caption.cjs")(browser);await require("./editor/browser-appbar-contrast.js")(browser);await require("./editor/browser-search-keys.js")(browser);await require("./project/browser-split-controls.js")(browser);}},
-  ];
-  const expand=entries=>entries.flatMap(group=>group.parts||group);
-  const ciGroups=expand(groups), listGroups=process.argv.includes("--list-groups");
-  if(listGroups||process.argv.includes("--list-ci-groups")){
-    for(const {name} of listGroups?groups:ciGroups)console.log(name);
+  const all=Object.values(groups).flat();
+  assert.equal(new Set(all.map(stepName)).size,all.length,"Two steps have the same name.");
+  const given=(...names)=>names.flatMap(name=>option(name)?[name,option(name)]:[]);
+  const passOn=given("--executable","--snapshot","--performance-snapshot");
+  const known=["--list-steps",...given("--step","--group"),...passOn];
+  const unknown=process.argv.slice(2).filter(word=>!known.includes(word));
+  assert.ok(!unknown.length,"Unknown argument: "+unknown.join(" ")+". Use --step NAME for one step.");
+  if(process.argv.includes("--list-steps")){
+    for(const [group,steps] of Object.entries(groups))for(const step of steps)console.log(group,stepName(step));
     return;
   }
-  const groupAt=process.argv.indexOf("--group");
-  const group=groupAt<0 ? null : [...groups,...ciGroups].find(({name})=>name===process.argv[groupAt+1]);
-  if(groupAt>=0)assert.ok(group,"Unknown Chromium integration group: "+(process.argv[groupAt+1]||"(missing)"));
-  const executable=arg("--executable"),snapshot=arg("--snapshot"),performancePath=arg("--performance-snapshot");
-  // GPU-process recovery uses its own Chromium process and keeps the suite's executable.
-  if(executable)process.env.CHROME=executable;
-  const dockOnly=process.argv.includes("--dock-only"),safeAreaOnly=process.argv.includes("--safe-area-only");
-  const browser=await retryWait(()=>chromium.launch({
-    headless:true, timeout:8000, ...(executable?{executablePath:executable}:{channel:"chrome"}),
-    ...(dockOnly||safeAreaOnly?{args:["--allow-file-access-from-files"]}:{})
-  }));
-  try{
-    if(process.argv.includes("--keys-only")){await keyboardProfiles(browser);return;}
-    if(process.argv.includes("--dialogs-only")){await firstUseDialogs(browser);return;}
-    if(process.argv.includes("--palette-lifecycle-only")){await require("./editor/browser-palette-lifecycle.js")(browser);return;}
-    if(process.argv.includes("--startup-demand-only")){await require("./editor/browser-startup-demand.js")(browser);return;}
-    if(process.argv.includes("--tooltips-only")){await require("./ui/browser-ui-tooltips.js")(browser);return;}
-    const view3dCase=["open","folder","navigation"].find(name=>process.argv.includes("--view3d-"+name+"-only"));
-    if(view3dCase){await require("./canvas/browser-view3d-open.js")(browser,[view3dCase]);return;}
-    if(process.argv.includes("--touch-navigation-only")){await require("./editor/browser-touch-navigation.js")(browser);return;}
-    if(process.argv.includes("--touch-gestures-only")){await require("./editor/browser-touch-gestures.js")(browser);return;}
-    if(process.argv.includes("--touch-scheme-only")){await require("./editor/browser-touch-scheme.js")(browser);return;}
-    if(process.argv.includes("--problem-hover-only")){await require("./checks/browser-problem-hover.js")(browser,{screenshotDir:snapshot});return;}
-    if(process.argv.includes("--drc-messages-only")){await require("./checks/browser-drc-messages.js")(browser);return;}
-    if(process.argv.includes("--show-in-messages-only")){await require("./checks/browser-show-in-messages.js")(browser);return;}
-    if(process.argv.includes("--canvas-hover-only")){await require("./editor/browser-canvas-hover.js")(browser);return;}
-    if(process.argv.includes("--rotated-markers-only")){await require("./checks/browser-insights-polish.js").rotatedMarkers(browser);return;}
-    if(process.argv.includes("--insights-refill-only")){await require("./checks/browser-insights-refill.js")(browser);return;}
-    if(process.argv.includes("--no-quirks-only")){await require("./editor/browser-no-quirks.js")(browser);return;}
-    if(process.argv.includes("--frame-monitor-only")){await require("./canvas/browser-frame-monitor.js")(browser,snapshot);return;}
-    if(dockOnly){await require("./editor/browser-dock-beta.cjs")(browser);return;}
-    if(safeAreaOnly){await require("./editor/browser-dialog-safe-area.cjs")(browser);return;}
-    if(process.argv.includes("--titlebar-only")){await require("./editor/browser-titlebar-safe-area.cjs")(browser);return;}
-    if(process.argv.includes("--panels-only")){await require("./editor/browser-panels-menu.js")(browser);return;}
-    if(process.argv.includes("--tab-overflow-only")){await require("./editor/browser-tab-overflow.js")(browser);return;}
-    if(process.argv.includes("--menu-toggle-only")){await require("./editor/browser-menu-toggle.js")(browser);return;}
-    if(process.argv.includes("--messages-fonts-only")){await require("./editor/browser-messages-fonts.js")(browser);return;}
-    if(process.argv.includes("--messages-filter-only")){await require("./editor/browser-messages-filter.js")(browser);return;}
-    if(process.argv.includes("--inline-stack-only")){await require("./editor/browser-inline-stack.js")(browser);return;}
-    if(process.argv.includes("--panel-chrome-only")){await require("./editor/browser-panel-chrome.js")(browser);return;}
-    if(process.argv.includes("--review-composer-only")){await require("./history/browser-review-composer.js")(browser);return;}
-    if(process.argv.includes("--compare-release-only")){await require("./history/browser-compare-release.js")(browser);return;}
-    if(process.argv.includes("--pointer-drag-only")){await require("./ui/browser-pointer-drag.js")(browser);return;}
-    if(process.argv.includes("--calculators-only")){await require("./analysis/browser-calculators.js")(browser);return;}
-    if(process.argv.includes("--import-only")){await importSurfaces(browser);return;}
-    if(process.argv.includes("--demo-workflow-only")){await demoProjectWorkflow();return;}
-    if(process.argv.includes("--home-only")){await require("./project/browser-home-projects.js")(browser);return;}
-    if(process.argv.includes("--welcome-only")){await require("./project/browser-welcome-open.js")(browser);return;}
-    if(process.argv.includes("--frames-only")){await require("./notebook/browser-infinite-frames.js")(browser);return;}
-    if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
-    if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
-    if(process.argv.includes("--board-transform-only")){await require("./pcb/browser-board-transform.cjs")(browser);return;}
-    if(process.argv.includes("--view3d-editing-only")){await require("./pcb/browser-view3d-editing.cjs")(browser);return;}
-    if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
-    if(process.argv.includes("--live-tools-only")){await require("./pcb/browser-live-tools.cjs")(browser);return;}
-    if(process.argv.includes("--live-commands-only")){await require("./editor/browser-live-commands.cjs")(browser);return;}
-    if(process.argv.includes("--command-edits-only")){await require("./editor/browser-command-edits.cjs")(browser);return;}
-    if(process.argv.includes("--panel-edits-only")){await require("./editor/browser-panel-edits.cjs")(browser);return;}
-    if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
-    if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
-    if(process.argv.includes("--schematic-transform-only")){await require("./schematic/browser-sch-transform.js")(browser);await require("./schematic/browser-sch-one-change.js")(browser);await require("./schematic/browser-scripted-poses.js")(browser);return;}
-    const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
-    if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
-    if(process.argv.includes("--gpu-pour-lod-only")){await require("./canvas/browser-gpu-pour-lod.cjs")({requireHardware:process.argv.includes("--require-hardware")});return;}
-    if(process.argv.includes("--dense-edit-only")){await require("./canvas/browser-dense-edit-refresh.js")(browser);return;}
-    if(process.argv.includes("--properties-keep-only")){await require("./editor/browser-properties-keep.js")(browser);return;}
-    if(process.argv.includes("--fields-only")){await require("./schematic/browser-sch-fields.js")(browser);return;}
-    if(process.argv.includes("--links-only")){await require("./schematic/browser-part-links.js")(browser);return;}
-    if(process.argv.includes("--notebook-only")){await require("./notebook/browser-notebook-integration.js")(browser);return;}
-    if(process.argv.includes("--bom-only")){await require("./formats/browser-bom-ui.js")(browser);return;}
-    if(process.argv.includes("--analysis-dialogs-only")){await require("./analysis/browser-analysis-dialogs.cjs")(browser);return;}
-    if(process.argv.includes("--print-only")){await require("./formats/browser-print-unify.js")(browser);return;}
-    if(process.argv.includes("--accessibility-only")){await accessibility(browser, snapshot);return;}
-    if(process.argv.includes("--extensions-only")){await extensionPackages(browser);return;}
-    for(const {run} of expand(group?[group]:groups))await run();
-  }finally{await browser.close();}
-
-  async function projectChecks(){
-    await extensionPackages(browser);
-    await require("./editor/browser-startup-demand.js")(browser);
-    await firstUseDialogs(browser);
-    await require("./ui/browser-ui-tooltips.js")(browser);
-    await require("./history/browser-review-composer.js")(browser);
-    await require("./project/browser-collab-review-dialogs.js")(browser);
-    await require("./notebook/browser-notebook-integration.js")(browser);
-    await require("./formats/browser-print-unify.js")(browser);
-    await require("./formats/browser-outputs-dialogs.js")(browser);
-    await require("./motion/diff-blink-browser.cjs")(browser);
-    await require("./analysis/browser-calculators.js")(browser);
-    await importSurfaces(browser);
-    await demoProjectWorkflow();
+  const name=option("--step"),group=option("--group");
+  assert.ok(!name||!group,"Use --step or --group, not both.");
+  if(name){
+    const step=all.find(step=>stepName(step)===name);
+    assert.ok(step,"Unknown step: "+name+". --list-steps prints them.");
+    return runStep(step);
   }
-
-  async function demoProjectWorkflow(){
-    const context=await browser.newContext({viewport:{width:1400,height:960},acceptDownloads:true});
-    const page=await context.newPage(),errors=[];
-    page.setDefaultTimeout(5000);
-    page.on("pageerror",e=>errors.push(e.message));
-    context.on("page",next=>next.on("pageerror",e=>errors.push(e.message)));
-    await page.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href);
-    const action=async name=>{
-      const selector='[data-action="'+name+'"]';
-      if(!await page.locator(selector+":visible").count()){
-        const menu=page.locator(".work-menu").filter({has:page.locator(selector+":not([hidden])")}).first();
-        if(await menu.count())await menu.locator("summary").click();
-      }
-      await page.locator(selector+":visible").first().click();
-    };
-    const save=async()=>{
-      const wait=page.waitForEvent("download");
-      await action("save");const file=await wait;
-      assert.match(file.suggestedFilename(),/\.zip$/);
-      await waitFor(page.locator("#status").filter({hasText:"Saved "+file.suggestedFilename()+"."}));
-      assert.equal(await file.failure(),null);
-      const {manifest,files}=await readProjectZIP(await fs.readFile(await file.path()));
-      return projectFromRecords(manifest,name=>files.get(name),{nativeAssets:true});
-    };
-    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await waitFor(page.locator("#doc-name").filter({hasText:"Sensor board"}));
-    // The final picture can use more than one canvas when the GPU draws the board.
-    // Sample a browser screenshot so both supported rendering paths count.
-    await retryWait(async()=>{
-      const deadline=performance.now()+5000;
-      do {
-        const png=await page.locator("#canvas").screenshot();
-        const painted=await page.evaluate(async encoded=>{
-          const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
-          const img=await createImageBitmap(new Blob([bytes],{type:"image/png"}));
-          const c=document.createElement("canvas");c.width=96;c.height=64;
-          const ctx=c.getContext("2d");
-          ctx.drawImage(img,0,0,c.width,c.height);img.close();
-          const colours=new Set(new Uint32Array(ctx.getImageData(0,0,c.width,c.height).data.buffer));
-          return colours.size>10;
-        },png.toString("base64"));
-        if(painted)return;
-      } while(performance.now()<deadline);
-      throw new TimeoutError("Timed out waiting for copper, silkscreen and substrate on the visible board canvas");
-    });
-    if(snapshot)await page.screenshot({path:snapshot});
-    const initial=await page.evaluate(async()=>{
-      const D=globalThis.WaffleDiagnostics;
-      const off=D.performanceSnapshot(), enabledWhileOff=D.performance!==null;
-      const loadedWhileOff=!!globalThis.WafflePerformanceDiagnostics;
-      await WaffleLazy.need("WafflePerformanceDiagnostics");
-      globalThis.demoPerformanceLease=D.startPerformance();
-      return {off,enabledWhileOff,loadedWhileOff,active:D.performanceSnapshot()};
-    });
-    assert.deepEqual(initial.off,{version:1,recording:false,rows:[]},"the ordinary Demo opens and paints without recording");
-    assert.equal(initial.enabledWhileOff,false);
-    assert.equal(initial.loadedWhileOff,false,"the recorder stays unloaded during ordinary Demo startup");
-    assert.deepEqual(initial.active,{version:1,recording:true,rows:[]});
-    assert.deepEqual(await page.evaluate(()=>[!!globalThis.WafflePCBTextInspector,!!globalThis.WafflePCBSelectionInspector,
-      !!globalThis.WaffleSchObjectInspector,!!globalThis.WaffleSheetInspector]),[false,false,false,false]);
-    const pcbText=await page.evaluate(async()=>{
-      const host=WaffleNavHost,[first,second]=host.doc().items.filter(i=>i.kind==="label");
-      host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
-      const stale=document.querySelector("#inspector .pcbtext-inspector");
-      const requested=["WafflePCBTextInspector","WafflePCBSelectionInspector"].every(n=>WaffleLazy.pending(n));
-      const clipboard=new DataTransfer();
-      document.querySelector("#canvas").dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:clipboard}));
-      const copied=JSON.parse(clipboard.getData(WaffleSelectionClipboard.mime)).items[0];
-      host.select([second.id]);host.flushChrome(); // the reselection replaces Properties (in its frame, or now)
-      await WaffleLazy.need("WafflePCBTextInspector");
-      return {id:second.id,text:second.text,requested,staleEmpty:!stale.children.length,copiedFirst:copied.id===first.id};
-    });
-    assert.ok(pcbText.requested && pcbText.staleEmpty,"first PCB text selection requests controls and a superseded selection gets none");
-    assert.ok(pcbText.copiedFirst,"the very first selection can be copied while its Properties controls load");
-    const silk=page.locator('#inspector .pcbtext-inspector [aria-label="Text"]');
-    assert.equal(await silk.inputValue(),pcbText.text);
-    await silk.fill("Assembly\nA");await silk.press("Tab");
-    assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).text,pcbText.id),"Assembly\nA");
-    // (Properties follows an undo or redo in its frame.)
-    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await silk.inputValue(),pcbText.text);
-    const tracks=await page.evaluate(async()=>{
-      const host=WaffleNavHost,ids=host.doc().items.filter(i=>i.kind==="track").slice(0,2).map(i=>i.id);
-      await WaffleLazy.need("WaffleRules");
-      host.select(ids);
-      return ids;
-    });
-    const width=page.locator('#inspector [aria-label="Width"]');
-    await width.fill("0.001mm");await width.press("Tab");
-    await page.getByRole("dialog",{name:"Design rule check"}).getByRole("button",{name:"Cancel"}).click();
-    const lock=page.locator('#inspector [aria-label="Locked"]');
-    await lock.check();
-    assert.ok(await page.evaluate(ids=>ids.every(id=>WaffleNavHost.doc().items.find(i=>i.id===id).locked),tracks));
-    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await lock.isChecked(),false);
-    await page.evaluate(()=>WaffleNavHost.select([]));
-    const priorDrc=await page.evaluate(()=>WaffleDiagnostics.performanceSnapshot().rows.find(
-      row=>row.component==="drc" && row.operation==="publish")?.counts.completed ?? 0);
-    await action("drc");
-    const messages=page.getByRole("region",{name:"Messages",exact:true});
-    await waitForFunction(page,prior=>{
-      const row=WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="drc" && row.operation==="publish");
-      return row?.counts.completed>prior && globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.source==="Rule summary");
-    },priorDrc);
-    const messagesTab=page.getByRole("tab",{name:"Messages",exact:true});
-    const dock=page.locator("#properties .dock-group").filter({has:messagesTab});
-    await waitFor(dock);
-    await waitFor(messages);
-    assert.equal(await messagesTab.getAttribute("aria-selected"),"true","DRC activates the right-dock Messages tab");
-    assert.equal(await messagesTab.getAttribute("aria-controls"),await messages.getAttribute("id"),"the selected Messages tab controls the result region");
-    await waitForFunction(page,()=>document.activeElement?.matches(".msg-panel .msg-grid"));
-    const closeName={name:"Close Messages",exact:true};
-    const closeMessages=dock.getByRole("button",closeName);
-    assert.equal(await page.getByRole("button",closeName).count(),1,"a docked Messages panel exposes one Close control");
-    assert.equal(await closeMessages.getAttribute("data-dock-close"),"messages","the selected tab owns the visible Close control");
-    await closeTab(page,"messages");
-    await waitFor(messages,{state:"hidden"});
-    await waitFor(messagesTab,{state:"hidden"});
-    await waitForFunction(page,()=>!WaffleMessages.isOpen() &&
-      document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
-    await waitForFunction(page,onDrawing);
-    await page.locator("#project-name").click({button:"right"});
-    await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
-    assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
-    await page.keyboard.press("Escape");
-    const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
-    await sheet.click({button:"right"});
-    await waitFor(page.getByRole("menuitem",{name:/Rename/}));
-    assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
-    await page.keyboard.press("Escape");
-    assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
-    for(const panel of ["nets","library"]){
-      await windowPanel(page,panel);
-      await waitFor(page.locator('#properties .dock-tabs [aria-selected="true"]').filter({hasText:new RegExp(panel,"i")}));
-      if(panel==="nets")await waitForFunction(page,()=>WaffleNetsPanel.rows().some(r=>r.name==="VIN"));
-    }
-    await sheet.click();
-    await showPanel(page,"properties");
-    const settings=page.locator('#inspector summary').filter({hasText:"Document settings"});
-    assert.equal(await page.evaluate(()=>!!globalThis.WaffleSheetInspector),false);
-    await settings.click();
-    const orientation=page.locator('#inspector [aria-label="Orientation"]');
-    const originalOrientation=await orientation.inputValue(),other=originalOrientation==="portrait"?"landscape":"portrait";
-    await orientation.selectOption(other);
-    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
-    // (Properties follows the undo in its frame.)
-    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await orientation.inputValue(),originalOrientation);
-    assert.ok(await page.evaluate(async()=>{
-      const host=WaffleNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
-      host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
-      const requested=WaffleLazy.pending("WaffleSchObjectInspector");
-      WaffleNavHost.select(["s-R1"]);host.flushChrome();
-      const input=document.querySelector('#inspector [aria-label="Comment"]');
-      input.focus();
-      await WaffleLazy.need(["WafflePartInspector","WaffleSchObjectInspector"]);
-      return requested && document.activeElement===input && !!document.querySelector('#inspector [aria-label="Show designator"]') &&
-        document.querySelectorAll("#inspector .sch-params").length===1;
-    }),"first-use fields preserve input focus and attach only to the current schematic part");
-    await showPanel(page,"components");
-    await page.locator('#parts [data-part="s-R1"]').click();
-    await showPanel(page,"properties");
-    const value=page.getByRole("textbox",{name:"Comment",exact:true});
-    const readComment=()=>page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value);
-    const orig=await value.inputValue(), updatedComment="47 kΩ";
-    await value.fill(updatedComment);await value.press("Tab");
-    await waitForFunction(page,expected=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value===expected,updatedComment);
-    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
-    await action("redo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
-    await action("eco");
-    await page.getByRole("button",{name:/^Execute \d+ changes?$/}).click();
-    const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
-    if(await confirm.isVisible())await confirm.click();
-    await waitForFunction(page,()=>globalThis.WaffleNavHost.doc().kind==="pcb");
-    await showPanel(page,"components");
-    const boardRef=await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.kind==="part"&&i.ref==="R1").id);
-    await page.locator('#parts [data-part="'+boardRef+'"]').click();
-    await showPanel(page,"properties");
-    assert.equal(await value.inputValue(),updatedComment);
-    const before=await save();const board=p=>p.documents.find(d=>d.kind==="pcb");
-    const catalogue=page.getByRole("dialog",{name:"Component library",exact:true}),librarySearch=catalogue.getByRole("searchbox",{name:"Search component library"});
-    await action("library-catalogue");
-    await librarySearch.fill("test point");
-    // The library search field: Escape clears the query first, then closes the dialog.
-    await librarySearch.press("Escape");
-    assert.equal(await librarySearch.inputValue(),"","Escape clears the library search first");
-    assert.ok(await catalogue.isVisible(),"the dialog stays open while the search had text");
-    await librarySearch.press("Escape");
-    await waitFor(catalogue,{state:"hidden"});
-    // A press selects a row; a double-click (or Enter, or Place) places it.
-    await action("library-catalogue");await librarySearch.fill("test point");
-    await catalogue.locator(".library-row").filter({hasText:/Test point/i}).first().dblclick();
-    const canvas=page.locator("#canvas");await canvas.click({position:{x:60,y:100}});
-    const [start,end]=await page.evaluate(()=>{
-      const h=WaffleNavHost, part=h.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
-      const pad=Waffle.pins(part,h.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]);
-      const to=[pad.at[0]+3,pad.at[1]],view=h.view();
-      view.restoreCamera({...view.camera(),cx:pad.at[0]+1.5,cy:pad.at[1],scale:40});h.redraw();
-      return [pad.at,to].map(p=>{const [x,y]=view.worldToScreen(p);return {x,y};});
-    });
-    await action("route");
-    await canvas.click({position:start});
-    await waitForFunction(page,()=>!!WaffleNavHost.liveRoute());
-    await canvas.click({position:end});await canvas.press("Escape");
-    const after=await save(), count=(p,kind)=>board(p).items.filter(i=>i.kind===kind).length;
-    assert.equal(count(after,"part"),count(before,"part")+1,"placed Test point");
-    assert.ok(count(after,"track")>count(before,"track"),"committed copper from J1");
-    const capture=await page.evaluate(()=>{
-      const D=globalThis.WaffleDiagnostics, running=D.performanceSnapshot();
-      const stopped=globalThis.demoPerformanceLease.stop();
-      delete globalThis.demoPerformanceLease;
-      return {running,stopped,retained:D.performanceSnapshot()};
-    });
-    assert.equal(capture.running.recording,true);
-    assert.equal(capture.stopped,true);
-    assert.deepEqual(capture.retained,{...capture.running,recording:false});
-    for(const [component,operation,outcome] of [
-      ["pcb","draw","visible"],["schematic","draw","visible"],["drc","publish","completed"],
-      ["library","search","completed"],["routing","compute","completed"],["save","save","completed"]
-    ]){
-      const row=capture.running.rows.find(row=>row.component===component && row.operation===operation);
-      assert.ok(row?.counts[outcome]>0,component+"/"+operation+" records "+outcome+" real work");
-      assert.ok(Number.isFinite(row.runP95) && row.runP95>=0,component+"/"+operation+" has a run duration");
-      assert.ok(Number.isFinite(row.endToEndP95) && row.endToEndP95>=0,component+"/"+operation+" has an end-to-end duration");
-      if(component==="save"){
-        assert.ok(row.counts.completed>=2 && row.counts.queued>0,"both downloads complete, including a queued folder save");
-        assert.equal(row.counts.durable,0,"browser ZIP downloads do not report native durable writes");
-      }
-    }
-    await action("library-catalogue");
-    await librarySearch.fill("resistor");
-    await waitFor(catalogue.locator(".library-row").filter({hasText:/resistor/i}).first());
-    await librarySearch.press("Escape");
-    await librarySearch.press("Escape");
-    const afterStop=await page.evaluate(async()=>{
-      const D=globalThis.WaffleDiagnostics, R=await WaffleLazy.need("WaffleRecover");
-      return {snapshot:D.performanceSnapshot(), disabled:D.performance===null,
-        shareable:D.performanceSnapshot({shareable:true}), report:JSON.parse(await R.report()).performance.activity};
-    });
-    assert.equal(afterStop.disabled,true);
-    assert.deepEqual(afterStop.snapshot,capture.retained,"a real catalogue search after Stop leaves the capture unchanged");
-    assert.deepEqual(afterStop.report,afterStop.shareable,"Crash Diagnostics reads the shared, bucketed capture");
-    if(performancePath)await fs.writeFile(performancePath,JSON.stringify(capture.retained,null,2)+"\n");
-    const sibling="Second project.kicad_pcb";
-    const buffer=await fs.readFile(path.join(__dirname,"fixtures/import/demo.kicad_pcb"));
-    await page.locator("#file-input").setInputFiles({name:sibling,mimeType:"application/octet-stream",buffer});
-    const popup=page.waitForEvent("popup");
-    await page.getByRole("button",{name:"Open in new window"}).click();
-    const second=await popup;
-    await waitForFunction(second,name=>globalThis.WaffleNavHost?.project().name==="Second project" &&
-      WaffleNavHost.importSession()?.sourceLabel===name,sibling,{timeout:10000}).catch(async error=>{
-      const details=await Promise.all([page,second].map(p=>p.evaluate(()=>({
-        project:globalThis.WaffleNavHost?.project().name,status:document.querySelector("#status")?.textContent,
-        dialog:document.querySelector("dialog[open]")?.textContent?.slice(0,150),explicitOpen:!!window.__waffleOpeningProject
-      }))));
-      throw Error(error.message+" "+JSON.stringify({windows:details,errors}));
-    });
-    assert.equal(await second.locator("dialog.sp-dialog[open]").count(),0);
-    assert.equal(await page.evaluate(()=>WaffleNavHost.project().name),after.name);
-    await second.close();
-    assert.deepEqual(errors,[]);
-    console.log("PASS browser canvas pixels, schematic edits, undo/redo, DRC, ECO, cross-probe, placement, routing, downloads, shared performance capture, explorer menus, panels, Escape, and separate project windows");
-  }
-
-  async function editorInteractionChecks(){
-    await require("./editor/browser-touch-navigation.js")(browser);
-    await require("./editor/browser-touch-precision.js")(browser);
-    await require("./editor/browser-touch-gestures.js")(browser);
-    await require("./editor/browser-touch-scheme.js")(browser);
-    await require("./checks/browser-problem-hover.js")(browser);
-    await require("./editor/browser-canvas-hover.js")(browser);
-    await require("./editor/browser-cursor-ownership.js")(browser);
-    await require("./editor/browser-command-targets.cjs")(browser);
-    await require("./editor/browser-mirror-window-tools.js")(browser);
-    await require("./checks/browser-annular-problems.js")(browser);
-    await require("./checks/browser-drc-messages.js")(browser);
-    await require("./checks/browser-drc-unrouted.js")(browser);
-    await require("./checks/browser-insights-refill.js")(browser);
-    await require("./checks/browser-show-in-messages.js")(browser);
-    await require("./canvas/browser-schematic-net-navigation.js")(browser);
-    await require("./canvas/browser-minimap-clusters.js")(browser);
-    await require("./editor/browser-schematic-worker.cjs")(browser);
-    await require("./canvas/browser-view3d-open.js")(browser,["navigation","open","folder"]);
-    await require("./editor/browser-editing-input.js")(browser);
-    await require("./schematic/browser-sch-terminal-drag.js")(browser);
-    await require("./schematic/browser-sch-transform.js")(browser);
-    await require("./schematic/browser-sch-one-change.js")(browser);
-    await require("./schematic/browser-scripted-poses.js")(browser);
-    await require("./pcb/browser-route-no-op.cjs")(browser);
-    await require("./pcb/browser-cold-drag-reroute.js")(browser);
-    await require("./pcb/browser-track-slide.js")(browser);
-    await require("./pcb/browser-bus-reroute.cjs")(browser);
-    await require("./pcb/browser-route-corridor.js")(browser);
-    await require("./pcb/browser-polygon-actions.cjs")(browser);
-    await require("./pcb/browser-live-tools.cjs")(browser);
-    await require("./editor/browser-live-commands.cjs")(browser);
-    await require("./editor/browser-command-edits.cjs")(browser);
-    await require("./editor/browser-panel-edits.cjs")(browser);
-    await require("./pcb/browser-board-cutouts.cjs")(browser);
-    await require("./pcb/browser-pour-cutout.cjs")(browser);
-    await require("./pcb/browser-waffle-icon.cjs")(browser);
-    await require("./pcb/browser-board-transform.cjs")(browser);
-    await require("./pcb/browser-view3d-editing.cjs")(browser);
-    await require("./pcb/browser-keepout-restrictions.cjs")(browser);
-    await require("./pcb/browser-property-edits.cjs")(browser);
-    await require("./pcb/browser-stackup-field-solver.cjs")(browser);
-    await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);
-    await require("./checks/browser-rule-check-selection.js")(browser);
-    await require("./analysis/browser-spice-plot.js")(browser);
-    await require("./checks/browser-rules-query-ui.cjs")(browser);
-    await require("./notebook/browser-annotate-quick.cjs")(browser);
-    await require("./canvas/browser-dense-edit-refresh.js")(browser);
-    await require("./editor/browser-properties-keep.js")(browser);
-    await require("./editor/browser-views-frame.js")(browser);
-  }
-
-  async function editorGpuChecks(){
-    await require("./canvas/browser-zoom-geometry.js")(["surfaces","settle"]);
-    await require("./canvas/browser-gpu-pour-lod.cjs")();
-  }
-
-  async function editorInterfaceChecks(){
-    await require("./schematic/browser-sch-fields.js")(browser);
-    await require("./schematic/browser-part-links.js")(browser);
-    await require("./schematic/browser-channels.js")(browser);
-    await require("./notebook/browser-infinite-frames.js")(browser);
-    await require("./pcb/browser-pcb-text.js")(browser);
-    await require("./project/browser-welcome-open.js")(browser);
-    await require("./library/browser-library-families.js")(browser);
-    await require("./library/browser-library-preview.js")(browser);
-    await require("./library/browser-symbol-wizard.js")(browser);
-    await require("./library/browser-library-editors.js")(browser);
-    await require("./project/browser-close-editors.js")(browser);
-    await require("./library/browser-library-dialogs.js")(browser);
-    await require("./library/browser-library-demand.js")(browser);
-    await require("./library/browser-group-library.js")(browser);
-    await require("./library/browser-component-match.js")(browser);
-    await require("./editor/browser-ux-consistency.js")(browser);
-    await require("./ui/browser-ui-kit.js")(browser);
-    await require("./ui/browser-ui-gallery.cjs")(browser);
-    await require("./editor/browser-preferences-layout.js")(browser);
-    await require("./adaptive/browser-adaptive.js")(browser);
-    await require("./editor/browser-prefs-held.js")(browser);
-    await require("./editor/browser-prefs-search.js")(browser);
-    await require("./editor/browser-editor-chrome.js")(browser);
-    await require("./editor/browser-chrome-pixels.js")(browser);
-    await require("./editor/browser-menu-toggle.js")(browser);
-    await require("./editor/browser-messages-fonts.js")(browser);
-    await require("./editor/browser-messages-filter.js")(browser);
-    await require("./editor/browser-inline-stack.js")(browser);
-    await require("./editor/browser-panel-chrome.js")(browser);
-    await require("./ui/browser-owner-layers.cjs")(browser);
-    await require("./ui/browser-pointer-drag.js")(browser);
-    await require("./editor/browser-scripting-console.cjs")(browser);
-  }
-
-  async function auditChecks(){
-    await accessibility(browser);
-    await require("./editor/browser-focus-rings.js")(browser);
-    await require("./editor/browser-no-quirks.js")(browser);
-    await require("./history/browser-project-history.js")(browser);
-    await require("./history/browser-visual-history.js")(browser);
-    await require("./history/browser-history-refs.js")(browser);
-    await require("./history/browser-butter-history.cjs")(browser);
-    await require("./history/browser-compare-release.js")(browser);
-    await require("./history/browser-history-dialogs.cjs")(browser);
-    await require("./editor/browser-inspector-layout.js")(browser);
-    await require("./checks/browser-class-filter.js")(browser);
-    await require("./formats/browser-bom-ui.js")(browser);
-    await require("./analysis/browser-analysis-dialogs.cjs")(browser);
-    await require("./formats/browser-gerber-tools.js")(browser);
-    await require("./editor/browser-interface-field-alignment.js")(browser);
-    await require("./editor/browser-workbench-tree.js")(browser);
-    await require("./editor/browser-panels-menu.js")(browser);
-    await require("./editor/browser-tab-overflow.js")(browser);
-    await require("./canvas/browser-frame-monitor.js")(browser);
-    await require("./project/browser-project-connections.js")(browser);
-    await require("./editor/browser-shortcut-labels.js")(browser);
-    await require("./editor/browser-keymap-cold.js")(browser);
-    await require("./editor/browser-status-bar.js")(browser);
-    await require("./canvas/browser-object-snap.js")(browser);
-    await require("./editor/browser-palette-engine.js")(browser);
-    await require("./checks/browser-query-filter.js")(browser);
-    await require("./editor/browser-update-demand.js")(browser);
-    await require("./editor/browser-workbench-dialogs.js")(browser);
-    await require("./editor/browser-palette-lifecycle.js")(browser);
-    await require("./project/browser-crash-safety.js")(browser);
-    await require("./editor/browser-soak.js")(browser);
-    await require("./project/browser-home-projects.js")(browser);
-    await keyboardProfiles(browser);
-  }
+  assert.ok(!group||Object.hasOwn(groups,group),"Unknown group: "+group+". --list-steps prints them.");
+  return runSteps(group?groups[group]:all,passOn);
 }
-main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});
+// Exit at once: a failed step may leave a server or a timer behind.
+main().catch(e=>{console.error(e.stack||e.message);process.exit(1);});

@@ -3,7 +3,7 @@
 // exact message: the Messages tab in front of its dock, on the right view (Problems or Log), with a chip,
 // class toggle or filter text that hid it cleared and said so, scrolled into view, selected with the
 // panel's selection style and holding the keyboard focus, which the arrow keys then move row by row.
-// Synthetic demo-project problems only. Run: node tests/integration-browser.cjs --show-in-messages-only
+// Synthetic demo-project problems only. Run: node tests/integration-browser.cjs --step browser-show-in-messages
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

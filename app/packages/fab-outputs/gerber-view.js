@@ -1078,10 +1078,13 @@ globalThis.WaffleGerberViewer = (() => {
   }
 
   async function open(options = {}) {
+    const focusMoved = G.WaffleNavHost.watchFocus();
+    let opened = null;
     const current = U()?.captureTarget(!!(options.fromPcb || options.doc));
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleUIKit"]);
     if (current && !current()) return null;
     G.WaffleStartPage?.close?.();
+    const moved = focusMoved();
     G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Viewer",
       tip: "Inspect Gerber & Excellon CAM layers",
@@ -1089,7 +1092,7 @@ globalThis.WaffleGerberViewer = (() => {
       mount: box => { instance = mount(box, options); },
       onShow: () => {
         syncStandaloneChrome();
-        instance?.focus?.();
+        opened?.focus();
       },
       onHide: () => {
         syncStandaloneChrome();
@@ -1103,10 +1106,10 @@ globalThis.WaffleGerberViewer = (() => {
         if (shouldReturn) U().scheduleStandaloneReturn("gerber-diff", () => !!instance);
       }
     });
-    const opened = instance;
+    opened = instance;
     if (!opened) return null;
     syncStandaloneChrome();
-    opened.focus();
+    if (!moved) opened.focus();
     await opened.apply(options);
     return instance === opened ? opened : null;
   }

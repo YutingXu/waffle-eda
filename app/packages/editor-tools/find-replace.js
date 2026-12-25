@@ -179,18 +179,17 @@ globalThis.WaffleFindReplace = (() => {
   let focusField = null, teardown = null;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const host = () => globalThis.WaffleNavHost;
-  async function open(focusReplace = false) {
+  function open(focusReplace = false) {
     const H = host();
     if (!H) return;
-    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     H.info(focusReplace ? "Find and replace: type the text and its replacement." : "Find: type the text to look for.");
     return globalThis.WaffleShell.openTool({id:"find-replace", title:"Find and replace text", scope:"any", defaultHost:"float",
       isCurrent:WaffleProjectSession.command(H, {live:true}).isCurrent,
       defaultSize:{w:470, h:440}, minSize:{w:320, h:300}, labelWidth:120, className:"fr-tool", args:{focusReplace},
-      build: ctx => build(K, H, ctx, focusReplace),
-      onReuse: (ctx, args) => focusField?.(args?.focusReplace), onClose: () => teardown?.()});
+      build: ctx => build(H, ctx), focus: args => focusField?.(args.focusReplace), onClose: () => teardown?.()});
   }
-  function build(K, H, ctx, focusReplace) {
+  function build(H, ctx) {
+    const K = globalThis.WaffleUIKit;
     const text = (placeholder, cls) => {const i = K.field({placeholder}); i.classList.add(cls); i.autocomplete = "off"; i.spellcheck = false; return i;};
     const find = text("Text, R1, NET_*", "fr-find"), repl = text("Replacement", "fr-replace");
     const scope = K.select([["doc", "Current document"], ["project", "Whole project"], ["selection", "Selection"]], {label: "Scope"});
@@ -394,9 +393,7 @@ globalThis.WaffleFindReplace = (() => {
     const seed = item && (item.ref || item.text || item.name);
     if (seed && typeof seed === "string") find.value = seed;
     queueMicrotask(() => {
-      if (closed) return;
-      focusField(focusReplace);
-      if (find.value) void showSearch();
+      if (!closed && find.value) void showSearch();
     });
     teardown = () => {
       closed = true;
