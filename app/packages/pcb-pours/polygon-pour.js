@@ -10696,7 +10696,7 @@ globalThis.WafflePolygonPour=(()=>{
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
     stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule();
-    else{cancelDragSpec("mode",false);live.client?.close();cancelExact();stopRun(live.running?.control);live.deferred=false;forgetTilePreview();}
+    else{cancelDragSpec("mode",false);live.client?.close();cancelExact();stopRun(live.running?.control);forgetTilePreview();}
     return live.mode;
   }
   function makeWorker(){
@@ -10764,28 +10764,42 @@ globalThis.WafflePolygonPour=(()=>{
   function livePool(){if(!LIVE.pool)return null;const p=solvePool();return p?.available?p:null;}
   const stillHere=(host,doc)=>host.doc?.()===doc||
     (live.saving?.doc===doc&&live.saving.project===host.project?.()&&live.saving.project.documents.includes(doc));
+  // The live check of this revision left no pour to refill.
+  function refilled(H,doc,rev){
+    const c=live.cache;
+    return !!c&&c.doc===doc&&c.rev===rev&&rev!=null&&c.defs===H.defs?.()&&Array.isArray(c.ids)&&!c.ids.length;
+  }
   function schedule(){
     const H=live.host;
     if(live.timer?.current?.()===false){live.timer=null;live.timerDoc=null;}
-    if(!H||!liveEnabled()||live.timer||live.deferred)return;
+    if(!H||!liveEnabled()||live.timer)return;
     const saved=live.saving?.doc;
-    const doc=saved&&stillHere(H,saved)?saved:H.doc?.(),rev=H.revision?.(),c=live.cache;
+    const doc=saved&&stillHere(H,saved)?saved:H.doc?.(),rev=H.revision?.();
     const withheld=live.withheld;
     if(withheld?.doc===doc&&withheld.rev===rev&&withheld.project===H.project?.())return;
-    if(c&&c.doc===doc&&c.rev===rev&&rev!=null&&c.defs===H.defs?.()&&Array.isArray(c.ids)&&!c.ids.length)return;
+    if(refilled(H,doc,rev))return;
     if(live.running){if(live.running.doc!==doc||live.running.rev!==rev)live.again=true;return;}
     // The legacy fill waits while a tile pass paints, to keep its own main-thread slices out of that
     // frame. The dedicated board worker can start independently of the tile worker.
     live.timerDoc=doc;
     // A board whose mirror worker is already open posts its refill before the edit's frame: the post
     // is the journal's delta, and the worker solves while the frame paints.
-    if(H.stageEdit)live.timer=H.stageEdit("pours","exact-pour",current=>{
-      live.timer=null;live.timerDoc=null;if(!current())return;
-      if(canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){run(doc);return;}
-      const wait={current};live.timer=wait;live.timerDoc=doc;
-      afterTiles(()=>{if(live.timer!==wait)return;live.timer=null;live.timerDoc=null;if(current())run(doc);});
-    },{dispatchWorker:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())});
-    else live.timer=idle(()=>{live.timer=null;live.timerDoc=null;run(doc);});
+    // A document left before its turn (a Save may still ask for its copper) gives the turn to the one shown now.
+    const turn=current=>{live.timer=null;live.timerDoc=null;if(current())stillHere(H,doc)?run(doc):schedule();};
+    const start=current=>{
+      if(!current()||!stillHere(H,doc)||canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){turn(current);return;}
+      const wait={current};live.timer=wait;
+      afterTiles(()=>{if(live.timer===wait)turn(current);});
+    };
+    live.timer=H.stageEdit?H.stageEdit("pours","exact-pour",start,{dispatchWorker:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())}):
+      idle(()=>start(()=>true));
+  }
+  // A board comes into view. The canvas asks for a refill (displayState) only when the board changed since it
+  // last drew it; one that stopped when the board was left, or was due while a sheet was shown, is asked for here.
+  function scheduleShown(){
+    const H=live.host,doc=H?.doc?.();
+    if(doc?.kind!=="pcb"||doc.pcbDrawing?.sourceFill||!liveEnabled())return;
+    if(inspectCopper(doc,H.defs(),{project:H.project?.()},true)?.state!=="current"&&evaluatedPours(doc).size)schedule();
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
@@ -11279,14 +11293,18 @@ globalThis.WafflePolygonPour=(()=>{
       cancelDragSpec("replace",false);
       live.client?.close();cancelExact();
       specOnChange();stopRun(pooled?.control);stopRun(live.running?.control);
-      clearTimeout(live.timer);live.timer=null;live.deferred=false;live.again=false;
+      clearTimeout(live.timer);live.timer=null;live.again=false;
       known.clear();noteKnown();
     }
-    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();});
+    // A project shown drops the refills staged before its "change" (the edit pipeline), so its board asks then.
+    let projectShown=false;
+    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();projectShown=true;});
+    host.on?.("change",()=>{if(projectShown){projectShown=false;scheduleShown();}});
     host.on?.("document",()=>{
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       const owner=tiles.state?.doc||tiles.building?.doc||tiles.warm?.doc;
       if(owner&&owner!==host.doc?.())forgetTilePreview();
+      scheduleShown();
     });
     live.offPower?.();
     let wasVisible=editorVisible();
@@ -11333,10 +11351,9 @@ globalThis.WafflePolygonPour=(()=>{
         schedule();
         return;
       }
-      if(tiles.off){schedule();return;}
-      if(tiles.state&&!tiles.building)live.deferred=true;
-      else schedule();
-      scheduleTileEdit(host);
+      // The tile pass is staged first: the refill waits for it when its own turn comes (schedule).
+      if(!tiles.off)scheduleTileEdit(host);
+      schedule();
     });
     // A drag starts without an editor event: the first pointer move of a drag starts the tile loop.
     try{globalThis.document?.addEventListener?.("pointermove",dragWatch,{capture:true,passive:true});}catch{/* no DOM */}
@@ -11536,7 +11553,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
         // A staged live job whose revision has passed never runs (schedule() drops it): not waited for.
         const staged=!!live.timer&&live.timer.current?.()!==false;
-        if(here&&(pooled!=null||live.running||staged||live.deferred&&liveEnabled())){await nap();continue;}
+        if(here&&(pooled!=null||live.running||staged)){await nap();continue;}
         if(here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
@@ -11555,7 +11572,7 @@ globalThis.WafflePolygonPour=(()=>{
     const H=live.host,project=H?.project?.();
     const owned=()=>live.host===H&&H?.project?.()===project&&project?.documents?.includes(doc);
     const pending=()=>owned()&&(live.running?.doc===doc||liveEnabled()&&
-      (live.timerDoc===doc&&live.timer?.current?.()!==false||live.deferred&&H.doc?.()===doc||pooled?.whole===doc));
+      (live.timerDoc===doc&&live.timer?.current?.()!==false||pooled?.whole===doc));
     if(doc?.kind!=="pcb"||only&&!only.includes(doc.id)||!pending()||
       !(doc.items||[]).some(i=>i.kind==="polygon"))return null;
     if(live.saving?.doc===doc)return live.saving.promise;
@@ -12294,6 +12311,8 @@ globalThis.WafflePolygonPour=(()=>{
       const changes=st?.doc===doc&&st.at!=null?locate?.(doc,st.at,limit):null,outer=J?.outer?.();
       if(deadline&&(!changes?.ids||changes.ids.size>limit||st.outer!==outer||deadline.timeRemaining()<1)){
         H.stageEdit("pours","live-pour-tiles",start);
+        // Staged again, the pass now comes after the refill that is to wait for it: that is staged again too.
+        if(live.timer?.cancel){live.timer.cancel();schedule();}
         return;
       }
       if(changes?.ids&&st.outer===outer){
@@ -12330,7 +12349,6 @@ globalThis.WafflePolygonPour=(()=>{
         tiles.quick=tiles.full=false;tiles.only=null;
         const s=tiles.settle;if(s&&!tiles.busy){tiles.settle=null;tileSettled(s.doc,s.rev);}
       }
-      if(live.deferred){live.deferred=false;schedule();}
       return;
     }
     if(tiles.recorded&&(tiles.recorded.st!==st||!tiles.recorded.current()))tiles.recorded=null;
@@ -12340,7 +12358,7 @@ globalThis.WafflePolygonPour=(()=>{
     const only=quick?null:record?(force?new Set([...record.changes.ids,...force]):record.changes.ids):tiles.only,full=!quick&&!only&&tiles.full;
     const staged=!!record&&!!H.stageEdit;
     if(quick)tiles.quick=false;else if(record){tiles.recorded=null;st.pendingTouched=null;}else if(only)tiles.only=null;else if(full)tiles.full=false;
-    if(!quick&&!only&&!full){if(live.deferred){live.deferred=false;schedule();}return;}
+    if(!quick&&!only&&!full)return;
     tiles.busy=true;tiles.syncRev=H.revision?.();
     // Rules and idle work resume when the worker's patch paints. The pipeline
     // releases the hold itself if the reply or frame takes more than 250 ms.
@@ -12415,9 +12433,11 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){tiles.state=null;clearPatches();tileFault(e);}
     finally{
       tiles.busy=false;
-      const st=tiles.settle;if(st&&!tiles.again&&!tiles.quick&&!tiles.only&&!tiles.recorded){tiles.settle=null;tileSettled(st.doc,st.rev);}
+      // A pass that ends after the refill it was to preview leaves no patch over the exact copper.
+      const rev=H.revision?.(),st=tiles.settle||tiles.patches.size&&refilled(H,doc,rev)&&{doc,rev};
+      if(st&&!tiles.again&&!tiles.quick&&!tiles.only&&!tiles.recorded){tiles.settle=null;tileSettled(st.doc,st.rev);}
       if(tiles.again||tiles.quick||tiles.only||tiles.recorded?.st===tiles.state){tiles.again=false;tileRun();}
-      else{if(live.deferred){live.deferred=false;schedule();}if(tiles.full&&!tiles.fullTimer)tiles.fullTimer=idle(()=>{tiles.fullTimer=0;if(!tiles.busy)tileRun();});}
+      else if(tiles.full&&!tiles.fullTimer)tiles.fullTimer=idle(()=>{tiles.fullTimer=0;if(!tiles.busy)tileRun();});
       if(!tiles.busy&&!tiles.painting)releaseAfterTiles();
     }
   }
@@ -12466,8 +12486,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(canMirrorBoard(H?.doc?.(),H?.project?.())){
         // Cancel and a zero-distance drop have no authored change to supersede these tiles.
         if(tiles.dragRevision===H.revision?.())forgetTilePreview();
-        schedule();
       }else tileSchedule();
+      schedule();// (a refill whose turn came during the drag did not run)
       return;
     }
     if(!tiles.dragging)tiles.dragRevision=H.revision?.();
@@ -12522,12 +12542,12 @@ globalThis.WafflePolygonPour=(()=>{
       // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
-      useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v){live.deferred=false;forgetTilePreview();}},reset:tileReset}),
+      useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v)forgetTilePreview();},reset:tileReset}),
     displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
-    live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
+    live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.

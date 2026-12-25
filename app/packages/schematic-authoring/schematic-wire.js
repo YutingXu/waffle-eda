@@ -152,16 +152,43 @@ globalThis.WaffleSchematicWire = (() => {
     return {worker: true, scope: wire.scope, effective: wire.effective, instances, roots: wire.roots.map(i => instances[i]), nets, byInstance, byDoc};
   }
 
-  function erc(result) {
-    const {hierarchy: _, graphs, ...findings} = result;
-    return {...findings, graphs: graphs.map(g => ({doc: g.doc.id, nets: g.nets.map(({name, names, sources, pins}) => {
+  // The findings as a change of the list the page holds: what it keeps, as [first, count] of that list, and what is new,
+  // in the order of the new list. Findings are the same when all but the time they were found is.
+  function ercChanges(held, messages) {
+    const at = new Map(held.map((m, i) => [m, i])), rows = [], text = m => JSON.stringify({...m, time: undefined});
+    const kept = messages.map(m => { const i = at.get(m); at.delete(m); return i; });
+    const left = new Map();
+    for (const [m, i] of at) { const k = text(m); if (left.has(k)) left.get(k).push(i); else left.set(k, [i]); }
+    let run = null;
+    for (const [n, m] of messages.entries()) {
+      const i = kept[n] ?? left.get(text(m))?.shift();
+      if (i === undefined) { rows.push(m); run = null; }
+      else if (run && run[0] + run[1] === i) run[1]++;
+      else rows.push(run = [i, 1]);
+    }
+    return rows;
+  }
+  // held: the list the page holds, when the worker still has it
+  function erc(result, held) {
+    const {hierarchy: _, graphs, messages, ...findings} = result;
+    return {...findings, ...(held ? {changes: ercChanges(held, messages)} : {messages}), graphs: graphs.map(g => ({doc: g.doc.id, nets: g.nets.map(({name, names, sources, pins}) => {
       const source = sources[0]?.item;
       return {name, names, at: source && Number.isFinite(source.x) ? [source.x, source.y] : pins[0]?.pin?.at};
     })}))};
   }
-  function restoreERC(project, wire, compiled) {
-    const docs = new Map(project.documents.map(doc => [doc.id, doc]));
-    return {...wire, hierarchy: compiled, graphs: wire.graphs.map(g => ({...g, doc: docs.get(g.doc)}))};
+  // from: the list the changes are to. The result then says what went and what came (change, as WaffleChecks.publish takes it).
+  function restoreERC(project, wire, compiled, from) {
+    const docs = new Map(project.documents.map(doc => [doc.id, doc])), {changes, ...rest} = wire;
+    const result = {...rest, hierarchy: compiled, graphs: wire.graphs.map(g => ({...g, doc: docs.get(g.doc)}))};
+    if (!changes) return result;
+    const added = [], gone = new Set(from);
+    result.messages = changes.flatMap(row => {
+      if (!Array.isArray(row)) { added.push(row); return [row]; }
+      const kept = from.slice(row[0], row[0] + row[1]);
+      for (const m of kept) gone.delete(m);
+      return kept;
+    });
+    return {...result, change: {from, gone: [...gone], added}};
   }
 
   return {hierarchy, restoreHierarchy, erc, restoreERC};
