@@ -3800,14 +3800,15 @@ globalThis.WafflePolygonPour=(()=>{
     const list=compiled?.clearanceReady?compiled.byType.clearance:[];
     const unknown=native?unanswered(compiled,["clearance"]):null;if(unknown)throw unknown;
     const winner=(a,b)=>{try{return compiled.clearanceRule(a,b);}catch(e){throw ruleError(e);}};
-    const cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!(K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
-    const subject=hasHoleCell||fixed==null&&list.length>0?K.copperSubject(options.owner||poly,null,"polygon"):null;
+    // (An object's outline and box are made only for a scope that can read them.)
+    const outlined=!compiled?.byKey?.("clearance"),cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!(K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
+    const subject=hasHoleCell||fixed==null&&list.length>0?K.copperSubject(options.owner||poly,null,"polygon",undefined,outlined):null;
     let owners;
     const otherSub=(ck,net,item,parent,at,core,radius,physicalKind)=>{
-      const o=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at);
+      const o=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at,outlined);
       o.ck=ck;o.net=net;
       if(ck==="hole"&&!options.asBefore)o.span=WaffleLayers.holeSpan(o.item,parent)??o.span;
-      if(core?.length)Object.assign(o,K.feature({},core,radius));
+      if(outlined&&core?.length)Object.assign(o,K.feature({},core,radius));
       return o;
     };
     const holeCell=hasHoleCell?(net,item,parent,at,core,radius=0)=>
@@ -4039,9 +4040,9 @@ globalThis.WafflePolygonPour=(()=>{
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
   function connectTarget(P,p,parent,id,slot,index,fp,def,reached,memo){
     const layer=P.layer,net=P.net;if(!net)return null;
-    const {padLayer,onLayer}=WaffleLayers;
-    const l=padLayer(parent,p);if(!onLayer(l,layer,p))return null;
     const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";if(itemNet!==net)return null;
+    const {padLayer,onLayer}=WaffleLayers;
+    if(!onLayer(padLayer(parent,p),layer,p))return null;
     let pc=runLand(memo,p,parent,layer,index);if(!pc||pc.holeOnly||(pc.drill>0&&p.plated===false))return null;
     const kind=p.kind==="via"?"via":pc.drill>0?"th":"smd";
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[kind==="via"?"via":"pad"]?.expansion||0);
@@ -4063,7 +4064,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(i.kind==="pad")take(i,null,i.id,0);
       else if(i.kind==="part"){
         const def=defs?.get?.(i.def),fp=partFp(defs,i,doc);if(!fp)continue;
-        runPads(memo,i,fp).forEach((p,j)=>take(p,i,i.id,"pad"+j,j,fp,def));
+        runPads(memo,fp).forEach((p,j)=>take(p,i,i.id,"pad"+j,j,fp,def));
       }
     }
   }
@@ -4146,7 +4147,7 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),out=[];
     for(const r of WaffleCopper.regions(doc))if(r.polygon!=null){let l=byPolygon.get(r.polygon);if(!l)byPolygon.set(r.polygon,l=[]);l.push(r);}
     if(!byPolygon.size)return out;
-    const cx=options.connect||connectContext(doc,defs,options);
+    const cx=options.connect||connectContext(doc,defs,options),memo={pads:new WeakMap()};
     const inside=(x,y,regs)=>regs.some(g=>{const b=g.bounds;if(x<b[0]||x>b[2]||y<b[1]||y>b[3])return false;
       const rs=rings(g);if(!ringHas(rs[0],x,y))return false;for(let k=1;k<rs.length;k++)if(ringHas(rs[k],x,y))return false;return true;});
     for(const polygon of polygons(doc)){
@@ -4164,7 +4165,7 @@ globalThis.WafflePolygonPour=(()=>{
           if(inside(gap[0],gap[1],regs)&&inside(beyond[0],beyond[1],regs))connected++;
         }
         out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
-      });
+      },null,memo);
     }
     return out;
   }
@@ -4335,20 +4336,20 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // What a run's index remembers besides the lists (byLayer.memo): pours on one layer ask the same of
   // the same pads. runLand: a pad's land on a layer (padOnLayer, never changed by its readers);
-  // runPads: a part's pads as prepareSteps and connectTargets read them.
+  // runPads: a footprint's pads as prepareSteps and connectTargets read them (all that a signature pass holds).
   function runLand(memo,p,parent,layer,index){
-    if(!memo||parent&&index==null)return padOnLayer(p,parent,layer);
+    if(!memo?.lands||parent&&index==null)return padOnLayer(p,parent,layer);
     let owners=memo.lands.get(layer);if(!owners)memo.lands.set(layer,owners=new WeakMap());
     const owner=parent||p,k=parent?index:0;
     let list=owners.get(owner);if(!list)owners.set(owner,list=[]);
     let land=list[k];if(land===undefined)land=list[k]=padOnLayer(p,parent,layer)||null;
     return land;
   }
-  function runPads(memo,part,fp){
-    let pads=memo?.pads.get(part);
-    if(!pads||pads.footprint!==fp){
+  function runPads(memo,fp){
+    let pads=memo?.pads.get(fp);
+    if(!pads){
       pads=(fp.pads||[]).map(p=>({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter}));
-      pads.footprint=fp;memo?.pads.set(part,pads);
+      memo?.pads.set(fp,pads);
     }
     return pads;
   }
@@ -4576,7 +4577,11 @@ globalThis.WafflePolygonPour=(()=>{
     // Don't Pour Over Same Net Objects). A relief spoke still crosses it, as Altium's spoke tracks do.
     function obstacle(core,radius,c,cls=CLS.O){
       if(trace)return;
-      const flat=rounded(core,radius+c+safe,tol,"outer",arcSink,RING_SCRATCH);
+      // Out of reach: no ring is made. (Its corners lie at most tol, or a circle of eight sides, beyond the radius.)
+      const r=radius+c+safe,out=1.09*r+tol;let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(const [x,y] of core){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      if(x0-out>work[2]||x1+out<work[0]||y0-out>work[3]||y1+out<work[1])return;
+      const flat=rounded(core,r,tol,"outer",arcSink,RING_SCRATCH);
       if(flat){const b=boxOf(flat);if(near(b))add(cls,flat,b);}
     }
     function anchor(core,radius,link,raw){
@@ -4751,7 +4756,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
         case "part":{
           const fp=partFp(defs,i,doc);if(!fp)break;
-          runPads(options.byLayer?.memo,i,fp).forEach((p,j)=>pad(p,i,[id,"pad"+j],j));
+          runPads(options.byLayer?.memo,fp).forEach((p,j)=>pad(p,i,[id,"pad"+j],j));
           (fp.shapes||[]).forEach((s,j)=>{
             const l=s.layer||(s.style==="package"?"Mechanical":s.style==="silk"?"Silk":i.layer||"Top");
             const allKeep=isKeepout(l),keep=allKeep||s.keepout===true;
@@ -7830,7 +7835,8 @@ globalThis.WafflePolygonPour=(()=>{
     }else if(held){held.pages=pages;held.pageSize=pageSize;}
     const rules=pourRules(doc,options);
     const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);WafflePCBPours.signScopeLayers(v=>base.value(v),rules);
-    const reach=ruleReach(doc,rules,options);
+    const reach=ruleReach(doc,rules,options),memo={pads:new WeakMap()};
+    options={...options,ruleReach:reach,byLayer:{memo}};
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options,defs,true);
     // (A board's source stamp, and a signature of an earlier build, trace them all: options.traced.)
@@ -8019,7 +8025,7 @@ globalThis.WafflePolygonPour=(()=>{
       const decide=connect=>function*(rows,emit){connectTargets(doc,defs,s,o=>{
         const d=connect.decide(o);emit(o.parent||o.pad,d.key);emit(o.parent||o.pad,d.style);
         if(d.style==="relief")emit(o.parent||o.pad,[d.spokeWidth,d.entries,d.angle,d.airGap]);
-      },rows);};
+      },rows,options.byLayer.memo);};
       if(targets||nearby)connect||=connectContext(doc,defs,options);
       const gaps=gapsOf(doc,defs,p,{...options,connect,asBefore:true},chunk);
       let A,D=null,G=null,Dt=null,Gt=null,R=null;
@@ -10218,7 +10224,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(i.kind==="pad")pad(i,null,[i.id,0]);
       else if(i.kind==="part"){
         const fp=partFp(defs,i,doc);if(!fp)continue;
-        (fp.pads||[]).forEach((p,j)=>pad({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,[i.id,"pad"+j]));
+        runPads(null,fp).forEach((p,j)=>pad(p,i,[i.id,"pad"+j]));
         (fp.shapes||[]).forEach((s,j)=>{if(s.kind==="path"&&!s.cutout&&!s.keepout)path(s,s.net,[i.id,"shape"+j],i);});
       }
     }
@@ -10286,6 +10292,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
     WaffleLayers.signed.made([...ids].map(id=>sigs[id]),doc,defs,copperProject(doc,options));
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
+    if(publication)publication.signatures=sigs;
     return true;
   }
 
@@ -11361,10 +11368,11 @@ globalThis.WafflePolygonPour=(()=>{
     const viewOptions=scopedBoardView(doc,defs,context);
     if(drawing.pours)drawing.pours=adoptSource?drawing.pours.map(r=>r.polygon==null?r:{...r}):[...drawing.pours];
     if(drawing.pourSignatures)drawing.pourSignatures={...drawing.pourSignatures};
-    if(adoptSource&&adopt(view,defs,{...context,detached:true},false)){
-      const adopted=inspectCopper(view,defs,context);
-      ids=requested(adopted.stale);
-      if(!ids.length)return ready(adopted.regions);
+    // (The stamp was verified for the report, and the adopted copper is signed as the board stands.)
+    const publication={drawing,saved:doc.sourcePourSignature??drawing.sourceHatchSignature,verified:true};
+    if(adoptSource&&adopt(view,defs,{...context,detached:true},false,publication)){
+      ids=requested(publication.signatures?staleFromSignatures(view,publication.signatures):inspectCopper(view,defs,context).stale);
+      if(!ids.length)return ready(WaffleCopper.regions(view));
     }
     // Eagle has outlines only. Solve once here, within the exact output loop.
     if(report.source==="fill")delete drawing.sourceFill;
