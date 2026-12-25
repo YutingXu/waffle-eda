@@ -1860,7 +1860,8 @@ globalThis.WaffleFormat2Model = (() => {
   function adoptSourceCopper(project) {
     if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSourceCopper(project);
   }
-  function currentCertifiedPours(project) {
+  // negation: the editor's Single "\" negation preference, where this is a worker.
+  function currentCertifiedPours(project, negation) {
     // Only a verified import or a committed fill supplies a current input stamp. An
     // ordinary save after moving a track must preserve the old basis, even if stale.
     const current = new Map();
@@ -1874,6 +1875,7 @@ globalThis.WaffleFormat2Model = (() => {
     current.artwork = new Set(stamped.filter(doc =>
       boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)).map(doc => doc.id));
     const engine = boards.length ? copperEngine() : null;
+    engine?.letterText(negation);
     for (const board of boards) {
       const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);
       const owners = new Set(board.pcbDrawing.pours?.map(r => r.polygon));
@@ -2002,7 +2004,7 @@ globalThis.WaffleFormat2Model = (() => {
   function writeProject(project, options, state) {
     // The live signature includes rule IDs. Verify it before assigning durable IDs,
     // and certify only those contours against the canonical native records afterward.
-    const currentCopper = currentCertifiedPours(project);
+    const currentCopper = currentCertifiedPours(project, options.negation);
     assignRuleIds(project);
     return buildFiles(project, options, state, currentCopper);
   }

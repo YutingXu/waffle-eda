@@ -42,6 +42,8 @@ globalThis.WafflePolygonPour=(()=>{
     (!!partFp(defs,row,doc)?.shapes?.some(s=>s.kind==="text"&&onCopper(WaffleLayers.shapeLayer(row,s)))||!!appearance().sourceLabels(doc,row)?.some(a=>onCopper(a.layer)));
   // Whether text on the board's copper may show a field, which can be another document's.
   const showsFields=(doc,defs)=>doc.items.some(row=>hasCopperText(row,doc,defs)&&!!globalThis.WafflePCBText?.inkKey(row,doc,null,defs,onCopper));
+  // In a worker: the editor's Single "\" negation preference, which changes that ink with no edit.
+  const letterText=negation=>globalThis.WaffleSchAppearance?.singleNegation(negation,true);
   function copperTexts(row,doc,defs,options,memo){
     if(!hasCopperText(row,doc,defs))return [];
     let texts=memo?.texts.get(row);
@@ -12438,7 +12440,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
+    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

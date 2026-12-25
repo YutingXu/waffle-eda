@@ -142,6 +142,8 @@ globalThis.WaffleRelease = (() => {
     if (["gerber", "ipc2581", "ipc356", "odb", "step", "drc", "erc", "bomcost"].includes(kind)) return iso.slice(0, 19);
     return iso;
   }
+  // The Single "\" negation preference: it letters text on the board, and copper is poured round that ink.
+  const negation = () => globalThis.WaffleSchAppearance?.singleNegation();
   function outputKey(inputs, out, ctx) {
     const vars = {...ctx.vars}, options = out.options || {};
     const templates = [options.name, options.pack].filter(str).join(" ");
@@ -149,7 +151,7 @@ globalThis.WaffleRelease = (() => {
     if (!templates.includes("{job}")) delete vars.job;
     return hash({kind:out.kind, slice:inputs.slice(out.kind, ctx), options, vars, board:ctx.board?.id, named:ctx.namedBoard, panel:ctx.panel?.id,
       profile:ctx.fabProfile, date:outputDate(out.kind, ctx.date), active:options.variant === undefined ? ctx.project.activeVariant : undefined,
-      engine:J().VERSION});
+      engine:J().VERSION, negation:negation()});
   }
   function createCache(limit = 200) {
     const map = new Map();
@@ -476,7 +478,7 @@ globalThis.WaffleRelease = (() => {
         return new Promise((resolve, reject) => {
           const t = setTimeout(() => { if (waiting.delete(id)) reject(Error("The output worker did not answer.")); }, 300000);
           waiting.set(id, {resolve: v => { clearTimeout(t); resolve(v); }, reject: e => { clearTimeout(t); reject(e); }});
-          w.postMessage({type: "run", id, set, out, opts});
+          w.postMessage({type: "run", id, set, out, opts, negation: negation()});
         });
       },
       stop() { try { w.terminate(); } catch { /* gone */ } for (const p of waiting.values()) p.reject(Error("Cancelled.")); waiting.clear(); broken = true; }

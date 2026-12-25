@@ -360,10 +360,10 @@
     }
     if (rows.length || runs.length) post({type:"regions", id, rows, runs});
   }
-  function ensureServices({variant, length, negation}) {
-    // Text on copper is lettered as the editor letters it (Preferences, Single "\" negation).
-    const S = G.WaffleSchAppearance;
-    if (negation !== undefined && S && S.singleNegation() !== negation) S.singleNegation(negation, true);
+  // Text on copper is lettered as the editor letters it: a refill clears that ink, and a check asks whether the copper
+  // was poured round it.
+  const letterText = ({negation}) => G.WafflePolygonPour?.letterText(negation);
+  function ensureServices({variant, length}) {
     // Mirror the optional measurement services available to Repour All in the
     // editor. Opened rule libraries already load the shared query compiler.
     if (length && !G.WaffleLength) importScripts("../pcb-routing/length-tuning.js");
@@ -420,7 +420,7 @@
       G.postMessage({type:"result", id, speculative:true, skipped:true});
       return;
     }
-    ensureServices(message);
+    letterText(message);ensureServices(message);
     const doc = project.documents[board], P = G.WafflePolygonPour;
     const savedItems = doc.items, byId = index(savedItems), rows = [];
     doc.items = savedItems.slice();
@@ -461,7 +461,7 @@
   }
   async function refill(message) {
     const {id, known, failed, incremental} = message;
-    ensureServices(message);
+    letterText(message);ensureServices(message);
     versions = null;
     if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
       // Fallback when no edit summary journal is installed on this thread.
@@ -632,6 +632,7 @@
           if (m.enclosure && !m.enclosure.cached) G.WaffleDRCWorker.rememberEnclosure?.(doc, m.enclosure);
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
+          letterText(m);
           versions = m.version ?? null;
           // Without an edit summary journal on this thread, give a delta its own item array.
           if (ids.size && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) doc.items = doc.items.slice();

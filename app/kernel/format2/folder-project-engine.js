@@ -882,7 +882,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           const repairedBefore = codec.textRepairs();
           conversion = model.fromEditor(source,{
-            manifestPath:m.manifest,entryDocument:m.entryDocument,encodeModel:m.deferModelEncoding ? false : modelCodec.encode
+            manifestPath:m.manifest,entryDocument:m.entryDocument,encodeModel:m.deferModelEncoding ? false : modelCodec.encode,negation:m.negation
           });
           // The conversion report is the first save's report; it names text saved with U+FFFD.
           const textRepairs = codec.textRepairs() - repairedBefore;
