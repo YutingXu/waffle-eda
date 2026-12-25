@@ -87,7 +87,7 @@ require("../support/async-suite.cjs")(async () => {
   require("../../app/shell/ui/dialog.js");
   require("../../app/packages/editor-tools/signals-panel-ui.js");
   let edits = 0, info = "";
-  const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {},
+  const host = {project: () => p, focusMoved: () => false, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {},
     registerAction() {}, on() {}, canvas: () => null};
   WaffleSignalsPanelUI.toggle(host, true);
   const names = [...document.querySelectorAll(".sig-signal .sig-name")].map(n => n.textContent);

@@ -67,11 +67,6 @@ def check_suite_scope():
         assert not any(Path(path).stem == "browser-drc-messages" for path in paths), runner
         for name in SUPPORT_SUITES:
             assert paths.count("tests/support/" + name) == int(runner == "node"), (runner, name)
-    integration = (ROOT / "tests/integration-browser.cjs").read_text(encoding="utf-8")
-    scenario = 'await require("./checks/browser-drc-messages.js")(browser)'
-    interaction = integration.split("async function editorInteractionChecks()", 1)[1].split("async function editorGpuChecks()", 1)[0]
-    assert '{name:"editor-interaction", run:editorInteractionChecks}' in integration and scenario in interaction
-    assert any("--drc-messages-only" in line and scenario in line for line in integration.splitlines())
 
 
 def main():

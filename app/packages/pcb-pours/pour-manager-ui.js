@@ -56,6 +56,7 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.refilled": "refilled {time} ({ms})",
     "pours.never": "not refilled this session",
     "pours.failed": "Kept its previous copper: {reason}.",
+    "pours.failed_bare": "No copper: {reason}.",
     "pours.retry": "Retry",
     "pours.locked": "Locked",
     "pours.selected": "Pour",
@@ -114,7 +115,7 @@ globalThis.WafflePourManagerUI = (() => {
     panel = el("section", null, "panel panel-pours", {"aria-label": t("pours.title"), "data-no-cut-tooltip": ""}); panel.hidden = true;
     const count = el("p", "", "pm-count");
     const bulk = el("div", null, "pm-bulk", {role: "toolbar", "aria-label": t("pours.list")});
-    const all = btn(t("pours.repour_all"), () => doRepour(null)), force = btn(t("pours.repour_force"), () => doRepour(null, true));
+    const all = btn(t("pours.repour_all"), () => doRepour(null)), force = btn(t("pours.repour_force"), () => doRepour(null, {force: true}));
     const sel = btn(t("pours.repour_selected"), () => doRepour([...selected])), shelveAll = btn(t("pours.shelve_all"), () => doShelve(null, true)), restoreAll = btn(t("pours.restore_all"), () => doShelve(null, false));
     const more = btn(t("pours.more"));
     more.setAttribute("aria-label", t("pours.more_bulk"));
@@ -140,7 +141,9 @@ globalThis.WafflePourManagerUI = (() => {
     const touched = [];
     try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
-  async function doRepour(ids, force) {
+  // force: fill the pours that read as current too; said: what to say once the pours are filled; kept: what the command
+  // left alone.
+  async function doRepour(ids, {force = false, said = (n, ms) => t("pours.said.repoured", {n, ms}), kept = ""} = {}) {
     if (busy) return;
     if (ids && !ids.length) { say(t("pours.said.nothing"), true); return; }
     busy = true;
@@ -151,7 +154,7 @@ globalThis.WafflePourManagerUI = (() => {
       const only = ids ? affected(doc, ids) : undefined;
       const r = await P.repour(doc, host.defs(), {project: host.project(), only, force}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
       if (!r) return;
-      say(t("pours.said.repoured", {n: Object.keys(r?.stats?.polygons || {}).length, ms: Date.now() - t0}) + (r.failed?.length ? " " + r.failed.length + " failed." : ""));
+      say(P.repouredText(r, said(P.pourOutcome(r).repoured.length, Date.now() - t0)) + kept);
     } catch (e) { say(e.message, true); } finally { busy = false; paint(); }
   }
   async function doShelve(ids, on) {
@@ -163,7 +166,7 @@ globalThis.WafflePourManagerUI = (() => {
     const done = change("", (doc, touched) => shelve(doc, ids, on, touched));
     if (!done) return; // refused: change() said why
     if (on) { say(t("pours.said.shelved", {n: done.length}) + kept); return; }
-    if (done.length) { await doRepour(done); say(t("pours.said.restored", {n: done.length}) + kept); }
+    if (done.length) await doRepour(done, {said: () => t("pours.said.restored", {n: done.length}), kept});
     else if (kept) say(kept.trim());
   }
   function select(ids, zoom) {
@@ -196,7 +199,7 @@ globalThis.WafflePourManagerUI = (() => {
     meta.textContent = bits.join(" · ");
     // A library list row: the pour's line and meta stack in the row's text column.
     const text = el("div", null, "ui-row-text"); text.append(line, meta); node.append(text);
-    if (r.state === "failed") text.append(el("p", t("pours.failed", {reason: r.reason}), "pm-why"));
+    if (r.state === "failed") text.append(el("p", t(r.regions ? "pours.failed" : "pours.failed_bare", {reason: r.reason}), "pm-why"));
     node.onclick = e => {
       if (e.target.closest("button")) return;
       let ids = [r.id];

@@ -282,7 +282,7 @@ throwaway container built from `scripts/ci/linux.Dockerfile`:
   - `native`: Python syntax of everything, an import of the Linux host, `native/tests/*.py`;
   - `webkitgtk`: a web view smoke test, `native/linux/waffle.py` under Xvfb, and the UI probes with real X input (menus, right-click context menus, Ctrl/Alt+click net highlight, dialogs, CSS tokens, `color-mix()`);
   - `deb`: build, inspect, then `dpkg -i` in a fresh root container.
-- `browser` image: Debian trixie (pinned by digest) with Chromium, Python 3 and Git. The `browser` step runs reachability, click-through, performance probes, `integration-browser` and `browser-format-2-git`. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
+- `browser` image: Debian trixie (pinned by digest) with Chromium, Python 3 and Git. The `browser` step runs reachability, click-through, performance probes, `integration-browser` and `browser-format-2-git`. `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
 
 **Windows** (`[self-hosted, Windows, X64, atrium]`). When `WINDOWS_RUNNER` is `true`, CI sets up .NET 8,
 runs the core tests, builds the portable package with `-t:WafflePackage`, uploads the ZIP, and starts the
@@ -365,7 +365,7 @@ Crash diagnostics keeps six editor failure counts per UTC day for today and the 
 The Demo integration test exercises the production recorder across schematic and PCB edits, routing, library search, design checks, drawing and two browser saves. To keep its exact local JSON for comparison, run the following command with the normal Chromium test dependencies installed.
 
 ```sh
-node tests/integration-browser.cjs --demo-workflow-only --performance-snapshot waffle-performance.json
+node tests/integration-browser.cjs --step demoProjectWorkflow --performance-snapshot waffle-performance.json
 ```
 
 Other workloads use the same API. Acquire the lease immediately before the action and wait for the result that matters, such as a visible board submission or the native writer’s acknowledgement.

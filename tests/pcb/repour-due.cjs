@@ -198,15 +198,13 @@ async function reasons() {
     } finally { core.solve = solve; }
     assert.deepEqual((await H.repour()).filled, ["early", "direct", "tail"], "tried again");
     exact(H, "after a failure");
-    // Failed, and then an Undo takes back what made it stale: tried again, so nothing names it as failed.
+    // Failed, and then an Undo takes back the run and what made it stale: its copper is the one from before.
     H.edit(() => { get(H, "early").reliefAirGap = .5; });
     core.solve = () => { throw Error("synthetic failure"); };
     try { await H.repour(); } finally { core.solve = solve; }
+    assert.deepEqual(Object.keys(PP.failures(H.doc())), ["early"]);
     H.jump(-1); H.jump(-1);
-    assert.deepEqual([Object.keys(PP.failures(H.doc())), PP.stale(H.doc(), defs, {project:H.project()})], [["early"], []]);
-    assert.equal(PP.current(H.doc(), defs, {project:H.project()}), false);
-    assert.deepEqual((await H.repour()).filled, ["early", "direct", "tail"], "failed, and current again");
-    assert.deepEqual(PP.failures(H.doc()), {});
+    assert.deepEqual([PP.failures(H.doc()), PP.stale(H.doc(), defs, {project:H.project()})], [{}, []]);
     exact(H, "a failure undone");
     assert.deepEqual((await H.repour()).said, [CURRENT]);
     // A pour never poured, ahead of all but one of the others.

@@ -1438,7 +1438,7 @@ globalThis.WaffleExtensions = (() => {
     if (typeof id !== "string") throw Error("Command id expected.");
     // Commands reachable from extension-described UI: only built-in view commands.
     if (id.startsWith("waffle.") || id.startsWith("atrium.")) return makeCore("waffle", {"ui:command": true}).call("commands.execute", [id, args], false);
-    const current = projectGuard(), documentId = host.documentId();
+    const current = projectGuard(), documentId = host.documentId(), focusMoved = nav()?.watchFocus?.();
     const check = () => {
       if (!current() || host.documentId() !== documentId) throw Error("The project or document changed while opening the command.");
     };
@@ -1469,8 +1469,10 @@ globalThis.WaffleExtensions = (() => {
     await activate(e.id, "onCommand:" + id);
     check();
     const ctx = contexts.get(e.id);
+    e.focusMoved = focusMoved;
     try { return await request(ctx.pool, {t: "invoke", ext: e.id, command: id, args}, timeoutOf(e), e.id); }
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
+    finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
   const run = (id, ...args) => execute(id, ...args).catch(() => {});
 
@@ -1858,9 +1860,10 @@ globalThis.WaffleExtensions = (() => {
   }
   // A reopen waits for the close before it (one tool id), and a close that belongs to an older tool changes nothing.
   function openPanelTool(e, panel) {
+    const asked = e.focusMoved && {focusMoved: e.focusMoved};
     const tool = panel.tool = Promise.resolve(panel.closing).then(() => globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title,
       isCurrent: globalThis.WaffleProjectSession.command(globalThis.WaffleNavHost, {live: true}).isCurrent,
-      defaultHost: "float", preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
+      defaultHost: "float", preferredDockArea: "right", defaultSize: {w: 560, h: 300}, ...asked, build: () => panel.body,
       onClose: () => { if (panel.tool !== tool) return; panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
     tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));
   }
@@ -1980,7 +1983,7 @@ globalThis.WaffleExtensions = (() => {
       const tool = panel.location === "dialog";
       if (open) {
         const opening = tool ? !panel.tool : root.hidden;
-        if (opening) { panel.wantFocus = true; panel.focusFrom = doc.activeElement; }
+        if (opening) { panel.wantFocus = !e.focusMoved?.(); panel.focusFrom = doc.activeElement; }
         if (panel.view) paintPanel(e, panel, true);
         else if (!panel.body.childNodes.length) panel.body.append(el("p", "Loading…", "ext-text is-muted"));
         if (tool) { if (!panel.tool) openPanelTool(e, panel); } else { root.hidden = false; doc.body.classList.remove("hide-right"); }

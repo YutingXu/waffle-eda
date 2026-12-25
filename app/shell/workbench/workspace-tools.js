@@ -74,6 +74,7 @@ globalThis.WaffleIntelUI = (() => {
       const links = G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop");
       return stale() ? {status:"stale"} : links.open(target.url, {focus});
     }
+    const focusMoved = h.watchFocus?.();
     const project = h.project(), doc = project.documents.find(d => d.id === (target.documentId ?? target.docId));
     if (!doc) {
       if (!status) h.info("The document for this result is no longer in the project.");
@@ -85,6 +86,7 @@ globalThis.WaffleIntelUI = (() => {
     const occurrence = target.instanceId ?? key.instanceId;
     const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
+    if (focusMoved?.()) focus = false;
     if (h.doc() !== doc) return {status:"missing-document"};
     if (preview) preview.activateInstance(doc.id, occurrence);
     const hit = ready.resolveLocal(h.doc(), h.defs(), key);
@@ -240,11 +242,12 @@ globalThis.WaffleIntelUI = (() => {
   const CATEGORY = {ai:"AI", query:"Query", macros:"Macros", links:"Links"};
   async function open(feature, options) {
     if (!enabled(feature)) return null;
+    const focusMoved = host().watchFocus();
     const current = options?.current ?? (options?.scope && G.WaffleProjectSession.capture(host(), {document:true}));
     await kit();
     const ui = await view(feature);
     if (!enabled(feature) || current && !current()) return null;
-    return ui.open(options);
+    return ui.open({...options, focusMoved});
   }
   function registerPalette() {
     const P = G.WafflePalette;
@@ -330,7 +333,7 @@ globalThis.WaffleIntelUI = (() => {
   // The Links section joins the Properties inspector after each rebuild while the flag is on.
   // At cold start with no selection, a collapsed disclosure stands in so the Links stack loads
   // only when the user expands it or selects an object.
-  let inspectorObserver = null, linksOpen = null, linksMounted = false;
+  let inspectorObserver = null, linksOpen = null, linksMounted = false, standIn = null;
   function inspectorWatch() {
     inspectorObserver?.disconnect(); inspectorObserver = null;
     const inspector = D.getElementById("inspector");
@@ -338,6 +341,10 @@ globalThis.WaffleIntelUI = (() => {
     const place = () => {
       // An inspector the editor has not built (a closed dock, or before the first native paint) stays empty.
       if (!enabled("links") || !inspector.childElementCount || inspector.querySelector(":scope > .intel-links")) return;
+      // The stand-in a rebuild took away, as the user left it: its toggle event may still be on its way.
+      const left = !!standIn && G.WaffleUI.disclosed(standIn);
+      if (standIn && left !== (linksOpen === true)) linksOpen = left;
+      standIn = null;
       const hasSelection = (host()?.selection?.()?.length ?? 0) > 0;
       if (linksMounted || linksOpen === true || hasSelection) {
         const open = linksOpen === false ? false : undefined;
@@ -356,19 +363,19 @@ globalThis.WaffleIntelUI = (() => {
       content.append(body); collapse.append(content); details.append(summary, collapse);
       details.addEventListener("toggle", () => {
         if (!details.isConnected) return;
-        linksOpen = details.open;
-        if (!details.open) return;
+        linksOpen = G.WaffleUI.disclosed(details);
+        if (!linksOpen) return;
         body.setAttribute("aria-busy", "true");
         view("links").then(ui => {
           body.removeAttribute("aria-busy");
           // Mount in the stand-in's current state so collapsing while loading stays collapsed across rebuilds.
-          if (details.isConnected) { linksOpen = null; linksMounted = true; return ui.inspect(inspector, {open:details.open}); }
+          if (details.isConnected) { linksOpen = null; linksMounted = true; return ui.inspect(inspector, {open:G.WaffleUI.disclosed(details)}); }
         }).catch(error => {
           body.removeAttribute("aria-busy");
           G.console?.warn?.(error);
         });
       });
-      inspector.append(details);
+      inspector.append(standIn = details);
     };
     inspectorObserver = new MutationObserver(place);
     inspectorObserver.observe(inspector, {childList:true});

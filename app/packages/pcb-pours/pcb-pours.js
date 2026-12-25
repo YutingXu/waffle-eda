@@ -217,10 +217,20 @@ globalThis.WafflePCBPours=(()=>{
     if(x<0)out[--at]=45;
     return out.length-at;
   }
+  const COPPER_RULES=new Set(["clearance","polygonConnect","width"]);
+  // Whether an active rule that shapes a pour has a scope measured from an object ("near U1 within 3 mm"). Read from
+  // the record alone, so a stamp is the same whether or not the query compiler is loaded. (A board's own rules keep
+  // their sets in `keys`, the compiled ones do not.)
+  const NEAR=/\bnear\s+(?:origin\s+of\s+)?\S+\s+within\b/i;
+  function measuredCopper(rules){
+    if(!Array.isArray(rules?.list))return false;
+    const off=new Set((rules.ruleSets||rules.keys?.ruleSets||[]).filter(s=>s.enabled===false).map(s=>String(s.name).toLowerCase()));
+    return rules.list.some(r=>COPPER_RULES.has(r.type)&&r.enabled&&!off.has(String(r.set||"default").toLowerCase())&&
+      [r.scope,r.scope2].some(s=>typeof s?.source==="string"&&NEAR.test(s.source.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gs," _ "))));
+  }
   // The names other than keys that copper rules give the layer they are for (on layer "Top Layer"). An earlier build found
   // nothing on a layer named so, and poured without the rule: a signature takes these names in, so that copper is not
   // current. Rules that name their layers by key are signed as they were.
-  const COPPER_RULES=new Set(["clearance","polygonConnect","width"]);
   function signScopeLayers(value,rules){
     const names=(rules?.list||[]).filter(r=>r.enabled!==false&&COPPER_RULES.has(r.type)).flatMap(r=>[r.scope,r.scope2])
       .flatMap(s=>s?globalThis.WaffleDesignQueryRecord?.layerNames(s)||[]:[]).filter(n=>WaffleLayers.keyed(n)!==n);
@@ -276,6 +286,10 @@ globalThis.WafflePCBPours=(()=>{
     if(variable){text("stackup");value(doc.stackup||null);}
     const scoped=rules?.list?.some(r=>r.type==="clearance"&&[r.scope,r.scope2].some(s=>s&&!simpleScope(s)));
     if(scoped){text("copper scopes");value(doc.componentClasses);value(doc.rooms);value(signalScope(doc,p));}
+    // As each pour's own signature says (polygon-pour.js regionSignatureSteps). Copper that came with the board was not poured
+    // here, and a view without the board's pours (withoutPours) says nothing of copper that was.
+    if(api.measuredCopper(rules)&&doc.pcbDrawing?.sourceFill!==true&&doc.pcbDrawing?.pours?.some(r=>r.polygon!=null&&r.source===undefined)&&
+      doc.items.some(i=>i.kind==="polygon"))text("measured copper scopes");
     if(doc.pcbDrawing?.sourceFill===true){
       const engine=G.WafflePolygonPour;
       const custom=engine?.needsScopeTrace?engine.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
@@ -289,7 +303,9 @@ globalThis.WafflePCBPours=(()=>{
         const before=publication&&[H[0],H[1]];
         text("scoped source copper");
         if(engine?.polygonSignatureSteps&&G.WaffleRules?.kit){
-          value(yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk));
+          const inputs=yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk);
+          if(verify&&Object.values(inputs).includes(null))return null; // A rule that cannot be asked verifies nothing.
+          value(inputs);
         }else if(verify)return null;
         else text("unverified");
         published=before;
@@ -1420,7 +1436,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signScopeLayers,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;
