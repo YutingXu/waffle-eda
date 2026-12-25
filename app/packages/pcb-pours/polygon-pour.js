@@ -7391,6 +7391,12 @@ globalThis.WafflePolygonPour=(()=>{
   // string conversion), each object is hashed once per call and polygons mix
   // in the two-word hashes of the objects near them.
   const F64=new Float64Array(1),U32=new Uint32Array(F64.buffer);
+  // Mixes the word x into the two running words of H (Int32Array). Every bit of x also reaches lower bits of both
+  // words, so a change in high bits alone (a coordinate from 1 to 2 mm) stays in them. Another x always gives other words.
+  function foldWord(H,x){
+    const a=Math.imul(H[0]^x,0x9e3779b1),b=Math.imul(H[1]+x|0,0x85ebca6b);
+    H[0]=a^a>>>15;H[1]=b<<13|b>>>19;
+  }
   function fastHasher(projectPrecision=false,seed){
     // The two running words, in a typed array: as variables of this closure every mix would make a
     // heap number of each (a 32-bit value that is no small integer is boxed there), and a signing
@@ -11585,31 +11591,35 @@ globalThis.WafflePolygonPour=(()=>{
     label:["kind","x","y","angle","size","text","layer"],
     polygon:["kind","points","outline","layer","cutout"]};
   KIND_FIELDS.graphic=KIND_FIELDS.track;
-  // Arrays and objects (points, pinNets, pad stacks) enter a print as a hash of their content,
-  // never by reference: some tools change a track's points in place.
-  function contentWord(v){
-    let a=2166136261,b=5381;
-    // Point lists ([[x, y], ...], the common case) inline; anything else walks generically.
-    if(Array.isArray(v)&&v.length&&Array.isArray(v[0])&&v[0].length===2){
-      let i=0;
-      for(;i<v.length;i++){
-        const q=v[i];if(!Array.isArray(q)||q.length!==2||typeof q[0]!=="number"||typeof q[1]!=="number")break;
-        F64[0]=q[0];a=Math.imul(a^U32[0],16777619);b=(Math.imul(b,33)^U32[1])|0;
-        F64[0]=q[1];a=Math.imul(a^U32[1],16777619);b=(Math.imul(b,33)^U32[0])|0;
-      }
-      if(i===v.length)return (a>>>0)*2097152+(((b>>>0)^v.length)&2097151);
-      a=2166136261;b=5381;
+  // Arrays and objects (points, pinNets, pad stacks) enter a print, and a kept row (rowWord), as a hash of
+  // their content, never by reference: a move writes new points into the same object.
+  const CONTENT=new Int32Array(2);
+  function foldNumber(v){F64[0]=v;foldWord(CONTENT,U32[0]);foldWord(CONTENT,U32[1]);}
+  // A point list ([[x, y], ...], the common case) point by point; false when v is not one.
+  function foldPoints(v){
+    foldWord(CONTENT,0x70707070);foldWord(CONTENT,v.length);
+    for(let i=0;i<v.length;i++){
+      const q=v[i];
+      if(!Array.isArray(q)||q.length!==2||typeof q[0]!=="number"||typeof q[1]!=="number")return false;
+      foldNumber(q[0]);foldNumber(q[1]);
     }
-    const mix=x=>{a=Math.imul(a^x,16777619);b=(Math.imul(b,33)^x)|0;};
-    const walk=v=>{
-      if(typeof v==="number"){F64[0]=v;mix(U32[0]);mix(U32[1]);}
-      else if(typeof v==="string"){mix(0x73000000|v.length);for(let i=0;i<v.length;i++)mix(v.charCodeAt(i));}
-      else if(Array.isArray(v)){mix(0x5b5b5b5b^v.length);for(let i=0;i<v.length;i++)walk(v[i]);}
-      else if(v!==null&&typeof v==="object"){mix(0x7b7b7b7b);for(const k in v){walk(k);walk(v[k]);}}
-      else mix(v===true?1:v===false?2:v===null?3:4);
-    };
-    walk(v);
-    return (a>>>0)*2097152+((b>>>0)&2097151);
+    return true;
+  }
+  function foldContent(v){
+    if(typeof v==="number")foldNumber(v);
+    else if(typeof v==="string"){foldWord(CONTENT,0x73737373);foldWord(CONTENT,v.length);for(let i=0;i<v.length;i++)foldWord(CONTENT,v.charCodeAt(i));}
+    else if(Array.isArray(v)){
+      if(Array.isArray(v[0])&&foldPoints(v))return;
+      foldWord(CONTENT,0x5b5b5b5b);foldWord(CONTENT,v.length);for(let i=0;i<v.length;i++)foldContent(v[i]);
+    }
+    else if(v!==null&&typeof v==="object"){foldWord(CONTENT,0x7b7b7b7b);for(const k in v){foldContent(k);foldContent(v[k]);}foldWord(CONTENT,0x7d7d7d7d);}
+    else foldWord(CONTENT,v===true?1:v===false?2:v===null?3:4);
+  }
+  // A whole number of 53 bits: the second word's upper bits, which do not fit beside the first, are folded into it.
+  function contentWord(v){
+    CONTENT[0]=2166136261;CONTENT[1]=5381;foldContent(v);
+    const b=CONTENT[1]>>>0;
+    return ((CONTENT[0]^b>>>21)>>>0)*2097152+(b&2097151);
   }
   function printOf(i,defs){
     const f=KIND_FIELDS[i.kind]||PRINT_FIELDS,v=new Array(f.length),t=new Uint8Array(f.length);
@@ -12390,5 +12400,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
