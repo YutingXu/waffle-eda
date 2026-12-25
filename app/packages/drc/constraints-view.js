@@ -819,10 +819,10 @@ globalThis.WaffleConstraintsView = (() => {
     const shell = globalThis.WaffleShell;
     if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", isCurrent: owner.isCurrent, scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
       defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "cm-dialog",
-      build(ctx) { handle = ctx; return {content: d, footer: foot}; }, onClose: cleanup}).then(h => {
+      build(ctx) { handle = ctx; return {content: d, footer: foot}; }, focus: () => search.focus(), onClose: cleanup}).then(h => {
         if (!h) { cleanup(); return; }
         const tool = handle; handle = {setBadge: n => tool.setBadge(n), close: () => h.close(), reveal: () => h.reveal()};
-        paintSummary(); search.focus();
+        paintSummary();
       }, e => { cleanup(); ctx.info?.(e.message); });
     else { document.body.append(d, foot); search.focus(); }
     return d;

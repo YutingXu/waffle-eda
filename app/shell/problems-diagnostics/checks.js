@@ -726,7 +726,7 @@ globalThis.WaffleChecks = (() => {
           await h.selectDocument(b.id);
           if (!current()) return;
         }
-        try { await G.WaffleDRCView.run({}); } catch (e) { report(e); }
+        try { await G.WaffleDRCView.run({focusMoved: ctx.focusMoved}); } catch (e) { report(e); }
         if (!current()) return;
         if (b.fabPreset?.id) {
           try {

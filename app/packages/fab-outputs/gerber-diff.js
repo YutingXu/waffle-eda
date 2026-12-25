@@ -1088,10 +1088,13 @@ globalThis.WaffleGerberDiff = (() => {
   }
 
   async function open(options = {}) {
+    const focusMoved = G.WaffleNavHost.watchFocus();
+    let opened = null;
     const current = U()?.captureTarget(!options.standalone && options.vsPcb !== false);
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleWorkerPool", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit"]);
     if (current && !current()) return null;
     G.WaffleStartPage?.close?.();
+    const moved = focusMoved();
     G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Diff",
       tip: "Compare Gerber & Excellon layers visually",
@@ -1099,7 +1102,7 @@ globalThis.WaffleGerberDiff = (() => {
       mount: box => { instance = mount(box, options); },
       onShow: () => {
         syncStandaloneChrome();
-        instance?.focus?.();
+        opened?.focus();
       },
       onHide: () => {
         syncStandaloneChrome();
@@ -1112,10 +1115,10 @@ globalThis.WaffleGerberDiff = (() => {
         if (wasStandalone && detail?.reason !== "replace") U().scheduleStandaloneReturn("gerber-viewer", () => !!instance);
       }
     });
-    const opened = instance;
+    opened = instance;
     if (!opened) return null;
     syncStandaloneChrome();
-    opened.focus();
+    if (!moved) opened.focus();
     await opened.apply(options);
     return instance === opened ? opened : null;
   }

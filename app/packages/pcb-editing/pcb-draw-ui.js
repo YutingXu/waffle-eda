@@ -157,7 +157,7 @@ globalThis.WafflePCBDrawUI = (() => {
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
     H.inspect?.();
     H.info(def.title + ". " + prompt(session));
-    try { H.canvas().focus(); } catch {}
+    try { if (!H.focusMoved()) H.canvas().focus(); } catch {}
     H.redraw();
   }
   function stop() { session = null; vdrag = null; hover = null; clearHandleCursor(); dialog?.close?.(); if (H.tool() === "pcb-draw") H.setTool("select"); H.redraw(); }
