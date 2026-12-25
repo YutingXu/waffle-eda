@@ -516,6 +516,32 @@ globalThis.WaffleImportFormats = (() => {
       name(doc) { if (keys.size) doc.layerNames = Object.fromEntries([...keys].map(([id, key]) => [key, nameOf(id)])); }
     };
   }
+  // The other way, for a writer: each mechanical layer the format has no layer for takes the next free one of `numbers`,
+  // so two layers never merge while one is free; after that they share the last. `docs` name the layers.
+  function spareLayers(numbers, docs) {
+    const given = new Map(), held = new Set(), free = [...numbers], last = free.at(-1);
+    const named = key => docs.map(d => d.layerNames?.[key]).find(Boolean);
+    const rows = () => [...new Set(given.values())].map(n => [n, [...given.keys()].filter(key => given.get(key) === n)]);
+    return {
+      // The layer's number, or 0 for a key that is no mechanical layer.
+      number(key) {
+        if (!/^mechanical ?\d+$/i.test(key || "")) return 0;
+        if (!given.has(key)) given.set(key, free.shift() ?? last);
+        return given.get(key);
+      },
+      // Keeps the number a layer has in the file it came from, unless that number or the layer is taken.
+      hold(key, number) {
+        if (given.has(key) || [...given.values()].includes(number)) return;
+        given.set(key, number); held.add(key);
+        if (free.includes(number)) free.splice(free.indexOf(number), 1);
+      },
+      // Number to name, for the file's layer table.
+      names: () => new Map(rows().map(([n, keys]) => [n, keys.map(k => named(k) || k).join(", ")])),
+      // A sentence for each number taken: which layers went there.
+      notes: tool => rows().filter(([, keys]) => !held.has(keys[0])).map(([n, keys]) => keys.map(k => k + (named(k) ? " \"" + named(k) + "\"" : "")).join(", ") +
+        (keys.length > 1 ? " share " : " is on ") + tool + " layer " + n + " in the file.")
+    };
+  }
   // Symbol and footprint definitions shared by identical geometry.
   function definitions() {
     const byKey = new Map(), list = [];
@@ -729,5 +755,5 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
+    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

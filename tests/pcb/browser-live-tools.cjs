@@ -607,7 +607,7 @@ module.exports = async function liveTools(browser) {
     await click([33, 15]); await page.locator('#inspector [data-planned="Angle (°)"]').fill("45"); await key("Tab");
     assert.equal((await flex()).bends[0][2], 45); assert.equal(await page.evaluate(() => document.activeElement.dataset.planned), "Inside radius", "Tab goes to the next field");
     await page.locator('#inspector [data-planned="Angle (°)"]').fill("400"); await key("Enter");
-    assert.equal((await flex()).bends[0][2], 45); assert.match(await status(), /angle 400 is out of range/);
+    assert.equal((await flex()).bends[0][2], 45); assert.match(await status(), /the angle must be from -180° to 180°/);
     assert.equal(await page.locator('#inspector [data-planned="Angle (°)"]').inputValue(), "45", "a refused value goes back");
     await click([33, 15]); await key("Delete"); assert.equal((await flex()).bends.length, 0); assert.equal(await shown(), ""); assert.equal(await steps(), start + 3);
     for (const was of [[[[33, 0], [33, 40], 45]], [[[33, 0], [33, 40], 90]], [[[30, 0], [30, 40], 90]]]) { await undo(); assert.deepEqual((await flex()).bends, was); }
@@ -621,11 +621,67 @@ module.exports = async function liveTools(browser) {
     await click([56, 20]); await act("view-2d"); assert.equal(await shown(), "", "2D layout mode ends the selection");
     await planning(); await click([56, 20]); await key("Backspace"); assert.deepEqual((await flex()).stiffeners, []);
   });
+  const board = () => page.evaluate(() => { const d = WaffleNavHost.doc(), R = WaffleRigidFlex.regionsResolved(d), r = p => p.map(v => Math.round(v * 1e4) / 1e4);
+    return {tiles:R.coverage.ok, regions:R.regions.map(g => [g.name, g.stack, Math.round(g.area * 100) / 100, g.fixed]).sort((a, b) => a[0] < b[0] ? -1 : 1), splits:WaffleRigidFlex.splitLines(R).map(l => l.points.map(r).sort((a, b) => a[1] - b[1])).sort((a, b) => a[0][0] - b[0][0]),
+      bends:R.bends.map(b => [r(b.a), r(b.b)]), stiffeners:R.stiffeners.filter(s => s.region == null).map(s => r(s.points[0]))}; });
+  await check("board planning: a split line and its ends are moved, and a region is named, given a substack, kept flat and deleted, one undo step each", async () => {
+    await flexBoard(); await planning(); const start = await steps(), was = await board(), stays = [was];
+    const step = async () => { stays.push(await board()); assert.equal(await steps(), start + stays.length - 1); assert.ok(stays.at(-1).tiles, "the regions cover the board"); return stays.at(-1); };
+    assert.deepEqual(was.splits, [[[20, 0], [20, 40]], [[40, 0], [40, 40]]]);
+    // A line that was not selected moves at once.
+    await drag([20, 30], [16, 32]); assert.equal(await shown(), "Split line"); assert.deepEqual((await step()).splits[0], [[16, 0], [16, 40]]);
+    await drag([16, 0], [18, 0]); assert.deepEqual((await step()).splits[0], [[18, 0], [16, 40]]);
+    // Past the other line there is no room for the region between them.
+    await drag([40, 30], [10, 30]); assert.match(await status(), /no room for|not cross/); assert.equal(await steps(), start + 2);
+    // Inside a region a click selects it; the part of the press that drags is still a selection box.
+    await click([10, 25]); assert.equal(await shown(), "Board region");
+    await page.locator('#inspector [data-planned="Name"]').fill("Head"); await key("Enter"); assert.ok((await step()).regions.some(g => g[0] === "Head"));
+    await click([10, 25]); await page.locator('#inspector [data-planned="Stays flat"]').click(); await wait(100); assert.ok((await step()).regions.find(g => g[0] === "Head")[3]);
+    await page.locator('#inspector [data-planned="Substack"]').evaluate(e => { const s = e.matches("select") ? e : e.querySelector("select"); s.value = "flex"; s.dispatchEvent(new Event("change", {bubbles:true})); }); await wait(100);
+    assert.equal((await step()).regions.find(g => g[0] === "Head")[1], "flex");
+    await click([10, 25]); await key("Delete"); assert.match(await status(), /^Head deleted\. Its area is now part of /); assert.equal((await step()).regions.length, 2);
+    await click([40, 30]); await key("Delete"); assert.match(await status(), /^Split line deleted\. .+ is now part of /); assert.equal((await step()).regions.length, 1);
+    await click([10, 25]); await key("Delete"); assert.match(await status(), /at least one region/); assert.equal(await steps(), start + stays.length - 1);
+    for (const old of stays.slice(0, -1).reverse()) { await undo(); assert.deepEqual(await board(), old); }
+  });
+  await check("board planning: bend lines, stiffeners and split lines move as wholes, by the pointer and by nudging, alone and together", async () => {
+    await flexBoard(); await planning(); const start = await steps(), was = await board(), grid = await page.evaluate(() => WaffleNavHost.doc().grid);
+    await drag([30, 15], [32, 18]); assert.equal(await shown(), "Bend line"); assert.deepEqual((await board()).bends, [[[32, 0], [32, 40]]], "an unselected bend line moves at once"); await undo();
+    await drag([44, 20], [46, 22]); assert.equal(await shown(), "Stiffener"); assert.deepEqual((await board()).stiffeners, [[46, 7]]); await undo();
+    await click([44, 20]); await drag([50, 20], [49, 21]); assert.deepEqual((await board()).stiffeners, [[43, 6]], "a selected stiffener moves by its inside"); await undo();
+    await click([44, 20]); await key("ControlOrMeta+ArrowRight"); assert.deepEqual((await board()).stiffeners, [[44 + grid, 5]]); assert.equal(await shown(), "Stiffener", "it stays selected"); await key("ControlOrMeta+ArrowLeft"); assert.deepEqual(await board(), was);
+    assert.equal(await steps(), start + 2); await undo(); await undo();
+    // Shift adds; all go in one step.
+    await click([30, 15]); await page.keyboard.down("Shift"); await click([44, 20]); await click([20, 30]); await page.keyboard.up("Shift"); assert.equal(await shown(), "3 planning objects");
+    await drag([44, 20], [45, 20]); assert.deepEqual(await board().then(b => [b.bends, b.stiffeners, b.splits[0]]), [[[[31, 0], [31, 40]]], [[45, 5]], [[21, 0], [21, 40]]]); assert.equal(await steps(), start + 1); await undo(); assert.deepEqual(await board(), was);
+    // A box takes what lies inside it; Select all takes every one; Delete takes them out in one step.
+    await drag([42, 2], [58, 38]); assert.equal(await shown(), "Stiffener");
+    await key("ControlOrMeta+a"); assert.equal(await shown(), "4 planning objects"); await key("ControlOrMeta+ArrowRight"); assert.deepEqual((await board()).splits, [[[20 + grid, 0], [20 + grid, 40]], [[40 + grid, 0], [40 + grid, 40]]]); await undo();
+    await key("ControlOrMeta+a"); await key("Delete"); assert.deepEqual(await board().then(b => [b.bends, b.stiffeners, b.splits, b.regions.length]), [[], [], [], 1]); assert.equal(await steps(), start + 1); await undo(); assert.deepEqual(await board(), was);
+    // One that cannot move keeps all of them where they are.
+    await key("ControlOrMeta+a"); await drag([30, 15], [55, 15]); assert.deepEqual(await board(), was); assert.equal(await steps(), start); assert.equal(await shown(), "4 planning objects");
+    // With something selected the arrow keys step the cursor, and Enter takes what lies there.
+    await key("ControlOrMeta+a"); await move([30, 15]); await key("ArrowRight"); await key("ArrowLeft"); await key("Enter"); assert.equal(await shown(), "Bend line"); await key("Escape");
+    // The board's objects are still taken where there are no others, and in the 2D view all commands act on them.
+    await drag([3, 8], [14, 12]); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"]);
+    await act("view-2d"); await key("ControlOrMeta+a"); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"]); await key("ControlOrMeta+ArrowRight"); assert.deepEqual(await board(), was);
+  });
+  await check("the 2D view shows split lines, bend lines and stiffeners, and View configuration hides them", async () => {
+    await flexBoard(); await click([57, 38]); await wait(150);
+    const drawn = () => page.evaluate(() => { const seen = [], RF = WaffleRigidFlex, h = WaffleNavHost, ctx = new Proxy({}, {get:(_, k) => k === "canvas" ? {} : (...a) => { if (k === "moveTo") seen.push(a); return {width:1}; }, set:() => true});
+      h.redraw(); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => { const c = h.canvas(), v = h.view(), g = c.getContext("2d"), at = p => { const s = v.worldToScreen(p), k = c.width / c.clientWidth, d = g?.getImageData(Math.round(s[0] * k) - 3, Math.round(s[1] * k), 7, 1).data; return d ? Math.max(...[0, 1, 2, 3, 4, 5, 6].map(i => d[4 * i] + d[4 * i + 1] + d[4 * i + 2])) : -1; };
+        done([at([20, 13.3]), at([44, 13.3])]); }))); });
+    const on = await drawn(); await act("view-config", 300); await page.getByRole("tab", {name:"View options"}).click();
+    await page.getByRole("button", {name:"Hide regions and bends"}).click(); await wait(200); const off = await drawn();
+    assert.ok(on[0] > off[0] + 100, "the split line shows: " + on + " / " + off); await page.getByRole("button", {name:"Show regions and bends"}).click(); await wait(200); assert.ok((await drawn())[0] > off[0] + 100); await act("view-config"); await page.evaluate(() => document.querySelector(".vc-panel").remove());
+  });
   await check("board planning: the right-click menu acts on the bend line under the mouse", async () => {
     await flexBoard(); await planning(); await click([30, 15], {button:"right"});
     const menu = page.locator(".nav-menu"); await menu.getByText("Layer stack manager…").waitFor({timeout:4000});
     assert.equal(await page.locator(".nav-menu-head").first().textContent(), "Bend 1");
     await menu.locator("button", {hasText:"Delete"}).click(); await wait(150); assert.equal((await flex()).bends.length, 0);
+    await click([10, 25], {button:"right"}); await menu.getByText("Layer stack manager…").waitFor({timeout:4000}); assert.equal(await shown(), "Board region"); await key("Escape");
+    await click([8, 10], {button:"right"}); await wait(100); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"], "an object of the board comes before the region around it"); await key("Escape");
   });
   await check("the right-click menu acts on the drawing object under the mouse, before any touch or pen", async () => {
     await setup([VIA]);

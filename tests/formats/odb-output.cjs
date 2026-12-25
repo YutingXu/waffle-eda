@@ -569,6 +569,15 @@ function flexAndMixedStacks() {
   }
   assert.deepEqual(result.steps.get("pcb").electrical.points.map(row=>[row.net,row.exposed]).sort(),[["B","e"],["T","e"]]);
 
+  // One copper layer: a substack is the whole board, and the main stack with the second layer is nowhere on it.
+  const two = board.stackup, holes = board.items;
+  board.stackup = {...two,substacks:[{id:"one",name:"One",flex:true,layers:S.flexLayers(["Top"],two.layers.filter(S.isCopper))}],regions:[{id:"r",name:"All",stack:"one",points:board.outline}]};
+  board.items = [{id:"h",kind:"pad",layer:"Multi",x:4,y:3,w:1,h:1,shape:"circle",drill:.5,net:"T"}];
+  const single = R.read(O.build(project,board.id,{date,origin:"absolute"}).bytes).matrix.layers;
+  assert.ok(single.has("top") && !single.has("bottom"));
+  assert.deepEqual([...single.values()].filter(l=>l.type==="DRILL").map(l=>[l.start,l.end]),[["top","top"]]);
+  board.stackup = two; board.items = holes;
+
   // A stiffener with its own outline, on a board without regions.
   board.stackup.stiffeners = [{id:"s1",name:"Tail",side:"Bottom",material:"FR-4",thickness:.2,points:[[1,1],[6,1],[6,4],[1,4]]}];
   S.touch(board);

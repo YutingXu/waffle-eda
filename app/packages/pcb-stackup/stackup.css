@@ -38,7 +38,7 @@
 /* The bend table's eleven columns fit the dialog with narrow fields; long names and coordinates scroll it sideways. */
 .stk-bends td > .stk-text {inline-size:84px;min-inline-size:0}
 .stk-bends td > .stk-num {inline-size:56px;min-inline-size:56px}
-.stk-bends td > .ui-field-measure.stk-num {min-inline-size:76px}
+.stk-bends td > .ui-field-measure.stk-num {min-inline-size:88px}
 .stk-bends {display:block;overflow:auto}
 .stk-unit {color:var(--muted);margin-inline-start:var(--s-4);font-size:var(--fs-11)}
 .stk-type,.stk-muted {color:var(--muted)}

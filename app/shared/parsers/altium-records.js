@@ -452,7 +452,9 @@ globalThis.WaffleAltiumRecords = (() => {
     35: 0x01030008, 36: 0x01030009, 37: 0x0103000a, 38: 0x0103000b,
     55: 0x0103000c, 56: 0x0103000d, 73: 0x0103000e, 74: 0x0103000f
   });
+  // A layer code from pcbLayerToByte: the layer byte, with the number of a mechanical layer above 16 over it.
   function v7LayerId(layerByte) {
+    if (layerByte > 255) return 0x01020000 + (layerByte >> 8);
     if (V7_LAYER_BY_BYTE[layerByte]) return V7_LAYER_BY_BYTE[layerByte];
     if (layerByte >= 2 && layerByte <= 31) return 0x01000000 + layerByte;
     if (layerByte >= 39 && layerByte <= 54) return 0x01010001 + (layerByte - 39);
@@ -714,10 +716,18 @@ globalThis.WaffleAltiumRecords = (() => {
     if (/^MECHANICAL([2-9]|1[0-6])$/.test(s)) return "Mechanical " + /\d+/.exec(s)[0];
     return n || "Unknown";
   }
+  // The number of a mechanical layer above 16, else 0. Waffle's own key is "Mechanical 20"; an Altium import keeps
+  // MECHANICAL20. The one-byte layer ends at Mechanical 16, so Altium writes such an object there and names its
+  // own layer beside it: LAYER_V7 in a text record, the V7 layer ID in a binary one.
+  function highMechanical(l) {
+    const m = /^(?:Mechanical |MECHANICAL)(1[7-9]|2\d|3[0-2])$/.exec(l || "");
+    return m ? Number(m[1]) : 0;
+  }
   function pcbLayerToName(l) {
     if (LAYER_TO_NAME[l]) return LAYER_TO_NAME[l];
     if (/^Inner ([1-9]|[12]\d|30)$/.test(l || "")) return "MID" + l.slice(6);
     if (/^Mechanical ([2-9]|1[0-6])$/.test(l || "")) return "MECHANICAL" + l.slice(11);
+    if (highMechanical(l)) return "MECHANICAL" + highMechanical(l);
     if (/^PLANE([1-9]|1[0-6])$/i.test(l || "")) return String(l).toUpperCase();
     return null;
   }
@@ -725,6 +735,7 @@ globalThis.WaffleAltiumRecords = (() => {
     if (LAYER_TO_BYTE[l]) return LAYER_TO_BYTE[l];
     if (/^Inner ([1-9]|[12]\d|30)$/.test(l || "")) return 1 + Number(l.slice(6));
     if (/^Mechanical ([2-9]|1[0-6])$/.test(l || "")) return 56 + Number(l.slice(11));
+    if (highMechanical(l)) return 72 | highMechanical(l) << 8;
     if (/^PLANE([1-9]|1[0-6])$/i.test(l || "")) return 38 + Number(String(l).slice(5));
     return 0;
   }
@@ -869,7 +880,7 @@ globalThis.WaffleAltiumRecords = (() => {
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
     uniqueId, guid,
-    pcbLayerFromAltium, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
+    pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
