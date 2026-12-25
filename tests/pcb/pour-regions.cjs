@@ -397,7 +397,8 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   const tapered = {outline: [[0, 0], [36.25, 1.9], [36.25, 24.41], [0, 27.5]], lines: [[[12.17, -1], [12.17, 29]], [[24.33, -1], [24.33, 29]]], flexAt: [[18, 14]]};
   const skewed = {outline: [[0, 3.1], [40.7, 0], [37.3, 20.9], [1.7, 18.3]], lines: [[[14, 0], [18, 21]]]};
   const seven = {outline: [[49.824, 16.337], [39.272, 27.034], [18.557, 28.59], [2.295, 19.884], [5.157, 8.135], [23.137, .411], [43.453, 4.981]], lines: [[[19.08, -1], [19.08, 30]], [[34.06, -1], [34.06, 30]]], flexAt: [[26, 15]]};
-  const milled = WafflePanel.PRESETS.filter(q => q.params.mill.radius > 0).map(q => [seven, q.params]);
+  const looped = {outline: [[0, 0], [22, 0], [18, 3], [22, 3], [18.5, 0], [45, 0], [45, 22], [0, 22]], lines: [[[14, -1], [14, 23]], [[30, -1], [30, 23]]], flexAt: [[22, 15]]}; // its outline crosses itself
+  const cut = WafflePanel.PRESETS.filter(q => q.params.separation === "mousebite"), milled = [seven, looped].flatMap(shape => cut.map(q => [shape, q.params]));
   for (const [shape, params] of [...[{hole: 0}, {}].flatMap(tabs => [[tapered, {tabs}], [skewed, {tabs, cells: {"1,1": {mirror: true}}, rails: {top: false, bottom: false, left: true, right: true}}], [skewed, {tabs, mill: {radius: 1}}]]), ...milled]) {
     const {p, d} = board([], shape), panel = WafflePanel.create(p, {...copy(params), board: d.id, rows: 2, cols: 2}), what = JSON.stringify([shape.outline, params]);
     p.documents.push(panel);
