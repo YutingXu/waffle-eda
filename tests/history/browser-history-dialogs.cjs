@@ -163,6 +163,36 @@ async function oneRuleCheck(page) {
   assert.equal(await page.evaluate(() => ruleChecks), 1, "the release's gates and its DRC report use the check that was shown");
 }
 
+// File > Release refuses when a module the checks use loads after them, and offers the reasons typed before.
+async function reviewAgain(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost;
+    await WaffleLazy.need("WaffleOutputJobs");
+    h.edit(() => WaffleOutputJobs.save(h.project(), {name: "Checks", outputs: [{kind: "drc"}]}), "Save job", [{fields: ["outputJobs"]}]);
+  });
+  await act(page, "output-jobs");
+  const dialog = page.locator("dialog.rel-dialog[open]"), checks = dialog.getByRole("button", {name: "Run checks", exact: true}).first();
+  await dialog.locator("#rel-job").selectOption({label: "Checks"});
+  await checks.click();
+  await dialog.getByRole("tab", {name: /^Pre-flight/}).click();
+  const override = dialog.getByRole("button", {name: "Override…"}), reason = dialog.getByRole("textbox", {name: /^Reason for overriding/});
+  await override.first().waitFor();
+  const failed = await override.count();
+  for (let n = failed; n; n--) {
+    await override.first().click();
+    await reason.fill("Bench board " + n);
+    await dialog.getByRole("button", {name: "Override", exact: true}).click();
+  }
+  await page.evaluate(() => { if (globalThis.WaffleSchHarness) throw Error("the module is loaded already"); return WaffleLazy.need("WaffleSchHarness"); });
+  await dialog.getByRole("button", {name: "Release", exact: true}).click();
+  await dialog.getByText("Something the checks read has changed since pre-flight. Run the checks again.").waitFor();
+  await checks.click();
+  await override.first().waitFor();
+  assert.equal(await override.count(), failed, "no reason is applied unseen");
+  await override.first().click();
+  assert.equal(await reason.inputValue(), "Bench board " + failed);
+}
+
 async function jobVariants(page) {
   const ids = await page.evaluate(async () => {
     const h = WaffleNavHost, p = h.project();
@@ -401,7 +431,7 @@ async function run(browser) {
   const server = appServer();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const test of [boardRevisions, oneRuleCheck, jobVariants, releaseComparison, createBranch, mergeSides, mergeDeletedBoard, mergeSwitch, privateBranchSwitch, comparison]) {
+    for (const test of [boardRevisions, oneRuleCheck, reviewAgain, jobVariants, releaseComparison, createBranch, mergeSides, mergeDeletedBoard, mergeSwitch, privateBranchSwitch, comparison]) {
       const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
       try {
         await test(page);
@@ -409,7 +439,7 @@ async function run(browser) {
       } finally { await page.close(); }
     }
   } finally { await new Promise(done => server.close(done)); }
-  console.log("PASS history dialogs: release Enter, variants, one rule check per release, multi-variant release comparison, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
+  console.log("PASS history dialogs: release Enter, variants, one rule check per release, reasons kept when the checks run again, multi-variant release comparison, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
 }
 module.exports = run;
 if (require.main === module) (async () => {

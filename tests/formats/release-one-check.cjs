@@ -118,6 +118,7 @@ require("../support/async-suite.cjs")(async () => {
     const absent = WaffleRules.readModules.find(name => !globalThis[name] && /Topology|ViaFence|ParallelSegment/.test(name));
     const kinds = {
       "a rule module loads": [() => { globalThis[absent] = {}; }, () => { delete globalThis[absent]; }],
+      "a module only the ERC gate uses loads": [() => { globalThis.WaffleSchHarness = {}; }, () => { delete globalThis.WaffleSchHarness; }],
       "a 3D model loads": [() => { models++; }],
       "a 3D model loads during": [() => { models++; }],
       "an enclosure loads": [() => { enclosure = {digest: "lid"}; }],
@@ -147,7 +148,10 @@ require("../support/async-suite.cjs")(async () => {
         const ungated = job({format: "json"}, {gates: {...set.gates, drc: false}}), free = await R.preflightAsync(frozen(p), ungated, {date});
         change(); found = true;
         try {
-          assert.ok(await R.release(frozen(p), ungated, {...opts, preflight: free}), kind + ": a job without the rule check is not refused");
+          // Without the rule check, the other gates still use modules, and nothing else of what it reads.
+          const other = R.release(frozen(p), ungated, {...opts, preflight: free});
+          if (/module/.test(kind)) await assert.rejects(other, /Something the checks read has changed since pre-flight/, kind + ": the other gates");
+          else assert.ok(await other, kind + ": a job without the rule check is not refused");
           await assert.rejects(R.release(frozen(p), set, {...opts, preflight, recheck: true}), /Pre-flight failed: Design rules/, kind + ": Board revisions");
           await assert.rejects(R.release(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind + ": File > Release");
           assert.throws(() => R.releaseSync(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind);
@@ -161,11 +165,18 @@ require("../support/async-suite.cjs")(async () => {
     const p = flawed(), board = boardOf(p), pour = globalThis.WafflePolygonPour;
     WaffleRules.store(board, p, {format: "atrium-rules", version: 2, units: "mm", list: [{id: "mod", type: "modifiedPolygon", name: "Modified Polygon", comment: "", enabled: true, priority: 1,
       scope: WaffleDesignQueryRecord.selector("all"), allowModified: false, allowShelved: false}]});
-    board.items.push({id: "pour", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [5, 0], [5, 5]]});
+    const thermal = flawed(), poured = boardOf(thermal), outline = [[0, 0], [5, 0], [5, 5]];
+    WaffleRules.store(poured, thermal, {format: "atrium-rules", version: 2, units: "mm", list: WaffleRules.create().list.filter(r => r.type === "polygonConnect")});
+    for (const b of [board, poured]) b.items.push({id: "pour", kind: "polygon", layer: "Top", net: "GND", points: outline});
+    poured.pcbDrawing = {...poured.pcbDrawing, pours: [{polygon: "pour", net: "GND", layer: "Top", outer: outline, holes: []}]};
     try {
       for (const state of ["pending", "unknown", "current"]) {
         globalThis.WafflePolygonPour = {...pour, inspectCopper: () => ({state, stale: [], owners: {}})};
-        assert.equal(WaffleRules.reportInput(board, {project: p}).raw.all.stats.copperPending, state === "current" ? undefined : state);
+        for (const [rule, b, project] of [["Modified Polygon", board, p], ["thermal relief", poured, thermal]]) {
+          const {stats, notes} = WaffleRules.reportInput(b, {project}).raw.all;
+          assert.equal(stats.copperPending, state === "current" ? undefined : state, rule + ", " + state);
+          if (state !== "current") assert.ok(notes.some(n => n.toLowerCase().startsWith(rule.toLowerCase())), rule + " is the check that waits");
+        }
       }
     } finally { globalThis.WafflePolygonPour = pour; }
   }
@@ -191,7 +202,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(out.runs, 2, "the base package uses the gate's check, the variant's makes its own");
   }
 
+  // A model that loads moves what the judge compares.
+  {
+    const saved = globalThis.WaffleSTEPImport;
+    require(appFile("step-import"));
+    const I = globalThis.WaffleSTEPImport, board = boardOf(flawed()), before = WaffleRules.surroundings(board);
+    const asset = {id: "m", stepText: fs.readFileSync(require("node:path").join(__dirname, "../fixtures/mcad/tray.step"), "utf8")};
+    assert.equal(I.cachedAsset(asset), null);
+    await I.loadAsset(asset);
+    assert.ok(I.cachedAsset(asset));
+    assert.notEqual(WaffleRules.surroundings(board), before);
+    globalThis.WaffleSTEPImport = saved;
+  }
+
   // Every lazily loaded module that a script of the check, or of a module it checks with, names is in the list or is here with its reason.
+  // (A global that lazy.js does not register is not seen.)
   {
     const NOT_READ = {
       "the check itself, or applied by each reader": "WaffleRules WaffleDRCWaivers",
@@ -209,6 +234,13 @@ require("../support/async-suite.cjs")(async () => {
     // Every script of those modules and of the ones they need, so a read in a companion file counts too.
     const read = new Set(WaffleLazy.files(["WaffleRules", ...listed]).flatMap(file => fs.readFileSync(appFile(file), "utf8").replace(/\/\/[^\n]*/g, "").match(/\bWaffle[A-Z]\w*/g) || []));
     assert.deepEqual([...read].filter(name => lazy.has(name) && !known.has(name)), [], "add it to READ_MODULES in rules.js, or here with the reason");
+  }
+  // The same for the gates that are not the rule check: what each one's own script names.
+  {
+    const NOT_USED = "WaffleRules WaffleERC WaffleBOM WaffleDFM WaffleZip WaffleLibrary WaffleSymbolWizard WaffleChecks WaffleMessages"; // the gates (checkKey), Excel export, dialogs
+    const known = new Set([...WaffleRules.readModules, ...R.GATE_MODULES, ...NOT_USED.split(" ")]), lazy = new Set(WaffleLazy.modules());
+    const named = ["erc", "bom", "variants", "placeholder-parts", "dfm"].flatMap(f => fs.readFileSync(appFile(f), "utf8").replace(/\/\/[^\n]*/g, "").match(/\bWaffle[A-Z]\w*/g));
+    assert.deepEqual([...new Set(named)].filter(name => lazy.has(name) && !known.has(name)), [], "add it to GATE_MODULES in release.js, or here");
   }
   console.log("PASS release-one-check: one full check per release, the same bytes, and another check when anything it read can have changed");
 });

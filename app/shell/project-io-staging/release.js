@@ -392,20 +392,25 @@ globalThis.WaffleRelease = (() => {
     const prior = reviewed.get(checks)?.get(reviewedProject(source));
     return prior && prior.current?.() !== false && prior.key === checkKey(openIn(source)?.authoredRevision ? source : project, set, opts) && prior.reading.stands() ? prior : null;
   }
-  // What the checks are about to read of the boards they check, and the one judge of whether they would read it again.
-  // drc: the check of each board, for the DRC reports of the same release. stands(): nothing the checks read changed
-  // without an edit (WaffleRules.surroundings), and copper that waited for verification still does. same(): the checks
-  // would also give the same result: no derived pour landed (it is no authored edit, and a release settles pours
-  // itself, so it refuses none), and no copper waits.
+  // The lazy modules the ERC, BOM, variant and DFM gates use when present, besides those of the rule check
+  // (WaffleRules.readModules).
+  const GATE_MODULES = Object.freeze(["WaffleSchHarness", "WaffleCalculations", "WaffleCalculationChecks", "WaffleFindings", "WaffleWaivers", "WaffleQuery", "WaffleQueryFilter",
+    "WafflePanel", "WaffleFabOutputs"]);
+  // What the checks are about to read, and the one judge of whether they would read it again.
+  // drc: the check of each board, for the DRC reports of the same release. stands(): no module that a gate uses
+  // loaded, and nothing else the rule check read changed without an edit (WaffleRules.surroundings; copper that waited
+  // for verification still does). same(): the rule check would also give the same result: no derived pour landed (it is
+  // no authored edit, and a release settles pours itself, so it refuses none), and no copper waits.
   function readingOf(project, boards) {
     const host = openIn(project), held = host && WaffleProjectSession.capture(host), view = host?.revision?.(), drc = new Map();
     const surroundings = b => globalThis.WaffleRules?.surroundings(b), before = new Map(boards.map(b => [b, surroundings(b)]));
     const checked = () => boards.filter(b => drc.has(b.id)), waiting = b => drc.get(b.id).all.stats?.copperPending;
     const copper = b => WafflePolygonPour.inspectCopper(b, new Map(project.library.map(d => [d.id, d])), {project}).state;
-    const stands = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
+    const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join(), modules = loaded();
+    const ruled = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
     // Without a host: a private copy, or a project whose content hash is compared (checkKey).
     const unmoved = () => !host || view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
-    return {drc, stands, same: () => unmoved() && !checked().some(waiting) && stands()};
+    return {drc, stands: () => loaded() === modules && ruled(), same: () => unmoved() && !checked().some(waiting) && ruled()};
   }
   function preflight(project, ref, opts = {}) {
     const selected = plan(project, ref, opts), reading = readingOf(project, selected.sourceBoards);
@@ -757,7 +762,7 @@ globalThis.WaffleRelease = (() => {
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
     const prior = approval(opts.preflight?.checks, project, base, opts, source);
     if (!prior && reviewed.has(opts.preflight?.checks))
-      fail("The design or job changed since pre-flight. Run the checks again.");
+      fail("Something the checks read has changed since pre-flight. Run the checks again.");
     const designH = designHash(project);
     const reading = prior?.reading ?? readingOf(project, sourceBoards), pf = prior ? opts.preflight : evaluate(project, selected, opts, reading);
     // The DRC report reads the check the gate made. Not for a variant's copy of the design, which that check did not read.
@@ -1023,6 +1028,6 @@ globalThis.WaffleRelease = (() => {
     fail("Unknown release operation " + op + ".");
   }
 
-  return Object.freeze({VERSION, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
+  return Object.freeze({VERSION, GATE_MODULES, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
     preflight, preflightAsync, blocking, blockingMessage, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

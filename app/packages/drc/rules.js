@@ -1351,7 +1351,8 @@ globalThis.WaffleRules = (() => {
   // What can change a check without an edit: the day (=CurrentDate in board text), the language of its findings, imported
   // copper becoming Waffle's own (polygon-pour.js adopt, in place), the 3D models and the enclosure loaded for the board, and
   // which of the lazy modules below are loaded: those drc() and the modules it calls use when present.
-  // tests/formats/release-one-check.cjs keeps the list whole. stats.copperPending is the other one. release.js judges both.
+  // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
+  // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
   const READ_MODULES=Object.freeze([...new Set([...Object.values(RULE_MODULES),"WaffleXSignals","WaffleRooms","WaffleRigidFlex","WaffleImpedance","WaffleStackup","WaffleStackupMaterials",
     "WaffleViaStack","WaffleConnectivity","WafflePolygonPour","WafflePCBPours","WafflePCBDraw","WafflePCBText","WafflePCBTextRich","WaffleStrokeFont","WaffleVectorize","WaffleNoteFields",
     "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
