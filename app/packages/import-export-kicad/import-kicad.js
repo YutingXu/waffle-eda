@@ -2522,7 +2522,8 @@ globalThis.WaffleKiCadImport = (() => {
       else if (["netlabel", "port", "offsheet"].includes(i.kind)) i.text = expand(i.text);
     }
   }
-  function link(results, files = []) {
+  // verified: takes the boards whose stored copper holds, for a caller that signs them itself.
+  function link(results, files = [], {verified} = {}) {
     const project = results.find(r => r.kicadProject)?.kicadProject;
     const evidence = project && projectReports.get(project);
     const docs = results.flatMap(r => (r.documents || []).filter(d => /\.kicad_(sch|pcb)$/i.test(d.sourceName || "")));
@@ -2618,7 +2619,7 @@ globalThis.WaffleKiCadImport = (() => {
       boardLimits(board, own);
       applyCustomRules(board, customFor.get(board), own);
     }
-    for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
+    for (const board of verifiedFills) if (verified) verified.add(board); else board.sourcePourSignature = pours.signature(board, defs);
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
     linkFootprints(docs, placed);
     for (const r of results) delete r.kicadInstances;
