@@ -53,9 +53,7 @@
 //
 // run(project, jobSetNameOrDefinition, {date, revision, files}) is DOM-free and
 // synchronous: -> {files: [{name, data}], report}. `files` false leaves data
-// out (report only). runAsync() is the same with progress callbacks, support for
-// asynchronous outputs (PDF), cancellation (opts.signal) and opts.intercept, a hook
-// release.js uses to serve an output from its cache or a worker.
+// out (report only). session() makes one output at a time, for those that only a page can make (PDF).
 if (!globalThis.WaffleSHA256) {
   if (typeof importScripts === "function") importScripts("../../shared/encoding-crypto/sha256.js");
   else if (typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
@@ -390,7 +388,6 @@ globalThis.WaffleOutputJobs = (() => {
   }
   const utf8 = s => globalThis.WaffleZip?.utf8 ? WaffleZip.utf8(s) : new TextEncoder().encode(s);
   const bytesOf = d => d instanceof Uint8Array ? d : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : utf8(String(d ?? ""));
-  const copyData = data => str(data) ? data : new Uint8Array(bytesOf(data));
 
   function sha256(input) {
     const data = bytesOf(input);
@@ -975,7 +972,7 @@ globalThis.WaffleOutputJobs = (() => {
     try { p = produce(r, step); } catch (e) { return settleStep(r, step, null, ms(), e); }
     if (p.skip) return skip(r, step, p.skip);
     if (p.readme) return settleStep(r, step, manifest(r, step.out), ms());
-    if (p.res.pending) { p.res.pending.catch(() => {}); return settleStep(r, step, null, ms(), Error("This output runs asynchronously; use runAsync (the editor does).")); }
+    if (p.res.pending) { p.res.pending.catch(() => {}); return settleStep(r, step, null, ms(), Error("This output runs asynchronously; only the editor can make it.")); }
     return settleStep(r, step, p.res, ms());
   }
   // opts.made(out, set): the result, or the thrown error, of an output made before the run (a PDF, which the page
@@ -1013,49 +1010,11 @@ globalThis.WaffleOutputJobs = (() => {
     }
     return result;
   }
-  async function runAsync(project, ref, opts = {}, progress) {
-    if (opts.settle !== false) await settle(project, ref, opts, progress);
-    const set = resolve(project, ref, opts);
-    if (!opts.signal?.aborted && !opts.calculationSnapshot && set.outputs.some(o => o.enabled !== false && o.kind === "erc")) {
-      const calculationSnapshot = await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
-      if (calculationSnapshot) opts = {...opts, calculationSnapshot};
-    }
-    const started = Date.now(), r = begin(project, set, {...opts, preparePDF:true}), total = r.steps.length;
-    for (let i = 0; i < total; i++) {
-      const step = r.steps[i], t0 = Date.now();
-      progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "start"});
-      await new Promise(resolve => setTimeout(resolve, 0));
-      let row;
-      try {
-        if (opts.signal?.aborted) { row = skip(r, step, "Cancelled."); progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "done", row, files: []}); continue; }
-        const p = opts.intercept && step.out.enabled && step.out.kind !== "readme" && GEN[step.out.kind] && !(r.report.failed.length && r.set.stopOnFailure) && !(BOARD_KINDS.has(step.out.kind) && !r.ctx.board)
-          && (step.out.kind!=="odb"||r.ctx.odbEnabled)
-          ? await opts.intercept(step.out,r.ctx,()=>produce(r,step),step.out.kind==="odb"?r.ctx:variantContext(r.ctx,step.out.options||{})) : produce(r,step);
-        if (p.skip) row = skip(r, step, p.skip);
-        else if (p.readme) row = settleStep(r, step, manifest(r, step.out), Date.now() - t0);
-        else { row = settleStep(r, step, p.res.pending ? await p.res.pending : p.res, Date.now() - t0); if (p.cached) row.cached = true; }
-      } catch (e) { row = settleStep(r, step, null, Date.now() - t0, e); }
-      progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "done", row: Waffle.clone(row),
-        files: r.entries.filter(e => e.output === step.out.id).map(e => ({name: e.path, data: copyData(e.data)}))});
-    }
-    if (opts.signal?.aborted) r.report.ok = false;
-    return finish(r, opts, started);
-  }
-  function measuredBuild(opts, work) {
+  function measuredBuild(work) {
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
-    if (!timing) return work();
-    const complete = result => {
-      timing.end(opts?.signal?.aborted ? "cancelled" : result.report.ok ? "completed" : "failed");
-      return result;
-    };
-    const failed = error => {
-      timing.end(opts?.signal?.aborted || error?.name === "AbortError" ? "cancelled" : "failed");
-      throw error;
-    };
-    try {
-      const result = work();
-      return result?.then ? result.then(complete, failed) : complete(result);
-    } catch (error) { return failed(error); }
+    let outcome = "failed";
+    try { const result = work(); if (result.report.ok) outcome = "completed"; return result; }
+    finally { timing?.end(outcome); }
   }
   function outputTranslator(out) {
     const id = GEN[out.kind]?.translator;
@@ -1110,9 +1069,8 @@ globalThis.WaffleOutputJobs = (() => {
     return UI.open(ctx, options);
   }
 
-  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, copyData, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
+  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
-    run:(project,ref,opts={})=>measuredBuild(opts,()=>run(project,ref,opts)),
-    runAsync:(project,ref,opts={},progress)=>measuredBuild(opts,()=>runAsync(project,ref,opts,progress)),
+    run:(project,ref,opts={})=>measuredBuild(()=>run(project,ref,opts)),
     selection, revisionOf, releaseBOMs, bomSnapshot, drcReportLimit, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});
 })();

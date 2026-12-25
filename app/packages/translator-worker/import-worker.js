@@ -58,7 +58,6 @@
     if (!view || view.byteLength > WaffleTranslators.limits.fileBytes) throw Error("Invalid translator input or file size.");
     return view;
   }
-  const exportSessions = new Map();
   // The kernel keeps derived views (Waffle.gate) only under a change journal. An export reads one model that
   // does not change while it runs: each export holds it as one journal version.
   let exporting = null, exports = 0;
@@ -66,21 +65,6 @@
   function journalled(model, run, same = false) {
     exporting = model; if (!same) exports++;
     try { return run(); } finally { exporting = null; }
-  }
-  function exportRequest(data) {
-    const options = data.options || {};
-    if (data.session == null) return journalled(data.model, () => WaffleTranslators.export(data.translator,data.model,options));
-    if (!Number.isSafeInteger(data.session) || !Number.isSafeInteger(data.snapshot))
-      throw Error("Invalid output job snapshot.");
-    let scope = exportSessions.get(data.session);
-    if (!scope && data.model) {
-      exportSessions.set(data.session,scope = {models:new Map(),export:WaffleTranslators.exportSession()});
-    }
-    if (!scope) throw Error("The output job has closed.");
-    if (data.model) scope.models.set(data.snapshot,{model:data.model,provenance:data.provenance});
-    const snapshot = scope.models.get(data.snapshot);
-    if (!snapshot) throw Error("The output job snapshot is unavailable.");
-    return journalled(snapshot.model, () => scope.export(data.translator,snapshot.model,{...options,provenance:snapshot.provenance}));
   }
   // A release's own worker (WaffleJobHost): the open design comes in parts, then each request is a work on it.
   // It loads the scripts that the page has, so that a check here is the page's check.
@@ -104,10 +88,6 @@
   }
   self.onmessage = ({data}) => {
     if (data?.type === "init" || data?.type === "solve") { releaseMessage(data); return; }
-    if (data?.operation === "close-export-session") {
-      exportSessions.delete(data.session);
-      return;
-    }
     const id = data?.id;
     try {
       if (!data || !Number.isSafeInteger(id)) throw Error("Invalid translation request.");
@@ -128,7 +108,7 @@
           modules(["notebook-output"]);
           modules(globalThis.WaffleNotebookOutput.foreign(data.model, data.options));
         }
-        value = exportRequest(data);
+        value = journalled(data.model, () => WaffleTranslators.export(data.translator, data.model, data.options || {}));
       } else if (data.operation === "inspect-manifest" || data.operation === "source-digest") {
         modules(["altium-io"]);
         const bytes = inputBytes(data.buffer), sha256 = WaffleSourceFile.sha256(bytes);

@@ -57,7 +57,7 @@ if (!isMainThread) {
   }
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {
-    const stats={opened:[],probes:[],fallback:0,sourceFallback:0,exportMessages:[]};
+    const stats={opened:[],probes:[],fallback:0,sourceFallback:0};
     let odbEnabled = true;
     class BrowserWorker {
       constructor(url) {
@@ -73,8 +73,6 @@ if (!isMainThread) {
       }
       postMessage(msg,transfers) {
         if (msg.operation === "detect") stats.probes.push(msg.buffer.byteLength);
-        if (msg.operation === "translate-export" || msg.operation === "close-export-session")
-          stats.exportMessages.push([msg.operation,msg.session,msg.snapshot,!!msg.model]);
         if (msg.model && ["fabrication","ipc2581","odb"].includes(msg.translator))
           for (const field of WaffleRevisionRecord.snapshotData)
             assert(!(field in msg.model),field + " was sent to the worker");
@@ -356,18 +354,8 @@ if (!isMainThread) {
       // Loaded packs stay on the host even for one-off and panel exports.
       const history = {revisionStore:{chunk:"stored"},revisionAssets:{asset:"embedded"},revisionsUnavailable:["missing"]};
       Object.assign(model,history);
-      const start = stats.exportMessages.length, group = api.exportSession();
-      try {
-        assert.deepEqual(await group.export("fabrication",model,opts),expected[0]);
-        assert.deepEqual(await group.export("ipc2581",model,opts),expected[1]);
-        assert.deepEqual(await group.export("ipc2581",structuredClone(model),opts),expected[1]);
-      } finally {group.close();}
-      await assert.rejects(group.export("fabrication",model,opts),/output job has closed/i);
-      assert.deepEqual(stats.exportMessages.slice(start),[
-        ["translate-export",1,1,true],["translate-export",1,1,false],
-        ["translate-export",1,2,true],["close-export-session",1,undefined,false]
-      ]);
-      assert.deepEqual(await api.export("ipc2581",model,opts),expected[1],"closing a job leaves the worker usable");
+      assert.deepEqual(await api.export("fabrication",model,opts),expected[0]);
+      assert.deepEqual(await api.export("ipc2581",model,opts),expected[1]);
       for (const [key,value] of Object.entries(history)) assert.equal(model[key],value);
       const panelProject = structuredClone(model);
       const panel = WafflePanel.create(panelProject,{board:opts.documentId,rows:1,cols:2});
@@ -376,17 +364,7 @@ if (!isMainThread) {
       enableOdb();
       const rows = [["fabrication",{include:["gerber","drill"]}],
         ["fabrication",{include:["pnp"],provenance:[{files:[]}]}],["ipc2581",{}],["odb",{}]];
-      const write = (client,[id,extra]) => client.export(id,panelProject,{...panelOptions,...extra});
-      const freshPanel = await Promise.all(rows.map(r=>write(api,r)));
-      const firstPanelMessage = stats.exportMessages.length, panelJob = api.exportSession();
-      try {
-        for (const [i,r] of rows.entries()) assert.deepEqual(await write(panelJob,r),freshPanel[i]);
-      } finally {panelJob.close();}
-      assert.deepEqual(stats.exportMessages.slice(firstPanelMessage),[
-        ["translate-export",2,1,true],["translate-export",2,1,false],
-        ["translate-export",2,1,false],["translate-export",2,1,false],["close-export-session",2,undefined,false]
-      ],"Flattened and repeat outputs receive one immutable panel snapshot per job");
-      assert.deepEqual(await write(api,rows[0]),freshPanel[0],"The panel snapshot is usable in a new job");
+      for (const [id,extra] of rows) assert.ok((await api.export(id,panelProject,{...panelOptions,...extra})).files.length,id + " of the panel");
       const retainedProject = Waffle.project("Retained drill drawing",[]);
       Object.assign(retainedProject,history);
       const retainedBoard = retainedProject.documents.find(d=>d.kind === "pcb");
@@ -401,26 +379,18 @@ if (!isMainThread) {
         provenance:[{drillDrawings:[{documentId:retainedBoard.id,size:1.27,marks:[mark]}]}]};
       const namedDrill = await api.export("fabrication",retainedProject,{...drillOptions,panelId:null,documentId:retainedBoard.name});
       assert.match(namedDrill.details.files[0].title,/source tool symbols/);
-      const writeDrill = client=>client.export("fabrication",retainedProject,drillOptions);
-      const retainedJob = api.exportSession();
-      try {
-        const oldDrill = await writeDrill(retainedJob);
-        assert.match(oldDrill.details.files[0].title,/source tool symbols/);
-        mark[1] = 1;
-        const newDrill = await writeDrill(retainedJob);
-        assert.notEqual(newDrill.files[0].text,oldDrill.files[0].text,"Changed retained tool symbol changes the drill film");
-        assert.deepEqual(newDrill,await writeDrill(api));
-      } finally {retainedJob.close();}
+      const writeDrill = ()=>api.export("fabrication",retainedProject,drillOptions);
+      const oldDrill = await writeDrill();
+      assert.match(oldDrill.details.files[0].title,/source tool symbols/);
+      mark[1] = 1;
+      assert.notEqual((await writeDrill()).files[0].text,oldDrill.files[0].text,"Changed retained tool symbol changes the drill film");
       // A private variant borrows the authored folder's retained drill tools.
       const folder = {};
       page.WaffleNavHost = {project:()=>retainedProject,folderProject:()=>folder};
       page.WaffleImportReports = {provenance:()=>drillOptions.provenance};
-      const hosted = api.exportSession(retainedProject);
-      try {
-        const output = await hosted.export("fabrication",structuredClone(retainedProject),
-          {...opts,documentId:retainedBoard.id,include:["drillmap"]});
-        assert.match(output.details.files[0].title,/source tool symbols/);
-      } finally {hosted.close();}
+      const {provenance} = await api.exportOptions("fabrication",retainedProject,{documentId:retainedBoard.id});
+      const output = await api.export("fabrication",structuredClone(retainedProject),{...opts,documentId:retainedBoard.id,include:["drillmap"],provenance});
+      assert.match(output.details.files[0].title,/source tool symbols/);
       const extras = Array.from({length: 320}, (_, i) => "|RECORD=DrawingTemplate|INDEX=" + i);
       const many = new TextEncoder().encode(new TextDecoder().decode(view) + "\n" + extras.join("\n"));
       const measured = await api.import([{name: "templates.PcbDoc",bytes: many}], {referencePage: {kind: "Unsupported PCB record",offset:309,limit:1}});

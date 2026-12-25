@@ -184,12 +184,12 @@ globalThis.WaffleRevisionsUI = (() => {
     const transition = {...ctx, info: m => { c.info(m); report(m); }};
     const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
     const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
-      onClose() { session?.close(); if (releasing) G.WaffleToast?.show("Release cancelled"); }});
+      onClose() { session?.close(); if (releasing) G.WaffleToast.show("Release cancelled"); }});
     // The keyboard on the button that started the job goes to Cancel, and then to its successor in the footer.
     async function follow(job) {
       const from = d.contains(document.activeElement) ? document.activeElement : null;
       running = K.statusLine(""); d.update({status: line()});
-      const back = K.jobProgress(running, job, G.WaffleReleaseSession.words, from);
+      const back = K.jobProgress(running, job, session.words, from);
       try { return await job.done; } finally { running = null; give = () => back(d.querySelector(".ui-split-foot-end .ui-button:not(:disabled)")); }
     }
     const letGo = () => { rel.busy = false; releasing = false; if (d.open) { paint(); give?.(); } give = null; };
@@ -401,11 +401,10 @@ globalThis.WaffleRevisionsUI = (() => {
       t.append(tb);
       return t;
     }
-    // The Release page's model (release.js, WaffleReleaseUI), which output-jobs.js registers, so it loads first; and
+    // The Release page's model (release.js, release-session.js), and
     // every document and definition of a folder project, which loads them on demand: a release checks and freezes the
     // whole design, never the part a window has read so far.
     async function modules(check) {
-      await G.WaffleLazy.need("WaffleOutputJobs");
       await G.WaffleLazy.need("WaffleReleaseUI");
       check();
       await host?.requireProjectClosure?.({purpose: "release"});

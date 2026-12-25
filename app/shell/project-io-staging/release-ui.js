@@ -73,7 +73,7 @@ globalThis.WaffleReleaseUI = (() => {
     let selectedId = null, inspEntry = null, inspW = loadInspW(), d = null;
     // Teardown runs once, on the close or before a jump elsewhere (Fix), whichever comes first.
     let torn = false, unsubscribe;
-    const teardown = () => { if (torn) return; torn = true; unsubscribe?.(); clearTimeout(timer); stopRun(); session.close(); if (releasing) globalThis.WaffleToast?.show("Release cancelled"); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; };
+    const teardown = () => { if (torn) return; torn = true; unsubscribe?.(); clearTimeout(timer); stopRun(); session.close(); if (releasing) WaffleToast.show("Release cancelled"); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; };
 
     // ------------------------------------------------------------ job set state
     function firstInGroupOrder(list) {
@@ -622,7 +622,7 @@ globalThis.WaffleReleaseUI = (() => {
       job.subscribe(p => {
         if (run !== job) return;
         const {id, row, files} = p, out = wanted(id);
-        if (!id) tell(WaffleReleaseSession.words(p) + "…");
+        if (!id) tell(session.words(p) + "…");
         else if (row) { byId.set(id, {row, files}); if (out) fill(out, row, files); }
         else {
           const r = rows.get(id);
@@ -652,7 +652,7 @@ globalThis.WaffleReleaseUI = (() => {
     async function follow(job) {
       const line = K.statusLine("");
       work = job; d.update({status: line});
-      K.jobProgress(line, job, WaffleReleaseSession.words);
+      K.jobProgress(line, job, session.words);
       try { return await job.done; } finally { work = null; }
     }
     function hold() { unfinished ||= !!run; stopRun("Queued"); busy = true; paintActions(); }

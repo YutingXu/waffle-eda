@@ -681,6 +681,8 @@ function offPage() {
       : [...src.matchAll(/\bimportScripts\(([^)]*)\)/g)].flatMap(m => [...m[1].matchAll(/["']([\w./-]+\.js)["']/g)].map(x => x[1]));
     for (const rel of listed) add(path.posix.normalize(dir + "/" + rel), f);
   }
+  // Written to run without the page: the release worker loaded them, until releases moved to the import worker.
+  for (const f of ["packages/view3d/view3d.js", "shell/loader-workers/worker-pool.js"]) add(f, "once the release worker");
   return offPageModel = out;
 }
 

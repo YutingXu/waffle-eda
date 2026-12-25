@@ -1,7 +1,7 @@
 "use strict";
 // The releases of one dialog, made in the background (release-jobs.js): the page draws what only it can, gives the
 // exporters the retained source records, and judges the checks (release.js); one worker does the rest.
-//   open() -> {check(project, ref, opts), release(project, ref, opts), preview(project, ref, opts), close()}
+//   open() -> {check(project, ref, opts), release(project, ref, opts), preview(project, ref, opts), words(p), close()}
 // Each gives a handle {done, cancel(), subscribe(fn)} (WaffleJobHost.task), as K.jobProgress shows it with words().
 // One runs at a time: the next ends the one before it.
 globalThis.WaffleReleaseSession = (() => {
@@ -153,7 +153,7 @@ globalThis.WaffleReleaseSession = (() => {
           return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
         }});
     });
-    return Object.freeze({check, release, preview, close() { session?.close(); session = null; }});
+    return Object.freeze({check, release, preview, words, close() { session?.close(); session = null; }});
   }
-  return Object.freeze({open, words, copy});
+  return Object.freeze({open, copy});
 })();

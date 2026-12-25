@@ -561,7 +561,7 @@
   "shell/project-io-staging/output-jobs.js|WafflePrefs": 1,
   "shell/project-io-staging/output-jobs.js|WaffleReleaseUI": 2,
   "shell/project-io-staging/release-preview.js|WaffleNavCommon": 1,
-  "shell/project-io-staging/release.js|WaffleNavHost": 6,
+  "shell/project-io-staging/release.js|WaffleNavHost": 2,
   "shell/project-io-staging/window-commands.js|WaffleProjectWindowClient": 1,
   "shell/ui/commit-graph.js|document": 2,
   "shell/ui/commit-graph.js|getComputedStyle": 1,
