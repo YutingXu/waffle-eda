@@ -3,7 +3,7 @@
 // stacked traces, track ends in bend zones, bend-to-rigid transition, stiffener gap,
 // overlapping bend zones, bend lines that cannot fold, and coverlay webs.
 const assert=require("node:assert/strict");
-for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings","polygon-pour","waivers","drc-waivers"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const TYPES=["flexRouting","flexBuild"];
 
@@ -235,6 +235,14 @@ const ids=list=>[...new Set(list.map(v=>v.id))].sort();
   const apart=stacks(board(4));assert.equal(apart.length,1);assert.match(apart[0].detail,/not neighbours in the rigid part; it has 2 copper layers between them/);
   const thick=board(2);thick.stackup.layers.find(l=>l.type==="Dielectric").thickness=1.04;
   assert.match(stacks(thick)[0].detail,/the flex has 50 µm between these layers and the rigid part 1040 µm/);
+  // A waiver of one stack fault covers neither a worse one nor the other kind.
+  {
+    const W=globalThis.WaffleDRCWaivers,active=()=>W.split(thick,stacks(thick)).active.length;
+    const at=mm=>{thick.stackup=A.clone(thick.stackup);thick.stackup.layers.find(l=>l.type==="Dielectric").thickness=mm;return stacks(thick)[0].detail;};
+    W.add(thick,stacks(thick)[0],{note:"agreed"});assert.equal(active(),0);
+    assert.match(at(.9),/part 900/);assert.equal(active(),0,"closer to equal");assert.match(at(1.5),/part 1500/);assert.equal(active(),1,"worse");at(1.04);assert.equal(active(),0);
+    thick.stackup=board(4).stackup;assert.match(stacks(thick)[0].detail,/not neighbours/);assert.equal(active(),1,"the other kind");
+  }
 }
 {
   // A part across the border of a rigid and a flex region; beside it, and over two flex regions, none.

@@ -226,6 +226,7 @@ globalThis.WaffleFlexDRC = (() => {
   function build(doc, defs, R, api) {
     const {first, flag, pairs} = api, G = RF().geometry, r = first("flexBuild", {net:"", span:[0, 127]});
     if (!r) return;
+    if (api.coverlayLeft) return coverlay(doc, defs, R, api, r);
     const {bendLabel, nearestSpot} = RF(), rigid = R.regions.filter(g => !g.flex), cutouts = R.bends.length ? RF().cutouts(doc) : [];
     const warning = {severity:"warning", warning:true};
     for (const b of R.bends) {
@@ -266,21 +267,26 @@ globalThis.WaffleFlexDRC = (() => {
           if (!there || !copper && Math.abs(thick(there) - thick(own)) <= Math.max(0.01, 0.1 * thick(own))) continue;
           const pair = ends.map(named).join(" and ");
           told.add(pairKey);
-          flag(r, {id:R.saved([g.id])[0], check:"stackup", also:R.saved([s.id]), place:g.stack + "|" + pairKey, title:"Stack " + g.stackName + ": " + pair,
+          flag(r, {id:R.saved([g.id])[0], check:"stackup", also:R.saved([s.id]), place:[copper ? "copper" : "gap", g.stack, pairKey].join("|"), title:"Stack " + g.stackName + ": " + pair,
             detail:"Warning: " + (copper ? "these layers are not neighbours in the rigid part; it has " + copper + " copper layer" + (copper === 1 ? "" : "s") + " between them. Give the flex neighbouring layers" :
-              "the flex has " + (thick(own) * 1000).toFixed(0) + " µm between these layers and the rigid part " + (thick(there) * 1000).toFixed(0) + " µm. Make them equal"), at:g.points[0], ...warning});
+              "the flex has " + (thick(own) * 1000).toFixed(0) + " µm between these layers and the rigid part " + (thick(there) * 1000).toFixed(0) + " µm. Make them equal"), at:g.points[0], ...warning,
+            measured:copper ? {actual:copper, required:0, limit:"max", unit:"layers"} : {actual:Math.abs(thick(there) - thick(own)), required:Math.max(0.01, 0.1 * thick(own)), limit:"max"}});
           break;
         }
       }
     }
-    // What the openings leave of the coverlay, and the webs between them.
+    coverlay(doc, defs, R, api, r);
+  }
+  // What the openings leave of the coverlay, and the webs between them.
+  function coverlay(doc, defs, R, api, r) {
+    const {flag, pairs} = api, G = RF().geometry, warning = {severity:"warning", warning:true};
     for (const side of ["Top", "Bottom"]) {
       const all = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion});
-      if (all.length) for (const g of R.regions) {
+      if (all.length && api.coverlayLeft !== false) for (const g of R.regions) {
         const left = g.coverlay[side] ? RF().bareCoverlay(g, all) : null, percent = Math.round(left * 100);
         if (left != null) flag(r, {id:R.saved([g.id])[0], check:"coverlay", place:g.id + "|" + side, measured:{actual:percent, required:25, limit:"min", unit:"%"}, title:"Coverlay on " + g.name + " (" + side + ")", detail:"Warning: the openings leave " + percent + "% of the coverlay; make the shapes on the solder mask layer or the pads smaller, or take the coverlay out of the region's stack", at:g.points[0], ...warning});
       }
-      if (!(r.minWeb > 0)) continue;
+      if (!(r.minWeb > 0) || api.coverlayLeft) continue;
       const open = all.filter(o => o.region.flex).map((o, k) => ({...o, k, box:G.box(o.poly)})), twins = new Map();
       // Openings of one object and name are counted.
       for (const o of open) {const key = o.id + "|" + o.label, n = (twins.get(key) || 0) + 1; twins.set(key, n); o.place = o.label + (n > 1 ? "#" + n : "");}
@@ -296,7 +302,8 @@ globalThis.WaffleFlexDRC = (() => {
   }
 
   // Called by WaffleRules.drc on a flex board with {model (its resolved regions), geo, active(type), first(type, o),
-  // flag(rule, v), paths (copperPaths), pairs, stackNets}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
+  // flag(rule, v), paths (copperPaths), pairs, stackNets, coverlayLeft}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
+  // coverlayLeft, of flexBuild: true checks only how much coverlay the openings leave, which takes every opening; false all but that.
   const drc = (doc, defs, {model:R, ...api}) => RF().indexed(() => {
     if (api.active("flexRouting")) routing(R, api);
     if (api.active("flexBuild")) build(doc, defs, R, api);

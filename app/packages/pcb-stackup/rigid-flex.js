@@ -1079,7 +1079,7 @@ globalThis.WaffleRigidFlex = (() => {
         // A bend zone narrower than the radius needs bends the board tighter than the radius entered.
         const held = turn ? Math.max(0, b.width / turn - g.thickness / 2) : Infinity, tight = g === reg && held + 1e-6 < b.radius, actual = g === reg ? Math.min(b.radius, held) : b.radius;
         if (actual + 1e-6 < need.radius) say(g, "radius", {title:bendLabel(b.name) + (tight ? " (" + b.width.toFixed(2) + " mm zone)" : "") + " in " + g.name + " (" + (b.dynamic ? "dynamic" : "static") + ", " + n + " layer" + (n === 1 ? "" : "s") + ", " + need.ratio + "x " + g.thickness.toFixed(3) + " mm)", what:"Inside bend radius", actual, required:need.radius, limit:"min", at});
-        if (b.dynamic && n > 2) say(g, "dynamic", {title:bendLabel(b.name) + " in " + g.name, detail:"Warning: dynamic flexing of " + n + " copper layers is not recommended (IPC-2223)", at, severity:"warning", warning:true});
+        if (b.dynamic && n > 2) say(g, "dynamic", {title:bendLabel(b.name) + " in " + g.name, detail:"Warning: dynamic flexing of " + n + " copper layers is not recommended (IPC-2223)", at, measured:{actual:n, required:2, limit:"max", unit:"layers"}, severity:"warning", warning:true});
       }
     }
     // Solid copper in flex.
