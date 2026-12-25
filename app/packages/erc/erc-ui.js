@@ -16,6 +16,7 @@ globalThis.WaffleERCUI = (() => {
     if (ctx.isCurrent?.() === false) return;
     const project = ctx.currentProject?.() || ctx.project;
     const host = globalThis.WaffleNavHost, live = host?.project?.() === project ? host : null;
+    ctx = {focusMoved: live?.watchFocus?.(), ...ctx};
     // The settings live in the rule book (project-rules.js, with the rules engine): load it first.
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => compile(ctx,calculationSnapshot), e => ctx.info?.(e.message));

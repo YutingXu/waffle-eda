@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
+const {waitUntil} = require("../support/page-checks.cjs");
 
 async function run(browser) {
   const page = await browser.newPage(), requested = new Set();
@@ -30,8 +31,8 @@ async function run(browser) {
     const palette = page.locator("#palette[open]");
     await palette.getByRole("combobox").fill("Start Macro Recording");
     await palette.getByText("Start Macro Recording", {exact:true}).first().click();
-    await page.waitForFunction(() => globalThis.WaffleMacros && WaffleButter.run("butter.macros.record-status")
-      .then(r => r.result.status === "recording"));
+    await waitUntil(page, async () => globalThis.WaffleMacros &&
+      (await WaffleButter.run("butter.macros.record-status")).result.status === "recording");
     const tracks = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && !i.locked)
       .slice(0, 3).map(i => ({id:i.id, width:i.width})));
     assert.equal(tracks.length, 3);

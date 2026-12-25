@@ -5,6 +5,7 @@ globalThis.WaffleHistoryEntry = (() => {
   let host = null, button = null, status = null, branch = "", dirty = false, refsTicket = 0, request = 0;
   function open(options = {}) {
     if (!host) return;
+    options = {...options, focusMoved: host.watchFocus()};
     const context = bound(), project = host.project(), session = host.fileSession?.(), mine = ++request;
     const current = () => mine === request && host.project() === project && session === host.fileSession?.() && sameBinding(context, bound());
     async function load() {

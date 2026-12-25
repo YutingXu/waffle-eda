@@ -9,7 +9,7 @@ module.exports = async function libraryPreview(browser) {
     await page.setContent('<main id="properties"></main>' +
       '<style>.cat-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
     for (const file of [
-      "shared/encoding-crypto/uuid-v7.js", "kernel/model/layers.js", "kernel/geometry/copper.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "packages/pcb-editing/pcb-appearance.js",
+      "shared/encoding-crypto/uuid-v7.js", "kernel/model/layers.js", "kernel/geometry/copper.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "shell/prefs-theme-i18n/theme.js", "packages/pcb-editing/pcb-appearance.js",
       "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
       "shell/prefs-theme-i18n/i18n.js", "shell/prefs-theme-i18n/i18n-core.js", // the rows' plural counts (WaffleLibrary's dependency in lazy.js)
       "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js",
@@ -31,7 +31,7 @@ module.exports = async function libraryPreview(browser) {
       }
       let project = original, revision = 0;
       const H = [], future = [], signals = new Map();
-      globalThis.WaffleNavHost = {on(type, fn) { signals.set(type, fn); return () => signals.delete(type); }};
+      globalThis.WaffleNavHost = {focusMoved: () => false, on(type, fn) { signals.set(type, fn); return () => signals.delete(type); }};
       const ctx = {currentProject: () => project, documentKind: () => "schematic", revision: () => revision, selection: () => [],
         edit(fn) { const mark = U.mark(project, {}); fn(); U.checkpoint(H, future, mark); U.touch(project); revision++; signals.get("change")?.(); }};
       const real = WaffleCanvas.preview, calls = [], frame = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);

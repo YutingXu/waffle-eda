@@ -59,7 +59,7 @@ globalThis.WaffleECOView = (() => {
     return A.bounds(pts.length?pts:[[item.x,item.y]]);
   }
   let pendingOpen=null;
-  async function open(ctx,o={}){
+  function open(ctx,o={}){
     if(o.settings&&globalThis.WaffleProjectWindowClient?.isMirror?.()){
       const client=globalThis.WaffleProjectWindowClient;
       if(typeof client.forward==="function"){
@@ -73,9 +73,8 @@ globalThis.WaffleECOView = (() => {
     const project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
     const directionInit=o.reverse||o.direction==="sch"?"sch":"pcb";
-    const K=await globalThis.WaffleLazy.need("WaffleUIKit");
     if(ctx.isCurrent?.()===false)return null;
-    if(o.settings)return mountECO(K,ctx,o,null);
+    if(o.settings)return globalThis.WaffleLazy.need("WaffleUIKit").then(()=>ctx.isCurrent?.()===false?null:mountECO(ctx,o));
     // A reopen hands its context to the live instance through onReuse; a build always uses its own.
     const handoff=pendingOpen={ctx,o};
     const opened=globalThis.WaffleShell.openTool({
@@ -95,7 +94,7 @@ globalThis.WaffleECOView = (() => {
       className:"ui-split-dialog eco-dialog",
       build(sctx){
         if(pendingOpen===handoff)pendingOpen=null;
-        return mountECO(K,ctx,o,sctx);
+        return mountECO(ctx,o,sctx);
       },
       onReuse(sctx,args){
         const cur=pendingOpen;
@@ -114,7 +113,8 @@ globalThis.WaffleECOView = (() => {
   let mountReuse=null,mountClose=null;
   // One build for two hosts: the tool surface (sctx: Update PCB / Update schematics) or a medium banded dialog
   // (Design › Sync settings…, which can dock to the side). Either shows the change list or the Sync settings page.
-  function mountECO(K,ctx,o={},sctx=null){
+  function mountECO(ctx,o={},sctx=null){
+    const K=globalThis.WaffleUIKit;
     const proj=()=>ctx.currentProject?.()||ctx.project;
     let project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return sctx?sctx.doc().createDocumentFragment():null;}
