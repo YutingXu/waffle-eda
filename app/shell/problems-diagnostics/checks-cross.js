@@ -209,13 +209,16 @@ globalThis.WaffleChecksCross = (() => {
     S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
+      reads: versionsOf,
       due(p) {
         return state.project !== p || state.versions == null || state.versions !== versionsOf(p) || state.disk !== diskVersion();
       },
       *start(p) {
         while (h.drag?.()?.before) yield S.WAIT;
-        const revision = h.revision?.(), versions = versionsOf(p), disk = diskVersion();
-        const current = () => h.project?.() === p && h.revision?.() === revision && diskVersion() === disk && !h.drag?.()?.before;
+        const versions = versionsOf(p), disk = diskVersion();
+        // (No check here reads poured copper: a refill that lands leaves the pass standing, if the journal shows what it read.)
+        const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
+        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk && !h.drag?.()?.before;
         const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
         const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
         try {
