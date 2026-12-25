@@ -138,6 +138,9 @@ globalThis.WaffleInsightsUI = (() => {
       delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
       enabled: () => enabled,
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
+      // What a pass compares before it publishes, or a kept pass would end for nothing and no other be planned: a
+      // sheet's its stamp and the disk's count, a board's the full revision, which every refill moves (null).
+      reads(d) { const stamp = workerSchematic(d) ? stampOf(d) : null; return stamp && stamp + G.WaffleUndoStore.reconciledVersion(); },
       // Heavy checks an Efficiency-mode pass skipped are owed (the engine's state, which a replan keeps):
       // a pass is due for them when heavy checks may run, the delayed heavy pass (o.heavy) or any pass
       // outside Efficiency mode (turning it off cancels that delayed pass, and the stamp is unchanged).
@@ -160,8 +163,9 @@ globalThis.WaffleInsightsUI = (() => {
     if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
     const remote = workerSchematic(d), U = G.WaffleUndoStore;
     const opts = {skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
-    const project = host.project(), initialStamp = stampOf(d), revision = host.revision?.(), disk = U?.reconciledVersion?.();
-    const isCurrent = () => host.project() === project && host.doc() === d && host.revision?.() === revision &&
+    const project = host.project(), initialStamp = stampOf(d), disk = U?.reconciledVersion?.();
+    const sameRevision = G.WaffleProjectSession.holdRevision(host, remote && initialStamp != null);
+    const isCurrent = () => host.project() === project && host.doc() === d && sameRevision() &&
       U?.reconciledVersion?.() === disk;
     let background;
     if (remote) {
@@ -220,10 +224,12 @@ globalThis.WaffleInsightsUI = (() => {
     }
     if (remote) {
       if (!isCurrent()) return;
+      // An edit that a refill's record brought in has moved the stamp, and is not planned yet.
+      if (initialStamp != null && stampOf(d) !== initialStamp) { queueMicrotask(() => schedule({now:true})); return; }
       const insights = background?.insights.map(({fix, ...ins}) => {
         if (fix) {
           ins.fix = E().check(ins.check)?.restoreFix(fix);
-          workerFixes.set(ins, {project, d, revision, disk});
+          workerFixes.set(ins, {isCurrent, stamp:initialStamp});
         }
         return ins;
       }) || [];
@@ -589,8 +595,7 @@ globalThis.WaffleInsightsUI = (() => {
   }
   function applyFix(ins) {
     const pass = workerFixes.get(ins);
-    if (pass && (host.project() !== pass.project || host.doc() !== pass.d || host.revision?.() !== pass.revision ||
-        G.WaffleUndoStore?.reconciledVersion?.() !== pass.disk || host.drag?.()?.before)) {
+    if (pass && (!pass.isCurrent() || pass.stamp != null && stampOf(host.doc()) !== pass.stamp || host.drag?.()?.before)) {
       host.info?.(t("insights.ui.fix_stale")); schedule({now:true, force:true}); return;
     }
     const label = ins.fix.label;
