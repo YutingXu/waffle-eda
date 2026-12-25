@@ -131,6 +131,7 @@ globalThis.WaffleKiCadImport = (() => {
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
     "property", "fp_text", "tags", "descr", "attr", "placed", "locked", "net_tie_pad_groups"]);
+  const FP_FIELDS = {__proto__: null, reference: "Reference", value: "Value"};
   const SCHEMATIC_KINDS = new Map(Object.entries({symbol: "part", wire: "wire", bus: "bus", junction: "junction", no_connect: "noerc", bus_entry: "busentry",
     label: "netlabel", global_label: "offsheet", hierarchical_label: "port", text: "label", text_box: "textframe", polyline: "graphic", rectangle: "graphic",
     circle: "graphic", arc: "graphic", bezier: "graphic", sheet: "sheetsymbol", image: "image", netclass_flag: "directive", directive_label: "directive",
@@ -682,18 +683,15 @@ globalThis.WaffleKiCadImport = (() => {
       // reads the same (a turn added or taken off is rounded back to the source's digits).
       const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
-      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
-      if (lockedOf(fp)) item.locked = true;
+      const pathV = val(fp, "path"), identity = sourceIdentity(fp, pathV);
+      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp), ...identity};
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
-      const pathV = val(fp, "path");
-      const identity = sourceIdentity(fp, pathV);
-      Object.assign(item, identity);
       item.link = pathV ? linkOf(String(pathV).split("/").filter(Boolean).pop()) : identity.kicadSourceId ? "kicad-footprint-" + identity.kicadSourceId : A.id();
       if (pathV) item.kicadPath = String(pathV);
       const fields = F().dict();
       for (const p of all(fp, "property")) fields[p[1]] = p;
-      for (const p of all(fp, "fp_text")) if (p[1] === "reference" || p[1] === "value") fields[p[1] === "reference" ? "Reference" : "Value"] = ["property", ...p.slice(1)];
+      for (const p of all(fp, "fp_text")) if (FP_FIELDS[p[1]]) fields[FP_FIELDS[p[1]]] = ["property", ...p.slice(1)];
       const refN = fields.Reference, valN = fields.Value;
       item.ref = String(refN?.[2] ?? "");
       item.value = String(valN?.[2] ?? "");
@@ -782,7 +780,7 @@ globalThis.WaffleKiCadImport = (() => {
           } else if (FOOTPRINT_GRAPHIC.test(k[0]) || k[0] === "fp_text_box" || k[0] === "dimension" || k[0] === "fp_text" && k[1] === "user") {
             audit.record(k[0] === "dimension" ? "dimension" : k[0].includes("text") ? "label" : "graphic", "dropped", k, null, "The footprint drawing has no supported geometry, text or layer.");
           } else if (k[0] === "fp_text" || k[0] === "property") {
-            const field = k[0] === "property" ? k[1] : k[1] === "reference" ? "Reference" : k[1] === "value" ? "Value" : "";
+            const field = k[0] === "property" ? k[1] : FP_FIELDS[k[1]];
             if (field === "Reference" || field === "Value") {
               const label=fieldLabels.get(field==="Reference"?"ref":"value");
               const reason=libraryFootprint?"A library footprint holds no designator or value position.":!label?"The field text is retained, but its placement or layer could not be read.":
@@ -862,9 +860,7 @@ globalThis.WaffleKiCadImport = (() => {
         doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", ...path, layer: l, width: sizeOf(k, "width", .25), net, ...lockFields(k)}, opening));
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
-        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: sizeOf(k, "size", .6), drill: sizeOf(k, "drill", .3), layer: "Multi", net};
-        if (lockedOf(k)) v.locked = true;
-        Object.assign(v, sourceIdentity(k));
+        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: sizeOf(k, "size", .6), drill: sizeOf(k, "drill", .3), layer: "Multi", net, ...lockFields(k), ...sourceIdentity(k)};
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
         const through = [a, b].includes("Top") && [a, b].includes("Bottom");
         if (isCopper(a) && isCopper(b) && !through) { v.fromLayer = a; v.toLayer = b; }
@@ -1298,11 +1294,9 @@ globalThis.WaffleKiCadImport = (() => {
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: "direct", pourOverSameNet: true,
-        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
-      Object.assign(item, sourceIdentity(k));
-      if (lockedOf(k)) item.locked = true;
-      // KiCad fills at the larger of the zone's clearance and the rules'.
-      if (clearance >= 0) Object.assign(item, {clearance, clearanceMode: "minimum"});
+        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid", ...sourceIdentity(k), ...lockFields(k),
+        // KiCad fills at the larger of the zone's clearance and the rules'.
+        ...(clearance >= 0 ? {clearance, clearanceMode: "minimum"} : {})};
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
       // narrower survives and convex corners round to that radius: Remove Necks at that width.
       const minWidth = num(val(k, "min_thickness"), NaN);
