@@ -156,6 +156,13 @@ for (const [name, core] of cores) withCore(core, () => {
     near(within(of(b, "plane"), flex), 0, 1e-9, name + ": a plane ends with its layer");
     assert.ok(area(of(b, "plane")) > 1190);
   }
+  // ---- a one-layer flex is a substack over the whole board: the layers of the main stack it lacks are nowhere
+  for (const fields of [{}, {boardClearance: .5}]) {
+    const b = board([pour("top", "Top", fields), pour("in", "Inner 1", fields), pour("low", "Bottom", fields)], {lines: [], holds: ["Inner 1"]});
+    assert.ok(Object.values(fill(b).stats.polygons).every(s => !s.warning));
+    assert.deepEqual([of(b, "top"), of(b, "low"), stale(b)], [[], [], []], name + ": no copper on layers the board is not made with");
+    near(area(of(b, "in")), 56 * 36, .02, name + ": and all of it on its one layer");
+  }
   // ---- an outline made larger on every side after the split: the regions follow it, and the copper follows them.
   //      Regions that overlap stay as they are stored: what is in no region is then a ring around them
   for (const twice of [false, true]) {
@@ -406,6 +413,31 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
     assert.ok(WafflePanel.step(p, panel, {components: false, format: "glb"}).data.length, what);
     const read = WaffleSTEPImport.tessellate(WafflePanel.step(p, panel, {components: false}).data);
     assert.ok(read.parts.length && !read.notes?.length, what + ": " + read.notes);
+  }
+  // Boards made with a substack alone, such as a one-layer flex: the frame has that stack, and a board turned over stays
+  // in its plane. A rigid board beside one keeps its own stack, whichever comes first.
+  for (const [holds, mirrored] of [[["Inner 1"], false], [["Inner 1"], true], [["Inner 1", "Inner 2"], false], [["Inner 1", "Inner 2"], true]]) {
+    const b = make("Tail", all, {holds, lines: []}), preset = WafflePanel.PRESETS.find(q => q.id === "flex-frame");
+    const panel = WafflePanel.normalize({...WafflePanel.applyPreset(WafflePanel.create(b.p, {board: b.d.id}).panel, preset.id), rows: 1, cols: 2, cells: {"0,1": {mirror: mirrored}}}), doc = {...WafflePanel.create(b.p, {board: b.d.id}), panel};
+    RF.addStiffener(b.d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)}); b.p.documents.push(doc);
+    const input = WafflePanel.stepInput(b.p, doc, {copper: true, components: false}), solids = (p, d) => WaffleSTEP.model(p, d, {copper: true, components: false}), what = holds.join(", ") + (mirrored ? ", mirrored" : "");
+    const own = solids(b.p, b.d), flat = solids(input.project, input.doc), heights = (m, kind) => [...new Set((kind ? m.layers.filter(l => l.kind === kind).flatMap(l => l.prisms) : m.board.bodies.filter(q => !q.stiffener).map(q => q.prism)).map(q => q.z0.toFixed(5) + " " + q.z1.toFixed(5)))].sort();
+    assert.equal(flat.notes.some(n => /copper on one side only, so a mirrored copy/.test(n)), holds.length === 1 && mirrored, what);
+    if (holds.length === 1 && mirrored) continue; // no fab can make that one
+    assert.ok(flat.board.bodies.some(q => /^Panel frame/.test(q.name)), what);
+    assert.deepEqual(heights(flat), heights(own), what + ": the boards and the frame are one sheet");
+    assert.deepEqual(heights(flat, "copper"), heights(own, "copper"), what + ": with its copper");
+    assert.ok(!flat.notes.some(n => /different layer stacks/.test(n)), what + ": " + flat.notes);
+  }
+  for (const order of [0, 1]) {
+    const boards = [make("Tail", ["Inner 1"], {holds: ["Inner 1"], lines: []}), make("Plain", ["Top", "Bottom"], {lines: [], flexAt: []})], [first, second] = order ? boards.reverse() : boards;
+    first.d.stackup.layers.find(l => l.type === "Dielectric").thickness += order ? .3 : 0; second.d.stackup.layers.find(l => l.type === "Dielectric").thickness += order ? 0 : .3;
+    for (const x of [first, second]) S.touch(x.d);
+    second.d.id = "second"; first.p.documents.push(second.d);
+    const panel = WafflePanel.create(first.p, {board: first.d.id, rows: 1, cols: 2, cells: {"0,1": {board: "second"}}}); first.p.documents.push(panel);
+    const input = WafflePanel.stepInput(first.p, panel, {}), {board: flat, notes} = WaffleSTEP.model(input.project, input.doc, {}), thick = m => m.bodies.map(q => q.prism.z1 - q.prism.z0), plain = [first, second][order ? 0 : 1];
+    near(Math.max(...thick(flat)), Math.max(...thick(WaffleSTEP.model(first.p, plain.d, {}).board)), 1e-6, "the rigid board has its own thickness");
+    assert.ok(!notes.some(n => /different layer stacks/.test(n)), notes.join(" "));
   }
   // Bends and stiffeners go with their boards.
   const b = flex(), panel = WafflePanel.create(b.p, {board: b.d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}});
