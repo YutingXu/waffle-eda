@@ -5,7 +5,7 @@
 // Run: scripts/test-jsc.sh insights-refill   (or node tests/checks/insights-refill.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const P = require("../support/app-source-paths.cjs"), timers = new Map(), jobs = new Map(), now = [], framed = [];
+const P = require("../support/app-source-paths.cjs"), timers = new Map(), jobs = new Map(), now = [], framed = [], doc = [];
 let serial = 0;
 const turn = (set => () => new Promise(resolve => set(resolve, 0)))(globalThis.setTimeout);
 globalThis.setTimeout = fn => { timers.set(++serial, fn); return serial; };
@@ -20,13 +20,13 @@ const page = {...element("document"), body, getElementById: () => null, querySel
 globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
 globalThis.innerWidth = globalThis.innerHeight = 800;
 const sheet = {kind: "schematic", id: "s", name: "Sheet", items: [{kind: "text", id: "a", text: "A", x: 0, y: 0}]};
-const board = {kind: "pcb", id: "b", name: "Board", items: [], pcbDrawing: {annotations: {}, pours: [], pourSignatures: {}}};
+const board = {kind: "pcb", id: "b", name: "Board", items: [{kind: "track", id: "t", layer: "Top", net: "A", width: 1, points: [[0, 0], [5, 0]]}], pcbDrawing: {annotations: {}, pours: [], pourSignatures: {}}};
 const project = {format: "atrium", name: "Refill", library: [], documents: [sheet, board]};
-let revision = 1, authored = 1, copper = 0, edits = 0, asked = 0, answer;
+let shown = sheet, revision = 1, authored = 1, copper = 0, edits = 0, asked = 0, answer;
 const said = [];
-globalThis.WaffleNavHost = {project: () => project, doc: () => sheet, panes: () => [], docById: id => project.documents.find(d => d.id === id), defs: () => new Map(), revision: () => revision, authoredRevision: () => authored,
+globalThis.WaffleNavHost = {project: () => project, doc: () => shown, panes: () => [], docById: id => project.documents.find(d => d.id === id), defs: () => new Map(), revision: () => revision, authoredRevision: () => authored,
   invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info: text => said.push(text), edit() { edits++; return false; },
-  on(name, fn, o) { if (name === "change") (o?.frame ? framed : now).push(fn); },
+  on(name, fn, o) { if (name === "document") doc.push(fn); if (name === "change") (o?.frame ? framed : now).push(fn); },
   stageEdit(phase, key, fn) { const job = {key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
 globalThis.WaffleDesignWorker = {run: () => { asked++; return new Promise(resolve => { answer = resolve; }); }};
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
@@ -85,5 +85,34 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(shows(), ["hidden 4"]);
   refill("hidden 5", false); fix();
   assert.equal(edits, 1); assert.equal(said.length, 2);
+
+  // A pass that began while an edit waited to be recorded: a refill makes its Fix out of date.
+  frame(); await settle(); reply("five"); await settle();
+  globalThis.WaffleUndoStore = {...U, projectDocumentVersions: () => null}; // (as the journal answers until then)
+  edit("six"); await settle(); globalThis.WaffleUndoStore = U;
+  reply("six"); await settle();
+  assert.deepEqual(shows(), ["six"]);
+  refill("hidden 6"); fix();
+  assert.equal(edits, 1); assert.equal(said.length, 3);
+
+  // The disk brings in a page that no sheet reads, unannounced, and copper lands: the pass would refuse its own result.
+  const page = {kind: "notebook", id: "n", name: "Page", items: []}; project.documents.push(page); edit("seven"); await settle(); reply("seven"); await settle();
+  asked = 0; edit("eight"); await settle(); assert.equal(asked, 1);
+  const disk = U.reconciledVersion(); U.reconcile(project, () => { page.name = "From disk"; }, {doc: page}); assert.notEqual(U.reconciledVersion(), disk);
+  refill(); frame(); await settle(); reply("eight"); await settle();
+  assert.deepEqual([asked, shows()], [2, ["eight"]], "asked again");
+
+  // A board's pass compares the full revision. A refill that moves it and leaves the journal nothing to record (it
+  // failed again on pours that are marked already) starts the pass again.
+  if (!WaffleInsights.enabledChecks("pcb").some(c => c.id === "creepage")) WaffleInsights.register({id: "creepage", kind: "pcb", severity: "tip", scope: "doc", title: "C", why: "", run: () => []});
+  shown = board; for (const f of doc) f(); await settle(); answer([]); await settle();
+  asked = 0; board.items[0].width = 2; edit("nine"); await settle(); assert.equal(asked, 1);
+  answer([]); await turn(); await turn(); assert.ok(jobs.has("insights:b"), "answered, and its next slice waits");
+  const count = U.documentVersions(board, project).pours;
+  revision++; U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); announce({source: "pours"}); frame(); await settle();
+  assert.equal(U.documentVersions(board, project).pours, count, "nothing was recorded");
+  answer([]); await settle();
+  assert.equal(asked, 2, "the board's pass started again"); assert.equal(UI.lastPass().docId, "b");
+  assert.ok(!WaffleChecks.scheduler.pending("insights", board));
   console.log("PASS a sheet's insights and their Fix stand over a refill and not over an edit it records");
 }, {exit: true});

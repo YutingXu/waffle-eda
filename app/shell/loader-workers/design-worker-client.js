@@ -9,19 +9,19 @@ globalThis.WaffleDesignWorker = (() => {
   const journal = () => G.WaffleUndoStore;
   // A journal record committed without an editor revision (Undo store sync, disk or peer) moves the mirror too.
   function position(host, epoch) {
-    const store = journal(), project = host.project();
-    return {project, revision:host.revision(), authored:G.WaffleProjectSession.authoredRevision(host), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), settled:store?.settledVersion?.(project), epoch};
+    const store = journal();
+    return {project:host.project(), ...G.WaffleProjectSession.designMark(host), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), epoch};
   }
-  // The requests whose readers use nothing of poured copper: a sheet's own (hierarchy, ERC, insights, Navigator, nets,
-  // connections) and the comparison of the sheets with a board. They go on over a refill that lands, and read a mirror
-  // that is behind in copper alone, when the journal proves that only copper changed: its settled count stands, and so
-  // does the authored revision. A refill can do more and say nothing of it (an imported pour's hatch tracks leave the
+  // The requests whose readers use nothing of poured copper: a sheet's own and the comparison of the sheets with a board
+  // (tests/workers/design-worker-packed.cjs asks each of a board that notes who reads its copper). They go on over a
+  // refill that lands, unless their caller follows the revision itself (Navigator, nets, connections: isCurrent), and
+  // read a mirror that is behind in copper alone, when the journal proves that only copper changed: its settled count
+  // stands, and so does the authored revision. A refill can do more and say nothing of it (an imported pour's hatch tracks leave the
   // board's objects): until the journal has recorded it nothing is proved, and the full revision counts. Any other request
   // (Query, Find, creepage) may meet a poured region, and reads the design with its copper as it is now.
   const readsCopper = operation => !operation.startsWith("schematic-") && operation !== "eco-compare";
   function same(a,b,copper=true) {
-    return a && a.project === b.project && (a.revision === b.revision ||
-      !copper && a.settled != null && a.settled === b.settled && a.authored === b.authored) && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
+    return a && a.project === b.project && (a.revision === b.revision || !copper && G.WaffleProjectSession.sameDesign(a,b)) && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
   }
   function* rows(type, values, index) {
     for (let at=0; at<values.length; at+=batchSize) yield {type,index,rows:values.slice(at,at+batchSize)};
@@ -352,5 +352,5 @@ globalThis.WaffleDesignWorker = (() => {
     if (!host) return;
     clients.get(host)?.cancelWarm();
   }
-  return Object.freeze({run,warm,cancelWarm});
+  return Object.freeze({run,warm,cancelWarm,readsCopper});
 })();

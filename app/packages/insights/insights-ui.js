@@ -138,8 +138,9 @@ globalThis.WaffleInsightsUI = (() => {
       delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
       enabled: () => enabled,
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
-      // (A board's insights read its copper: a refill starts them again.)
-      reads: d => workerSchematic(d) ? stampOf(d) : null,
+      // What a pass compares before it publishes, or a kept pass would end for nothing and no other be planned: a
+      // sheet's its stamp and the disk's count, a board's the full revision, which every refill moves (null).
+      reads(d) { const stamp = workerSchematic(d) ? stampOf(d) : null; return stamp && stamp + G.WaffleUndoStore.reconciledVersion(); },
       // Heavy checks an Efficiency-mode pass skipped are owed (the engine's state, which a replan keeps):
       // a pass is due for them when heavy checks may run, the delayed heavy pass (o.heavy) or any pass
       // outside Efficiency mode (turning it off cancels that delayed pass, and the stamp is unchanged).
@@ -163,10 +164,8 @@ globalThis.WaffleInsightsUI = (() => {
     const remote = workerSchematic(d), U = G.WaffleUndoStore;
     const opts = {skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
     const project = host.project(), initialStamp = stampOf(d), disk = U?.reconciledVersion?.();
-    // A sheet's insights stand over a refill that lands, if the journal showed what they read.
-    const revisionNow = () => remote && initialStamp != null ? G.WaffleProjectSession.authoredRevision(host) : host.revision?.();
-    const revision = revisionNow();
-    const isCurrent = () => host.project() === project && host.doc() === d && revisionNow() === revision &&
+    const sameRevision = G.WaffleProjectSession.holdRevision(host, remote && initialStamp != null);
+    const isCurrent = () => host.project() === project && host.doc() === d && sameRevision() &&
       U?.reconciledVersion?.() === disk;
     let background;
     if (remote) {

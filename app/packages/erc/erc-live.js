@@ -9,7 +9,7 @@
 // no red while wiring); a finding the last Compile reported keeps its configured severity. Preferences › Design checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
 globalThis.WaffleERCLive = (() => {
-  const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {scheduler} = K, {fromERC, keyOf, named} = G.WaffleERCFindings, {authoredRevision} = G.WaffleProjectSession, now = () => G.performance?.now?.() ?? Date.now();
+  const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {scheduler} = K, {fromERC, keyOf, named} = G.WaffleERCFindings, {holdRevision} = G.WaffleProjectSession, now = () => G.performance?.now?.() ?? Date.now();
   const t = G.WaffleI18n.define({
     "checks.pref.live": "Live checking",
     "checks.pref.live_severity": "Live schematic severities",
@@ -130,7 +130,7 @@ globalThis.WaffleERCLive = (() => {
         const t0 = now(), store = U(), worker = editor();
         if (!worker && store?.unrecorded?.()) store.sync?.(p);
         const versions = versionsOf(p); // what this pass reads
-        const journal = store?.outer?.(), revision = h.revision?.(), authored = authoredRevision(h);
+        const journal = store?.outer?.(), revision = h.revision?.(), sameRevision = holdRevision(h, versions != null);
         const retry = () => { queueMicrotask(() => {if (h.project?.() === p) scheduler.plan("erc");}); };
         if (worker ? !G.WaffleLiveSchematic : !G.WaffleERC) return retry(); // due() loads it
         planned = {project:p, versions};
@@ -151,7 +151,7 @@ globalThis.WaffleERCLive = (() => {
           for (;;) {
             while (h.drag?.()?.before) yield scheduler.WAIT;
             if (h.project?.() !== p) return;
-            if (journal !== store?.outer?.() || authored !== authoredRevision(h)) return retry();
+            if (journal !== store?.outer?.() || !sameRevision()) return retry();
             const step = it.next();
             if (step.done) {result = step.value; break;}
             yield;
@@ -162,9 +162,8 @@ globalThis.WaffleERCLive = (() => {
         const current = versionsOf(p);
         // The edit journal can settle while the worker runs. A certified input
         // must still match, and a newer calculation snapshot needs a new pass.
-        // (Copper that landed meanwhile moves the revision only. Without versions nothing shows that it was no more.)
-        if ((versions == null ? revision !== h.revision?.() : authored !== authoredRevision(h) || versions !== current) ||
-            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, h.revision?.()) || 0)) return retry();
+        if (!sameRevision() || versions != null && versions !== current ||
+            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, h.revision?.()) || 0)) return retry(); // (at the revision versionsOf asks for)
         if (!worker && result.hierarchy) G.WaffleHierarchy.publish(p, result.hierarchy);
         planned = {project:p, versions:current};
         live.ms = Math.round((now() - t0) * 1000) / 1000;

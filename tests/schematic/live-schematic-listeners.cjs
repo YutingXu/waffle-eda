@@ -14,6 +14,7 @@ const host = {
 const emit = name => { for (const f of [...listeners.get(name) || []]) f(); };
 const counts = () => Object.fromEntries([...listeners].map(([name, set]) => [name, set.size]));
 globalThis.WaffleDesignWorker = {run: () => new Promise(() => {})};
+globalThis.WaffleUndoStore = {reconciledVersion: () => 0};
 const L = globalThis.WaffleLiveSchematic;
 // The suite is synchronous: each request stays pending (the worker never answers) or is superseded by the
 // next project, and only the listeners it leaves are checked.

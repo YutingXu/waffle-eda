@@ -206,10 +206,10 @@ globalThis.WaffleSyncStatus = (() => {
     if (!board || !sheets.length) return clear(board);
     const request = generation;
     const version = versions(board, project);
-    // The comparison reads no poured copper. (Without versions nothing shows that only copper landed.)
-    const revisionNow = () => version ? globalThis.WaffleProjectSession.authoredRevision(H) : H.revision?.(), revision = revisionNow();
+    // The comparison reads no poured copper.
+    const sameRevision = globalThis.WaffleProjectSession.holdRevision(H, !!version);
     const current = () => {
-      if (request !== generation || !visible() || H.project() !== project || revisionNow() !== revision || boardOf(project) !== board) return false;
+      if (request !== generation || !visible() || H.project() !== project || !sameRevision() || boardOf(project) !== board) return false;
       if (!version) return true;
       const now = versions(board, project);
       return now && now.seq === version.seq && now.outer === version.outer && now.library === version.library && now.project === version.project;

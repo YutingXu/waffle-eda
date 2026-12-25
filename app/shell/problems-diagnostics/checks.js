@@ -446,7 +446,7 @@ globalThis.WaffleChecks = (() => {
     // (a folder records it first), so the versions decide, not the refill's word.
     const noteReads = (c, d) => { if (c.reads) c.noted.set(d, c.reads(d)); };
     function unmoved(c, o) {
-      if (!c.reads || c.enabled && !c.enabled()) return false;
+      if (!c.reads) return false;
       try {
         return (c.docs?.() || []).every(d => {
           const was = c.noted.get(d);
@@ -623,9 +623,9 @@ globalThis.WaffleChecks = (() => {
       // (In a task of its own, a failure is reported as a listener's is, not thrown.)
       const planEdits = () => {
         if (!owed) return;
-        const refill = !edited && !replacementPlan;
+        const refill = !edited;
         owed = edited = false; sent = true;
-        try { const replaced = bindProject(); if (replaced) notifyDocument(true); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits, refill: refill && !replaced}); }
+        try { if (bindProject()) notifyDocument(true); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits, refill}); }
         catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", detail => {

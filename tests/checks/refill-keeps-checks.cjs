@@ -151,6 +151,39 @@ test("a pass whose inputs the journal could not show starts again", () => {
   }
 });
 
+test("a pass that ends before the frame that plans the refills shows and keeps nothing out of date", () => {
+  const read = U.projectDocumentVersions, one = U.documentVersions;
+  for (const known of [true, false]) {
+    const h = editor(); attachERC(h); let hide = !known;
+    globalThis.WaffleUndoStore = {...U, projectDocumentVersions: (...a) => hide ? null : read(...a), documentVersions: (...a) => hide ? null : one(...a)};
+    try {
+      h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live"); hide = false;
+      h.refill({frame: false}); h.sheet.items.push(part(4)); U.touch(h.project); h.refill({folder: true, frame: false});
+      while (S.running("erc")) h.slice("erc:live");
+      assert.ok(!shown().some(text => text.includes("R3")), "known: " + known);
+      h.frame(); h.finish("erc:live"); upToDate(h, "known: " + known);
+    } finally { globalThis.WaffleUndoStore = U; }
+  }
+});
+
+test("a pass that began after its edit was recorded goes on, though the edit was planned before that", () => {
+  const h = editor(); attachERC(h);
+  h.edit(() => h.sheet.items.push(part(3)), {record: false}); U.sync(h.project); h.slice("erc:live");
+  h.refill(); h.refill(); h.finish("erc:live");
+  assert.equal(passes, 1); upToDate(h, "after the refills");
+});
+
+test("calculations that follow a refill with the same results leave the pass as it is", () => {
+  const h = editor(); attachERC(h);
+  const had = globalThis.WaffleCalculations, at = revision => revision === S.host().revision() ? 1 : 0;
+  globalThis.WaffleCalculations = {...had, generationOf: (p, revision) => at(revision), knownSnapshot: (p, revision) => ({revision, generation: at(revision), records: []})};
+  try {
+    h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live"); assert.ok(S.running("erc"));
+    h.refill(); h.finish("erc:live");
+    assert.equal(passes, 1); upToDate(h, "after the refill");
+  } finally { if (had) globalThis.WaffleCalculations = had; else delete globalThis.WaffleCalculations; }
+});
+
 test("an announced edit is never taken for a refill, whatever the client says it reads", () => {
   for (const order of ["edit, refill", "refill, edit"]) {
     const h = editor(); let starts = 0, done = false;
@@ -207,6 +240,16 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(plans, hidden ? 2 : 1, hidden ? "the hidden edit is compared" : "the comparison goes on");
       assert.match(missing(), hidden ? RegExp("R" + unseen) : /R3/);
     }
+    // The same for a comparison that began while the journal could not show what it read.
+    h.edit(() => h.sheet.items.push(part(9)));
+    globalThis.WaffleUndoStore = {...U, projectDocumentVersions: () => null, documentVersions: () => null};
+    S.plan("cross", {now: true}); h.slice("cross:live"); await turn();
+    globalThis.WaffleUndoStore = U;
+    h.refill({frame: false}); h.sheet.items.push(part(10)); U.touch(h.project); h.refill({folder: true, frame: false});
+    await settle(h);
+    assert.doesNotMatch(missing(), /R9/);
+    S.plan("cross", {now: true}); await settle(h);
+    assert.match(missing(), /R9.*R10/);
   } finally { globalThis.WaffleECO = engine; S.reset(); U.reset(); }
   console.log(passed + 1 + " refill tests passed");
 }, {exit: true});

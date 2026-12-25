@@ -217,8 +217,8 @@ globalThis.WaffleChecksCross = (() => {
         while (h.drag?.()?.before) yield S.WAIT;
         const versions = versionsOf(p), disk = diskVersion();
         // (No check here reads poured copper: a refill that lands leaves the pass standing, if the journal shows what it read.)
-        const revisionNow = () => versions == null ? h.revision?.() : G.WaffleProjectSession.authoredRevision(h), revision = revisionNow();
-        const current = () => h.project?.() === p && revisionNow() === revision && diskVersion() === disk && !h.drag?.()?.before;
+        const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
+        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk && !h.drag?.()?.before;
         const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
         const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
         try {
