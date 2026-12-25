@@ -1,48 +1,133 @@
 "use strict";
-// What ran: a span for each job and each request in it, with its owner, its cause and how it ended. The last ended
-// jobs stay readable as text (tree). Names are the ids that code registers, so a trace holds nothing of a project.
-// The trace calls nothing and names no timer, worker or part of the page (tests/core/jobs.cjs).
-//   open(type, name, {owner, cause, parent}) -> id, count(id, name), close(id, outcome)
-//   tree(id) -> text, openSpans() -> [{id, type, name}], totals() -> {name: n}
+// What ran and what asked for it. A span is one command, edit, job, request, check or paint: its type and owner (ids
+// from code), a name, when it was asked for, began and ended, how, and the span that was running when it was asked
+// for (parent). So one edit is one tree, however late its work runs. Names are the ids that code registers: a trace
+// holds nothing of a project. The trace calls nothing but the work it is handed, and names no timer, worker or part
+// of the page (tests/core/jobs.cjs).
+//   open(type, name, {owner, cause, parent, queued, recorded}) -> id   start(id)  ready(id)  close(id, outcome)  count(id, name)
+//   run(id, fn, ...args)   fn's value; what fn asks for belongs to this span, and the page time it took is noted
+//   carry(fn) -> fn        the same function for a timer or a frame: what it asks for belongs to the present span
+//   tree(id?) -> text, spans() -> [plain spans], openSpans(), rows() -> [{type, owner, counts, wait, held, whole}]
+//   reset()   a new recording: forgets the rows, the spans that ended and those of the last one (recorded)
 globalThis.WaffleTrace = (() => {
-  const KEEP = 64;
-  const now = () => globalThis.performance?.now?.() ?? Date.now();
-  const open = new Map(), trees = new Map(), counted = new Map();
-  let last = 0;
-  const add = (map, name) => { map.set(name, (map.get(name) || 0) + 1); };
+  const KEEP = 2048, SAMPLES = 128, STEP = 8; // spans kept; samples a row keeps; ms from which one step is kept by itself
+  const all = new Map(), rows = new Map(), open = new Set();
+  let last = 0, current = 0;
+  function now() {
+    try {
+      const clock = globalThis.performance;
+      const value = clock && Object.hasOwn(clock, "__waffleDiagnosticsNow") ? Reflect.get(clock, "__waffleDiagnosticsNow")?.()
+        : clock?.now?.() ?? Date.now();
+      if (Number.isFinite(value) && value >= 0) return value;
+    } catch { /* no clock */ }
+    return NaN;
+  }
   // An app package is one plain word. A manifest's id (publisher.name) could be private, so it is not kept.
   const known = owner => /^[a-z0-9]+$/.test(owner) ? owner : "extension";
+  const range = () => ({samples: [], next: 0, max: null});
+  function sample(series, ms) {
+    if (!(ms >= 0)) return;
+    series.samples[series.next] = ms; series.next = (series.next + 1) % SAMPLES;
+    series.max = Math.max(series.max ?? 0, ms);
+  }
+  function rowOf(type, owner) {
+    const key = owner + "/" + type;
+    if (!rows.has(key)) rows.set(key, {type, owner, counts: {}, wait: range(), held: range(), whole: range()});
+    return rows.get(key);
+  }
+  const add = (counts, name) => { counts[name] = (counts[name] || 0) + 1; };
 
-  function count(id, name) {
-    add(counted, name);
-    const span = open.get(id);
-    if (span) add(span.counts, name);
+  function forget(kept) {
+    for (const id of all.keys()) { if (all.size <= kept) break; if (!open.has(id)) all.delete(id); }
+  }
+  function start(id) {
+    const span = all.get(id);
+    if (!span || span.phase !== "queued") return false;
+    span.phase = "running"; span.started = now();
+    add(span.row.counts, "started"); sample(span.row.wait, span.started - span.at);
+    return true;
+  }
+  function ready(id) {
+    const span = all.get(id);
+    if (!span || span.phase !== "running") return false;
+    span.phase = "ready";
+    add(span.row.counts, "ready"); sample(span.row.held, now() - span.started);
+    return true;
   }
   function close(id, outcome) {
-    const span = open.get(id);
-    if (!span) return;
+    const span = all.get(id);
+    if (!span || !open.delete(id)) return false;
     span.ended = now(); span.outcome = outcome;
-    open.delete(id); add(counted, span.type + " " + outcome);
-    if (!span.parent) for (const old of trees.keys()) { if (trees.size <= KEEP) break; if (!open.has(old)) trees.delete(old); }
+    const {row} = span; add(row.counts, outcome);
+    if (span.phase === "queued") sample(row.wait, span.ended - span.at);
+    if (span.phase === "running") sample(row.held, span.ended - span.started);
+    sample(row.whole, span.ended - span.at);
+    span.phase = "ended";
+    if (all.size > 2 * KEEP) forget(KEEP); // in batches: one at a time costs more than the rest of a span
+    return true;
   }
-  const ms = (from, until) => Math.round(until - from) + " ms";
-  function text(span, indent) {
-    const who = [span.owner, span.cause].filter(Boolean).join(", ");
-    const line = [span.type + " " + span.name + (who ? " (" + who + ")" : ""), span.outcome || "open",
-      ...(span.ended ? [ms(span.at, span.ended)] : []), ...[...span.counts].map(([name, n]) => name + " " + n)].join(", ");
-    return [indent + line, ...span.children.map(child => text(child, indent + "  "))].join("\n");
+  function count(id, name) {
+    const span = all.get(id);
+    if (span) { add(span.counts, name); add(span.row.counts, name); }
+  }
+  function within(id, fn, args) {
+    const outer = current;
+    current = id;
+    try { return fn(...args); } finally { current = outer; }
+  }
+  function run(id, fn, ...args) {
+    const span = all.get(id), from = span && now();
+    try { return within(span ? id : current, fn, args); }
+    finally {
+      if (span) {
+        const ms = now() - from;
+        span.steps++; span.held += ms; span.longest = Math.max(span.longest, ms);
+        if (ms >= STEP && span.long.length < SAMPLES) span.long.push([from, ms]);
+      }
+    }
+  }
+  const round = ms => Math.round(ms) + " ms";
+  // One line for spans of the same kind that ended the same way, so a check of 200 steps is not 200 lines.
+  function lines(list, indent, under) {
+    const same = new Map();
+    for (const span of list) {
+      const who = [span.owner, span.cause].filter(Boolean).join(", ");
+      const what = span.type + (span.name ? " " + span.name : "") + (who ? " (" + who + ")" : ""), key = what + "/" + span.phase + span.outcome;
+      if (!same.has(key)) same.set(key, {what, spans: []});
+      same.get(key).spans.push(span);
+    }
+    return [...same.values()].flatMap(({what, spans}) => {
+      const [span] = spans, sum = field => spans.reduce((n, s) => n + s[field], 0), counts = {}, steps = sum("steps");
+      for (const s of spans) for (const [name, n] of Object.entries(s.counts)) counts[name] = (counts[name] || 0) + n;
+      const line = [what + (spans.length > 1 ? " x" + spans.length : ""), span.outcome || "open",
+        ...(span.ended ? [round(Math.max(...spans.map(s => s.ended - s.at)))] : []),
+        ...(steps ? ["held " + round(sum("held")) + (steps > spans.length ? " in " + steps + " steps, longest " + round(Math.max(...spans.map(s => s.longest))) : "")] : []),
+        ...Object.entries(counts).map(([name, n]) => name + " " + n)].join(", ");
+      return [indent + line, ...lines(spans.flatMap(s => under.get(s.id) || []), indent + "  ", under)];
+    });
+  }
+  function tree(id) {
+    const under = new Map();
+    for (const span of all.values()) { if (!under.has(span.parent)) under.set(span.parent, []); under.get(span.parent).push(span); }
+    const roots = id ? [all.get(id)].filter(Boolean) : [...all.values()].filter(s => !all.has(s.parent));
+    return lines(roots, "", under).join("\n");
   }
   return Object.freeze({
-    open(type, name, {owner, cause, parent} = {}) {
-      const above = open.get(parent) || null;
-      const span = {id: ++last, type, name, owner: owner ? known(owner) : above?.owner, cause, parent: above?.id, at: now(), ended: 0, outcome: "", counts: new Map(), children: []};
-      open.set(span.id, span); add(counted, type);
-      if (above) above.children.push(span); else trees.set(span.id, span);
+    open(type, name, {owner, cause, parent = current, queued = false, recorded = false} = {}) {
+      let above = all.get(parent);
+      // Work that asks for its own next step is one line of steps, not a stair.
+      if (above?.type === type && above.name === name && above.owner === owner) above = all.get(above.parent);
+      const at = now(), who = owner ? known(owner) : above?.owner;
+      const span = {id: ++last, type, name, owner: who, row: rowOf(type, who), cause, parent: above?.id || 0, phase: queued ? "queued" : "running",
+        at, started: queued ? 0 : at, ended: 0, outcome: "", recorded, steps: 0, held: 0, longest: 0, long: [], counts: {}};
+      all.set(span.id, span); open.add(span.id); add(span.row.counts, queued ? "queued" : "started");
       return span.id;
     },
-    count, close,
-    tree: id => trees.has(id) ? text(trees.get(id), "") : "",
-    openSpans: () => [...open.values()].map(({id, type, name}) => ({id, type, name})),
-    totals: () => Object.fromEntries(counted)
+    start, ready, close, count, run, tree,
+    carry: fn => { const id = current; return id ? (...args) => within(id, fn, args) : fn; },
+    get current() { return current; },
+    spans: () => [...all.values()].map(({row, ...s}) => s),
+    openSpans: () => [...open].map(id => all.get(id)).map(({id, type, name}) => ({id, type, name})),
+    rows: () => [...rows.values()], reset() { for (const id of open) if (all.get(id).recorded) open.delete(id); rows.clear(); forget(0); }
   });
 })();

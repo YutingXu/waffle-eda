@@ -407,6 +407,7 @@ globalThis.WaffleChecks = (() => {
     const clients = new Map();
     // edits: the number of edits seen (each task and timer notes it when it is made).
     let host = null, project = null, attached = false, edits = 0;
+    const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -477,7 +478,7 @@ globalThis.WaffleChecks = (() => {
           c.timer = null; workChanged(c);
           for (const d of docs) if (!wait || c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
         };
-        if (wait) { c.timer = {id:setTimeout(fire, wait), docs, edit:edits}; workChanged(c); } else fire();
+        if (wait) { c.timer = {id:setTimeout(carry(fire), wait), docs, edit:edits}; workChanged(c); } else fire();
         // Efficiency mode: the heavy pass after a quiet while, for a document still being checked or
         // one the client owes heavy work (c.owes); the timer goes once no document owes any (run()).
         if (c.heavy && efficient()) c.heavyTimer = setTimeout(() => {
@@ -500,10 +501,11 @@ globalThis.WaffleChecks = (() => {
       c.tasks.set(key, task);
       if (task !== prev) {
         const component = performanceComponent(c.id);
-        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check");
+        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check", c.id);
         workChanged(c);
       }
-      const run = deadline => {
+      const run = deadline => task.span ? task.span.turn(slice, deadline) : slice(deadline);
+      const slice = deadline => {
         if (c.tasks.get(key) !== task || task.token !== token) return; // superseded
         task.cancel = null;
         if (!visible()) { c.deferred.set(key, {task, phase}); return; }
@@ -619,9 +621,11 @@ globalThis.WaffleChecks = (() => {
       // edit (painted with it, not in a frame of their own). The edits made after it and before the next frame
       // are planned once, in that frame: one check request carries them all, and at most one leaves between two
       // frames.
-      let owed = false, sent = false, post = null, edited = false; // edited: an owed change is more than a landed refill
+      let owed = false, sent = false, post = null, edited = false, planner = null; // edited: an owed change is more than a landed refill
       // (In a task of its own, a failure is reported as a listener's is, not thrown.)
-      const planEdits = () => {
+      const planEdits = () => (planner || planNow)();
+      const planNow = () => {
+        planner = null;
         if (!owed) return;
         const refill = !edited;
         owed = edited = false; sent = true;
@@ -629,7 +633,7 @@ globalThis.WaffleChecks = (() => {
         catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", detail => {
-        edits++;
+        edits++; planner = carry(planNow);
         if (detail?.source !== "pours") edited = true;
         if (owed) return;
         owed = true;

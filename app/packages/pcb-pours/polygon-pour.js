@@ -10869,6 +10869,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
   }
   async function run(doc=live.host?.doc?.()){
+    const land=globalThis.WaffleDiagnostics?.performance?.carry(publishLiveCopper)??publishLiveCopper;
     if(storedReads.has(doc))await waitingReader(doc);
     const H=live.host;
     if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before){
@@ -10968,7 +10969,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(storedReads.has(doc))await waitingReader(doc);
         if(!still())return;
         const start=now();
-        publishLiveCopper(H,doc,()=>{
+        land(H,doc,()=>{
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});

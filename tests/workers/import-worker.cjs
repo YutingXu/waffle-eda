@@ -98,7 +98,7 @@ if (!isMainThread) {
     vm.runInContext(fileText("import-worker-client.js"),page);
     if (recording) {
       page.performance = performance;
-      for (const file of ["performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
+      for (const file of ["trace.js", "performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
     }
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
