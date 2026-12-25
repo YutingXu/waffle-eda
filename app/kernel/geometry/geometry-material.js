@@ -52,10 +52,18 @@ globalThis.WaffleGeometryMaterial = (() => {
   function places(R, {top, copper, substrate}) {
     if (!substrate || !R?.flexBoard) return null;
     const W = G.WaffleGeometry, up = (z0, z1) => [round(top - z1), round(top - z0)], stacks = new Map(), stackOf = new Map();
+    // The layers that make the body: the dielectrics, or in a stack without any, such as one copper layer between two
+    // coverlays, the films between its copper layers, else those under its copper, else those over it.
+    const baseOf = r => {
+      const d = r.layers.filter(l => l.type === "Dielectric"), cu = r.layers.filter(l => r.copper.includes(l.key));
+      if (d.length || !cu.length) return d;
+      const film = r.layers.filter(l => (l.type === "Coverlay" || l.type === "Adhesive") && l.z1 > l.z0), first = cu[0], last = cu.at(-1);
+      return [l => l.z0 >= first.z1 && l.z1 <= last.z0, l => l.z0 >= last.z1, l => l.z1 <= first.z0].map(at => film.filter(at)).find(list => list.length) || d;
+    };
     for (const r of R.regions) {
       let s = stacks.get(r.stack);
       if (!s) {
-        const main = r.stack === "main", d = r.layers.filter(l => l.type === "Dielectric");
+        const main = r.stack === "main", d = baseOf(r);
         const keys = main ? copper : new Map(r.layers.filter(l => r.copper.includes(l.key)).map(l => [l.key, up(l.z0, l.z1)]));
         const body = main ? substrate : d.length ? up(d[0].z0, d.at(-1).z1) : up(r.zTop, r.zBottom), all = [body, ...keys.values()].filter(Boolean);
         const order = [...keys.keys()], first = order[0], last = order.at(-1);

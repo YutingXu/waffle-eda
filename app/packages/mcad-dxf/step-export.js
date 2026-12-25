@@ -864,7 +864,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const lost = new Set(), tint = (z, prisms) => { if (z[2]) for (const p of prisms) p.cover = z[2]; return prisms; };
       const solids = (feature, area, cut, artwork) => places ? places.cut(area, heightOf).flatMap(({area, z}) => {
         if (!z) lost.add(feature);
-        return z ? tint(z, areaPrisms(area, cut, z, undefined, artwork)) : [];
+        return z ? tint(z, areaPrisms(area, cut, z.slice(0, 2), undefined, artwork)) : [];
       }) : tint(heightOf(main), areaPrisms(area, cut, zOf(main), undefined, artwork));
       const cut = kind === "copper" ? index : null, features = [];
       let signed = false;
@@ -917,7 +917,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         // Where a coverlay covers the copper its own openings show it (rigid-flex.js), not the solder mask film's.
         const height = foil(side), covered = s => !!s.regions?.[0].coverlay[side], under = s => covered(s) ? height(s) : null;
         const openings = coverlayOpenings && stacks.some(covered) ? () => coverlayOpenings(side).flatMap(({poly}) =>
-          places.cut(resolvedArea([polyLoop(poly)]), under).flatMap(({area, z}) => z ? areaPrisms(area, null, z, undefined, true) : [])) : null;
+          places.cut(resolvedArea([polyLoop(poly.map(up))]), under).flatMap(({area, z}) => z ? areaPrisms(area, null, z, undefined, true) : [])) : null;
         yield* add(side + " mask openings", side + " mask", "opening", side, COLORS.copper, openings ? s => covered(s) ? null : height(s) : height, !openings, openings);
       }
       if (datum.copper.size > 2) note(bare.length ? "Inner copper layers are exported only where they are the outside of a flex region." : "Inner copper layers are not exported.");

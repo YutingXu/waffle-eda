@@ -421,6 +421,20 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   const wide=open.flatMap(l=>l.prisms).map(q=>{const xs=q.loops[0].map(e=>e.a[0]);return [Math.min(...xs),Math.max(...xs)].map(v=>+v.toFixed(2));}).sort((a,b)=>a[0]-b[0]);
   assert.deepEqual(wide.at(-1),[28.9,31.1],"only the pad opens the coverlay");assert.equal(wide.length,2);
   assert.ok(open[0].prisms.some(q=>q.z1<1.5),"on the copper of the flex");
+  const middle=q=>{const ys=q.loops[0].map(e=>e.a[1]);return +((Math.min(...ys)+Math.max(...ys))/2).toFixed(2);};
+  assert.deepEqual(open.flatMap(l=>l.prisms).filter(q=>q.loops[0].some(e=>Math.abs(e.a[0]-31.1)<.01)).map(middle),[-10],"over its pad");
+  // Covered copper is one solid at the height of its layer, with the hole through it.
+  doc.items=[{id:"v",kind:"via",layer:"Multi",x:30,y:10,diameter:1,drill:.4}];
+  const model=S.model(p,doc,{}),{layers}=S.layersFor(p,doc,model,{copper:true,maskOpenings:true}),copper=layers.filter(l=>l.kind==="copper");
+  assert.ok(copper.some(l=>l.cover),"tinted by its coverlay");
+  assert.ok(copper.every(l=>l.prisms.length===1&&l.prisms.every(q=>q.loops.length===2&&q.z1>q.z0&&typeof q.z1==="number")),"one drilled solid on each face");
+  for(const part of S.mesh({board:{bodies:[]},parts:[],layers},{tolerance:.02,flatLayerCaps:true}).parts)assert.ok(part.positions.every(Number.isFinite),part.name);
+  // One copper layer between two coverlays, with no other base: it lies on the film below, and its pads open the one above.
+  const film=(type,thickness)=>({name:type,type,material:"Polyimide",thickness}),only=st.layers.find(K.isCopper);
+  doc.stackup=K.normalize({version:1,main:{name:"FPC",flex:true},layers:st.layers,substacks:[{id:"one",name:"One",flex:true,layers:[film("Coverlay",.025),film("Adhesive",.025),{...only,thickness:.035},film("Coverlay",.025)]}],regions:[{id:"r",name:"R",stack:"one",points:rect(0,40)}]});
+  doc.items=[smd("a",10)];
+  const thin=S.model(p,doc,{}),drawn=S.layersFor(p,doc,thin,{copper:true,maskOpenings:true}).layers,at=kind=>drawn.filter(l=>l.kind===kind).flatMap(l=>l.prisms.map(q=>[+q.z0.toFixed(4),+q.z1.toFixed(4)]));
+  assert.equal(at("opening").length,1);assert.equal(at("copper").length,1);assert.equal(+thin.board.z1.toFixed(4),at("copper")[0][0],"on the film");
 }
 
 // The writer keeps source comments out of copied bodies and preserves complex part order.
