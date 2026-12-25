@@ -1653,7 +1653,8 @@ globalThis.WaffleKiCadImport = (() => {
         }
         const def = entry.def, parameters = {};
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
-        const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle, ...sourceIdentity(k), kicadUuid: uuid};
+        const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle};
+        Object.assign(item, sourceIdentity(k), {kicadUuid: uuid});
         if (paths.length) item.kicadPaths = paths;
         if (mirrored) item.mirror = true;
         if (entry.parts > 1) { item.unit = clampUnit(instance?.unit ?? num(val(k, "unit"), 1), entry.parts); multiUnit = true; }
