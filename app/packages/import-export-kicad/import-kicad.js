@@ -1593,7 +1593,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (!instances.has(uuid)) instances.set(uuid, []);
       instances.get(uuid).push({below: path.slice(0, cut), reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1)});
     }
-    const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map();
+    const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map(), powerPins = new Map();
     let multiUnit = false;
     function readSheetItem(k, loss) {
       const head = k[0];
@@ -1620,7 +1620,8 @@ globalThis.WaffleKiCadImport = (() => {
         const value = String(fields.Value?.[2] ?? lp.Value ?? "");
         const frame = {x, y, angle, ...(mirrored ? {mirror: true} : {})};
         if (one(lib, "power") || ref.startsWith("#PWR")) {
-          const geo = symbolGeometry(lib), first = geo.symbol.pins[0];
+          if (!powerPins.has(lib)) powerPins.set(lib, symbolGeometry(lib).symbol.pins[0]);
+          const first = powerPins.get(lib);
           const pin = first ? A.world([first.x, first.y], frame) : [x, y];
           // The Value names the net since KiCad 8's format; before it, and without the power flag, a hidden pin does.
           const scope = one(lib, "power"), pinNet = first && A.implicitPowerNet(first), net = pinNet && (!scope || version < 20230221) ? pinNet : value;
@@ -1732,7 +1733,7 @@ globalThis.WaffleKiCadImport = (() => {
         if(!center || !(scale>0) || !encoded || encoded.length>7999900 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)){
           notes.add("Unsupported embedded image data or dimensions.");return;
         }
-        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),meta=WaffleSexpr.pngInfo(bytes);
+        const bytes=F().base64(encoded),meta=WaffleSexpr.pngInfo(bytes);
         if(!meta){notes.add("Unsupported embedded image encoding.");return;}
         const w=meta.width*25.4/meta.ppi*scale,h=meta.height*25.4/meta.ppi*scale;
         doc.items.push({id:A.id(),kind:"image",x:r4(center[0]-w/2),y:r4(center[1]-h/2),w:r4(w),h:r4(h),
@@ -1848,6 +1849,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad joins a hidden power-input pin to the global net of its name. A zero-length named wire on the
   // pin makes that connection explicit.
   function hiddenPowerWires(part, def) {
+    if (!def.symbol.pins.some(pin => A.implicitPowerNet(pin))) return [];
     const wires = new Map();
     for (const pin of A.pins(part, def, "schematic")) {
       const net = A.implicitPowerNet(pin), at = net && pin.at.map(r4);
@@ -1881,8 +1883,8 @@ globalThis.WaffleKiCadImport = (() => {
   function textVariables(doc, parts, defs, project) {
     const projectText = new Map(project ? [...Object.entries(project.variables), ["PROJECTNAME", project.name]] : []), used = projectReports.get(project)?.variables;
     const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
-    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), shapes = new Set();
-    const has = text => typeof text === "string" && text.includes("${"), drawn = def => [def?.footprint, def?.symbol].flatMap(art => art?.shapes || []);
+    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), drawings = new Set();
+    const has = text => typeof text === "string" && text.includes("${");
     const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
     function fill(text, part, {missing = unknown, live = false} = {}) {
       if (!has(text)) return text;
@@ -1912,9 +1914,13 @@ globalThis.WaffleKiCadImport = (() => {
       // Fields also hold paths (${KIPRJMOD}), which are not text to show.
       for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
       i.value = fill(i.value, i);
-      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !shapes.has(s)) {
-        shapes.add(s);
-        s.text = fill(s.text, i, {live: true});
+      const def = defs.get(i.def);
+      for (const art of [def?.footprint, def?.symbol]) if (art && !drawings.has(art)) {
+        drawings.add(art);
+        for (const s of art.shapes || []) if (has(s.text) && !drawings.has(s)) {
+          drawings.add(s);
+          s.text = fill(s.text, i, {live: true});
+        }
       }
     }
     if (unknown.size) doc.notes.push("Text variables without a value stay as written: " + named(unknown) + ".");

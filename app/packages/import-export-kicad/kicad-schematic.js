@@ -12,7 +12,7 @@ globalThis.WaffleKiCadSchematic = (() => {
   const stroke = width => KR.stroke(width, "default", {precision: 4});
   const effects = (size = 1.27, align = "", hide = false) => KR.effects({size, justify: align, hide, precision: 4});
   const property = (name, value, location, angle, size, hide, align = "") => KR.property(name, value, location, angle, size, hide, align);
-  const same = (a,b) => point(a) === point(b);
+  const same = (a,b) => rounded(a[0]) === rounded(b[0]) && rounded(a[1]) === rounded(b[1]);
 
   // KiCad refuses a sheet whose symbol names hold these characters.
   const symbolName = s => String(s).replace(/[\x00-\x20:\/\\"<>]/g, "_");
@@ -75,8 +75,8 @@ globalThis.WaffleKiCadSchematic = (() => {
     const at = (map, k, make) => map.get(k) ?? map.set(k, make()).get(k);
     // Each sheet's names, with the kinds of tag that write them and their nets; the nets each name is on, with the
     // number of placed sheets where it is; the sheets with a net label of a name; the sheet net of each pin; the net
-    // of each sheet entry whose wire has no name.
-    const sheets = new Map(), users = new Map(), labelled = new Map(), pins = new Map(), unnamed = new Map();
+    // of each sheet entry whose wire has no name; the sheets where one net has two names.
+    const sheets = new Map(), users = new Map(), labelled = new Map(), pins = new Map(), unnamed = new Map(), conflicts = new Set();
     for (const {doc, symbol} of compiled.instances) {
       const sheet = at(sheets, doc.id, () => ({doc, placed: 0, entries: new Set(), names: new Map(), written: new Map()}));
       sheet.placed++;
@@ -89,6 +89,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       if (type === "label" && !bus) at(labelled, name, () => new Set()).add(doc.id);
     }
     for (const n of compiled.nets) for (const {inst, net} of n.local) {
+      if (net.names.length > 1) conflicts.add(inst.doc.id);
       for (const s of net.sources) use(inst, s.name, s.type, n, false);
       for (const {i, pin} of net.pins) pins.set(inst.doc.id + "/" + i.id + "/" + pin.number, net);
       if (!net.sources.length) for (const {entry} of net.entries) at(unnamed, entry, () => n);
@@ -157,7 +158,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       const sheet = sheets.get(id), net = unnamed.get(entry);
       return net && sheet.doc.netNaming !== "kicad" && [...sheet.names.get(entry.name)?.nets || []].some(n => n !== net) ? {kind: "label", text: ownName(net)} : null;
     }
-    return {tags, hiddenPin, entryLabel};
+    return {tags, hiddenPin, entryLabel, conflicts};
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
@@ -241,7 +242,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       flags.push("(netclass_flag \"\" (length 2.54) (shape round) "+pos(p,0)+" "+effects(1.27,"left bottom")+" "+stamp(KR.keyOf(i,repeated)+"/netclass")+
         " (property \"Netclass\" "+q(i.netClass)+" (at "+point([p[0],p[1]-2.54])+" 0) "+effects(1.27,"left")+"))");
     };
-    const linked=new Map(),names=new Set(),bases=new Map();
+    const linked=new Map(),drawings=new Map(),bases=new Map();
     for(const board of project.documents.filter(d=>d.kind==="pcb"))
       for(const i of board.items.filter(i=>i.kind==="part"&&i.link)){
         const bd=defs.get(i.def);
@@ -345,13 +346,16 @@ globalThis.WaffleKiCadSchematic = (() => {
           // A variant drawn the same as one already written is that one: read back, its parts share a definition.
           // A numbered variant is placed as KiCad places an edited copy of a library symbol: (lib_name "<entry>")
           // (lib_id "Waffle:<name>"), so read back it keeps the definition's name.
-          const base=symbolName(def.name||"Symbol"),draw=name=>makeLibrary(symbolDef,name,local,pinPoints,report,passive,forcedMode,name===base?undefined:name);
-          entry=[...names].find(n=>(n===base||n.startsWith(base+"_"))&&lib.get(n)===draw(n));
-          if(!entry){entry=base;for(let n=2;names.has(entry);n++)entry=base+"_"+n;names.add(entry);lib.set(entry,draw(entry));}
+          const base=symbolName(def.name||"Symbol"),draw=name=>makeLibrary(symbolDef,name,local,pinPoints,report,passive,forcedMode,name===base?undefined:name),drawing=draw(base);
+          entry=drawings.get(drawing);
+          if(!entry){entry=base;for(let n=2;lib.has(entry);n++)entry=base+"_"+n;lib.set(entry,entry===base?drawing:draw(entry));drawings.set(drawing,entry);}
           entries.set(key,entry);bases.set(entry,base);
         }
-        const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
-        const fallback=(j)=>vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
+        const vertical=angle%180===90;
+        const fallback=j=>{
+          const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y];
+          return vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
+        };
         const textAt=(off,j)=>page(off?A.world(off,i):fallback(j));
         // A symbol read from KiCad keeps its own Footprint field, as Waffle's netlist and BOM read it, even where
         // the source board places another footprint; other parts name the footprint their linked board embeds.
@@ -480,14 +484,15 @@ globalThis.WaffleKiCadSchematic = (() => {
     // A bus joins another where it ends on it, and KiCad needs a junction there.
     const runs=buses.map(i=>i.points.map(page));
     for(const run of runs)for(const p of [run[0],run.at(-1)])
-      if(!joints.has(point(p))&&runs.some(other=>other!==run&&!other.some(v=>same(v,p))&&onLine(p,other)))joints.set(point(p),{p,id:"junction/"+point(p)});
+      if(!joints.has(point(p))&&runs.some(other=>other!==run&&onLine(p,other)&&!other.some(v=>same(v,p))))joints.set(point(p),{p,id:"junction/"+point(p)});
     for(const [key,neighbors] of degree)if(neighbors.size+(pinsAt.get(key)||0)>2&&!joints.has(key))joints.set(key,{p:anchors.get(key),id:"junction/"+key});
     for(const {p,id,item} of joints.values()){
       if(item)observer?.observed(doc,item,"junction","kept");
       objects.push("(junction (at "+point(p)+") (diameter 0) (color 0 0 0 0) "+(item?self(item):stamp(id))+")");counts.junctions++;
     }
     objects.push(...flags.sort());
-    if(A.connectivity(doc,defs).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
+    // Two names can also meet through a signal harness, which the plan does not follow within a sheet.
+    if(shared.connections.conflicts.has(doc.id)||doc.items.some(i=>/harness/.test(i.kind))&&A.connectivity(doc,defs).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
     counts.librarySymbols=lib.size;
     const content=["(kicad_sch (version 20230121) (generator waffle)","  (uuid "+root+")","  (paper "+paper+")","  (title_block (title "+q(doc.name)+"))",
       "  (lib_symbols",...[...lib.values()].map(s=>"    "+s),"  )",...objects.map(s=>"  "+s),'  (sheet_instances (path "/" (page "1")))',")",""].join("\n");
