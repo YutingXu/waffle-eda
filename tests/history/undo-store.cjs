@@ -425,12 +425,23 @@ for (const big of [false, true]) {
   const e = editor(p); U.sync(p);
   const before = json(p);
   e.edit(q => ({...q, name: "Copy"})); U.sync();
+  assert.deepEqual(U.project(e.history[0]).revisionStore, {chunk: "v1"}, "a kept state of the project before has them");
   delete p.owner;
   e.go(-1);
   assert.equal(e.project, p, "the same project object");
   assert.deepEqual(p.revisionStore, {chunk: "v1"}, "the chunks stay");
   assert.equal(p.owner, null, "a field recorded as null comes back");
   assert.deepEqual(JSON.parse(json(p)), JSON.parse(before), "Undo of a project copy");
+}
+// A container that comes back and leaves again in one run over several steps stays as it is: it shares its objects with
+// the one in place, which holds later values.
+{
+  const e = editor(board(10)), p = e.project, item = p.documents[0].items[0], first = json(p);
+  const copy = name => () => { p.documents[0] = {...p.documents[0], name}; };
+  e.edit(() => { copy("B")(); item.points[0][0] = 2; }); e.edit(copy("C"));
+  const last = json(p);
+  e.go(-2); assert.equal(json(p), first, "Undo over two copies of a document");
+  e.go(2); assert.equal(json(p), last, "Redo over two copies of a document");
 }
 // What a kept state reads is not the history's own: Don't Save puts it into the project, where the next edit writes in it.
 {
@@ -485,6 +496,21 @@ for (const big of [false, true]) {
   assert.equal(U.copperBytes(), U.copperBytes(true), "the copper of the Redo states");
   for (const s of e.future) s.bytes = s.coppers = undefined;
   assert.equal(kept, U.stats().history, "the size of the Redo states");
+}
+// A replaced drawing whose copper goes before the next count, in a change that is then cancelled: the project holds that
+// copper again, and the step counts none. (Counts wait for a frame with verification off.)
+{
+  const verify = process.env.ATRIUM_UNDO_VERIFY; delete process.env.ATRIUM_UNDO_VERIFY; globalThis.ATRIUM_UNDO_VERIFY = "";
+  try {
+    const e = editor(board(20)), d = B(e.project);
+    d.pcbDrawing.pours = [{polygon: "g", data: "z".repeat(50000)}]; U.record(e.project); U.prepareMark();
+    e.edit(() => { d.pcbDrawing = {...d.pcbDrawing, note: 1}; }); U.sync();
+    const drag = U.mark(e.project);
+    d.pcbDrawing.pours = []; U.touch(e.project); U.sync();
+    assert.ok(U.copperBytes() >= 50000, "the copper that went");
+    U.rollback(drag);
+    assert.equal(U.copperBytes(), 0, "the copper that is back in the project");
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; if (verify !== undefined) process.env.ATRIUM_UNDO_VERIFY = verify; }
 }
 // ---- derived changes: they belong to the step before them; redo restores the saved state -------------
 {

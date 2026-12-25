@@ -1309,7 +1309,7 @@ globalThis.WaffleUndoStore = (() => {
   function weigh(r) {
     if (r.w) return r.w;
     let w = 48;
-    coppersOf(r);   // (listed now, while a container that came holds what this record brought)
+    coppersOf(r);   // (listed now: a container that came may lose copper before the next count, which waits for a frame)
     if (r.t === "e"){
       const {before,after}=valuesOf(r);
       w+= r.cellOffset!==undefined ? 160+144*cellHeight(after.cells)+8*CELL_CHUNK : held(before)+held(after);
@@ -2101,14 +2101,14 @@ globalThis.WaffleUndoStore = (() => {
   }
   // Sets the live object of a container that comes back to what its node holds. In play(), before the next record
   // writes in it: its lists hold the recorded elements, in an array of its own where the one it had has changed.
-  // deep, once the replay is done and the node is in its place: every value, too. v: what stands in its place now.
-  function seat(n, deep, v = n.ref) {
+  // deep, once the replay is done and the node is in its place: every value, too, and the documents of a project.
+  function seat(n, deep) {
     if (n.t !== "o") {
-      const R = n.refs, V = n.vals, holds = a => Array.isArray(a) && a.length === R.length && R.every((e, i) => a[i] === e);
-      n.ref = holds(v) ? v : holds(n.ref) ? n.ref : R.slice();
-      if (deep || n.t === "l") for (let i = 0; i < R.length; i++) {
-        if (V[i]?.t) seat(V[i], deep);
-        else if (deep && isObj(R[i]) && element(n, R[i], V[i]) !== V[i]) patch(R[i], V[i]);
+      const R = n.refs, V = n.vals;
+      if (n.ref.length !== R.length || R.some((e, i) => n.ref[i] !== e)) n.ref = R.slice();
+      if (deep) for (let i = 0; i < R.length; i++) {
+        if (V[i]?.t) seat(V[i], true);
+        else if (isObj(R[i]) && element(n, R[i], V[i]) !== V[i]) patch(R[i], V[i]);
       }
       return;
     }
@@ -2116,7 +2116,7 @@ globalThis.WaffleUndoStore = (() => {
     const o = n.ref;
     if (deep) for (const k of Object.keys(o)) if (!n.kids.has(k) && !skip(o[k]) && !untracked(n, k)) delete o[k];
     for (const [k, kid] of n.kids) {
-      if (typeof kid === "object") { seat(kid, deep, o[k]); if (o[k] !== kid.ref) o[k] = kid.ref; }
+      if (typeof kid === "object") { seat(kid, deep); if (o[k] !== kid.ref) o[k] = kid.ref; }
       else if (deep && (skip(o[k]) || js(o[k]) !== kid)) o[k] = JSON.parse(kid);   // (a missing field reads as null)
     }
     if (deep) orderKeys(n, [...n.kids.keys()], n.anchors);
@@ -2728,7 +2728,8 @@ globalThis.WaffleUndoStore = (() => {
     }
     return docs;
   }
-  // The project as it was at a saved moment (readState's reader: unchanged objects are the live ones),
+  // The project as it was at a saved moment (readState's reader: unchanged objects are the live ones,
+  // except in a document or an object that was replaced since, by a copy too: all of that is read anew),
   // or null when the journal no longer holds the way to it.
   function savedView(m) {
     const path = savedPath(m);
@@ -2789,7 +2790,8 @@ globalThis.WaffleUndoStore = (() => {
     }
     for (const r of path.back) replay(r, -1);
     for (const r of path.forward) replay(r, 1);
-    // Unchanged arrays, items and documents keep their identities. A slider gesture reads
+    // Unchanged arrays, items and documents keep their identities, but not what a document or an object replaced since
+    // (by a copy too) held: that comes as new objects. A slider gesture reads
     // only one document. A restore can compare the shared tree without walking untouched items.
     const memo = new Map();
     function value(n) {
