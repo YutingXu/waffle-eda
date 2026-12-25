@@ -10625,29 +10625,42 @@ globalThis.WafflePolygonPour=(()=>{
   function livePool(){if(!LIVE.pool)return null;const p=solvePool();return p?.available?p:null;}
   const stillHere=(host,doc)=>host.doc?.()===doc||
     (live.saving?.doc===doc&&live.saving.project===host.project?.()&&live.saving.project.documents.includes(doc));
+  // The live check of this revision left no pour to refill.
+  function refilled(H,doc,rev){
+    const c=live.cache;
+    return !!c&&c.doc===doc&&c.rev===rev&&rev!=null&&c.defs===H.defs?.()&&Array.isArray(c.ids)&&!c.ids.length;
+  }
   function schedule(){
     const H=live.host;
     if(live.timer?.current?.()===false){live.timer=null;live.timerDoc=null;}
     if(!H||!liveEnabled()||live.timer)return;
     const saved=live.saving?.doc;
-    const doc=saved&&stillHere(H,saved)?saved:H.doc?.(),rev=H.revision?.(),c=live.cache;
+    const doc=saved&&stillHere(H,saved)?saved:H.doc?.(),rev=H.revision?.();
     const withheld=live.withheld;
     if(withheld?.doc===doc&&withheld.rev===rev&&withheld.project===H.project?.())return;
-    if(c&&c.doc===doc&&c.rev===rev&&rev!=null&&c.defs===H.defs?.()&&Array.isArray(c.ids)&&!c.ids.length)return;
+    if(refilled(H,doc,rev))return;
     if(live.running){if(live.running.doc!==doc||live.running.rev!==rev)live.again=true;return;}
     // The legacy fill waits while a tile pass paints, to keep its own main-thread slices out of that
     // frame. The dedicated board worker can start independently of the tile worker.
     live.timerDoc=doc;
     // A board whose mirror worker is already open posts its refill before the edit's frame: the post
     // is the journal's delta, and the worker solves while the frame paints.
+    // A document left before its turn (a Save may still ask for its copper) gives the turn to the one shown now.
+    const turn=current=>{live.timer=null;live.timerDoc=null;if(current())stillHere(H,doc)?run(doc):schedule();};
     const start=current=>{
-      live.timer=null;live.timerDoc=null;if(!current())return;
-      if(canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){run(doc);return;}
-      const wait={current};live.timer=wait;live.timerDoc=doc;
-      afterTiles(()=>{if(live.timer!==wait)return;live.timer=null;live.timerDoc=null;if(current())run(doc);});
+      if(!current()||!stillHere(H,doc)||canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){turn(current);return;}
+      const wait={current};live.timer=wait;
+      afterTiles(()=>{if(live.timer===wait)turn(current);});
     };
     live.timer=H.stageEdit?H.stageEdit("pours","exact-pour",start,{dispatchWorker:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())}):
       idle(()=>start(()=>true));
+  }
+  // A board comes into view. The canvas asks for a refill (displayState) only when the board changed since it
+  // last drew it; one that stopped when the board was left, or was due while a sheet was shown, is asked for here.
+  function scheduleShown(){
+    const H=live.host,doc=H?.doc?.();
+    if(doc?.kind!=="pcb"||doc.pcbDrawing?.sourceFill||!liveEnabled())return;
+    if(inspectCopper(doc,H.defs(),{project:H.project?.()},true)?.state!=="current"&&evaluatedPours(doc).size)schedule();
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
@@ -11149,7 +11162,9 @@ globalThis.WafflePolygonPour=(()=>{
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       const owner=tiles.state?.doc||tiles.building?.doc||tiles.warm?.doc;
       if(owner&&owner!==host.doc?.())forgetTilePreview();
+      scheduleShown();
     });
+    host.on?.("change",detail=>{if(detail?.shown)scheduleShown();});
     live.offPower?.();
     let wasVisible=editorVisible();
     live.offPower=globalThis.WafflePower?.onChange?.(state=>{
@@ -12277,7 +12292,9 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){tiles.state=null;clearPatches();tileFault(e);}
     finally{
       tiles.busy=false;
-      const st=tiles.settle;if(st&&!tiles.again&&!tiles.quick&&!tiles.only&&!tiles.recorded){tiles.settle=null;tileSettled(st.doc,st.rev);}
+      // A pass that ends after the refill it was to preview leaves no patch over the exact copper.
+      const rev=H.revision?.(),st=tiles.settle||tiles.patches.size&&refilled(H,doc,rev)&&{doc,rev};
+      if(st&&!tiles.again&&!tiles.quick&&!tiles.only&&!tiles.recorded){tiles.settle=null;tileSettled(st.doc,st.rev);}
       if(tiles.again||tiles.quick||tiles.only||tiles.recorded?.st===tiles.state){tiles.again=false;tileRun();}
       else if(tiles.full&&!tiles.fullTimer)tiles.fullTimer=idle(()=>{tiles.fullTimer=0;if(!tiles.busy)tileRun();});
       if(!tiles.busy&&!tiles.painting)releaseAfterTiles();
@@ -12328,8 +12345,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(canMirrorBoard(H?.doc?.(),H?.project?.())){
         // Cancel and a zero-distance drop have no authored change to supersede these tiles.
         if(tiles.dragRevision===H.revision?.())forgetTilePreview();
-        schedule();
       }else tileSchedule();
+      schedule();// (a refill whose turn came during the drag did not run)
       return;
     }
     if(!tiles.dragging)tiles.dragRevision=H.revision?.();
