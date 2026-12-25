@@ -9,6 +9,7 @@
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
 //   * a saved project's copper stays current where its text shows a field of another document;
+//   * a field of a part in the hand is read again once the drag is given up;
 //   * a mention of a part's pin, which only notes show, is printed as written whatever modules are loaded;
 //   * an edit elsewhere works no ink out again, and a missing text or field module is refused.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
@@ -316,6 +317,17 @@ test("a field shown on copper is refused without the modules that read it, and r
     fill(b);clears(b, "field");
   }
   U.reset();
+});
+test("what a field shows of a part in the hand is not kept: the drag is given up", () => {
+  const b = board([label("place", 4, 10, "{C1.X}"), part("cap", 50, 20, {ref: "C1"})], [chip]), cap = find(b, "cap"), shown = () => T.projectItem(find(b, "place"), b.project, null, b.doc).text;
+  U.reset();U.mark(b.project);
+  try {
+    cap.x = 31.5;globalThis.WaffleNavHost = {drag: () => ({before: {}})};
+    assert.equal(shown(), "31.5");
+    cap.x = 50;globalThis.WaffleNavHost = undefined;
+    assert.equal(shown(), "50", "as the films print it");
+    fill(b);clears(b, "place");
+  } finally { globalThis.WaffleNavHost = undefined;U.reset(); }
 });
 test("a mention on copper is printed as written, also once a notebook has loaded the mentions", () => {
   const mentioned = {...chip, id: "pins", symbol: {pins: [{number: "1", name: "SDA", x: 0, y: 0}], shapes: []}};

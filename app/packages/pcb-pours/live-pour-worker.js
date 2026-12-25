@@ -421,24 +421,26 @@
       return;
     }
     letterText(message);ensureServices(message);
-    const doc = project.documents[board], P = G.WafflePolygonPour;
-    const savedItems = doc.items, byId = index(savedItems), rows = [];
-    doc.items = savedItems.slice();
+    // The drop is another board: its own document in its own project. The journal has no versions for it, so no reader takes
+    // what it keeps of the board at rest for this one, and what is made here is kept for no other. Its list is frozen: no
+    // row changes, so a reader may keep what it made of the list (WaffleNoteFields).
+    const rest = project.documents[board], P = G.WafflePolygonPour;
+    const byId = index(rest.items), rows = [], items = rest.items.slice();
+    for (const entry of overlay || []) {
+      if (!entry || !entry.item) continue;
+      const pos = byId.get(entry.id);
+      if (pos == null) continue;
+      const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
+      items[pos] = row;
+      rows.push(row);
+    }
+    if (!rows.length) {
+      G.postMessage({type:"result", id, speculative:true, skipped:true});
+      return;
+    }
+    const doc = {...rest, items:Object.freeze(removed.length ? items.filter(i => !removed.includes(i.id)) : items)};
+    const scratchProject = {...project, documents:project.documents.map(d => d === rest ? doc : d)};
     try {
-      for (const entry of overlay || []) {
-        if (!entry || !entry.item) continue;
-        const pos = byId.get(entry.id);
-        if (pos == null) continue;
-        const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
-        doc.items[pos] = row;
-        rows.push(row);
-      }
-      if (!rows.length) {
-        G.postMessage({type:"result", id, speculative:true, skipped:true});
-        return;
-      }
-      if (removed.length) doc.items = doc.items.filter(i => !removed.includes(i.id));
-      const scratchProject = {...project, documents:project.documents.slice()};
       G.WaffleSignals?.attach?.(scratchProject);
       const {ruleSet} = P._internal.heldRules(doc, {project:scratchProject});
       const scratchArea = {sessions:new Map(), basis:new Map()};
@@ -455,7 +457,6 @@
       if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
       G.postMessage({type:"result", id, speculative:true, result});
     } finally {
-      doc.items = savedItems;
       G.WaffleSignals?.attach?.(project);
     }
   }
