@@ -1578,18 +1578,16 @@ globalThis.WaffleKiCadImport = (() => {
     const hasPaper = !!(doc.sheet?.size || doc.schDrawing);
     if (hasPaper) doc.sheetOrigin = "top-left";
     if (paper) audit?.record("page-setting", hasPaper ? (paperNotes.length ? "approximated" : "kept") : "dropped",paper,null,paperNotes.join(" ") || undefined);
-    const libs = new Map();
-    for (const s of all(one(t, "lib_symbols"), "symbol")) libs.set(String(s[1]), s);
-    const instances = new Map();
+    const libs = new Map(all(libNodes, "symbol").map(s => [String(s[1]), s])), instances = new Map();
     for (const p of all(one(t, "symbol_instances"), "path")) {
       const path = String(p[1]), cut = path.lastIndexOf("/"), uuid = path.slice(cut + 1);
       if (!instances.has(uuid)) instances.set(uuid, []);
       instances.get(uuid).push({below: path.slice(0, cut), reference: String(val(p, "reference") ?? ""), unit: num(val(p, "unit"), 1)});
     }
-    const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map();
+    const sheetUuid = String(val(t, "uuid") || ""), symbols = new Map(), powerPins = new Map();
     let multiUnit = false;
     function readSheetItem(k, loss) {
-      const head = k[0];
+      const head = k[0], add = (kind, fields) => doc.items.push({id: A.id(), ...sourceIdentity(k), kind, ...fields});
       if (head === "symbol") {
         const libId = String(val(k, "lib_name") ?? val(k, "lib_id") ?? ""), lib = libs.get(libId) || libs.get(String(val(k, "lib_id")));
         if (!lib) { loss?.("part", "The placed symbol has no embedded library geometry."); notes.add("Symbols without embedded library geometry omitted"); return; }
@@ -1613,7 +1611,8 @@ globalThis.WaffleKiCadImport = (() => {
         const value = String(fields.Value?.[2] ?? lp.Value ?? "");
         const frame = {x, y, angle, ...(mirrored ? {mirror: true} : {})};
         if (one(lib, "power") || ref.startsWith("#PWR")) {
-          const geo = symbolGeometry(lib), first = geo.symbol.pins[0];
+          if (!powerPins.has(lib)) powerPins.set(lib, symbolGeometry(lib).symbol.pins[0]);
+          const first = powerPins.get(lib);
           const pin = first ? A.world([first.x, first.y], frame) : [x, y];
           // The Value names the net since KiCad 8's format; before it, and without the power flag, a hidden pin does.
           const scope = one(lib, "power"), pinNet = first && A.implicitPowerNet(first), net = pinNet && (!scope || version < 20230221) ? pinNet : value;
@@ -1622,14 +1621,14 @@ globalThis.WaffleKiCadImport = (() => {
           if (scope?.[1] === "local") {
             const reason = "Local power symbols import as net labels, which stay on their sheet as KiCad's do";
             loss?.("power", reason + "."); notes.add(reason);
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
+            add("netlabel", {x: P(pin)[0], y: P(pin)[1], text: unescape(net), angle: 0});
             return;
           }
           loss?.("power", "The source symbol is drawn with a native power-port style.");
           const pstyle = powerStyle(libId, value), base = pstyle === "bar" ? 1 : 3;
           // Rotate the symbol's direction, then mirror it (x: up and down swap, y: left and right).
           const turned = ((base + Math.round(ka / 90)) % 4 + 4) % 4;
-          doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "power", x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
+          add("power", {x: P(pin)[0], y: P(pin)[1], text: unescape(net), style: pstyle,
             direction: my < 0 ? (4 - turned) % 4 : mirror === "y" ? (6 - turned) % 4 : turned, showName: !hidden(fields.Value || [])});
           return;
         }
@@ -1648,8 +1647,7 @@ globalThis.WaffleKiCadImport = (() => {
         const def = entry.def, parameters = {};
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
         const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle};
-        Object.assign(item, sourceIdentity(k));
-        item.kicadUuid = uuid;
+        Object.assign(item, sourceIdentity(k), {kicadUuid: uuid});
         if (paths.length) item.kicadPaths = paths;
         if (mirrored) item.mirror = true;
         if (entry.parts > 1) { item.unit = clampUnit(instance?.unit ?? num(val(k, "unit"), 1), entry.parts); multiUnit = true; }
@@ -1665,30 +1663,29 @@ globalThis.WaffleKiCadImport = (() => {
         if (wires.length) notes.add("Hidden power pins joined their implicit global nets through zero-length named wires");
       } else if (head === "wire" || head === "bus") {
         const p = pts(k).map(P);
-        if (p.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: head, points: p});
-      } else if (head === "junction") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "junction", x: p[0], y: p[1]}); }
-      else if (head === "no_connect") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "noerc", x: p[0], y: p[1]}); }
+        if (p.length >= 2) add(head, {points: p});
+      } else if (head === "junction" || head === "no_connect") add(SCHEMATIC_KINDS.get(head), pointXY(xy(k, "at")));
       else if (head === "bus_entry") {
         const p = xy(k, "at"), s = xy(k, "size") || [2.54, 2.54], size = Math.hypot(s[0], s[1]) / Math.SQRT2;
-        if (size > 0) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "busentry", x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
+        if (size > 0) add("busentry", {x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
       } else if (head === "label" || head === "global_label" || head === "hierarchical_label") {
         const at = one(k, "at"), x = num(at?.[1]), y = num(at?.[2]), angle = r4(norm(-num(at?.[3]))), textV = unescape(k[1]);
         if (!textV) return;
         const classes = netClassFields(k), bus = !!globalThis.WaffleSchObjects?.isBus?.(textV), netClass = classes.length && !bus ? {netClass: classes.join(",")} : {};
         if (classes.length && bus) notes.add("Net classes set on bus labels are not kept (" + textV + ": " + classes.join(", ") + ")");
-        if (head === "label") doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x, y, text: textV, angle, ...netClass});
+        if (head === "label") add("netlabel", {x, y, text: textV, angle, ...netClass});
         else {
           const shape = val(k, "shape"), io = Object.hasOwn(LABEL_IO, shape) ? LABEL_IO[shape] : "unspecified";
           if (head === "global_label") {
-            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
+            add("offsheet", {x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io}), ...netClass});
             const loss = globalShapeLoss(shape);
             if (loss) notes.add(loss);
-          } else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "port", x, y, text: textV, io, angle, ...netClass});
+          } else add("port", {x, y, text: textV, io, angle, ...netClass});
         }
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || !k[1]) return;
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
+        add("label", {x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
       } else if (head === "text_box") {
         const at = xy(k, "at") || xy(k, "start"), size = xy(k, "size");
         if (at && size && size[0] > 0 && size[1] > 0) doc.items.push({id: A.id(), kind: "textframe", x: at[0], y: at[1], w: size[0], h: size[1], text: plain(k[1])});
@@ -1699,7 +1696,7 @@ globalThis.WaffleKiCadImport = (() => {
         else if (head === "rectangle") { const a = xy(k, "start"), b = xy(k, "end"); p = [a, [b[0], a[1]], b, [a[0], b[1]], a]; }
         else if (head === "circle") p = G().circlePoints(xy(k, "center"), num(val(k, "radius"), 1));
         else { const through = {a: xy(k, "start"), m: xy(k, "mid"), b: xy(k, "end")}; p = G().arc3(through.a, through.m, through.b); exact = drawnArc(through); }
-        if (p?.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "graphic", points: p.map(P), ...exact, width: strokeWidth(k)});
+        if (p?.length >= 2) add("graphic", {points: p.map(P), ...exact, width: strokeWidth(k)});
       } else if (head === "sheet") {
         const at = xy(k, "at"), size = xy(k, "size");
         if (!at || !size) return;
@@ -1718,14 +1715,14 @@ globalThis.WaffleKiCadImport = (() => {
             audit.record("sheet-entry", reason ? "approximated" : "kept", p, entries.at(-1), reason);
           }
         }
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
+        add("sheetsymbol", {x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || ""), kicadExclusions: exclusions(k), kicadPaths: instancePaths(k)});
       } else if (head === "image") {
         const data=one(k,"data"),center=xy(k,"at"),scale=num(val(k,"scale"),1);
         const encoded=data?.slice(1).join("")||"";
         if(!center || !(scale>0) || !encoded || encoded.length>7999900 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)){
           notes.add("Unsupported embedded image data or dimensions.");return;
         }
-        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),meta=WaffleSexpr.pngInfo(bytes);
+        const bytes=F().base64(encoded),meta=WaffleSexpr.pngInfo(bytes);
         if(!meta){notes.add("Unsupported embedded image encoding.");return;}
         const w=meta.width*25.4/meta.ppi*scale,h=meta.height*25.4/meta.ppi*scale;
         doc.items.push({id:A.id(),kind:"image",x:r4(center[0]-w/2),y:r4(center[1]-h/2),w:r4(w),h:r4(h),
@@ -1841,6 +1838,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad joins a hidden power-input pin to the global net of its name. A zero-length named wire on the
   // pin makes that connection explicit.
   function hiddenPowerWires(part, def) {
+    if (!def.symbol.pins.some(pin => A.implicitPowerNet(pin))) return [];
     const wires = new Map();
     for (const pin of A.pins(part, def, "schematic")) {
       const net = A.implicitPowerNet(pin), at = net && pin.at.map(r4);
@@ -1874,8 +1872,10 @@ globalThis.WaffleKiCadImport = (() => {
   function textVariables(doc, parts, defs, project) {
     const projectText = new Map(project ? [...Object.entries(project.variables), ["PROJECTNAME", project.name]] : []), used = projectReports.get(project)?.variables;
     const sources = [titleBlocks.get(doc) || new Map(), projectText, new Map([["FILENAME", doc.sourceName.split(/[\\/]/).pop()]])];
-    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), shapes = new Set();
-    const has = text => typeof text === "string" && text.includes("${"), drawn = def => [def?.footprint, def?.symbol].flatMap(art => art?.shapes || []);
+    const variable = /\\?\$\{([^{}$]+)\}/g, unknown = new Set(), drawings = new Set();
+    const has = text => typeof text === "string" && text.includes("${");
+    // Each definition's artwork is filled once, for the first part that has it.
+    const drawn = def => !def || drawings.has(def) ? [] : (drawings.add(def), [def.footprint, def.symbol].flatMap(art => art?.shapes || []));
     const field = (part, name) => { const token = "${" + name + "}", text = part && A.partText(token, part); return text === token ? null : text; };
     function fill(text, part, {missing = unknown, live = false} = {}) {
       if (!has(text)) return text;
@@ -1905,8 +1905,8 @@ globalThis.WaffleKiCadImport = (() => {
       // Fields also hold paths (${KIPRJMOD}), which are not text to show.
       for (const [key, text] of Object.entries(i.parameters || {})) if (has(text)) i.parameters[key] = fill(text, i, {missing: new Set()});
       i.value = fill(i.value, i);
-      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !shapes.has(s)) {
-        shapes.add(s);
+      for (const s of drawn(defs.get(i.def))) if (has(s.text) && !drawings.has(s)) {
+        drawings.add(s);
         s.text = fill(s.text, i, {live: true});
       }
     }
@@ -2598,7 +2598,7 @@ globalThis.WaffleKiCadImport = (() => {
     // What linking had to say belongs to the file it said it about.
     for (const r of results) for (const d of r.documents || []) if (docs.includes(d)) r.notes = [...new Set([...r.notes, ...d.notes])];
     // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
-    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
+    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadExclusions; delete i.kicadUuid; } }
   }
   return {read, link, readBoard, readSheet, readProject, symbolGeometry, pinNumbers, propertyOf, plain, observations, pendingObservations};
 })();

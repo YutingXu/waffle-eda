@@ -417,9 +417,6 @@
       "TS2322": 1,
       "TS2554": 1
     },
-    "app/packages/import-export-kicad/kicad-schematic.js": {
-      "TS2365": 2
-    },
     "app/packages/import-export-altium/pcb-import.js": {
       "TS2345": 2,
       "why": "Items built as plain objects (kind widens to string) and a {} record filled later."

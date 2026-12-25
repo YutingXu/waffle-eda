@@ -347,14 +347,14 @@ globalThis.WaffleHierarchy = (() => {
       for (const g of childLoc.nets) for (const src of g.sources) if (src.type === "port") ports.add(src.name);
       for (const b of childLoc.buses) if (b.type === "port") { ports.add(b.name); members(b.name).forEach(m => ports.add(m)); }
       for (const hn of childLoc.harnessNets || []) for (const p of hn.ports) if (p.type === "port") { ports.add(p.name); portHarness.set(p.name, p.harnessType || ""); }
-      const entries = new Set((s.entries || []).map(e => repeatEntry(e.name) || e.name));
+      const entries = new Set((s.entries || []).map(e => repeatEntry(e.name) || e.name)), busMembers = new Set([...entries].filter(isBus).flatMap(members));
       for (const e of s.entries || []) {
         const n = repeatEntry(e.name) || e.name;
         if (!ports.has(n) && !members(n).every(m => ports.has(m))) issues.push({kind: "unmatchedEntry", doc: inst.doc, item: s, entry: e, text: "Sheet entry " + e.name + " on " + s.name + " has no port on " + c.doc.name});
         else if (String(e.harnessType || "").trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase())
           issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item: s, entry: e, text: "Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
       }
-      for (const p of ports) if (!entries.has(p) && !isBusMember(p, entries)) issues.push({kind: "unmatchedPort", doc: c.doc, port: p, text: "Port " + p + " on " + c.doc.name + " has no sheet entry on " + s.name});
+      for (const p of ports) if (!entries.has(p) && !busMembers.has(p)) issues.push({kind: "unmatchedPort", doc: c.doc, port: p, text: "Port " + p + " on " + c.doc.name + " has no sheet entry on " + s.name});
     }
   }
 
@@ -369,7 +369,7 @@ globalThis.WaffleHierarchy = (() => {
     const issues = [...structureIssues], locals = new Map();
     const L = doc => { if (!locals.has(doc.id)) locals.set(doc.id, opts.local ? opts.local(doc, () => local(doc, defs)) : local(doc, defs)); return locals.get(doc.id); };
     const {make, root, join: J} = dsu();
-    const key = (inst, index) => make(inst.id + "#" + index);
+    const keys = new Map(insts.map(inst => [inst, L(inst.doc).nets.map(g => make(inst.id + "#" + g.index))])), key = (inst, index) => keys.get(inst)[index];
     const named = (inst, name) => { const g = L(inst.doc).netNamed.get(name); return g === undefined ? make("V:" + inst.id + ":" + name) : key(inst, g); };
     const global = effective === "global", flat = effective === "flat", strictHier = effective === "strict-hierarchical", hier = effective === "hierarchical" || strictHier;
     const sheetKey = (inst, name) => "H:" + inst.id + ":" + name;
@@ -484,15 +484,15 @@ globalThis.WaffleHierarchy = (() => {
     const byDoc = new Map(), byInstance = new Map();
     for (const inst of insts) {
       const byPin = new Map(), byWire = new Map(), byTag = new Map(), loc = L(inst.doc);
-      const netAt = index => index == null ? null : groups.get(root(key(inst, index)))?.name;
+      const names = loc.nets.map(g => groups.get(root(key(inst, g.index))).name);
       for (const g of loc.nets) {
-        const name = netAt(g.index);
+        const name = names[g.index];
         if (!name) continue;
         for (const c of g.pins) byPin.set(c.i.id + "/" + c.pin.number, name);
         for (const w of g.wires) byWire.set(w.id, name);
       }
       // byTag: as Waffle.connectivity's, the net each net tag and junction is on.
-      for (const i of inst.doc.items) if (i.kind === "junction" || A.isNetTag(i)) {const name = netAt(loc.netOfKey(A.pointKey([i.x, i.y]))); if (name) byTag.set(i.id, name);}
+      for (const i of inst.doc.items) if (i.kind === "junction" || A.isNetTag(i)) {const name = names[loc.netOfKey(A.pointKey([i.x, i.y]))]; if (name) byTag.set(i.id, name);}
       const m = {instance: inst, byPin, byWire, byTag};
       byInstance.set(inst.id, m);
       if (!byDoc.has(inst.doc.id)) byDoc.set(inst.doc.id, m);
@@ -530,7 +530,6 @@ globalThis.WaffleHierarchy = (() => {
     }
     return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === globalThis.WaffleNavHost?.revision?.() ? publish(project, result) : result;
   }
-  const isBusMember = (name, entries) => { for (const e of entries) if (isBus(e) && members(e).includes(name)) return true; return false; };
 
   function parentOf(project, docId) {
     for (const d of sheetsOf(project)) for (const s of symbolsOf(d)) if (s.sheet === docId && d.id !== docId) return {doc: d, symbol: s};
