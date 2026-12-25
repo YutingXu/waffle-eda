@@ -258,6 +258,26 @@ const rules = (props, extra = {}) => {
   near(heat(bead(true)).report.summary.pdnSeriesPower, 1 * .05 + 1.5 ** 2 * .1, 1e-3, "each at its own"); near(checked(bead(true)).by.s1.current, 1.5, .06, "apart"); assert.match(notes(bead(true)).join(), /5VF is reached by 5V and by 5V through different series parts: the two currents in it are not added\./);
   // A regulator listed as a load of its input rail: one part, one current, the larger.
   for (const [listed, amps] of [[1, iin], [1.4, 1.4]]) { const d = rails(true); d.pdn.nets[0].loads.push({ref: "J2", pins: [], current: listed, mode: "total"}); near(checked(d).by.in.current, amps, .01, "a regulator listed at " + listed + " A"); assert.match(notes(d).join(), /J2 is listed as a load of 5V and feeds 3V3: it is counted once, at the larger current/); }
+  // A regulator from 5V to -3.3 V: its load draws its current out of GND and it puts back that and its input. So none in gx, from the loads to it, with all rails on, and U1's and the input before it.
+  const minus = rails(true); minus.pdn.nets[1].voltage = -3.3; Object.assign(minus.items.find(i => i.id === "g"), {points: [[10, 16], [40, 16]]}); minus.items.push(track("gx", "GND", 1, [[40, 16], [60, 16]])); minus.pdn = P.normalize({...minus.pdn, minPitch: .25});
+  const below = checked(minus).by; near(below.g.current, 1.5 + iin, .04, "before a regulator to a negative rail"); assert.deepEqual([below.g.together, below.gx.together], [true, false]); near(below.gx.current, 1.5, .05, "beyond it each rail alone");
+  // A rail that is not solved still ends the one that reaches it through a ferrite: U1, on both, draws 5V's current from 5V only.
+  const joined = rails(false); joined.items.find(i => i.id === "s1").points[1][0] = 30; joined.items.push(track("s1b", "5V", 3, [[30, 10], [60, 10]]), {...place("FB1", 30, 10, {1: "5V", 3: "3V3"}), params: {DCR: "0.05"}}, track("b", "3V3", 1, [[36, 10], [36, 22]])); joined.items.find(i => i.ref === "U1").pinNets[3] = "3V3"; joined.items.push(track("b2", "3V3", 1, [[66, 10], [66, 22], [60, 22]]));
+  for (const ref of ["J2", "J9"]) { joined.pdn.nets[1].source.ref = ref; const r = checked(joined); near(r.by.s1b.current, 1.5, .06, "5V past the ferrite, beside " + ref); assert.deepEqual([r.summary.railsNotSolved?.map(x => x.net), !!r.by.b], ref === "J9" ? [["3V3"], false] : [undefined, true]); }
+  // What is left out of an answer is said in the check, in the map and in MCP.
+  const everywhere = d => { const h = {project: () => ({documents: [d], library: []}), board: q => q.documents[0], defsOf: () => defs3}, sparse = {pitch: 2, includeParts: false}; return [checked(d), TH.analyze(d, defs3, sparse, {}).report, C.headless({source: "pdn"}, h), TH.headless({pitch: 2, include_pdn: true}, h)]; };
+  const nowhere = rails(false), alone = "J2 has no pin on GNDX.", none = "No root source pin carries copper of shared return net GND."; nowhere.pdn.nets[1].returnNet = "GNDX";
+  const pinless = rails(false); for (const i of pinless.items) if (/^J/.test(i.ref)) delete i.pinNets[2];
+  const unnamed = rails(false); unnamed.pdn.nets.push({...unnamed.pdn.nets[0], id: "c", net: ""});
+  const through = bead(); through.pdn.nets.push({id: "c", net: "3V3", voltage: 3.3, source: {ref: "J2"}, loads: [{ref: "U2", current: 1}], returnNet: "5VF"});
+  const unpinned = rails(false); delete unpinned.items.find(i => i.ref === "J2").pinNets[2];
+  for (const [d, note, returns, railsLost] of [[nowhere, "Return net GNDX not analysed: " + alone, [{net: "GNDX", reason: alone}]], [pinless, "Return net GND not analysed: " + none, [{net: "GND", reason: none}]], [unnamed, /Choose the power net\./, undefined, ["Choose the power net."]],
+    [through, /5VF is a supply of 5V through series parts and a return net too: the two currents in it are not added\./, null], [unpinned, /3V3: J2 has no pin on GND, so the return current is assumed to go to J1\./]]) for (const [k, r] of everywhere(d).entries()) {
+    const label = k + ": " + note; assert.ok(r.notes.some(n => note.test ? note.test(n) : n === note), label + " in " + JSON.stringify(r.notes));
+    if (returns !== null) assert.deepEqual([r.summary.returnsNotSolved, r.summary.railsNotSolved?.map(x => x.reason)], [returns, railsLost], label);
+  }
+  const back = run(rails(false), 4).value; // the second return, refused by the solver
+  assert.deepEqual([back.summary.returnsNotSolved, back.summary.railsNotSolved, back.rows.some(r => r.together)], [[{net: "GND", reason: "Too many cells."}], undefined, false]); assert.ok(back.notes.includes("Return net GND not analysed: Too many cells."));
   // A load's return pad 0.1 mm from its supply's, so on one node of the grid. By hand: the tracks between the pads, with the signed current in each.
   {
     const x = 12.1, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [place("J1", 60, 10, {1: "5V", 2: "GND"}), place("U1", 30, 10, {1: "5V", 2: "GND"}), place("J2", 10, 10, {1: "3V3", 2: "GND"}), place("U2", x, 10, {1: "3V3", 2: "GND"}), place("U3", 45, 30, {1: "3V3", 2: "GND"}),

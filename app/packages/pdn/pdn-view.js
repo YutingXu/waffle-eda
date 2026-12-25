@@ -464,15 +464,16 @@ globalThis.WafflePDNView = (() => {
     save(true);
     const doc = board(), t0 = now(), handle = WaffleJobHost.run(kind, {doc, defs: H.defs(), setup: P().normalize(setup), ...input}, {key: "pdn", revision: H.revision()});
     job = handle;
+    const ofBoard = () => doc.id === docId ? "" : doc.name + ": "; // the user may have gone to another board meanwhile
     const from = ui && [ui.run, ui.runAll].find(b => b === activeDoc().activeElement);
     const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, from);
     setRunBusy(true);
     try {
       const {value, revision} = await handle.done;
       const {text, findings: v} = done(value, {docId: doc.id, revision, stamp: ++stamp, ms: now() - t0});
-      finishSolve((doc.id === docId ? "" : doc.name + ": ") + text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
+      finishSolve(ofBoard() + text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
     } catch (e) {
-      if (job === handle) say(e.cancelled ? "Analysis cancelled." : e.message, e.cancelled ? "" : "error");
+      if (job === handle) say(e.cancelled ? "Analysis cancelled." : ofBoard() + e.message, e.cancelled ? "" : "error");
     } finally { if (job === handle) { job = null; setRunBusy(false); back?.(from); } }
   }
   async function analyse() {

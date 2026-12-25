@@ -116,6 +116,8 @@ async function check([kind, input, requests]) {
     let read = 0;
     const rail = drive("pdn.rail", RUNS[0][1](board()), r => { const value = P.core.compute(r.input), {power} = value; return Object.defineProperty(value, "power", {enumerable: true, get() { if (!read++) throw Error("no sweep"); return power; }}); });
     assert.equal(rail.ac, null); assert.ok(rail.report.notes.includes("AC analysis not completed: no sweep"), "an AC sweep that fails is a note, and the drop stands");
+    const unread = board(); let reads = 0; Object.defineProperty(unread.items.find(i => i.id === "c5V"), "value", {enumerable: true, get() { reads++; throw Error("no value"); }}); // read for AC only
+    const bare = now("pdn.rail", RUNS[0][1](unread)); assert.ok(reads); assert.equal(bare.ac, null); assert.ok(bare.report.notes.includes("AC analysis not completed: no value"), "and so is a board that AC cannot read");
     quiet("refusals");
   }
   { // every solve of the PDN dies: the run fails, and does not finish without its losses

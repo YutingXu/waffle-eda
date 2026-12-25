@@ -1205,7 +1205,7 @@ globalThis.WafflePDN = (() => {
     file: "packages/pdn/pdn-worker.js"});
   // ---------------------------------------------------------------- report
   // supply and ret are solver results (ret may be null). Voltages are absolute.
-  function report(doc, netSetup, setup, supply, ret, opts = {}) {
+  function report(netSetup, setup, supply, ret, opts = {}) {
     const N = normalizeNet(netSetup), S = normalize(setup), V0 = N.voltage;
     const notes = [...(supply.meta?.notes || []), ...(ret?.meta?.notes || []), ...(supply.notes || []), ...(ret?.notes || [])];
     const sj = supply.meta || {}, rj = ret?.meta || {};
@@ -1678,7 +1678,7 @@ globalThis.WafflePDN = (() => {
       catch (e) { supply.meta.notes.push(returnNote(N.returnNet, e.message)); }
     }
     const ac = plan.ac ? plan.ac(supply) : null;
-    return {supply, ret, ac, report: report(null, N, setup, supply, ret, {ac}), sjPads: plan.supply.pads, rjPads: plan.ret?.pads || null};
+    return {supply, ret, ac, report: report(N, setup, supply, ret, {ac}), sjPads: plan.supply.pads, rjPads: plan.ret?.pads || null};
   }
 
   // The loads of a rail with the regulators it feeds: drawn is regulator -> its input currents, one for each rail fed.
@@ -1872,27 +1872,28 @@ globalThis.WafflePDN = (() => {
   // for each supply, in which its return goes to that supply alone. (The return job of solveSystem holds the return
   // points of all supplies at 0 V, which is what the drops are measured from; there one supply can take another's current.)
   // jobs: the solves needed. add(job, result, notes) gives a net's field once its last solve is in, else null; the result
-  // null says that the job failed, and its net has no field. The field of a single solve is its result; of more, the
+  // null says that the job failed, for the reason given, and its net has no field. The field of a single solve is its result; of more, the
   // parts of a result that say where current flows and what it heats: meta, layers, chain, pads and series.
+  // left: the return nets whose current is not in any field, [{net, reason}], from the plan and from the solves.
   function currentsOf(plan) {
-    const nets = new Map(), of = new Map();
+    const nets = new Map(), of = new Map(), left = (plan?.returnJobs || []).filter(r => r.error).map(r => ({net: r.rNet, reason: r.error}));
     const join = (job, sign, rails) => {
       const key = copperKey(job), net = nets.get(key) || {open: 0, sum: null, lost: false};
       net.open++; nets.set(key, net); of.set(job, {net, sign, rails});
     };
     for (const s of plan?.supplyJobs.values() || []) join(s.job, s.setup.voltage < 0 ? -1 : 1, [s.setup]);
     for (const r of plan?.returnJobs || []) for (const f of r.flows || []) join(f.job, f.sign, f.rails);
-    const add = (job, res, notes) => {
+    const add = (job, res, notes, reason) => {
       const {net, sign, rails} = of.get(job), single = !net.sum && net.open === 1;
       net.open--;
-      if (!res) net.lost = true;
+      if (!res && !net.lost) { net.lost = true; if (job.meta.which === "return") left.push({net: job.meta.net, reason}); }
       if (net.lost) { net.sum = null; return null; }
       if (job.meta.which === "return" && res.unreached.length) notes?.push(rails.map(n => n.net).join(", ") + ": part of the return current has no copper path on " + job.meta.net + " to its supply and is not counted.");
       if (single) return res;
       net.sum = addSolve(net.sum, res, sign);
       return net.open ? null : finishSum(net.sum);
     };
-    return {jobs: [...of.keys()], add, notes: plan?.notes || []};
+    return {jobs: [...of.keys()], add, left, notes: plan?.notes || []};
   }
   // Copper that a solve's supply does not reach has no potential in it (NaN) and none of its current.
   function plus(a, b, sign) { for (let k = 0; k < a.length; k++) { const v = b[k]; if (v === v) a[k] = a[k] === a[k] ? a[k] + sign * v : sign * v; } }
@@ -1929,11 +1930,11 @@ globalThis.WafflePDN = (() => {
       try { res = yield* solvePlanned(j, tempField); }
       catch (e) { if (j.meta.which === "supply") throw e; error = e.message; } // the others' currents include this supply's
       if (drops) got.set(j, res ? {res} : {error});
-      const field = wanted.has(j) ? sum.add(j, res, notes) : null;
+      const field = wanted.has(j) ? sum.add(j, res, notes, error) : null;
       if (field) fields.push(field);
     }
     const reports = drops ? finalizeSystem(plan, new Map([...plan.supplyJobs].map(([id, s]) => [id, got.get(s.job).res])), new Map(plan.returnJobs.map(r => [r.rNet, got.get(r.job)]))).rails.map(r => r.report) : [];
-    return {fields, reports, notes};
+    return {fields, reports, notes: [...notes, ...sum.left.map(x => returnNote(x.net, x.reason))], left: sum.left};
   }
 
   // All rails of a plan. A supply the solver refuses ends the run: the others' currents include its own.
@@ -1958,7 +1959,7 @@ globalThis.WafflePDN = (() => {
       const err = rItem.error || resEntry?.error;
       const rRes = resEntry?.res || null;
       if (err || !rRes) {
-        for (const n of rItem.rails) suppliesRes.get(n.id)?.meta.notes.push(returnNote(rItem.rNet, err));
+        for (const n of rItem.rails) suppliesRes.get(n.id).meta.notes.push(returnNote(rItem.rNet, err));
         continue;
       }
       returns.set(rItem.rNet, {job: rItem.job, res: rRes, rails: rItem.rails.map(x => x.net)});
@@ -1969,10 +1970,9 @@ globalThis.WafflePDN = (() => {
     let totalSupplyPower = 0, totalSeriesPower = 0;
     for (const n of plan.railsOrder) {
       const sObj = plan.supplyJobs.get(n.id), sRes = suppliesRes.get(n.id);
-      if (!sRes) continue;
       const rObj = n.returnNet ? returns.get(n.returnNet) : null;
       const ac = sObj.ac ? sObj.ac(sRes) : null;
-      const rep = report(null, n, plan.rawSetup, sRes, rObj?.res || null, {loads: sObj.loads, ac});
+      const rep = report(n, plan.rawSetup, sRes, rObj?.res || null, {loads: sObj.loads, ac});
       totalSupplyPower += (rep.power.supply || 0);
       totalSeriesPower += (rep.power.series || 0);
       for (const v of rep.violations) {
@@ -2074,6 +2074,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, uniqueIds, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, planRail, solveRail, prepareSystem, solveSystem, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, prepareSystem, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
     worker, coreFactory: WafflePDNCore});
 })();

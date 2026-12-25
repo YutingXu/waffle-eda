@@ -238,7 +238,7 @@ globalThis.WaffleIPC2152 = (() => {
   // A job's body: it reads the board before the first solve, so an edit during it changes nothing in the answer.
   function* currentsRun({doc, defs, opts = {}}) {
     const P = globalThis.WafflePDN;
-    const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], failed: [], ran: false};
+    const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], failed: [], left: [], ran: false};
     if (!P) { out.notes.push("PDN currents need the PDN analyser module (pdn.js)."); return out; }
     const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
@@ -313,11 +313,13 @@ globalThis.WaffleIPC2152 = (() => {
         const res = yield* solve(j), ok = !!res && typeof res !== "string";
         if (rail && !k && !ok) { lost(rail, res); refused = true; break; }
         if (ok && rail) read(res);
-        const field = together.has(j) ? all.add(j, ok ? res : null, out.notes) : null;
+        const field = together.has(j) ? all.add(j, ok ? res : null, out.notes, res) : null;
         if (field && (field !== res || !rail)) read(field, {together: true});
       }
     }
     if (!refused) out.notes.push(...all.notes);
+    out.left = all.left;
+    out.notes.push(...all.left.map(x => "Return net " + x.net + " not analysed: " + x.reason));
     pdnCache.set(doc, entry);
     return out;
   }
@@ -411,7 +413,7 @@ globalThis.WaffleIPC2152 = (() => {
   function rowsOf(collected, currents) {
     const rows = collected.rows.map(r => typeof r === "function" ? r(currents) : r).filter(Boolean);
     rows.sort((a, b) => (a.ok - b.ok) || (b.current / b.allowed) - (a.current / a.allowed));
-    return {rows, failing: rows.filter(r => !r.ok), notes: currents?.notes || [], failed: currents?.failed || [], pdnRan: !!currents?.ran};
+    return {rows, failing: rows.filter(r => !r.ok), notes: currents?.notes || [], failed: currents?.failed || [], left: currents?.left || [], pdnRan: !!currents?.ran};
   }
   function evaluate(doc, defs, {ruleFor, set, journal}) {
     const collected = collect(doc, defs, {ruleFor, set});
@@ -473,7 +475,7 @@ globalThis.WaffleIPC2152 = (() => {
     const violations = ev.failing.map(x => ({kind: "current-capacity", severity: x.rise > 2 * x.maxRise ? "Error" : "Warning", id: x.id, net: x.net, at: x.at, title: "Current capacity: " + x.label, detail: detailOf(x)}));
     const nets = [...new Set(ev.rows.map(r => r.net))];
     return {rows: ev.rows, violations, notes: [...new Set(notes)], method: base.method,
-      summary: {checked: ev.rows.length, failing: ev.failing.length, nets: nets.length, worstRise: ev.rows.reduce((m, r) => Math.max(m, r.rise || 0), 0), pdn: ev.pdnRan, ...(ev.failed.length ? {railsNotSolved: ev.failed} : {}), ms: Math.round(ms)}};
+      summary: {checked: ev.rows.length, failing: ev.failing.length, nets: nets.length, worstRise: ev.rows.reduce((m, r) => Math.max(m, r.rise || 0), 0), pdn: ev.pdnRan, ...(ev.failed.length ? {railsNotSolved: ev.failed} : {}), ...(ev.left.length ? {returnsNotSolved: ev.left} : {}), ms: Math.round(ms)}};
   }
   J.kind({id: "thermal.capacity", owner: "thermal", worker: globalThis.WafflePDN?.worker, run: capacityRun});
   const check = (doc, defs, opts, project) => J.runNow("thermal.capacity", {doc, defs, opts, project});
