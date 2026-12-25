@@ -282,6 +282,23 @@ async function main() {
     track.points = [[4, 4], [14, 8]]; assert.deepEqual(state(), [1, false]);
     track.points = points; assert.deepEqual(state(), [0, true]);
   });
+  check("a check of that copper while its rules cannot be asked decides nothing", () => {
+    const old = earlier(.16), one = old.p.rules.list.find(r => r.type === "clearance"), query = globalThis.WaffleDesignQuery;
+    one.scope = {languageVersion: 1, source: 'net where net.name = "GND"'};
+    P.apply(boardOf(old.p), defsOf(old.p), {project: old.p, reuse: false});
+    const p = opened(old), d = boardOf(p), defs = defsOf(p);
+    globalThis.WaffleDesignQuery = undefined;
+    try { assert.deepEqual(P.polygonSignatures(d, defs, {project: p}), {pour: null}); } finally { globalThis.WaffleDesignQuery = query; }
+    d.items.push({id: "far", kind: "graphic", layer: "Mechanical", width: .1, points: [[90, 90], [92, 90]]}); // (No pour reaches it.)
+    assert.deepEqual(P.stale(d, defs, {project: p}), []);
+    // Nor of copper with the signatures of version 4.
+    d.pcbDrawing.pourSignatures = P.polygonSignatures(d, defs, {project: p, signatureVersion: 4}); d.pcbDrawing.pourSignatureVersion = 4;
+    for (const i of d.items) delete i.copperBasis;
+    globalThis.WaffleDesignQuery = undefined;
+    try { assert.deepEqual(P.polygonSignatures(d, defs, {project: p}), {pour: null}); P.stale(d, defs, {project: p}); } finally { globalThis.WaffleDesignQuery = query; }
+    d.items.push({id: "farther", kind: "graphic", layer: "Mechanical", width: .1, points: [[95, 90], [97, 90]]});
+    assert.deepEqual(P.stale(d, defs, {project: p}), []);
+  });
   { // As its board is read from its folder.
     const open = await session(WaffleBrowserProject.create("Layers.waffle", folder(earlier(.14))));
     await open.ensureDocument("board", {purpose: "test"});
