@@ -552,10 +552,12 @@ globalThis.WaffleRigidFlex = (() => {
 
   // ---------------------------------------------------------------- resolved data (2D checks, STEP export)
   const isCopper = l => l.type === "Signal" || l.type === "Plane";
+  // A substack takes its height from its first copper layer that the main stack also has. On a board that lies turned over
+  // in a panel (panel.js placedStack) that layer is the last.
   function stackFacts(sub, masterZ) {
     let z = 0;
     const layers = sub.layers.map(l => {const o = {name:l.name, type:l.type, material:l.material || "", key:l.key, dk:l.dk, z0:z, z1:z + l.thickness, thickness:l.thickness}; z += l.thickness; return o;});
-    const cu = layers.filter(isCopper), anchor = cu.find(l => masterZ.has(l.key));
+    const cu = layers.filter(isCopper), anchor = cu[sub.turned ? "findLast" : "find"](l => masterZ.has(l.key));
     const off = anchor ? masterZ.get(anchor.key) - anchor.z0 : 0;
     for (const l of layers) {l.z0 += off; l.z1 += off;}
     const first = layers.indexOf(cu[0]), last = layers.indexOf(cu.at(-1));

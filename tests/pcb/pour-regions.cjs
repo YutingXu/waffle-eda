@@ -413,6 +413,25 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   const {doc} = WafflePanel.stepInput(b.p, panel, {}), R = RF.regionsResolved(doc), [one, two] = WafflePanel.layout(b.p, panel).instances.map(i => i.T);
   assert.deepEqual(R.bends.map(x => [x.a, x.angle]), [[one([36, 0]), 90], [two([36, 0]), -90]]);
   assert.deepEqual(R.stiffeners.map(x => [x.points[0], x.side]), [[one([20, 5]), "Top"], [two([20, 5]), "Bottom"]]);
+  // Turned over, a flex, its stiffener and a part on it lie as far below the top of the panel as they lay above the bottom
+  // of their board, whichever copper layers the flex holds (its dielectric is thinner than that of the rigid parts).
+  for (const holds of [["Top"], ["Top", "Inner 1"], ["Inner 1", "Inner 2"], ["Inner 2", "Bottom"], ["Top", "Inner 1", "Inner 2"], ["Top", "Inner 1", "Inner 2", "Bottom"]]) {
+    const {p, d} = board([], {outline: wide, lines, holds}), options = {copper: false};
+    RF.addStiffener(d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)});
+    p.library.push({id: "r", name: "R", prefix: "R", footprint: {name: "R", height: 1, pads: [{number: "1", x: 0, y: 0, w: .8, h: 1}], shapes: []}});
+    d.items.push({id: "u", kind: "part", def: "r", ref: "R1", x: 30, y: 10, angle: 0, layer: "Top", pinNets: {}});
+    const panel = WafflePanel.create(p, {board: d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}}); p.documents.push(panel);
+    const input = WafflePanel.stepInput(p, panel, options), {board: own, parts: [part]} = WaffleSTEP.model(p, d, options), {board: flat, parts} = WaffleSTEP.model(input.project, input.doc, options);
+    const z = (list, name) => { const {z0, z1} = list.find(x => x.name === name).prism; return [z0, z1]; }, over = v => own.thickness - v, what = holds.join(", ");
+    for (const {name} of own.bodies) {
+      const [low, high] = z(own.bodies, name);
+      z(flat.bodies, name + "_1").forEach((v, k) => near(v, [low, high][k], 1e-6, what + ": " + name));
+      z(flat.bodies, name + "_2").forEach((v, k) => near(v, [over(high), over(low)][k], 1e-6, what + ": " + name + " turned over"));
+    }
+    const seat = part.placement.origin[2];
+    parts.forEach((q, k) => near(q.placement.origin[2], [seat, over(seat)][k], 1e-6, what + ": the part"));
+    assert.equal(parts.length, 2);
+  }
 }
 console.log("ok - a panel's STEP file holds the copper of its boards");
 

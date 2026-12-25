@@ -1170,7 +1170,7 @@ globalThis.WafflePanel = (() => {
       if (!stacks.has(key)) {
         const difference = stackDifference({board: base, defs}, {board, defs, mirror}) || S.unreadable(board).replace(/\.$/, "");
         if (difference) notes.push(base.name + " and " + board.name + (mirror ? " (mirrored)" : "") + " have different layer stacks: " + difference + ". The model has one build-up, that of " + base.name + ".");
-        stacks.set(key, new Map(S.substacks(board, defs).slice(1).map((s, n) => [s.id, {...s, id: "s" + index + "-" + n,
+        stacks.set(key, new Map(S.substacks(board, defs).slice(1).map((s, n) => [s.id, {...s, id: "s" + index + "-" + n, turned: mirror,
           layers: mirror ? s.layers.map(l => l.key ? {...l, key: layer(l.key)} : l).reverse() : s.layers}])));
       }
       for (const r of R.regions.length ? R.regions : [{name: board.name}]) add(regions, r, {stack: stacks.get(key).get(r.stack)?.id || "main", points: r.points?.map(at) || poly});
