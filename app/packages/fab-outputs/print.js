@@ -591,7 +591,8 @@ globalThis.WafflePrint = (() => {
   function fab(ctx) {
     const F = globalThis.WaffleFabOutputs;
     if (!F) throw Error("Assembly and drill drawings need the fabrication outputs module.");
-    if (!ctx.models.has(ctx.doc.id)) ctx.models.set(ctx.doc.id, F.analyse(ctx.project, ctx.doc.id));
+    // These pages show parts, holes and the outline, no poured copper: a pour that is not current is not solved for them.
+    if (!ctx.models.has(ctx.doc.id)) ctx.models.set(ctx.doc.id, F.analyse(ctx.project, ctx.doc.id, {pourFill: "stored"}));
     return [F, ctx.models.get(ctx.doc.id)];
   }
   function assemblyPage(job, ctx) {
