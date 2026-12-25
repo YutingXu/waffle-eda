@@ -112,7 +112,7 @@ require("../support/async-suite.cjs")(async () => {
   test("the Naming view: learned cards, Keep and Forget, choices, words, never lists, declined suggestions, Try a name", () => {
     const p = project(["3V3", "1V8", "2V5", "1V2", "5V0", "nRST", "nCS", "USB_DP", "USB_DM", "RS485_A", "RS485_B"]);
     let edits = 0, info = "";
-    const host = {project: () => p, edit: fn => { edits++; fn(); }, info: m => { info = m; }, setHighlight() {}};
+    const host = {project: () => p, focusMoved: () => false, edit: fn => { edits++; fn(); }, info: m => { info = m; }, setHighlight() {}};
     const root = document.createElement("div");
     NM.render(root, host);
     const cards = [...root.querySelectorAll(".nm-card")];
@@ -158,7 +158,7 @@ require("../support/async-suite.cjs")(async () => {
   test("the Signals panel: Signals | Naming tabs; advice section with Accept all", () => {
     const p = project(["USB_DP", "USB_DM", "A0", "A1", "A2", "3V3", "5V0", "GND"]), b = p.documents[1];
     let info = "";
-    const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => fn(), info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
+    const host = {project: () => p, focusMoved: () => false, doc: () => b, defs: () => new Map(), edit: fn => fn(), info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
     WaffleSignalsPanelUI.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     const groups = [...panel.querySelectorAll(".sig-group")].map(g => g.firstChild.textContent);
@@ -255,7 +255,7 @@ require("../support/async-suite.cjs")(async () => {
     const p = project(["USB_DP", "USB_DM", "D0", "D1", "D2"]), b = p.documents[1];
     b.items.push({id: "u1", kind: "part", ref: "U1", def: "d", x: 0, y: 0, angle: 0, pinNets: {1: "USB_DP", 2: "USB_DM", 3: "D0", 4: "D1", 5: "D2"}}, {id: "t1", kind: "track", net: "USB_DP", layer: "Top", width: .2, points: [[0, 0], [1, 0]]}, {id: "t2", kind: "track", net: "USB_DM", layer: "Top", width: .2, points: [[0, 1], [1, 1]]});
     let info = "", edits = 0;
-    const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => ["t1", "t2"], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
+    const host = {project: () => p, focusMoved: () => false, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => ["t1", "t2"], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
     WaffleSignalsPanelUI.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     [...panel.querySelectorAll(".sig-tab")].find(t => t.textContent === "Signals").onclick();

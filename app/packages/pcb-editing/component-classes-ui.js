@@ -15,11 +15,10 @@ globalThis.WaffleComponentClassesUI = (() => {
   const classFields = doc => [{doc, items: [], fields: true}, {fields: true}];
   const SOURCE = {user: "User", sheet: "Sheet", room: "Room", parameter: "Param"};
   const SOURCE_DESC = {user: "User class", sheet: "Generated from schematic sheet", room: "Generated from PCB room", parameter: "Generated from ComponentClass parameter"};
-  async function open(host) {
+  function open(host) {
     ensureCss();
     const doc0 = host.doc();
     if (doc0?.kind !== "pcb") { host.info("Open a board layout to edit its component classes."); return null; }
-    const K = await WaffleLazy.need("WaffleUIKit");
 
     let closed = false, offs = [], paintFn = null, paintMapFn = null, disposeSearchQF = null, winFn = () => globalThis.window;
 
@@ -36,6 +35,7 @@ globalThis.WaffleComponentClassesUI = (() => {
       tearable: true,
       className: "ui-split-dialog cc-dialog",
       build(sctx) {
+        const K = globalThis.WaffleUIKit;
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
         winFn = tWin;
         const cel = (tag, text, cls) => {

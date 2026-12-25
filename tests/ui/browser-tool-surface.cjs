@@ -72,7 +72,7 @@ async function testToolSurface(browser) {
     assert.deepEqual({strip: opened.strip, tab: opened.tab, tabClose: opened.tabClose}, {strip: true, tab: "Test Tool", tabClose: "Close Test Tool"},
       "the float's tab strip names the tool and closes it");
     assert.deepEqual({title: opened.headTitleShown, close: opened.headCloseShown}, {title: false, close: false}, "the tool header does not repeat the tab's title and close");
-    assert.deepEqual(opened.stripControls, ["Pop out to window", "Dock Test Tool back to its side bar"], "the float's strip carries Pop out beside its Dock");
+    assert.deepEqual(opened.stripControls, ["Pop out Test Tool to window", "Dock Test Tool back to its side bar"], "the float's strip carries Pop out beside its Dock");
     assert.equal(opened.headShown, false, "a floating tool has one bar: no header row under its tab strip");
     assert.deepEqual([opened.title, opened.label], ["Test Tool", "Test Tool"], "the surface keeps its short title as its name");
     assert.equal(opened.host, "float");
@@ -119,7 +119,7 @@ async function testToolSurface(browser) {
     assert.equal(dockedRight.titleVisible, false, "duplicate header title hides when tabbed");
 
     // 4. Float back via the strip's Float, then drag the tool's tab to the left edge -> preview appears & docks left.
-    await strip("test-tool").locator('.ui-tool-strip-end button[aria-label="Float panel"]').click();
+    await strip("test-tool").locator('.ui-tool-strip-end button[aria-label="Float Test Tool"]').click();
     await frames(3);
     const headBox = await page.locator("#dock-tab-test-tool").boundingBox();
     const editorBox = await page.locator("#editor-area").boundingBox();
@@ -190,7 +190,7 @@ async function testToolSurface(browser) {
     assert.equal(reopenedHost, "left", "reopening restores saved workbench.toolSlots placement");
 
     // Float and press Escape -> closes floating transient tool.
-    await strip("test-tool").locator('.ui-tool-strip-end button[aria-label="Float panel"]').click();
+    await strip("test-tool").locator('.ui-tool-strip-end button[aria-label="Float Test Tool"]').click();
     await frames(3);
     await page.locator('[data-tool-surface="test-tool"] .test-tool-apply').focus();
     await page.keyboard.press("Escape");
@@ -354,11 +354,11 @@ async function testToolSurface(browser) {
         - document.querySelectorAll('.dock-group:has([data-tool-surface]) > .dock-tabs :is(.ui-tool-strip-lead, .ui-tool-strip-end) > *').length;
       return out;
     });
-    assert.deepEqual(chromeAt.float, {head: false, badge: "strip", actions: "strip", controls: ["Pop out to window"]}, "a floating tool's badge and actions ride in its tab strip");
-    assert.deepEqual(chromeAt.bottom, {head: false, badge: "strip", actions: "strip", controls: ["Float panel", "Pop out to window"]}, "the bottom bar's strip is wide enough for them too");
-    assert.deepEqual(chromeAt.right, {head: true, badge: "head", actions: "head", controls: ["Float panel", "Pop out to window"]}, "a side bar keeps badge and actions in a row under its tabs");
+    assert.deepEqual(chromeAt.float, {head: false, badge: "strip", actions: "strip", controls: ["Pop out Chrome Tool to window"]}, "a floating tool's badge and actions ride in its tab strip");
+    assert.deepEqual(chromeAt.bottom, {head: false, badge: "strip", actions: "strip", controls: ["Float Chrome Tool", "Pop out Chrome Tool to window"]}, "the bottom bar's strip is wide enough for them too");
+    assert.deepEqual(chromeAt.right, {head: true, badge: "head", actions: "head", controls: ["Float Chrome Tool", "Pop out Chrome Tool to window"]}, "a side bar keeps badge and actions in a row under its tabs");
     assert.equal(chromeAt.behind, 0, "a tool behind another tab leaves nothing in the strip");
-    assert.deepEqual(chromeAt.front, ["Float panel", "Pop out to window"], "its controls return when it comes to the front");
+    assert.deepEqual(chromeAt.front, ["Float Chrome Tool", "Pop out Chrome Tool to window"], "its controls return when it comes to the front");
     assert.deepEqual(chromeAt.narrow, {tabCut: true, badgeWhole: true, inside: true}, "in a narrow float the tab name is cut before the badge, and nothing leaves the strip");
     assert.equal(chromeAt.closed, 0, "a closed tool leaves nothing in any strip");
 

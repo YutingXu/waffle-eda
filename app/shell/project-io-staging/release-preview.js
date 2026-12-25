@@ -189,6 +189,8 @@ globalThis.WaffleReleasePreview = (() => {
     box.append(el("strong", n), el("span", label));
     return box;
   }
+  // The first count of an output's summary: "1 page, embedded font" -> ["1", "page"].
+  const counted = (summary, ...none) => /(\d+) (\w+(?: \w+)*)/.exec(summary)?.slice(1) || none;
   function snippet(files) {
     const f = files.find(x => /\.(txt|xml|csv|kicad_pcb|json|md)$/i.test(x.name) || x.name === "SHA256SUMS") || files[0];
     if (!f) return note("No file.");
@@ -246,13 +248,16 @@ globalThis.WaffleReleasePreview = (() => {
       if (kind === "pdf" || kind === "drawing") {
         const svg = pdfPage(kind, env);
         if (svg) return imgOf(svg, "First page");
-        return stat((row.summary.match(/^(\d+)/) || [, String(all.length)])[1], kind === "drawing" ? "pages" : "PDF files");
+        return stat(...counted(row.summary, String(all.length), kind === "drawing" ? "pages" : "PDF files"));
       }
       if (kind === "drc" || kind === "erc") {
-        const n = (row.summary.match(/^(\d+)/) || [, "?"])[1];
-        return stat(n, kind === "drc" ? "violations" : row.summary.replace(/^\d+\s*/, "").split(",")[0], row.status === "failed" ? "bad" : n === "0" ? "ok" : "warn");
+        const [n, what] = counted(row.summary, "?", row.summary);
+        return stat(n, what, row.status === "failed" ? "bad" : n === "0" ? "ok" : "warn");
       }
-      if (kind === "step") return stat((row.summary.match(/(\d+) components/) || [, "0"])[1], "components in " + (row.summary.split(",")[0] || "3D"));
+      if (kind === "step") {
+        const [n, what] = counted(row.summary, "0", "components");
+        return stat(n, what + " in " + (row.summary.split(",")[0] || "3D"));
+      }
       return snippet(all);
     } catch (e) { return note("Preview unavailable: " + e.message); }
   }

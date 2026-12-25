@@ -122,7 +122,7 @@ globalThis.WaffleConstraintsView = (() => {
         if (p.sort.key === c.key) b.dataset.dir = p.sort.dir < 0 ? "▼" : "▲";
         const rs = el("span", null, "ui-sheet-resize"); rs.dataset.key = c.key;
         th.append(b, rs); tr.append(th);
-        const fth = el("th"), input = el("input", null, "ui-sheet-filter ui-field"); input.dataset.key = c.key; input.value = p.filters[c.key] || ""; input.placeholder = c.key === "status" ? "Fail / pass" : "Filter";
+        const fth = el("th"), input = el("input", null, "ui-sheet-filter ui-field"); input.dataset.key = c.key; input.value = p.filters[c.key] || ""; input.placeholder = "Filter";
         input.setAttribute("aria-label", "Filter " + c.label); fth.append(input); fr.append(fth);
       }
       thead.replaceChildren(tr, fr);
@@ -819,10 +819,10 @@ globalThis.WaffleConstraintsView = (() => {
     const shell = globalThis.WaffleShell;
     if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", isCurrent: owner.isCurrent, scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
       defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "cm-dialog",
-      build(ctx) { handle = ctx; return {content: d, footer: foot}; }, onClose: cleanup}).then(h => {
+      build(ctx) { handle = ctx; return {content: d, footer: foot}; }, focus: () => search.focus(), onClose: cleanup}).then(h => {
         if (!h) { cleanup(); return; }
         const tool = handle; handle = {setBadge: n => tool.setBadge(n), close: () => h.close(), reveal: () => h.reveal()};
-        paintSummary(); search.focus();
+        paintSummary();
       }, e => { cleanup(); ctx.info?.(e.message); });
     else { document.body.append(d, foot); search.focus(); }
     return d;

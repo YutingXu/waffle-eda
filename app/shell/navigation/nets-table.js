@@ -176,7 +176,7 @@ globalThis.WaffleNetsTable = (() => {
     }
     const name = C.el("td", r.name, "nets-col-name"); name.title = r.name + (r.shorted ? " · shorted to another net" : "");
     if (r.shorted || r.conflict) name.classList.add("is-bad");
-    tr.append(name, C.el("td", r.cls, "nets-col-cls"), C.el("td", String(r.nodes ?? ""), "num"));
+    tr.append(name, C.el("td", r.cls, "nets-col-cls"), C.el("td", String(r.nodes ?? ""), "num nets-col-nodes"));
     if (pcb) {
       const unit = host.units();
       tr.append(C.el("td", r.length == null ? "—" : A().units.format(r.length, unit, unit === "mil" ? 0 : 2), "num"),
@@ -324,7 +324,7 @@ globalThis.WaffleNetsTable = (() => {
     panel.hidden = !on;
     if (on && !globalThis.WaffleDock) document.body.classList.remove("hide-right");
     C.setChecked("nets-panel", on);
-    if (on) {dirty = true; paint(); ui.table.focus({preventScroll:true});}
+    if (on) {dirty = true; paint(); if (!host.focusMoved()) ui.table.focus({preventScroll:true});}
     else {cancelRequest(); revealTarget = null; host.canvas()?.focus();}
   }
   function reveal(net) {

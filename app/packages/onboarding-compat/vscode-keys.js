@@ -299,7 +299,7 @@ globalThis.WaffleVSKeys = (() => {
     // Focus goes back only if it was lost with the sheet (as shell/ui/dialog.js does): what opened while the sheet
     // faded out (a popover, another dialog) keeps it.
     const done = () => { const lost = d.contains(doc.activeElement) || !doc.activeElement || doc.activeElement === doc.body;
-      if (d.open) d.close(); d.remove(); if (lost) (previous?.isConnected ? previous : doc.getElementById("canvas"))?.focus?.(); };
+      if (d.open) d.close(); d.remove(); if (lost) { if (previous?.isConnected) previous.focus?.(); else WaffleShell.focusEditor(); } };
     if (now || d.classList.contains("no-motion") || motionOff()) { done(); return; }
     d.classList.add("is-closing"); let fin = false; const end = () => { if (!fin) { fin = true; done(); } };
     d.addEventListener("animationend", e => { if (e.target === d) end(); }); setTimeout(end, 250); // fallback if no animation runs

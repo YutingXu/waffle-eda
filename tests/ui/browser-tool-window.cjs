@@ -84,8 +84,8 @@ async function testToolWindow(browser) {
     });
     await page.waitForFunction(() => !!document.querySelector(".ui-scroll-thumb[data-shown]"));
 
-    // 2. Click Pop out to window synchronously and capture the popup page.
-    const popBtn = strip("tearoff-test-tool").locator('.ui-tool-strip-end button[aria-label="Pop out to window"]');
+    // 2. Click Pop out synchronously and capture the popup page.
+    const popBtn = strip("tearoff-test-tool").locator('.ui-tool-strip-end button[aria-label="Pop out Tearoff Test to window"]');
     const [popupPage] = await Promise.all([
       context.waitForEvent("page"),
       popBtn.click(),
@@ -223,7 +223,7 @@ async function testToolWindow(browser) {
     assert.equal(redocked.selectValue, "gamma", "control state preserved across detach and redock");
 
     // 6. Drag-outside-viewport tear-off trigger in dock.js.
-    await strip("tearoff-test-tool").locator('.ui-tool-strip-end button[aria-label="Float panel"]').click();
+    await strip("tearoff-test-tool").locator('.ui-tool-strip-end button[aria-label="Float Tearoff Test"]').click();
     await frames(page, 3);
     const headBox = await page.locator("#dock-tab-tearoff-test-tool").boundingBox();
     await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
@@ -256,7 +256,7 @@ async function testToolWindow(browser) {
         build(ctx) { const d = ctx.doc().createElement("div"); d.textContent = "Geometry"; return d; }});
     });
     await frames(page, 3);
-    const popGeom = () => strip("geom-tool").locator('.ui-tool-strip-end button[aria-label="Pop out to window"]');
+    const popGeom = () => strip("geom-tool").locator('.ui-tool-strip-end button[aria-label="Pop out Geometry to window"]');
     const [geom1] = await Promise.all([context.waitForEvent("page"), popGeom().click()]);
     await geom1.locator('.ui-tool-surface[data-tool-surface="geom-tool"][data-dock-host="window"]').waitFor();
     const moves = await page.evaluate(async () => {

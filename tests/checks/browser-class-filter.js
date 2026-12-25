@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
+const {watchPicker} = require("../support/page-checks.cjs");
 const {fields, near, measureFieldText, fieldTextResults, failures} = require("../support/dialog-geometry.cjs");
 
 const className = "Precision interface assembly components with long engineering provenance";
@@ -76,8 +77,13 @@ async function check(browser, {theme, touch = false, rtl = false}) {
 
     await session.detach();
 
-    if (touch) await page.touchscreen.tap(control.field.left + 10,control.row.top + 3);
-    else {
+    // This tap lands on the caption, which opens the system picker (browser-inspector-layout.js taps the select
+    // itself); a mouse or the keyboard opens the option list on the field.
+    if (touch) {
+      const pickerOpened = await watchPicker(select);
+      await page.touchscreen.tap(control.field.left + 10,control.row.top + 3);
+      await pickerOpened();
+    } else {
       if (theme === "dark") {
         await select.focus();
         await select.evaluate(node => node.addEventListener("keydown", event => {
@@ -87,13 +93,10 @@ async function check(browser, {theme, touch = false, rtl = false}) {
         assert.equal(await select.getAttribute("data-native-key"),"false","Space opens the shared option list, not the platform pop-up");
         // The list module loads on first use: wait for Space to open it, as a click now would toggle it shut.
       } else await select.click();
+      await page.waitForFunction(() => globalThis.WaffleSelectPopup?.field() ===
+        document.querySelector('#inspector select[aria-label="Component class filter"]'), null, {timeout:2000});
+      await page.keyboard.press("Escape");
     }
-    // Touch keeps the system picker; a mouse or the keyboard opens the option list on the field.
-    await page.waitForFunction(touch => {
-      const node = document.querySelector('#inspector select[aria-label="Component class filter"]');
-      return touch ? node?.matches(":open") : globalThis.WaffleSelectPopup?.field() === node;
-    }, touch, {timeout:2000});
-    if (!touch) await page.keyboard.press("Escape");
     await select.evaluate(node => node.blur());
     assert.ok(await select.getByRole("option",{name:className,exact:true}).count());
     await select.focus();

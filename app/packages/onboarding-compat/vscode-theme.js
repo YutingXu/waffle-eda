@@ -650,9 +650,12 @@ globalThis.WaffleVSCode = (() => {
       catch (err) { rows.push({...row, status:"invalid", detail:err.message}); continue; }
       row.atrium = check.key;
       row.title = K.command(id).title;
-      if (remove) { rows.push({...row, status:"remove", detail:"Removes " + K.display(row.atrium) + " from " + row.title + " if bound."}); continue; }
+      if (remove) { rows.push({...row, status:"remove", detail:"Removes this key from " + row.title + " if bound."}); continue; }
       if (K.bindingsFor(id).some(b => b.key === row.atrium)) { rows.push({...row, status:"same", detail:""}); continue; }
-      rows.push({...row, status:check.clashes.length ? "conflict" : "ok", detail:check.problems.join(" ") || (row.when ? "VS Code's when clause is ignored." : "")});
+      // The row draws its key, so a sentence about it starts with "This key".
+      const own = K.display(row.atrium, true) + " ";
+      const problems = check.problems.map(text => text.startsWith(own) ? "This key " + text.slice(own.length) : text).join(" ");
+      rows.push({...row, status:check.clashes.length ? "conflict" : "ok", detail:problems || (row.when ? "VS Code's when clause is ignored." : "")});
     }
     // The same key imported for two commands is a conflict too.
     const seen = new Map();
@@ -952,7 +955,7 @@ globalThis.WaffleVSCode = (() => {
     const area = jsonBox("VS Code keybindings JSON", '[\n  { "key": "ctrl+shift+p", "command": "workbench.action.showCommands" },\n  { "key": "ctrl+s", "command": "workbench.action.files.save" }\n]');
     const file = fileInput(".json,.jsonc,application/json", f => f.text().then(t => { area.value = t; preview(); }));
     const skip = K.checkbox("Skip bindings that conflict with an existing Waffle key", {checked:true}).querySelector("input");
-    const table = el("table", "ui-table"), previewSection = K.section("Preview", {}, table);
+    const table = el("table", "ui-table vsc-plan"), previewSection = K.section("Preview", {}, table);
     previewSection.hidden = true;
     let plan = null, timer = 0;
     area.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(preview, 250); });

@@ -373,7 +373,7 @@ globalThis.WaffleInspectorHost = (() => {
       for (const list of forms.values()) for (const form of list) if (form.nodes) held.push(...form.nodes);
       for (const details of panel.querySelectorAll("details[data-disclosure-key]")) {
         const key = details._key();
-        if (details.open) expanded.add(key); else expanded.delete(key);
+        if (G.WaffleUI.disclosed(details)) expanded.add(key); else expanded.delete(key);
         if (!held.some(node => node.contains(details))) details.ontoggle = null;
       }
       panel.replaceChildren();

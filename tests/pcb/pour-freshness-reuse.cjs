@@ -36,6 +36,86 @@ const oldGap = A.clone(project);
     previous = current;
   }
   assert.equal(previous,original);
+  // The signature words of a via are the same at (x, y) and at (-x, -y); its box is not, and the
+  // copper reaches only one of them.
+  const via = {id:"via",kind:"via",x:5,y:9,diameter:.6,drill:.3,layer:"Multi",net:"POWER"};
+  copy.items.push(via);
+  assert.notEqual(signature(copy),original);
+  via.x = -5; via.y = -9;
+  assert.equal(signature(copy),original,"a via moved through the origin has left the copper");
+  // One pad taken in place through rows that a weaker content number (rowWord) reads as the row before.
+  const pad = {id:"pad",kind:"pad",angle:0,shape:"rect",layer:"Top",net:"POWER"};
+  copy.items[copy.items.indexOf(via)] = pad;
+  previous = "";
+  for (const [why,...steps] of [
+    ["the first lane is the same",{x:2.3,y:11,angle:271},{x:2.4,y:7.7,angle:256}],
+    ["the second lane is the same",{x:3.2,y:6.8,angle:0},{x:3.4,y:10.6}],
+    ["a sign needs the shift after a number",{x:10.75,y:7.9,angle:120},{x:-10.75,y:-7.9}],
+    ["a value goes from one field to another",{x:5,y:9,angle:0},{w:1},{w:undefined,h:1},{h:undefined,diameter:1},{diameter:undefined,drill:1}],
+    ["values of other types",...[0,false,"",null,false,1,true,2,null,"2",2,""].map(plated => ({plated}))],
+    ["another net, and none",{net:"SENSE"},{net:""},{net:false}],
+    ["a coordinate that is no number",{points:[[0,4],[9,5]]},{points:[["",4],[9,5]]},{points:[[null,4],[9,5]]}],
+  ]) for (const step of steps) {
+    Object.assign(pad,step);
+    const current = signature(copy), at = why + ": " + JSON.stringify(step);
+    assert.equal(current,signature(A.clone(copy)),at);
+    assert.notEqual(current,previous,at);
+    previous = current;
+  }
+}
+
+// Coordinates on coarse grids differ in their high bits alone. A row edited in place is taken for unchanged, and the
+// hash of its fields repeats, only where the values are the same.
+{
+  let seed = 0x5EED;
+  const random = n => { seed = (Math.imul(seed,1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  const {contentWord} = P._internal, grids = [.25,.5,1,1.27,2.54,5,10], on = (grid, n) => +(grid * n).toFixed(6);
+  const shapes = {
+    vertical:([x,y,w,h]) => [[x,y],[x,y+h]], horizontal:([x,y,w]) => [[x,y],[x+w,y]], box:([x,y,w,h]) => rectangle(x,y,x+w,y+h),
+    rings:([x,y,w,h]) => [rectangle(x,y,x+w,y+h),[[x,y],[w,h]]], arc:([x,y,w,h]) => ({kind:"arc",c:[x,y],r:w,start:h,end:90}),
+    stack:([x,y,w,h]) => ({Top:{w,h,offset:[x,y]},Bottom:{w:h,h:w}}), names:([x,y]) => ({1:"N"+x,2:"N"+y})};
+  const step = (c, grid) => {
+    const next = c.slice(), how = random(5), k = random(2);
+    if (how === 0) next[k] = 0 - next[k];                                             // mirrored
+    else if (how === 1) { next[0] = 0 - next[0]; next[1] = 0 - next[1]; }             // turned by 180 degrees
+    else if (how === 2) next[random(4)] = on(grid,1 + random(12));                    // one side
+    else next[k] = +(next[k] + on(grid,random(9) - 4)).toFixed(6);                    // moved along one axis
+    return next;
+  };
+  let changed = 0, same = 0;
+  for (let n = 0; n < 60000; n++) {
+    const grid = grids[random(grids.length)], c = [random(41) - 20,random(41) - 20,1 + random(12),1 + random(12)].map(v => on(grid,v));
+    for (const [name, shape] of Object.entries(shapes)) {
+      const before = shape(c), after = shape(step(c,grid)), equal = JSON.stringify(before) === JSON.stringify(after);
+      equal ? same++ : changed++;
+      if ((contentWord(before) === contentWord(after)) !== equal) assert.fail(name + ": " + JSON.stringify([before,after]));
+      assert.ok(Number.isSafeInteger(contentWord(before)));
+    }
+  }
+  assert.ok(changed > 300000 && same > 10000,changed + " changed, " + same + " the same");
+  // Values whose numbers and names are the same, nested or counted differently.
+  const alike = [[],[[]],{},"",0,null,false,[0],[0,0],[[0,0]],[[0,0],[0,0]],[[[0,0],[0,0]]],[[[0,0]],[[0,0]]],[[[0,0],[1,1]]],[[[0,0],[2,2]]],
+    [[0,0,0],[0]],[[1,2],[3]],[[1,2,3]],[1,[2,3]],[1,[2],3],[1,2,3],{a:{b:1},c:2},{a:{b:1,c:2}},[{a:1},{b:2}],[{a:1,b:2}],"ab",["ab"],["a","b"],{a:"b"}];
+  assert.equal(new Set(alike.map(contentWord)).size,alike.length);
+
+  // The same through a board: what its kept rows sign is what new ones sign.
+  const copy = A.clone(board), base = copy.items[0], copper = copy.items[1];
+  const rows = [base,{...base,id:"fill",width:0,closed:true,fill:true},{id:"cutout",kind:"polygon",cutout:true,layer:"Top"}],
+    placed = [{id:"pad",kind:"pad",angle:0,shape:"rect",layer:"Top",net:"POWER"},{id:"via",kind:"via",diameter:.6,drill:.3,layer:"Multi",net:"POWER"}];
+  copy.outline = rectangle(-300,-300,300,300);copper.points = rectangle(-290,-290,290,290);
+  copy.items = [...rows,...placed,copper];
+  const sign = d => P.polygonSignatures(d,defs,{project}).copper;
+  for (const grid of grids) for (let n = 0; n < 60; n++) {
+    let c = [random(21) - 10,random(21) - 10,1 + random(6),1 + random(6)].map(v => on(grid,v));
+    const lay = () => {
+      rows.forEach((row,k) => { row.points = shapes[["vertical","box","box"][k]](c); });
+      const [x,y,w,h] = c;Object.assign(placed[0],{x,y,w,h});Object.assign(placed[1],{x:y,y:x});
+    };
+    lay();sign(copy);
+    const was = JSON.stringify(c);
+    c = step(c,grid);lay();
+    assert.equal(sign(copy),sign(A.clone(copy)),grid + ": " + was + " to " + JSON.stringify(c));
+  }
 }
 
 const points = track.points;
@@ -164,4 +244,4 @@ try {
   } finally { U.reset(); }
 }
 
-console.log("pour freshness reuse: detached output, status, compatible rule checks and repeated panel cells");
+console.log("pour freshness reuse: kept rows, detached output, status, compatible rule checks and repeated panel cells");

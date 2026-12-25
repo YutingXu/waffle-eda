@@ -109,7 +109,8 @@ globalThis.WaffleNetsPanel = (() => {
   }
   function withTable(use) {
     if (globalThis.WaffleNetsTable) return use(WaffleNetsTable);
-    return globalThis.WaffleLazy?.need("WaffleNetsTable").then(use, e => host?.info(e.message));
+    const focusMoved = host.watchFocus();
+    return globalThis.WaffleLazy?.need("WaffleNetsTable").then(t => host.afterWait(focusMoved, () => use(t)), e => host.info(e.message));
   }
   function toggle(show) {return withTable(t => t.toggle(host, show));}
   function reveal(net) {return withTable(t => t.reveal(host, net));}
@@ -126,7 +127,7 @@ globalThis.WaffleNetsPanel = (() => {
       if (previewing) m.set(previewing.net, previewing.value);
       return {netColors:m};
     });
-    for (const event of ["change", "document", "replace", "folder-owner"]) host.on(event, () => globalThis.WaffleNetsTable?.schedule());
+    for (const event of ["change", "document", "instance", "replace", "folder-owner"]) host.on(event, () => globalThis.WaffleNetsTable?.schedule());
     host.on("move-end", () => globalThis.WaffleNetsTable?.resume());
     host.on("highlight", () => globalThis.WaffleNetsTable?.highlight());
     if (typeof document === "undefined") return;

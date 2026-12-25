@@ -274,7 +274,7 @@ async function testScreens(page, dialog, input, capture) {
   assert.equal(await screen.getByRole("img").count(), 1, "only the approved PNG is rendered");
   await capture?.(page, "light-palette-extension-grid");
   await page.keyboard.press("Enter");
-  await screen.getByText("V = IR", {exact:true}).waitFor();
+  await screen.getByRole("math", {name:/^V\s*=\s*IR$/}).waitFor(); // drawn: until then its source stands in
   await screen.getByText("<img src=unsafe onerror=alert(1)>", {exact:true}).waitFor();
   assert.equal(await screen.locator("img").count(), 1);
   await audit(page, "extension Detail preview");

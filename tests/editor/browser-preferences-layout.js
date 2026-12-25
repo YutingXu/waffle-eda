@@ -580,19 +580,22 @@ module.exports = async function preferencesLayout(browser) {
         closeEnough(edge,0,name + " right edge");
       }
       if (name === "light") {
-        // Each launch row's Open runs its own destination (Preferences closes first, as on main).
-        await page.evaluate(() => { const act = WaffleNavHost.act; globalThis.__launched = []; WaffleNavHost.act = id => { __launched.push(id); return id === "keyboard-shortcuts" ? true : act.call(WaffleNavHost, id); }; });
+        // Each launch row's Open runs its own destination. The run is only recorded: a surface that opens late would
+        // lie over the next row.
+        await page.evaluate(() => { globalThis.__launched = []; globalThis.__act = WaffleNavHost.act; WaffleNavHost.act = id => { __launched.push(id); return true; }; });
         for (const [route, label, action] of [["extensions", "Open Extensions", "extensions"], ["extensions", "Open AI integration", "mcp"], ["extensions", "Open Scripting console", "scripting-console"],
           ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources (.atrlib)", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
-          await page.evaluate(route => { for (const d of document.querySelectorAll("dialog[open]:not(.prf-dialog)")) d.close(); WafflePrefs.open(route); }, route);
+          await page.evaluate(route => { WafflePrefs.open(route); }, route);
           await dialog.getByRole("button", {name:label, exact:true}).click();
           await page.waitForFunction(action => __launched.at(-1) === action, action);
         }
-        await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]:not(.prf-dialog)")) d.close(); WafflePrefs.open("keyboard"); });
+        await page.evaluate(() => { WaffleNavHost.act = __act; WafflePrefs.open("keyboard"); });
       }
       await show("Routing");
-      const routeGap = await dialog.locator('[data-prf-section="route-suggestions"]').evaluate(section => {
-        const preceding = section.previousElementSibling;
+      await dialog.locator('[data-prf-section="route-suggestions"]').waitFor();
+      // Preferences draws the page again when a module it lists has loaded, so the section is looked up as it is measured.
+      const routeGap = await dialog.evaluate(node => {
+        const section = node.querySelector('[data-prf-section="route-suggestions"]'), preceding = section.previousElementSibling;
         return section.querySelector(".ui-settings-group-title").getBoundingClientRect().top - preceding.getBoundingClientRect().bottom;
       });
       closeEnough(routeGap,32,"Route Suggestions section gap");
@@ -637,10 +640,16 @@ module.exports = async function preferencesLayout(browser) {
         const picker = page.locator("dialog.thq-dialog[open]");
         const theme = () => page.evaluate(() => WaffleTheme.get().preset);
         const stored = () => page.evaluate(() => localStorage.getItem(WaffleTheme.STORE));
+        // Settings are stored a moment after they change (WaffleShared, theme.js).
+        const kept = preset => page.waitForFunction(preset => JSON.parse(localStorage.getItem(WaffleTheme.STORE) || "{}").preset === preset, preset);
+        await kept("dark");
         const before = await stored(), input = picker.getByRole("combobox");
         await input.press("ArrowUp");
         const preview = await theme();
         assert.notEqual(preview, "dark");
+        // What changes after the preview is stored after it, so the preview's turn has passed once this is there.
+        await page.evaluate(() => WaffleShared("test.after-preview", {read() {}, text:() => "stored"}).change(() => {}));
+        await page.waitForFunction(() => localStorage.getItem("test.after-preview") === "stored");
         assert.equal(await stored(), before, "preview does not persist");
         await input.press("Escape");
         await picker.waitFor({state:"hidden"});
@@ -649,7 +658,7 @@ module.exports = async function preferencesLayout(browser) {
         await input.press("ArrowUp");
         await input.press("Enter");
         assert.equal(await theme(), preview);
-        assert.equal(JSON.parse(await stored()).preset, preview);
+        await kept(preview);
         await page.evaluate(() => WaffleNavHost.act("theme-picker"));
         await picker.getByRole("button", {name:"Appearance settings…",exact:true}).click();
         await picker.waitFor({state:"hidden"});

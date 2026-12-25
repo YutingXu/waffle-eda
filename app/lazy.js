@@ -221,7 +221,7 @@ globalThis.WaffleLazy = (() => {
     WaffleEngine: {scripts: ["engine-core.js"]}, // Rust/WebAssembly kernels; callers fall back to JS
     // Altium muscle memory (altium-keys.js): net highlight, pick tools, Un-Route, layer keys.
     WaffleAltiumKeys: {scripts: ["packages/onboarding-compat/altium-keys.js"], deps: ["WaffleCrossProbe"]},
-    WafflePinSwap: {scripts: ["packages/pcb-editing/pin-swap.js"], css: ["packages/pcb-editing/pin-swap.css"], deps: ["WaffleLayer","WaffleECO","WaffleConnectivity","WaffleComponentMatch"]},
+    WafflePinSwap: {scripts: ["packages/pcb-editing/pin-swap.js"], css: ["packages/pcb-editing/pin-swap.css"], deps: ["WaffleUIKit","WaffleLayer","WaffleECO","WaffleConnectivity","WaffleComponentMatch"]},
     // Board core (lazy pass 2): the stack-up, via stacks, polygon pours and the rule engine are
     // large engines (pours still carry their dialog). Eager code only reaches them through optional lookups, and they
     // are prefetched once a board layout is open (see BOARD below), so editing a board has them
@@ -273,7 +273,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDrawingUI: {scripts: ["packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing-ui.js"], css: ["packages/drawings/drawing.css"], deps: ["WaffleDrawing", "WaffleCanvasInput"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     WaffleComponentClasses: {scripts: ["packages/pcb-editing/component-classes.js"]},
-    WaffleComponentClassesUI: {scripts: ["packages/pcb-editing/component-classes-ui.js"], deps: ["WaffleComponentClasses"]},
+    WaffleComponentClassesUI: {scripts: ["packages/pcb-editing/component-classes-ui.js"], deps: ["WaffleUIKit", "WaffleComponentClasses"]},
     WaffleDynamicSymbol: {scripts: ["packages/schematic-authoring/dynamic-symbol.js"], deps: ["WaffleLibrary"]},
     WaffleQueryFields: {scripts:["packages/query/query-fields.js"],deps:["WaffleCalculationCore","WaffleNoteFields"]},
     WaffleDesignQueryParser: {scripts:["packages/query/design-query-parser.js"]},
@@ -314,7 +314,7 @@ globalThis.WaffleLazy = (() => {
     WaffleViewConfig: {scripts: ["shell/navigation/view-config.js"], css: ["shell/navigation/view-config.css"]},
     WaffleComponentMatch: {scripts: ["packages/library/component-match.js"], deps: ["WaffleWorkerPool"]},
     WaffleECO: {scripts: ["packages/eco-netlist/eco.js"], deps: ["WaffleNetIntent", "WaffleMultichannel", "WaffleComponentMatch"]},
-    WaffleECOView: {scripts: ["packages/eco-netlist/eco-view.js"], css: ["packages/eco-netlist/eco.css"], deps: ["WaffleECO"]},
+    WaffleECOView: {scripts: ["packages/eco-netlist/eco-view.js"], css: ["packages/eco-netlist/eco.css"], deps: ["WaffleUIKit", "WaffleECO"]},
     WaffleSyncStatus: {scripts: ["shell/navigation/sync-status.js"], css: ["shell/navigation/sync.css"], deps: ["WaffleBoardEdit"]},
     WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], deps: ["WaffleNetIntent", "WafflePCBDraw", "WaffleBoardEdit", "WaffleRegionLimits"]},
     // The placement card and the Placement role in Properties (support-placement-ui.js) on the support placement engine.
@@ -440,7 +440,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleActiveBarMenu"], "customise-active-bar");
   on(["WaffleStatusBar"], "customise-status-bar");
   on(["WaffleCrossProbe"], "cross-probe", "cross-select", "context-menu");
-  on(["WaffleNetsPanel"], "net-colours", "nets-panel");
+  on(["WaffleNetsPanel"], "net-colours");
+  on(["WaffleNetsPanel", "WaffleNetsTable"], "nets-panel");
   on({schematic:["WaffleWireEdit"]}, "route", "junction", "split-wire");
   on(["WaffleCrossProbe", "WaffleContextMenu"], "highlight-net", "net-properties");
   on(["WaffleContextMenu"], "drc-fix", "drc-explain", "drc-ignore", "drc-waive", "close-project", "add-existing", "reveal-project");
@@ -655,13 +656,14 @@ globalThis.WaffleLazy = (() => {
   register("WaffleSpatialMotion", {scripts: ["shell/ui/spatial-motion.js"], css: ["shell/ui/spatial-motion.css"], deps: ["WaffleMotionUI"]});
   // What the tooltip owner (shell/ui/tooltip.js) reads, defined once here so the first pointer can wake it
   // without loading it. Hosts hold text the library cuts short with an ellipsis: a control's label, a list row's
-  // title and detail, a status line, a property row, a table cell. [data-no-cut-tooltip] on a surface keeps its
-  // cut text quiet; a touch hold shows cut text only in `held` (dock tabs, status lines, property rows, and the
+  // title and detail, the window's status message, a status line, a property row, a table cell, a section title, a
+  // stat, a panel's hint, a command's name in the shortcut reference. [data-no-cut-tooltip] on a surface keeps its
+  // cut text quiet; a touch hold shows cut text only in `held` (dock tabs, a dialog's status line, property rows, and the
   // Library rows, Constraint Manager cells and channel override rows marked [data-cut-tooltip-hold]).
   const tooltipInteractive = "button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=img], img";
   const tooltipControls = tooltipInteractive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]";
   const TOOLTIP_TARGETS = Object.freeze({interactive: tooltipInteractive, controls: tooltipControls,
-    hosts: tooltipControls + ", .ui-row, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th",
+    hosts: tooltipControls + ", .ui-row, #status, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th, .ui-section-title, .ui-stat-cell, .msg-hint, .kcs-row dt",
     quiet: "[data-no-cut-tooltip]", held: "[data-dock-tab], .ui-status-line, .ui-dialog-status, .ui-prop-row, [data-cut-tooltip-hold]"});
   register("WaffleTooltip", {scripts:["shell/ui/tooltip.js"],deps:["WaffleMotionUI","WaffleCanvasHover"]});
   register("WaffleSurfaceMotion", {scripts:["shell/ui/surface-motion.js"], deps:["WaffleMotionUI"]});
@@ -672,7 +674,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleThemes", {scripts: ["shell/prefs-theme-i18n/theme-library.js"]});
   register("WaffleThemePicker", {scripts: ["shell/prefs-theme-i18n/theme-picker.js"], css: ["shell/palette-search/search.css", "shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleUIKit"]}, ["theme-picker"]);
   register("WaffleThemeEditor", {scripts: ["shell/prefs-theme-i18n/theme-editor.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleThemePicker"]}, ["theme-editor"]);
-  register("WaffleCommandBar", {scripts: ["packages/editor-tools/command-bar.js"]}, ["command-bar", "escape-done", "escape-cancel"]);
+  register("WaffleCommandBar", {scripts: ["packages/editor-tools/command-bar.js"], deps: ["WaffleUIKit"]}, ["command-bar", "escape-done", "escape-cancel"]);
   // VS Code keys (vscode-keys.js): quick open, the Ctrl+Tab switcher, close/reopen document, focus, F2 rename and
   // the cheat sheet overlay. Prefetched when idle so the document history starts with the session.
   register("WaffleVSKeys", {scripts: ["packages/onboarding-compat/vscode-keys.js"], css: ["packages/onboarding-compat/vscode-keys.css"], deps: ["WaffleUIKit"]}, ["quick-open", "doc-next", "doc-prev", "close-document",
