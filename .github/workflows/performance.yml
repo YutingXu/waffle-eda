@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   # As in ci.yml: a push to main waits for the run in progress, and only the newest one waits.
-  group: performance-${{ github.ref }}
+  # A manual run has its own group, so repeated measurements never cancel each other or a push.
+  group: performance-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
