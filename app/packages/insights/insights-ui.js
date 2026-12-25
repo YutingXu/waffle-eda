@@ -638,14 +638,14 @@ globalThis.WaffleInsightsUI = (() => {
   function rows(d) {
     return E().messages(current(d), d, {ms: lastPass?.docId === d.id ? lastPass.ms : 0, dismissed: E().dismissedCount(host.project())});
   }
-  function showMessages() {
+  function showMessages(ctx = {...host.messageContext(), info: host.info}) {
     const L = G.WaffleLazy, M = G.WaffleMessages;
-    if (!M && L?.need) { L.need("WaffleMessages").then(showMessages, e => host.info?.(e.message)); return; }
+    if (!M && L?.need) { L.need("WaffleMessages").then(() => showMessages(ctx), e => host.info?.(e.message)); return; }
     const d = host.doc();
     if (!enabled) { host.info?.(t("insights.ui.off")); return; }
     if (!stateFor(d.id)) schedule({now: true});
     messagesOpen = true;
-    M.show({...host.messageContext(), info: host.info}, {title: t("insights.ui.messages_title", {name: d.name}), group: "Insights", messages: rows(d),
+    M.show(ctx, {title: t("insights.ui.messages_title", {name: d.name}), group: "Insights", messages: rows(d),
       rerun: () => { engine.reset(d.id); workerResults.delete(d.id); seqs.delete(d.id); shown.delete(d.id); stamps.delete(d.id); schedule({now: true, force: true, heavy: true}); }, rerunLabel: t("insights.ui.refresh"), rerunTitle: t("insights.ui.refresh_title"),
       options: () => G.WaffleLazy?.need?.("WafflePrefs").then(P => P.open("insights")), optionsLabel: t("insights.ui.prefs"), optionsTitle: t("insights.ui.prefs_title"),
       onChoose: m => { if (m?.insight) focusInsight(m.insight); }});

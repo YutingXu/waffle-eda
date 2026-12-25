@@ -230,15 +230,15 @@ globalThis.WaffleViewConfig=(()=>{
     else panel.hidden=!open;
   }
   const api={
-    open(next){
+    open(next,focusMoved=WaffleNavHost.watchFocus()){
       ctx=next||ctx||{};
       const K=globalThis.WaffleUIKit;
-      if(!K){globalThis.WaffleLazy.need("WaffleUIKit").then(()=>api.open(),e=>WaffleNavHost.info(e.message));return null;}
+      if(!K){globalThis.WaffleLazy.need("WaffleUIKit").then(()=>api.open(null,focusMoved),e=>WaffleNavHost.info(e.message));return null;}
       if(!panel)build(K);
       showPanel(true);
       render();
       WafflePaneHost.placeCard(panel);
-      panel.querySelector(".ui-tab[aria-selected=true]")?.focus({preventScroll:true});
+      if(!focusMoved())panel.querySelector(".ui-tab[aria-selected=true]")?.focus({preventScroll:true});
       return panel;
     },
     close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},

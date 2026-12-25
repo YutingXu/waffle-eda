@@ -68,7 +68,7 @@ globalThis.WaffleSheetOverview = (() => {
     return b;
   }
 
-  function mount(box, h) {
+  function mount(box, h, late) {
     box.classList.add("sheet-overview");
     const bar = el("div", "sheet-overview-bar"), projectName = el("strong"), count = el("span");
     const legend = el("span", "sheet-overview-legend", t("overview.hierarchy"));
@@ -368,7 +368,8 @@ globalThis.WaffleSheetOverview = (() => {
       if (box.hidden) return;
       cancelAnimationFrame(frame);
       paint();
-      if (document.activeElement?.getAttribute("aria-controls") !== box.id) focusSheet(chosen);
+      if (!late && document.activeElement?.getAttribute("aria-controls") !== box.id) focusSheet(chosen);
+      late = false;
     });
     showing.observe(box, {attributes:true, attributeFilter:["hidden"]});
     const changed = () => {dirty = true; schedule();};
@@ -382,8 +383,9 @@ globalThis.WaffleSheetOverview = (() => {
   }
 
   function open(host) {
+    const late = host.focusMoved();
     let close = () => {};
-    V.open(id, {title:t("overview.title"), icon:"schematic", onClose:() => close(), mount:box => {close = mount(box, host);}});
+    V.open(id, {title:t("overview.title"), icon:"schematic", onClose:() => close(), mount:box => {close = mount(box, host, late);}});
   }
   G.WaffleNavCommon.ready(h => h.registerAction(id, () => open(h)));
   return Object.freeze({open});

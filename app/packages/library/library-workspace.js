@@ -648,6 +648,7 @@ globalThis.WaffleLibraryView = (() => {
   }
 
   function open(o = {}) {
+    const moved = G.WaffleNavHost.focusMoved();
     G.WaffleDocViews.open(ID, {
       title: "Library",
       icon: "book",
@@ -655,15 +656,12 @@ globalThis.WaffleLibraryView = (() => {
       onClose: () => { instance?.dispose(); instance = null; }
     });
     if (o.def) instance?.reveal(o.def, o.source);
-    else { if (o.source) instance?.showSource(o.source); instance?.focusSearch(); }
+    else { if (o.source) instance?.showSource(o.source); if (!moved) instance?.focusSearch(); }
     return instance;
   }
 
   // A project switch closes the tab (WaffleDocViews closes every view on the nav host's "replace").
   const close = () => G.WaffleDocViews.close(ID);
-  G.WaffleNavCommon?.ready?.(host => {
-    host.registerAction("library-workspace", () => open());
-  });
 
   return Object.freeze({open, close, reveal: (def, source) => open({def, source}), instance: () => instance});
 })();

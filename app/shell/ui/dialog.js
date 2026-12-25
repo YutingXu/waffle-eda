@@ -15,6 +15,8 @@ globalThis.WaffleUI = (() => {
   const focusableFromMarkup = n => !n.matches(":disabled")
     && !n.closest("[hidden],[inert],[aria-hidden=true],details:not([open]) > :not(summary)");
   const available = n => visible(n) && focusableFromMarkup(n);
+  // Whether a section is open to the user: one that a click closes keeps `open` until it has faded out (motion.js).
+  const disclosed = details => details.open && !details.classList.contains("ui-detail-closing");
   const dialogOptions = new WeakMap();
   const t = G.WaffleI18n?.define?.({"shell.dialog_left": "“{title}” closed because another project or draft was opened."}) ||
     ((k, a) => "“" + a.title + "” closed because another project or draft was opened.");
@@ -765,5 +767,5 @@ globalThis.WaffleUI = (() => {
   }
 
   return {labelBy, nameTables, adoptDialog, adoptActions, orderActions, button, nativeButton, closeButton, badge, spinner, statusLine, dialog, confirm, openDialog,
-    setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
+    setupDialogs, searchField, FIELD, visible, available, disclosed, focusableFromMarkup};
 })();

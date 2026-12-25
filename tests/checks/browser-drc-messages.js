@@ -1,5 +1,5 @@
 "use strict";
-// Browser scenario for the editor-interaction group and --drc-messages-only.
+// Browser scenario for the editor-interaction group of integration-browser.cjs.
 const assert = require("node:assert/strict");
 const {pathToFileURL} = require("node:url");
 const path = require("node:path");

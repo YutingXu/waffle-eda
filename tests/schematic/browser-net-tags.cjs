@@ -14,6 +14,7 @@ const {pathToFileURL} = require("node:url");
 // canvas: the channel the calculation block was last drawn for, and what it said.
 const channelViews = page => page.evaluate(() => {
   const host = WaffleNavHost, bar = document.getElementById("channel-tab-bar"), doc = host.doc();
+  host.flushChrome(); // Properties follows a selection in the next frame: nothing may be owed when it is read, or filled next.
   const label = id => WaffleHierarchy.instancesCached(host.project()).instances.find(i => i.id === id)?.suffix ?? id ?? null;
   return {
     tab:bar.querySelector("[role=tab][aria-selected=true]").textContent, compiled:bar.querySelector(".channel-tab-meta").textContent,
