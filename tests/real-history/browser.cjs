@@ -175,8 +175,11 @@ async function main() {
       if (key in measured[i]) assert.deepEqual(value,measured[i][key],"Browser source row "+measured[i].index+" field "+key);
     }
     metrics.cache=await page.evaluate(async()=>{
-      const db=await new Promise((yes,no)=>{const r=indexedDB.open("atrium-project-history",1);r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error);});
-      if (!db.objectStoreNames.contains("summaries")) return {entries:0,encodedBytes:0};
+      // Reading creates nothing: an empty database left behind would keep the app from making its own.
+      const db=await new Promise((yes,no)=>{const r=indexedDB.open("atrium-project-history",1);let missing=false;
+        r.onupgradeneeded=()=>{missing=true;r.transaction.abort();};
+        r.onsuccess=()=>yes(r.result);r.onerror=()=>missing?yes(null):no(r.error);});
+      if (!db) return {entries:0,encodedBytes:0};
       return new Promise((yes,no)=>{
         let entries=0,bytes=0;
         const e=new TextEncoder(),c=db.transaction("summaries").objectStore("summaries").openCursor();

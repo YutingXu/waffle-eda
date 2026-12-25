@@ -4,7 +4,7 @@
 // the open panels and always end with ⋯ (the tabs that do not fit, then every panel), Window › Panels lists every
 // panel with a check on the open ones, and a closed panel comes back from that menu or the command
 // palette. The 1480×950 schematic strip is owned here too. Run standalone or with
-// integration-browser.cjs --panels-only.
+// integration-browser.cjs --step browser-panels-menu.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

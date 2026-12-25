@@ -310,7 +310,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     panel.hidden = !on;
     if (on && !G.WaffleDock) document.body.classList.remove("hide-right");
     C()?.setChecked?.("signals-panel", on);
-    if (on) { paint(); ui.list.focus({preventScroll: true}); } else host.canvas?.()?.focus?.();
+    if (on) { paint(); if (!host.focusMoved()) ui.list.focus({preventScroll: true}); } else host.canvas?.()?.focus?.();
     return on;
   }
   function install(h) {
