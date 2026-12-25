@@ -1179,12 +1179,11 @@ globalThis.WafflePrint = (() => {
       finally { restoreSchematic(original); }
     } finally { try { await assets?.release?.(); } finally { await lease?.release?.(); } }
   }
-  const TURN = 12; // ms of drawing between two turns of the page
   async function paced(work, signal) {
     for (let from = performance.now(); ;) {
       const {done, value} = work.next();
       if (done) return value;
-      if (performance.now() - from < TURN) continue;
+      if (performance.now() - from < 12) continue; // ms of drawing between two turns of the page
       await new Promise(resolve => setTimeout(resolve, 0));
       if (signal?.aborted) throw Error("PDF export cancelled.");
       from = performance.now();
@@ -1374,10 +1373,7 @@ globalThis.WafflePrint = (() => {
     }
     return links;
   }
-  const build = (project, options) => {
-    const work = building(project, options);
-    for (;;) { const {done, value} = work.next(); if (done) return value; }
-  };
+  const build = (project, options) => PDF.finish(building(project, options));
   // The same with a stop after each page. The renderer draws the project that it is told, and the editor's own sheets in
   // between: each page sets it and puts it back.
   function* building(project, options = {}) {

@@ -325,7 +325,7 @@ function xrefOK(bytes) {
   assert(!/\/Annots/.test(s) && !/\/Outlines/.test(s));
 }
 // A prepared PDF has the same bytes; the browser gets a turn between two pages, and the editor's sheets are its own there.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const PR = WafflePrint, S = WaffleSchAppearance, clock = performance.now.bind(performance), set = S.setProject;
   const o = {date, layerSets: ["top", "bottom"], attachments: false}, mine = PR.build(project, o).bytes();
   let now = 0, shown = null, turns = 0;
@@ -337,4 +337,4 @@ function xrefOK(bytes) {
   finally { on = false; performance.now = clock; globalThis.WaffleSchAppearance = S; delete globalThis.WaffleNavHost; }
   assert(turns > 3, "turns between the pages: " + turns); assert.equal(wrong, 0, "the editor's project is back at each turn");
   console.log("print: ok");
-})().catch(e => { console.error(e); process.exit(1); });
+});

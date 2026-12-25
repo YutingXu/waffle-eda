@@ -335,6 +335,8 @@ globalThis.WafflePDF = (() => {
     for (let i = 0; i < bytes.length; i++) h = h.map((v, k) => Math.imul(v ^ bytes[i] ^ k, 0x01000193) >>> 0);
     return h.map(v => v.toString(16).padStart(8, "0")).join("");
   }
+  // Runs a paced work (one that stops after each page) straight through.
+  const finish = work => { for (;;) { const {done, value} = work.next(); if (done) return value; } };
   function document(info = {}) {
     const pages = [], files = new Map();
     let tree = null;
@@ -353,10 +355,7 @@ globalThis.WafflePDF = (() => {
         files.set(name,{name,mime,bytes:bytes.slice()});
       },
       outline(items) { tree = items; },
-      bytes(o = {}) {
-        const work = api.writing(o);
-        for (;;) { const {done, value} = work.next(); if (done) return value; }
-      },
+      bytes: (o = {}) => finish(api.writing(o)),
       // The same with a stop after each page, for a caller that gives the browser a turn there.
       *writing(o = {}) {
         const compress = o.compress !== false && info.compress !== false;
@@ -487,7 +486,7 @@ globalThis.WafflePDF = (() => {
   }
 
   // recorder() and svg() are added by print.js.
-  return {deflate, document, rgba, fontOf, advance, winAnsi, runs, paths: REC, NAMES, NARGS, radius, glyph: {scale: G, advance: GADV},
+  return {deflate, document, finish, rgba, fontOf, advance, winAnsi, runs, paths: REC, NAMES, NARGS, radius, glyph: {scale: G, advance: GADV},
     registerTypeface,
     useFont, get embeddedFont() { return embedded; }, tiles, shift, counts};
 })();
