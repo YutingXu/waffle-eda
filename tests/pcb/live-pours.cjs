@@ -531,6 +531,63 @@ async function exactTiles() {
   console.log("pour-tiles-live: patch then exact commit, "+arcs1.length+" true arcs kept, Gerber G02/G03, undo/redo/drag/manual");
 }
 
+// A refill that is due starts whatever becomes of the tile pass it waits for. (No refill worker here: the
+// boards that repour in the page, whose refill waits for the tiles.)
+async function refillStarts() {
+  const {H, defs} = await tileEditor("exact", itemIds("r"));
+  const board = H.doc(), sheet = H.project().documents.find(d => d.kind === "schematic"), via = board.items.find(i => i.kind === "via");
+  const pipeline = WaffleEditPipeline.create({afterFrame:fn => setTimeout(fn, 4)}, () => true, undefined, () => 0);
+  let shown = board, ran = [];
+  H.doc = () => shown;
+  H.stageEdit = (phase, key, fn, options) => pipeline.stage(phase, key, (...a) => { ran.push(key); return fn(...a); }, options);
+  const paint = () => PP.displayState(board, defs);
+  const ready = async () => {
+    await until(() => !PP.stale(board, defs).length, "the board is at rest", {attempts:500, advance:paint});
+    if (!PP.tiles.state) await PP.tiles.rebuild();
+    await settle();
+    assert.ok(PP.tiles.state, "with its tile sessions");
+    ran = [];
+  };
+  const refilled = why => until(() => !PP.stale(board, defs).length && !PP.live.pendingSave(board), why, {attempts:500, advance:paint});
+
+  // The sheet is in view before the edit's frame: the tile pass finds no board.
+  await ready();
+  H.edit(() => { via.x += .3; });
+  shown = sheet;
+  await wait(30);
+  shown = board;
+  await refilled("a sheet shown before the tile pass");
+
+  // The project is shown again: the pipeline drops the staged tile pass, and no edit follows.
+  await ready();
+  H.edit(() => { via.x += .3; });
+  pipeline.supersede();
+  await refilled("a tile pass that was dropped");
+
+  // More rows than the short stage takes: the tile pass is staged again, and still goes first.
+  await ready();
+  const seq = {now:1}, rows = new Map(board.items.map(i => [i.id, i]));
+  const changes = (_doc, from) => ({seq:seq.now, ids:from == null ? null : new Set(from === seq.now ? [] : rows.keys()), items:rows});
+  PP.reuse.journal({changed:changes, recordedChanges:changes, outer:() => 0});
+  PP.tiles.reset();
+  await ready();
+  pipeline.stage("connectivity", "test", () => {});
+  H.edit(() => { via.x += .3; seq.now++; });
+  await refilled("a tile pass staged again");
+  assert.deepEqual(ran.slice(0, 3), ["live-pour-tiles", "live-pour-tiles", "exact-pour"], "the tile pass goes before the refill");
+  PP.reuse.journal(null);
+
+  // The tile worker never answers.
+  PP.tiles.reset();
+  await ready();
+  const {tiles} = PP._internal.keptState(), {worker} = tiles;
+  tiles.worker = {postMessage() {}, terminate() {}};
+  H.edit(() => { via.x += .3; });
+  await refilled("a tile worker that never answers");
+  tiles.worker = worker;
+  PP.tiles.reset();
+}
+
 async function pooled() {
   require("./dense-board.js");
   let seed = 7, gate = null;
@@ -973,6 +1030,7 @@ const CASES = {
   "repour-speculate": {run: speculate, modules:["rules"]},
   "pour-fade-hold": {run: fadeHold, modules:tileModules, engine:true},
   "pour-tiles-live": {run: exactTiles, modules:[...tileModules, "bom", "fab-outputs", "edit-pipeline"], engine:true},
+  "pour-refill-starts": {run: refillStarts, modules:[...tileModules, "edit-pipeline"], engine:true},
   "pour-tiles-cap": {run: tileCap, modules:tileModules, engine:true},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
   "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},

@@ -110,10 +110,11 @@ P.apply(board, defs, {project,reuse:false});
 let activeDoc = board;
 let revision = 0, commits = 0, messages = [], previous = [], future = [], firstAcceptedCopper;
 const emit = source => {revision++;for (const fn of listeners) fn({source});};
-const listeners = new Set();
+const listeners = new Set(), viewers = new Set();
 const host = {
   project:() => project, doc:() => activeDoc, defs:() => defs, revision:() => revision,
-  on(name, fn) {if (name === "change") listeners.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  on(name, fn) {({change:listeners,document:viewers})[name]?.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  show(doc) {activeDoc = doc;for (const fn of viewers) fn();},
   info(message) {messages.push(message);},
   edit(fn) {
     U.checkpoint(previous,future,U.mark(project));fn();U.record(project);emit();
@@ -329,6 +330,21 @@ async function main() {
     await settle("a Repour All that stored nothing", true);
     move(11);
     await settle("after a Repour All that stored nothing", true);
+  }
+
+  // An edit told while a sheet is already in view and the board still has its tile sessions, as adding a
+  // sheet from the board does: the tile pass has no board to run on, and the board's next edit is poured.
+  await P.tiles.rebuild();
+  await until(() => P.tiles.state && !P.tiles.busy, "the board has its tile sessions");
+  {
+    const sheet = project.documents.find(d => d.kind === "schematic");
+    host.edit(() => {activeDoc = sheet;sheet.items.push({id:"note",kind:"label",x:1,y:1,text:"N"});});
+    host.show(sheet);
+    await wait(20);
+    host.show(board);
+    move(11.1);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts after a sheet was added from the board");
+    await settle("the board's first edit after a sheet was added");
   }
 
   // Online DRC asks tiles.previewing before it sends an edit to its worker (drc-view.js yields):
