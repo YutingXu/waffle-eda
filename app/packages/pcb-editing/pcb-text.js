@@ -574,8 +574,7 @@ globalThis.WafflePCBText = (() => {
     const text = shownText(item.text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
       shownAs(item, {text,[projectValue]:true});
-    // (What a field reads of an object in the hand is under no version: the drag may be given up.)
-    if (!inlineField || !globalThis.WaffleNavHost?.drag?.()?.before) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
+    if (!inlineField || !globalThis.WaffleUndoStore?.dragging?.()) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
   // A number for what changes the lettering of every text at once: the glyph source, and the modules that draw it and
