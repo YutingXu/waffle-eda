@@ -48,7 +48,7 @@ globalThis.WaffleReleaseSession = (() => {
     return rows;
   }
   function open() {
-    let session = null, told = null, scripts = 0, clean = true;
+    let session = null, told = null, scripts = 0, clean = true, checked = false;
     const state = () => {
       const H = WaffleNavHost;
       return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), H.project().activeVariant, WaffleI18n.locale()]);
@@ -70,9 +70,9 @@ globalThis.WaffleReleaseSession = (() => {
       const files = WaffleLazy.loadedFiles(), now = state();
       if (!session || told !== now || checks && !(clean && scripts === files.length)) {
         session?.close();
-        session = WaffleJobHost.open({init: () => parts(project, files)}); told = now; scripts = files.length;
+        session = WaffleJobHost.open({init: () => parts(project, files)}); told = now; scripts = files.length; checked = false;
       }
-      clean = !!checks;
+      clean = !!checks; checked ||= !!checks;   // checked: it keeps each board's rule check for the reports
       return session;
     }
     const input = (project, ref, options) => ({ref, options, revision: project.revision});
@@ -123,7 +123,20 @@ globalThis.WaffleReleaseSession = (() => {
       const frozen = await use(s.run("release.freeze", {...input(open, null, {...options, release: result?.record.id, ...more}), chunks}));
       return {...result, frozen};
     });
-    return Object.freeze({check, release, close() { session?.close(); session = null; }});
+    /** One job set's outputs without its checks, to look at. subscribe hears each output begin ({index, total, label,
+     *  id}) and end (with its row of the report and its files); done has the report. */
+    const preview = (project, ref, opts = {}) => WaffleJobHost.task(async ({signal, show, use}) => {
+      await modules(WaffleOutputJobs.resolve(project, ref, opts));
+      return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: e => { if (e.phase === "pours") show({index: 0, total: 1, label: "Copper pours", part: {index: e.done, total: e.total || 1}}); },
+        make: async ({set, options}) => {
+          const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
+          const s = await worker(project, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
+          clean = false;
+          signal.throwIfAborted();
+          return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
+        }});
+    });
+    return Object.freeze({check, release, preview, close() { session?.close(); session = null; }});
   }
   return Object.freeze({open});
 })();

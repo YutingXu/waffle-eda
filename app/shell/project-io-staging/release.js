@@ -670,15 +670,25 @@ globalThis.WaffleRelease = (() => {
       return result;
     } finally { workers?.stop(); }
   }
+  // A preview of one job set: its files as a folder, for one variant.
+  function previewOf(project, {set: base, board}, opts) {
+    const tg = opts.variant === undefined ? targets(project, base)[0] : {ref: currentVariant(project, opts.variant)?.id ?? null};
+    return {revision: J().revisionOf(project, base, opts, board), set: {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
+      outputs: outputsFor(project, base.outputs, tg)}};
+  }
+  /** The editor's preview run (release-session.js): no gates and no manifest. opts.make gets {set, options}. */
+  async function previewAsync(source, ref, opts) {
+    const {set: base, selected, unchanged} = await settled(source, ref, opts, "The design changed while generating outputs.");
+    const {set, revision} = previewOf(source, selected, opts);
+    const result = await opts.make({set, options: {date: dateOf(opts.date), revision, odbEnabled: J().odbAvailable(opts), provenance: opts.provenance, calculationSnapshot: await ercInputs(source, base, opts)}});
+    unchanged();
+    return result;
+  }
   // A preview run of one job set (the Release page's cards): no gates, no manifest, the same cache.
   async function generate(source, ref, opts = {}) {
     const date = dateOf(opts.date), changed = "The design changed while generating outputs.";
     return captureRun(source, ref, opts, {changed, preview:true}, async ({project, selected, run, stats}) => {
-      const {set: base, board} = selected;
-      const tg = opts.variant === undefined ? targets(project, base)[0] : {ref: currentVariant(project, opts.variant)?.id ?? null};
-      const set = {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
-        outputs: outputsFor(project, base.outputs, tg)};
-      const revision = J().revisionOf(project, base, opts, board);
+      const {set, revision} = previewOf(project, selected, opts);
       const produced = await run(set, {date, revision, progress: opts.progress, changed});
       return {...produced, stats};
     });
@@ -875,18 +885,23 @@ globalThis.WaffleRelease = (() => {
         archive: p.files.length === 1 && /\.zip$/.test(p.files[0].name) ? p.files[0] : null, bom: p.bom}))};
     return {name, ok: record.ok, packages, files: opts.files === false ? files.map(f => ({name: f.name})) : files, record};
   }
-  /** The editor's release: the page prepares and judges, its worker (opts.pack, opts.examine: release-jobs.js) checks and
-   *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. */
-  async function releaseAsync(source, ref, opts) {
+  // The open design with its pours settled, and what refuses the run when the design moves after that.
+  async function settled(source, ref, opts, changed) {
     const set = J().resolve(source, ref, opts), selected = select(source, set, opts), host = openIn(source), active = source.activeVariant;
     const capture = revision => {
       const valid = WaffleProjectSession.capture(host, {revision});
-      return () => { opts.signal?.throwIfAborted(); if (!valid() || source.activeVariant !== active) fail("The design changed while making the release."); };
+      return () => { opts.signal?.throwIfAborted(); if (!valid() || source.activeVariant !== active) fail(changed); };
     };
     const sameDesign = capture(!!host.authoredRevision);   // a derived pour may advance the view revision while settling
     await J().settle?.(source, set, opts, opts.progress);
     sameDesign();
-    const unchanged = capture(true), date = dateOf(opts.date);
+    return {set, selected, unchanged: capture(true)};
+  }
+  const ercInputs = async (project, set, opts) => set.outputs.some(o => o.enabled && o.kind === "erc") ? await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal}) : null;
+  /** The editor's release: the page prepares and judges, its worker (opts.pack, opts.examine: release-jobs.js) checks and
+   *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. */
+  async function releaseAsync(source, ref, opts) {
+    const {set, selected, unchanged} = await settled(source, ref, opts, "The design changed while making the release."), date = dateOf(opts.date);
     let preflight = opts.preflight, prior = approval(preflight?.checks, source, set, opts, source);
     if (opts.recheck ? !prior?.reading.same() : !reviewed.has(preflight?.checks)) {
       preflight = await preflightAsync(source, set, opts);
@@ -899,7 +914,7 @@ globalThis.WaffleRelease = (() => {
     const revision = J().revisionOf(source, set, opts, selected.board);
     const result = await opts.pack({set, packages: packagesOf(source, set, {...opts, date, revision}), options: {date, revision, variants: opts.variants, overrides: opts.overrides, notes: opts.notes,
       force: opts.force, git: opts.git, toolVersion: toolVersion(), odbEnabled: J().odbAvailable(opts), provenance: opts.provenance,
-      calculationSnapshot: set.outputs.some(o => o.enabled && o.kind === "erc") ? await globalThis.WaffleERC?.prepareCalculations?.(source, {signal: opts.signal}) : null,
+      calculationSnapshot: await ercInputs(source, set, opts),
       preflight: {checks: preflight.checks}, judged: prior.reading.same() ? [...prior.reading.drc] : []}});
     unchanged();
     if (!prior.reading.stands()) stale();
@@ -1103,5 +1118,5 @@ globalThis.WaffleRelease = (() => {
   }
 
   return Object.freeze({VERSION, GATE_MODULES, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName, packagesOf,
-    preflight, preflightAsync, examine, blocking, blockingMessage, generate, workerPool, release, releaseAsync, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
+    preflight, preflightAsync, examine, blocking, blockingMessage, generate, workerPool, release, releaseAsync, previewAsync, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

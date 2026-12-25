@@ -110,6 +110,16 @@ require("../support/async-suite.cjs")(async () => {
     released = mine.files.length;
   }
 
+  { // A preview: each output's line and files as they are done, the same as in a run on the page; the rule check is not made again.
+    const set = {name: "Look", folder: "", outputs: [{id: "g", kind: "gerber"}, {id: "d", kind: "drc", options: {format: "json"}}, {id: "b", kind: "bom"}]}, job = WaffleOutputJobs.resolve(p, set, {}), opts = {date: new Date(Date.UTC(2026, 11, 25)), revision: "A"};
+    const {translate} = {translate: WaffleTranslators.exportSession()}, mine = [], theirs = [], began = [], s = session(p);
+    const row = ({row: {ms, translationReports, ...r}, files}) => [r, files.map(f => [f.name, WaffleOutputJobs.sha256(f.data)])];
+    const report = WaffleOutputJobs.run(p, job, {...opts, translate, each: x => mine.push(row(x))}).report;
+    const run = () => { const h = s.run("release.preview", {ref: job, options: opts, given: [], drawn: []}); h.subscribe(({detail: d}) => { if (d) d.row ? theirs.push(row(d)) : began.push(d.id); }); return h.done; };
+    const {value} = await run(); assert.deepEqual(theirs, mine); assert.deepEqual(began, ["g", "d", "b"]); assert.ok(mine.every(([, files]) => files.length));
+    assert.deepEqual(value.report.outputs.map(o => o.status), report.outputs.map(o => o.status)); assert.ok(value.files.every(f => !f.data), "the files came with their outputs");
+    s.close();
+  }
   { // The frozen copy: the edit that the page makes of it leaves the project that freezing on the page leaves.
     const S = WaffleRevisionStore, date = "2026-12-25", opts = {date, time: Date.UTC(2026, 11, 25), checks: [{id: "drc", status: "pass", summary: "OK"}], outputs: "Outputs/", release: "r1", notes: "First"};
     const one = JSON.parse(JSON.stringify({...p, revision: {id: A.id(), letter: "A", status: "draft", date}}));

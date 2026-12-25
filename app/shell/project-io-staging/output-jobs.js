@@ -969,20 +969,26 @@ globalThis.WaffleOutputJobs = (() => {
     report.ms = Math.round(Date.now() - started);
     return {files: opts.files === false ? files.map(f => ({name: f.name})) : files, report, ...(run.boms ? {boms: run.boms} : {})};
   }
+  function make(r, step) {
+    const t0 = Date.now(), ms = () => Date.now() - t0;
+    let p;
+    try { p = produce(r, step); } catch (e) { return settleStep(r, step, null, ms(), e); }
+    if (p.skip) return skip(r, step, p.skip);
+    if (p.readme) return settleStep(r, step, manifest(r, step.out), ms());
+    if (p.res.pending) { p.res.pending.catch(() => {}); return settleStep(r, step, null, ms(), Error("This output runs asynchronously; use runAsync (the editor does).")); }
+    return settleStep(r, step, p.res, ms());
+  }
   // opts.made(out, set): the result, or the thrown error, of an output made before the run (a PDF, which the page
-  // draws); undefined for every other. opts.tell({index, total, label}): before each output.
+  // draws); undefined for every other. opts.tell({index, total, label, id}): before each output.
+  // opts.each({..., row, files}): after it, with its line of the report and its files.
   function run(project, ref, opts = {}) {
     const started = Date.now(), r = begin(project, ref, opts);
     r.made = opts.made;
     for (const [index, step] of r.steps.entries()) {
-      const t0 = Date.now();
-      opts.tell?.({index, total: r.steps.length, label: step.label});
-      let p;
-      try { p = produce(r, step); } catch (e) { settleStep(r, step, null, Date.now() - t0, e); continue; }
-      if (p.skip) skip(r, step, p.skip);
-      else if (p.readme) settleStep(r, step, manifest(r, step.out), Date.now() - t0);
-      else if (p.res.pending) { p.res.pending.catch(() => {}); settleStep(r, step, null, Date.now() - t0, Error("This output runs asynchronously; use runAsync (the editor does).")); }
-      else settleStep(r, step, p.res, Date.now() - t0);
+      const id = step.out.id;
+      opts.tell?.({index, total: r.steps.length, label: step.label, id});
+      const row = make(r, step);
+      opts.each?.({index, total: r.steps.length, label: step.label, id, row, files: r.entries.filter(e => e.output === id).map(e => ({name: e.path, data: e.data}))});
     }
     return finish(r, opts, started);
   }

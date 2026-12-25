@@ -50,6 +50,15 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual([r.untouched, r.same, r.only, r.open], [true, true, ["frozen"], 0], "nothing is changed before the edit, and the edit is the one that freezing here makes");
       assert.equal(r.workers, 1, "one worker for the checks, the files and the copy");
     }
+    { // a preview: each output with its files as it is done, the drawn PDF among them
+      const r = await page.evaluate(async () => {
+        const W = WaffleReleaseSession.open(), h = W.preview(WaffleNavHost.project(), K.set, K.opts), rows = [];
+        h.subscribe(x => { if (x.row) rows.push([x.row.kind, x.row.status, x.files.length]); });
+        const {report} = await h.done; W.close();
+        return {rows, report: report.outputs.map(o => [o.kind, o.status, o.files.length])};
+      });
+      assert.deepEqual(r.rows, r.report); assert.ok(r.rows.some(([kind, status, n]) => kind === "pdf" && status !== "skipped" && n > 0), JSON.stringify(r.rows));
+    }
     { // a cancel at every step, answered at once; then the session goes on
       const r = await page.evaluate(async () => {
         const p = WaffleNavHost.project(), W = WaffleReleaseSession.open(), rows = [];
