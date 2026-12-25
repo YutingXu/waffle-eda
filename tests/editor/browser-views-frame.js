@@ -529,6 +529,12 @@ async function failingViews(browser) {
       await clean();
       h.markUnsaved(); await frames(1);
       out.marked = {dirty: h.isDirty(), asked: log.asked};
+      // The same while the views are drawn, by a listener that then fails.
+      await clean();
+      let once = true;
+      const off = h.on("selection", () => { if (once) { once = false; h.markUnsaved(); __step("listener"); } }, {frame: true});
+      __broken = "listener"; h.select([]); h.select([h.doc().items.find(i => i.kind === "via").id]); await frames(3); __broken = null; off();
+      out.markedLate = {dirty: h.isDirty(), asked: log.asked};
       // An edit, then another project before a frame: the snapshot asked for is the project's that was edited.
       await clean();
       const edited = h.activeProjectId(), other = h.sessions().find(s => s.id !== edited).id, asks = [];
@@ -539,7 +545,7 @@ async function failingViews(browser) {
       out.parked = {left: h.activeProjectId() === other, asks, told: log.told};
       return out;
     });
-    const {gone, loaded, loadedPaints, command, marked, parked, ...kinds} = seen, tried = new Set();
+    const {gone, loaded, loadedPaints, command, marked, markedLate, parked, ...kinds} = seen, tried = new Set();
     for (const [kind, {healthy, ...broken}] of Object.entries(kinds)) {
       const {drawn, ...rest} = healthy, whole = {edited: true, dirty: true, host: kind === "first" ? true : null, asked: 1, edits: 1, framed: 1, first: "snapshot", marker: true, painted: true, pan: true, told: kind === "first" ? [true] : []};
       if (kind === "first") whole.toldAgain = 0;
@@ -562,6 +568,8 @@ async function failingViews(browser) {
     assert.deepEqual([gone, loaded, loadedPaints], [[], true, true], "a refresh goes on after a view that fails");
     assert.deepEqual(command, {taken: true, dirty: false}, "a command taken back leaves the project as saved");
     assert.deepEqual(marked, {dirty: true, asked: 1}, "a project marked unsaved has its snapshot asked for");
+    assert.deepEqual(markedLate, {dirty: true, asked: 1}, "also when a listener marks it while the views are drawn");
+    assert.ok(errors.includes("broken: listener"), "a failing listener is reported");
     assert.deepEqual(parked, {left: true, asks: [true], told: [true]}, "a project left before the frame has its own snapshot asked for, and the one shown is no change of state");
     assert.deepEqual(errors.filter(e => !e.startsWith("broken: ")), []);
   } finally { await context.close(); }

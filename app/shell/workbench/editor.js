@@ -1557,12 +1557,12 @@
       if(chromePanel)apart(inspect,chromeReuse);if(chromeTools)apart(syncTools,true);
       if(framed.size){
         const events=[...framed];framed.clear();
-        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])apart(f,detail);
       }
       apart(prepareMark);
     }finally{flushing=false;}
-    // What a view asked for while the views were drawn is drawn in the next frame.
-    if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
+    // What a view asked for while the views were drawn is drawn in the next frame, a snapshot included.
+    if(autosaveAsked||editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
   }
   // The journal records the last declared edit, and what the board's own settling keeps from edit to edit
   // (board-edit.js recorded()) is brought to its position, in the frame, or before the next edit when that comes
