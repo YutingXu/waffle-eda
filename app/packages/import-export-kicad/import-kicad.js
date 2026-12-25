@@ -87,18 +87,19 @@ globalThis.WaffleKiCadImport = (() => {
   // S-expression sibling position even when two placements carry the same ID or name.
   function observations(sink, file) {
     if (!sink) return null;
-    const refs = new WeakMap();
+    const places = new WeakMap();
     function children(node, parent = "") {
-      for (let i = 1; i < node.length; i++) {
-        const child = node[i];
-        if (!isL(child)) continue;
-        const head = typeof child[0] === "string" ? child[0].slice(0, 48) : "record", id = val(child, "uuid") || val(child, "tstamp");
-        const uuid = typeof id === "string" ? id : "";
-        const label = uuid || (["footprint", "module", "pad", "symbol", "property"].includes(head) && typeof child[1] === "string" ? child[1] : "");
-        refs.set(child, (parent ? parent + "/" : "") + head + (label ? " " + String(label).slice(0, 72) : "") + " #" + i);
-      }
+      for (let i = 1; i < node.length; i++) if (isL(node[i])) places.set(node[i], {parent, i});
     }
-    function address(node) { return typeof node === "string" ? node : refs.get(node) || (typeof node[0] === "string" ? node[0].slice(0, 48) : "record"); }
+    // Put together when asked for: a large board has several hundred thousand drawings that nothing asks about.
+    function address(node) {
+      if (typeof node === "string") return node;
+      const place = places.get(node), head = typeof node[0] === "string" ? node[0].slice(0, 48) : "record";
+      if (!place) return head;
+      const id = val(node, "uuid") || val(node, "tstamp");
+      const label = typeof id === "string" ? id : ["footprint", "module", "pad", "symbol", "property"].includes(head) && typeof node[1] === "string" ? node[1] : "";
+      return (place.parent && place.parent + "/") + head + (label && " " + label.slice(0, 72)) + " #" + place.i;
+    }
     function record(kind, status, node, target, reason) {
       const source = {file, object: address(node)};
       if (target && sink.track) sink.track(kind, status, source, target, reason);
