@@ -112,6 +112,16 @@ globalThis.WaffleDRCOnline = (() => {
     return ids.size ? R().drc(WaffleCopper.part(doc, near(boxes, ids).filter(isStroke)), defs, rules, {compiled, scopeDoc: doc, project, types: ["flexRouting"], checkMode: "online", limit, stackNets: nets}).violations.filter(stackFinding) : [];
   }
   const ofNets = (v, nets) => v.subject.nets.some(n => nets.has(n));
+  // What the openings leave of a region's coverlay (flex-drc.js, check "coverlay") takes every opening, so it is measured
+  // again on the whole board after an edit of an object that can open it. A preview keeps what the last check said.
+  const coverlayFinding = v => v.type === "flexBuild" && v.check === "coverlay";
+  const opensCoverlay = i => !!i && (i.kind === "via" || i.kind === "pad" || i.kind === "part" || i.layer === "Top mask" || i.layer === "Bottom mask" || Number.isFinite(i.maskExpansion));
+  function coverlayBoxes(doc, defs, compiled) {
+    if (doc.stackup == null || !compiled.byType.flexBuild?.length) return [];
+    return (R().flexModel?.(doc, defs)?.regions || []).filter(g => g.coverlay.Top || g.coverlay.Bottom).map(g => g.box);
+  }
+  const coverlayLeft = ({doc, defs, rules, compiled, project, limit}) =>
+    R().drc(WaffleCopper.part(doc, doc.items.filter(opensCoverlay)), defs, rules, {compiled, scopeDoc: doc, project, types: ["flexBuild"], checkMode: "online", limit, coverlayLeft: true}).violations;
   // Shared local-neighborhood rule evaluation for BOTH incremental committed updates and pre-commit drag previews.
   // The features the edited objects produce now or produced before the edit (rules.js featuresOf), or
   // null when an object's state on either side is unknown (every feature).
@@ -138,7 +148,7 @@ globalThis.WaffleDRCOnline = (() => {
     const here = new Set(items.map(i => i.id)), marks = [];
     for (const v of listed) if (runSet.has(v.type) && touches(v)) { here.add(v.id).add(v.otherId); if (v.at) marks.push([...v.at, ...v.at]); }
     if (marks.length) items = withThose(here, marks);
-    const r = effective.length ? R().drc(WaffleCopper.part(doc, items), defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys, stackNets: null}) : {violations: []};
+    const r = effective.length ? R().drc(WaffleCopper.part(doc, items), defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys, stackNets: null, coverlayLeft: false}) : {violations: []};
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet, touches, checked: items.length};
   }
   const orderPick = (order, wanted, overlayMap, hiddenSet) =>
@@ -267,7 +277,7 @@ globalThis.WaffleDRCOnline = (() => {
         near: (boxes, ids) => previewNeighbors(doc, defs, boxes, ids, overlayMap, hiddenSet, {boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink}), limit: opts.limit ?? Infinity});
     }
     const freshLocal = ev.fresh.concat(pairViolations, stackViolations);
-    const touches = v => isPourFinding(v) ? false : stackFinding(v) ? ofNets(v, stackNets)
+    const touches = v => isPourFinding(v) || coverlayFinding(v) ? false : stackFinding(v) ? ofNets(v, stackNets)
       : pairWideFinding(v) ? !!(touchedPairs?.size && touchedPairs.has(pairOfFinding(v, compiled, overlayMap, opts.pairTracks?.of, netIdx?.byId)))
       : (ev.touches(v) && (ev.runSet.has(v.type) || v.type === "clearance"));
     const kept = (opts.baseViolations || []).filter(v => !touches(v));
@@ -1027,9 +1037,12 @@ globalThis.WaffleDRCOnline = (() => {
       const due = dueOf(dirty, S, changedItems, state.thermalDue ? {polygons: new Set(state.thermalDue.polygons), nets: new Set(state.thermalDue.nets)} : undefined);
       const regions = extentsOf(dirty,changedItems,delta,physical);
       if (!regions) return rebuild("geometry unavailable");
+      const sidesOf = id => [S.objects?.get?.(id)?.was?.item, changedItems?.get?.(id) ?? state.order.get(id)];
       const flexNear = dirty.size && kinds.includes("flexRouting") ? flexBoxes(doc, defs, state.compiled) : null;
       if (flexNear) for (const [id, bs] of regions) if (bs.some(b => meetsAny(b, flexNear)))
-        for (const i of [S.objects?.get?.(id)?.was?.item, changedItems?.get?.(id) ?? state.order.get(id)]) if (isStroke(i)) stackNets.add(i.net || "");
+        for (const i of sidesOf(id)) if (isStroke(i)) stackNets.add(i.net || "");
+      const covered = dirty.size && kinds.includes("flexBuild") ? coverlayBoxes(doc, defs, state.compiled) : [];
+      const coverlayDue = covered.length > 0 && [...regions].some(([id, bs]) => bs.some(b => meetsAny(b, covered)) && sidesOf(id).some(opensCoverlay));
       const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations, noneDue());
@@ -1084,7 +1097,7 @@ globalThis.WaffleDRCOnline = (() => {
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
         violations = violations.filter(v => !ev.touches(v) || !ev.runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance") || pairWideFinding(v) || stackFinding(v)).concat(ev.fresh);
+          (skip && v.type === "clearance") || pairWideFinding(v) || stackFinding(v) || coverlayFinding(v)).concat(ev.fresh);
         checked += ev.checked;
         partMs = Math.max(partMs * .5, now() - tp);
       }
@@ -1104,6 +1117,7 @@ globalThis.WaffleDRCOnline = (() => {
       if (!left) violations = copperChanged ? refreshCopper(violations, due) : thermalChecks(violations, due);
       if (all.includes(PAIRS) && !state.capped.has(PAIRS)) violations = pairWide(violations, dirty);
       if (!left && stackNets.size && !state.capped.has("flexRouting")) violations = stackWide(violations);
+      if (coverlayDue && !state.capped.has("flexBuild")) violations = violations.filter(v => !coverlayFinding(v)).concat(coverlayLeft({doc, defs, rules, compiled: state.compiled, project: hint?.project, limit: LIMIT}));
       if (!left) violations = boardWide(violations);
       let netWide = state.netWide || [], checkedNets = null;
       if (!left && hint?.netWide !== false && touchedNets.size) {

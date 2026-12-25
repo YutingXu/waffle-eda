@@ -90,6 +90,19 @@ function board(bends){
   near(area,100,1e-4,"slicing keeps area");assert.ok(out.indices.length/3>=6);
   for(let i=0;i<out.indices.length;i+=3){const xs=[0,1,2].map(k=>out.positions[out.indices[i+k]*3]);assert.ok(!(Math.min(...xs)<3-1e-5&&Math.max(...xs)>3+1e-5),"no triangle straddles a cut");}
 }
+// The first fold asks each vertex for its piece: it looks at the edges near it, not at the whole outline.
+{
+  const G=globalThis.WaffleGeometry,W=globalThis.Waffle,looks=n=>{
+    const doc=board([{a:[50,-1],b:[50,31],angle:90,radius:3,name:"B"}]),wave=k=>+(100*k/n).toFixed(4);
+    doc.outline=[...Array.from({length:n+1},(_,k)=>[wave(k),k%2*.05]),...Array.from({length:n+1},(_,k)=>[wave(n-k),30+k%2*.05])];
+    const project={name:"Wave",documents:[doc],library:[]},parts=WaffleSTEP.mesh(WaffleSTEP.model(project,doc,{})).parts;F.plan(doc,new Map());
+    let count=0;
+    globalThis.WaffleGeometry={...G,inRingAt:(x,y,r)=>{count+=r.length;return G.inRingAt(x,y,r);},crosses:(...a)=>{count++;return G.crosses(...a);}};
+    globalThis.Waffle={...W,nearSegment:(...a)=>{count++;return W.nearSegment(...a);}};
+    try{const vertices=F.fold(parts,{doc,project,t:1}).reduce((v,p)=>v+p.positions.length/3,0);return count/vertices;}finally{globalThis.WaffleGeometry=G;globalThis.Waffle=W;}
+  };
+  const few=looks(100),many=looks(800);assert.ok(few>0&&many<60,"edges looked at for each vertex: "+few+" on 200 points, "+many+" on 1600");
+}
 // Folding a real mesh: board bodies curve, components follow.
 {
   const project=A.project("Fold"),doc=board([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]);
@@ -197,7 +210,10 @@ function board(bends){
     const {doc,nodes,hard,at,W}=B,bends=RF.regionsResolved(doc,defs).bends;
     // Whichever region stays flat, two places lie from each other as the reference says.
     for(const fixed of new Set([0,hard.length-1])){
-      RF.fixRegion(doc,"R"+fixed,true,defs);const P=F.plan(doc,defs);assert.deepEqual(P.notes,[],"tree "+n);
+      RF.fixRegion(doc,"R"+fixed,true,defs);const P=F.plan(doc,defs),hits=F.through(P,1),thick=RF.regionsResolved(doc,defs).regions.map(g=>g.thickness);
+      // A tree may fold into itself: that alone is noted, and the two places named do meet.
+      assert.deepEqual(P.notes.filter(t=>!/passes through itself/.test(t)),[],"tree "+n);assert.equal(P.notes.length,hits.length);
+      for(const {at:[a,b]} of hits){const G=([x,y])=>F.pointAt(P,[x,-y,P.bends[0].zUp],1).p;assert.ok(gap(G(a),G(b))<2*Math.max(...thick),"tree "+n+": "+a+" and "+b+" do not meet");}
       for(const p of nodes)for(const q of nodes)if(p!==q){
         const off=[W*.3,-W*.2,0],G=([x,y],[dx,dy])=>F.pointAt(P,[x+dx,-y+dy,P.bends[0].zUp],1).p,want=point(walk(B,bends,p,q),off);
         near(gap(G(at(p),[0,0]),G(at(q),off)),Math.hypot(...want),1e-3,"tree "+n+" flat R"+fixed+" from "+p+" to "+q);compared++;
@@ -235,6 +251,18 @@ function board(bends){
   P=planOf(arms([{name:"B",a:[30,0],b:[30,10]}]));assert.equal(P.bends[0].folds,false);assert.match(P.notes.join(),/^B cannot fold: the board also goes round it/);still(P,55,5);
   for(const bends of [[{name:"B",a:[30,0],b:[30,30]}],[{name:"B",a:[30,0],b:[30,10]},{name:"C",a:[30,12],b:[30,30]}]]){
     P=planOf(arms(bends));assert.deepEqual(P.notes,[]);assert.ok(P.bends.every(b=>b.folds));near(dist(at(P,5,5),at(P,55,5)),dist(at(P,5,25),at(P,55,25)),1e-6,"both arms turn alike");assert.ok(dist(at(P,5,5),at(P,55,5))<45);
+  }
+  // Turned any way, with corners rounded to 0.1 um or 1 um, and the zone ending on the slot: only the bent tail moves.
+  {
+    const {random}=require("../pcb/support/copper-truth/boards.cjs"),N=1000;
+    for(let seed=1;seed<=N;seed++){
+      const r=random(seed),pick=(a,b)=>+(a+(b-a)*r()).toFixed(1),turn=r()*2*Math.PI,digits=3+seed%2,cos=Math.cos(turn),sin=Math.sin(turn);
+      const T=([x,y])=>[+(x*cos-y*sin+100).toFixed(digits),+(x*sin+y*cos+80).toFixed(digits)],root=pick(8,20),w=pick(4,9),slot=pick(.5,3),W=w+slot+pick(4,9),end=root+pick(15,30),x=root+pick(.5,3);
+      const P=planOf(flex([[0,0],[end,0],[end,w],[root,w],[root,w+slot],[end,w+slot],[end,W],[0,W]].map(T),[{name:"B",a:T([x,0]),b:T([x,w]),...(seed%4<2?{width:2*(x-root)}:{radius:5})}]));
+      assert.equal(P.bends[0].folds,true);
+      const [body,beside,bent]=[[1,1],[(root+end)/2,(w+slot+W)/2],[end-.5,w/2]].map(p=>F.chainAt(P,T(p)).length);
+      assert.ok(body===beside&&body!==bent,"tails "+seed+": bends that move the body "+body+", the tail beside "+beside+", the bent tail "+bent);
+    }
   }
   // A line that region borders split into parts is one line.
   P=planOf(flex(ring,[{name:"A",a:[30,0],b:[30,4]},{name:"B",a:[30,4],b:[30,30]}]));
