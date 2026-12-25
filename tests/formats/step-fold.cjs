@@ -33,6 +33,10 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
 {
   const {project:p,doc}=project([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]);
   const flat=S.build(p,doc,{deterministic:true}),fold=S.build(p,doc,{deterministic:true,fold:"folded"});
+  // Two files, for every caller: the dialog, output jobs and MCP.
+  const names=["flat","folded",.5].flatMap(fold=>["step","glb"].map(format=>S.build(p,doc,{deterministic:true,fold,format}))).map(f=>f.name.replace(doc.name,"B"));
+  assert.deepEqual(names,["B.step","B.glb","B folded.step","B folded.glb","B folded 50 percent.step","B folded 50 percent.glb"]);
+  assert.match(fold.text,/FILE_NAME\('[^']* folded\.step'/);
   const cf=checkStepShell(S.parse(flat.text),{folded:true}),cF=checkStepShell(S.parse(fold.text),{folded:true});
   const broken=S.parse(fold.text);
   const reversed=[...broken.entities.values()].find(entity=>{
@@ -166,4 +170,84 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
       else assert.ok(copper.prisms.length>=2,"inner copper on the outside of the flex");
     }
   }
+}
+
+// L-shaped flex, a bend on each arm: a strip that ends at the corner of the outline has the other arm beside it. Every
+// strip of the plan is curved in the file, with the volume it has there, and copper over the board's edge bends with it.
+{
+  const {random}=require("../pcb/support/copper-truth/boards.cjs"),solid=({verts,faces})=>faces.flat().reduce((v,r)=>{for(let i=1;i+1<r.length;i++){const [a,b,c]=[verts[r[0]],verts[r[i]],verts[r[i+1]]];v+=(a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;}return v;},0);
+  const boards=[{w:9.5,c:26,h:48,da:2,db:3.5,ra:3.5,rb:1.5},{w:8,c:21.5,h:47,da:2,db:2,ra:4,rb:1.5}];
+  for(let seed=1;seed<=60;seed++){const r=random(seed),pick=(a,b)=>a+Math.floor(r()*((b-a)*2+1))/2;boards.push({w:pick(6,14),c:pick(20,40),h:pick(30,50),da:pick(1,4),db:pick(1,4),ra:pick(1,4),rb:pick(1,4)});}
+  const make=({w,c,h,da,db,ra,rb})=>{
+    const doc=A.sheet("pcb","L"),st=ST.preset(2);delete st.derived;doc.outline=[[0,0],[c+w,0],[c+w,h],[c,h],[c,w],[0,w]];
+    doc.stackup=ST.normalize({version:1,main:{name:"FPC",flex:true},layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))});
+    RF.addBend(doc,{name:"A",a:[c-da,0],b:[c-da,w],angle:90,radius:ra});RF.addBend(doc,{name:"B",a:[c,w+db],b:[c+w,w+db],angle:90,radius:rb});
+    doc.items.push({id:"over",kind:"track",layer:"Top",net:"A",width:1,points:[[4,0],[c-2,0]]});
+    return {doc,p:{name:"L",documents:[doc],library:[]}};
+  };
+  for(const spec of boards){
+    const {doc,p}=make(spec),P=F.plan(doc,new Map()),m=S.model(p,doc,{fold:1,copper:true}),label=JSON.stringify(spec);
+    for(const b of P.bends.filter(b=>b.folds)){
+      const planned=P.pieces.filter(q=>q.strip===b.index).reduce((s,q)=>s+q.area,0)*m.board.thickness;
+      near(m.board.bodies.filter(q=>q.zone===b.name).reduce((s,q)=>s+solid(q.poly),0)/planned,1,.02,label+" bend "+b.name);
+    }
+    assert.doesNotMatch(m.notes.join(" "),/stays flat in this file/);
+    const [step,view]=[m,F.fold(S.mesh(S.model(p,doc,{copper:true})).parts,{doc,project:p,t:1})].map(x=>x===m?S.mesh(m).parts:x);
+    for(const kind of ["board","copper"]){const [a,b]=[step,view].map(l=>{const o=[1/0,1/0,1/0,-1/0,-1/0,-1/0];for(const q of l)if(q.kind===kind)q.positions.forEach((v,i)=>{o[i%3]=Math.min(o[i%3],v);o[3+i%3]=Math.max(o[3+i%3],v);});return o;});a.forEach((v,i)=>near(v,b[i],.03,label+" "+kind+" "+i));}
+  }
+  // A strip the export cannot bend is named.
+  const {doc,p}=make(boards[0]),plan=F.plan,own=globalThis.WaffleFlexFold,P=plan(doc,new Map()),strip=P.pieces.find(q=>q.strip!=null);
+  globalThis.WaffleFlexFold={...own,plan:()=>({...P,pieces:[...P.pieces,{...strip,rings:[strip.rings[0].map(([x,y])=>[x,y-200])]}]})};
+  try{assert.match(S.model(p,doc,{fold:1}).notes.join(" "),new RegExp(P.bends[strip.strip].name+" stays flat in this file"));}
+  finally{globalThis.WaffleFlexFold=own;}
+}
+
+// Drills in a region cost the same each, however many it has.
+{
+  const own=globalThis.WaffleGeometry,tests=n=>{
+    const {project:p,doc}=project([]);doc.items=Array.from({length:n},(_,i)=>({id:"v"+i,kind:"via",x:1.4+i%97,y:1+Math.floor(i/97)*.9,diameter:.5,drill:.2,net:"N"}));
+    let count=0;globalThis.WaffleGeometry={...own,inRingAt:(...a)=>{count++;return own.inRingAt(...a);}};
+    try{assert.equal(S.model(p,doc,{}).board.bodies.reduce((s,b)=>s+b.prism.loops.length-1,0),n);}finally{globalThis.WaffleGeometry=own;}
+    return count/n;
+  };
+  const few=tests(300),many=tests(2400);assert.ok(many<few*1.5,"point tests per drill: "+few+" with 300 drills, "+many+" with 2400");
+}
+
+// An outline that crosses itself, as some imported ones do: the board holds everything the outline goes round, counted
+// here line by line, with a note, as a contour, as plain points and as regions; the stored outline stays as it is.
+{
+  const crossed=/^The board outline crosses itself\..*stays as it is/;let seed=0;
+  const R=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+  // The area of everything a ring goes round, from the stretches of 4000 lines across it.
+  const ground=P=>{
+    const ys=P.map(p=>p[1]),y0=Math.min(...ys),h=(Math.max(...ys)-y0)/4000;let sum=0;
+    for(let k=0;k<4000;k++){
+      const y=y0+(k+.5)*h,at=[];P.forEach((a,i)=>{const b=P[(i+1)%P.length];if(a[1]>y!==b[1]>y)at.push([a[0]+(y-a[1])/(b[1]-a[1])*(b[0]-a[0]),b[1]>a[1]?1:-1]);});
+      at.sort((a,b)=>a[0]-b[0]);let w=0;at.forEach(([x,d],i)=>{if(w)sum+=(x-at[i-1][0])*h;w+=d;});
+    }
+    return sum;
+  };
+  const rings=[[[0,0],[40,0],[40.0004,20],[39.9996,19.99],[40.0006,19.995],[40.0002,20.01],[0,20]],[[0,0],[40,20],[40,0],[0,20]],
+    ...Array.from({length:25},()=>Array.from({length:5+Math.floor(R()*5)},()=>[+(R()*60).toFixed(3),+(R()*40).toFixed(3)]))];
+  let found=0;
+  for(const [n,ring] of rings.entries())for(const plain of [false,true]){
+    const {project:p,doc}=project([]);doc.items=[];doc.outline=ring;
+    if(n%2)delete doc.stackup;else doc.stackup.regions=[{...doc.stackup.regions[1],points:ring}];
+    if(!plain)doc.boardShape={version:1,contour:ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]})),cutouts:[],source:"test",sig:WaffleBoardShape.signature(ring)};
+    const kept=JSON.stringify(doc),m=S.model(p,doc,{}),out=S.build(p,doc,{deterministic:true});
+    const crosses=ring.some((a,i)=>ring.some((c,j)=>WaffleGeometry.strictCrossing(a,ring[(i+1)%ring.length],c,ring[(j+1)%ring.length])));
+    assert.equal(WaffleGeometry.selfCrossing(ring)>0,crosses,"outline "+n);if(crosses)found++;
+    checkStepShell(S.parse(out.text),{folded:true});
+    const area=l=>{const q=S.flattenLoop(l,.001);let v=0;for(let i=0;i<q.length;i+=2){const j=(i+2)%q.length;v+=(q[i]*q[j+1]-q[j]*q[i+1])/2;}return v;};
+    assert.ok(S.mesh(m,{}).parts.length&&SI.tessellate(out.text).stats.solids>=m.board.bodies.length);
+    assert.equal(out.notes.some(x=>crossed.test(x)),crosses,"outline "+n+": "+out.notes);
+    near(m.board.bodies.reduce((v,b)=>v+b.prism.loops.reduce((w,l)=>w+area(l),0),0)/ground(ring),1,.002,"outline "+n+" holds all it goes round");
+    assert.equal(JSON.stringify(doc),kept,"the stored outline");
+  }
+  assert.ok(found>40,found+" crossing outlines");
+  // A cutout from edge to edge leaves two pieces: each region has its share of them once.
+  const {project:p,doc}=project([]),line=P=>P.map((a,i)=>({kind:"line",a,b:P[(i+1)%P.length]}));
+  doc.boardShape={version:1,contour:line(doc.outline),cutouts:[line([[70,-2],[80,-2],[80,32],[70,32]])],source:"test",sig:WaffleBoardShape.signature(doc.outline)};
+  const out=SI.tessellate(S.build(p,doc,{deterministic:true}).text);doc.boardShape=undefined;
+  const whole=SI.tessellate(S.build(p,doc,{deterministic:true}).text);assert.ok(vol(out)<vol(whole)-10*30,vol(out)+" of "+vol(whole));
 }

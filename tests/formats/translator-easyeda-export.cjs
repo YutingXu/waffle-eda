@@ -405,4 +405,32 @@ for(const len of [10,0]){
   }
   console.log("PASS EasyEDA pin names and numbers ("+(len?"pin lines":"no pin lines")+"): four sides, hidden text, rotated and mirrored parts, and two Pro and Standard round trips");
 }
+// Mechanical layers EasyEDA has none for: Pro takes one of its custom layers for each, with the name; Standard has only
+// its Mechanical layer, which they share, and the report says so. A custom layer read from Pro keeps its number.
+{
+  const p=Waffle.project("Mechanical"),d=p.documents.find(d=>d.kind==="pcb"),keys=[2,17,19,20,21,31,32].map(n=>"Mechanical "+n);
+  d.outline=[[0,0],[40,0],[40,40],[0,40]];
+  d.items=keys.map((layer,i)=>({id:"g"+i,kind:"graphic",layer,width:.1,points:[[1,1+i],[4+i,1+i]]}));
+  d.layerNames={"Mechanical 32":"F.Stiffener"};
+  p.library=[{id:"f",name:"F",prefix:"U",footprint:{name:"F",pads:[],shapes:[{kind:"path",layer:"Mechanical 32",width:.1,points:[[0,0],[9,0]]}]}}];
+  d.items.push({id:"u",kind:"part",def:"f",ref:"U1",x:20,y:20,angle:0,layer:"Top"});
+  const scope={scope:"document",documentId:d.id}, drawn=m=>m.items.filter(i=>i.kind==="graphic"), told=r=>r.report.filter(x=>x.kind==="Mechanical layer").map(x=>x.reason);
+  const pro=save({model:p},{edition:"pro",...scope}), read=open(pro.files), back=board(read.model);
+  assert.ok(!pro.report.some(r=>r.status==="dropped" && /graphic|artwork/i.test(r.kind)));
+  assert.equal(new Set(drawn(back).map(i=>i.layer)).size,keys.length);
+  assert.ok(Object.values(back.layerNames).includes("F.Stiffener"));
+  const stiffener=Object.keys(back.layerNames).find(k=>back.layerNames[k]==="F.Stiffener");
+  assert.ok(read.model.library.some(def=>def.footprint?.shapes?.some(s=>s.layer===stiffener)),"the footprint's drawing is on the same layer");
+  assert.equal(told(pro).length,keys.length);
+  assert.ok(told(pro).some(s=>/^Mechanical 32 "F\.Stiffener" is on EasyEDA layer \d+ in the file\.$/.test(s)));
+  // One line moved: the others are the file's own records, and every line stays on its layer.
+  const rows=out=>[...WaffleImportFormats.unzip(out.files[0].bytes)].filter(([k])=>k.startsWith("PCB/")).flatMap(([,v])=>txt(v).trim().split("\n").map(r=>JSON.parse(r)));
+  drawn(back).at(-1).points[0][0]+=1;
+  const again=save(read,{edition:"pro",scope:"document",documentId:back.id}), at=out=>rows(out).filter(r=>r[0]==="LINE").map(r=>r[4]).sort(), table=out=>rows(out).filter(r=>r[0]==="LAYER" && r[2]==="CUSTOM").map(r=>r.slice(1,4).join()).sort();
+  assert.deepEqual([at(again),table(again),told(again)],[at(pro),table(pro),[]]);
+  const std=save({model:p},{edition:"standard",...scope});
+  assert.deepEqual(told(std),["Mechanical 2, Mechanical 17, Mechanical 19, Mechanical 20, Mechanical 21, Mechanical 31, Mechanical 32 \"F.Stiffener\" share EasyEDA's Mechanical layer 15 in the file."]);
+  assert.equal(drawn(board(open(std.files).model)).length,keys.length);
+  console.log("PASS EasyEDA mechanical layers: a custom layer each in Pro, one shared layer in Standard");
+}
 require("../support/async-suite.cjs")(usedRulesInFirstSave);
