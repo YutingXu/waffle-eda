@@ -10,7 +10,7 @@ const path = require("node:path");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 require("../../app/translator-worker-modules.js");
-for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "folder-project"])
+for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
   require(paths.appFileFrom(app, name + ".js"));
 const {nextFiles, sha} = require("../support/folder-host-rules.cjs");
 const {shelf} = require("./folder-drafts.cjs");
@@ -502,7 +502,7 @@ for (const named of [false, true]) checks["a changed file no worker can read is 
     assert.equal(started - at, 1); assert.deepEqual(messages, []);
     // The user saves the board: tried again, and said once.
     draw(session, track("one"));
-    await assert.rejects(session.save({all: true}), /^Error: Board layout changed on disk, or could not be read, .*save again/);
+    await assert.rejects(session.save({all: true}), /^Error: Board layout changed on disk, but the new version could not be read\./);
     await again();
     assert.equal(messages.length, 1, messages.join("\n")); assert.match(messages[0], /could not be read/);
     assert.ok(session.dirty && started - at <= 4, "workers started: " + (started - at));
@@ -516,6 +516,89 @@ for (const named of [false, true]) checks["a changed file no worker can read is 
     assert.deepEqual(tracks(folder.files), ["first", "later", "one", "theirs"]);
   } finally { deadly = null; await session.close(); }
 };
+checks["each change from outside has the folder read again once, if a worker is lost over it"] = async start => {
+  const folder = await open(start), {session} = folder;
+  for (const n of [1, 2]) {
+    await session.synchronize([], true);
+    await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs" + n, 3)), "Schematic.wsch": wired(folder.files, wire("theirs" + n, 3))});
+    lose("owner");
+    await session.synchronize(["Board layout.wpcb"]); await settled(session);
+    assert.ok(!losses.length);
+    for (const doc of [board(session), sheet(session)]) assert.ok(doc.items.some(i => i.id === "theirs" + n), doc.name + " is read");
+  }
+  await session.close();
+};
+checks["an answer about the project settings does not bring up a file that was left alone"] = async start => {
+  const folder = await open(start), {session} = folder, {project} = session;
+  try {
+    project.name = "Mine"; session.record([{id: project.id, kind: "project", settings: WaffleFolderProject.projectSettings(project)}]);
+    await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3))});
+    deadly = boardRead;
+    await assert.rejects(session.synchronize([], true), /could not be read/);
+    await folder.write({[MANIFEST]: Buffer.from(text(start.get(MANIFEST)).replace('"Loss"', '"Theirs"'))});
+    await session.synchronize([MANIFEST]);
+    assert.ok(session.conflicts.has(project.id));
+    const before = started;
+    await session.resolveConflict(project.id, "keep"); await settled(session);
+    assert.equal(started, before, "the file is not tried again");
+    assert.equal(project.name, "Mine"); assert.ok(!session.conflicts.has(project.id));
+  } finally { deadly = null; await session.close(); }
+};
+// Every request the engine takes (its source is the list, so a new one is tried too), and reads of one kind of file. Every
+// worker dies on it after one change from outside: of the board, a sheet, the project file and a new library file. follow:
+// with an unsaved draft revision here, so that the window follows the folder.
+const ENGINE = require("node:fs").readFileSync(paths.appFileFrom(app, "folder-project-engine.js"), "utf8");
+const requests = [...new Set([...ENGINE.slice(ENGINE.indexOf("async function run(")).matchAll(/^ +case "(\w+)":/gm)].map(m => m[1]))];
+const fatal = Object.fromEntries(requests.map(op => [op, m => m.op === op]));
+for (const [name, kind] of [["a library file", "library"], ["the board", "pcb"], ["a sheet", "schematic"]])
+  fatal["reading " + name] = m => m.op === "owner" && m.ref.kind === kind || m.op === "owners" && m.refs.some(ref => ref.kind === kind);
+// A folder with a second sheet, and what another program then writes.
+let outside;
+const changes = start => outside ??= (async () => {
+  const first = await open(start); await extra(first.session); await first.session.close();
+  const from = first.files, writer = await open(from), {session} = writer, def = {id: "def-r", name: "R", symbol: {shapes: [], pins: []}, footprint: {name: "R", shapes: [], pads: []}};
+  session.project.library.push(structuredClone(def)); session.record([{id: def.id, kind: "library", name: "R", owner: def}]);
+  draw(session, {id: "part", kind: "part", ref: "R1", value: "", def: def.id, x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}});
+  draw(session, wire("theirs", 3), sheet(session)); await saved(session); await session.close();
+  const changed = Object.fromEntries([...writer.files].filter(([path, bytes]) => !from.has(path) || text(from.get(path)) !== text(bytes)));
+  assert.equal(Object.keys(changed).length, 4);
+  return {from, changed};
+})();
+const watching = new Set(), met = new Set();
+for (const follow of [false, true]) for (const [name, kills] of Object.entries(fatal))
+  checks["every worker dies on " + name + (follow ? ", following another window" : "") + ": a few workers, then quiet"] = async start => {
+    const {from, changed} = await changes(start), {addEventListener} = globalThis;
+    globalThis.addEventListener = (event, listener) => { if (event === "folderChanged") watching.add(listener); };
+    const folder = await open(from).finally(() => { globalThis.addEventListener = addEventListener; }), {session} = folder, messages = told(session), doc = session.project.documents.find(d => d.id === "extra");
+    let killed = 0;
+    // One thing done, and all that comes of it.
+    const step = async (what, work, most = 2) => {
+      const [w, k] = [started, killed]; messages.length = 0;
+      const result = await work().then(value => ({value}), error => ({error}));
+      for (let at = -1; at !== started;) { at = started; await new Promise(resolve => setTimeout(resolve, 10)); await settled(session); }
+      if (result.error) messages.push(result.error.message);
+      if (process.env.SHOW) console.log((follow ? "following, " : "") + name, "|", what, "| workers", started - w, "killed", killed - k, "said", messages.length, "|", messages.join(" // ").slice(0, 300));
+      assert.ok(started - w <= 6 && messages.length <= most, what + ": " + (started - w) + " workers, said: " + messages.join(" // "));
+      return {...result, killed: killed - k};
+    };
+    try {
+      if (follow) {
+        session.project.revision = {id: "rev-a", letter: "A", status: "draft"};
+        session.record([{id: session.project.id, kind: "project", settings: WaffleFolderProject.projectSettings(session.project)}]); draw(session, track("mine", 8));
+      }
+      await folder.write(changed);
+      deadly = m => kills(m) && killed < 60 && (killed++, met.add(name), true); // (One that never ends is let go, and counted.)
+      await step("the change", async () => { for (const watch of watching) watch({detail: {grant: session.grant, seq: 1, paths: Object.keys(changed)}}); await new Promise(resolve => setTimeout(resolve, 0)); }, name === "designFiles" && follow ? 2 : 1);
+      await step("a revision", () => session.designFiles());
+      await step("a draft", () => session.flushDrafts({required: true}));
+      draw(session, wire("wire", 1), doc);
+      let done;
+      for (let tries = 3; tries-- && !done?.value?.saved;) done = await step("a save", () => session.save(follow ? {all: true} : {documentId: "extra", only: ["extra"]}));
+      // (Following, a save is of everything: it can be refused, for what was not read.)
+      if (!done.killed) assert.ok(done.value?.saved || follow && /could not be read|Save a copy|Resolve the/.test(done.error?.message), "the other sheet is not saved: " + (done.error?.message || JSON.stringify(done.value)));
+      await step("Save As", () => session.copyTo("Copy.waffle"));
+    } finally { deadly = null; watching.clear(); await session.close(); }
+  };
 checks["a project file no worker can read is tried once"] = async start => {
   const folder = await open(start), {session} = folder, messages = told(session);
   try {
