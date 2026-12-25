@@ -274,7 +274,8 @@ globalThis.WaffleNoteFields = (() => {
   function resolve(project,doc,expression,prior,opts={}) {
     const q=parse(expression);
     if (prior) return read(project,doc,prior,q.text,opts);
-    if ((q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.WaffleMentions?.resolveTarget) {
+    // (opts.mentions false: a text that holds no mentions, whether or not their module is loaded)
+    if (opts.mentions !== false && (q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.WaffleMentions?.resolveTarget) {
       const targetDoc=q.sheet ? docsOf(project).find(d=>d.id===q.sheet || lower(d.name)===lower(q.sheet)) : doc;
       if (q.sheet && !targetDoc) return {text:"⟦"+q.text+"⟧",broken:true,code:"missing",binding:null,sourceId:"",label:q.text,raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,candidates:[]};
       const dotPart=/\.[^.]+$/.exec(q.text)?.[0] || "";

@@ -1608,11 +1608,7 @@ globalThis.WaffleCanvas = (() => {
           textRevisions.set(doc,{project,version:versions?.parameters});
           const changed=[],values=new Map();
           for(const [item,uses] of cache.parameterLabels)for(const [expression,prior] of uses){
-            if(!values.has(expression)){
-              let next=project?.parameters && T?.hasProjectText?.({text:expression}) ? A.projectText(project,expression) : expression;
-              if(globalThis.WaffleNoteFields?.resolveInlineText) next=globalThis.WaffleNoteFields.resolveInlineText(next,project,doc);
-              values.set(expression,next);
-            }
+            if(!values.has(expression))values.set(expression,T.shownText(expression,project,doc));
             if(values.get(expression)!==prior){changed.push(item);break;}
           }
           if(changed.length){

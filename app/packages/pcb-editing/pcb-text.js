@@ -549,6 +549,12 @@ globalThis.WafflePCBText = (() => {
   const hasDynamicText = item => hasProjectText(item) || hasInlineField(item);
   // The modules here that read an inline field: 1 for an object's own fields, 2 for the design queries' (C1.Layer).
   const FIELD_READERS = 3, fieldReaders = () => (globalThis.WaffleNoteFields?.resolveInlineText ? 1 : 0) + (globalThis.WaffleQueryFields ? 2 : 0);
+  // What a board text written as this shows. A mention ({@C1.SDA}) belongs to notes and is printed as written: its module
+  // comes with a notebook, and what a film and a pour's copper hold cannot depend on that.
+  function shownText(text, project, doc) {
+    const own = project?.parameters && hasProjectText({text}) ? A().projectText(project, text) : text;
+    return hasInlineField({text}) ? globalThis.WaffleNoteFields?.resolveInlineText?.(own, project, doc, {mentions:false}) ?? own : own;
+  }
   // Only the display value changes. An inherited source box still belongs to the
   // expression it was saved with, not to an edited parameter value.
   function projectItem(item, project, revision=null, doc=null) {
@@ -565,8 +571,7 @@ globalThis.WafflePCBText = (() => {
     }
     const prior=projectViews.get(item);
     if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;
-    let text = projText ? A().projectText(project, item.text) : item.text;
-    if (inlineField) text = globalThis.WaffleNoteFields.resolveInlineText(text, project, doc);
+    const text = shownText(item.text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
       shownAs(item, {text,[projectValue]:true});
     projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
@@ -957,6 +962,6 @@ globalThis.WafflePCBText = (() => {
   }
 
   return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
-    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
+    props, layout, layoutItem, hasProjectText, hasDynamicText, shownText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
 })();

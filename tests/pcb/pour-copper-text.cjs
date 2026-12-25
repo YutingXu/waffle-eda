@@ -9,6 +9,7 @@
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
 //   * a saved project's copper stays current where its text shows a field of another document;
+//   * a mention of a part's pin, which only notes show, is printed as written whatever modules are loaded;
 //   * an edit elsewhere works no ink out again, and a missing text or field module is refused.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "query",
@@ -315,5 +316,23 @@ test("a field shown on copper is refused without the modules that read it, and r
     fill(b);clears(b, "field");
   }
   U.reset();
+});
+test("a mention on copper is printed as written, also once a notebook has loaded the mentions", () => {
+  const mentioned = {...chip, id: "pins", symbol: {pins: [{number: "1", name: "SDA", x: 0, y: 0}], shapes: []}};
+  const b = board([label("pin", 4, 10, "{@C1.SDA} {C1.Value}"), part("cap", 50, 20, {def: "pins", ref: "C1", value: "1u"})], [mentioned]);
+  b.project.documents.find(d => d.kind === "schematic").items.push({id: "sch", kind: "part", def: "pins", ref: "C1", value: "1u", x: 0, y: 0, angle: 0});
+  const shown = () => T.shownText(find(b, "pin").text, b.project, b.doc), alone = globalThis.WaffleMentions;
+  U.reset();U.mark(b.project);
+  fill(b);
+  const signed = b.doc.pcbDrawing.pourSignatures.top, copper = JSON.stringify(b.doc.pcbDrawing.pours);
+  assert.equal(shown(), "{@C1.SDA} 1u");
+  try {
+    for (const m of ["link-record", "mentions"]) require(appFile(m + ".js"));
+    assert.equal(WaffleNoteFields.resolveInlineText("{@C1.SDA}", b.project, b.doc), "@C1.1", "a note shows the pin");
+    assert.equal(shown(), "{@C1.SDA} 1u");
+    find(b, "pin").x += 1;U.record(b.project);fill(b);clears(b, "pin");
+    find(b, "pin").x -= 1;U.record(b.project);fill(b);clears(b, "pin");
+    assert.equal(b.doc.pcbDrawing.pourSignatures.top, signed);assert.equal(JSON.stringify(b.doc.pcbDrawing.pours), copper);
+  } finally { globalThis.WaffleMentions = alone;U.reset(); }
 });
 console.log(passed + " pour-copper-text tests passed");
