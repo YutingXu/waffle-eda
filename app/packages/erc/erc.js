@@ -484,7 +484,9 @@ globalThis.WaffleERC = (() => {
     const sheets = (project.documents || []).filter(d => d.kind === "schematic");
     const boards = (project.documents || []).filter(d => d.kind === "pcb");
     let messages = [];
-    const reuse = list => { for (const m of list) messages.push(m.time === now ? m : {...m, time:now}); };
+    // redate: false (live checking) leaves a kept finding the same object, with the time it was found, so that what did
+    // not change is seen by identity.
+    const reuse = list => { for (const m of list) messages.push(options.redate === false || m.time === now ? m : {...m, time:now}); };
     // Scoped ERC rules of the project rule book (project-rules.js): the first matching rule of a check sets
     // its level for that finding (off drops it); unscoped rules are cfg (the project.erc mirror) as before.
     const scoped = options.scoped !== undefined ? options.scoped : scopedRules(project);
