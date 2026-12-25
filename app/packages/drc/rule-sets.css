@@ -8,6 +8,6 @@
 .rset-table tr.is-muted td {opacity:.55}
 .rset-type {color:var(--muted)}
 /* A rule's constraints take the rest of the row; the whole text is the cell's tooltip. */
-.rset-table td:last-child {inline-size:100%;max-inline-size:0}
+.rset-table td:last-child {inline-size:100%;min-inline-size:160px;max-inline-size:0}
 /* The approximate notice stands under the manager bar on its 16 px edges, as on main. */
 .rset-dialog .ui-manager-main > .ui-notice {margin:var(--s-8) var(--s-16) 0}

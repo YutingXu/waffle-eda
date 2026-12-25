@@ -711,7 +711,7 @@ function make4LayerBoard(items = []) {
 
 // 11 & 12 (Async microtask checks for JSC & Node): WaffleRouteFeel.returnPath + prefs.js live toggle.
 require("../support/async-suite.cjs")(async () => {
-  const prevDoc = globalThis.document, prevHost = globalThis.WaffleNavHost, prevPrefs = globalThis.WafflePrefs, prevPref = globalThis.WafflePref, prevNavC = globalThis.WaffleNavCommon, prevLazy = globalThis.WaffleLazy;
+  const prevDoc = globalThis.document, prevHost = globalThis.WaffleNavHost, prevPrefs = globalThis.WafflePrefs, prevPref = globalThis.WafflePref, prevNavC = globalThis.WaffleNavCommon, prevLazy = globalThis.WaffleLazy, prevKeymap = globalThis.WaffleKeymap;
   try {
     // Prepare lightweight DOM mock for WaffleRouteFeel.
     const byId = new Map();
@@ -748,6 +748,7 @@ require("../support/async-suite.cjs")(async () => {
       doc: () => make4LayerBoard(), defs: () => defs, revision: () => 1, units: () => rfUnit,
       view: () => ({scale: () => 10}), redrawOverlay: () => { redrawCount++; }, redraw: () => { redrawCount++; }
     };
+    globalThis.WaffleKeymap = {phrase: text => text};
     require(path.join(APP, "packages/pcb-editing/pcb-appearance.js"));
     require(path.join(APP, "packages/pcb-routing/route-feel.js"));
     const RF = globalThis.WaffleRouteFeel;
@@ -858,6 +859,7 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WafflePref = prevPref;
     globalThis.WaffleNavCommon = prevNavC;
     globalThis.WaffleLazy = prevLazy;
+    globalThis.WaffleKeymap = prevKeymap;
   }
   // 13. Regression tests (R3 Item 8): 1-/2-arc boardShape without doc.outline, fresh boardShape skips BS.flatten,
   //     shared-plane short-circuit before holesNear, WaffleSI.segmentSpans/classifyReturn, and liveContext/WafflePref cleanup.

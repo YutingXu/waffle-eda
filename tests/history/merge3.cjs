@@ -5,7 +5,8 @@
 // part added on the other (auto, and the new part follows the rename), comments, deletes against
 // edits, document-level fields, keyed ordering, the driver entry point and the file layout.
 const assert = require("node:assert/strict"), path = require("node:path");
-for (const name of ["model", "parts", "eco", "stackup", "rigid-flex", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["model", "parts", "eco", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "rigid-flex", "pcb-pours",
+  "pcb-appearance", "component-classes", "design-query-record", "query", "net-intent", "signals", "rules", "polygon-pour", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const M = globalThis.WaffleMerge3;
 const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -556,6 +557,39 @@ function run() {
     r = M.merge(design, ours, theirs);
     assert.equal(r.conflicts.length, 1);
     assert.deepEqual(r.project.rules.list[0].exceptBoards.slice().sort(), ["a", "b"]);
+  }
+  // A pour refilled on both sides: ours made other copper of the inputs the base has (the source tool's own fill), theirs
+  // moved a via first. The merged board has theirs' via, so neither side's copper may read as current with its basis.
+  {
+    const P = WafflePolygonPour, {project: design} = require("../support/stitched-ground.cjs").board();
+    const defs = new Map(design.library.map(d => [d.id, d])), row = (p, id) => pcb(p).items.find(i => i.id === id);
+    const repour = p => P.apply(pcb(p), defs, {project: p, reuse: false});
+    // (a saved file keeps the basis alone)
+    const saved = p => { const s = clone(p); delete pcb(s).pcbDrawing.pourSignatures; delete pcb(s).pcbDrawing.pourSignatureVersion; return s; };
+    const stale = p => P.stale(pcb(p), defs, {project: p});
+    const {pourSignatures} = pcb(design).pcbDrawing;
+    pcb(design).pcbDrawing.pours = [WafflePCBPours.region([[[2, 2], [10, 2], [10, 18], [2, 18]]], "Bottom", "GND", {polygon: "pour-gnd", source: "altium"})];
+    row(design, "pour-gnd").copperBasis = P.copperBases(pcb(design), pourSignatures, ["pour-gnd"]).get("pour-gnd");
+    const ours = clone(design), theirs = clone(design);
+    repour(ours);
+    row(theirs, "s1").y += 3; repour(theirs);
+    const files = [design, ours, theirs].map(saved), [b, o, t] = files.map(p => row(p, "pour-gnd").copperBasis);
+    assert.deepEqual(files.map(stale), [[], [], []]);
+    assert.ok(o.inputs === b.inputs && o.contours !== b.contours && t.inputs !== b.inputs && t.contours !== o.contours);
+    let r = M.merge(...files);
+    assert.deepEqual(r.conflicts.map(c => c.path.at(-1)), ["pours"], "the copper is the one choice");
+    assert.deepEqual(row(r.project, "pour-gnd").copperBasis, o);
+    assert.deepEqual(stale(r.project), ["pour-gnd"], "ours' copper has no clearance round theirs' via");
+    assert.equal(P.outputCopper(pcb(r.project), defs, {project: r.project}).state, "filled");
+    r = M.merge(files[0], files[2], files[1]);
+    assert.deepEqual(row(r.project, "pour-gnd").copperBasis, t);
+    assert.deepEqual(stale(r.project), [], "the side that moved the via keeps its copper");
+    assert.deepEqual(stale(M.resolve(r, {[r.conflicts[0].id]: "theirs"})), ["pour-gnd"]);
+    // A choice between the two pours takes the basis of the side chosen, whole.
+    row(files[1], "pour-gnd").name = "One"; row(files[2], "pour-gnd").name = "Two";
+    r = M.merge(...files);
+    const choice = r.conflicts.find(c => c.objectId === "pour-gnd");
+    assert.deepEqual([choice.fields, choice.ours.copperBasis, choice.theirs.copperBasis], [["name"], o, t]);
   }
   // 6. Speed: two sides each moving 200 parts of a 25.6k-object board.
   {

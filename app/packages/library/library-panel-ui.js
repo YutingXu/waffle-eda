@@ -769,10 +769,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     });
   }
   globalThis.WaffleNavCommon?.ready?.(host => {
-    host.registerAction("library-workspace", () => {
-      if (globalThis.WaffleLibraryView) { WaffleLibraryView.open(); return; }
-      globalThis.WaffleLazy?.need?.("WaffleLibraryView").then(v => v.open(), e => host.info?.(e.message));
-    });
+    host.registerAction("library-workspace", () => WaffleLibraryDockUI.openWorkspace());
   });
 
   return Object.freeze({ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor});

@@ -9475,8 +9475,13 @@ globalThis.WafflePolygonPour=(()=>{
     WaffleLayers.signed.made([plan.sig,...[...repoured].map(id=>signatures[id])],doc,defs,copperProject(doc,options));
     if (!options.detached && !options.derived) {
       const bases = copperBases(doc, next, repoured);
-      for (const p of doc.items) if (bases.has(p.id)) p.copperBasis = bases.get(p.id);
+      writeBases(doc, bases);
       globalThis.WaffleUndoStore?.wrote?.(repourHint(doc, [...bases.keys()]));
+    } else {
+      const bases = result.bases = replacedBases(doc, next, repoured);
+      // A copy of the board shares its rows with the board: a row whose basis changes is copied first.
+      if (options.detached && bases.size) doc.items = doc.items.map(p => bases.has(p.id) ? {...globalThis.WafflePackedBoard.plain(p)} : p);
+      writeBases(doc, bases);
     }
     // options.detached (outputCopper): a copy for outputs; the document's regions keep their canvas caches.
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
@@ -9578,11 +9583,25 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return out;
   }
+  function writeBases(doc, bases) {
+    if (bases.size) for (const p of doc.items) if (bases.has(p.id)) p.copperBasis = bases.get(p.id);
+  }
+  // The pours whose basis names the inputs they have now: it says which copper goes with those.
+  const basisNames = (doc, now) => (doc.items || []).filter(p => p.kind === "polygon" && typeof p.copperBasis?.contours === "string" &&
+    signatureHolds(p.copperBasis.inputs, now[p.id]));
+  // A live refill leaves the basis of a pour as the last repour, import or save wrote it: a basis of other inputs
+  // says nothing of the copper there is now. But an object put back brings its inputs back, and the fill made for
+  // them can differ from that copper (the import's own, or one solved before a save rounded the board). The pour
+  // would read stale behind each refill, without end, so the refill replaces the basis with that of its own copper.
+  function replacedBases(doc, now, filled) {
+    const named = basisNames(doc, now).filter(p => filled.has(p.id)), bases = copperBases(doc, now, named.map(p => p.id));
+    for (const p of named) if (bases.get(p.id)?.contours === p.copperBasis.contours) bases.delete(p.id);
+    return bases;
+  }
   function storedInputs(doc, now) {
     const drawing = doc.pcbDrawing;
     const stored = storedSignatures(drawing);
-    const candidates = (doc.items || []).filter(p => p.kind === "polygon" && typeof p.copperBasis?.contours === "string" &&
-      signatureHolds(p.copperBasis.inputs, now[p.id]));
+    const candidates = basisNames(doc, now);
     const result = {...stored};
     for (const id of Object.keys(stored)) if (signatureHolds(stored[id], now[id])) result[id] = now[id];
     if (!candidates.length) return result;
@@ -10410,12 +10429,12 @@ globalThis.WafflePolygonPour=(()=>{
     const boardSig=signed.value;
     const plan=yield* pauses(commitPlanSteps(doc,defs,{...options,only:ids,result,boardSig},SLICE_CHUNK,basis));
     const view={...doc,pcbDrawing:{...(drawing||{annotations:{}})}};
-    apply(view,defs,{...scopedBoardView(doc,defs,options),only:ids,plan,result,detached:true,derived:true});
     // The view is this board with the new copper: the contour digests of the pours this job left alone
     // are the board's, and the next job reads the ones made here (copperBases).
     let digests=basisMemo.get(doc);
     if(!digests)basisMemo.set(doc,digests=new Map());
     basisMemo.set(view,digests);
+    apply(view,defs,{...scopedBoardView(doc,defs,options),only:ids,plan,result,detached:true,derived:true});
     sigs=result.signatures;all=staleFromSignatures(view,sigs);
     const failuresAfter={...failed};
     for(const id of Object.keys(result.stats.polygons))if(!result.stats.polygons[id]?.failed)delete failuresAfter[id];
@@ -10425,7 +10444,7 @@ globalThis.WafflePolygonPour=(()=>{
     // live statistics use aggregate timings; the dialog computes details on demand.
     for(const stats of Object.values(result.stats.polygons))delete stats.connections;
     return {ids,all,next,drawing:view.pcbDrawing,stamp:view.sourcePourSignature,
-      stats:result.stats,failed:result.failed,signatures:sigs,unverified:result.unverified};
+      stats:result.stats,failed:result.failed,signatures:sigs,unverified:result.unverified,bases:[...result.bases]};
   }
   const liveEnabled=()=>liveMode()==="live"&&editorVisible();
   // As the design rule mirror (drc-view.js sessionFor): the refill worker and its mirror stay warm
@@ -10582,9 +10601,10 @@ globalThis.WafflePolygonPour=(()=>{
     tileSettled(doc,rev);
     return true;
   }
+  // commit() gives the bases it wrote (replacedBases): the change names those polygons too.
   function publishLiveCopper(host,doc,commit){
-    const span=globalThis.WaffleDiagnostics?.performance?.begin("pours","publish");
-    try{host.derive(commit,{source:"pours",touched:hintFor(doc)});span?.end("completed");}
+    const span=globalThis.WaffleDiagnostics?.performance?.begin("pours","publish"),touched=hintFor(doc);
+    try{host.derive(()=>{const bases=commit();touched?.items.push(...bases.keys());},{source:"pours",touched});span?.end("completed");}
     catch(error){span?.end("failed");throw error;}
   }
   // A DRC pass reads one revision of the stored copper. Let an automatic
@@ -10865,10 +10885,12 @@ globalThis.WafflePolygonPour=(()=>{
         publishLiveCopper(H,doc,()=>{
           WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});
+          const bases=new Map(r.bases);writeBases(doc,bases);
           WaffleLayers.signed.made([r.stamp,...r.ids.map(id=>r.drawing.pourSignatures?.[id])],doc,defs,project);
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           globalThis.WafflePCBPours?.release?.(previous,regions);
           globalThis.WaffleCanvasFast?.releasePours?.(previous,regions);
+          return bases;
         });
         commit=now()-start;
       }
@@ -10979,7 +11001,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       await pause();if(moved())throw "moved";
       span?.ready();
-      const tc=now();timed(()=>{publishLiveCopper(H,doc,()=>apply(doc,defs,{project:H.project(),only:ids,result,plan,derived:true}));restamp(doc,result.stats.reuseSeq);},"commit");
+      const tc=now();timed(()=>{publishLiveCopper(H,doc,()=>apply(doc,defs,{project:H.project(),only:ids,result,plan,derived:true}).bases);restamp(doc,result.stats.reuseSeq);},"commit");
       // Earlier copper can change a previously current neighbour's signature. The commit plan
       // already hashed the new geometry; continue the dependency chain without waiting for paint.
       const staleAfter=staleFromSignatures(doc,result.signatures),eligible=new Set(eligibleStale(doc,staleAfter));

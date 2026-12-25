@@ -160,14 +160,16 @@ function cases(page) {
       await target.getByRole("textbox", {name:"VS Code keybindings JSON"}).fill(JSON.stringify([
         {key:"ctrl+shift+p", command:"workbench.action.files.save"},
         {key:"ctrl+s", command:"workbench.action.files.save"},
-        {key:"alt+shift+f10", command:"workbench.action.showCommands"}
+        {key:"alt+shift+f10", command:"workbench.action.showCommands"},
+        {key:"ctrl+alt+shift+p", command:"-workbench.action.showCommands"}
       ], null, 2));
       const preview = target.getByRole("table");
       await preview.getByText("workbench.action.showCommands", {exact:true}).waitFor();
       await preview.getByText(/^Conflict/).waitFor();
       await preview.getByText("Already set", {exact:true}).waitFor();
-      assert.equal(await preview.locator(".ui-shortcut").count(), 3);
-      // The preview wraps its sentences and stays inside the dialog's body.
+      await preview.getByText(/^Remove ·/).waitFor();
+      assert.equal(await preview.locator(".ui-shortcut").count(), 4);
+      // A result too long for its column is cut, so the preview stays inside the dialog's body.
       const overrun = await target.locator(".ui-dialog-body").evaluate(body => ({scroll:body.scrollWidth - body.clientWidth,
         table:body.querySelector("table").getBoundingClientRect().right - body.getBoundingClientRect().right}));
       assert.ok(overrun.scroll <= 0.5 && overrun.table <= 0.5, `The preview runs past the dialog: ${JSON.stringify(overrun)}`);
