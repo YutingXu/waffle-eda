@@ -450,7 +450,7 @@ What the workflows do:
   - has the checkout mounted read-only and prepares the assets in a writable tmpfs copy;
   - has memory and process limits.
   Only the package test runs as root, in its own network-less container.
-- **Clean workspaces.** Each job wipes the workspace before and after it runs. Concurrency groups cancel superseded runs, and every job and step has a timeout.
+- **Clean workspaces.** Each job wipes the workspace before and after it runs. A newer commit on a pull request cancels its run in progress. On `main` the run in progress finishes and only the newest push waits behind it. Every job and step has a timeout.
 
 Repository settings to apply:
 
