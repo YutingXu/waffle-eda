@@ -493,6 +493,32 @@ async function unsigned() {
   console.log("ok - a pour that cannot be signed fails once, with the reason, and the others are filled");
 }
 
+// A live refill renews the basis of a pour whose basis names the inputs of now with other copper. One that a rule stops, one
+// that waits for it and one that cannot be signed keep theirs: nothing vouches for copper that was not made.
+function keptBasis() {
+  const rules = globalThis.WaffleRules, broken = {kit: {...rules.kit, membership: (...a) => ({...rules.kit.membership(...a), digest() { throw Error("broken"); }})}};
+  for (const [name, stop, start] of [
+    ["a stopped pour and the one that waits for it", c => strip(c), c => { c.project.library = clone(WaffleParts.catalogue); c.defs = defsOf(c.project); }],
+    ["pours that cannot be signed", () => { globalThis.WaffleRules = {...rules, ...broken}; }, () => { globalThis.WaffleRules = rules; }]]) {
+    const c = board(), basis = () => ["top", "side"].map(id => c.doc.items.find(i => i.id === id).copperBasis), live = () => refill(c, {derived: true, only: ["top", "side"]});
+    c.doc.items.push({...PP.make(rect(10, 10, 30, 25), {net: "VCC", layer: "Top", pourIndex: 1}), id: "side"});
+    refill(c);
+    const right = clone(basis());
+    for (const id of ["top", "side"]) { const n = c.doc.items.findIndex(i => i.id === id); c.doc.items[n] = {...c.doc.items[n], copperBasis: {...c.doc.items[n].copperBasis, contours: "other"}}; }
+    follow(c);
+    const other = clone(basis());
+    try {
+      stop(c); follow(c);
+      const r = live();
+      assert.deepEqual([...r.failed.map(f => f.id), ...r.blocked].sort(), ["side", "top"], name);
+      assert.deepEqual(basis(), other, name + ": the basis stays"); assert.deepEqual(stale(c).sort(), ["side", "top"], name);
+      start(c); follow(c);
+      assert.deepEqual(live().failed, [], name); assert.deepEqual(basis(), right, name + ": filled, the basis is that of the copper"); assert.deepEqual(stale(c), [], name);
+    } finally { globalThis.WaffleRules = rules; U.reset(); }
+  }
+  console.log("ok - a pour that was not filled keeps the basis it had");
+}
+
 function savedWrong() {
   const word = B.measuredCopper, asBefore = fn => { B.measuredCopper = () => false; try { return fn(); } finally { B.measuredCopper = word; } };
   // A file whose copper was poured while the rule matched nothing, with the stamps the right copper had.
@@ -572,4 +598,4 @@ function givenRules() {
   U.reset();
   console.log("ok - a check with given rules says which one kept it from the thermal reliefs");
 }
-require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); commands(); shared(); await afterwards(); givenRules(); await extensions(); await unsigned(); mcp(); });
+require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); commands(); shared(); await afterwards(); givenRules(); await extensions(); await unsigned(); keptBasis(); mcp(); });
