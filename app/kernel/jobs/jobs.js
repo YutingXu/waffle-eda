@@ -68,7 +68,7 @@ globalThis.WaffleJobs = (() => {
   function start(kindId, input, {key = null, cause = "user", revision = null} = {}) {
     const kind = find(kinds, kindId), before = key === null ? null : [...jobs.values()].find(job => job.key === key);
     const replaced = before ? cancel(before.id, "A new run took its place.") : null;
-    const job = {id: T.open("job", kind.id, {owner: kind.owner, cause}), kind, key, revision, body: kind.run(input), busy: false, cancel: "", request: null, progress: null, lost: false};
+    const job = {id: T.open("job", kind.id, {owner: kind.owner, cause}), kind, key, revision, body: kind.run(input), busy: false, cancel: "", request: null, progress: null, lost: false, reached: 0};
     jobs.set(job.id, job);
     return {...step(job, "next"), replaced};
   }
@@ -81,13 +81,15 @@ globalThis.WaffleJobs = (() => {
   }
   function progress(id, requestId, detail) {
     const job = waiting(id, requestId);
-    return job && {do: "show", id, progress: {...job.progress, detail}};
+    if (!job || job.lost && detail?.done < job.reached) return null; // a new worker, still doing what the lost one had done
+    if (detail?.done !== undefined) job.reached = detail.done;
+    return {do: "show", id, progress: {...job.progress, detail}};
   }
   function answer(id, requestId, {value, error}) {
     const job = waiting(id, requestId);
     if (!job) return null;
     T.close(requestId, error ? "failed" : "done");
-    job.request = null; job.lost = false;
+    job.request = null; job.lost = false; job.reached = 0;
     return error ? step(job, "throw", error) : step(job, "next", value);
   }
   /** The request's worker is gone. It is asked for once more in a new worker. The body never hears of a loss: it
@@ -99,6 +101,11 @@ globalThis.WaffleJobs = (() => {
     if (job.lost) return stop(job, "failed", Error(reason));
     job.lost = true;
     return ask(job);
+  }
+  /** No worker can be given what the job reads. The body never hears of it, as with a loss. */
+  function abort(id, error) {
+    const job = jobs.get(id);
+    return job ? stop(job, "failed", error) : null;
   }
   /** A whole job here and now: its value, or its error thrown. */
   function runNow(kindId, input, {onProgress, cause = "now"} = {}) {
@@ -116,5 +123,5 @@ globalThis.WaffleJobs = (() => {
     return act.value;
   }
   return Object.freeze({work: def => register(works, def), kind: def => register(kinds, def), workerOf: kindId => find(kinds, kindId).worker,
-    start, cancel, progress, answer, lost, runNow});
+    start, cancel, progress, answer, lost, fail: abort, runNow});
 })();
