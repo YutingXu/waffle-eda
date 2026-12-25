@@ -2412,10 +2412,12 @@ globalThis.WaffleDiff = (() => {
     const s=r.stats?.components;
     return s && (s.review || s.unpairedReview) ? "Component review covers " + plural(s.review, "proposed pair") + " and " + plural(s.unpairedReview, "unpaired component") + "." : "";
   }
+  // What a report says before its changes.
+  const notesOf = r => [reviewNote(r), ...r.stats.warnings].filter(Boolean);
   function toMarkdown(r, opts = {}) {
     const limit = opts.limit ?? 500, s = r.summary, out = ["# " + mdEsc(opts.title || "Design changes"), ""];
     if (opts.from || opts.to) out.push(mdEsc(opts.from || "before") + " → " + mdEsc(opts.to || "after"), "");
-    if (reviewNote(r)) out.push(reviewNote(r), "");
+    for (const note of notesOf(r)) out.push(note, "");
     if (s.identical) return out.concat("No design changes.", "").join("\n");
     out.push("**" + s.total + " changes:** " + SEVERITIES.map(k => s.bySeverity[k] + " " + k).join(" · "), "");
     const n = s.nets, nb = [n.renamed && n.renamed + " renamed", n.merged && n.merged + " merged", n.split && n.split + " split", n.added && n.added + " added", n.removed && n.removed + " removed",
@@ -2508,7 +2510,7 @@ globalThis.WaffleDiff = (() => {
     return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
       "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>" + htmlEsc(title) + "</title><style>" + css + "</style></head><body><main>" +
       "<h1>" + htmlEsc(title) + "</h1><p class=\"meta\">" + htmlEsc((opts.from || "before") + " → " + (opts.to || "after")) + " · " + htmlEsc(s.text) + "</p>" +
-      (reviewNote(r) ? "<p>" + htmlEsc(reviewNote(r)) + "</p>" : "") +
+      notesOf(r).map(note => "<p>" + htmlEsc(note) + "</p>").join("") +
       (s.identical ? "<p>No design changes.</p>" : "<div class=\"cards\">" + cards + "</div>" + maps.join("") + rows.join("")) +
       "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + r.stats.matched.total + " objects · " + r.stats.ms + " ms</p></main></body></html>\n";
   }

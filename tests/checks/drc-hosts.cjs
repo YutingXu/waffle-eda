@@ -177,10 +177,11 @@ require("../support/async-suite.cjs")(async () => {
     const without = (name, fn) => { const was = globalThis[name]; delete globalThis[name]; try { return fn(); } finally { globalThis[name] = was; } };
     for (const name of WaffleDRCPours.NEEDS) for (const check of [WaffleDRCPours.verify, (...a) => WaffleDRCPours.session().steps(...a).next()])
       assert.throws(() => without(name, () => check(board, defs, rules, {project: after})), {message: "Poured copper cannot be checked: " + name + " is not loaded."});
-    const {changes, stats} = without("WaffleNetTies", () => WaffleDiff.compare(before, after, {drc: true}));
+    const result = without("WaffleNetTies", () => WaffleDiff.compare(before, after, {drc: true})), {changes, stats} = result;
     const failed = ["The design rule check failed for 5 boards: their violations are not compared."];
     assert.equal(changes.filter(c => c.category === "drc").length, 0);
     assert.deepEqual(stats.warnings, failed);
+    assert.ok(WaffleDiff.toMarkdown(result).includes("\n\n" + failed[0] + "\n\n") && WaffleDiff.toHTML(result).includes("<p>" + failed[0] + "</p>"), "and so do its reports");
     // (without the rules a project's rule book cannot be validated either)
     assert.deepEqual(without("WaffleRules", () => WaffleDiff.compare(before, after, {drc: true, validate: false})).stats.warnings, failed);
     // A page whose rules came without the check of poured copper. (CommonJS loads it with the rules.)
