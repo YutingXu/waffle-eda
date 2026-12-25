@@ -684,7 +684,7 @@ globalThis.WaffleKiCadImport = (() => {
       const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
       const pathV = val(fp, "path"), identity = sourceIdentity(fp, pathV);
-      /** @type {Record<string, any>} */
+      /** @type {Record<string, any> & {x: number, y: number}} */
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp), ...identity};
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
