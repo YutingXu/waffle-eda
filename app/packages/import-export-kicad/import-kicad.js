@@ -860,6 +860,7 @@ globalThis.WaffleKiCadImport = (() => {
         doc.items.push(...openMask({id: A.id(), ...sourceIdentity(k), kind: "track", ...path, layer: l, width: sizeOf(k, "width", .25), net, ...lockFields(k)}, opening));
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
+        /** @type {Record<string, any>} */
         const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: sizeOf(k, "size", .6), drill: sizeOf(k, "drill", .3), layer: "Multi", net, ...lockFields(k), ...sourceIdentity(k)};
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
         const through = [a, b].includes("Top") && [a, b].includes("Bottom");
@@ -1292,6 +1293,7 @@ globalThis.WaffleKiCadImport = (() => {
         continue;
       }
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
+      /** @type {Record<string, any>} */
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: "direct", pourOverSameNet: true,
         removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid", ...sourceIdentity(k), ...lockFields(k),
