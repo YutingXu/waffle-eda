@@ -25,7 +25,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   const MOD_VERSION = "20240108";
   const GENERATOR = "waffle";
   const GENERATOR_VERSION = "1.0";
-  const ANGLED = {alwaysAngle: true, rawAngle: true, precision: 4};
+  const ANGLED = {precision: 4};
 
   const extractDefs = (input, field) => {
     const raw = Array.isArray(input) ? input : (input?.library || []);
@@ -41,6 +41,14 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     return cleaned || fallback;
   };
   const sanitizeFileStem = (s, fallback) => safeName(String(s ?? "").replace(/[:/\\*?"<>|\x00-\x1f]/g, "_"), fallback);
+
+  // The name, or with a number after it where that name is used.
+  function unused(base, used) {
+    let name = base, k = 1;
+    while (used.has(name.toLowerCase())) name = base + "_" + (++k);
+    used.add(name.toLowerCase());
+    return name;
+  }
 
   // A name drawn with a bar over it (sch-appearance.js negation, or combining overlines) in KiCad's markup.
   function overbars(name) {
@@ -120,10 +128,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
           continue;
         }
         if (base !== String(fp.name || def.name || base).trim()) report?.("Characters KiCad does not take in a name were replaced.", base);
-        let pattern = base, k = 1;
-        while (used.has(pattern.toLowerCase())) pattern = base + "_" + (++k);
+        const pattern = unused(base, used);
         if (pattern !== base) report?.("Different footprints with the same name were given a number each.", pattern);
-        used.add(pattern.toLowerCase());
         const rec = {def, fp, pattern, sig};
         entries.push(rec);
         if (firstPattern == null) firstPattern = pattern;
@@ -250,10 +256,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const namedDefs = defs.map((def, idx) => {
       const base = sanitizeToken(def.name || def.libRef || ("Symbol_" + (idx + 1)), "Symbol_" + (idx + 1));
       if (base !== String(def.name || def.libRef || base).trim()) report("Characters KiCad does not take in a name were replaced.", base);
-      let symName = base, k = 1;
-      while (usedNames.has(symName.toLowerCase())) symName = base + "_" + (++k);
+      const symName = unused(base, usedNames);
       if (symName !== base) report("Different symbols with the same name were given a number each.", symName);
-      usedNames.add(symName.toLowerCase());
       return {def, symName};
     });
 
@@ -352,7 +356,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const pads = fp.pads || [];
     const shapes = fp.shapes || [];
     const written = {pads: 0, graphics: 0, keepouts: 0};
-    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})};
+    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw)};
     const stacks = pads.some(pad => stacked(target, pad)), open = shapes.some(s => opening(s, target.layer(s.layer)) !== undefined);
     const high = [...pads, ...shapes].some(o => /^User\.\d\d$/.test(target.layer(o.layer)));
     target.modern = stacks || open || high;
@@ -375,8 +379,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     lines.push(
       "  " + property("Reference", "REF**", [0, r4(top - 1.2)], {layer: "F.SilkS", size: 1, thickness: 0.15, uuid: uid(pattern + "/prop/Reference")}),
       "  " + property("Value", pattern, [0, r4(bottom + 1.2)], {layer: "F.Fab", size: 1, thickness: 0.15, uuid: uid(pattern + "/prop/Value")}),
-      "  " + property("Datasheet", datasheetOf(def), [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, hideStyle: "prop", uuid: uid(pattern + "/prop/Datasheet")}),
-      "  " + property("Description", def.description || "", [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, hideStyle: "prop", uuid: uid(pattern + "/prop/Description")})
+      "  " + property("Datasheet", datasheetOf(def), [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, uuid: uid(pattern + "/prop/Datasheet")}),
+      "  " + property("Description", def.description || "", [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, uuid: uid(pattern + "/prop/Description")})
     );
     const file = writer(target), frame = {ref: pattern, layer: "Top"};
     lines.push(...[...file.attributes(def, fp), ...file.netTies(def, fp)].map(row => "  " + row));
@@ -440,10 +444,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         if (total + bytes.length > 128 * 1048576) throw Error("the library's models exceed 128 MB");
       } catch (e) { report("A 3D model was left out (" + e.message + "): " + file + "."); return null; }
       total += bytes.length;
-      const stem = sanitizeFileStem(file.split(/[\\/]/).pop().replace(/\.(step|stp)$/i, ""), "model");
-      let name = stem, k = 1;
-      while (used.has(name.toLowerCase())) name = stem + "_" + (++k);
-      used.add(name.toLowerCase());
+      const name = unused(sanitizeFileStem(file.split(/[\\/]/).pop().replace(/\.(step|stp)$/i, ""), "model"), used);
       if (!files.length) report("The 3D models are in the folder " + folder + ". Keep it next to the KiCad project file: the footprints look for them there.");
       files.push({name: folder + "/" + name + ".step", bytes});
       paths.set(key, "${KIPRJMOD}/" + folder + "/" + name + ".step");
@@ -467,10 +468,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       const r = exportFootprint(def, {footprint: fp, pattern, report, onFeature, models: models?.place});
       const relPath = usePrettyDir ? libName + ".pretty/" + r.name : r.name;
       files.push({name: relPath, fileName: r.name, pattern: r.pattern, content: r.content, counts: r.counts});
-      counts.footprints += r.counts.footprints;
-      counts.pads += r.counts.pads;
-      counts.shapes += r.counts.shapes;
-      counts.models += r.counts.models;
+      for (const k in counts) counts[k] += r.counts[k];
     }
 
     if (models) files.push(...models.files);
