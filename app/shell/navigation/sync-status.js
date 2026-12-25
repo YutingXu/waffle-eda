@@ -205,9 +205,11 @@ globalThis.WaffleSyncStatus = (() => {
     const project = H.project(), board = boardOf(project), sheets = project.documents.filter(d => d.kind === "schematic");
     if (!board || !sheets.length) return clear(board);
     const request = generation;
-    const revision = H.revision?.(), version = versions(board, project);
+    const version = versions(board, project);
+    // The comparison reads no poured copper.
+    const sameRevision = globalThis.WaffleProjectSession.holdRevision(H, !!version);
     const current = () => {
-      if (request !== generation || !visible() || H.project() !== project || H.revision?.() !== revision || boardOf(project) !== board) return false;
+      if (request !== generation || !visible() || H.project() !== project || !sameRevision() || boardOf(project) !== board) return false;
       if (!version) return true;
       const now = versions(board, project);
       return now && now.seq === version.seq && now.outer === version.outer && now.library === version.library && now.project === version.project;
@@ -305,7 +307,9 @@ globalThis.WaffleSyncStatus = (() => {
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }
     const changed = delay => { if (!visible() || pending || busy || !stillChecked()) schedule(delay); };
-    host.onEdit(() => changed(900), {frame: true}); // (a project shown is checked after its "replace")
+    // A check that waits or runs goes on when only copper landed: it reads what is there when it starts, and current()
+    // asks for another if more than copper moved.
+    host.onEdit(detail => { if (detail?.source !== "pours" || !pending && !busy) changed(900); }, {frame: true}); // (a project shown is checked after its "replace")
     host.on("document", () => changed(300));
     host.on("folder-owner", () => { last = checked = null; schedule(300); });
     host.on("replace", () => { last = checked = groupCache = labelDoc = drag = null; labels = []; schedule(300); });
