@@ -41,10 +41,10 @@ const lineCount = page => page.evaluate(() => Number(/(\d+) lines?/.exec(documen
 async function delayedReports(page) {
   const result = await page.evaluate(async () => {
     const p = WaffleNavHost.project(), O = WaffleBOMOptimiser, R = globalThis.WafflePrintReport, lazy = WaffleLazy;
-    let resume;
+    const replies = [], reply = sku => replies.shift()({lines:new Map([["x", {offers:[{supplier:"test", sku, stock:999, lifecycle:"unknown", priceBreaks:[]}]}]])});
     const supplier = {id:"test", network:true, configured:() => true};
     globalThis.WaffleBOMOptimiser = {...O, providers:new Map([["test", supplier]]), provider:() => supplier,
-      loadSettings:() => ({providers:{test:{enabled:true}}}), price:() => new Promise(resolve => { resume = resolve; })};
+      loadSettings:() => ({providers:{test:{enabled:true}}}), price:() => new Promise(resolve => { replies.push(resolve); })};
     globalThis.WafflePrintReport = null;
     try {
       const run = async change => {
@@ -54,6 +54,29 @@ async function delayedReports(page) {
           edit(fn) { fn(); revision++; authored++; }, exportFile:async () => { exports++; return true; }});
         const click = label => [...d.querySelectorAll("button")].find(b => b.textContent === label).click();
         click("Find offers");
+        if (change === "two lines") {
+          // The person goes on to the next line and asks for its offers too: each reply reaches its own line.
+          d.querySelectorAll("tr.bom-line")[1].cells[1].dispatchEvent(new MouseEvent("mousedown", {bubbles:true}));
+          click("Find offers");
+          const shown = [];
+          for (const sku of ["FIRST", "SECOND"]) {
+            reply(sku);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            shown.push(d.querySelector(".bom-sol-parts").textContent.slice(0, 6), d.querySelector(".bom-offers")?.textContent.includes(sku) ?? false);
+          }
+          d.close();
+          return shown;
+        }
+        if (change === "source") {
+          const source = d.querySelector('select[aria-label="BOM source"]');
+          source.value = [...source.options].find(o => !o.selected).value;
+          source.dispatchEvent(new Event("change", {bubbles:true}));
+          reply("TEST");
+          await new Promise(resolve => setTimeout(resolve, 0));
+          const said = d.querySelector(".ui-dialog-status .ui-status-text").textContent;
+          d.close();
+          return said;
+        }
         click("Print…");
         click("Export…");
         if (change === "switch") live = structuredClone(live);
@@ -62,20 +85,24 @@ async function delayedReports(page) {
           authored++;
         }
         if (change !== "switch") revision++;
-        resume({lines:new Map([["x", {offers:[{supplier:"test", sku:"TEST", stock:999, lifecycle:"unknown", priceBreaks:[]}]}]])});
+        const typed = d.querySelector(".pc-in-mpn");
+        typed.focus(); typed.value = "TYPED-1";
+        reply("TEST");
         await new Promise(resolve => setTimeout(resolve, 0));
         const offers = d.querySelectorAll(".bom-offers li").length;
+        const kept = d.querySelector(".pc-in-mpn").value === "TYPED-1" && document.activeElement === typed;
         d.querySelector('input[aria-label="View name"]').value = "Test";
         click("Save view");
         click("Export…");
         await new Promise(resolve => setTimeout(resolve, 0));
         d.close();
-        return [exports, prints, offers];
+        return [exports, prints, offers, kept];
       };
-      return [await run("repour"), await run("switch"), await run("edit")];
+      return [await run("repour"), await run("switch"), await run("edit"), await run("two lines"), await run("source")];
     } finally { globalThis.WaffleBOMOptimiser = O; globalThis.WafflePrintReport = R; globalThis.WaffleLazy = lazy; }
   });
-  assert.deepEqual(result, [[2, 1, 1], [0, 0, 0], [0, 0, 0]], "a repour keeps the BOM current, but Save view cannot revive stale lines");
+  assert.deepEqual(result, [[2, 1, 1, true], [0, 0, 0, true], [0, 0, 0, true], ["Line 2", false, "Line 2", true], "The lines have changed. Find offers again."],
+    "a repour keeps the BOM current, but Save view cannot revive stale lines; a supplier reply keeps the choice being typed and reaches the line that asked, or says that the lines have changed");
 }
 
 async function dnp(page) {
@@ -279,9 +306,19 @@ async function dropdown(page, select, name) {
 
 async function dropdowns(page) {
   await bomProject(page, 40);
-  let dialog = await openBom(page);
+  // A choice typed straight after opening, before the optimiser's hints arrive, is still there after them.
+  assert.equal(await page.evaluate(async () => {
+    WaffleNavHost.act("bom");
+    let field;
+    while (!(field = document.querySelector("dialog.bom-dialog[open] .pc-in-mpn"))) await new Promise(resolve => setTimeout(resolve, 0));
+    field.focus(); field.value = "TYPED-2";
+    return "hintMs" in field.closest("dialog").dataset;
+  }), false, "typed before the hints");
+  let dialog = page.locator("dialog.bom-dialog[open]");
   // The asynchronous optimiser can populate a toolbar badge and move its fields.
   await page.locator("dialog.bom-dialog[open][data-hint-ms]").waitFor();
+  const choice = dialog.getByRole("textbox", {name: "Manufacturer part number"});
+  assert.deepEqual(await choice.evaluate(n => [n.value, document.activeElement === n]), ["TYPED-2", true], "late hints keep the typed choice and its focus");
   await dropdown(page, dialog.getByRole("combobox", {name: "BOM source"}), "BOM source");
   const format = dialog.getByRole("combobox", {name: "Export format"});
   await dropdown(page, format, "BOM export format");

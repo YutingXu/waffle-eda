@@ -600,7 +600,7 @@ globalThis.WaffleStartPage = (() => {
         if (firstRun) rememberWelcome();
         setWelcome(false);
       }
-      if (doc.activeElement === doc.body) doc.getElementById("canvas")?.focus?.();
+      if (doc.activeElement === doc.body) WaffleShell.focusEditor();
     });
     const arrived = () => { if (automatic || awaiting) close(); };
     globalThis.addEventListener?.("atrium-host-project", arrived);

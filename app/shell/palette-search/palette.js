@@ -428,8 +428,9 @@ globalThis.WafflePalette = (() => {
     return out;
   }
   async function gotoObject(t, guard) {
+    const focusMoved = host.watchFocus?.();
     if (t.type === "doc") return Promise.resolve(host.selectDocument(t.docId)).then(() => {
-      if (host.currentId() === t.docId) globalThis.WaffleShell?.focusEditor();
+      if (host.currentId() === t.docId && !focusMoved?.()) globalThis.WaffleShell?.focusEditor();
     });
     const p = host.project(), defs = host.defs();
     if (t.type === "library") return placeLibrary(t.id);

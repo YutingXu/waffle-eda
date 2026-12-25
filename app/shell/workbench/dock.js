@@ -886,7 +886,7 @@ globalThis.WaffleDock = (() => {
     p.wasOpen = isOpen(p);
     opened(p);
     render();
-    focusTool(id);
+    focusTool(id, spec.takesFocus);
     if (p.tearable) globalThis.WaffleLazy?.prefetch?.(["WaffleToolWindow"]);
     return p;
   }
@@ -956,12 +956,13 @@ globalThis.WaffleDock = (() => {
     moveTo(id, {area: "float", rect: {x: r.x, y: r.y, w: r.w, h: r.h}, minW: p.minSize?.w, minH: p.minSize?.h});
     focusTool(id);
   }
-  function focusTool(id) {
+  // Brings a tool to the front, with the keyboard unless focus is false.
+  function focusTool(id, focus = true) {
     const p = reg.get(id); if (!p) return false;
     const at = locate(L, id);
     if (at?.where === "float") promoteFloat(D.querySelector('.dock-float[data-dock-float="float:' + at.index + '"]'));
     if (at) { L = activate(L, id); render(); }
-    return focusPanel(p);
+    return !focus || focusPanel(p);
   }
   // Show a panel (WaffleWorkbench.revealPanel, for every command that shows a panel: the Properties menu item, F2
   // rename; Place › Component): a closed startup panel opens, its side bar unfolds and its tab comes to the front.
