@@ -558,12 +558,15 @@ async function main() {
     assert.deepEqual(Object.keys(boardOf(p).items.find(i => i.id === "blind").padStack), ["Top", "Mid", "Bottom"]);
   });
   check("a pad on a layer another program lacks is left out and told", () => {
-    const pad = {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Mechanical 17"}, p = design(plain, null);
+    const pad = {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "No such layer"}, p = design(plain, null);
     boardOf(p).items = [{...pad, id: "free", kind: "pad", x: 5, y: 5}];
     const out = WaffleAltiumExport.exportBoard(p, boardOf(p));
-    assert.ok(!/RECORD=Pad/.test(out.content)); assert.ok(out.diagnostics.some(n => /Mechanical 17/.test(n.message ?? n.text ?? n)), JSON.stringify(out.diagnostics));
+    assert.ok(!/RECORD=Pad/.test(out.content)); assert.ok(out.diagnostics.some(n => /No such layer/.test(n.message ?? n.text ?? n)), JSON.stringify(out.diagnostics));
     const library = WaffleAltiumExport.exportPcbLib({library: [{id: "x", name: "X", prefix: "U", footprint: {name: "X", pads: [pad, {...pad, number: "2", x: 2, layer: "Bottom"}], shapes: []}}]}, {name: "X"});
-    assert.ok(library.diagnostics.some(n => /Mechanical 17/.test(n.message ?? n.text ?? n)), JSON.stringify(library.diagnostics));
+    assert.ok(library.diagnostics.some(n => /No such layer/.test(n.message ?? n.text ?? n)), JSON.stringify(library.diagnostics));
+    // Altium has Mechanical 17, so a pad there is written, as one on Mechanical 2 is.
+    boardOf(p).items[0].layer = "Mechanical 17";
+    assert.match(WaffleAltiumExport.exportBoard(p, boardOf(p)).content, /RECORD=Pad\|NAME=1\|LAYER=MECHANICAL16\|LAYER_V7=MECHANICAL17\|/);
     const placed = design(plain, null), told = []; placed.library[0].footprint.pads.push({...pad, number: "9", x: 4, layer: "Mechanical 2"});
     boardOf(placed).items = items(plain).filter(i => i.kind === "part");
     WaffleEagleExport.export(placed, {documentId: "board"}, {add: (...row) => told.push(row)});

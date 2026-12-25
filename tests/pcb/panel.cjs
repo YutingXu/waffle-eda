@@ -420,6 +420,20 @@ for(const name of ["main","Main"]){
   p.documents.push(doc);
   assert.equal(P.orderNotes(p,doc.id).facts.minSpace,.2121);
 }
+// Min space and the touching pairs of random tracks, against every pair measured by its own (a pair may share many grid cells).
+{
+  let seed=7;const rnd=()=>(seed=(seed*48271)%2147483647)/2147483647;
+  const segment=(a,b,c,d)=>{const point=(p,q,r)=>{const u=[r[0]-q[0],r[1]-q[1]],t=Math.max(0,Math.min(1,((p[0]-q[0])*u[0]+(p[1]-q[1])*u[1])/(u[0]**2+u[1]**2)));return Math.hypot(p[0]-q[0]-t*u[0],p[1]-q[1]-t*u[1]);};
+    const side=(p,q,r)=>Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]));
+    return side(a,b,c)!==side(a,b,d)&&side(c,d,a)!==side(c,d,b)?0:Math.min(point(a,c,d),point(b,c,d),point(c,a,b),point(d,a,b));};
+  for(let n=0;n<25;n++){
+    const p=A.project("Random"),doc=A.sheet("pcb","Random");doc.outline=[[0,0],[20,0],[20,20],[0,20]];p.documents.push(doc);
+    for(let i=0;i<14;i++){const x=1+rnd()*18,y=1+rnd()*18,l=rnd()*(i%3?3:12),t=rnd()*2*Math.PI;doc.items.push({id:"t"+i,kind:"track",layer:i%4?"Top":"Bottom",net:"N"+i%5,width:.1+rnd()*.4,points:[[x,y],[x+l*Math.cos(t),y+l*Math.sin(t)]]});}
+    let min=Infinity,touching=0;const T=doc.items;
+    for(let i=0;i<T.length;i++)for(let j=i+1;j<T.length;j++)if(T[i].layer===T[j].layer&&T[i].net!==T[j].net){const d=segment(...T[i].points,...T[j].points)-(T[i].width+T[j].width)/2;if(d<=1e-6)touching++;else min=Math.min(min,d);}
+    const f=P.orderNotes(p,doc.id).facts;assert.equal(f.touching,touching);if(min<1)assert.ok(Math.abs(f.minSpace-min)<=1.01e-4,f.minSpace+" "+min);
+  }
+}
 // M4: a panel that falls apart is an error and is not built.
 {
   const {p,d}=withPanel({rows:1,cols:2,rails:{top:false,bottom:false,left:false,right:false,width:5},tabs:{perEdge:0}});

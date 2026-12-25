@@ -145,6 +145,35 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   near(C.gjk(cube(0,0,0),cube(3,0,0)),2,1e-9);near(C.gjk(cube(0,0,0),cube(2,2,0)),Math.SQRT2,1e-9);assert.equal(C.gjk(cube(0,0,0),cube(.5,.5,.5)),0);
   near(C.gjk(cube(0,0,0),[3,3,3, 4,3,3, 3,4,3]),Math.sqrt(12),1e-9,"cube to triangle");
 }
+// A flex folded through itself: its pieces against each other, as thick as the layers and stiffeners make them. Pieces that
+// lie clear of each other or only touch are no finding, whatever joins them.
+{
+  const F=WaffleFlexFold,RF=WaffleRigidFlex,ST=WaffleStackup;
+  const flex=(outline,bends,stiff=[])=>{
+    const doc=Waffle.sheet("pcb","Flex"),st=ST.preset(2);delete st.derived;doc.outline=outline;
+    doc.stackup=ST.normalize({version:1,main:{name:"FPC",flex:true},layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))});
+    bends.forEach(([a,b,angle,radius=2,order],i)=>RF.addBend(doc,{name:"ABCD"[i],a,b,angle,radius,...(order&&{order})}));
+    for(const [side,thickness,x0,x1] of stiff)RF.addStiffener(doc,{name:"S"+x0,side,thickness,material:"FR-4",points:[[x0,1],[x1,1],[x1,11],[x0,11]]});
+    return doc;
+  };
+  const strip=(bends,stiff)=>flex([[0,0],[100,0],[100,12],[0,12]],bends.map(([x,...rest])=>[[x,0],[x,12],...rest]),stiff),defs=new Map();
+  const self=(doc,t=1,o={})=>C.check(doc,defs,{gap:0,vertical:0,t,...o}).findings.filter(f=>f.kind==="self").map(f=>f.a.ref+" / "+f.b.ref);
+  const still="the part that stays flat",tail=strip([[40,90],[55,90],[70,90]]);
+  assert.deepEqual(self(tail),[still+" / the part past C"]);
+  assert.deepEqual([self(tail,0),self(tail,.4),self(tail,1,{board:false})],[[],[],[]],"flat, half way, or not asked for");
+  const note=/passes through itself: the part that stays flat meets the part past C\. Change a bend angle/;
+  assert.equal(F.plan(tail,defs).notes.filter(n=>note.test(n)).length,1,"a fold note");
+  assert.ok(S.model({name:"x",documents:[tail],library:[]},tail,{fold:1}).notes.some(n=>note.test(n)),"and a note of the folded STEP file");
+  assert.deepEqual([[[40,90],[55,-90]],[[30,180],[60,-180]],[[40,90],[55,90],[88,90]],[[40,180,1]]].map(b=>self(strip(b))),[[],[],[],[]],"steps, a stack of three and a frame that stays open");
+  // Folded in half at an inside radius of 1 mm, the faces are 2 mm apart: two stiffeners of 0.9 mm fit between them, of 1.1 mm not.
+  for(const [thick,hits] of [[.9,0],[1.1,1]])assert.equal(self(strip([[50,180,1]],[["Top",thick,10,40],["Top",thick,60,90]])).length,hits,thick+" mm stiffeners");
+  // Two ends folded in over the middle meet unless the middle is as long as both.
+  const arms=(gap,angle)=>flex([[0,0],[40+gap,0],[40+gap,12],[0,12]],[[[12,0],[12,12],angle,1],[[28+gap,0],[28+gap,12],angle,1]]);
+  assert.deepEqual([self(arms(0,180)).length,self(arms(20,180)).length],[1,0],"both ends folded in");
+  const set=R.create();set.list.push({id:"cc",type:"componentClearance",name:"ComponentClearance",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.selector("all"),scope2:WaffleDesignQueryRecord.selector("all"),gap:.25,vertical:.25,mode:"bodies",fold:"both",board:true});
+  const v=R.drc(tail,defs,set,{types:["componentClearance"],project:{name:"x",documents:[tail],library:[]}}).violations;
+  assert.deepEqual(v.map(x=>[x.title,x.detail,x.folded,x.board]),[[still+" ↔ the part past C (folded)","The folded board passes through itself",true,true]]);
+}
 // DRC: the rule type with scopes; findings in the DRC result with 3D points.
 {
   const {doc,defs,project}=flat([{def:"b4",x:10,y:10},{def:"b4",x:14.1,y:10},{def:"b4",x:30,y:10},{def:"b4",x:34.1,y:10}]);
