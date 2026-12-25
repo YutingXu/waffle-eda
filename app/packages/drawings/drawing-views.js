@@ -135,12 +135,82 @@ globalThis.WaffleDrawingViews = (() => {
     const s2 = Math.SQRT1_2, s3 = 1 / Math.sqrt(3), s6 = 1 / Math.sqrt(6);
     return {r: [s2, s2, 0], u: [-s6, s6, 2 * s6], d: [s3, -s3, s3], light: (() => { const v = [.35, -.5, 1], n = Math.hypot(...v); return v.map(x => x / n); })()};
   })();
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const BEHIND = 1, AHEAD = 2, PLANE_EPS = 1e-7; // mm, with unit normals
+  function sides(face, plane) {
+    if (face === plane) return 0;
+    let mask = 0;
+    for (const q of face.p) {
+      const z = dot(plane.n, q) - plane.h;
+      if (z < -PLANE_EPS) mask |= BEHIND;
+      if (z > PLANE_EPS) mask |= AHEAD;
+    }
+    return mask;
+  }
+
+  // Sample in mesh order. Prefer few cuts (each adds a vector path), then
+  // balanced partitions. Testing every plane against every face is quadratic.
+  function splitPlane(group) {
+    const count = Math.min(group.length, 6), stride = Math.max(1, Math.floor(group.length / 24));
+    let best, cost = Infinity;
+    for (let i = 0; i < count; i++) {
+      const plane = group[Math.floor((i + .5) * group.length / count)], bins = [0, 0, 0, 0];
+      for (let j = 0; j < group.length; j += stride) bins[sides(group[j], plane)]++;
+      const score = Math.max(bins[BEHIND], bins[AHEAD]) + 4 * bins[BEHIND | AHEAD];
+      if (score < cost) { best = plane; cost = score; }
+      if (!cost) break;
+    }
+    return best;
+  }
+
+  // A cut through a convex face leaves two convex paths sharing the same edge.
+  function splitFace(face, plane, back, front) {
+    const far = [], near = [];
+    let a = face.p.at(-1), u = dot(plane.n, a) - plane.h;
+    for (const b of face.p) {
+      const v = dot(plane.n, b) - plane.h;
+      if (u < -PLANE_EPS && v > PLANE_EPS || u > PLANE_EPS && v < -PLANE_EPS) {
+        const t = u / (u - v), q = a.map((x, j) => x + (b[j] - x) * t);
+        far.push(q); near.push(q);
+      }
+      if (v <= PLANE_EPS) far.push(b);
+      if (v >= -PLANE_EPS) near.push(b);
+      a = b; u = v;
+    }
+    back.push({...face, p: far});
+    front.push({...face, p: near});
+  }
+
+  // Partition before projection. All remaining normals face the eye, so
+  // painters can draw the back half-space, the plane, then the front half.
+  // Use an explicit stack even for meshes with many successive tangent planes.
+  function paintOrder(faces) {
+    const stack = [faces], ordered = [];
+    while (stack.length) {
+      const group = stack.pop();
+      if (!Array.isArray(group)) { ordered.push(group); continue; }
+      if (group.length <= 1) { ordered.push(...group); continue; }
+      const plane = splitPlane(group), back = [], same = [], front = [];
+      for (const face of group) {
+        switch (sides(face, plane)) {
+          case 0: same.push(face); break;
+          case BEHIND: back.push(face); break;
+          case AHEAD: front.push(face); break;
+          default: splitFace(face, plane, back, front);
+        }
+      }
+      if (front.length) stack.push(front);
+      for (let i = same.length - 1; i >= 0; i--) stack.push(same[i]);
+      if (back.length) stack.push(back);
+    }
+    return ordered;
+  }
+
   function isometric(project, board, options = {}) {
     const S = globalThis.WaffleSTEP;
     if (!S?.model || !S?.mesh) return null;
     const m = S.model(project, board, {copper: false, silk: false, holes: true, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
-    const mesh = S.mesh(m, {tolerance: .05}), tris = [];
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const mesh = S.mesh(m, {tolerance: .05}), faces = [];
     for (const part of mesh.parts) {
       const M = part.matrix, P = part.positions, I = part.indices, col = part.color || [.5, .5, .5];
       const at = i => { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; return [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]]; };
@@ -153,14 +223,14 @@ globalThis.WaffleDrawingViews = (() => {
         n = n.map(x => x / len);
         if (dot(n, ISO.d) <= 1e-6) continue;
         const k = .38 + .62 * Math.max(0, dot(n, ISO.light));
-        tris.push({p: [a, b, c].map(q => [dot(q, ISO.r), -dot(q, ISO.u)]), z: (dot(a, ISO.d) + dot(b, ISO.d) + dot(c, ISO.d)) / 3,
+        faces.push({p: [a, b, c], n, h: dot(n, a),
           c: "rgb(" + col.map(x => Math.round(Math.min(1, Math.max(0, x)) * k * 255)).join(",") + ")"});
       }
     }
-    tris.sort((a, b) => a.z - b.z);
+    const tris = paintOrder(faces).map(({p, c}) => ({p: p.map(q => [dot(q, ISO.r), -dot(q, ISO.u)]), c}));
     let box = null;
     for (const t of tris) for (const p of t.p) box = box ? [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])] : [p[0], p[1], p[0], p[1]];
-    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: tris.length};
+    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length};
   }
   // Component heights for section views (mm above the board surface), by part ID: generated bodies
   // from the 3D export carry their height; parts with a 3D model use its bounding box.
