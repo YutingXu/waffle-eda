@@ -731,6 +731,7 @@ globalThis.WaffleThermal = (() => {
         else if (lb != null) sum += at(lb, meta.at[0], meta.at[1], w);
       }
     }
+    // The power that enters at the pins, where one solve gives it; a sum of solves (WafflePDN.currentsOf) has none.
     const total = res.power > 0 ? res.power : sum, scale = sum > 0 ? total / sum : 0;
     for (const [l, a] of tmp) { const dst = q[l]; for (let c = 0; c < a.length; c++) if (a[c]) dst[c] += a[c] * scale; }
     // Series part I²R (ferrite beads, inductors, shunt resistors, fuses) deposited locally on Top/part side.

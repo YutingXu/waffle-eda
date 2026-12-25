@@ -181,7 +181,7 @@ globalThis.WafflePDNView = (() => {
     pick.onchange = () => { cur = +pick.value; paintSetup(); paintResults(); H.invalidate(); };
     const add = quiet("Add net", () => {
       const used = new Set(S.nets.map(n => n.net)), next = nets.find(n => P().isSupply(n) && !used.has(n)) || nets.find(n => !P().isGround(n) && !used.has(n)) || nets[0];
-      S.nets.push(P().guess(doc, defs, next, {project: H.project()})); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
+      S.nets.push(P().guess(doc, defs, next, {project: H.project()})); P().uniqueIds(S.nets); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
     }, "Add a setup for another power net");
     const del = quiet("Remove", () => {
       if (S.nets.length <= 1) return;

@@ -220,7 +220,7 @@ const rules = (props, extra = {}) => {
     const saved = P.read(d), plan = P.prepareSystem(d, defs3, saved, {currents: true}), r = plan.returnJobs[0], whole = P.solve(r.job);
     assert.equal(r.flows[0].job, r.job); r.flows = r.rails.map(n => ({rails: [n], job: P.job(d, defs3, n, saved, "return"), sign: 1}));
     const sum = P.currentsOf(plan), parts = r.flows.map(f => sum.add(f.job, P.solve(f.job))), f = parts.at(-1), same = (a, b, m) => { let top = 0, off = 0; b.forEach((v, k) => { top = Math.max(top, Math.abs(v)); off = Math.max(off, Math.abs(a[k] - v)); }); assert.ok(top > 0 && off < 1e-5 * top, m + ": " + off + " of " + top); };
-    assert.equal(parts[0], null, "no field before the last solve"); near(f.power, whole.power, 1e-6, "power");
+    assert.equal(parts[0], null, "no field before the last solve");
     same(f.chain.i, whole.chain.i, "narrow tracks"); same(f.layers[0].grid.j, whole.layers[0].grid.j, "areas");
     same(f.pads.map(x => x.i), whole.pads.map(x => x.i), "vias"); same(f.pads.flatMap(x => x.sections.map(s => s.power)), whole.pads.flatMap(x => x.sections.map(s => s.power)), "heat in vias");
   }
@@ -240,6 +240,31 @@ const rules = (props, extra = {}) => {
     for (let act = WaffleJobs.start("thermal.map", {doc: d, defs: defs3, setup: TH.normalize({pitch: 1})}); act.do === "ask"; act = WaffleJobs.answer(act.id, act.request.id, {value: works[act.request.work].compute(act.request.input)})) said.push(act.progress.done + 1 + "/" + act.progress.total);
     assert.deepEqual(said, said.map((_, k) => k + 1 + "/" + (2 * d.pdn.nets.length + 1)), name + ": a solve for each rail's supply and return, one for the map, and progress counts them");
     near(1000 * TH.headless({pitch: 1, include_pdn: true}, {project: () => ({documents: [d], library: []}), board: p => p.documents[0], defsOf: () => defs3}).summary.pdnPower, mw, .001, name + ": and so does MCP");
+  }
+  // Two setups of one net, saved with one id: both are judged, in the check, the rule, the map, the PDN analyser and MCP, in any order.
+  const twice = amps => { const d = rails(false); d.pdn = {minPitch: .25, nets: amps.map(current => ({id: "a", net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current}], returnNet: "GND"}))}; return d; };
+  for (const amps of [[.5, 1.8], [1.8, .5]]) for (const id of ["s1", "g"]) near(checked(twice(amps)).by[id].current, 2.3, .06, id + ": two setups of 5V, " + amps);
+  assert.deepEqual(P.read(twice([1, 1, 1])).nets.map(n => n.id), ["a", "a-2", "a-3"]); assert.deepEqual(P.normalize({nets: [{id: "a"}, {id: "a"}, {id: "a-2"}, {}, {id: "pdn4"}]}).nets.map(n => n.id), ["a", "a-3", "a-2", "pdn4-2", "pdn4"], "a saved id that is no repeat stays");
+  assert.match(notes(twice([.5, 1.8])).join(), /5V has more than one setup: their currents are added/);
+  const same = rails(false); same.items.forEach(i => { if (i.net === "3V3") i.net = "5V"; if (i.pinNets?.[1] === "3V3") i.pinNets[1] = "5V"; }); same.pdn = {...same.pdn, minPitch: .25, nets: same.pdn.nets.map(n => ({...n, id: "a", net: "5V"}))}; // the board of two rails, both now 5V
+  const both = checked(same); for (const id of ["s1", "s2", "g"]) near(both.by[id].current, two.by[id].current, .02, id + " with both supplies on one net");
+  assert.ok(R.drc(same, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("net", "GND")}), {types: ["currentCapacity"]}).violations.some(v => v.id === "g"), "the DRC judges both");
+  near(heat(same).report.summary.pdnPower, heat(w("gl", 4, rails(false))).report.summary.pdnPower, .001, "the map has the heat of both"); assert.equal(heat(same, true).pdnReports.length, 2);
+  const mcp = P.headless({multi_stage: true}, {project: () => ({documents: [same], library: []}), board: p => p.documents[0], defsOf: () => defs3}); assert.deepEqual(mcp.results.map(r => r.loads[0].ref).sort(), ["U1", "U2"]); assert.deepEqual(mcp.stages.map(x => [x?.net, x?.totalCurrent]), [["5V", 1.5], ["5V", 1.5]]); assert.match(mcp.results[0].notes.join(), /more than one setup/);
+  const feedsOne = rails(true); feedsOne.pdn.nets.push({...feedsOne.pdn.nets[0], id: "b", source: {ref: "U1", pins: []}, loads: [{ref: "J1", current: .5}]}); near(checked(feedsOne).by.in.current, iin, .01, "a regulator on a net with two setups is counted once"); assert.match(notes(feedsOne).join(), /3V3 is fed by 5V, which has more than one setup: its input current is counted in the first, with source J1\./);
+  // With a part in series: its current is the sum too, and so is its heat. Set to another resistance in one setup, the two are not one network and are kept apart, which is said.
+  const bead = other => { const d = twice([1, 1.5]); d.items = d.items.filter(i => i.id !== "s1"); d.items.push({...place("FB1", 30, 10, {1: "5V", 3: "5VF"}), params: {DCR: "0.05"}}, track("s1", "5V", 3, [[10, 10], [30, 10]]), track("s3", "5VF", 3, [[36, 10], [60, 10]])); d.items.find(i => i.ref === "U1").pinNets[1] = "5VF"; if (other) d.pdn.nets[1].series = [{ref: "FB1", r: .1}]; return d; };
+  near(heat(bead()).report.summary.pdnSeriesPower, 2.5 ** 2 * .05, 1e-3, "a ferrite's heat at both setups' current"); near(checked(bead()).by.s1.current, 2.5, .06, "the track before it");
+  near(heat(bead(true)).report.summary.pdnSeriesPower, 1 * .05 + 1.5 ** 2 * .1, 1e-3, "each at its own"); near(checked(bead(true)).by.s1.current, 1.5, .06, "apart"); assert.match(notes(bead(true)).join(), /5VF is reached by 5V and by 5V through different series parts: the two currents in it are not added\./);
+  // A regulator listed as a load of its input rail: one part, one current, the larger.
+  for (const [listed, amps] of [[1, iin], [1.4, 1.4]]) { const d = rails(true); d.pdn.nets[0].loads.push({ref: "J2", pins: [], current: listed, mode: "total"}); near(checked(d).by.in.current, amps, .01, "a regulator listed at " + listed + " A"); assert.match(notes(d).join(), /J2 is listed as a load of 5V and feeds 3V3: it is counted once, at the larger current/); }
+  // A load's return pad 0.1 mm from its supply's, so on one node of the grid. By hand: the tracks between the pads, with the signed current in each.
+  {
+    const x = 12.1, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [place("J1", 60, 10, {1: "5V", 2: "GND"}), place("U1", 30, 10, {1: "5V", 2: "GND"}), place("J2", 10, 10, {1: "3V3", 2: "GND"}), place("U2", x, 10, {1: "3V3", 2: "GND"}), place("U3", 45, 30, {1: "3V3", 2: "GND"}),
+      track("s1", "5V", 3, [[30, 10], [60, 10]]), track("s2", "3V3", 1, [[10, 10], [10, 30], [45, 30]]), track("g", "GND", 1, [[x, 16], [60, 16]]), track("g0", "GND", .5, [[10, 16], [x, 16]]), track("g3", "GND", 1, [[45, 36], [45, 16]])]};
+    d.pdn = P.normalize({minPitch: .25, nets: [["5V", 5, "J1", [["U1", 1]]], ["3V3", 3.3, "J2", [["U2", 2], ["U3", .5]]]].map(([net, voltage, ref, loads]) => ({net, voltage, source: {ref}, loads: loads.map(([ref, current]) => ({ref, current})), returnNet: "GND"}))});
+    const mm = 1000 * P.rhoAt(25) / .035, gnd = .5 ** 2 * (29 - x - 1) + .5 ** 2 * 14 + 1 ** 2 * 14 + .5 ** 2 * 18.5, supplies = 28 / 3 + .5 ** 2 * (19 + 34);
+    near(1000 * heat(d).report.summary.pdnPower, mm * (gnd + supplies), .03, "heat with two return pads on one node");
   }
   log("Shared tracks: two 1.5 A rails over one GND track are checked at " + two.by.g.current.toFixed(2) + " A, a regulator's input at " + fed.by.in.current.toFixed(2) + " A");
 }

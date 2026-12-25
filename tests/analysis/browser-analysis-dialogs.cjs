@@ -111,6 +111,22 @@ module.exports = async function analysisDialogs(browser) {
     await analyse.click();
     await pdn.getByText(/solved in/).waitFor({timeout: 30000});
 
+    // 5b. A rail that cannot be planned: both buttons say why, and the run is over. A net added beside a rail with its id gets its own.
+    const source = pdn.getByLabel("Source component", {exact: true}), had = await source.inputValue(), rail = await pdn.getByLabel("Power net", {exact: true}).inputValue();
+    await source.selectOption("");
+    for (const name of ["Analyse", "Analyse all rails"]) {
+      await pdn.getByRole("button", {name, exact: true}).click();
+      await pdn.getByText("Choose the source component for " + rail + ".", {exact: true}).waitFor();
+      assert.deepEqual([await analyse.isDisabled(), await page.evaluate(() => WaffleTrace.openSpans().length)], [false, 0], name);
+      await source.selectOption(had); await analyse.click(); await pdn.getByText(/solved in/).waitFor({timeout: 30000}); await source.selectOption("");
+    }
+    await source.selectOption(had);
+    const ids = await page.evaluate(() => { const S = WafflePDNView.state().setup, used = S.nets.map(n => n.net), next = WafflePDN.nets(WaffleNavHost.doc(), WaffleNavHost.defs()).find(n => WafflePDN.isSupply(n) && !used.includes(n)); S.nets[0].id = "pdn-" + (next || "").replace(/[^\w.+-]/g, "_"); return S.nets[0].id; });
+    await pdn.getByRole("button", {name: "Add net", exact: true}).click();
+    const now = await page.evaluate(() => WafflePDNView.state().setup.nets.map(n => n.id));
+    assert.deepEqual(now, [ids, ids + "-2"]);
+    await pdn.getByRole("button", {name: "Remove", exact: true}).click(); await analyse.click(); await page.waitForFunction(() => WafflePDNView.state().result, null, {timeout: 30000});
+
     // 6. Another board whose rail has the same setup id does not show this board's result as its own.
     const boards = await page.evaluate(async () => {
       const H = WaffleNavHost, one = H.doc(), two = structuredClone(one); two.id = "second-board"; two.name = "Second";
