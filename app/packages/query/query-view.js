@@ -436,16 +436,16 @@ globalThis.WaffleQueryView = (() => {
     paintLists();
     return true;
   }
-  function toggle(show) {
+  function toggle(show, focusMoved = host?.watchFocus()) {
     // The panel is built from the UI kit, which is prefetched at idle; the first open waits for it if it is not.
-    if (!panel && !globalThis.WaffleUIKit) {WaffleLazy.need("WaffleUIKit").then(() => toggle(show), e => host?.info(e.message)); return;}
+    if (!panel && !globalThis.WaffleUIKit) {WaffleLazy.need("WaffleUIKit").then(() => toggle(show, focusMoved), e => host?.info(e.message)); return;}
     if (!panel && !build()) return;
     const on = show ?? panel.hidden;
     if (!on) stopApply();
     panel.hidden = !on;
     document.body.classList.remove("hide-left");
     globalThis.WaffleNavCommon?.setChecked("query-panel", on);
-    if (on) {ui.fillWhich(); ui.input.focus({preventScroll:true}); host?.info("Filter panel: type a query and press " + (globalThis.WaffleKeymap?.display("Enter") || "Enter"));}
+    if (on) {ui.fillWhich(); if (!focusMoved?.()) ui.input.focus({preventScroll:true}); host?.info("Filter panel: type a query and press " + (globalThis.WaffleKeymap?.display("Enter") || "Enter"));}
     else host?.canvas()?.focus();
   }
   function attach(h) {

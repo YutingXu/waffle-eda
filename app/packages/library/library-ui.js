@@ -852,13 +852,12 @@ globalThis.WaffleLibraryDockUI = (() => {
   const FACETS = () => globalThis.WaffleLibraryFacetsUI;
   const INSP = () => globalThis.WaffleLibraryInspector;
 
-  function G_openWorkspace(ctx, def, source) {
-    const go = () => {
-      if (def) globalThis.WaffleLibraryView?.reveal?.(def, source);
-      else globalThis.WaffleLibraryView?.open?.({source: source?.id});
-    };
-    if (globalThis.WaffleLibraryView) { go(); return; }
-    globalThis.WaffleLazy?.need?.("WaffleLibraryView").then(go, e => ctx?.info?.(e.message));
+  // The Library tab: at a part, at a source, or as it was left.
+  function openWorkspace(def, source) {
+    const host = globalThis.WaffleNavHost, focusMoved = host.watchFocus();
+    const go = view => host.afterWait(focusMoved, () => def ? view.reveal(def, source) : view.open({source: source?.id}));
+    if (globalThis.WaffleLibraryView) go(WaffleLibraryView);
+    else globalThis.WaffleLazy.need("WaffleLibraryView").then(go, e => host.info(e.message));
   }
 
   /** Review library updates for project defs: read each source entry, then WaffleLibraryDiff, while `current()` holds. */
@@ -1143,7 +1142,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     sourceSel.title = "Show this project's components or a library source";
     const addBtn = k.iconButton("plus", "Add library");
     const openTabBtn = k.iconButton("book", "Open full Library tab", {
-      run: () => G_openWorkspace(P.ctx, P.selected ? currentDefinition(P.selected) : null, P.lib)
+      run: () => openWorkspace(P.selected ? currentDefinition(P.selected) : null, P.lib)
     });
     const moreBtn = k.iconButton("more", "Library commands");
     sourceBar.append(sourceSel, addBtn, openTabBtn, moreBtn);
@@ -1685,12 +1684,12 @@ globalThis.WaffleLibraryDockUI = (() => {
     };
     P.render = render; P.search = search; P.dispose = dispose;
     P.folderProgress = id => { if (P.lib?.folder === id && visible()) renderNotice(); };
-    P.toggled = open => { focusOnShow = open; visibilityChanged(); };
-    P.focusSearch = () => { focusOnShow = true; visibilityChanged(); if (document.activeElement === search) search.select?.(); };
+    P.toggled = open => { focusOnShow = open && !WaffleNavHost.focusMoved(); visibilityChanged(); };
+    P.focusSearch = () => { P.toggled(true); if (document.activeElement === search) search.select?.(); };
     api.mounted?.(P);
     visibilityChanged();
     return P;
   }
 
-  return Object.freeze({mount, review, updatePlaced, listCommand, allLibraries, addLibraryMenu, renderUpdateNotice, createActions, renderDetailPane});
+  return Object.freeze({mount, openWorkspace, review, updatePlaced, listCommand, allLibraries, addLibraryMenu, renderUpdateNotice, createActions, renderDetailPane});
 })();

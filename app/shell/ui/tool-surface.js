@@ -153,6 +153,9 @@ globalThis.WaffleToolSurface = (() => {
       throw Error("WaffleShell.openTool requires { id, build, isCurrent }.");
     }
     if (!spec.isCurrent()) return null;
+    // On every open the tool's first control has the keyboard, or what spec.focus gives it to: unless the person has
+    // moved it since the tool was asked for (focusMoved, from WaffleShell.openTool).
+    const takesFocus = !firstSpec.focusMoved?.(), focusOwn = () => { if (takesFocus) firstSpec.focus?.(firstSpec.args); };
     const H = G.WaffleNavHost;
     // Multi-document tools (ECO, Panelize) forward from detached Mirror windows to the Writer.
     if (spec.requiresWriter && G.WaffleProjectWindowClient?.isMirror?.()) {
@@ -176,7 +179,8 @@ globalThis.WaffleToolSurface = (() => {
     if (existing) {
       const reused = existing.spec.isCurrent() && existing.spec.onReuse?.(existing.ctx, spec.args);
       if (reused === false) existing.rebuild(spec);
-      existing.handle.reveal();
+      existing.handle.reveal(takesFocus);
+      focusOwn();
       return existing.handle;
     }
 
@@ -290,12 +294,12 @@ globalThis.WaffleToolSurface = (() => {
       id: spec.id,
       root,
       isOpen: () => !closed && openTools.get(spec.id)?.handle === handle,
-      reveal() {
+      reveal(focus = true) {
         if (closed) return;
         if (lastHostState.host === "window") {
           G.WaffleToolWindow?.focus?.(spec.id);
         } else {
-          D.focusTool?.(spec.id);
+          D.focusTool?.(spec.id, focus);
         }
       },
       dock(area) {
@@ -445,6 +449,7 @@ globalThis.WaffleToolSurface = (() => {
       minSize: spec.minSize || {w: 300, h: 260},
       rememberPosition: spec.rememberPosition !== false,
       tearable: spec.tearable !== false,
+      takesFocus,
       requestClose: () => handle.close(),
       placeChrome: slots => { if (!closed && lastHostState.host !== "window") placeChrome(parts, slots); },
       onHostChange(state) {
@@ -455,6 +460,7 @@ globalThis.WaffleToolSurface = (() => {
     });
     syncControls(lastHostState);
     watchSize();
+    focusOwn();
     return handle;
   }
 

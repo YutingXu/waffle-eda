@@ -1831,6 +1831,48 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(len(self.proposals()), 1)
         self.assertEqual(revision(self.path), self.digest)
 
+    def test_pipeline_ends_at_a_step_that_leaves_pours_unfilled(self):
+        self.start("--allow-write")
+        board = lambda design: next(d for d in design["documents"] if d["id"] == self.pcb)
+        part = next(i for i in board(read_design(self.path))["items"] if i["kind"] == "part")
+        self.tool("propose_rule_change", {"mode": "write", "changes": [{"action": "add", "type": "clearance", "name": "Near one part", "set": {
+            "scope": {"languageVersion": 1, "source": "object near %s within 3 mm" % part["ref"]}, "gap": 0.5}}]})
+        # Two parts have the name the rule measures from: no pour can be filled. Ground is poured first, the supply waits for it.
+        design = read_design(self.path)
+        pcb, pour = board(design), {"kind": "polygon", "layer": "Top", "closed": True, "width": 0}
+        pcb["items"] = [i for i in pcb["items"] if i["kind"] != "polygon"] + [
+            {**part, "id": "twin", "x": part["x"] + 4},
+            {**pour, "id": "ground", "net": "GND", "pourIndex": 0, "points": [[1, 1], [30, 1], [30, 18], [1, 18]]},
+            {**pour, "id": "supply", "net": "VDD", "pourIndex": 1, "points": [[5, 5], [25, 5], [25, 15], [5, 15]]}]
+        pcb.pop("pcbDrawing", None)
+        write_design(self.path, design)
+        self.start("--allow-write")
+        export = {"tool": "export_kicad", "args": {"output_dir": "kicad"}}
+
+        def ends(step, lists):
+            before = authored_files(self.dir)
+            out = self.tool("pipeline", {"steps": [step, export], "mode": "write"}, timeout=60)
+            self.assertEqual((out["executed"], out["changes"], [s["tool"] for s in out["steps"]], authored_files(self.dir)), (False, 0, [step["tool"]], before))
+            self.assertEqual(out["failed_step"], {"step": 1, "tool": step["tool"], "skipped": 1,
+                                                  "reason": "Some pours were not filled; its result lists them under %s." % " and ".join(lists)})
+            result = out["steps"][0]["result"]
+            self.assertEqual([k for k in ("failed", "blocked") if result.get(k)], lists)
+            return result
+        both = ends({"tool": "pour_polygons"}, ["failed", "blocked"])
+        self.assertEqual(([f["id"] for f in both["failed"]], both["blocked"]), (["ground"], ["supply"]))
+        self.assertIn("a design rule could not be applied (Near one part", both["failed"][0]["reason"])
+        ends({"tool": "propose_planes", "args": {"nets": ["GND"]}}, ["failed"])
+        # Alone it ends as the direct call does. With the stopped pour stored, one that waits for it has only that to say.
+        self.assertTrue(self.tool("pipeline", {"steps": [{"tool": "pour_polygons"}], "mode": "write"}, timeout=60)["executed"])
+        self.assertEqual(ends({"tool": "pour_polygons", "args": {"polygon_ids": ["supply"]}}, ["blocked"])["blocked"], ["supply"])
+        # Listing the pours, and a step that pours as a side effect, are no failure.
+        fence = {"tool": "run_command", "args": {"command": "via_fence", "args": {
+            "document_id": self.pcb, "action": "place", "kind": "path", "source": {"trackIds": ["thin"]}, "params": {"net": "VDD"}}}}
+        out = self.tool("pipeline", {"steps": [{"tool": "pour_polygons", "args": {"action": "list"}}, fence, {"tool": "run_drc", "args": {"limit": 1}}]}, timeout=60)
+        self.assertEqual((out["executed"], "failed_step" in out, len(out["steps"])), (True, False, 3))
+        pours = out["steps"][1]["result"]["untrusted_design_text"]["pours"]
+        self.assertEqual(([f["id"] for f in pours["failed"]], pours["blocked"]), (["ground"], ["supply"]))
+
     def test_pipeline_verification_compares_with_the_saved_project(self):
         self.start()
         short = {"tool": "run_command", "args": {"command": "add_items", "args": {"document_id": self.pcb, "items": [

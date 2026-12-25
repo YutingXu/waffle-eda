@@ -13,31 +13,6 @@ command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
 python3 -B "$root/scripts/prepare-assets.py" || exit 2
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit 2
 
-# Keep the full Chromium inventory in the test file. Each group gets the normal suite limit.
-run_integration_browser() {
-  [ -z "${CHROME:-}" ] || set -- "$@" --executable "$CHROME"
-  # A group runs many suites: the audits group alone takes about five minutes on a fast machine.
-  browser_timeout=${NODE_BROWSER_GROUP_TIMEOUT:-900}
-  browser_groups=$(timeout "$browser_timeout" node "$@" --list-ci-groups) || return $?
-  if [ -z "$browser_groups" ]; then
-    echo "FAIL Chromium integration has no groups"
-    return 1
-  fi
-  browser_result=0
-  for browser_group in $browser_groups; do
-    group_start=$(date +%s)
-    timeout "$browser_timeout" node "$@" --group "$browser_group"
-    group_status=$?
-    elapsed=$(($(date +%s) - group_start))
-    printf 'Chromium integration %s: %ss (exit %s)\n' "$browser_group" "$elapsed" "$group_status"
-    if [ "$group_status" -ne 0 ]; then
-      printf 'FAIL Chromium integration %s (exit %s)\n' "$browser_group" "$group_status"
-      browser_result=1
-    fi
-  done
-  return "$browser_result"
-}
-
 fail=0
 while IFS= read -r f <&3; do
   [ -n "$f" ] || continue
@@ -64,11 +39,15 @@ while IFS= read -r f <&3; do
     echo "SKIP  $n: set ATRIUM_TEST_FIXTURES to a directory containing $missing"
     continue
   fi
-  # integration-browser takes the browser from CHROME (the Linux browser image sets it).
+  # integration-browser takes the browser from CHROME (the Linux browser image sets it) and limits each step itself.
+  # It runs for long, so its output also goes to stderr as it arrives: a run that is cut off still shows what failed.
+  # The indent keeps those lines out of the inventory where a caller logs both streams.
   if [ -n "$required_fixtures" ]; then
     out=$(timeout "${NODE_TEST_TIMEOUT:-300}" node "$f" --fixtures "$fixture_dir" 2>&1); rc=$?
   elif [ "$n" = integration-browser ]; then
-    out=$(run_integration_browser "$f" 2>&1); rc=$?
+    out=$({ node "$f" ${CHROME:+--executable "$CHROME"} 2>&1; echo "exit $?"; } |
+      while IFS= read -r line; do printf '%s\n' "$line"; printf '    %s\n' "$line" >&2; done)
+    rc=${out##*exit }; out=${out%exit *}
   else
     case $f in
       *.py) set -- python3 -B "$f" ;;
@@ -77,15 +56,11 @@ while IFS= read -r f <&3; do
     out=$(timeout "${NODE_TEST_TIMEOUT:-300}" "$@" 2>&1); rc=$?
   fi
   case $rc in
-    0)
-      if [ "$n" = integration-browser ]; then
-        printf '%s\n' "$out" | awk '/^Chromium integration /'
-      fi
-      echo "ok    $n"
-      continue ;;
+    0) echo "ok    $n"; continue ;;
     124) detail="timed out after ${NODE_TEST_TIMEOUT:-300}s" ;;
     *)
-      detail=$(printf '%s\n' "$out" | awk '
+      detail=$(printf '%s\n' "$out" | sed -n 's/^FAIL \([0-9]* of [0-9]* steps: \)/\1/p')   # integration-browser names its failed steps
+      [ -n "$detail" ] || detail=$(printf '%s\n' "$out" | awk '
         NF && first == "" {first = $0}
         tolower($0) ~ /^[[:space:]]*((error|[[:alpha:]][[:alnum:]_.]*error)([[:space:]]+\[[^]]+\])?:|fail([[:space:]:]|$)|[[:alnum:]_.]+:[[:space:]]*timeout[[:space:]])/ {
           cause = $0; exit
@@ -95,10 +70,6 @@ while IFS= read -r f <&3; do
       detail=${detail:-no diagnostic output} ;;
   esac
   printf 'FAIL  %s: %s (exit %s)\n' "$n" "$detail" "$rc"
-  if [ "$n" = integration-browser ]; then
-    # Indent browser diagnostics so the inventory parser reads only the summary.
-    printf '%s\n' "$out" | sed 's/^/    /'
-  fi
   fail=1
 done 3<<SUITE_PATHS
 $suite_paths

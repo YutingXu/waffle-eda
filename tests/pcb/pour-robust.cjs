@@ -66,6 +66,21 @@ require("../support/async-suite.cjs")(async () => {
     console.log("ok - serial: a failing solve keeps that pour's copper, stale; the others repour");
   }
 
+  // ---- a pour that never had copper: nothing says it kept some
+  {
+    const {p, d, defs} = board(), id = PP.polygons(d)[1].id, solve = CORE.solve;
+    const target = PP._internal.prepare(d, defs, PP.polygons(d)[1], {project: p}).task.shapes.length;
+    CORE.solve = t => { if (!t.packed && t.shapes.length === target && !t.anchors.length) throw Error("injected failure"); return solve(t); };
+    try { PP.apply(d, defs, {project: p, reuse: false}); } finally { CORE.solve = solve; }
+    assert.ok(PP.failures(d)[id]);
+    assert.deepEqual(insightsOf(p, d, defs).map(x => x.message), ["The N1 Top pour has no copper because the solve failed (injected failure)."]);
+    // The card says what the outputs do then, and what helps where a rule stopped the pour.
+    const [card] = insightsOf(p, d, defs);
+    assert.throws(() => { CORE.solve = () => { throw Error("injected failure"); }; try { PP.outputCopper(d, defs, {project: p}); } finally { CORE.solve = solve; } }, /no outputs were made/);
+    assert.match(card.why, /outputs .*are not made if that fails/); assert.match(card.learnMore, /rule cannot be applied\. Give the object the rule names a footprint, or a name no other object has\./);
+    console.log("ok - Design Insights does not say that a pour without copper kept some");
+  }
+
   // ---- pooled: error, hung worker, time budget
   for (const how of ["error", "hung", "budget"]) {
     const {p, d, defs} = board(), ids = PP.polygons(d).map(q => q.id);

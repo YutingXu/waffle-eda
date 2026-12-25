@@ -759,19 +759,25 @@ async function prepareDialogProject(page) {
   });
 }
 
+// Shows the project's first document of `kind` with its first part selected. `left`: only when another kind is in front.
+async function enterContext(page, kind, {left = false} = {}) {
+  await page.evaluate(({kind,left}) => {
+    const host = WaffleNavHost;
+    if (left && host.doc()?.kind === kind) return;
+    const document = host.project().documents.find(d => d.kind === kind);
+    if (!document) throw Error(`The project fixture has no ${kind} document.`);
+    host.selectDocument(document.id);
+    const chosen = document.items?.find(item => item.kind === "part") || document.items?.[0];
+    if (chosen) host.select([chosen.id]);
+  }, {kind,left});
+}
+
 async function dialogs(page, session, report, options, replay, save) {
   await prepareDialogProject(page);
   const contexts = options.fixturesOnly ? [] : options.context ? [options.context] : ["pcb", "schematic", "drawing", "panel"];
   for (const [index, kind] of contexts.entries()) {
-    await page.evaluate(async ({index,kind}) => {
-      const host = WaffleNavHost;
-      if (index) await host.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false});
-      const document = host.project().documents.find(d => d.kind === kind);
-      if (!document) throw Error(`The project fixture has no ${kind} document.`);
-      host.selectDocument(document.id);
-      const chosen = document.items?.find(item => item.kind === "part") || document.items?.[0];
-      if (chosen) host.select([chosen.id]);
-    }, {index,kind});
+    if (index) await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
+    await enterContext(page, kind);
     const candidates = replay ? [...(replay.get(kind) || [])] : await actions(page, kind);
     const start = options.actionStart || 0;
     const catalogue = candidates.slice(start, options.actionCount == null ? undefined : start + options.actionCount);
@@ -780,6 +786,8 @@ async function dialogs(page, session, report, options, replay, save) {
     report.actionBatches.push(progress);
     await save();
     for (const action of catalogue) {
+      // "panelize" opens the panel it makes, and a board tool runs only with a board in front.
+      await enterContext(page, kind, {left:true});
       await probeDialog(page, session, report, action, kind, () => page.evaluate(async ({action,kind}) => {
         const dependencies = WaffleLazy.forAction(action, kind);
         if (dependencies) await WaffleLazy.need(dependencies);

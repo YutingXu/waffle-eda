@@ -124,14 +124,21 @@ globalThis.WafflePaletteActions = (() => {
   const nonempty = (v, fallback) => String(v ?? "").trim() || fallback;
   const characteristic = (v, d) => Number.isFinite(+v) && +v > 0 && +v <= 100000 ? +v : d;
   async function arm(request, id, start = false) {
-    const ctx = request.context, {host} = ctx, lazy = G.WaffleLazy;
+    const ctx = request.context, {host} = ctx, lazy = G.WaffleLazy, focusMoved = host.watchFocus();
     const names = lazy?.forAction(id, ctx.kind);
     if (names) await lazy.need(names);
     owner(ctx);
     // A tool that is refused, or does not start, leaves no other tool to take the point.
-    if (start) { if (host.mayStart?.() === false) return; host.setTool("select"); }
-    host.act(id);
-    if (start && host.tool() !== "select") host.executeKey("place-at-pointer", ctx.point);
+    host.afterWait(focusMoved, () => {
+      if (start) { if (host.mayStart?.() === false) return; host.setTool("select"); }
+      host.act(id);
+      if (start && host.tool() !== "select") host.executeKey("place-at-pointer", ctx.point);
+    });
+  }
+  // The Signals panel on a net. ready: whether it may still open, once its code is here.
+  async function editNetClass(host, net, ready) {
+    const focusMoved = host.watchFocus(), S = await need("WaffleSignalsPanelUI");
+    if (ready()) host.afterWait(focusMoved, () => S.show(host, net));
   }
   const projected = (ctx, family) => ctx.kind === "pcb" ? family.footprint : family.symbol;
   function basicResistor(ctx) {
@@ -294,14 +301,13 @@ globalThis.WafflePaletteActions = (() => {
       ["pcb-polygon", "Polygon pour", "Start the copper boundary"], ["pcb-pour-cutout", "Polygon pour cutout", "Start the copper cutout boundary"], ["pcb-keepout-region", "Keepout region", "Start the keepout boundary"],
       ["pcb-dim-linear", "Linear dimension", "Place the first dimension point"]
     ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {
-      const [D] = await Promise.all([need("WafflePCBDrawUI"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
-      owner(c); D.startAt(id, c.point, c.net);
+      const focusMoved = c.host.watchFocus(), [D] = await Promise.all([need("WafflePCBDrawUI"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
+      owner(c); c.host.afterWait(focusMoved, () => D.startAt(id, c.point, c.net));
     }));
     // These commands use the track or net captured when the palette opened.
     out.push(row("pcb-tune", "Tune track length", ctx.net || "Interactive length tuning", "track delay length tuning routing", r => arm(r, "length-tune", ctx.track), {kind:"command", boost}));
-    out.push(row("pcb-class", "Edit net class", ctx.net || "Signals and tags", "net class tag membership rules", async ({context:c}) => {
-      const S = await need("WaffleSignalsPanelUI"); owner(c); return S.show(c.host, c.net || "");
-    }, {kind:"command", boost}));
+    out.push(row("pcb-class", "Edit net class", ctx.net || "Signals and tags", "net class tag membership rules",
+      ({context:c}) => editNetClass(c.host, c.net || "", () => owner(c)), {kind:"command", boost}));
     return out;
   }
   function library(ctx) {
@@ -391,7 +397,7 @@ globalThis.WafflePaletteActions = (() => {
       });
       const board = d.kind === "pcb" ? d : project.documents.find(x => x.kind === "pcb" && docs?.has(x.id));
       if (board) {
-        include("class", "Edit net class", async () => {const S = await need("WaffleSignalsPanelUI"); if (!current()) return; h.selectDocument(board.id); S.show(h, t.net);});
+        include("class", "Edit net class", () => editNetClass(h, t.net, () => current() && (h.selectDocument(board.id), true)));
         include("length", "Show routed length", async () => {
           const L = await need("WaffleLength");
           if (!current()) return;

@@ -631,7 +631,7 @@ globalThis.WaffleQueryUI = (() => {
       })
     ];
   }
-  async function open({source,scope:targetScope,savedRecord} = {}) {
+  async function open({source,scope:targetScope,savedRecord,focusMoved} = {}) {
     if (!enabled()) return null;
     if (!panel) build();
     const livePanel=panel, h=host(), project=h.project(), ticket=++openTicket;
@@ -651,7 +651,7 @@ globalThis.WaffleQueryUI = (() => {
       }
       input.value = source; if (builderCtrl && builderOpen) builderCtrl.syncFromText(source.trim()); setTab("search", true);
     } else setTab(tab);
-    if (tab === "search") input.focus();
+    if (tab === "search" && !focusMoved?.()) input.focus();
     return livePanel;
   }
   function sync(on) {
