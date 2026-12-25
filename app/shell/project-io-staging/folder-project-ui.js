@@ -242,7 +242,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
       const message = unsupported ? "A newer Waffle version created this private draft." :
         names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
-        " has unsaved changes from another window. Restore them to continue editing.");
+        " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
       const written = offer.head.written && recorded(new Date(offer.head.written));
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
       if (answer && ctx.session() === session) await session.resolveDraft(offer,answer);
@@ -432,6 +432,8 @@ globalThis.WaffleFolderProjectUI = (() => {
             globalThis.dispatchEvent?.(new Event("atrium-window-workspace-ready"));
         });
       };
+      // (File › Recover asks again about a draft kept for later.)
+      session.reviewDrafts = () => offerDrafts(session,ctx);
       session.onPaint = () => {
         if (explorers.has(session)) ctx.explorer();
         else if (!explorerQueued) {

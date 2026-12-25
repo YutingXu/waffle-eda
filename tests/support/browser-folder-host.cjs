@@ -4,10 +4,12 @@
 // directory, so a test can change the folder outside Waffle (an MCP server, a file edit) and tell
 // the open project with the host's folderChanged event, as the macOS, Windows and Linux hosts do. A commit is
 // refused where their writers would refuse it (folder-host-rules.cjs).
-//   const host = folderHost(browser, {url});
+//   const host = folderHost(browser, {url});   drafts:true gives each folder an identity, as the hosts do, so the page keeps private drafts
 //   host.pick(manifest)                  the folder the next Open chooses
 //   host.create(dir => manifestPath)     what the next chooser creates (first Save, Save As)
-//   const s = await host.session()       a fresh window: {page, errors, close()}
+//   const s = await host.session()       a fresh window: {page, errors, close()}; session({context: s.page.context()}) shares its storage
+//   host.recents.push(manifest)          a project the hosts' recent list holds (linkRecentProjects, openRecent)
+//   host.refuse = "text"                 openRecent refuses with it (no permission); null allows it again
 //   host.changed(before)                 paths that differ from a snapshot() taken before
 //   await host.deliver(s, grant, paths)  the folderChanged event for those paths
 //   const gate = host.hold(file)         the next read of file waits until gate.release(); gate.waiting() says it is
@@ -26,19 +28,25 @@ function snapshot(dir) {
   return files;
 }
 
-function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
-  const grants = new Map();
+function folderHost(browser, {url, drafts = false, viewport = {width: 1400, height: 900}}) {
+  const grants = new Map(), api = {recents: [], refuse: null};
   let picked = null, create = null, seq = 0, held = null;
   const staged = new Map();
   const offer = manifest => {
     const grant = "grant-" + grants.size;
     grants.set(grant, manifest);
-    return {grant, manifest: path.basename(manifest), name: path.basename(path.dirname(manifest))};
+    return {grant, manifest: path.basename(manifest), name: path.basename(path.dirname(manifest)),
+      ...(drafts && {draftScope: sha(String(fs.statSync(path.dirname(manifest)).ino))})};
   };
   const member = (grant, file) => path.resolve(path.dirname(grants.get(grant)), file);
   async function call(action, q = {}) {
     switch (action) {
       case "pick": return [{name: path.basename(picked), folderProject: offer(picked)}];
+      case "linkRecent": return api.recents.filter(f => fs.existsSync(f) && JSON.parse(fs.readFileSync(f, "utf8").split("\n", 1)[0]).id === q.projectId).map(f => ({name: path.basename(f), path: f}));
+      case "openRecent":
+        assert.ok(api.recents.includes(q.path), "only a recent project opens by its path");
+        if (api.refuse) throw Error(api.refuse);
+        return [{name: path.basename(q.path), folderProject: offer(q.path)}];
       case "create": {
         assert.ok(create, "the test did not expect a folder chooser");
         const manifest = create(q); create = null;
@@ -78,8 +86,8 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
     }
   }
   // touch: a touch screen (the library's touch sizes); theme: "dark" for the dark theme.
-  async function session({touch = false, theme} = {}) {
-    const context = await browser.newContext({viewport, hasTouch: touch}), page = await context.newPage(), errors = [];
+  async function session({touch = false, theme, context: shared} = {}) {
+    const context = shared || await browser.newContext({viewport, hasTouch: touch}), page = await context.newPage(), errors = [];
     const dark = theme;
     page.on("pageerror", e => errors.push(String(e.stack || e.message).slice(0, 600)));
     page.setDefaultTimeout(20000);
@@ -87,6 +95,7 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
     await page.addInitScript(() => {
       const call = (action, q) => folderHostCall(action, q);
       globalThis.WaffleHost = {
+        linkRecentProjects: projectId => call("linkRecent", {projectId}), openRecent: entry => call("openRecent", {path: entry.path}),
         open: () => call("pick"), chooseProjectFolder: q => call("create", q),
         folderRead: q => call("read", q), folderCommit: q => call("commit", q),
         folderReadLease: async q => ({lease: q.grant + "/lease"}), folderRelease: async () => true,
@@ -115,7 +124,7 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
       await f.synchronize([]).catch(() => {});
     }, paths);
   }
-  return {
+  return Object.assign(api, {
     pick(manifest) { picked = manifest; },
     hold(file) {
       let release;
@@ -129,7 +138,7 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
       const after = snapshot(dir);
       return [...new Set([...before.keys(), ...after.keys()])].filter(k => before.get(k) !== after.get(k)).sort();
     }
-  };
+  });
 }
 
 module.exports = {folderHost, snapshot, sha};

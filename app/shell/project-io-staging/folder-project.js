@@ -2813,6 +2813,7 @@ globalThis.WaffleFolderProject = (() => {
       savedRevisions:() => clone(savedRevisions),
       importIndexes,probeImportRecords,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,reviewRemoved,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
+      draftKey:() => drafts?.scope,
       workspaceDocuments,
       flushDrafts({required = false} = {}) {
         dirty.settle();
@@ -2872,7 +2873,7 @@ globalThis.WaffleFolderProject = (() => {
       offPower = globalThis.WafflePower?.onChange?.(power);
       const service = globalThis.WaffleFolderDrafts;
       if (!readOnly && service && folder.draftScope) {
-        drafts = service.bind({scope:folder.draftScope,projectId:project.id,cursor:draftCursor,snapshot:draftSnapshot,
+        drafts = service.bind({scope:folder.draftScope,projectId:project.id,name:() => project.name,cursor:draftCursor,snapshot:draftSnapshot,
           classify:classifyDraft,restore:restoreDraft,store:o.draftStore,diagnose:message => notify("diagnostic",{message})});
       } else if (!readOnly && service && !folder.draftScope) {
         let warned = false;

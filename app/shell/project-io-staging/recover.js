@@ -92,8 +92,33 @@ globalThis.WaffleRecover = (() => {
     return d;
   }
 
-  // File › Recover…: every snapshot, by project, newest first, with the imported drafts (foreign-draft-ui.js) above
-  // them; storage use in the footer status.
+  // Opens the project folder a draft belongs to. Its own offer (folder-project-ui.js offerDrafts) then asks what to do
+  // with the draft, which stays until that is answered. False: the user kept the project in front.
+  async function openDraft({scope, name}, open, host) {
+    const native = globalThis.WaffleHost, [folderId, projectId] = JSON.parse(scope), title = "“" + (name || "this project") + "”";
+    const here = host.sessions().find(s => s.fileSession?.folder?.draftKey?.() === scope);
+    if (here) {
+      if (!await host.activateProject(here)) return false;
+      here.fileSession.folder.reviewDrafts().catch(e => host.info(e.message));
+      return true;
+    }
+    if (open.has(scope)) throw Error("Close " + title + " in its other window, then open it here. The draft is kept.");
+    try {
+      // A copy of the folder has the same project ID, so each candidate is asked which folder it is.
+      for (const recent of await native?.linkRecentProjects?.(projectId).catch(() => []) || []) {
+        const folder = (await native.openRecent(recent))[0]?.folderProject;
+        if (folder) await native.folderClose({grant: folder.grant});
+        if (folder?.draftScope !== folderId) continue;
+        // (Nothing to open here: the folder opens in a window of its own.)
+        const files = await native.openRecent(recent, {activate: true});
+        return !files.length || await host.openFiles(files);
+      }
+    } catch (e) { throw Error("Waffle could not open the folder of " + title + ". The draft is kept. " + e.message); }
+    throw Error("Waffle cannot reach the folder of " + title + " from here. Open it with File › Open to be offered this draft. The draft is kept.");
+  }
+
+  // File › Recover…: every snapshot, by project, newest first, with the drafts of project folders and the imported
+  // drafts (foreign-draft-ui.js) above them; storage use in the footer status.
   async function browser(A, host) {
     const K = globalThis.WaffleUIKit;
     const intro = el("p", "Autosaved snapshots kept in this " + (globalThis.WaffleHost ? "app" : "browser") +
@@ -117,7 +142,29 @@ globalThis.WaffleRecover = (() => {
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
       const foreign = await A.foreignHeads?.() || [];
       if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
-      if (!groups.size && !foreign.length) nodes.push(K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
+      const {drafts = [], ...left} = await A.folderDrafts?.() || {}, discard = async head => {
+        if (!await WaffleShell.confirm("Discard the unsaved changes of “" + (head.name || "this project") + "”? The project folder stays as it was last saved.",
+          {title: "Discard draft", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
+        await left.discard(head);
+        await render();
+      };
+      // Why a folder did not open is a notice under the rows: the status line would cut off what to do next.
+      const folders = K.section("Unsaved changes in project folders", {quiet: true}), refused = text => {
+        folders.querySelector(".ui-notice")?.remove();
+        folders.append(K.notice({tone: "warning", text, live: true}));
+      };
+      if (drafts.length) nodes.push(folders);
+      folders.append(K.list(drafts.map(head => {
+        const names = head.rows?.filter(r => !r.used).map(r => r.name || r.id) || [];
+        const row = K.row({title: head.name || names[0] || "Project folder", detail: names.join(", ") || "Project settings", meta: A.fmtTimeNow(head.written), actions: [
+          K.button("Open project", {size: "sm", run: act(host, () => openDraft(head, left.open, host), d, refused)}),
+          K.button("Discard draft", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
+        row.tabIndex = 0;
+        return row;
+      }), {label: "Unsaved changes in project folders"}));
+      if (!groups.size && !foreign.length && !drafts.length) nodes.push(left.open?.size
+        ? K.empty({title: "Nothing to recover", text: "Waffle keeps a draft of the unsaved changes in each open project folder."})
+        : K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
       for (const [s, list] of groups) {
         const rows = list.map(m => {
           const {time, meta, detail} = A.parts(m), size = {size: "sm"};

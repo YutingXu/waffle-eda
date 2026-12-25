@@ -4,7 +4,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 // Private to this WebView profile. A native grant's stable directory identity scopes independent
 // copies of a design. Each editor has its own key and can retire only the version it reviewed.
 globalThis.WaffleFolderDrafts = (() => {
-  const VERSION = 1, uuid = () => crypto.randomUUID();
+  const VERSION = 1, FOREIGN = "foreign-import-v1", uuid = () => crypto.randomUUID();
   const message = error => error?.message || String(error);
   let dbPromise;
   function database() {
@@ -38,6 +38,7 @@ globalThis.WaffleFolderDrafts = (() => {
     cursor.onsuccess = () => { const c = cursor.result; if (c) { if (!wanted.has(c.primaryKey[2])) store.delete(c.primaryKey); c.continue(); } };
   }
   const storage = {
+    // The drafts of one project, or of every project.
     list(scope) { return transaction(["headers"],"readonly",(tx,done) => {
       const r = tx.objectStore("headers").index("scope").getAll(scope); r.onsuccess = () => done(r.result);
     }); },
@@ -71,10 +72,34 @@ globalThis.WaffleFolderDrafts = (() => {
       });
     }
   };
+  // An open project holds a Web Lock that names its draft until it closes or its window is gone. A draft nobody holds
+  // was left behind by a crash, a quit or a close. Without Web Locks only this window's own projects are known.
+  const LOCK = "waffle-folder-draft:", held = new Map();
+  function hold(writer,key) {
+    let release;
+    held.set(writer,key);
+    const closed = new Promise(resolve => { release = resolve; });
+    globalThis.navigator?.locks?.request?.(LOCK + JSON.stringify([writer,key]),() => closed)?.catch?.(() => {}); // silent: probe
+    return () => { held.delete(writer); release(); };
+  }
+  // The drafts that open projects write, in every window: writer -> project.
+  async function writers() {
+    const open = new Map(held);
+    try {
+      for (const {name} of (await globalThis.navigator.locks.query()).held) if (name.startsWith(LOCK)) open.set(...JSON.parse(name.slice(LOCK.length)));
+    } catch { /* no Web Locks */ }
+    return open;
+  }
+  // For File › Recover: every folder project's draft that no open project is writing, newest first, and the projects open now.
+  async function left() {
+    const heads = (await storage.list()).filter(h => h.scope !== FOREIGN), open = await writers();
+    return {open:new Set(open.values()), drafts:heads.filter(h => !open.has(h.writer)).sort((a,b) => b.written - a.written),
+      discard:h => storage.write(h.scope,h.writer,h.stamp,null)};
+  }
   function bind(options) {
     const {scope,projectId,snapshot,cursor,classify,restore,diagnose} = options;
     const store = options.store || storage, writer = uuid();
-    const key = JSON.stringify([scope,projectId]), pins = new Map();
+    const key = JSON.stringify([scope,projectId]), pins = new Map(), release = hold(writer,key);
     let timer, first = null, queue = Promise.resolve(), own, requested = 0, completed = 0, disposed = false;
     let failure, writes = 0, enabled, interval, lastWrite;
     const stop = () => { clearTimeout(timer); timer = undefined; first = null; };
@@ -125,7 +150,7 @@ globalThis.WaffleFolderDrafts = (() => {
       let settings = capturing ? capture.settings && {...capture.settings,originals:fresh.originals,own:fresh.own} : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
       const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))];
-      const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),...state,
+      const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),name:options.name?.(),...state,
         rows,settings,assets,written:capturing ? Date.now() : own.written} : null;
       if ((own || head) && (capturing || rows.length !== before.size || (settings ?? undefined) !== (own?.settings ?? undefined))) {
         timing?.ready();
@@ -181,12 +206,11 @@ globalThis.WaffleFolderDrafts = (() => {
       return queue;
     }
     async function list() {
-      const heads = (await store.list(key)).filter(h => h.writer !== writer);
+      const heads = (await store.list(key)).filter(h => h.writer !== writer), open = heads.length && await writers();
       const result = [];
       for (const h of heads) {
-        if (h.version !== VERSION) { result.push({head:h,state:"unsupported"}); continue; }
-        const state = await classify(h);
-        if (state !== "saved") result.push({head:h,state});
+        const state = h.version === VERSION ? await classify(h) : "unsupported";
+        if (state !== "saved") result.push({head:h,state,open:open.has(h.writer)});
       }
       return result;
     }
@@ -212,9 +236,9 @@ globalThis.WaffleFolderDrafts = (() => {
         throw e;
       } finally { timing?.end(outcome); }
     }
-    return {changed,configure,flush,checkpoint:() => flush(false,false,true),list,decide, async close() { stop(); try { await flush(); } finally { disposed=true; stop(); } },
+    return {scope:key,changed,configure,flush,checkpoint:() => flush(false,false,true),list,decide, async close() { stop(); try { await flush(); } finally { disposed=true; stop(); release(); } },
       metrics:() => ({writes,pending:!!timer,error:failure})};
   }
   const base64 = globalThis.WaffleBase64.encode;
-  return Object.freeze({bind,storage,base64,version:VERSION,foreignScope:"foreign-import-v1"});
+  return Object.freeze({bind,storage,base64,version:VERSION,foreignScope:FOREIGN,left});
 })();
