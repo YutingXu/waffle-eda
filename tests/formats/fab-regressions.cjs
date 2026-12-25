@@ -312,6 +312,40 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   // Rigid boards keep both files.
   delete pcb.stackup; assert.ok(["GTS", "GBS"].every(e => file(F.build(p, pcb, {date, coverlayMask: true}), "." + e)));
 }
+// ---- What drawn solder mask artwork does to a coverlay: nothing beside a solder mask, an opening without one. ----
+{
+  const S = WaffleStackup, {p, pcb} = board("Cover"), cu = S.preset(4).layers.filter(S.isCopper), st = S.preset(4); delete st.derived;
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], shape = (id, points, layer = "Top mask") => ({id, kind: "graphic", layer, points, closed: true, fill: true, width: 0});
+  p.library.push({id: "win", name: "WIN", footprint: {pads: [], shapes: [{layer: "Top mask", points: rect(-1, -1, 1, 1), closed: true, fill: true, width: 0}]}});
+  pcb.stackup = S.normalize({...st, main: {name: "Rigid"}, substacks: [{id: "f", name: "Flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], cu)}],
+    regions: [{id: "r", name: "Body", stack: "main", points: rect(0, 0, 20, 40)}, {id: "t", name: "Tail", stack: "f", points: rect(20, 0, 50, 40)}]});
+  // The shape that keeps solder mask off the flex, a pad and a footprint with an opening of its own.
+  pcb.items.push(shape("off", rect(20, -1, 51, 41)), {id: "p1", kind: "pad", number: "1", x: 30, y: 6, w: 1, h: 1, shape: "rect", layer: "Top", net: "A"},
+    {id: "w1", kind: "part", def: "win", ref: "W1", x: 40, y: 20, angle: 0, layer: "Top", pinNets: {}});
+  const covered = (out, key) => out.model.flex.layers.find(l => l.key === key).features.reduce((sum, f) => sum + f.rings.reduce((t, r, i) => {
+    let a = 0; for (let k = 0; k < r.length; k += 2) { const n = (k + 2) % r.length; a += r[k] * r[n + 1] - r[n] * r[k + 1]; }
+    return t + (i ? -1 : 1) * Math.abs(a) / 2; }, 0), 0);
+  const out = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(out, "Top coverlay") - (1200 - 1.2 * 1.2 - 4)) < 1e-6, "the pad and the footprint open the coverlay, the board's mask artwork does not");
+  assert.ok(Math.abs(covered(out, "Bottom coverlay") - 1200) < 1e-6);
+  assert.ok(out.warnings.some(w => /^The coverlay stays closed under 1 shape drawn on a solder mask layer.*To open the coverlay, use a pad, or a footprint/.test(w)), out.warnings.join("\n"));
+  assert.ok(!out.warnings.some(w => /remove most of the coverlay/.test(w)));
+  // A rigid stack that names neither mask nor coverlay gets the usual solder mask, so the answer is the same.
+  const named = pcb.stackup;
+  pcb.stackup = S.normalize({...named, layers: named.layers.filter(l => l.type !== "Solder Mask")});
+  const implied = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(implied, "Top coverlay") - (1200 - 1.2 * 1.2 - 4)) < 1e-6, "a solder mask the stack does not name keeps the coverlay closed too");
+  assert.ok(implied.warnings.some(w => /^The coverlay stays closed under 1 shape/.test(w)), implied.warnings.join("\n"));
+  // The same shape on a flexible board without a solder mask opens the coverlay. The film is written all the same, with a warning.
+  pcb.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], cu.slice(0, 1).concat(cu.at(-1)))});
+  pcb.items[0] = shape("off", rect(-1, -1, 51, 41));
+  const bare = F.build(p, pcb, {date});
+  assert.equal(covered(bare, "Top coverlay"), 0); assert.ok(file(bare, ".GCT") && file(bare, ".GCB")); assert.deepEqual(check(file(bare, ".GCT")).issues, []);
+  assert.ok(bare.warnings.some(w => /^Openings remove most of the coverlay\. What is left: Board top 0%\./.test(w)), bare.warnings.join("\n"));
+  pcb.items[0] = shape("off", rect(10, 10, 20, 20));
+  const window = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(window, "Top coverlay") - (2000 - 100 - 1.44 - 4)) < 1e-6); assert.ok(!window.warnings.some(w => /coverlay/.test(w)), window.warnings.join("\n"));
+}
 // ---- Mechanical and laser vias of one span that are both filled have a fill file each. ----
 {
   const {p, pcb} = board("Fill");

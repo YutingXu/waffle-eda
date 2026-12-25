@@ -2909,7 +2909,7 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertIn(pid, ids)
         self.assertTrue(all(p["retrieved"] and p["hash"] for p in presets))
         full = self.tool("list_fab_presets", {"id": "jlcpcb-4l"})["presets"][0]
-        self.assertEqual(full["limits"]["track"], 0.09)
+        self.assertEqual(full["limits"]["track"], 0.0889)
         self.assertTrue(full["unverified"])
         before = revision(self.path)
         plan = self.tool("apply_fab_preset", {"preset": "jlcpcb-4l", "mode": "plan"})

@@ -299,7 +299,7 @@ globalThis.WaffleRules = (() => {
     // Flex routing and construction (flex-drc.js).
     flexRouting:{reads:["*"],category:"Rigid-Flex",title:"Flex Routing",altium:"FlexRouting",help:"Teardrops where tracks meet pads and vias in flex regions; tracks on different flex copper layers staggered rather than stacked (I-beam), adding up stacked stretches that follow one another; no track ends or width changes inside bend zones.",
       fields:[B("requireTeardrops","Require teardrops in flex",true),B("staggerLayers","Warn on stacked traces (I-beam)",true),L("minStackRun","Stacked length allowed",.5),B("bendTermination","Warn on track ends in bend zones",true)]},
-    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes drawn on a solder mask layer add custom openings.",
+    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes on the solder mask layer of a footprint add custom openings; shapes drawn on the board's solder mask layer do so only where no region has a solder mask on that side. A rigid region without a coverlay counts as having one. A region left with less than a quarter of its coverlay is reported.",
       fields:[L("transition","Bend zone to rigid region",1.5),L("stiffenerGap","Bend zone to stiffener",1),L("coverlayExpansion","Coverlay opening expansion",.1),L("minWeb","Minimum coverlay web",.25)]}
   };
   const RIGID_FLEX=new Set(["flexLayers","flexVias","bendKeepout","bendCrossing","bendRadius","flexCopper","stiffener","flexRouting","flexBuild"]);
@@ -1728,22 +1728,22 @@ globalThis.WaffleRules = (() => {
       if((s.net||"")!==net||s.layer!==t.layer)return "its junction track changed net or layer";
       return [poly[0],poly.at(-1)].every(p=>near(p,s.points,(s.width||0)*.7+TOL))?null:"its junction track moved";
     }
-    let at,r,padNet,span;
+    let axis,r,padNet,span;
     const k=anchor.indexOf(":"),it=k<0?byId.get(anchor):byId.get(anchor.slice(0,k));
     if(!it)return "its pad or via was removed";
     if(k<0){
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
-      at=[it.x,it.y];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;padNet=it.net||"";span=layerSpan(it,null);
+      const at=[it.x,it.y];axis=[at,at];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;if(it.kind==="pad")axis=WaffleResolvedLand.spine(it)?.axis||axis;padNet=it.net||"";span=layerSpan(it,null);
     }else{
       const number=anchor.slice(k+1),pad=it.kind==="part"&&A.placedFootprint(defs,it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
-      at=A.world([pad.x,pad.y],it);r=Math.min(pad.w||0,pad.h||0)/2;
+      const at=A.world([pad.x,pad.y],it);axis=WaffleResolvedLand.spine(pad,it)?.axis||[at,at];r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
     }
     if(padNet!==net)return "its pad or via changed net";
     const li=copperIndex(t.layer);
     if(!span||li==null||li<span[0]||li>span[1])return "its pad or via is no longer on "+layerLabel(t.layer);
-    if(dist(poly[0],at)>r+TOL||dist(poly.at(-1),at)>r+TOL)return "its pad or via moved";
+    if([poly[0],poly.at(-1)].some(p=>A.nearSegment(p,axis[0],axis[1])>r+TOL))return "its pad or via moved";
     return null;
   }
   function layerSpan(i,parent) {
@@ -1765,7 +1765,7 @@ globalThis.WaffleRules = (() => {
       else if(i.bounds)o.box=i.bounds;
     }
     else if(kind==="track"||kind==="arc")o.width=i.width;
-    else if(i.teardrop)o.teardrop=true;
+    else if(i.teardrop||String(i.groupId).startsWith("teardrop:"))o.teardrop=true;
     if(at)o.at=at;
     return o;
   }
@@ -1958,7 +1958,7 @@ globalThis.WaffleRules = (() => {
       const net=i.net||"",obj=geo.objects++;
       const pts=parent?i.points.map(p=>A.world(p,parent)):i.points;
       const subject=copperSubject(i,parent,i.fillRect?"fill":"region",pts[0]),kind=subject.kind;
-      const base={...subject,obj,label:(i.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
+      const base={...subject,obj,label:(subject.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
       if(!net)geo.unassigned++;
       const r=Math.max(0,(i.width||0)/2);
       const area=filled(base,i,pts,parent,r,i.strokeOutline?r:0);
@@ -2750,7 +2750,7 @@ globalThis.WaffleRules = (() => {
     }
     const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
-    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
+    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets,coverlayLeft:options.coverlayLeft});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     const flexNotes=notes.slice(flexFrom);
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){

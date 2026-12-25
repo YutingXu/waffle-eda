@@ -8,7 +8,8 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // so the canvas, Gerber (a Conductor region), DRC and connectivity read it as filled copper.
 // Clearance against other nets is checked with the router's world (WaffleRouter.world /
 // check) over the whole filled area, outline and interior, and violating teardrops are
-// skipped. Removal and regeneration find teardrops by their tag and leave locked ones.
+// skipped. On a pad longer than wide the shape starts from the part of the land the track leaves
+// (WaffleLandContours.taper). Removal and regeneration find teardrops by their tag and leave locked ones.
 // Each teardrop remembers the settings it was made with (teardropStyle: {style, length,
 // width, clearance:false when unchecked}). A teardrop whose track or anchor later changes is
 // stale (WaffleRules.staleTeardrops): DRC reports it and WaffleBoardEdit.settle removes it
@@ -20,25 +21,29 @@ globalThis.WaffleTeardrops = (() => {
   const isTeardrop = i => i?.teardrop === true || typeof i?.groupId === "string" && i.groupId.startsWith("teardrop:");
   const copper = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   const layerNo = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner \d+$/.test(l || "") ? +l.slice(6) : null;
   // Copper layers a via joins: through vias every layer, blind and buried vias their span.
   const viaSpan = v => { const a = layerNo(v.fromLayer), b = layerNo(v.toLayer); return a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127]; };
   const inside = globalThis.WaffleGeometry.inRing;
 
-  // Copper anchors (pads and vias) with their centre, radius, net and layer.
+  // Copper anchors (pads and vias) with their centre, spine (WaffleResolvedLand.spine), net and layer.
   function anchors(doc, defs, o) {
     const out = [];
+    // One landing off its centre (padstack offset) keeps its circle about the pad's own centre.
+    const spine = (p, part, at) => { const s = WaffleResolvedLand.spine(p, part); return s && dist(mid(...s.axis), at) < 1e-6 ? s : {axis: [at, at], r: Math.min(p.w, p.h) / 2}; };
     for (const i of doc.items) {
-      if (i.kind === "via" && o.vias) out.push({id: i.id, at: [i.x, i.y], r: (i.diameter || 0) / 2, net: i.net || "", layer: "Multi", span: viaSpan(i), kind: "via"});
+      if (i.kind === "via" && o.vias) out.push({id: i.id, at: [i.x, i.y], axis: [[i.x, i.y], [i.x, i.y]], r: (i.diameter || 0) / 2, net: i.net || "", layer: "Multi", span: viaSpan(i), kind: "via"});
       else if (i.kind === "pad" && o.pads) {
         const size = Math.min(i.w || 0, i.h || 0);
-        if (size > 0 && !(i.drill >= size)) out.push({id: i.id, at: [i.x, i.y], r: size / 2, net: i.net || "", layer: i.layer || (i.drill > 0 ? "Multi" : "Top"), kind: "pad"});
+        if (size > 0 && !(i.drill >= size)) out.push({id: i.id, at: [i.x, i.y], ...spine(i, null, [i.x, i.y]), net: i.net || "", layer: i.layer || (i.drill > 0 ? "Multi" : "Top"), kind: "pad"});
       } else if (i.kind === "part" && o.pads) {
         const fp = Waffle.placedFootprint(defs, i, doc); if (!fp) continue;
         for (const p of fp.pads || []) {
           const size = Math.min(p.w || 0, p.h || 0); if (!(size > 0) || p.drill >= size) continue;
           const layer = p.layer || (p.drill > 0 ? "Multi" : i.layer || "Top");
-          out.push({id: i.id + ":" + p.number, owner: i.id, at: A().world([p.x, p.y], i), r: size / 2, net: (i.pinNets?.[p.number] ?? p.net) || "", layer, kind: "pad"});
+          const at = A().world([p.x, p.y], i);
+          out.push({id: i.id + ":" + p.number, owner: i.id, at, ...spine(p, i, at), net: (i.pinNets?.[p.number] ?? p.net) || "", layer, kind: "pad"});
         }
       }
     }
@@ -51,20 +56,21 @@ globalThis.WaffleTeardrops = (() => {
   }
   /**
    * Teardrop outline at centre c (anchor radius r) for a track leaving along unit vector u
-   * with width w. o.length / o.width are percentages; o.style "curved" or "straight".
+   * with width w; it leaves the land at a distance edge from c (r on a round land). o.length / o.width are
+   * percentages; o.style "curved" or "straight".
    * Returns points or null when the track is too short or already as wide as the anchor.
    */
-  function shape(c, r, u, w, room, o) {
-    const hw = Math.min(r, Math.max(w / 2, r * (o.width ?? 90) / 100)), tail = r + 2 * r * (o.length ?? 100) / 100;
+  function shape(c, r, u, w, room, o, edge = r) {
+    const hw = Math.min(r, Math.max(w / 2, r * (o.width ?? 90) / 100)), tail = edge + 2 * r * (o.length ?? 100) / 100;
     const d = Math.min(tail, room);
-    if (w >= 2 * hw * .95 || d < r + w * .5) return null;
+    if (w >= 2 * hw * .95 || d < edge + w * .5) return null;
     const n = [-u[1], u[0]], at = (s, t) => [c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t];
     // Start the flanks at the anchor's edge where its half-width is hw, so the shape overlaps the land.
     const s0 = Math.sqrt(Math.max(0, r * r - hw * hw)) * .5;
     if (o.style === "straight") return [at(s0, hw), at(d, w / 2), at(d, -w / 2), at(s0, -hw)];
     const side = sign => { const pts = [], N = 8; for (let k = 0; k <= N; k++) { const t = k / N, mt = 1 - t;
-      // Quadratic Bézier bowed toward the track: control at (r, w/2).
-      const s = mt * mt * s0 + 2 * mt * t * Math.min(d, r * 1.05) + t * t * d, h = mt * mt * hw + 2 * mt * t * (w / 2) + t * t * (w / 2);
+      // Quadratic Bézier bowed toward the track: control at (edge, w/2).
+      const s = mt * mt * s0 + 2 * mt * t * Math.min(d, edge * 1.05) + t * t * d, h = mt * mt * hw + 2 * mt * t * (w / 2) + t * t * (w / 2);
       pts.push(at(s, sign * h)); } return pts; };
     return [...side(1), ...side(-1).reverse()];
   }
@@ -91,11 +97,13 @@ globalThis.WaffleTeardrops = (() => {
     const made = styleOf(o), pairs = o.pairs ? new Set(o.pairs) : null, pairTracks = pairs && new Set([...pairs].map(k => k.slice(0, k.indexOf("|")))), keys = [];
     const sel = o.scope === "selection" ? new Set(o.selection || []) : null;
     const inScope = (...ids) => !sel || ids.some(id => id && sel.has(id));
-    const list = anchors(doc, defs, o), maxR = Math.max(.5, ...list.map(a => a.r));
-    const near = grid(list, maxR * 2 + .01);
+    const list = anchors(doc, defs, o), reach = Math.max(.5, ...list.map(a => a.r + dist(...a.axis) / 2));
+    const near = grid(list, reach * 2 + .01);
     const tracks = doc.items.filter(i => i.kind === "track" && copper(i.layer) && Array.isArray(i.points) && i.points.length > 1 && i.width > 0 && !A().pathArc?.(i));
     // Existing teardrops in scope are replaced; locked ones stay, and no copy is added next to them.
-    const remove = pairs ? [] : doc.items.filter(i => isTeardrop(i) && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
+    // One from an imported file names no track (pcb-import.js): it stays, and so does the end it widens.
+    const imported = doc.items.filter(i => isTeardrop(i) && i.teardrop !== true && Array.isArray(i.points));
+    const remove = pairs ? [] : doc.items.filter(i => i.teardrop === true && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     // Track segments per layer and net in the spatial grid, for the T-junction search.
     const lanes = new Map(), lane = t => t.layer + "\0" + (t.net || "");
@@ -133,11 +141,11 @@ globalThis.WaffleTeardrops = (() => {
       if (!world || !rules) return !(o.strict && o.clearance);
       try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net, target: "copper"}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
     };
-    const emit = (anchorId, owner, c, r, track, end, u, room) => {
+    const emit = (anchorId, owner, c, r, track, end, u, room, edge = r) => {
       const key = pairs && endKey(track.id, anchorId, end === 0 ? 0 : 1);
       if (pairs && !pairs.has(key)) return;
       if (kept.has(track.id + "|" + anchorId)) { skipped.push({at: c, reason: "locked", track: track.id}); return; }
-      const pts = shape(c, r, u, track.width, room, o);
+      const pts = shape(c, r, u, track.width, room, o, edge);
       if (!pts) return;
       const poly = pts.map(round);
       if (!legal(poly, track.layer, track.net || "")) { skipped.push({at: c, reason: "clearance", track: track.id}); return; }
@@ -158,16 +166,13 @@ globalThis.WaffleTeardrops = (() => {
           if (a.layer !== "Multi" && a.layer !== t.layer) continue;
           if (a.span && !(li >= a.span[0] && li <= a.span[1])) continue;
           if ((a.net || "") !== (t.net || "")) continue;
-          const e = dist(a.at, p); if (e >= a.r) continue;
-          if (!best || e < dist(best.at, p)) best = a;
+          if (globalThis.WaffleGeometry.pointSegmentDistance(p, ...a.axis) >= a.r) continue;
+          if (!best || dist(a.at, p) < dist(best.at, p)) best = a;
         }
         if (best) {
-          // Build on the track's own centreline: from the anchor centre's projection onto
-          // it, with the largest circle about that point that stays inside the land.
-          const along = (best.at[0] - p[0]) * u[0] + (best.at[1] - p[1]) * u[1];
-          const lateral = Math.abs((best.at[0] - p[0]) * u[1] - (best.at[1] - p[1]) * u[0]);
-          const c = [p[0] + u[0] * along, p[1] + u[1] * along];
-          if (inScope(t.id, best.id, best.owner)) emit(best.id, best.owner, c, best.r - lateral, t, end, u, len - along);
+          const j = inScope(t.id, best.id, best.owner) && globalThis.WaffleLandContours.taper(best, end === 0 ? t.points : [...t.points].reverse());
+          const exit = j && [j.c[0] + j.u[0] * j.edge, j.c[1] + j.u[1] * j.edge];
+          if (j && !imported.some(i => i.layer === t.layer && (i.net || "") === (t.net || "") && inside(exit, i.points))) emit(best.id, best.owner, j.c, j.r, t, end, j.u, j.room, j.edge);
           continue;
         }
         if (!o.tjunctions) continue;
