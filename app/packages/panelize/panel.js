@@ -1177,8 +1177,10 @@ globalThis.WafflePanel = (() => {
       for (const b of R.bends) add(bends, b, {a: at(b.a), b: at(b.b), angle: mirror ? -b.angle : b.angle, radius: b.radius, width: b.width, dynamic: b.dynamic, order: b.order});
       for (const s of R.stiffeners) if (s.region == null) add(stiffeners, s, {side: layer(s.side), material: s.material, thickness: s.thickness, points: s.points.map(at)});
     }
+    // The slots by their exact corners, as the STEP model cuts them (geometry-material.js), not by the coarser chords.
+    const slots = G.profile.segs?.holes.map(h => WaffleBoardShape.flattenContour(h, .001)) || G.profile.holes;
     return {stackup: {...main, substacks: [...stacks.values()].flatMap(m => [...m.values()]), bends, stiffeners,
-      regions: all.some(R => R.split) ? [...regions, ...frameRegions(outer, G.profile.holes, regions)] : []}, note: notes.join(" ")};
+      regions: all.some(R => R.split) ? [...regions, ...frameRegions(outer, slots, regions)] : []}, note: notes.join(" ")};
   }
   // Rings that each take the corners the others have on their edges: where two of them follow one line they then have
   // the same edges, and cutting one by the other leaves no strip of rounding.
