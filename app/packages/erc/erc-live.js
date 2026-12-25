@@ -9,7 +9,7 @@
 // no red while wiring); a finding the last Compile reported keeps its configured severity. Preferences › Design checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
 globalThis.WaffleERCLive = (() => {
-  const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {scheduler} = K, {fromERC, keyOf, named} = G.WaffleERCFindings, now = () => G.performance?.now?.() ?? Date.now();
+  const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {scheduler} = K, {fromERC, keyOf, named} = G.WaffleERCFindings, {holdRevision} = G.WaffleProjectSession, now = () => G.performance?.now?.() ?? Date.now();
   const t = G.WaffleI18n.define({
     "checks.pref.live": "Live checking",
     "checks.pref.live_severity": "Live schematic severities",
@@ -67,6 +67,17 @@ globalThis.WaffleERCLive = (() => {
     partsState.set(d, {seq: store?.recordedChanges?.(d, null)?.seq ?? null, ids: new Set(parts.map(i => i.id)), sig});
     return sig;
   }
+  // Each message is made a finding once: a new adapter, which makes them all again, comes only with another compiled set
+  // or preference, since they decide the severities.
+  let adapting = null;
+  function adapter() {
+    const {compiled} = live, real = realSeverity();
+    if (adapting?.compiled !== compiled || adapting.real !== real) {
+      const made = new WeakMap();
+      adapting = {compiled, real, adapt(m) { let v = made.get(m); if (v === undefined) made.set(m, v = fromERC(m, {live: true, compiled, real})); return v; }};
+    }
+    return adapting.adapt;
+  }
   function publish(p, result, o = {}) {
     if (o.compiled) {
       live.compiled = new Set(result.messages.map(keyOf).filter(Boolean));
@@ -75,9 +86,7 @@ globalThis.WaffleERCLive = (() => {
     }
     live.result = result;
     if (result.titles) named(result.titles);
-    // A new adapter per publish so a change of the compiled set or the preference re-derives the severities.
-    const adapt = m => fromERC(m, {live: true, compiled: live.compiled, real: realSeverity()});
-    K.publish("project", "erc", result.messages, adapt, {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms});
+    K.publish("project", "erc", result.messages, adapter(), {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms}, o.change);
   }
   function attach(h) {
     let loading = null, planned = null;
@@ -99,6 +108,7 @@ globalThis.WaffleERCLive = (() => {
       dispatch: phase => editor() && phase === "rules" && !U()?.unrecorded?.(),
       delay: () => G.WafflePower.efficient() ? 1500 : 0,
       enabled: () => liveOn(),
+      reads: versionsOf,
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "schematic") ? [p] : []; },
       keepOnNavigation() {
         const p = h.project?.();
@@ -129,28 +139,28 @@ globalThis.WaffleERCLive = (() => {
         const t0 = now(), store = U(), worker = editor();
         if (!worker && store?.unrecorded?.()) store.sync?.(p);
         const versions = versionsOf(p); // what this pass reads
-        const journal = store?.outer?.(), revision = h.revision?.();
+        const journal = store?.outer?.(), revision = h.revision?.(), sameRevision = holdRevision(h, versions != null);
         const retry = () => { queueMicrotask(() => {if (h.project?.() === p) scheduler.plan("erc");}); };
         if (worker ? !G.WaffleLiveSchematic : !G.WaffleERC) return retry(); // due() loads it
         planned = {project:p, versions};
         if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
         const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
-        let result;
+        let result, change;
         if (worker) {
           const controller = new AbortController();
-          try { result = yield G.WaffleLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal}); }
+          try { ({change, ...result} = yield G.WaffleLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
           catch (error) {
             if (error?.name !== "AbortError") throw error;
             return retry();
           } finally { controller.abort(); }
         } else {
           const v0 = p.documents[0] && store?.documentVersions?.(p.documents[0], p);
-          const it = G.WaffleERC.steps(p, {cache: live.cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
+          const it = G.WaffleERC.steps(p, {cache: live.cache, redate: false, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
             calculationSnapshot, publishHierarchy:false});
           for (;;) {
             while (h.drag?.()?.before) yield scheduler.WAIT;
             if (h.project?.() !== p) return;
-            if (journal !== store?.outer?.() || revision !== h.revision?.()) return retry();
+            if (journal !== store?.outer?.() || !sameRevision()) return retry();
             const step = it.next();
             if (step.done) {result = step.value; break;}
             yield;
@@ -161,13 +171,13 @@ globalThis.WaffleERCLive = (() => {
         const current = versionsOf(p);
         // The edit journal can settle while the worker runs. A certified input
         // must still match, and a newer calculation snapshot needs a new pass.
-        if (revision !== h.revision?.() || versions != null && versions !== current ||
-            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, revision) || 0)) return retry();
+        if (!sameRevision() || versions != null && versions !== current ||
+            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, h.revision?.()) || 0)) return retry(); // (at the revision versionsOf asks for)
         if (!worker && result.hierarchy) G.WaffleHierarchy.publish(p, result.hierarchy);
         planned = {project:p, versions:current};
         live.ms = Math.round((now() - t0) * 1000) / 1000;
         live.versions = current;
-        publish(p, result);
+        publish(p, result, {change});
         return result;
       }});
     h.on?.("folder-owner", () => scheduler.plan("erc"));

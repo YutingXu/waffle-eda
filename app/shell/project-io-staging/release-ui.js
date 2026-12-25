@@ -68,7 +68,7 @@ globalThis.WaffleReleaseUI = (() => {
       sessions.set(project, memory);
     }
     const pool = R().workerPool();
-    let tab = options.tab || memory.tab || "outputs", current = null, run = null, lastRun = null, pre = null, released = null, busy = false, pickA = null, pickB = null, compareOut = null;
+    let tab = options.tab || memory.tab || "outputs", current = null, run = null, lastRun = null, pre = null, reasons = {}, released = null, busy = false, pickA = null, pickB = null, compareOut = null;
     let selectedId = null, inspEntry = null, inspW = loadInspW(), d = null;
     // Teardown runs once, on the close or before a jump elsewhere (Fix), whichever comes first.
     let torn = false, unsubscribe;
@@ -86,7 +86,7 @@ globalThis.WaffleReleaseUI = (() => {
     function pick(set, preset) {
       current = jobDraft(set, preset);
       selectedId = firstInGroupOrder(current.set.outputs)?.id || null;
-      pre = null; released = null; lastRun = null; paint(); refresh();
+      pre = null; reasons = {}; released = null; lastRun = null; paint(); refresh();
     }
     function touch(repaint) {
       current.dirty = true; pre = null;
@@ -675,6 +675,9 @@ globalThis.WaffleReleaseUI = (() => {
         if (!active()) return;
         const git = await gitState(project);
         if (!active()) return;
+        // Loaded before the checks, not after: a module that loads can change what they read.
+        await needModules(set);
+        if (!active()) return;
         const unsaved = !!host?.isDirty?.();
         const checked = await R().preflightAsync(project, set, {git, unsaved});
         if (!active()) return;
@@ -728,8 +731,9 @@ globalThis.WaffleReleaseUI = (() => {
     function overrideBox(row, c) {
       if (row.parentElement.nextElementSibling?.matches?.(".rel-override")) return;
       const why = el("input", null, "ui-field", {"aria-label": "Reason for overriding " + c.label, placeholder: "Reason (recorded in the release)", maxlength: "500"});
+      why.value = reasons[c.id] || ""; // typed for this gate before the checks ran again: offered, never applied unseen
       const box = el("div", null, "rel-override");
-      const ok = button("Override", () => { if (!why.value.trim()) { why.focus(); return; } pre.overrides = [...pre.overrides.filter(o => o.check !== c.id), {check: c.id, reason: why.value.trim()}]; paint(); }, null, null, {size: "sm"});
+      const ok = button("Override", () => { if (!why.value.trim()) { why.focus(); return; } reasons[c.id] = why.value.trim(); pre.overrides = [...pre.overrides.filter(o => o.check !== c.id), {check: c.id, reason: why.value.trim()}]; paint(); }, null, null, {size: "sm"});
       why.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ok.click(); } };
       box.append(K.fieldWith(why, ok), button("Cancel", () => box.remove(), null, null, {variant: "quiet", size: "sm"}));
       row.parentElement.after(box); why.focus();
@@ -762,10 +766,7 @@ globalThis.WaffleReleaseUI = (() => {
       stopRun(); busy = true; paintActions();
       const ac = new AbortController(); run = {abort: () => ac.abort()};
       const set = clone(current.set), checked = pre;
-      await needModules(set);
       try {
-        if (!active() || ac.signal.aborted) return;
-        if (checked !== pre) throw Error("The design or job changed. Run the checks again.");
         const res = await R().release(project, set, {preflight: checked, overrides: checked.overrides, notes: memory.notes, git: checked.git, unsaved: checked.unsaved, cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(),
           progress: e => { if (!active() || ac.signal.aborted) return; if (e.phase === "pours") say(poursText(e)); if (e.phase === "start") say("Releasing: " + (e.variant ? e.variant + ", " : "") + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
         if (!active() || checked !== pre || ac.signal.aborted) return;

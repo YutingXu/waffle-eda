@@ -81,16 +81,20 @@ async function test() {
   assert.ok(new TextDecoder().decode(sheetFile.bytes).includes('LINK'));
   const placed=board.items.find(item=>item.kind==='part');
   const definition=p.library.find(def=>def.id===placed.def);
-  const artworkLayer='Mechanical 17';
-  const footprint={...definition.footprint,shapes:[{kind:'path',layer:artworkLayer,points:[[0,0],[1,0]],width:.1}]};
-  const artworkProject=Waffle.project('Footprint artwork');
-  artworkProject.documents=artworkProject.documents.filter(d=>d.kind==='pcb');
-  artworkProject.documents[0].items=[placed];
-  artworkProject.library=[{...definition,footprint}];
-  const altiumArtwork=await E.prepare({format:'altium',project:artworkProject});
-  assert.deepEqual(altiumArtwork.summary.lost,[{label:'Footprint graphic',count:1,
-    detail:`Graphics on layers Altium has no equivalent for (${artworkLayer}) omitted.`}]);
-  assert.ok(altiumArtwork.summary.kept.some(row=>row.label==='Component' && row.count===1));
+  // Altium has 32 mechanical layers: a drawing on the 17th is written there, one on a layer past them is counted as lost.
+  const drawnOn=async layer=>{
+    const footprint={...definition.footprint,shapes:[{kind:'path',layer,points:[[0,0],[1,0]],width:.1}]};
+    const project=Waffle.project('Footprint artwork');
+    project.documents=project.documents.filter(d=>d.kind==='pcb');
+    project.documents[0].items=[placed];
+    project.library=[{...definition,footprint}];
+    return (await E.prepare({format:'altium',project})).summary;
+  };
+  assert.deepEqual((await drawnOn('Mechanical 17')).lost,[]);
+  const altiumArtwork=await drawnOn('Mechanical 33');
+  assert.deepEqual(altiumArtwork.lost,[{label:'Footprint graphic',count:1,
+    detail:'Graphics on layers Altium has no equivalent for (Mechanical 33) omitted.'}]);
+  assert.ok(altiumArtwork.kept.some(row=>row.label==='Component' && row.count===1));
 
   // The ordinary worker's source-format action also handles EAGLE pairs. Its verified
   // originals can contribute otherwise uneditable records while live edits take precedence.

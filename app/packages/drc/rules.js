@@ -299,7 +299,7 @@ globalThis.WaffleRules = (() => {
     // Flex routing and construction (flex-drc.js).
     flexRouting:{reads:["*"],category:"Rigid-Flex",title:"Flex Routing",altium:"FlexRouting",help:"Teardrops where tracks meet pads and vias in flex regions; tracks on different flex copper layers staggered rather than stacked (I-beam), adding up stacked stretches that follow one another; no track ends or width changes inside bend zones.",
       fields:[B("requireTeardrops","Require teardrops in flex",true),B("staggerLayers","Warn on stacked traces (I-beam)",true),L("minStackRun","Stacked length allowed",.5),B("bendTermination","Warn on track ends in bend zones",true)]},
-    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes drawn on a solder mask layer add custom openings.",
+    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes on the solder mask layer of a footprint add custom openings; shapes drawn on the board's solder mask layer do so only where no region has a solder mask on that side. A rigid region without a coverlay counts as having one. A region left with less than a quarter of its coverlay is reported.",
       fields:[L("transition","Bend zone to rigid region",1.5),L("stiffenerGap","Bend zone to stiffener",1),L("coverlayExpansion","Coverlay opening expansion",.1),L("minWeb","Minimum coverlay web",.25)]}
   };
   const RIGID_FLEX=new Set(["flexLayers","flexVias","bendKeepout","bendCrossing","bendRadius","flexCopper","stiffener","flexRouting","flexBuild"]);
@@ -1348,18 +1348,42 @@ globalThis.WaffleRules = (() => {
     if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
   }
+  // What can change a check without an edit: the day (=CurrentDate in board text), the language of its findings, imported
+  // copper becoming Waffle's own (polygon-pour.js adopt, in place), the 3D models and the enclosure loaded for the board, and
+  // which of the lazy modules below are loaded: those drc() and the modules it calls use when present.
+  // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
+  // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
+  const READ_MODULES=Object.freeze([...new Set([...Object.values(RULE_MODULES),"WaffleXSignals","WaffleRooms","WaffleRigidFlex","WaffleImpedance","WaffleStackup","WaffleStackupMaterials",
+    "WaffleViaStack","WaffleConnectivity","WafflePolygonPour","WafflePCBPours","WafflePCBDraw","WafflePCBText","WafflePCBTextRich","WaffleStrokeFont","WaffleVectorize","WaffleNoteFields",
+    "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
+    "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
+    "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
+    "WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
+  const surroundings=doc=>JSON.stringify([new Date().toISOString().slice(0,10),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
+    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,...READ_MODULES.filter(name=>globalThis[name])]);
+  // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
+  function firstOfEach(all,limit){
+    const listed=new Map();
+    return {...all,violations:all.violations.filter(v=>{const n=(listed.get(v.ruleId)||0)+1;listed.set(v.ruleId,n);return n<=limit;})};
+  }
   // One raw physical DRC for the release gate and the Output Jobs report.
   // The gate counts active findings and the report retains the waived findings separately.
+  // raw is the check itself, for a second reader of the same board (kept: its owner, release.js, has proved that it would
+  // be the same now). keep: the most findings per rule a later reader lists. A kept check that listed fewer is not used.
   function reportInput(doc,options={}){
-    const project=options.project,defs=new Map(project.library.map(d=>[d.id,d]));
-    const rules=stored(doc,project)||defaults();
-    const host=options.cache;let cached,conn=null;
-    if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
-    const all=(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
+    const project=options.project,limit=options.limit??2000;
+    let raw=options.kept;
+    if(!(raw?.limit>=limit)){
+      const defs=new Map(project.library.map(d=>[d.id,d])),rules=stored(doc,project)||defaults(),host=options.cache;let cached,conn=null;
+      if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
+      const most=options.keep>limit?options.keep:limit;
+      raw={limit:most,all:(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:most,checkMode:"all"})};
+    }
+    const all=raw.limit===limit?raw.all:firstOfEach(raw.all,limit);
     const W=globalThis.WaffleDRCWaivers,hasWaivers=Array.isArray(doc.drcWaivers)&&doc.drcWaivers.length>0;
     const split=hasWaivers&&W?.apply?W.apply(doc,all):null;
     const warnings=hasWaivers&&!W?.apply?["DRC waivers are not loaded: waived violations are counted."]:[];
-    return {all,result:split?split.result:all,waived:split?.waived||[],warnings};
+    return {raw,all,result:split?split.result:all,waived:split?.waived||[],warnings};
   }
   function resolver(board,options={}){
     const R=options.compiled||compiledRules(board,options);
@@ -1744,22 +1768,22 @@ globalThis.WaffleRules = (() => {
       if((s.net||"")!==net||s.layer!==t.layer)return "its junction track changed net or layer";
       return [poly[0],poly.at(-1)].every(p=>near(p,s.points,(s.width||0)*.7+TOL))?null:"its junction track moved";
     }
-    let at,r,padNet,span;
+    let axis,r,padNet,span;
     const k=anchor.indexOf(":"),it=k<0?byId.get(anchor):byId.get(anchor.slice(0,k));
     if(!it)return "its pad or via was removed";
     if(k<0){
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
-      at=[it.x,it.y];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;padNet=it.net||"";span=layerSpan(it,null);
+      const at=[it.x,it.y];axis=[at,at];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;if(it.kind==="pad")axis=WaffleResolvedLand.spine(it)?.axis||axis;padNet=it.net||"";span=layerSpan(it,null);
     }else{
       const number=anchor.slice(k+1),pad=it.kind==="part"&&A.placedFootprint(defs,it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
-      at=A.world([pad.x,pad.y],it);r=Math.min(pad.w||0,pad.h||0)/2;
+      const at=A.world([pad.x,pad.y],it);axis=WaffleResolvedLand.spine(pad,it)?.axis||[at,at];r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
     }
     if(padNet!==net)return "its pad or via changed net";
     const li=copperIndex(t.layer);
     if(!span||li==null||li<span[0]||li>span[1])return "its pad or via is no longer on "+layerLabel(t.layer);
-    if(dist(poly[0],at)>r+TOL||dist(poly.at(-1),at)>r+TOL)return "its pad or via moved";
+    if([poly[0],poly.at(-1)].some(p=>A.nearSegment(p,axis[0],axis[1])>r+TOL))return "its pad or via moved";
     return null;
   }
   function layerSpan(i,parent) {
@@ -1781,7 +1805,7 @@ globalThis.WaffleRules = (() => {
       else if(i.bounds)o.box=i.bounds;
     }
     else if(kind==="track"||kind==="arc")o.width=i.width;
-    else if(i.teardrop)o.teardrop=true;
+    else if(i.teardrop||String(i.groupId).startsWith("teardrop:"))o.teardrop=true;
     if(at)o.at=at;
     return o;
   }
@@ -1974,7 +1998,7 @@ globalThis.WaffleRules = (() => {
       const net=i.net||"",obj=geo.objects++;
       const pts=parent?i.points.map(p=>A.world(p,parent)):i.points;
       const subject=copperSubject(i,parent,i.fillRect?"fill":"region",pts[0]),kind=subject.kind;
-      const base={...subject,obj,label:(i.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
+      const base={...subject,obj,label:(subject.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
       if(!net)geo.unassigned++;
       const r=Math.max(0,(i.width||0)/2);
       const area=filled(base,i,pts,parent,r,i.strokeOutline?r:0);
@@ -2477,6 +2501,7 @@ globalThis.WaffleRules = (() => {
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
+  // stats.copperPending: the state of poured copper still waiting for verification: the same board can give another result later.
   function drc(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
@@ -2670,8 +2695,10 @@ globalThis.WaffleRules = (() => {
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
       else{
         copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
-        if(copperReport.state==="pending"||copperReport.state==="unknown")
+        if(copperReport.state==="pending"||copperReport.state==="unknown"){
+          stats.copperPending=copperReport.state;
           notes.push("Modified Polygon checks are waiting for copper verification.");
+        }
         const changed=new Set(copperReport.stale);
         for(const i of doc.items)if(i.kind==="polygon"&&!i.cutout&&i.points?.length){
           const r=R.first("modifiedPolygon",{id:i.id,item:i,kind:"polygon",polygon:i.name||"",net:i.net||"",layer:i.layer,at:i.points[0],box:A.bounds(i.points)});
@@ -2778,7 +2805,7 @@ globalThis.WaffleRules = (() => {
     }
     const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
-    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
+    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets,coverlayLeft:options.coverlayLeft});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     const flexNotes=notes.slice(flexFrom);
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
@@ -2789,7 +2816,7 @@ globalThis.WaffleRules = (() => {
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
         const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
-        else if(checked.state!=="current")notes.push("Thermal relief checks are waiting for copper verification.");
+        else if(checked.state!=="current"){stats.copperPending=checked.state;notes.push("Thermal relief checks are waiting for copper verification.");}
         else{
           // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
@@ -3488,7 +3515,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,

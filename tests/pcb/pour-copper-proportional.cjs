@@ -349,6 +349,21 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
   } finally { globalThis.WafflePref = pref; U.reset(); }
 });
+// The copper of a board, or a drawing, that a step took away counts while the history alone holds it; a replaced
+// drawing that kept its regions holds none of its own.
+await test("the Undo budget counts the copper of a deleted board", async () => {
+  if (!engine) return;
+  try {
+    const rings = Array.from({length: 200}, (_, k) => [[k, 0], [k + .5, 0], [k + .5, .5], [k, .5]]);
+    const board = (id, layer) => ({id, kind: "pcb", items: [], pcbDrawing: {annotations: {}, pours: [C.regionLike(null, rings, layer, "GND", {polygon: id, links: []})]}});
+    const p = A.project("Boards"); p.documents = [board("kept", "Top"), board("gone", "Bottom")];
+    const size = C.copperBytes(C.copperOf(p.documents[1].pcbDrawing.pours[0])), ed = editor(p);
+    const counts = (n, what) => { U.sync(ed.project); assert.equal(U.copperBytes(), n, what); assert.equal(U.copperBytes(true), n, what + ", counted again"); };
+    ed.edit(() => { const d = ed.project.documents[0]; d.pcbDrawing = {...d.pcbDrawing, note: 1}; }); counts(0, "a drawing replaced that kept its copper");
+    ed.edit(() => { ed.project.documents.pop(); }); counts(size, "a board deleted");
+    ed.go(-1); counts(0, "the board back"); ed.go(1); counts(size, "deleted again");
+  } finally { U.reset(); }
+});
 // (i2) The copper account the store keeps for its log (an edit adds its own records' runs, an Undo or a
 // trim takes the leaving records' out) equals a count from every retained record, over seeded random
 // edits, Undo, Redo, alternate branches and budget trims, with islands that share runs between records.

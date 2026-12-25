@@ -586,7 +586,7 @@ globalThis.WaffleViaStack = (() => {
     const list = [...keep];
     for (const p of recommendedPairs(doc, defs, c)) if (p.kind !== "through" && !list.some(q => q.from === p.from && q.to === p.to)) list.push({from:p.from, to:p.to});
     stack.drillPairs = list;
-    doc.stackup = S.normalize ? S.normalize(stack) : stack;
+    doc.stackup = S.keepSaved(S.normalize(stack), doc.stackup);
     return doc.stackup.drillPairs;
   }
   // Spans the router may use: the stack's defined pairs when it stores any beyond through,

@@ -9,6 +9,8 @@ globalThis.WaffleLayers = (() => {
   const copperIndices=new Map([["Top",0],["Bottom",127]]);
   for(let i=1;i<=126;i++)copperIndices.set("Inner "+i,i);
   const index=layer=>copperIndices.get(layer)??-1;
+  // The file name extension of a copper layer's Gerber file, as Altium Designer writes it.
+  const copperExtension=layer=>layer==="Top"?"GTL":layer==="Bottom"?"GBL":"G"+index(layer);
   function name(layer){
     if(names[layer])return names[layer];
     const mid=index(layer);
@@ -339,7 +341,7 @@ globalThis.WaffleLayers = (() => {
   const partialSpan=p=>index(p.fromLayer)>=0 && index(p.toLayer)>=0 && !throughSpan(p);
   // (Text on the Keep-Out Layer is text: it keeps nothing out.)
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
-  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
+  return Object.freeze({index,copperExtension,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
     padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,onLayer,throughSpan,partialSpan,isKeepout});
 })();
