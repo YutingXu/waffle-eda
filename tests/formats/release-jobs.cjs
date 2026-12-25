@@ -47,6 +47,9 @@ function design() {
   WaffleProjectRules.edit(p, book => { book.list.push(rule("creepage"), rule("componentClearance", {gap: .3, vertical: .3})); });
   return {p, b};
 }
+// What the user reads when a worker does not start, and the area that its time is recorded under.
+assert.deepEqual(["check", "package", "preview", "freeze"].map(id => WaffleJobs.wordsOf("release." + id)),
+  ["check", "release", "preview", "release"].map(name => ({name, record: "manufacturing"})));
 const raw = x => x.drc[0][1].all;
 // Everything but how long it took, how many 3D meshes were at hand from the check before (meshBuilds), and the undo
 // store, which a worker has and this process does not.

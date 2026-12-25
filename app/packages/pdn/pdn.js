@@ -1934,9 +1934,9 @@ globalThis.WafflePDN = (() => {
   // The solver and the runs, for a page's workers (WaffleJobHost) and for here and now (MCP, tests).
   const J = globalThis.WaffleJobs;
   J.work({id: "pdn.solve", owner: "pdn", compute: core.compute});
-  J.kind({id: "pdn.rail", owner: "pdn", worker, run: ({doc, defs, net, setup, opts}) => solveRail(planRail(doc, defs, net, setup, opts))});
+  J.kind({id: "pdn.rail", owner: "pdn", name: "analysis", record: "analysis", worker, run: ({doc, defs, net, setup, opts}) => solveRail(planRail(doc, defs, net, setup, opts))});
   // Multi-stage analysis across all enabled rails of the setup: upstream currents and shared grounds.
-  J.kind({id: "pdn.system", owner: "pdn", worker, run: ({doc, defs, setup, opts}) => solveSystem(prepareSystem(doc, defs, setup, opts))});
+  J.kind({id: "pdn.system", owner: "pdn", name: "analysis", record: "analysis", worker, run: ({doc, defs, setup, opts}) => solveSystem(prepareSystem(doc, defs, setup, opts))});
   const analyze = (doc, defs, net, setup, opts) => J.runNow("pdn.rail", {doc, defs, net, setup, opts});
   const analyzeSystem = (doc, defs, setup, opts) => J.runNow("pdn.system", {doc, defs, setup, opts});
 

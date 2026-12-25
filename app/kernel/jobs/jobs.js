@@ -5,8 +5,9 @@ if (!globalThis.WaffleTrace && typeof require === "function") require("../trace/
 // This file decides and does nothing itself: it names no timer, promise, worker or part of the page.
 //
 //   work({id, owner, compute})      compute(input, onProgress) -> value: pure, the same function in a worker and here
-//   kind({id, owner, run, worker})  run(input) is a generator; worker is {source() -> text, file}, the one worker that
-//                                   answers every work the body asks for
+//   kind({id, owner, run, worker, name, record})  run(input) is a generator; worker is {source() -> text, file}, the one
+//                                   worker that answers every work the body asks for. name: what the user calls the job
+//                                   ("analysis"), for its driver's messages; record: the area its time is recorded under
 // The body yields {work, input}, which returns the value or throws the solver's own error, or {progress}: its own
 // object, where done and total count solves. It never yields a promise. It reads the board and everything else that
 // an edit can change before its first request, because the page edits on while a worker solves.
@@ -123,5 +124,5 @@ globalThis.WaffleJobs = (() => {
     return act.value;
   }
   return Object.freeze({work: def => register(works, def), kind: def => register(kinds, def), workerOf: kindId => find(kinds, kindId).worker,
-    start, cancel, progress, answer, lost, fail: abort, runNow});
+    wordsOf(kindId) { const {name, record} = find(kinds, kindId); return {name, record}; }, start, cancel, progress, answer, lost, fail: abort, runNow});
 })();

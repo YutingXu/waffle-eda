@@ -989,7 +989,7 @@ globalThis.WaffleThermal = (() => {
   const J = globalThis.WaffleJobs;
   J.work({id: "thermal.solve", owner: "thermal", compute: (j, progress) => core().compute(j, progress)});
   // The worker of a map solves the PDN too.
-  J.kind({id: "thermal.map", owner: "thermal", run: mapRun, worker: Object.freeze({
+  J.kind({id: "thermal.map", owner: "thermal", name: "analysis", record: "analysis", run: mapRun, worker: Object.freeze({
     source: () => ['"use strict";', WaffleCopperSolver.coreFactory, WafflePDN.coreFactory, WaffleThermalCore, WaffleCopperSolver.serve,
       'const raster = WaffleCopperRasterCore();\nWaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore(raster)});'].join("\n"),
     file: "packages/thermal/thermal-worker.js"})});

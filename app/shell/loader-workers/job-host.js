@@ -14,7 +14,8 @@
 globalThis.WaffleJobHost = (() => {
   const J = globalThis.WaffleJobs, T = globalThis.WaffleTrace;
   const SECOND_WAY = 4000, GIVE_UP = 15000; // ms: when to try the packaged file beside a silent start, and when to stop waiting
-  const NOT_STARTED = "The background worker did not start.", STOPPED = "The background worker stopped twice.";
+  const workerOf = run => "The background worker for this " + run.words.name;
+  const notStarted = run => workerOf(run) + " did not start.", stoppedTwice = run => workerOf(run) + " stopped twice.";
   const runs = new Map();
 
   function end(worker) {
@@ -40,7 +41,7 @@ globalThis.WaffleJobHost = (() => {
     const {source, file} = J.workerOf(run.kind);
     run.ways = [() => WaffleWorkerPool.blobWorker(source()), () => WaffleWorkerPool.script(file)];
     run.timer = setTimeout(() => {
-      run.timer = setTimeout(() => fail(run, NOT_STARTED), GIVE_UP - SECOND_WAY);
+      run.timer = setTimeout(() => fail(run, notStarted(run)), GIVE_UP - SECOND_WAY);
       startNext(run);
     }, SECOND_WAY);
     startNext(run);
@@ -49,7 +50,7 @@ globalThis.WaffleJobHost = (() => {
   function startNext(run) {
     let worker = null;
     while (!worker && run.ways.length) try { worker = run.ways.shift()(); } catch { /* silent: probe, this way is blocked here */ }
-    if (!worker) { if (!run.workers.size) fail(run, NOT_STARTED); return; }
+    if (!worker) { if (!run.workers.size) fail(run, notStarted(run)); return; }
     T.count(run.id, "worker");
     adopt(run, worker);
   }
@@ -60,7 +61,7 @@ globalThis.WaffleJobHost = (() => {
     worker.onerror = event => { event.preventDefault?.(); broken(run, worker); };
   }
   function broken(run, worker) {
-    if (run.ready) { fail(run, STOPPED); return; }
+    if (run.ready) { fail(run, stoppedTwice(run)); return; }
     run.workers.delete(worker); end(worker);
     startNext(run);
   }
@@ -95,7 +96,7 @@ globalThis.WaffleJobHost = (() => {
     const {id, work, input} = run.request;
     run.waits = true;
     try { run.ready.postMessage({type: "solve", id, work, job: input}); }
-    catch (error) { fail(run, "The work could not be sent to its background worker: " + error.message); }
+    catch (error) { fail(run, "The " + run.words.name + " could not be sent to its background worker: " + error.message); }
   }
   // Does what the table decided.
   function follow(run, act) {
@@ -114,8 +115,8 @@ globalThis.WaffleJobHost = (() => {
   function run(kind, input, options) { return begin(kind, input, options, null); }
   function begin(kind, input, options, session) {
     // Null unless someone records performance.
-    const span = WaffleDiagnostics.performance?.queue("analysis", "compute");
-    const run = {id: 0, kind, span, session, workers: new Set(), ready: null, waits: false, parts: null, took: 0, ways: [], timer: 0, request: null, progress: null, watching: new Set()};
+    const words = J.wordsOf(kind), span = WaffleDiagnostics.performance?.queue(words.record, "compute");
+    const run = {id: 0, kind, words, span, session, workers: new Set(), ready: null, waits: false, parts: null, took: 0, ways: [], timer: 0, request: null, progress: null, watching: new Set()};
     const done = new Promise((resolve, reject) => { run.resolve = resolve; run.reject = reject; });
     const act = J.start(kind, input, options);
     run.id = act.id; runs.set(run.id, run);

@@ -41,7 +41,7 @@ function* body(list) {
   }
   return out;
 }
-const kind = (id, blob, file = "none.js") => J.kind({id, owner: "test", run: body, worker: {source: () => SOURCES[typeof blob === "function" ? blob() : blob], file}});
+const kind = (id, blob, file = "none.js") => J.kind({id, owner: "test", name: id === "told" ? "release" : "analysis", record: id === "told" ? "manufacturing" : "analysis", run: body, worker: {source: () => SOURCES[typeof blob === "function" ? blob() : blob], file}});
 kind("good", "good"); kind("slow", "slow"); kind("told", "told"); kind("dies twice", "dies"); kind("rubbish twice", "rubbish"); kind("nothing starts", "throws");
 for (const name of ["dies", "rubbish", "empty", "stranger"]) kind(name + " once", () => ONCE.pop() || "good");
 // The packaged file here is the real solver file; its cores answer only their own works, so "add" is an error reply.
@@ -87,13 +87,17 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
   }
   for (const fault of ["dies", "rubbish"]) {
     const from = page.started.length;
-    assert.deepEqual(await settled(H.run(fault + " twice", [1, 2, 3])), {error: "The background worker stopped twice.", cancelled: false}, "a tolerant body cannot finish without the lost part");
+    assert.deepEqual(await settled(H.run(fault + " twice", [1, 2, 3])), {error: "The background worker for this analysis stopped twice.", cancelled: false}, "a tolerant body cannot finish without the lost part");
     assert.equal(page.started.length - from, 2); quiet(fault + " twice");
   }
   {
     const from = page.started.length, a = H.run("good", [() => 0]);
-    assert.match((await settled(a)).error, /^The work could not be sent to its background worker: .*could not be cloned/, "an input that cannot be sent is not a failed solve");
-    assert.equal(page.started.length - from, 2); quiet("not cloned");
+    assert.match((await settled(a)).error, /^The analysis could not be sent to its background worker: .*could not be cloned/, "an input that cannot be sent is not a failed solve");
+    assert.equal(page.started.length - from, 2);
+    // A kind of another name says and records that name.
+    const at = spans.length;
+    assert.match((await settled(H.run("told", [() => 0]))).error, /^The release could not be sent to its background worker: /);
+    assert.equal(spans[at][0], "manufacturing compute"); quiet("not cloned");
   }
   for (const [name, starts] of [["silent", 2], ["throws", 2]]) {
     const from = page.started.length, a = H.run(name, [1, 2]), alive = [];
@@ -104,7 +108,7 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
   }
   for (const [name, starts] of [["nothing starts", 4], ["silent both ways", 4]]) {
     const from = page.started.length;
-    assert.deepEqual(await settled(H.run(name, [1])), {error: "The background worker did not start.", cancelled: false});
+    assert.deepEqual(await settled(H.run(name, [1])), {error: "The background worker for this analysis did not start.", cancelled: false});
     assert.equal(page.started.length - from, starts, name + ": both ways, twice"); quiet(name);
   }
   {
@@ -170,7 +174,7 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
     assert.deepEqual(Object.keys(refs).filter(name => refs[name].deref()), [], "kept after the end"); assert.equal(held.length, 2); quiet("memory");
   }
   refuse = () => true;
-  assert.equal((await settled(H.run("good", [1]))).error, "The background worker did not start."); quiet("blocked");
+  assert.equal((await settled(H.run("good", [1]))).error, "The background worker for this analysis did not start."); quiet("blocked");
   refuse = () => false;
   assert.deepEqual((await settled(H.run("good", [1]))).value, [2], "nothing is remembered as broken"); quiet("the end");
   await Promise.all(page.started.map(w => w.ended));

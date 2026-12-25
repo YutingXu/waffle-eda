@@ -136,6 +136,7 @@ globalThis.WaffleReleaseJobs = (() => {
   for (const id of Object.keys(works)) J.work({id, owner: "release", compute: works[id]});
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
     source: () => (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource});
-  for (const id of Object.keys(works)) J.kind({id, owner: "release", worker, run: function* (input) { return yield {work: id, input}; }});
+  const names = {"release.check": "check", "release.preview": "preview"};
+  for (const id of Object.keys(works)) J.kind({id, owner: "release", name: names[id] || "release", record: "manufacturing", worker, run: function* (input) { return yield {work: id, input}; }});
   return Object.freeze({design, cut, place, take, project, compute, same});
 })();
