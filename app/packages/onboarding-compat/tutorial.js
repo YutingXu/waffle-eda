@@ -540,7 +540,7 @@ globalThis.WaffleTutorial = (() => {
     const live = el("div", "visually-hidden"); live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite"); live.setAttribute("aria-atomic", "true");
     const body = el("div", "tut-body");
     card.append(body, live);
-    card.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); d.getElementById("canvas")?.focus(); } });
+    card.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); WaffleShell.focusEditor(); } });
     if (pane) { globalThis.WaffleWorkbench?.revealPanel?.("properties"); pane.querySelector(".pane-heading")?.after(card) ?? pane.prepend(card); }
     else d.body.append(card);
     let watched = null;
@@ -627,7 +627,7 @@ globalThis.WaffleTutorial = (() => {
     const tools = el("div", "tut-tools");
     const fold = btn(ui.collapsed ? "+" : "–", () => { ui.collapsed = !ui.collapsed; render(true); }, "tut-icon"); fold.dataset.tut = "fold";
     fold.setAttribute("aria-label", t(ui.collapsed ? "card.expand" : "card.collapse")); fold.setAttribute("aria-expanded", String(!ui.collapsed)); fold.title = fold.getAttribute("aria-label");
-    const x = btn(null, () => { c.close(); host.info?.(t("exit.confirm")); doc().getElementById("canvas")?.focus(); }, "tut-icon tut-close"); x.dataset.tut = "close";
+    const x = btn(null, () => { c.close(); host.info?.(t("exit.confirm")); WaffleShell.focusEditor(); }, "tut-icon tut-close"); x.dataset.tut = "close";
     x.setAttribute("aria-label", t("card.exit")); x.title = t("card.exit");
     tools.append(fold, x); head.append(h, tools); body.append(head);
     if (c.status === "intro") renderIntro(body);

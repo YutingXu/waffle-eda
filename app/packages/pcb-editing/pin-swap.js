@@ -653,12 +653,10 @@ globalThis.WafflePinSwap = (() => {
     ctx.restore();
   }
   // Automatic net/pin optimiser: a tool with the proposed swaps and a live preview on the board.
-  async function openOptimiser() {
+  function openOptimiser() {
     const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return null; }
     // The swaps apply to this board even while another document is in front.
     const cmd = WaffleProjectSession.command(host, {document: false});
-    const K = await WaffleLazy.need("WaffleUIKit");
-    if (!cmd.isCurrent()) return null;
     const sel = host.selection().filter(id => d.items.some(i => i.id === id && i.kind === "part"));
     const run = (routed) => optimise(d, host.defs(), {parts: sel.length ? sel : null, includeRouted: routed});
     return WaffleShell.openTool({
@@ -672,6 +670,7 @@ globalThis.WafflePinSwap = (() => {
       minSize: {w: 320, h: 260},
       rememberPosition: true,
       build(sctx) {
+        const K = globalThis.WaffleUIKit;
         const intro = K.el("p", null, (sel.length ? sel.length + " selected component" + (sel.length === 1 ? "" : "s") : "All components") + " · equivalent pins (Swap groups) and gates. Red: airwires now; green: after the swap.");
         const routed = K.checkbox("Include routed pads (their tracks are unrouted)", {onChange: paint}), routedBox = routed.querySelector("input");
         const results = K.el("div"), status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");

@@ -192,7 +192,8 @@ globalThis.WaffleContextMenu = (() => {
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
       ["Show in messages", "messages", {run:ctx => {
-        const show = () => {if (ctx.isCurrent() && !globalThis.WaffleMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
+        const at = ctx.host.messageContext?.();
+        const show = () => {if (ctx.isCurrent() && !globalThis.WaffleMessages?.revealProblem?.(ctx.marker, at)) ctx.host.act("messages");};
         const L = globalThis.WaffleLazy;
         if (globalThis.WaffleMessages || !L?.need) show(); else L.need("WaffleMessages").then(show, e => ctx.host.info?.(e.message));
       }}],
@@ -243,11 +244,11 @@ globalThis.WaffleContextMenu = (() => {
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
   }
   function runPourOp(ctx, action) {
-    const targetId = ctx.item?.id || null;
+    const targetId = ctx.item?.id || null, focusMoved = ctx.host.watchFocus();
     const go = () => {
       if (!ctx.isCurrent()) return;
       globalThis.WafflePCBDrawUI?.setContextTarget?.(targetId);
-      ctx.host.act(action);
+      ctx.host.afterWait(focusMoved, () => ctx.host.act(action));
     };
     const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);
     if (mods && !L.has(mods)) L.need(mods).then(go, err => ctx.host.info(err.message));
@@ -274,19 +275,18 @@ globalThis.WaffleContextMenu = (() => {
     } catch { return null; }
   }
   async function signalsPanel(ctx, fn, name = "WaffleSignalsPanel") {
-    const L = globalThis.WaffleLazy;
+    const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     if (!globalThis[name] && L?.modules?.().includes(name)) await L.need(name);
     if (!ctx.isCurrent()) return;
     const P = globalThis[name];
-    if (!P) { ctx.host.act("signals-panel"); return; }
-    fn(P);
+    ctx.host.afterWait(focusMoved, () => P ? fn(P) : ctx.host.act("signals-panel"));
   }
   // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
   const SIGNALS = [{fields:["signals"]}];
   function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
   // Rules and Constraints Editor (rules-editor.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
-    const L = globalThis.WaffleLazy, i = ctx.item;
+    const L = globalThis.WaffleLazy, i = ctx.item, focusMoved = ctx.host.watchFocus();
     // rulesFor stages a one-shot subject. Finish loading its consumer before staging it.
     if (L?.modules?.().includes("WaffleRulesEditor")) {
       const modules = [...(L.forAction?.("rules", ctx.kind) || ["WaffleRulesEditor"]), "WaffleEditorWorkflows", "WaffleUIKit"];
@@ -295,17 +295,17 @@ globalThis.WaffleContextMenu = (() => {
     if (!ctx.isCurrent()) return;
     const component = i?.kind === "part" ? i.ref || undefined : undefined;
     globalThis.WaffleRulesEditor?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
-    ctx.host.act("rules");
+    ctx.host.afterWait(focusMoved, () => ctx.host.act("rules"));
   }
   async function filterByThis(ctx) {
-    const L = globalThis.WaffleLazy;
+    const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     if (!globalThis.WaffleQueryView && L?.modules?.().includes("WaffleQueryView")) await L.need("WaffleQueryView");
     if (!ctx.isCurrent()) return;
     const Q = globalThis.WaffleQuery, V = globalThis.WaffleQueryView;
     if (!Q?.fromItem || !V) {ctx.host.act("query-panel"); return;}
     const project=ctx.host.project();
     const text = Q.fromItem(ctx.doc, ctx.item, {project, defs:ctx.defs});
-    V.toggle(true);
+    ctx.host.afterWait(focusMoved, () => V.toggle(true));
     if (!text) return;
     const r=await V.applyIndexed(text);
     if (!ctx.isCurrent()) return;

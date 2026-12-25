@@ -104,7 +104,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   const keymap = globalThis.WaffleKeymap;
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
-    const bindings = [{key: "Mod+S", when: "", index: 0}];
+    const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
     const added = [];
     const api = {
       ...keymap,
@@ -112,7 +112,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
       table: () => ({byCommand: new Map([["save", bindings]])}),
       commands: () => [{id: "save", title: "Save", category: "File", when: ""}],
       kinds: () => ({schematic: true, pcb: true}), describeWhen: w => w || "",
-      replaceBinding: (id, i, text) => added.push(text),
+      replaceBinding: (id, row, text) => { assert.deepEqual(row, bindings[0].row, "the edit names the stored binding"); return added.push(text); },
       addBinding: (id, text) => added.push(text), removeBinding() {}, setWhen() {}, resetCommand() {}, onChange: () => () => {},
       importJSON: () => [], exportJSON: () => "{}"};
     const I = {setOpen() {}, presetName: () => "atrium", presetTitle: () => "Waffle", userCount: () => 0,
@@ -147,6 +147,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 async function importDXF() {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const f of ["model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
+  globalThis.WaffleNavHost = {watchFocus: () => () => false};
   const registered = new Map();
   globalThis.WaffleDock = {
     registerTool(spec) { registered.set(spec.id, spec); body.append(spec.element); spec.onHostChange?.({host: "float", tabbed: false, width: spec.defaultSize?.w || 560}); },
@@ -197,6 +198,7 @@ async function importDXF() {
   assert.ok(names.includes("Mechanical") && names.includes("Top Overlay") && names.includes("Mechanical 7"), "the picker offers the board's own layers: " + names.join(", "));
   assert.ok(layer.children.some(o => o.value === "Mechanical" && o.textContent === "Mechanical 1"), "it stores a layer's key and shows its name");
   handle.close();
+  delete globalThis.WaffleNavHost;
 }
 
 // These owners do work directly or through dedicated clients. Exercise the same
@@ -273,7 +275,7 @@ function dfaViolationRow() {
   const rules = WaffleRules.create(); rules.list.push(WaffleDFA.defaultRule()); WaffleRules.store(board, project, rules);
   const calls = [];
   const navHost = globalThis.WaffleNavHost;
-  globalThis.WaffleNavHost = {project: () => project, doc: () => project.documents[0], activeProjectId: () => "p", session: () => ({id: "p", project, projectEpoch: 1}), defs: () => new Map([[chip.id, chip]]), revision: () => 0, units: () => "mm", on: () => () => {},
+  globalThis.WaffleNavHost = {project: () => project, watchFocus: () => () => false, doc: () => project.documents[0], activeProjectId: () => "p", session: () => ({id: "p", project, projectEpoch: 1}), defs: () => new Map([[chip.id, chip]]), revision: () => 0, units: () => "mm", on: () => () => {},
     currentId: () => "sheet", selectDocument: id => calls.push(["document", id]), select: (ids, id) => calls.push(["select", ids, id]), centerOn: at => calls.push(["center", at])};
   try {
     const d = WaffleConstraintsView.open({project, doc: board, defs: new Map([[chip.id, chip]])});

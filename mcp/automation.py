@@ -143,6 +143,15 @@ STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "thermal
 # The checks a pipeline reports under verification, each with the count of its blocking findings (errors).
 CHECK_ERRORS = {"run_drc": lambda r: sum(r["by_check"].values()), "run_erc": lambda r: r["counts"]["Fatal"] + r["counts"]["Error"],
                 "dfm_check": lambda r: r["errors"], "check": lambda r: r["counts"]["fatal"] + r["counts"]["error"]}
+
+
+def unfilled_pours(args, result):
+    """The reason a step whose job is to fill copper has failed. (via_fence and replicate_layout pour as a side effect:
+    their reply names the pours, and the pipeline goes on.)"""
+    lists = [name for name in ("failed", "blocked") if result.get(name)]
+    return lists and "Some pours were not filled; its result lists them under %s." % " and ".join(lists)
+
+
 # Steps whose own result says the step did not do its work, with the reason. A pipeline runs no step after one:
 # no later step checks or exports a design the step was meant to change. The step's result is the direct call's.
 STEP_FAILURES = {
@@ -150,7 +159,8 @@ STEP_FAILURES = {
     "update_pcb": lambda a, r: not a.get("dry_run") and not r["valid"] and "The update was not applied in full; its result has the error, the rows and component_review.",
     "import_netlist": lambda a, r: r["eco"] is not None and not r["eco"]["valid"] and "The board update after the import was not applied in full; its eco result has the counts and issues.",
     "edit_generic_part": lambda a, r: r.get("refused") and "The edit was refused; its result says why.",
-    "pour_polygons": lambda a, r: r.get("failed") and "Some polygons were not poured; its result lists them under failed.",
+    "pour_polygons": unfilled_pours,
+    "propose_planes": unfilled_pours,
     "create_footprint": lambda a, r: "batch" in r and r["failed"] and "Some footprints of the batch were not created; its result has each row.",
 }
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
@@ -1387,7 +1397,8 @@ class Automation:
         tool("pipeline", "Run several tools in one engine session on one copy of the project, e.g. annotate, pour_polygons, run_drc, generate_fabrication. "
              "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first step that raises an error without changing anything. "
              "A step that reports its own failure (a script that throws, an update_pcb or import_netlist board update not applied in full, a refused edit_generic_part, "
-             "failed pours or batch footprints) ends the pipeline too: it keeps its result and is named in failed_step {step, tool, reason, skipped}, "
+             "a pour_polygons or propose_planes whose result lists pours under failed or blocked, failed batch footprints) ends the pipeline too: "
+             "it keeps its result and is named in failed_step {step, tool, reason, skipped}, "
              "executed is false and nothing was changed. A pipeline of that one step ends as the direct call does. "
              "A check that finds problems is no error: verification {ran, passed, errors, by_check} gives the last run_drc, run_erc, dfm_check and check, "
              "with run_drc's introduced and resolved findings against the saved project (or a comparison note why there are none); "

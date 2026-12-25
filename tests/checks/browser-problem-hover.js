@@ -4,7 +4,7 @@
 // (title, one line, the objects; every problem of a stacked marker). It never covers the marker or its
 // objects, never takes the focus, never shows during a drag or another tool, and closes on pointer
 // leave, pan, zoom, Escape and a press elsewhere. On touch, a tap on a marker shows it.
-// Run: node tests/integration-browser.cjs --problem-hover-only [--snapshot DIR]
+// Run: node tests/integration-browser.cjs --step browser-problem-hover [--snapshot DIR]
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

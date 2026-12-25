@@ -4,7 +4,7 @@
 // board rules and Board Shape rows, and the panel's own tabs, counters and chips, all in the UI font
 // (--font-ui) at the library sizes, with no monospace anywhere. A message row has the same font for its
 // message and the same font for its details whatever produced it. Run standalone or with
-// integration-browser.cjs --messages-fonts-only.
+// integration-browser.cjs --step browser-messages-fonts.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");

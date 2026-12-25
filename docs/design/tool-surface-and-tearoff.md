@@ -96,6 +96,7 @@ const handle = await WaffleShell.openTool({
     // ctx.hostState()               -> { host, tabbed, width }
     return contentEl;                // Element or { content, footer }
   },
+  focus(args) {},                     // optional: gives the keyboard to the tool's own field on every open
   onReuse(ctx, args) {},              // the open instance's hook, called with a second open's args;
                                       // return false to have the surface rebuild in place from that open's spec
   onHostChange(state) {},             // called when moving between float / dock / window
@@ -107,7 +108,7 @@ const handle = await WaffleShell.openTool({
 handle.id;
 handle.root;                          // <section class="ui-tool-surface">
 handle.isOpen();
-handle.reveal();                      // focus / bring to front (including OS window)
+handle.reveal(focus = true);          // focus / bring to front (including OS window)
 handle.dock(area = "right");          // dock into WaffleDock area
 handle.float(rect);                   // float inside main viewport
 handle.detach(bounds);                // pop out into OS window (Phase 3/4)
@@ -124,7 +125,7 @@ A dialog blocked the editor; a tool does not. These rules keep a tool honest abo
 - **Another project or draft closes every tool.** Every spec passes `isCurrent`, the predicate its own writes check (usually `WaffleProjectSession.command(host, {live: true}).isCurrent`). The surface opens nothing when it is false, and closes the tool on `replace` without `sameProject` and on any `change` after which it is false: the tool was built for the old design.
 - **Keys stay in the tool.** The editor treats a key typed inside `.ui-tool-surface` as it treats one typed inside a dialog: Delete, arrow nudges, single-letter tool shortcuts and the design clipboard do not run. Undo and redo are forwarded from a torn-off window.
 - **Scope hides, it does not close.** A `scope: "pcb"` tool is hidden on a schematic and comes back with the board. Applying a layout while it is hidden keeps its place.
-- **Focus.** Closing a tool that held the focus returns the keyboard to the editor. Escape in a field of a floating tool leaves the field and keeps focus in the tool, so a second Escape closes it.
+- **Focus.** A tool takes the keyboard when it opens, unless the user has moved it since asking: `openTool` takes the editor's `watchFocus()` as it is called, so call it as the command starts, or take `watchFocus()` then and pass the answer as `focusMoved`. Closing a tool that held the focus returns the keyboard to the editor. Escape in a field of a floating tool leaves the field and keeps focus in the tool, so a second Escape closes it.
 
 ### 2. Extensions in `app/shell/workbench/dock.js` & `app/shell/workbench/dock.css`
 

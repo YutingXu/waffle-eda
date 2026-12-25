@@ -516,11 +516,12 @@ globalThis.WaffleDRCView = (() => {
     const request = manual = {doc:d, stays};
     const active = () => manual === request && stays();
     const panel = () => globalThis.WaffleMessages;
-    const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(
-      {...owner.messageContext?.(), info:owner.info}, {title:"Design Rule Check · " + d.name +
+    const at = {...owner.messageContext?.(), info:owner.info};
+    if (ctx.focusMoved) at.focusMoved = ctx.focusMoved;
+    const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(at, {title:"Design Rule Check · " + d.name +
         ((name) => name ? " · rule set " + name : "")(globalThis.WaffleRuleSets?.label(project, d)),
         group:"DRC", detail:true, messages, status, focus, preserve:!focus,
-        rerun:() => run(ctx), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
+        rerun:() => run({checkMode:ctx.checkMode}), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
         options:() => owner.act("rules"), optionsLabel:"Rules…", optionsTitle:"Open the design rules", actions, onActivate});
     const finish = (error = null) => {
       if (manual !== request) return null;

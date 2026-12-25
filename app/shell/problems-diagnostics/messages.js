@@ -916,6 +916,8 @@ globalThis.WaffleMessages = (() => {
     try {if (await (ctx?.exportFile || globalThis.WaffleIO?.exportFile)?.(name, text)) ctx?.info?.("Exported " + name);}
     catch (error) {ctx?.info?.(error.message);}
   }
+  // ctx.focusMoved: of the command that asked, when it had steps of its own to wait for (messageContext).
+  const focusMoved = ctx => !!(ctx?.focusMoved || globalThis.WaffleNavHost?.focusMoved)?.();
   function show(ctx, {title, group = "Messages", messages:list = [], rerun = null, options = null, rerunLabel = "Recompile", rerunTitle = "Compile the project again",
     optionsLabel = "Options…", optionsTitle = "Error reporting options", actions = [], onChoose = null, onActivate = null, focus = true, detail = false, status = null, preserve = false} = {}) {
     if (ctx) state.ctx = ctx;
@@ -937,7 +939,7 @@ globalThis.WaffleMessages = (() => {
     }
     render();
     if (focus) {
-      const focusList = () => {if (!panel.hidden) ui.grid.focus({preventScroll:true});};
+      const moved = focusMoved(ctx), focusList = () => {if (!moved && !panel.hidden) ui.grid.focus({preventScroll:true});};
       focusList();
       // A registered tab can be open behind another panel or in a collapsed dock.
       if (document.activeElement !== ui.grid && globalThis.WaffleDock?.reveal("messages")) queueMicrotask(focusList);
@@ -960,6 +962,7 @@ globalThis.WaffleMessages = (() => {
   // middle of the list, selected and, with focus (the default), holding the keyboard focus. False if none.
   function reveal(test, {ctx = null, focus = true} = {}) {
     if (ctx) state.ctx = ctx;
+    focus &&= !focusMoved(ctx);
     const pass = x => {try {return !!test(x);} catch {return false;}};
     const cleared = [];
     let m = null, view = null;
@@ -1039,7 +1042,7 @@ globalThis.WaffleMessages = (() => {
     if (!panel) build();
     panel.hidden = false;
     if (o.view === "problems" || o.view === "log") setView(o.view); else render();
-    ui.grid.focus({preventScroll:true});
+    if (!focusMoved(ctx)) ui.grid.focus({preventScroll:true});
   }
   function hide() {
     if (!panel) return;
