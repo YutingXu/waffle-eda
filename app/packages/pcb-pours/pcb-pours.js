@@ -390,7 +390,7 @@ globalThis.WafflePCBPours=(()=>{
   // work changes names and rules that a signature reads, but no copper: the boards whose signature held before it are
   // signed again after it, once for a work within another. verified: boards known to hold, not signed yet.
   let resigning=false;
-  function keepSigned(boards,library,work,{project,verified}={}){
+  function keepSigned(boards,library,work,{project=undefined,verified=null}={}){
     if(resigning)return work();
     const defs=()=>new Map(library.map(d=>[d.id,d])),now=defs(),held=boards.filter(d=>d.kind==="pcb"&&(verified?.has(d)||matchesSignature(d,now,project)));
     resigning=true;

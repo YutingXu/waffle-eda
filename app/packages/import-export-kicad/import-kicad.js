@@ -2523,7 +2523,7 @@ globalThis.WaffleKiCadImport = (() => {
     }
   }
   // verified: takes the boards whose stored copper holds, for a caller that signs them itself.
-  function link(results, files = [], {verified} = {}) {
+  function link(results, files = [], {verified = null} = {}) {
     const project = results.find(r => r.kicadProject)?.kicadProject;
     const evidence = project && projectReports.get(project);
     const docs = results.flatMap(r => (r.documents || []).filter(d => /\.kicad_(sch|pcb)$/i.test(d.sourceName || "")));
