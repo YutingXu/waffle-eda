@@ -354,10 +354,16 @@ globalThis.WafflePDF = (() => {
       },
       outline(items) { tree = items; },
       bytes(o = {}) {
+        const work = api.writing(o);
+        for (;;) { const {done, value} = work.next(); if (done) return value; }
+      },
+      // The same with a stop after each page, for a caller that gives the browser a turn there.
+      *writing(o = {}) {
         const compress = o.compress !== false && info.compress !== false;
         const stamp=info.date instanceof Date ? "(D:"+info.date.toISOString().replace(/[-:T]/g,"").slice(0,14)+"Z)" : "";
         const res = {font: new Set(), gs: new Set(), img: new Map(), glyphs: new Map(), faces: new Map(), layers: new Map()};
-        const streams = pages.map(p => latin1(content(p, res)));
+        const streams = [];
+        for (const p of pages) { streams.push(latin1(content(p, res))); yield; }
         const objs = [];   // [number] -> string | {dict, data}
         const alloc = () => objs.push(null);
         const CAT = alloc(), PAGES = alloc(), RES = alloc(), INFO = alloc();
@@ -369,7 +375,7 @@ globalThis.WafflePDF = (() => {
           return {dict: dict + " /Length " + data.length, data};
         };
         let noteAppearance;
-        pages.forEach((p, i) => {
+        for (const [i, p] of pages.entries()) {
           const annots = p.annots.map(a => {
             const r = a.rect;
             if (a.contents) {
@@ -394,7 +400,8 @@ globalThis.WafflePDF = (() => {
           objs[ids[i][0] - 1] = "<< /Type /Page /Parent " + ref(PAGES) + " /MediaBox [0 0 " + N(p.w) + " " + N(p.h) + "] /Resources " + ref(RES) +
             " /Contents " + ref(ids[i][1]) + (annots.length ? " /Annots [" + annots.join(" ") + "]" : "") + " >>";
           objs[ids[i][1] - 1] = stream("<<", streams[i]);
-        });
+          yield;
+        }
         const fonts = [...res.font].sort().map(k => {
           const n = alloc();
           if (k === "M") objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,WaffleMathPDF.font(),res.math.glyphs);
