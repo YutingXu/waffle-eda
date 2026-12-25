@@ -123,10 +123,10 @@ globalThis.WaffleLibrarySources = (() => {
   // The file or folder that is one KiCad library: a .kicad_sym, a .kicad_symdir, or the folder of the footprints.
   const kicadLibraryPath = p => /\.kicad_mod$/i.test(p) || /\.kicad_symdir$/i.test(dirOf(p)) ? dirOf(p) : p;
   function tableAliases(files, root, report) {
-    const paths = new Set(), aliases = new Map();
+    const paths = new Set(), aliases = new Map(), tables = Object.entries(files).filter(([, file]) => file.kind === "kicad-table");
+    if (!tables.length) return () => undefined;
     for (const [p, file] of Object.entries(files)) if (file.kind === "kicad-sym" || file.kind === "kicad-mod") paths.add(kicadLibraryPath(p));
-    for (const [p, file] of Object.entries(files)) {
-      if (file.kind !== "kicad-table") continue;
+    for (const [p, file] of tables) {
       for (const {symbol, nickname, uri: source} of file.rows) {
         const uri = source.replace(/\\/g, "/"), variable = /^\$\{([^}]+)\}\//.exec(uri), rest = variable ? uri.slice(variable[0].length) : uri;
         const standard = variable && new RegExp("^KICAD[0-9]*_" + (symbol ? "SYMBOL" : "FOOTPRINT") + "_DIR$").test(variable[1]);
