@@ -356,6 +356,32 @@ Canvas probes check the scene at the end of the editor’s paint callback so an 
 
 The notebook probes check four on-screen formula results after paste and fill. They exercise Undo with the grid focused and again from the canvas after closing the table. A grid shortcut with no matching update during the one-second observation window is recorded as `no-result`. Percentiles use completed samples only.
 
+### Profiling one action
+
+`scripts/profile.cjs` runs actions in the real editor in headless Chrome. For each it prints what the action made happen as a tree, the page tasks that took long with the call path that held them, and what each worker did.
+
+```sh
+export NODE_PATH="$PWD/scripts/ci/node_modules"
+node scripts/profile.cjs sample move undo
+node scripts/profile.cjs dense move repour --over 50 --keep out/
+node scripts/profile.cjs path/to/Project.waffle release save
+```
+
+A project folder is copied first. `--keep` also writes Chrome's own trace with our spans added, for DevTools or Perfetto. Chrome puts the addresses of loaded files in it, so look before you share it. Run with `--help` for the other actions and options.
+
+A browser test uses the same profiler and can count instead of timing:
+
+```js
+const {profiler} = require("../../scripts/profile.cjs");
+const p = await profiler(page), run = await p.run("move a part", () => movePart());
+assert.equal(run.count("drc request"), 1, run.text);
+assert.deepEqual(run.blocks(100), [], run.text);
+```
+
+An action is over when no work is open and no check waits for its delay, and it has stayed so for 0.4 s. After 60 s the text names what is still open. `blocks(ms)` counts processor time in the app's own code, so waiting for a busy machine does not count.
+
+The tree is `WaffleTrace.tree()` of the recording described below. Work stands under the command, edit or check that asked for it. JavaScript cannot follow that through a promise, so work that starts after one can stand by itself. Inside a worker there are call paths but no spans.
+
 ### Recording component performance
 
 Open **Help › Troubleshooting › Frame monitor** and reproduce the operation. The monitor shows the five operations with the longest p95 times. **Crash diagnostics…** previews the shareable report. The latest capture stays in memory after the monitor closes and is replaced when the next capture starts. A browser test can acquire its own recording lease. Closing the monitor or completing a test releases only that caller’s lease.
@@ -407,7 +433,7 @@ Both projections use snapshot version 1. Each row has a fixed component and oper
 
 The recorder covers editor commands and follow-up work, solver and worker requests, 2D and 3D rendering, design and fabrication checks, routing and pours, library and notebook operations, history and collaboration, project storage, manufacturing, extensions and headless tools. A worker or native request measures elapsed time through the reply. A capture taken with Frame Monitor open also contains its latest two-second frame summary. Use native probes to attribute process CPU, driver work or display timing. The CLI and MCP default to the shareable projection and can return exact measurements for tests. [Headless performance diagnostics](mcp-and-cli.md#performance-diagnostics)
 
-When adding work, use its existing command, scheduler, worker or transaction boundary. A service with its own asynchronous result can call `WaffleDiagnostics.performance?.queue(component, operation)`, `start()`, optionally `ready()`, and `end(outcome)` where work actually changes state. For synchronous work, `span.run(fn, ...args)` preserves the return value and thrown errors. The recorder accepts only fixed component and operation names. Keep identifiers, arguments, paths, and error messages in their owning operation. The shared issue report contains count and duration ranges.
+When adding work, use its existing command, scheduler, worker or transaction boundary. A service with its own asynchronous result can call `WaffleDiagnostics.performance?.queue(component, operation, name)`, `start()`, optionally `ready()`, and `end(outcome)` where work actually changes state. For synchronous work, `span.run(fn, ...args)` preserves the return value and thrown errors. The recorder accepts only fixed component and operation names. The optional name appears only in the trace below and must be a constant from the code: a command id, a check, a phase. Keep identifiers, arguments, paths, and error messages in their owning operation. The shared issue report contains count and duration ranges.
 
 **Release** (`release.yml`):
 

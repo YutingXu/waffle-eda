@@ -1,0 +1,229 @@
+#!/usr/bin/env node
+"use strict";
+// What one action in the editor makes happen, what held the page, and what the workers did.
+//   node scripts/profile.cjs BOARD ACTION... [--over MS] [--keep DIR] [--app DIR]        (--help says more)
+// In a browser test, on a page with the editor open:
+//   const p = await profiler(page), run = await p.run("move a part", fn, arg);
+//   run.text            the trace as a tree, the blocks and the workers: the message of an assertion
+//   run.count("drc request")   how many spans of that owner, type and (when given) name; run.spans has them all
+//   run.blocks(100)     page tasks with more than 100 ms of processor time in the app's own code, so a busy machine
+//                       does not fail a test; each has the spans that filled it and its heaviest call path
+//   run.open            what had not ended when the time was up; run.value is what fn returned
+const {createReadStream, createWriteStream} = require("node:fs"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const {pipeline} = require("node:stream/promises"), {createGunzip, createGzip} = require("node:zlib");
+const {startTrace, readTrace, isTask} = require("./ci/interaction_trace.cjs");
+const HELP = `Usage: node scripts/profile.cjs BOARD ACTION... [options]
+BOARD    sample, dense (25,000 objects, live pours) or the path of a .waffle project, whose folder is copied first
+ACTION   open, move, delete, undo, drc, repour, release, save, or the id of any editor command, run in this order
+  --over MS    list page tasks with more than MS of processor time in our code (20)
+  --keep DIR   keep each action's Chrome trace with our spans added, for DevTools > Performance or Perfetto.
+               Chrome writes the addresses of loaded files into it, and with them folder names: look before you share it.
+  --app DIR    profile the app folder of another build
+Needs Chrome or Chromium (CHROME=path) and playwright-core (NODE_PATH=scripts/ci/node_modules).`;
+const BUILT = ["sample", "dense"], QUIET = 400, MOST = 60000, wanted = e => isTask(e) && e.dur >= 1000 || ["Profile", "ProfileChunk", "thread_name", "waffle.at"].includes(e.name);
+
+// ---- Chrome's trace -----------------------------------------------------------------------------
+// The processor samples of each thread: {pid, tid, nodes, samples: [[ts, µs, node id]]}.
+function threads(events) {
+  const streams = new Map();
+  for (const e of events.filter(e => e.name.startsWith("Profile")).sort((a, b) => a.ts - b.ts)) {
+    const key = e.pid + "/" + e.id, data = e.args.data;
+    if (e.name === "Profile") { streams.set(key, {pid: e.pid, tid: e.tid, at: data.startTime, nodes: new Map(), samples: []}); continue; }
+    const thread = streams.get(key);
+    if (!thread) continue;
+    for (const node of data.cpuProfile?.nodes || []) thread.nodes.set(node.id, node);
+    (data.cpuProfile?.samples || []).forEach((id, i) => { thread.at += data.timeDeltas[i]; thread.samples.push([thread.at, data.timeDeltas[i], id]); });
+  }
+  return [...streams.values()];
+}
+// The app's own code: its files and the workers it starts from memory, without the recorder.
+const ours = ({url}) => /^blob:|\/\/127\.0\.0\.1|\/app\//.test(url) && !/\/(trace|performance-diagnostics)\.js$/.test(url);
+const site = f => (f.functionName || "(anonymous)") + " " + (f.url.startsWith("blob:") ? "blob" : f.url.split("/").pop()) + ":" + (f.lineNumber + 1);
+// The processor time of the app's code between two moments, and the call path that holds at least half of it.
+function heaviest({nodes, samples}, from, to) {
+  const spent = new Map(), callees = new Map([["", new Set()]]);
+  let own = 0;
+  for (const [at, us, id] of samples) {
+    if (at < from || at > to) continue;
+    const calls = [];
+    for (let node = nodes.get(id); node; node = nodes.get(node.parent)) if (ours(node.callFrame)) calls.unshift(site(node.callFrame));
+    if (!calls.length) continue;
+    own += us;
+    let caller = "";
+    for (const call of new Set(calls)) {
+      spent.set(call, (spent.get(call) || 0) + us);
+      callees.get(caller).add(call); caller = call;
+      if (!callees.has(call)) callees.set(call, new Set());
+    }
+  }
+  const calls = [];
+  for (let call = ""; calls.length < 40; calls.push(call)) {
+    call = [...callees.get(call)].filter(c => !calls.includes(c)).sort((a, b) => spent.get(b) - spent.get(a))[0];
+    if (!call || spent.get(call) < own / 2) break;
+  }
+  return {own: own / 1000, path: calls.length > 5 ? [calls[0], "...", ...calls.slice(-4)] : calls};
+}
+// The page tasks since the action began, each with the spans whose steps filled it.
+function tasks(events, mark, samples, spans) {
+  const steps = spans.flatMap(span => span.steps ? span.long.map(([at, ms]) => ({span, at, to: at + ms}))
+    : span.ended && span.started ? [{span, at: span.started, to: span.ended, whole: true}] : []);
+  return events.filter(e => isTask(e) && e.pid === mark.pid && e.tid === mark.tid && e.ts >= mark.ts).map(e => {
+    const at = mark.at + (e.ts - mark.ts) / 1000, to = at + e.dur / 1000, {own, path} = heaviest(samples, e.ts, e.ts + e.dur);
+    // A span without steps may be waiting: it fills the task only when it lies within it.
+    const inside = steps.filter(s => !s.whole || s.at >= at - 1 && s.to <= to + 1).map(s => ({span: s.span, ms: Math.min(to, s.to) - Math.max(at, s.at)})).filter(s => s.ms > 1);
+    for (const s of inside) s.self = s.ms - inside.filter(x => x.span.parent === s.span.id).reduce((sum, x) => sum + x.ms, 0);
+    return {at: at - mark.at, ms: e.dur / 1000, cpu: (e.tdur ?? e.dur) / 1000, own, path,
+      spans: inside.filter(s => s.self > (to - at) / 10).sort((a, b) => b.self - a.self).map(s => label(s.span) + " " + Math.round(s.self))};
+  });
+}
+// Our spans in Chrome's file, as timings of the page: on its clock, before its own events.
+async function addSpans(file, mark, spans) {
+  const ts = ms => Math.round(mark.ts + (ms - mark.at) * 1000), out = file + ".part", rows = [];
+  for (const s of spans) if (s.ended) {
+    const row = {cat: "blink.user_timing", name: label(s), id2: {local: "0x" + s.id.toString(16)}, pid: mark.pid, tid: mark.tid};
+    rows.push({...row, ph: "b", ts: ts(s.at), args: {outcome: s.outcome}}, {...row, ph: "e", ts: ts(s.ended), args: {}});
+  }
+  await pipeline(createReadStream(file), createGunzip(), async function* (source) {
+    let begun = false;
+    for await (const chunk of source) {
+      const cut = begun ? 0 : chunk.indexOf("[") + 1;
+      if (cut) { begun = true; yield chunk.subarray(0, cut); yield Buffer.from("\n" + rows.map(row => JSON.stringify(row) + ",").join("\n")); }
+      yield chunk.subarray(cut);
+    }
+  }, createGzip(), createWriteStream(out));
+  fs.renameSync(out, file);
+}
+
+// ---- One action ---------------------------------------------------------------------------------
+const label = s => [s.owner, s.type, s.name].filter(Boolean).join(" ");
+async function profiler(page, {keep, quiet = QUIET, most = MOST} = {}) {
+  await page.evaluate(() => WaffleLazy.need("WafflePerformanceDiagnostics").then(() => {}));
+  const cdp = await page.context().newCDPSession(page);
+  async function run(name, fn, arg) {
+    const stop = await startTrace(cdp);
+    await page.evaluate(() => {
+      globalThis.__profile = {lease: WaffleDiagnostics.startPerformance(), at: performance.now()};
+      performance.mark("waffle.at", {startTime: __profile.at});
+    });
+    const value = await page.evaluate(fn, arg);
+    // Over when no span is open and no check waits for its delay, and it has stayed so.
+    const got = await page.evaluate(async ({quiet, most}) => {
+      const seen = () => WaffleTrace.rows().reduce((sum, {counts}) => Object.values(counts).reduce((n, c) => n + c, sum), 0);
+      const waiting = () => globalThis.WaffleChecks?.scheduler.stats().armed || [], begun = performance.now();
+      let still = begun, last = seen();
+      for (let now = begun; now - still < quiet && now - begun < most; now = performance.now()) {
+        await new Promise(done => setTimeout(done, 50));
+        const count = seen();
+        if (count !== last || WaffleTrace.openSpans().length || waiting().length) { last = count; still = performance.now(); }
+      }
+      __profile.lease.stop();
+      return {at: __profile.at, spans: WaffleTrace.spans(), waiting: waiting(), tree: WaffleTrace.tree()};
+    }, {quiet, most});
+    const file = keep && path.join(keep, name.replace(/\W+/g, "-") + ".trace.json.gz");
+    if (file) { fs.mkdirSync(keep, {recursive: true}); fs.rmSync(file, {force: true}); }
+    const events = await stop(file, wanted) || await readTrace(file, wanted), at = events.find(e => e.name === "waffle.at");
+    if (!at) throw Error("Chrome's trace has no mark of the action's start.");
+    const mark = {pid: at.pid, tid: at.tid, ts: at.ts, at: got.at}, streams = threads(events), isPage = t => t.pid === mark.pid && t.tid === mark.tid;
+    if (file) await addSpans(file, mark, got.spans);
+    const blocks = tasks(events, mark, streams.find(isPage) || {nodes: new Map(), samples: []}, got.spans).sort((a, b) => b.cpu - a.cpu);
+    const workers = streams.filter(t => t.pid === mark.pid && !isPage(t)).map(t => heaviest(t, mark.ts, Infinity)).filter(w => w.own >= 1).sort((a, b) => b.own - a.own);
+    const over = ms => blocks.filter(b => Math.min(b.cpu, b.own) > ms), open = [...got.spans.filter(s => !s.ended).map(label), ...got.waiting.map(id => id + " waits for its delay")];
+    const text = (ms = 20) => [name, got.tree || "(nothing recorded)",
+      ...over(ms).slice(0, 8).map(b => `block at ${Math.round(b.at)}: ${Math.round(b.ms)} ms, processor ${Math.round(b.cpu)}, our code ${Math.round(b.own)}; ${b.spans.join(", ") || "not attributed"}; ${b.path.join(" > ")}`),
+      ...workers.slice(0, 8).map(w => `worker: ${Math.round(w.own)} ms; ${w.path.join(" > ")}`),
+      ...(open.length ? [`not over after ${most / 1000} s, still open: ${open.join(", ")}`] : [])].join("\n");
+    return {value, spans: got.spans, open, workers, blocks: over, text: text(), say: text, file,
+      count: what => got.spans.filter(s => (label(s) + " ").startsWith(what + " ")).length};
+  }
+  return {run};
+}
+
+// ---- The command line ---------------------------------------------------------------------------
+// Each runs in the page. Later ones use what the board and the ones before them left.
+const ACTIONS = {
+  move: () => {
+    const H = WaffleNavHost, parts = H.doc().items.filter(i => i.kind === "part" && !i.locked), part = parts[parts.length >> 1];
+    H.edit(() => { part.x += .5; }, "Move", [part]);
+  },
+  delete: () => {
+    const H = WaffleNavHost, tracks = H.doc().items.filter(i => (i.kind === "track" || i.kind === "wire") && !i.locked);
+    H.select([tracks[tracks.length >> 1].id]); H.act("delete");
+  },
+  release: async () => {
+    const H = WaffleNavHost, [R, U] = await Promise.all([WaffleLazy.need("WaffleRevisions"), WaffleLazy.need("WaffleRevisionsUI")]);
+    const button = async name => {
+      for (;;) {
+        const found = [...document.querySelectorAll("dialog.revisions-dialog button")].find(b => name.test(b.textContent));
+        if (found && !found.disabled) return found;
+        await new Promise(done => setTimeout(done, 20));
+      }
+    };
+    const now = R.working(H.project());
+    if (!now || now.legacy || !R.isDraft(now)) H.edit(() => now && !now.legacy ? R.newFrom(H.project()) : R.start(H.project()), "Start revision", [{fields: ["revision", "revisions", "releases"]}]);
+    await U.open({}, {view: "release"});
+    const release = await button(/^Release Rev/);
+    for (const i of document.querySelectorAll("dialog.revisions-dialog table[aria-label=Checks] input")) { i.value = "Profiling"; i.dispatchEvent(new Event("input", {bubbles: true})); }
+    release.click(); await button(/^Back$/);
+    document.querySelector("dialog.revisions-dialog").close();
+  }
+};
+async function openProject(folder) {
+  const H = WaffleNavHost;
+  if (folder) {
+    H.act("open");
+    for (let f; !(f = H.folderProject?.()) || !f.hasPresented(f.activeId);) await new Promise(done => setTimeout(done, 10));
+  } else if (globalThis.makeWaffleBenchmarkBoard) {
+    const {d, defs} = makeWaffleBenchmarkBoard(), project = Waffle.project("Dense");
+    project.documents = [d]; project.library = [...defs.values()];
+    d.items.forEach((item, k) => { if (item.kind === "part") item.pinNets = {1: "N" + k % 64, 2: "N" + (k + 1) % 64}; else if (item.kind !== "track") item.net = "N" + k % 64; });
+    await WaffleLazy.need("WaffleRules");
+    const box = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
+    [["Top", "GND", box(1, 1, 180, 270)], ["Top", "VCC", box(180, 1, 367, 270)], ["Bottom", "GND", box(1, 1, 367, 140)], ["Bottom", "VCC", box(1, 140, 367, 270)]]
+      .forEach(([layer, net, outline], pourIndex) => d.items.push(WafflePolygonPour.make(outline, {layer, net, pourIndex, removeDeadCopper: false})));
+    await H.replaceProject(project, {force: true});
+    H.edit(() => WafflePolygonPour.apply(H.doc(), H.defs(), {project: H.project()}));
+  } else await H.replaceProject(WaffleParts.example(), {force: true});
+  const board = (folder ? H.folderProject().documents() : H.project().documents).find(d => d.kind === "pcb");
+  if (board) H.selectDocument(board.id);
+  while (board && !(H.doc()?.id === board.id && H.doc().items)) await new Promise(done => setTimeout(done, 10));
+}
+// An editor in Chrome, before a project is open: {page, errors, close}. Its save and open dialogs answer with a copy.
+async function editor(board, {app} = {}) {
+  const {chromium} = require("playwright-core"), serveApp = require("../tests/support/browser-app-server.cjs");
+  const {folderHost} = require("../tests/support/browser-folder-host.cjs"), root = path.join(__dirname, "..");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-profile-")), copy = path.join(scratch, "project");
+  let server, browser;
+  const close = async () => { await browser?.close(); await server?.close(); fs.rmSync(scratch, {recursive: true, force: true}); };
+  try {
+    server = await serveApp({root: path.resolve(app || path.join(root, "app")), decode: true, requireFile: true, plain: true});
+    browser = await chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"});
+    const host = folderHost(browser, {url: server.url});
+    if (BUILT.includes(board)) host.create(() => path.join(copy, "Profile.waffle"));
+    else {
+      fs.cpSync(path.dirname(path.resolve(board)), copy, {recursive: true, filter: file => !path.basename(file).startsWith(".")});
+      host.pick(path.join(copy, path.basename(board)));
+    }
+    const {page, errors} = await host.session();
+    page.setDefaultTimeout(0);
+    if (board === "dense") await page.addScriptTag({path: path.join(root, "tests/pcb/dense-board.js")});
+    await page.evaluate(() => WafflePower.setMode("off")); // as on mains power: no work is put off to save energy
+    return {page, errors, close};
+  } catch (error) { await close(); throw error; }
+}
+async function main(args) {
+  const {values, positionals: [board, ...actions]} = require("node:util").parseArgs({args, allowPositionals: true, options: {
+    help: {type: "boolean", short: "h"}, over: {type: "string", default: "20"}, keep: {type: "string"}, app: {type: "string"}}});
+  if (values.help || !actions.length) { console.log(HELP); return values.help ? 0 : 2; }
+  const {page, errors, close} = await editor(board, values);
+  try {
+    const p = await profiler(page, {keep: values.keep}), opened = await p.run("open", openProject, !BUILT.includes(board));
+    for (const action of actions) {
+      const run = action === "open" ? opened : await p.run(action, ACTIONS[action] || (id => WaffleNavHost.act(id)), action);
+      console.log("# " + run.say(+values.over) + (run.file ? "\nkept in " + run.file : "") + "\n");
+    }
+    if (errors.length) { console.error("Errors in the page:\n" + errors.join("\n")); return 1; }
+    return 0;
+  } finally { await close(); }
+}
+module.exports = {profiler, editor};
+if (require.main === module) main(process.argv.slice(2)).then(code => { process.exitCode = code; }, error => { console.error(error); process.exitCode = 1; });

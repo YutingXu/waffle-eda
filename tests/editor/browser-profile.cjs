@@ -1,0 +1,103 @@
+"use strict";
+// The profiler (scripts/profile.cjs) on the real editor: it finds a slow function and says which edit it held up,
+// names an action that does not end, counts lost and cancelled work, and says nothing of the project. Counts only.
+// Needs Chrome or Chromium: CHROME=path node tests/editor/browser-profile.cjs
+const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path"), {spawnSync} = require("node:child_process");
+const {profiler, editor} = require("../../scripts/profile.cjs"), {readTrace, isTask} = require("../../scripts/ci/interaction_trace.cjs");
+require("../support/async-suite.cjs")(async () => {
+  const {page, errors, close} = await editor("sample"), keep = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-profile-test-"));
+  try {
+    // A project whose names cannot be missed: its own, its documents', nets, designators and ids.
+    const names = await page.evaluate(async () => {
+      const text = JSON.stringify(WaffleParts.example()), project = JSON.parse(text), names = ["ZEBRA_PROJECT"];
+      const rename = (o, field, name) => { if (typeof o[field] === "string" && o[field]) { o[field] = name; names.push(name); } };
+      project.name = names[0];
+      const nets = new Map(), net = name => nets.get(name) || nets.set(name, "ZEBRA_NET_" + nets.size).get(name);
+      project.documents.forEach((d, i) => {
+        rename(d, "name", "ZEBRA_DOCUMENT_" + i); names.push(d.id);
+        for (const item of d.items) {
+          names.push(item.id);
+          if (item.net) item.net = net(item.net);
+          for (const pin in item.pinNets || {}) if (item.pinNets[pin]) item.pinNets[pin] = net(item.pinNets[pin]);
+        }
+      });
+      await WaffleNavHost.replaceProject(project, {force: true});
+      WaffleNavHost.selectDocument(project.documents.find(d => d.kind === "pcb").id);
+      const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part");
+      H.edit(() => { part.x += 1; }, "Move", [part]);
+      return [...names, ...nets.values(), "Profile.waffle"].filter(name => name.length > 2);
+    });
+    assert.deepEqual(await page.evaluate(() => [typeof WaffleTrace, typeof WafflePerformanceDiagnostics]), ["undefined", "undefined"], "nobody records: an edit loads neither");
+    const p = await profiler(page, {keep, most: 30000}), runs = [];
+    const run = async (...a) => { const r = await p.run(...a); runs.push(r); return r; };
+    const act = id => run(id, id => WaffleNavHost.act(id), id);
+    await run("settle", () => {});
+
+    { // One edit is one tree: its check, that check's request and the frame that shows it.
+      const move = await run("move", () => { const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part"); H.edit(() => { part.x += 1; }, "Move", [part]); });
+      assert.deepEqual(["editor edit", "drc check", "pcb draw"].map(what => move.count(what) > 0), [true, true, true], move.text);
+      assert.equal(move.count("editor edit"), 1, move.text);
+      const up = id => move.spans.find(s => s.id === id), root = s => up(s.parent) ? root(up(s.parent)) : s;
+      const check = move.spans.find(s => s.type === "check" && s.name === "drc"), request = move.spans.find(s => s.type === "request" && s.owner === "drc");
+      assert.deepEqual([check, request, move.spans.find(s => s.type === "draw")].map(s => root(s).type), ["edit", "edit", "edit"], move.text);
+      assert.equal(request.parent, check.id, move.text);
+      assert.deepEqual(move.open, []);
+      assert.match(move.text, /^move\n/);
+    }
+    { // A slow function, far over the limit and over any other task, in what an edit makes happen.
+      await page.addScriptTag({content: `globalThis.deliberatelySlow = function deliberatelySlow() { for (const end = performance.now() + 600; performance.now() < end;); };
+WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { beSlow = false; deliberatelySlow(); } });
+//# sourceURL=http://127.0.0.1/app/slow.js`});
+      const slow = await run("slow edit", () => { globalThis.beSlow = true; const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part"); H.edit(() => { part.x -= 1; }, "Move", [part]); });
+      const [worst] = slow.blocks(60);
+      assert.match(worst?.path.at(-1) || "", /^deliberatelySlow slow\.js:1$/, slow.text);
+      assert.match(worst.spans[0], /^editor edit \d+$/, slow.text);
+      assert.match(slow.text, /\nblock at \d+: \d+ ms, processor \d+, our code \d+; editor edit \d+.*deliberatelySlow slow\.js:1(\n|$)/);
+      assert.deepEqual(slow.blocks(60000), []);
+      // The kept file is Chrome's, with our spans on the page's clock: the slow task lies within its edit.
+      const events = await readTrace(slow.file), at = events.findIndex(e => e.name === "editor edit" && e.ph === "b"), begin = events[at];
+      const end = events.find(e => e.ph === "e" && e.id2?.local === begin.id2.local), mark = events.find(e => e.name === "waffle.at");
+      const task = events.filter(e => isTask(e) && e.pid === mark.pid && e.tid === mark.tid && e.ts >= mark.ts).sort((a, b) => b.dur - a.dur)[0];
+      assert.ok(begin.pid === mark.pid && begin.ts >= task.ts - 1000 && end.ts <= task.ts + task.dur + 1000, JSON.stringify([begin, end, task]));
+    }
+    { // Work that is lost, sent again and then cancelled; and work a newer edit overtakes.
+      const lost = await run("lost work", async () => {
+        const J = await WaffleLazy.need("WaffleJobs");
+        J.work({id: "add", owner: "test", compute: x => x + 1});
+        J.kind({id: "test.sum", owner: "test", run: function* () { yield {work: "add", input: 1}; }});
+        const a = J.start("test.sum", null); J.lost(a.id, a.request.id, "gone"); J.cancel(a.id);
+        const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part"), overtaken = WaffleDiagnostics.performance.queue("library", "search");
+        H.edit(() => { part.x += 1; }, "Move", [part]); overtaken.end("cancelled");
+      });
+      assert.equal(lost.count("test job test.sum"), 1);
+      assert.match(lost.text, /\njob test\.sum \(test, user\), cancelled, \d+ ms\n {2}request add \(test\), cancelled, \d+ ms, lost 1\n/);
+      assert.match(lost.text, /\nsearch \(library\), cancelled, \d+ ms\n/);
+    }
+    { // An action that does not end is named when the time is up.
+      const stuck = await (await profiler(page, {most: 1500})).run("stuck", () => { globalThis.stuckSpan = WaffleDiagnostics.performance.queue("library", "load"); });
+      runs.push(stuck);
+      assert.deepEqual(stuck.open, ["library load"]);
+      assert.match(stuck.text, /\nnot over after 1\.5 s, still open: library load$/);
+      assert.deepEqual((await run("after it", () => {})).open, [], "it is not in the next action");
+    }
+    for (const id of ["undo", "redo", "drc", "repour", "annotate", "save", "quick-open"]) await act(id);
+    await page.keyboard.press("Escape");
+    assert.ok(runs.some(r => r.count("history command undo")) && runs.some(r => r.count("save save")), "commands and the save are in the trace");
+    // Nothing of the project: not in the spans, the tree, the rows or what the profiler says.
+    const rows = await page.evaluate(() => JSON.stringify([WaffleTrace.rows(), WaffleDiagnostics.performanceSnapshot(), WaffleTrace.tree()]));
+    for (const said of [rows, ...runs.map(r => r.text + JSON.stringify([r.spans, r.open]))]) for (const name of names) assert.ok(!said.includes(name), name + " is in the trace: " + said.slice(0, 2000));
+    assert.deepEqual(errors, []);
+    console.log("profiler: " + runs.length + " actions, a slow function, a stuck, a lost and a cancelled piece of work, and no name of the project OK");
+    // The command line on a project folder: every action runs, and the folder it was given stays as it is.
+    const root = path.join(__dirname, "../.."), project = path.join(keep, "ZEBRA_FOLDER");
+    fs.cpSync(path.join(root, "tests/fixtures/cad-native/sample-sensor"), project, {recursive: true});
+    const files = () => Object.fromEntries(fs.readdirSync(project, {recursive: true}).filter(f => fs.statSync(path.join(project, f)).isFile()).map(f => [f, fs.readFileSync(path.join(project, f), "hex")]));
+    const before = files();
+    const {status, stdout, stderr} = spawnSync(process.execPath, [path.join(root, "scripts/profile.cjs"), path.join(project, "Project.waffle"), "open", "move", "delete", "undo", "drc", "repour", "save", "release", "--keep", keep],
+      {encoding: "utf8", timeout: 200000});
+    assert.equal(status, 0, stdout + stderr);
+    assert.deepEqual(stdout.match(/^# .*$/gm), ["open", "move", "delete", "undo", "drc", "repour", "save", "release"].map(name => "# " + name), stdout);
+    assert.match(stdout, /\n {2}save \(save\), durable, /); assert.match(stdout, /\nbuild \(manufacturing\)/); assert.doesNotMatch(stdout, /still open/);
+    assert.ok(!stdout.replaceAll(keep, "").includes("ZEBRA")); assert.deepEqual(files(), before);
+  } finally { await close(); fs.rmSync(keep, {recursive: true, force: true}); }
+});
