@@ -97,7 +97,7 @@ globalThis.WaffleKiCadImport = (() => {
       const place = places.get(node), head = typeof node[0] === "string" ? node[0].slice(0, 48) : "record";
       if (!place) return head;
       const id = val(node, "uuid") || val(node, "tstamp");
-      const label = typeof id === "string" ? id : ["footprint", "module", "pad", "symbol", "property"].includes(head) && typeof node[1] === "string" ? node[1] : "";
+      const label = id && typeof id === "string" ? id : ["footprint", "module", "pad", "symbol", "property"].includes(head) && typeof node[1] === "string" ? node[1] : "";
       return (place.parent && place.parent + "/") + head + (label && " " + label.slice(0, 72)) + " #" + place.i;
     }
     function record(kind, status, node, target, reason) {

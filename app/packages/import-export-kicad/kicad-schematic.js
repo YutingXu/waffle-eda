@@ -7,7 +7,7 @@ globalThis.WaffleKiCadSchematic = (() => {
   const rounded = KR.r4;
   const positiveAngle = KR.n360;
   const point = KR.point4;
-  const pos = (p, angle = 0) => KR.at(p, angle, {alwaysAngle: true, rawAngle: true, precision: 4});
+  const pos = (p, angle = 0) => KR.at(p, angle, {precision: 4});
   const pts = points => KR.pts(points, {precision: 4});
   const stroke = width => KR.stroke(width, "default", {precision: 4});
   const effects = (size = 1.27, align = "", hide = false) => KR.effects({size, justify: align, hide, precision: 4});
