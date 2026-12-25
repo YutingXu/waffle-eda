@@ -48,6 +48,16 @@ assert.ok(rule.dropped && rule.references.some(x=>x.status==="dropped" && x.sour
 assert.equal(rule.kept+rule.approximated,28);
 assert.equal(row(report,"Rule check settings").approximated,1);
 assert.ok(row(report,"Track").references[0].source.object.startsWith("tracks6/data#"));
+{ // The reply names the pours the board's own rules stopped, and those that wait for them.
+  const saved = WaffleImportRules, failed = [{id:"a",reason:"why"}], stop = more => { globalThis.WaffleImportRules = {...saved,apply:(...a)=>({...saved.apply(...a),...more})}; };
+  try {
+    for (const more of [{},{failed,blocked:["b"]}]) {
+      stop(more);
+      const {failed_pours,blocked_pours} = T.import(design,{source_rules:"use"}).provenance.sourceRules[0];
+      assert.deepEqual([failed_pours,blocked_pours],[more.failed,more.blocked]);
+    }
+  } finally { globalThis.WaffleImportRules = saved; }
+}
 const orig = P.toLegacy(model,provenance), board = orig.documents.find(d=>d.kind==="pcb");
 const part = board.items.find(i=>i.kind==="part" && board.pcbDrawing.annotations[i.sourceRecord]?.length);
 const cleanBoard = model.documents.find(d=>d.id===board.id), cleanPart = cleanBoard.items.find(i=>i.id===part.id);

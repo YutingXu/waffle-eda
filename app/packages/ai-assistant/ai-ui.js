@@ -393,13 +393,13 @@ globalThis.WaffleAskUI = (() => {
     G.WafflePrefs?.on?.("butter.ai", () => refresh());
     for (const key of ["storage"]) G.addEventListener?.(key, event => { if (String(event.key).startsWith("atrium.ai.project.")) refresh(); });
   }
-  async function open({prompt} = {}) {
+  async function open({prompt, focusMoved} = {}) {
     if (!panel) build();
     panel.show();
     if (tab !== "ask") setTab("ask");
     await refresh();
     if (prompt != null) input.value = prompt;
-    input.focus();
+    if (!focusMoved?.()) input.focus();
     return panel;
   }
   function sync(on) { if (!on) { panel?.dispose(); panel = null; turns.length = 0; state = null; } }

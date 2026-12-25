@@ -4,10 +4,15 @@ const {pathToFileURL}=require("node:url");
 const fs=require("node:fs/promises");
 const {appServer}=require("./browser-project-history");
 const {closeTab}=require("../support/window-panels.cjs");
+const {waitUntil}=require("../support/page-checks.cjs");
+// Each stored entry's size, once `id` is among them as `present` says; until then null. Reading creates nothing: an
+// empty database left behind would keep the app from making its own.
 function durableMedia({id,present}) {
   return new Promise((resolve,reject)=>{
     const request=indexedDB.open("waffle-clipboard-media",1);
-    request.onerror=()=>reject(request.error);
+    let missing=false;
+    request.onupgradeneeded=()=>{missing=true;request.transaction.abort();};
+    request.onerror=()=>missing?resolve(null):reject(request.error);
     request.onsuccess=()=>{
       const db=request.result, read=db.transaction("entries").objectStore("entries").openCursor();
       const sizes={};
@@ -189,7 +194,7 @@ async function run(browser){
       WaffleClipHistory.pin(entry.id,true);WaffleClipHistory.save();
       return entry.id;
     });
-    await page.waitForFunction(durableMedia,{id:photo,present:true});
+    await waitUntil(page,durableMedia,{id:photo,present:true});
     const storeImage=async (letter, byteLength, largeEntry=false)=>page.evaluate(async ({letter,byteLength,largeEntry})=>{
       const H=WaffleClipHistory, d=WaffleNavHost.doc(), M=await WaffleLazy.need("WaffleClipboardMedia");
       const row={id:"clipboard-"+letter,kind:"image",name:letter+".png",x:0,y:0,w:24,h:12,
@@ -209,11 +214,12 @@ async function run(browser){
     const exceeds=await storeImage("c",49*1048576);
     assert.match(exceeds.error,/48 MiB limit/);
     const first=await storeImage("d",25*1048576);
-    await page.waitForFunction(durableMedia,{id:first.id,present:true});
+    await waitUntil(page,durableMedia,{id:first.id,present:true});
     const second=await storeImage("e",25*1048576);
-    const sizes=await (await page.waitForFunction(durableMedia,{id:second.id,present:true})).jsonValue();
-    assert.equal(sizes[second.id],25*1048576);
-    assert.equal(sizes[first.id],undefined);
+    // What is stored keeps its room (clip-history.js): the first picture stays, the second lasts for this session only.
+    await page.getByText("Local storage could not retain every original clipboard image.").first().waitFor();
+    const sizes=await waitUntil(page,durableMedia,{id:second.id,present:false});
+    assert.equal(sizes[first.id],25*1048576);
     assert.equal(sizes[large.id],undefined,"metadata that cannot be persisted cannot retain original bytes");
     assert.equal(sizes[exceeds.id],undefined);
     assert.ok(Object.values(sizes).reduce((a,b)=>a+b,0)<=48*1048576);
@@ -238,9 +244,9 @@ async function run(browser){
       const removed=history.remove(id);
       history.save();
       return lazy && removed;
-    },second.id);
+    },first.id);
     assert.equal(removed,true,"the image can be removed before loading the media module");
-    await page.waitForFunction(durableMedia,{id:second.id,present:false});
+    await waitUntil(page,durableMedia,{id:first.id,present:false});
     assert.deepEqual(errors,[]);
     console.log("PASS real schematic and PCB: preview, guarded restore in one edit, normal Undo, fork preview, keyboard, touch paste, text/equation search and original pinned image pixels after reload");
   }finally{await page.close();if(server.listening)await new Promise(resolve=>server.close(resolve));}

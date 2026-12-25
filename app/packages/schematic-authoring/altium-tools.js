@@ -297,11 +297,11 @@ globalThis.WaffleAltiumTools = (() => {
   async function autorouteRoom() {
     const d = host.doc();
     if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Auto route › Component…."); return;}
-    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true}), focusMoved = host.watchFocus();
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
     if (!current()) return;
     let room = roomAt(d, host.defs(), host.selection(), null);
-    if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels."); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
+    if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels.", {focusMoved}); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
     if (!room) {info("Click inside a room."); return;}
     const parts = roomParts(d, host.defs(), room);
     if (!parts.length) {info("Room " + (room.name || "") + " has no components."); return;}

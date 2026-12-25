@@ -373,7 +373,7 @@ globalThis.WaffleHistoryPanel = (() => {
     panel.hidden = !on;
     if (on && !globalThis.WaffleDock) document.body.classList.remove("hide-right");
     G.WaffleNavCommon?.setChecked?.("history-panel", on);
-    if (on) { setTab(tab); (tab === "undo" ? ui.list : ui.tabs.querySelector('[aria-selected="true"]'))?.focus({preventScroll: true}); } else { visual?.show(false);preview(null); host.canvas?.()?.focus?.(); }
+    if (on) { setTab(tab); if (!host.focusMoved()) (tab === "undo" ? ui.list : ui.tabs.querySelector('[aria-selected="true"]'))?.focus({preventScroll: true}); } else { visual?.show(false);preview(null); host.canvas?.()?.focus?.(); }
     return on;
   }
 

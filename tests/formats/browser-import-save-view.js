@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {takesTouch} = require("../support/page-checks.cjs");
 const app = pathToFileURL(path.join(__dirname,"../../app/index.html")).href;
 const capture = process.env.IMPORT_SAVE_REVIEW_DIR;
 const body = format => `This design was imported from ${format}. Saving as a Waffle project keeps everything you add and makes saves instant and Git-friendly. Your original ${format} files stay untouched.`;
@@ -86,6 +87,7 @@ async function check(browser, theme, touch = false) {
     await hint.getByText("Imported from KiCad",{exact:true}).waitFor();
     assert.equal(await page.locator(".import-save-sheet[open]").count(),0);
     await screenshot("hint");
+    if (touch) assert.ok(await takesTouch(link));
     const pressLink=()=>touch?touchControl(page,link):link.click();
     await pressLink();
     const sheet=page.getByRole("dialog",{name:"Save “Signal & Power” as a Waffle project?"});
@@ -104,7 +106,7 @@ async function check(browser, theme, touch = false) {
         await page.keyboard.press("Tab");
         assert.ok(await sheet.getByRole("button",{name:label,exact:true}).evaluate(button=>button===document.activeElement));
       }
-      for(const target of [link,save,exp])assert.ok((await target.boundingBox()).height>=44);
+      for(const target of [save,exp])assert.ok(await takesTouch(target));
       assert.ok(await sheet.evaluate(d=>{
         const rect=d.getBoundingClientRect(),v=visualViewport;
         return rect.left>=v.offsetLeft && rect.right<=v.offsetLeft+v.width+1 &&

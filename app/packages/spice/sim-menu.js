@@ -43,7 +43,8 @@ globalThis.WaffleSimMenu = (() => {
     const label = kind ? ANALYSES[kind] : null;
     if (kind && !label) { host.info("Unknown analysis " + kind + "."); return; }
     host.info(label ? "Running " + label.toLowerCase() + "…" : "Opening SPICE Simulation…");
-    let X; try { X = await ready(); } catch (e) { host.info(e.message); return; }
+    // At once when it can: the panel then knows whether the keyboard has moved since the command (watchFocus).
+    let X = globalThis.WaffleExtensions; try { if (state(X) !== "ok") X = await ready(); } catch (e) { host.info(e.message); return; }
     if (!X) { host.info("Simulation not started."); return; }
     try {
       await X.execute("spice.show");

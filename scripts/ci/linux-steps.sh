@@ -186,8 +186,6 @@ case $step in
     run "Geometry through zoom in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-zoom-geometry.js
     run "Poured copper repaints equal a full paint in Chromium (Efficiency off)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency off
     run "Poured copper repaints equal a full paint in Chromium (Efficiency always)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency always
-    scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
-    run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log
     run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
     run "Every control the dialog fixtures open has an accessible name, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-accessible-names.cjs
     run "Dialog safe area and Footprint Editor quick add in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-safe-area.cjs
@@ -262,7 +260,10 @@ case $step in
     run "Folder schematic closure on demand in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-schematic.js
     run "Links open from every opener in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-links-open.cjs
     run "Saved views capture, Undo and vector PDF in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-saved-views.js
-    run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js ;;
+    run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js
+    # Last: it runs for the longest, and where the step runs out of time the checks above have reported.
+    scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
+    run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log ;;
   *) echo "unknown step $step" >&2; exit 2 ;;
 esac
 exit $fail
