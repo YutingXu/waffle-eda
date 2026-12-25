@@ -556,7 +556,7 @@ globalThis.WaffleODB = (() => {
     const subs=S.substacks(stack);
     const rf=G.WaffleRigidFlex?.regionsResolved?.(model.doc,model.defs)||null;
     const isRigidFlex=Boolean(rf?.flexBoard);
-    const flex=!!stack.main?.flex;
+    const flex=!!stack.main?.flex, topKey=model.stack[0], botKey=model.stack.at(-1);
     const flexCopper=new Set(subs.filter(s=>s.flex).flatMap(s=>s.layers.filter(S.isCopper).map(l=>l.key)));
     const surfaceLayers={
       "Solder Mask":{type:"SOLDER_MASK",keys:["Top mask","Bottom mask"],names:["solder_mask_top","solder_mask_bottom"]},
@@ -566,7 +566,7 @@ globalThis.WaffleODB = (() => {
     };
     function outer(type,bottom,ref) {
       const f=surfaceLayers[type], i=bottom?1:0;
-      return add(f.keys[i],f.names[i],f.type,{subtype:f.subtype,side:bottom?"BOTTOM":"TOP",ref:ref||(bottom?"Bottom":"Top")});
+      return add(f.keys[i],f.names[i],f.type,{subtype:f.subtype,side:bottom?"BOTTOM":"TOP",ref:ref||(bottom?botKey:topKey)});
     }
     const first=stack.layers.findIndex(S.isCopper), last=stack.layers.findLastIndex(S.isCopper);
     const above=stack.layers.slice(0,first), below=stack.layers.slice(last+1);
@@ -620,13 +620,13 @@ globalThis.WaffleODB = (() => {
     };
     const buildChain=(layers,subIdx,subId,isFlex)=>{
       const isMain=subIdx===0, sFirst=layers.findIndex(S.isCopper), sLast=layers.findLastIndex(S.isCopper);
-      const topCu=layers[sFirst]?.key||model.stack[0], botCu=layers[sLast]?.key||model.stack.at(-1);
+      const topCu=layers[sFirst]?.key||topKey, botCu=layers[sLast]?.key||botKey;
       const surfaceSeen=new Set(), chain=[], entries=[];
       for (let idx=0; idx<layers.length; idx++) {
         const row=layers[idx];
         const side=sFirst<0?"TOP":idx<=sFirst?"TOP":idx>=sLast?"BOTTOM":"INNER";
         if (isMain && idx===first && needsMask(above))
-          chain.push(ensureNode("Top mask",{kind:"surface",type:"Solder Mask",bottom:false,ref:"Top",band:surfaceBand("Solder Mask",false),subIdx:0,idx:-1}));
+          chain.push(ensureNode("Top mask",{kind:"surface",type:"Solder Mask",bottom:false,ref:topKey,band:surfaceBand("Solder Mask",false),subIdx:0,idx:-1}));
         let id;
         if (S.isCopper(row)) {
           id=ensureNode(row.key,{kind:"copper",row,side,band:(copperIdx.get(row.key)??0)*10,subIdx:0,idx});
@@ -636,17 +636,17 @@ globalThis.WaffleODB = (() => {
           if (surfaceSeen.has(key))
             throw Error("ODB++ cannot export "+model.doc.name+" with multiple "+row.type.toLowerCase()+" layers on the same side.");
           surfaceSeen.add(key);
-          id=ensureNode(key,{kind:"surface",type:row.type,bottom,ref:isMain?(bottom?"Bottom":"Top"):(bottom?botCu:topCu),
+          id=ensureNode(key,{kind:"surface",type:row.type,bottom,ref:bottom?botCu:topCu,
             row,band:surfaceBand(row.type,bottom),subIdx,idx});
         } else {
           id=ensureNode((isMain?"main:":"sub:"+subId+":")+idx,{kind:"dielectric",row,side,isFlex,
-            ref:isMain?(idx<first?"Top":"Bottom"):(idx<sFirst?topCu:botCu),
+            ref:idx<sFirst?topCu:botCu,
             band:privateBand(layers,idx,sFirst,sLast),subIdx,idx});
         }
         chain.push(id);
         entries.push({id,row});
         if (isMain && idx===last && needsMask(below))
-          chain.push(ensureNode("Bottom mask",{kind:"surface",type:"Solder Mask",bottom:true,ref:"Bottom",band:surfaceBand("Solder Mask",true),subIdx:0,idx:layers.length}));
+          chain.push(ensureNode("Bottom mask",{kind:"surface",type:"Solder Mask",bottom:true,ref:botKey,band:surfaceBand("Solder Mask",true),subIdx:0,idx:layers.length}));
       }
       for (let i=1; i<chain.length; i++) addEdge(chain[i-1],chain[i]);
       return entries;
@@ -689,7 +689,7 @@ globalThis.WaffleODB = (() => {
     add("component-top","comp_+_top","COMPONENT");
     const ownStiffener=side=>rf?.stiffeners.some(s=>s.region==null && s.side===side);
     if (ownStiffener("Top")) outer("Stiffener",false);
-    add("Top paste","paste_top","SOLDER_PASTE",{ref:"Top"});
+    add("Top paste","paste_top","SOLDER_PASTE",{ref:topKey});
     if (!nodes.has("Silk")) outer("Overlay",false);
     for (const id of ordered) {
       const node=nodes.get(id);
@@ -709,7 +709,7 @@ globalThis.WaffleODB = (() => {
     }
     if (!nodes.has("Bottom silk")) outer("Overlay",true);
     if (ownStiffener("Bottom")) outer("Stiffener",true);
-    add("Bottom paste","paste_bottom","SOLDER_PASTE",{ref:"Bottom"});
+    add("Bottom paste","paste_bottom","SOLDER_PASTE",{ref:botKey});
     add("component-bottom","comp_+_bot","COMPONENT");
     for (const {id,row} of mainEntries) materials.push({layer:nodeLayers.get(id),row});
     if (models.some(fm=>fm.panel) && [...keys.values()].some(layer=>layer.subtype==="COVERLAY" || layer.subtype==="STIFFENER"))
@@ -743,7 +743,7 @@ globalThis.WaffleODB = (() => {
             throw Error("ODB++ cannot resolve the "+back+" backdrill to "+hit.stop+" on "+fm.doc.name+".");
           [start,end]=back==="top" ? [firstRemoved,stop] : [stop,lastRemoved];
         }
-        if (start<0 || end>outerBottom || start>end || (start===end && !group.region))
+        if (start<0 || end>outerBottom || start>end || (start===end && !group.region && outerBottom>0))
           throw Error("ODB++ cannot resolve a drill span on "+fm.doc.name+".");
         const fromBottom=back ? back==="bottom" : start>0&&end===outerBottom;
         const direction=fromBottom?"bottom2top":"top2bottom";

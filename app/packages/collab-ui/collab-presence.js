@@ -85,7 +85,7 @@ globalThis.WaffleCollabPresence = (() => {
   const initial = n => (String(n || "?").trim().match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
   const colourIndex = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % COLOURS.length; };
   const clock = t => { try { return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); } catch { return ""; } };
-  const say = (t, kind) => { G.WaffleNavCommon?.toast?.(t, {kind, ms: 4200}); host?.info?.(t); };
+  const say = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
   for (const [name, file] of [["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js"]])
@@ -780,8 +780,36 @@ globalThis.WaffleCollabPresence = (() => {
     // whatever the session has not seen. change(r) returns {touched, applied}; true when the project changed.
     function takeIn(change, observe) {
       if (!settle()) return false;
-      const session = S, {touched, applied} = change(session.r);
-      return !!applied && !!patchHost(session, touched, observe?.(touched), session.editProject, true);
+      const session = S, {touched, applied, lost} = change(session.r);
+      const changed = !!applied && !!patchHost(session, touched, observe?.(touched), session.editProject, true);
+      if (changed && lost?.length) tellLost(session, lost);
+      return changed;
+    }
+    // Two people changed the same property of a document at once, such as a board's layer stack or outline, and the other
+    // value was kept: says once what is not in it. Poured copper is worked out again and is no one's edit.
+    async function tellLost(session, lost) {
+      const docs = new Map();
+      for (const {o, k, before, after, by} of lost) {
+        const doc = session.editProject.documents.find(d => d.id === o);
+        if (!doc || ["pcbDrawing", "sourcePourSignature"].includes(k)) continue;
+        if (!docs.has(o)) docs.set(o, {name: doc.name, by, edits: []});
+        docs.get(o).edits.push({gone: doc[k] == null, sides: [before, after, doc[k]].map(v => ({...doc, items: [], pcbDrawing: undefined, [k]: v === undefined ? v : G.Waffle.clone(v)}))});
+      }
+      if (!docs.size) return;
+      const D = G.WaffleDiff || await G.WaffleLazy.need("WaffleDiff");
+      if (S !== session) return;
+      const changes = (a, b) => D.compare({documents: [a], library: []}, {documents: [b], library: []}, {validate: false, ignorePourFill: true}).changes;
+      const target = c => c.target.type + ":" + (c.target.field || c.target.id);
+      for (const {name, by, edits} of docs.values()) {
+        const texts = new Set();
+        for (const {gone, sides: [before, after, now]} of edits) {
+          const missing = new Set(gone ? [] : changes(now, after).map(target));
+          for (const c of changes(before, after)) if (gone || missing.has(target(c))) texts.add(c.text);
+        }
+        const all = [...texts], who = S.peers.get(by)?.name || "Someone else";
+        if (all.length) say(who + " changed " + name + " at the same time, and " + (S.peers.has(by) ? "their" : "that") + " version was kept. Not in it: " + all.slice(0, 3).join("; ") +
+          (all.length > 3 ? "; and " + (all.length - 3) + " more" : "") + ". Make your change again if you still need it.", "warning", 15000);
+      }
     }
     // Patch the editor's project; a shared edit can remove the document on screen.
     function patchHost(session, touched, observers, project = session.editProject, fromPeer = false) {
@@ -1245,13 +1273,16 @@ globalThis.WaffleCollabPresence = (() => {
           if (!Array.isArray(batch?.ops) || !batch.ops.length || batch.ops.length > G.WaffleCollabCRDT.LIMITS.ops ||
               operationBatches(batch, true).length !== 1) throw Error("Invalid shared version.");
         }
-        const touched = new Set(), trusted = isHost(from);
+        const touched = new Set(), lost = [], trusted = isHost(from);
         for (const batch of b.batches) {
           const own = trusted ? batch : {from, ops: batch.ops.filter(op => op?.ts?.r === from)};
-          if (own.ops.length) for (const id of r.receive(own, trusted ? {} : {author: from}).touched) touched.add(id);
+          if (!own.ops.length) continue;
+          const got = r.receive(own, trusted ? {} : {author: from});
+          for (const id of got.touched) touched.add(id);
+          lost.push(...got.lost);
         }
         rememberRestore(b, from);
-        return {touched, applied: touched.size};
+        return {touched, applied: touched.size, lost};
       }
       if (b.catchUp && isHost(from)) return r.receive(b);
       return r.receive(b.catchUp ? {from, ops: Array.isArray(b.ops) ? b.ops.filter(op => op?.ts?.r === from) : []} : b, {author: from});
