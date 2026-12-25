@@ -5426,7 +5426,6 @@
    "sources": [
     "index.html",
     "packages/library/library-panel-ui.js registerAction",
-    "packages/library/library-workspace.js registerAction",
     "lazy.js"
    ],
    "status": "tool",

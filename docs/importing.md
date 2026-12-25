@@ -23,7 +23,7 @@ Opening another design from the desktop file chooser gives it a separate window.
 | File | What becomes editable |
 | --- | --- |
 | `.SchDoc` (binary) | Symbols, pins, wires, junctions, labels, power ports, ports, sheet frames and title blocks, and selected graphics |
-| `.PcbDoc` (binary) | Footprints, pads, tracks, vias, arcs, board outline and cutouts, copper layers, nets, polygon pours (editable, with their stored fill as the current copper until you repour), mechanical layer names, source rules |
+| `.PcbDoc` (binary) | Footprints, pads, tracks, vias, arcs, board outline and cutouts, copper layers, nets, polygon pours (editable, with their stored fill as the current copper until an edit makes it out of date or you run **Force repour all**), mechanical layer names, source rules |
 | `.SchLib` / `.PcbLib` | Symbol and footprint definitions for placement. Opened together, they become complete components (below) |
 | `.PrjPcb` | The list of documents, matched against the files selected with it |
 | `.RUL` and `Rules6` records | Browsable under **Design → Rules… → Altium Source Rules**. Supported minimums can be applied to the board's active rules. After an import, Messages asks once: *This board has N design rules from Altium. Use them?* with **Use the board's rules** (Replace with supported rules, one undo step; pours the new clearances affect are repoured), **Keep Waffle defaults** and **Review…** (opens Altium Source Rules). **Preferences → PCB → Imported boards** can answer for you (Ask, Always use the board's rules, Keep Waffle defaults); MCP `import_design` takes `source_rules: "use"`. KiCad, Eagle and EasyEDA rules are converted on import, so they are never asked about. |
