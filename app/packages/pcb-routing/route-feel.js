@@ -704,6 +704,11 @@ globalThis.WaffleRouteFeel = (() => {
     const line = r.preview.findLast(l => l.head) || r.preview.at(-1);
     return limits.denialAlong(r.layer, [...line?.points || [], at]);
   }
+  // Which of these tracks run through a bend at a wrong angle, in words, or "".
+  function bendNote(tracks) {
+    const h = host();
+    return h ? globalThis.WaffleRegionLimits.bendNote(h.doc(), h.defs(), h.project?.(), tracks) : "";
+  }
   // r: the router or diff-pair preview; len(mm) formats a length in the document's units.
   function status(r, len) {
     const arc = /arc$/.test(r.corner || "") ? arcRadius() : null;
@@ -712,6 +717,8 @@ globalThis.WaffleRouteFeel = (() => {
     if (r.follow) parts.push("Following the cursor");
     if (r.corridor) parts.push(r.corridor === "outside" ? "Outside the corridor" : "In corridor");
     if (r.glossCapped) parts.push("Strong gloss stays weak on followed legs");
+    const bend = bendNote(r.preview || []);
+    if (bend) parts.unshift(bend);
     const state = r.status === "blocked" ? "Blocked" : r.status === "violation" ? "Violation" : "", why = state && regionDenial(r);
     // First, as the status bar cuts a long line at its end.
     if (why) parts.unshift(state, why.replace(/\.$/, "")); else if (state) parts.push(state);
@@ -1110,6 +1117,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}, returnPath: S.returnPath && {...S.returnPath}, chipText: S.chipText}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceTapped, status, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceTapped, status, bendNote, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

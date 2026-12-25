@@ -81,7 +81,7 @@ globalThis.WaffleDiffModel = (() => {
   }
   const TYPE_NAME = {part: "Component", track: "Track", via: "Via", pad: "Pad", polygon: "Pour", wire: "Wire", netlabel: "Net label", label: "Text", library: "Library", rules: "Rules",
     document: "Document", board: "Board", project: "Project", order: "Drawing order", comments: "Comments"};
-  const LENGTH = new Set(["width", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y"]);
+  const LENGTH = new Set(["width", "thickness", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y"]);
   const fmt = v => { const r = Math.round(v * 1000) / 1000; return String(Object.is(r, -0) ? 0 : r); };
   function same(a, b) {
     if (a === b) return true;
@@ -113,8 +113,11 @@ globalThis.WaffleDiffModel = (() => {
     size: "Text height", own: "Own-net copper", foreign: "Other nets touching", auto: "Automatic"};
   const INTERNAL = new Set(["id", "kind", "link", "refAt", "valueAt", "schPaint", "showRef", "showValue", "font", "family", "ink", "unit", "gate", "at", "align",
     "sourceId", "sourceName", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "uid", "uuid", "style", "hidden", "order", "z"]);
+  // The same for the rows of a flexible board's stack, where a field means something else.
+  const FLEX_FIELD = {angle: "Angle", radius: "Inside radius", width: "Zone width", order: "Fold order", dynamic: "Dynamic", a: "From", b: "To", stack: "Substack", fixed: "Stays flat"};
   const label = k => FIELD[k] || String(k).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, ch => ch.toUpperCase());
   function engineFields(c, ctx = {}) {
+    const own = /^(?:bend|boardRegion|stiffener|substack)\./.test(c.kind || "") ? FLEX_FIELD : {};
     const names = Array.isArray(c.fields) ? c.fields.filter(f => typeof f === "string") : [];
     const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
     const libName = (side, id) => { const d = ctx[side]?.get?.(id); return d ? String(d.name || id) : id; };
@@ -131,8 +134,8 @@ globalThis.WaffleDiffModel = (() => {
             rows.push({key: "pin:" + pin, label: "Pin " + pin + " net", before: c.before ? show(a[pin] ?? "", "net") : "", after: c.after ? show(b[pin] ?? "", "net") : "", changed: (a[pin] ?? "") !== (b[pin] ?? "")});
           continue;
         }
-        rows.push({key: k, label: label(k), before: c.before ? value("before", c.before[k], k) : "", after: c.after ? value("after", c.after[k], k) : "",
-          changed: !same(c.before?.[k], c.after?.[k]), hidden: INTERNAL.has(k)});
+        rows.push({key: k, label: own[k] || label(k), before: c.before ? value("before", c.before[k], k) : "", after: c.after ? value("after", c.after[k], k) : "",
+          changed: !same(c.before?.[k], c.after?.[k]), hidden: INTERNAL.has(k) && !own[k]});
       }
       return rows.sort((p, q) => Number(!!p.hidden) - Number(!!q.hidden) || Number(q.changed) - Number(p.changed)).slice(0, 60);
     }

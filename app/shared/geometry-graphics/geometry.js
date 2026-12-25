@@ -330,6 +330,29 @@ globalThis.WaffleGeometry = (() => {
         }
       };
     }
+    // How far a closed outline crosses itself, or 0: the most by which the ends of two crossing edges pass each other.
+    // Edges that only touch do not count.
+    function selfCrossing(ring) {
+      const n = ring.length, x = ring.map(p => p[0]), y = ring.map(p => p[1]);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, length = 0;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        x0 = Math.min(x0, x[i]); y0 = Math.min(y0, y[i]); x1 = Math.max(x1, x[i]); y1 = Math.max(y1, y[i]);
+        length += Math.max(Math.abs(x[i] - x[j]), Math.abs(y[i] - y[j]));
+      }
+      if (n < 4 || !(length > 0 && length < Infinity)) return 0;
+      const root = Math.sqrt(n), grid = boxGrid(Math.max(x1 - x0, y1 - y0, length / root) / root);
+      const past = (a, b, c) => Math.abs(orient(a, b, c)) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+      let depth = 0;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const box = [Math.min(x[i], x[j]), Math.min(y[i], y[j]), Math.max(x[i], x[j]), Math.max(y[i], y[j])];
+        grid.query(...box, k => {
+          const a = ring[j], b = ring[i], c = ring[(k || n) - 1], d = ring[k];
+          if (strictCrossing(a, b, c, d)) depth = Math.max(depth, Math.min(past(a, b, c), past(a, b, d), past(c, d, a), past(c, d, b)));
+        });
+        grid.insert(i, ...box);
+      }
+      return depth;
+    }
     // The broad phase of the DRC (rules.js pairs(), with its twin engine/src/pairs.rs): visit(i, j) for
     // each pair of boxes (x0, y0, x1, y1 at 4 i) within reach, in the order those visit them while their
     // cell keys stay exact (below 2^53). A box over more than 4096 cells, or whose reach has a cell bound
@@ -442,7 +465,7 @@ globalThis.WaffleGeometry = (() => {
       return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
     }
     return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
-      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, boxGrid, joinPath, boxPairs,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, boxGrid, joinPath, boxPairs, selfCrossing,
       unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.

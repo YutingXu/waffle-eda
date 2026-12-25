@@ -25,6 +25,9 @@ globalThis.WaffleDRCFindings = (() => {
     {id: "layout.pourClearance", title: "Pour Clearance", ruleTypes: ["clearance"], tiers: ["error"], module: "WaffleDRCPours", incremental: "pour", cost: "heavy"}];
 
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
+  // The flex rules (rigid-flex.js, flex-drc.js) add {check, place, also, measured, was}: the question asked, which of the answers
+  // on these objects this is, the ids of further objects it depends on, the value behind a finding told in words, and
+  // the spot earlier versions marked.
   const ANNULAR_RING = "layout.annularRing";
   // A DRC finding's Problems row. A board holds one for every finding, and most are only counted (check,
   // severity, document: plain fields), so its derived fields (key, objects, points, text, subject, measure, the
@@ -43,9 +46,10 @@ globalThis.WaffleDRCFindings = (() => {
     // its identity, since one object pair can short several pairs (a part's pads under one copper area).
     const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
     const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey, [q0, q1] = drcPoints(x);
+    const flex = x.check ? ["flex", x.check, x.place || "", ...(x.also || [])].join(":") : null;
     const acuteLoc = x.type === "acuteAngle" ? q0 : null;
     const vipLoc = x.type === "viasUnderSmd" ? (x.otherAt ? q1 : q0) : null;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") :
+    const sig = pad ?? flex ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") :
       x.xSignal ? "xsignal:" + x.xSignal : acuteLoc ? "acute:" + acuteLoc[0] + "," + acuteLoc[1] :
       x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : "");
     const rule = x.ruleName || "";
@@ -56,13 +60,16 @@ globalThis.WaffleDRCFindings = (() => {
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
     const keys = pad ? F.padKeys(check, rule, idStr, subject) : shortNets ? [subject.island ? F.keyOf(check, rule, subject.island) : F.keyRaw(check, rule, idStr)] : x.copper && !x.regions ? [F.keyRaw(check, rule, idStr, sig)] : null;
-    return {key, keys};
+    // Earlier versions kept no check or place of a flex finding, so several on one object shared this key.
+    const shared = flex ? F.keyRaw(check, rule, idStr) : null;
+    return {key, keys, shared};
   }
   const DRC_FIELDS = {
     key: v => drcKeys(v.raw).key,
     objects: v => { const x = v.raw, d = v.doc, out = [];
       if (x.id) out.push({doc: d, id: x.id, role: "a"});
       if (x.otherId && x.otherId !== x.id) out.push({doc: d, id: x.otherId, role: "b"});
+      for (const id of x.also || []) if (id && !out.some(o => o.id === id)) out.push({doc: d, id, role: "b"});
       return out; },
     at: v => { const [q0, q1] = drcPoints(v.raw), d = v.doc, out = [];
       if (q0) out.push({doc: d, point: q0});
@@ -70,13 +77,15 @@ globalThis.WaffleDRCFindings = (() => {
       return out; },
     text: v => { const x = v.raw; return (x.ruleName || x.typeTitle || F.title(checkOf(x))) + ": " + (x.title || ""); },
     subject: v => drcSubject(v.raw),
-    measure: v => { const x = v.raw; return x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
+    measure: v => { const x = v.raw.measured ?? v.raw; return x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
       {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"}; },
-    keys: v => drcKeys(v.raw).keys
+    keys: v => drcKeys(v.raw).keys,
+    shared: v => { const x = v.raw; return {key: drcKeys(x).shared, title: x.title, at: F.point(x.was ?? x.at)}; }
   };
   const DRC_ACCESSORS = Object.fromEntries(Object.entries(DRC_FIELDS).map(([k, read]) => {
-    const own = (row, value) => (Object.defineProperty(row, k, {value, writable: true, enumerable: k !== "keys", configurable: true}), value);
-    return [k, {enumerable: k !== "keys", configurable: true, get() { return own(this, read(this)); }, set(value) { own(this, value); }}];
+    const shown = k !== "keys" && k !== "shared";
+    const own = (row, value) => (Object.defineProperty(row, k, {value, writable: true, enumerable: shown, configurable: true}), value);
+    return [k, {enumerable: shown, configurable: true, get() { return own(this, read(this)); }, set(value) { own(this, value); }}];
   }));
   const present = val => val != null && val !== "";
   const drcSeverity = x => x.type === "unrouted" || x.warning ? "warning" : "error";
@@ -92,11 +101,12 @@ globalThis.WaffleDRCFindings = (() => {
     if (present(x.ruleName)) v.ruleName = x.ruleName;
     if (present(x.ruleSet)) v.ruleSet = x.ruleSet;
     if (present(drcNet(x) ? true : x.subject)) Object.defineProperty(v, "subject", A.subject);
-    if (x.delay || x.actual != null) Object.defineProperty(v, "measure", A.measure);
+    if (x.delay || x.measured || x.actual != null) Object.defineProperty(v, "measure", A.measure);
     if (present(x.detail)) v.detail = x.detail;
     if (x.waived) v.waiver = {id: x.waived.id, state: "holds"};
     // Other keys the same finding had (a waiver made under one of them still finds it).
     if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" ? Array.isArray(drcSubject(x)?.nets) : x.copper && !x.regions) Object.defineProperty(v, "keys", A.keys);
+    if (x.check) Object.defineProperty(v, "shared", A.shared);
     Object.defineProperty(v, "raw", {value: x, enumerable: false});
     return v;
   }

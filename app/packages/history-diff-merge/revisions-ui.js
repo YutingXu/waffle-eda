@@ -334,6 +334,7 @@ globalThis.WaffleRevisionsUI = (() => {
     // Each preflight owns its override reasons. Discarding its results also discards the approvals.
     const rel = {job: null, variants: "active", outputs: true, review: null, busy: false, files: null, folder: "", draft: null};
     const draftKey = w => w ? w.id || "legacy:" + w.letter : null;
+    const releaseLetter = p => { const w = R.working(p); return w && !w.legacy ? w.letter : R.nextLetter(p); };
     const stampNow = () => G.WaffleProjectSession.authoredRevision(host);
     function releaseFor(p) {
       const key = draftKey(R.working(p));
@@ -343,7 +344,7 @@ globalThis.WaffleRevisionsUI = (() => {
     }
     function releaseView(p) {
       releaseFor(p);
-      const w = R.working(p), letter = w && !w.legacy ? w.letter : R.nextLetter(p);
+      const letter = releaseLetter(p);
       const J = G.WaffleOutputJobs;
       const names = J ? [...J.list(p).map(x => x.name), ...J.presets().map(x => x.name)] : ["Generic fab + assembly"];
       rel.job = rel.job && names.includes(rel.job) ? rel.job : names.includes("Generic fab + assembly") && !J?.list(p).length ? "Generic fab + assembly" : names[0];
@@ -410,13 +411,20 @@ globalThis.WaffleRevisionsUI = (() => {
         };
         const Release = await modules(check);
         check();
-        const pre = Release.preflight(c.live(), job, {reportOnly: true, variants, unsaved: false, git: {available: false}});
-        const checks = pre.checks.filter(x => x.id !== "git");
-        rel.review = {checks, check, stamp: stampNow(), overrides: {}};
+        // The design is checked as it will be released, with the revision record its texts can show.
+        const p = c.live(), preflight = await Release.preflightAsync(released(p, releaseLetter(p), new Date()), job, {variants, git: {available: false}});
+        check();
+        const checks = preflight.checks.filter(x => x.id !== "git");
+        rel.review = {preflight, checks, check, stamp: stampNow(), overrides: {}};
         const blocking = Release.blocking(checks);
         report(blocking.length ? Release.blockingMessage(blocking) : "All checks passed.", !!blocking.length);
       } catch (e) { report(e.message, true); }
       rel.busy = false; if (d.open) paint();
+    }
+    // The open design with its revision record as the release freezes it.
+    function released(p, letter, date) {
+      const w = R.working(p) || {letter, status: "draft"};
+      return {...p, revision: {...(w.legacy ? {letter: w.letter} : w), letter, status: "released", date: date.toISOString().slice(0, 10)}};
     }
     async function doRelease(letter) {
       const {review, job, variants, outputs} = rel;
@@ -426,7 +434,7 @@ globalThis.WaffleRevisionsUI = (() => {
         report(T("revisions.checks_stale"), true); paint(); return;
       }
       rel.busy = true; paint();
-      const {checks} = review;
+      const {checks, preflight} = review;
       const check = () => {
         review.check();
         checkEditors();
@@ -442,10 +450,8 @@ globalThis.WaffleRevisionsUI = (() => {
         const p = c.live(), date = new Date(), folder = R.outputsFolder(p, letter);
         let res = null;
         if (outputs) {
-          const w = R.working(p) || {letter, status: "draft"};
-          const frozen = {...p, revision: {...(w.legacy ? {letter: w.letter} : w), letter, status: "released", date: date.toISOString().slice(0, 10)}};
           report("Making the outputs for Rev " + letter + "…");
-          res = await Release.release(frozen, job, {date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false}, worker: true,
+          res = await Release.release(released(p, letter, date), job, {preflight, recheck: true, date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false}, worker: true,
             progress: e => { if (e.phase === "start") report("Rev " + letter + ": " + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
           check();
         }

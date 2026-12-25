@@ -29,7 +29,7 @@ const pair = (check, bad, good, extra, o) => {
 
 // ---- the limits come from the preset data (with sources)
 assert.equal(L.track, .1); assert.equal(L.npthMin, .5); assert.equal(L.vScoreClearance, .4); assert.equal(L.pthRing, .18);
-assert.equal(FP.limits("jlcpcb-4l").track, .09, "multilayer track");
+assert.equal(FP.limits("jlcpcb-4l").track, .0889, "multilayer track: 3.5 mil");
 
 // 1. acid traps: a 45° corner (tight) against a 135° corner.
 pair("acid", [track("t", [[5, 5], [15, 5], [7, 10]])], [track("t", [[5, 5], [15, 5], [22, 12]])]);

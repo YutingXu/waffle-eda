@@ -15,6 +15,7 @@
 //   - a bend zone keeps `transition` mm from every rigid region (the rigid-flex interface);
 //   - stiffeners stay `stiffenerGap` mm clear of bend zones;
 //   - bend zones do not overlap, and every bend line runs across the flex to an edge, slot or cutout;
+//   - openings leave a region at least a quarter of its coverlay (warning);
 //   - coverlay webs between neighbouring pad openings (pads grown by coverlayExpansion) are at
 //     least minWeb wide, or the openings touch and can be ganged into one (warning).
 //
@@ -24,90 +25,127 @@
 globalThis.WaffleFlexDRC = (() => {
   const EPS = 1e-6, DEG = Math.PI / 180;
   const RF = () => globalThis.WaffleRigidFlex;
-  const A = () => globalThis.Waffle;
   const layerKey = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
-  const layerNo = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner \d+$/.test(l || "") ? +l.slice(6) : null;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const pointBox = (p, r = 0) => [p[0] - r, p[1] - r, p[0] + r, p[1] + r];
 
-  // Pads and vias with world centre, land size, net, copper layers and the teardrop anchor id.
-  function anchors(doc, defs) {
-    const out = [];
-    const span = (layer, drill) => {const n = layerNo(layer); return layer === "Multi" || drill > 0 && !layer ? [0, 127] : n == null ? [0, 0] : [n, n];};
-    for (const i of doc.items || []) {
-      if (i.kind === "via") {
-        const a = layerNo(i.fromLayer), b = layerNo(i.toLayer);
-        out.push({id:i.id, owner:i.id, item:i, label:"Via", at:[i.x, i.y], size:i.diameter || 0, w:i.diameter || 0, h:i.diameter || 0, angle:0, round:true, net:i.net || "", span:a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127], via:true});
-      } else if (i.kind === "pad") {
-        out.push({id:i.id, owner:i.id, label:"Pad " + (i.number || i.id), at:[i.x, i.y], size:Math.min(i.w || 0, i.h || 0), w:i.w || 0, h:i.h || 0, angle:i.angle || 0, round:/round|circle|oval|ellipse/i.test(i.shape || "round"), net:i.net || "", span:span(i.layer || (i.drill > 0 ? "Multi" : "Top"), i.drill)});
-      } else if (i.kind === "part") {
-        for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) {
-          let layer = p.layer || (p.drill > 0 ? "Multi" : i.layer || "Top");
-          if (i.layer === "Bottom" && !p.layer && !(p.drill > 0)) layer = "Bottom";
-          out.push({id:i.id + ":" + p.number, owner:i.id, label:"Pad " + (i.ref || i.id) + "-" + p.number, at:A().world([p.x, p.y], i), size:Math.min(p.w || 0, p.h || 0), w:p.w || 0, h:p.h || 0,
-            angle:(p.angle || 0) + (i.angle || 0), round:/round|circle|oval|ellipse/i.test(p.shape || "round"), net:(i.pinNets?.[p.number] ?? p.net) || "", span:span(layer, p.drill)});
+  // ---------------------------------------------------------------- flexRouting
+  // Is point p on a shape (a core: a point, a segment or a polygon, grown by reach), or on a copper feature of the board (rules.js) or within r of it?
+  function onShape(p, core, reach) {
+    const {pointSegmentDistance:far} = globalThis.WaffleGeometry, n = core.length;
+    if (n < 3) return far(p, core[0], core[n - 1]) <= reach;
+    if (RF().geometry.inside(p, core)) return true;
+    for (let i = 0, j = n - 1; i < n; j = i++) if (far(p, core[j], core[i]) <= reach) return true;
+    return false;
+  }
+  function covers(f, p, r = 0) {
+    const b = f.box, m = r + 2 * EPS;
+    if (p[0] < b[0] - m || p[0] > b[2] + m || p[1] < b[1] - m || p[1] > b[3] + m) return false;
+    if (f.regions?.some(g => RF().geometry.inside(p, g.outer) && !g.holes.some(h => RF().geometry.inside(p, h)))) return true;
+    return f.pieces ? f.pieces.some(q => onShape(p, q.core, q.radius + r + EPS)) : onShape(p, f.core, f.radius + r + EPS);
+  }
+  const onLayer = (f, li) => f.span[0] <= li && li <= f.span[1], oneNet = (a, b) => !a.net || !b.net || a.net === b.net;
+  // Where a path that starts on a land leaves it: the point, the direction and the straight run left there; null when it never does.
+  function leaves(points, land) {
+    const n = points.findIndex(p => !covers(land, p));
+    if (n < 1) return null;
+    let a = points[n - 1], b = points[n];
+    const end = b, len = dist(a, b), u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    while (dist(a, b) > 1e-5) {const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (covers(land, m)) a = m; else b = m;}
+    return {at:b, u, run:dist(b, end)};
+  }
+  // A joint has its teardrop when a teardrop of the net lies on it, or other copper of the net on both sides of the
+  // track just past the land. The Teardrops tool makes none on a track wider than TAPER of the land: it needs none.
+  const PAST = 0.03, BESIDE = 0.01, TAPER = 0.855;
+  function teardrops(R, {geo, first, flag, pairs}) {
+    const flexAt = p => {const g = R.regionAt(p); return g?.flex ? g : null;}, {box, boxesMeet} = RF().geometry, joints = [], told = new Map(), on = [];
+    const lands = geo.copper.filter(f => (f.kind === "pad" || f.kind === "via") && flexAt(f.at));
+    if (!lands.length) return;
+    // The lands by place, at most 64 cells across the largest: most track ends lie on none.
+    const grid = globalThis.WaffleGeometry.boxGrid(lands.reduce((m, {box:b}) => Math.max(m, (b[2] - b[0]) / 64, (b[3] - b[1]) / 64), 0.5));
+    lands.forEach(({box:b}, k) => grid.insert(k, b[0], b[1], b[2], b[3]));
+    for (const t of geo.tracks) {
+      if (t.points.length < 2 || !t.span || t.span[0] !== t.span[1]) continue;
+      for (let n = 0; n < 2; n++) {
+        const last = n === 1, end = last ? t.points.at(-1) : t.points[0];
+        on.length = 0;
+        grid.query(end[0] - EPS, end[1] - EPS, end[0] + EPS, end[1] + EPS, k => {
+          const land = lands[k], size = land.kind === "via" ? 2 * land.radius : Math.min(land.item.w, land.item.h);
+          if (t.width < TAPER * size && onLayer(land, t.span[0]) && oneNet(t, land) && covers(land, end)) on.push(k);
+        });
+        if (!on.length || !first("flexRouting", t)?.requireTeardrops) continue;
+        const points = last ? [...t.points].reverse() : t.points;
+        for (const k of on.sort((p, q) => p - q)) {
+          const land = lands[k], j = leaves(points, land);
+          if (!j) continue;
+          const past = [j.at[0] + j.u[0] * PAST, j.at[1] + j.u[1] * PAST], h = t.width / 2 + BESIDE;
+          joints.push({...j, t, land, points, sides:[h, -h].map(k => [past[0] - j.u[1] * k, past[1] + j.u[0] * k]), box:pointBox(past, h)});
         }
       }
     }
-    return out;
+    if (!joints.length) return;
+    // The copper that can widen a joint: of a net or an object that has one, on the layer of one, near them.
+    const nets = new Set(joints.map(j => j.t.net)), objs = new Set(joints.map(j => j.land.obj)), layers = [...new Set(joints.map(j => j.t.span[0]))], all = box(joints.flatMap(j => [[j.box[0], j.box[1]], [j.box[2], j.box[3]]]));
+    const near = geo.copper.filter(f => (nets.has(f.net) || objs.has(f.obj)) && boxesMeet(f.box, all) && layers.some(l => onLayer(f, l)));
+    pairs(joints.concat(near), 0, (j, f) => {
+      if (j.sides.length && f.obj !== j.t.obj && onLayer(f, j.t.span[0]) && (f.net === j.t.net || f.obj === j.land.obj)) j.sides = f.teardrop && covers(f, j.at) ? [] : j.sides.filter(p => !covers(f, p));
+    }, joints.length);
+    for (const {t, land, points, at, u, sides} of joints) {
+      if (!sides.length) continue;
+      // Tracks over one another leave a land by one joint.
+      const others = told.get(land) || told.set(land, []).get(land);
+      if (others.some(o => o.layer === t.span[0] && dist(o.at, at) < 0.01 && o.u[0] * u[0] + o.u[1] * u[1] > 0.99)) continue;
+      const n = others.filter(o => o.t === t).length, g = flexAt(land.at), via = land.kind === "via";
+      others.push({at, u, t, layer:t.span[0]});
+      flag(first("flexRouting", t), {id:t.id, check:"teardrop", also:[land.id], place:(via ? "" : RF().inPart(land)) + (n ? "#" + n : ""), was:land.at,
+        title:t.label + " at " + (via ? "Via" : "Pad " + (land.parent ? (land.parent.ref || land.parent.id) + "-" + land.item.number : land.item.number || land.id)) + " in " + g.name,
+        detail:"Warning: no teardrop where the track leaves the " + (via ? "via" : "pad") + " in flex region " + g.name + "; " + remedy(t, land, points), at, severity:"warning", warning:true});
+    }
   }
-  // ---------------------------------------------------------------- flexRouting
-  function routing(doc, defs, R, api) {
-    const {geo, paths, first, flag, pairs} = api, {inside, box, boxesMeet} = RF().geometry;
-    if (!R.regions.some(g => g.flex)) return;
-    if (api.stackNets !== null) stacks(R, api);
-    if (api.stackNets) return;
-    // Teardrops on pads and vias in flex.
-    const flexAt = p => {const g = R.regionAt(p); return g?.flex ? g : null;};
-    const drops = new Set((doc.items || []).filter(i => i.kind === "graphic" && i.teardrop === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
-    const viaSizeOn = (via, li, span) => {
-      const VS = globalThis.WaffleViaStack;
-      if (VS) return VS.padOn(via, layerKey(li)).diameter;
-      for (const e of A().backdrillsOf(via)) {
-        const stop = layerNo(e.toLayer);
-        if (stop != null && stop >= span[0] && stop <= span[1] && (e.side === "bottom" ? li > stop : li < stop)) return 0;
-      }
-      return via.diameter || 0;
-    };
-    const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at)).map((a, k) => ({a, k, box:pointBox(a.at, a.size / 2)})), ends = [];
-    if (lands.length) for (const t of geo.tracks) {
-      if (t.points.length < 2 || !t.span || t.span[0] !== t.span[1]) continue;
-      const r = first("flexRouting", t);
-      if (r?.requireTeardrops) for (const at of [t.points[0], t.points.at(-1)]) ends.push({t, r, at, box:pointBox(at), land:null});
-    }
-    if (ends.length) {
-      pairs(ends.concat(lands), EPS, (e, land) => {
-        const {t} = e, {a} = land, li = t.span[0];
-        if (li < a.span[0] || li > a.span[1] || e.land && e.land.k < land.k) return;
-        const size = a.via ? viaSizeOn(a.item, li, a.span) : a.size;
-        if (!(size > 0) || dist(e.at, a.at) > size / 2 + EPS || (a.net && t.net && a.net !== t.net)) return;
-        if (t.width < size - EPS && !drops.has(t.id + "|" + a.id)) e.land = land;
-      }, ends.length);
-      for (const {t, r, land} of ends) if (land) {
-        const {a} = land;
-        const g = flexAt(a.at);
-        flag(r, {id:t.id, title:t.label + " at " + a.label + " in " + g.name, detail:"No teardrop where the track meets the " + (a.via ? "via" : "pad") + " in flex region " + g.name + "; add one (Tools › Teardrops…)", at:a.at});
-      }
-    }
-    // Track ends and width changes inside bend zones. A track that goes on with the same width on the same
-    // layer is a joint, not an end.
-    if (!R.bends.length) return;
-    const stops = [], zones = R.bends.map(b => box(b.zone));
+  // What to do about a missing teardrop: the tool draws none on an arc, beside the middle of a land, or on a piece
+  // of track that ends right after it (teardrops.js shape).
+  function remedy(t, land, points) {
+    const LC = globalThis.WaffleLandContours, axis = land.kind === "via" ? {axis:[land.at, land.at], r:land.radius} : WaffleResolvedLand.spine(land.item, land.parent);
+    if (globalThis.Waffle.pathArc?.(t.item)) return "leave it by a straight piece, then add one (Tools › Teardrops…)";
+    const j = axis && LC.taper(axis, points);
+    if (!j || t.width >= TAPER * 2 * j.r) return "leave it nearer its middle, then add one (Tools › Teardrops…)";
+    if (j.room - j.edge < t.width / 2) return "the track bends too soon after it. Make that piece longer, then add one (Tools › Teardrops…)";
+    return "add one (Tools › Teardrops…)";
+  }
+  // Track ends and width changes inside bend zones. The strip goes on where other copper of the net touches the
+  // end: a track of the same width, one it branches from, a pad, a via or an area.
+  function bendEnds(R, {geo, paths, first, flag, pairs}) {
+    const {inside, box, boxesMeet} = RF().geometry, stops = [], zones = R.bends.map(b => box(b.zone));
     for (const t of paths) {
       if (!zones.some(z => boxesMeet(t.box, z))) continue;
       const a = t.points[0], b = t.points.at(-1);
       if (t.of.span[0] !== t.of.span[1] || dist(a, b) < EPS) continue;
-      for (const at of [a, b]) {const bend = R.bends.find(b => inside(at, b.zone)); if (bend) stops.push({t, at, bend, box:pointBox(at), joined:false, meets:false});}
+      [a, b].forEach((at, end) => {const bend = R.bends.find(b => inside(at, b.zone)); if (bend) stops.push({t, end, at, bend, box:pointBox(at, t.width / 2), met:[], goesOn:false});});
     }
+    if (!stops.length) return;
     pairs(stops, EPS, (p, q) => {
-      if (p.t === q.t || p.t.of.span[0] !== q.t.of.span[0] || dist(p.at, q.at) >= EPS) return;
-      p.meets = q.meets = true;
-      if (Math.abs(p.t.width - q.t.width) < EPS) p.joined = q.joined = true;
+      if (p.t === q.t || p.t.of.span[0] !== q.t.of.span[0] || !oneNet(p.t.of, q.t.of) || dist(p.at, q.at) > Math.max(p.t.width, q.t.width) / 2 + EPS) return;
+      p.met.push(q); q.met.push(p);
     });
-    for (const {t:{of:t}, at, bend:b, joined, meets} of stops) {
-      const r = joined ? null : first("flexRouting", t);
-      if (r?.bendTermination) flag(r, {id:t.id, title:t.label + " in " + b.name, detail:"Warning: track " + (meets ? "changes width" : "ends") + " inside the bend zone of " + b.name + "; keep tracks continuous and of one width through bends", at, severity:"warning", warning:true});
+    const same = (a, b) => Math.abs(a.t.width - b.t.width) < EPS;
+    for (const p of stops) p.goesOn = p.met.some((q, i) => same(p, q) || p.met.some((o, k) => k > i && same(o, q)));
+    pairs(stops.concat(geo.copper.filter(f => zones.some(z => boxesMeet(f.box, z)))), EPS, (p, f) => {
+      if (!p.goesOn && f.obj !== p.t.of.obj && !p.met.some(q => q.t.of.obj === f.obj) && onLayer(f, p.t.of.span[0]) && oneNet(f, p.t.of) && covers(f, p.at, p.t.width / 2)) p.goesOn = true;
+    }, stops.length);
+    for (const p of stops) {
+      // A width change is told once, on the narrower track.
+      if (p.goesOn || p.met.some(q => !q.goesOn && q.t.width < p.t.width)) continue;
+      const {t:{of:t}, at, end, bend:b, met} = p, r = first("flexRouting", t);
+      if (r?.bendTermination) flag(r, {id:t.id, check:met.length ? "width" : "end", also:[b.id, ...met.map(q => q.t.of.id).sort()], place:end + "|" + RF().inPart(t), title:t.label + " in " + b.name,
+        detail:"Warning: track " + (met.length ? "changes width" : "ends") + " inside the bend zone of " + b.name + "; keep tracks continuous and of one width through bends", at, severity:"warning", warning:true});
     }
+  }
+  function routing(R, api) {
+    if (!R.regions.some(g => g.flex)) return;
+    if (api.stackNets !== null) stacks(R, api);
+    if (api.stackNets) return;
+    teardrops(R, api);
+    if (R.bends.length) bendEnds(R, api);
   }
   // Copper stacked across flex copper layers (I-beam). A run is the stretch where one segment lies on another of
   // a different layer, within 20° of parallel; runs of the same layers and nets that meet are one stack.
@@ -170,10 +208,17 @@ globalThis.WaffleFlexDRC = (() => {
       f.runs.push(run);
     }
     const name = l => globalThis.WaffleRules?.layerLabel?.(layerKey(l)) || layerKey(l);
+    const told = [];
     for (const {length, r, runs:list} of found.values()) {
       if (!(length > r.minStackRun + EPS)) continue;
       const {p, q, g, core:[a, b]} = list[list.length >> 1];
-      flag(r, {id:p.t.id, otherId:q.t.id, check:"stack", subject:{nets:[p.t.net, q.t.net]}, title:p.t.label + " over " + q.t.label + " in " + g.name, detail:"Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for " + length.toFixed(2) + " mm in flex region " + g.name + " (I-beam); stagger the traces", at:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], severity:"warning", warning:true});
+      told.push({r, length, p, q, g, a, b, place:[p.layer, q.layer, g.id].join("|")});
+    }
+    // Two stacks of the same two tracks are known by where they are.
+    const twin = (x, y) => x !== y && x.p.t.id === y.p.t.id && x.q.t.id === y.q.t.id && x.place === y.place;
+    for (const x of told) {
+      const {r, length, p, q, g, a, b, place} = x, at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      flag(r, {id:p.t.id, otherId:q.t.id, check:"stack", also:R.saved([g.id]), place:place + (told.some(y => twin(x, y)) ? "|" + at.map(v => v.toFixed(3)) : ""), measured:{actual:length, required:r.minStackRun, limit:"max"}, subject:{nets:[p.t.net, q.t.net]}, title:p.t.label + " over " + q.t.label + " in " + g.name, detail:"Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for " + length.toFixed(2) + " mm in flex region " + g.name + " (I-beam); stagger the traces", at, severity:"warning", warning:true});
     }
   }
 
@@ -181,54 +226,87 @@ globalThis.WaffleFlexDRC = (() => {
   function build(doc, defs, R, api) {
     const {first, flag, pairs} = api, G = RF().geometry, r = first("flexBuild", {net:"", span:[0, 127]});
     if (!r) return;
-    const rigid = R.regions.filter(g => !g.flex), cutouts = R.bends.length ? RF().cutouts(doc) : [];
+    if (api.coverlayLeft) return coverlay(doc, defs, R, api, r);
+    const {bendLabel, nearestSpot} = RF(), rigid = R.regions.filter(g => !g.flex), cutouts = R.bends.length ? RF().cutouts(doc) : [];
+    const warning = {severity:"warning", warning:true};
     for (const b of R.bends) {
       if (!b.region) continue;
-      const reg = R.regions.find(g => g.id === b.region);
+      const reg = R.regions.find(g => g.id === b.region), say = (check, o, v) => flag(r, {id:b.id, check, also:R.saved([o.id]), place:o.id, title:bendLabel(b.name), ...v});
       // To fold, the bend line runs on until the flex ends: at the board's edge, a slot or a cutout.
-      const d = b.axis.direction, e = 0.05, stuck = [[b.a, -e], [b.b, e]].map(([p, k]) => [p[0] + d[0] * k, p[1] + d[1] * k]).map(p => cutouts.some(h => G.inside(p, h)) ? null : R.regionAt(p)).find(g => g?.flex);
-      if (reg.flex && stuck) flag(r, {id:b.id, title:"Bend " + b.name, detail:"Bend line ends inside flex region " + stuck.name + "; extend it across the region so it can fold", at:b.a});
+      const d = b.axis.direction, e = 0.05, stuck = [[b.a, -e], [b.b, e]].map(([p, k]) => ({at:p, p:[p[0] + d[0] * k, p[1] + d[1] * k]})).map(({at, p}) => ({at, g:cutouts.some(h => G.inside(p, h)) ? null : R.regionAt(p)}));
+      if (reg.flex) stuck.forEach(({at, g}, end) => {if (g?.flex) say("line", g, {place:g.id + "|" + end, detail:"Bend line ends inside flex region " + g.name + "; extend it across the region so it can fold", at});});
       // Distance from the bend zone to rigid regions.
-      if (reg.flex && r.transition > 0) {
-        let worst = Infinity, at = null;
-        for (const g of rigid) {
-          if (!G.boxesMeet(G.box(b.zone), g.box, r.transition)) continue;
-          const gap = G.gap(b.zone, g.points);
-          if (gap < worst) {worst = gap; at = g;}
-        }
-        if (at && worst < r.transition - EPS) flag(r, {id:b.id, title:"Bend " + b.name + " near " + at.name, what:"Bend zone to rigid region", actual:Math.max(0, worst), required:r.transition, limit:"min", at:b.a});
+      if (reg.flex && r.transition > 0) for (const g of rigid) {
+        if (!G.boxesMeet(G.box(b.zone), g.box, r.transition)) continue;
+        const gap = G.gap(b.zone, g.points);
+        if (gap < r.transition - EPS) say("transition", g, {title:bendLabel(b.name) + " near " + g.name, what:"Bend zone to rigid region", actual:Math.max(0, gap), required:r.transition, limit:"min", at:nearestSpot(b.a, b.b, g.points)});
       }
       // Stiffeners clear of the bend zone.
       for (const g of R.stiffeners) {
         if (!G.boxesMeet(G.box(b.zone), g.box, r.stiffenerGap)) continue;
         const gap = G.gap(b.zone, g.points);
-        if (gap < r.stiffenerGap - EPS && (gap > 0 || G.areaOverlap(b.zone, g.points))) {flag(r, {id:b.id, title:"Bend " + b.name + " near stiffener of " + g.name, what:"Bend zone to stiffener", actual:Math.max(0, gap), required:r.stiffenerGap, limit:"min", at:b.a}); break;}
+        if (gap < r.stiffenerGap - EPS && (gap > 0 || G.areaOverlap(b.zone, g.points))) say("stiffener", g, {place:g.id + "|" + g.side, title:bendLabel(b.name) + " near stiffener of " + g.name, what:"Bend zone to stiffener", actual:Math.max(0, gap), required:r.stiffenerGap, limit:"min", at:nearestSpot(b.a, b.b, g.points)});
       }
     }
     // Overlapping bend zones.
     for (let i = 0; i < R.bends.length; i++) for (let j = i + 1; j < R.bends.length; j++) {
-      const p = R.bends[i], q = R.bends[j];
-      if (p.width > 0 && q.width > 0 && G.convexOverlap(p.zone, q.zone) && G.areaOverlap(p.zone, q.zone)) flag(r, {id:q.id, title:"Bends " + p.name + " and " + q.name, detail:"Bend zones overlap; separate the bend lines so each zone folds on its own", at:q.a});
+      const p = R.bends[i], q = R.bends[j], names = [p.name, q.name];
+      if (p.width > 0 && q.width > 0 && G.convexOverlap(p.zone, q.zone) && G.areaOverlap(p.zone, q.zone)) flag(r, {id:q.id, check:"overlap", also:[p.id],
+        title:names.some(n => bendLabel(n) === n) ? names.map(bendLabel).join(" and ") : "Bends " + names.join(" and "), detail:"Bend zones overlap; separate the bend lines so each zone folds on its own", at:nearestSpot(q.a, q.b, p.zone)});
     }
-    // Coverlay webs between pad openings.
-    if (r.minWeb > 0) for (const side of ["Top", "Bottom"]) {
-      const open = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion}).filter(o => o.region.flex).map((o, k) => ({...o, k, box:G.box(o.poly)}));
+    // The flex part of a rigid-flex board runs on through its rigid parts, so what lies between two copper layers
+    // that follow each other in the flex lies between them there too.
+    const seen = new Set(), told = new Set(), named = k => globalThis.WaffleRules?.layerLabel?.(k) || k;
+    for (const g of R.regions) if (g.flex && !seen.has(g.stack)) {
+      seen.add(g.stack);
+      for (let n = 1; n < g.copper.length; n++) {
+        const ends = [g.copper[n - 1], g.copper[n]], between = s => {const [i, j] = ends.map(k => s.layers.findIndex(l => l.key === k)); return i >= 0 && j > i ? s.layers.slice(i + 1, j) : null;};
+        const own = between(g), thick = list => list.reduce((sum, l) => sum + l.thickness, 0);
+        for (const s of rigid) {
+          const pairKey = [s.stack, ...ends].join("|"), there = told.has(pairKey) ? null : between(s), copper = there?.filter(l => s.copper.includes(l.key)).length;
+          if (!there || !copper && Math.abs(thick(there) - thick(own)) <= Math.max(0.01, 0.1 * thick(own))) continue;
+          const pair = ends.map(named).join(" and ");
+          told.add(pairKey);
+          flag(r, {id:R.saved([g.id])[0], check:"stackup", also:R.saved([s.id]), place:[copper ? "copper" : "gap", g.stack, pairKey].join("|"), title:"Stack " + g.stackName + ": " + pair,
+            detail:"Warning: " + (copper ? "these layers are not neighbours in the rigid part; it has " + copper + " copper layer" + (copper === 1 ? "" : "s") + " between them. Give the flex neighbouring layers" :
+              "the flex has " + (thick(own) * 1000).toFixed(0) + " µm between these layers and the rigid part " + (thick(there) * 1000).toFixed(0) + " µm. Make them equal"), at:g.points[0], ...warning,
+            measured:copper ? {actual:copper, required:0, limit:"max", unit:"layers"} : {actual:Math.abs(thick(there) - thick(own)), required:Math.max(0.01, 0.1 * thick(own)), limit:"max"}});
+          break;
+        }
+      }
+    }
+    coverlay(doc, defs, R, api, r);
+  }
+  // What the openings leave of the coverlay, and the webs between them.
+  function coverlay(doc, defs, R, api, r) {
+    const {flag, pairs} = api, G = RF().geometry, warning = {severity:"warning", warning:true};
+    for (const side of ["Top", "Bottom"]) {
+      const all = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion});
+      if (all.length && api.coverlayLeft !== false) for (const g of R.regions) {
+        const left = g.coverlay[side] ? RF().bareCoverlay(g, all) : null, percent = Math.round(left * 100);
+        if (left != null) flag(r, {id:R.saved([g.id])[0], check:"coverlay", place:g.id + "|" + side, measured:{actual:percent, required:25, limit:"min", unit:"%"}, title:"Coverlay on " + g.name + " (" + side + ")", detail:"Warning: the openings leave " + percent + "% of the coverlay; make the shapes on the solder mask layer or the pads smaller, or take the coverlay out of the region's stack", at:g.points[0], ...warning});
+      }
+      if (!(r.minWeb > 0) || api.coverlayLeft) continue;
+      const open = all.filter(o => o.region.flex).map((o, k) => ({...o, k, box:G.box(o.poly)})), twins = new Map();
+      // Openings of one object and name are counted.
+      for (const o of open) {const key = o.id + "|" + o.label, n = (twins.get(key) || 0) + 1; twins.set(key, n); o.place = o.label + (n > 1 ? "#" + n : "");}
       const drawn = open.filter(o => o.drawn), covers = (o, p) => o !== p && G.boxesMeet(o.box, p.box) && G.areaOverlap(o.poly, p.poly);
       pairs(open, r.minWeb, (a, b) => {
         const gap = G.gap(a.poly, b.poly), [p, q] = a.k < b.k ? [a, b] : [b, a];
         // Pads under one drawn opening share it.
         if (!(gap > EPS && gap < r.minWeb - EPS) || drawn.some(o => covers(o, p) && covers(o, q))) return;
-        flag(r, {id:p.id, otherId:q.id, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
-          at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], severity:"warning", warning:true, subject:globalThis.WaffleRules.kit.subjectNets(p, q)});
+        flag(r, {id:p.id, otherId:q.id, check:"web", also:R.saved([p.region.id]), place:[side, p.place, q.place].join("|"), measured:{actual:gap, required:r.minWeb, limit:"min"}, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
+          at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], ...warning, subject:globalThis.WaffleRules.kit.subjectNets(p, q)});
       });
     }
   }
 
   // Called by WaffleRules.drc on a flex board with {model (its resolved regions), geo, active(type), first(type, o),
-  // flag(rule, v), paths (copperPaths), pairs, stackNets}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
+  // flag(rule, v), paths (copperPaths), pairs, stackNets, coverlayLeft}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
+  // coverlayLeft, of flexBuild: true checks only how much coverlay the openings leave, which takes every opening; false all but that.
   const drc = (doc, defs, {model:R, ...api}) => RF().indexed(() => {
-    if (api.active("flexRouting")) routing(doc, defs, R, api);
+    if (api.active("flexRouting")) routing(R, api);
     if (api.active("flexBuild")) build(doc, defs, R, api);
   });
-  return Object.freeze({drc, anchors});
+  return Object.freeze({drc});
 })();

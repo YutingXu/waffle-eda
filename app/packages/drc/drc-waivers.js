@@ -43,7 +43,7 @@ globalThis.WaffleDRCWaivers = (() => {
   function list(doc, violations) {
     const m = matched(doc, violations), recs = new Map(m.records.map(r => [r.id, r]));
     return all(doc).map(w => {
-      const r = recs.get(w.id), current = w.objects.every(id => doc.items.some(i => i.id === id && W().signatures(doc, i).includes(w.geometry[id])));
+      const r = recs.get(w.id), current = w.objects.every(id => W().signatures(doc, id).includes(w.geometry[id]));
       // type and rule: what the MCP drc_waivers tool has always listed (the rule type, from the check id).
       return {...w, type:String(w.check || "").replace(/^layout\./, ""), rule:w.rule ?? "", current, holds:r?.holds || "until-changed", state:m.states.get(w.id) || "stale"};
     });
@@ -172,8 +172,7 @@ globalThis.WaffleDRCWaivers = (() => {
       const items = rows.map((w, n) => {
         const actions = [], what = (w.rule || globalThis.WaffleFindings.title(w.check)) + " · " + (w.title || w.objects.join(", "));
         if (w.state === "stale") actions.push(named(K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
-          const v = findings(doc, shownNow).find(x => x.key === w.key || x.keys?.includes(w.key));
-          if (!edit(() => W().keep(scope(doc), w.id, v), "Waiver kept at today's value.")) return;
+          if (!edit(() => W().keep(scope(doc), w.id, W().named(w, findings(doc, shownNow))), "Waiver kept at today's value.")) return;
           rows = rows.map(x => x === w ? {...x, state:"holds"} : x); render(n);
         }}), "Keep waiver for " + what));
         actions.push(named(K.button("Remove", {size:"sm", run:() => {

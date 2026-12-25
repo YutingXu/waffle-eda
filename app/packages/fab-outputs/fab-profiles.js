@@ -110,7 +110,9 @@ globalThis.WaffleFabProfiles = (() => {
   //   pnp: pick-and-place layout (fab-outputs pnpStyle) and file name
   //   bom: BOM column layout (output-jobs) and file name
   const LAYOUTS = Object.freeze({
-    JLCPCB:Object.freeze({vendor:"JLCPCB", gerberZip:"{stem}-Gerber.zip", gerberUnits:"mm", drillUnits:"mm", coverlayMask:true /* flexible boards: the solder mask files carry the coverlay openings, as for rigid boards */, x2:false /* fab-presets: RS-274X per JLCPCB's Altium guide */, sources:Object.freeze(["https://jlcpcb.com/help/article/pcb-panelization", "https://jlcpcb.com/blog/v-cut-panelization-standards", "https://jlcpcb.com/blog/mouse-bite-panelization-guide", "https://jlcpcb.com/capabilities/pcb-capabilities", "https://jlcpcb.com/help/article/how-to-export-altium-pcb-to-gerber-files", "https://jlcpcb.com/help/article/bill-of-materials-for-pcb-assembly", "https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly"]), orderNotes:"{stem}-Order-Notes.txt",
+    JLCPCB:Object.freeze({vendor:"JLCPCB", gerberZip:"{stem}-Gerber.zip", gerberUnits:"mm", drillUnits:"mm", coverlayMask:true /* flexible boards: the solder mask files carry the coverlay openings, as for rigid boards */, x2:false /* fab-presets: RS-274X per JLCPCB's Altium guide */, sources:Object.freeze(["https://jlcpcb.com/help/article/pcb-panelization", "https://jlcpcb.com/blog/v-cut-panelization-standards", "https://jlcpcb.com/blog/mouse-bite-panelization-guide", "https://jlcpcb.com/capabilities/pcb-capabilities", "https://jlcpcb.com/help/article/how-to-export-altium-pcb-to-gerber-files", "https://jlcpcb.com/help/article/bill-of-materials-for-pcb-assembly", "https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly"]),
+      // Stiffener layers are named by material, side and thickness, as fr4b_0.4 (https://jlcpcb.com/help/article/fpc-stiffener-emi-guide). mm: the thicknesses made.
+      stiffeners:Object.freeze([{material:/polyimide|\bPI\b/i, code:"pi", mm:[.1, .15, .2, .225, .25]}, {material:/FR-?4/i, code:"fr4", mm:[.1, .2, .4, .6, .8, 1, 1.2, 1.6]}, {material:/steel/i, code:"gp", mm:[.1, .2, .3]}]), orderNotes:"{stem}-Order-Notes.txt",
       pnp:Object.freeze({style:"jlc", name:"CPL-{stem}.csv"}), bom:Object.freeze({style:"jlc", format:"csv", name:"BOM-{stem}.csv"}),
       notes:Object.freeze(["Upload the Gerber zip for the PCB, then BOM-*.csv and CPL-*.csv for assembly.",
         "BOM columns: Comment, Designator, Footprint, LCSC Part # (from an LCSC/JLC part number parameter).",
@@ -137,12 +139,16 @@ globalThis.WaffleFabProfiles = (() => {
   // and the 2 mm V-line gap are from JLCPCB's panelization pages; copper-to-V-score clearance is
   // common practice (neither fab publishes one we could confirm) and the PCBWay routing gap is
   // from its capability page. Lengths in mm.
+  // Flex is for boards that are flexible throughout, whatever profile is chosen: the fab profiles describe
+  // rigid boards. Its values are those of JLCPCB's guide to flex panels, which are held by laser-cut bridge tabs only.
   const PANEL = Object.freeze({
     JLCPCB:Object.freeze({vendor:"JLCPCB", approximate:true, vScoreClearance:.4, vScoreMinPanel:Object.freeze([70, 70]), maxPanel:Object.freeze([475, 475]), vScoreLineGap:2,
       routeGap:1.6, minWeb:.3, biteHole:.6, bitePitch:.95,
       sources:Object.freeze(["https://jlcpcb.com/help/article/pcb-panelization", "https://jlcpcb.com/blog/v-cut-panelization-standards", "https://jlcpcb.com/blog/mouse-bite-panelization-guide"])}),
     PCBWay:Object.freeze({vendor:"PCBWay", approximate:true, vScoreClearance:.5, vScoreMinPanel:Object.freeze([70, 70]), maxPanel:Object.freeze([500, 500]), vScoreLineGap:2,
-      routeGap:1.6, minWeb:.3, biteHole:.6, bitePitch:.95, sources:Object.freeze(["https://www.pcbway.com/capabilities.html"])})
+      routeGap:1.6, minWeb:.3, biteHole:.6, bitePitch:.95, sources:Object.freeze(["https://www.pcbway.com/capabilities.html"])}),
+    Flex:Object.freeze({vendor:"JLCPCB", short:"JLCPCB flex panels", approximate:true, vScoreMinPanel:Object.freeze([0, 0]), minPanel:Object.freeze([70, 70]), maxPanel:Object.freeze([250, 500]),
+      routeGap:2, routeGapSteel:3, tabWidth:Object.freeze([.7, 1]), sources:Object.freeze(["https://jlcpcb.com/blog/design-guidelines-flex-pcb-panels"])})
   });
   // Panel limits for a profile id, a profile or a vendor name; null when none is known.
   function panelRules(id) {
