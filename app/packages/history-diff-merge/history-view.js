@@ -834,7 +834,7 @@ globalThis.WaffleHistoryView = (() => {
       const compare = K.button(pair ? "Compare " + git.short(pair.older.revision) + " → " + git.short(pair.newer.revision) : "Compare", {variant: "primary", size: "sm",
         title: pair ? "Compare the two selected commits" : c.parents.length ? "Compare with its first parent" : "Compare with an empty design",
         run: () => pair ? compareCommits(pair.older, pair.newer) : compareCommits(parentOf(c), c)});
-      const more = K.iconButton("more", "More actions", {size: "sm"});
+      const more = K.iconButton("more", "More commit actions", {size: "sm"});
       more.dataset.menuIndicator = "custom";
       G.WaffleNavCommon.actionMenu(more, commands(items[keyIndex.get(c.revision)] || {type: "commit", c}));
       out.push(actionsRow(compare, K.button("With working design", {size: "sm", run: () => compareWithWorking(c), title: "Compare with the working design, unsaved edits included"}),
@@ -1024,13 +1024,14 @@ globalThis.WaffleHistoryView = (() => {
     if (!initial.target) load(false);
 
     return {
-      apply(o = {}) {
+      apply(o = {}, moved = false) {
         setBranchMode(o.file ? "file" : "all", !o.target);
         if (o.target) {
           const field = o.target.net ? "net" : "object", value = o.target.net || o.target.label;
           setQuery(field + ":" + JSON.stringify(value), true, o.target);
         } else if (objectTarget || o.file || o.select) setQuery("", true);
-        if (o.select && keyIndex.has(o.select)) select(o.select);
+        if (o.select && keyIndex.has(o.select)) select(o.select, {focus:false});
+        if (moved) return;
         if (o.target) searchBox.input.focus({preventScroll:true});
         else scroller.focus({preventScroll:true});
       },
@@ -1053,9 +1054,10 @@ globalThis.WaffleHistoryView = (() => {
   function open(o = {}, current = () => true) {
     if (!current()) return null;
     perf.open = now(); perf.firstRows = 0; perf.renders = []; perf.longest = 0; perf.cached = false;
+    const moved = o.focusMoved?.();
     G.WaffleDocViews.open(ID, {title:"History", icon:"history", mount:box => { instance = mount(box, o); },
       onClose:() => { instance?.dispose(); instance = null; }});
-    instance?.apply(o);
+    instance?.apply(o, moved);
     return instance;
   }
   const close = () => G.WaffleDocViews?.close?.(ID);

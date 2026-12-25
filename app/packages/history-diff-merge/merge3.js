@@ -15,7 +15,8 @@
 //                                          sides (or an edit against a delete) is a conflict
 // Other values (names, grids, rules, arrays without ids) merge as whole values. Import bookkeeping
 // (where an object sits in its source file, the file's hash) never conflicts: both sides re-importing
-// one Altium design move record indexes, so a field both changed keeps ours.
+// one Altium design move record indexes, so a field both changed keeps ours. So does a pour's copperBasis, always whole:
+// it says which copper was made from which inputs, and one side's inputs with the other's copper would vouch for a stale fill.
 // A conflict keeps our side in `project` until resolve() applies a choice.
 //
 // Documents: an item's id is unique in the project, so an item a side moved to another sheet or
@@ -50,7 +51,7 @@ globalThis.WaffleMerge3 = (() => {
   const canon = v => v === undefined ? "\u0000undefined" : JSON.stringify(sorted(v));
   const same = (a, b) => a === b || canon(a) === canon(b);
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-  const BOOKKEEPING = new Set(["sourceRecord", "schSource", "sourceSha256", "sourcePourSignature", "layerSpellings"]);
+  const BOOKKEEPING = new Set(["sourceRecord", "schSource", "sourceSha256", "sourcePourSignature", "layerSpellings", "copperBasis"]);
   const bookkeeping = path => BOOKKEEPING.has(path[path.length - 1]);
   // Arrays whose entries are all objects with distinct string ids merge per entry.
   function keyed(arr) {

@@ -515,11 +515,12 @@ globalThis.WaffleDRCView = (() => {
     const request = manual = {doc:d, stays};
     const active = () => manual === request && stays();
     const panel = () => globalThis.WaffleMessages;
-    const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(
-      {...owner.messageContext?.(), info:owner.info}, {title:"Design Rule Check · " + d.name +
+    const at = {...owner.messageContext?.(), info:owner.info};
+    if (ctx.focusMoved) at.focusMoved = ctx.focusMoved;
+    const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(at, {title:"Design Rule Check · " + d.name +
         ((name) => name ? " · rule set " + name : "")(globalThis.WaffleRuleSets?.label(project, d)),
         group:"DRC", detail:true, messages, status, focus, preserve:!focus,
-        rerun:() => run(ctx), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
+        rerun:() => run({checkMode:ctx.checkMode}), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
         options:() => owner.act("rules"), optionsLabel:"Rules…", optionsTitle:"Open the design rules", actions, onActivate});
     const finish = (error = null) => {
       if (manual !== request) return null;
@@ -927,13 +928,13 @@ globalThis.WaffleDRCView = (() => {
       });
     }
     const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
+    const L = globalThis.WaffleLazy;
     if (!R()) return L?.need ? loadRules(L.need("WaffleRules"), () => { if (R()) schedule(); }) : null;
     const pruned = false;
     let r;
     const U = globalThis.WaffleUndoStore, from = engine.at();
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d), outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined), rules = rulesOf(d, host.project());
-    const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"));
     if (rulesLoad) return null;
     const ruleModules = globalThis.WaffleDRC?.prepare?.(rules);

@@ -154,7 +154,7 @@ globalThis.WaffleViewsPanel = (() => {
     if (v.hasFilter) { const b = K.badge("Filter"); b.title = "Applies a saved filter"; meta.append(b); }
     if (v.selectionCount) { const c = K.count(v.selectionCount); c.title = v.selectionCount + " selected " + (v.selectionCount === 1 ? "object" : "objects"); meta.append(c); }
     const detail = v.status === "missing-document" ? "Document missing" : v.status === "loading-document" ? (v.documentName || "Document") + " · Loading…" : v.documentName || "";
-    const remove = K.iconButton("delete", "Remove view", {size: "sm", run: e => { e.stopPropagation(); void removeView(v.id); }});
+    const remove = K.iconButton("delete", "Remove view " + v.name, {size: "sm", run: e => { e.stopPropagation(); void removeView(v.id); }});
     const r = K.row({title: v.name, detail, icon: KIND_ICON[kind] || "dview", meta, actions: [remove],
       selected: views.selected.has(v.id), current: views.current === v.id,
       state: v.status === "missing-document" ? "broken" : v.status === "loading-document" ? "pending" : undefined});

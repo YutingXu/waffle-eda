@@ -352,7 +352,8 @@ globalThis.WaffleConnectivity = (() => {
   // Where two entities in contact meet: their first features that touch (each entity's features in the
   // order the builder makes them; fsOf gives them), at their point of contact. null when none touch.
   function contactAt(a,b,fsOf){
-    for(const f of fsOf(a))for(const g of fsOf(b)){
+    const others=fsOf(b);
+    for(const f of fsOf(a))for(const g of others){
       if(f.box[0]>g.box[2]+EPS||g.box[0]>f.box[2]+EPS||f.box[1]>g.box[3]+EPS||g.box[1]>f.box[3]+EPS||f.layers[1]<g.layers[0]||g.layers[1]<f.layers[0])continue;
       if(contact(f,g))return contactPoint(f,g);
     }
@@ -574,7 +575,7 @@ globalThis.WaffleConnectivity = (() => {
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
       // (every field a pass sets later, so that entities share one shape; pin: the land of an unplated hole, terminals())
-      const entity={key,id,label,net,kind:i.kind,anchors:null,k:0,pin:i.kind==="pad"&&i.plated===false&&i.drill>0?key:undefined,twin:false,tie:null,fs:null,g:null,n:0,m:null,v:null};
+      const entity={key,id,label,net,kind:i.kind,anchors:null,k:0,pin:i.kind==="pad"&&i.plated===false&&i.drill>0?key:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
       entity.anchors=points.map((at,n)=>new Anchor(entity,[at[0],at[1]],n));
       entities.push(entity);
       if(!net)b.unassigned++;

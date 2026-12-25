@@ -2,6 +2,7 @@
 // Run with Playwright Core after integrating the shared palette engine and view.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {pathToFileURL} = require("node:url"), {chromium} = require("../support/playwright.cjs");
+const {takesTouch} = require("../support/page-checks.cjs");
 const screenshotArg = process.argv.indexOf("--screenshots"), shots = screenshotArg < 0 ? null : process.argv[screenshotArg+1];
 const url = pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href;
 
@@ -84,7 +85,7 @@ async function launch(browser, theme, touch = false) {
         await extension.hover();await extension.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+G");
         await page.keyboard.press("Enter");
-        await keys.getByRole("status").filter({hasText:"in the same context"}).waitFor();
+        await keys.getByRole("status").filter({hasText:"also runs"}).waitFor();
         await extension.getByRole("button",{name:/Change/}).click();
         await page.keyboard.press("Control+Alt+Shift+Y");
         await page.keyboard.press("Enter");
@@ -182,7 +183,7 @@ async function launch(browser, theme, touch = false) {
       await prefs.getByRole("textbox",{name:"Name",exact:true}).fill("Touch supplier");
       await prefs.getByRole("textbox",{name:"URL template",exact:true}).fill("https://example.test/?q={query}");
       const save = prefs.getByRole("button",{name:"Save quicklink",exact:true});
-      assert.ok((await save.boundingBox()).height>=44);
+      assert.ok(await takesTouch(save));
       await save.tap();
       await prefs.getByRole("button",{name:"Close Preferences",exact:true}).tap();
       await prefs.waitFor({state:"hidden"});

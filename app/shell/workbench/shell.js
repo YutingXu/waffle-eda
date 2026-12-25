@@ -145,7 +145,7 @@ globalThis.WaffleShell = (() => {
 
   const animatedDetails = ".project-tree,.tree-folder,.inspector-disclosure";
 
-  const {FIELD, visible, available, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = WaffleUI;
+  const {FIELD, visible, available, disclosed, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = WaffleUI;
   function focusEditor() {
     if (globalThis.WaffleStartPage?.isOpen?.()) return;
     const canvas = globalThis.WaffleNavHost?.canvas?.();
@@ -264,7 +264,7 @@ globalThis.WaffleShell = (() => {
       const details = event.target;
       if (!details.matches?.(animatedDetails)) return;
       const body = details.querySelector(":scope > .ui-collapse");
-      if (body) body.inert = !details.open || details.classList.contains("ui-detail-closing");
+      if (body) body.inert = !disclosed(details);
     };
     const toggleDetails = (details, summary, event) => {
       const body = details.querySelector(":scope > .ui-collapse");
@@ -300,7 +300,7 @@ globalThis.WaffleShell = (() => {
       else if (key === "End") dest = items.at(-1);
       else if (tree && (key === "ArrowLeft" || key === "ArrowRight")) {
         const t = event.target, details = t.tagName === "SUMMARY" ? t.parentElement : null;
-        const open = details?.open && !details.classList.contains("ui-detail-closing");
+        const open = !!details && disclosed(details);
         const depth = Number(t.dataset.depth || 0);
         if (key === "ArrowRight") {
           if (details && !open) toggleDetails(details, t, event);
@@ -413,9 +413,9 @@ globalThis.WaffleShell = (() => {
   }).observe(head, { childList: true });
 
   function openTool(spec) {
-    const L = globalThis.WaffleLazy;
+    const L = globalThis.WaffleLazy, focusMoved = globalThis.WaffleNavHost.watchFocus();
     if (!L?.need) return Promise.reject(Error("WaffleLazy unavailable."));
-    return Promise.all([L.need("WaffleDock"), L.need("WaffleToolSurface")]).then(([, T]) => T.open(spec));
+    return Promise.all([L.need("WaffleDock"), L.need("WaffleToolSurface")]).then(([, T]) => T.open({focusMoved, ...spec}));
   }
 
   return { decorateInspector, dialog, confirm, adoptDialog, openDialog, openTool, focusEditor, opener, browserShortcut };
