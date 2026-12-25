@@ -136,6 +136,16 @@ globalThis.WaffleProjectSession = (() => {
   // A derived copper pour advances the render revision without changing the design.
   // Standalone hosts with a single revision counter use it for both.
   const authoredRevision = host => host.authoredRevision?.() ?? host.revision?.();
+  // Whether the design a result was computed from is still the one there, for work that reads no poured copper.
+  // known: its caller compares the versions of what it reads, so only the authored revision counts. Without them
+  // nothing shows that a moved revision was copper alone, and it counts whole.
+  function holdRevision(host, known) {
+    const now = () => known ? authoredRevision(host) : host.revision?.(), held = now();
+    return () => now() === held;
+  }
+  // The same between two moments, by the journal (settledVersion), for work that holds or mirrors the whole design.
+  const designMark = host => ({revision: host.revision?.(), authored: authoredRevision(host), settled: G.WaffleUndoStore?.settledVersion?.(host.project())});
+  const sameDesign = (a, b) => a.revision === b.revision || a.settled != null && a.settled === b.settled && a.authored === b.authored;
 
   // Unlike hold(), a result computed from an object cannot be applied to its
   // replacement, even if undo restored the same project or edit counter.
@@ -294,5 +304,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, command, whenLeft, authoredRevision, createScope, createCacheStore, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, command, whenLeft, authoredRevision, holdRevision, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
 })();

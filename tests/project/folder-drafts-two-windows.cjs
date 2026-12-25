@@ -29,7 +29,7 @@
 //  - a window that reads another open revision without an ID shows it as saved, with its own edits beside it.
 // Each seed runs from three folders: one with a draft open, one under no revision, and one Waffle 0.8 wrote, whose
 // working revisions have no ID and whose releases and next drafts there have none either.
-// A failing sequence is shrunk to a short one and printed. SEEDS=<n> (default 24), SEED_FROM=<n> (first seed, 1), SEED=<n> (one seed), STEPS=<n> (24);
+// A failing sequence is shrunk to a short one and printed. SEEDS=<n> (default 24), SEED_FROM=<n> (first seed, 1), SEED=<n> (one seed), LOSSES=<share> (of the worker's calls that lose it, 0.3 in six more seeds), STEPS=<n> (24);
 // OPS='[[window, op, pick], …]' replays one sequence (from FOLDER=open, none or older), and DEBUG=1 prints both windows' state after every step.
 // Run: node tests/project/folder-drafts-two-windows.cjs
 if (!globalThis.process?.versions?.node) return;
@@ -191,9 +191,10 @@ async function window_(storage, name, {lazy = false, away} = {}) {
     replaceProject: async project => { recovered.push(project); return true; }}, () => session);
   const w = {name, recovered, before, undo: [], redo: [], deleted: new Set(), created: new Set(), opened: new Set(), removed: new Set(), hidden: new Set(), messages: [], notices: [], notes: [], diagnostics: [], seq: 0};
   session = await WaffleFolderProject.open(storage, {host: storage.host, draftStore: storage.drafts, restoreDraft, install, installSettings: enter, uninstall: (project, apply) => enter(project, apply), workerFactory: () => {
-    const job = WaffleFolderProjectEngine.create();
+    const job = WaffleFolderProjectEngine.create(), losable = losableWorker();
     engine ??= job;
-    return {async run(op, message, read, readBatch) {
+    return {run: (op, message, read, readBatch) => losable(op, job === engine, async () => {
+      if (op === "restore" || op === "manifest" && message.install !== false) engine = job;   // (It takes the place of a lost one.)
       const once = before.get(op);
       if (once) { before.delete(op); await once(); }
       await meanwhile(w);
@@ -204,14 +205,22 @@ async function window_(storage, name, {lazy = false, away} = {}) {
         const once = before.get(reply); before.delete(reply); await once();
       }
       return result;
-    }, close() {}};
+    }), close() {}};
   }});
-  Object.assign(w, {session, engine});
+  // (An operation that lost its worker twice says to try again, and the user does.)
+  for (const name of ["save", "synchronize", "designFiles", "resolveConflict"]) {
+    const ask = session[name];
+    session[name] = async (...args) => {
+      for (let left = 5;; left--) try { return await ask(...args); } catch (error) { if (!loss.count || error.code !== "worker-restarted" || !left) throw error; }
+    };
+  }
+  Object.assign(w, {session}); Object.defineProperty(w, "engine", {get: () => engine});
   session.on((event, detail) => {
     if (event === "diagnostic") w.diagnostics.push(detail.message);
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
     // Where the editor seals Undo: a change read from disk in a project with revisions (folder-project-ui.js outside).
     if (event === "outside" && detail.read) { w.undo = []; w.redo = []; }
+    if (event === "outside" && loss.count) w.followed = true; // (A new worker reads the folder, and finds what the other window saved.)
     if (event === "revision-switched") w.messages.push(detail.message);
     if (event === "outside" && detail.notice) w.notices.push(detail.notice);
   });
@@ -220,6 +229,22 @@ async function window_(storage, name, {lazy = false, away} = {}) {
   for (const d of session.documents()) await session.ensureDocument(d.id, {purpose: away ? "view" : "test"});
   await session.revisionStore();
   return w;
+}
+// A folder worker that can be lost, as one that runs out of memory is: what it had not answered fails, whether it was done
+// or not, and the session starts another. (Not another soon after: a second loss of one request is refused, see
+// folder-worker-loss.cjs. Nor a worker made for one request.)
+const loss = {share: 0, random: null, rest: 0, apart: Number(process.env.APART || 60), count: 0};
+function losableWorker() {
+  const waiting = new Set();
+  let lost;
+  return (op, held, work) => new Promise((resolve, reject) => {
+    if (lost) { reject(lost); return; }
+    waiting.add(reject);
+    const crash = () => { lost = Object.assign(Error("The project worker stopped (test)."), {code: "worker-lost"}); loss.rest = loss.apart; loss.count++; for (const fail of waiting) fail(lost); };
+    const at = held && op !== "restore" && --loss.rest < 0 && loss.random?.() < loss.share ? loss.random() < 0.5 ? "asked" : "answered" : null;
+    if (at === "asked") { crash(); return; }
+    work().finally(() => { waiting.delete(reject); if (at && !lost) { waiting.add(reject); crash(); } }).then(resolve, reject);
+  });
 }
 // Runs what waits for a moment inside a folder operation of this window, once that many worker calls went by.
 async function meanwhile(w) {
@@ -373,7 +398,7 @@ const placedTwice = ({session}) => session.project.library.map(d => d.id).filter
 // The window crashes and is opened again. Its private draft goes back into the window, or into a project of its own.
 async function crash(w, storage, run) {
   if (w.shared) run.copies.push(...tagsOf(w.shared.guest.project));
-  const {session} = w, revisions = await heldBy(w), held = new Set([...union(revisions), ...(run.away ? [] : w.hidden)]);
+  const {count} = loss, {session} = w, revisions = await heldBy(w), held = new Set([...union(revisions), ...(run.away ? [] : w.hidden)]);
   // (What the other window saved since this one read the folder shows beside the work.)
   const alike = w.saves === storage.saves.n && !session.conflicts.size && !run.away && !placedTwice(w).length;
   // (A settings row not saved yet is given its ID when it is written, and a new member its place among the others. A design not read in full has no files to compare.)
@@ -385,6 +410,7 @@ async function crash(w, storage, run) {
   // refused, as on main: the window or its draft stays as it is.)
   const refused = async work => { try { await work(); } catch (error) { if (!lostAsset(run, error)) throw error; return true; } };
   if (await refused(() => session.flushDrafts({required: true}))) return false;
+  if (loss.count !== count) return crash(w, storage, run); // (A new worker read the folder meanwhile, and the window can have followed it.)
   const next = await window_(storage, w.name, {away: run.away, lazy: !!run.away});
   next.followed = true;
   Object.assign(next, {run, created: w.created, opened: w.opened});
@@ -856,7 +882,7 @@ async function review(w) {
       // draft. Only a decision about the prompt we saw may be retried, or one a guest's edit came into.
       if (/changed during review/.test(error.message) && (w.session.conflicts.get(id) !== prompt || w.waiting !== waiting)) continue;
       if (/settings conflict first/.test(error.message) && w.session.conflicts.has(settings)) continue;
-      if (!/Both versions changed the same records/.test(error.message)) throw error;
+      if (!/Choose which version to keep/.test(error.message)) throw error;
       same.add(id); continue;
     }
     seen.add(prompt);
@@ -876,9 +902,9 @@ async function save(w, what = {all: true}) {
       if (nameTaken(refused) && rename(w)) { attempt--; continue; }
       // The other window saved first and its change has not reached this one yet: the host's change event would
       // bring it, as here, and the changed file is then reviewed.
-      if (/changed before Save|changed on disk|saved from another window since/.test(error.message)) await OPS.deliver(w);
-      if (/changed before Save|saved from another window since/.test(error.message) && !w.session.conflicts.size) continue;
-      if (!/changed file|changed on disk|changed before Save|saved from another window since|Resolve/.test(error.message) || !w.session.conflicts.size) throw Object.assign(Error("save failed: " + error.message), {path: error.path});
+      if (/changed before Save|changed on disk|This window reads it now/.test(error.message)) await OPS.deliver(w);
+      if (/changed before Save|This window reads it now/.test(error.message) && !w.session.conflicts.size) continue;
+      if (!/changed file|changed on disk|changed before Save|This window reads it now|Resolve/.test(error.message) || !w.session.conflicts.size) throw Object.assign(Error("save failed: " + error.message), {path: error.path});
       await review(w);
     }
   }
@@ -887,6 +913,7 @@ async function save(w, what = {all: true}) {
 
 // What a window holds: its open design and every entry's design, by tag.
 async function heldBy(w) {
+  while (loss.count && w.session.pendingSync) await new Promise(resolve => setImmediate(resolve)); // (A new worker reads the folder.)
   const p = w.session.project, out = new Map([["working", tagsOf(p)]]), whole = RV.backedRevisions(p.revisionStore), away = () => new Set(RV.unavailable(p).map(x => x.id)), before = away();
   assert.deepEqual(RV.unavailable(p).filter(x => !/an asset it names/.test(x.reason) && RV.list(p).some(r => r.id === x.id && whole(r))), [], "a revision whose content is here is available");
   const had = p.revisionStore && RV.list(p).filter(r => !before.has(r.id));
@@ -956,6 +983,7 @@ const stateOf = (p, held) => ({working: p.revision ? {id: p.revision.id, letter:
 const ended = {copyOnly: 0};
 const DRAFT_OPS = new Set(["newDraft", "open", "startFrom", "release", "olderRelease"]);
 async function run(ops, {log = false, after, from = "open"} = {}) {
+  Object.assign(loss, {random: rng(loss.seed ?? 1), rest: 0});
   const storage = await folder(FOLDERS[from], {behind: true}), counter = {storage, copies: [], files: true, tags: 0, notes: 0, withdrawn: new Map(), left: new Set(), guests: new Set(), kept: new Set(), renamed: new Set(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
   const wins = counter.wins = [await window_(storage, "1", {lazy: true}), await window_(storage, "2", {lazy: true})];
   // A file of the folder as another program reads and writes it: file(path) reads, file(path, bytes) writes or, with null, removes it.
@@ -1013,6 +1041,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       const after = union(await heldBy(w)), now = new Set([...w.session.project.documents, ...(step.op === "crash" ? unread(w) : [])].map(d => d.id));
       assert.deepEqual(documents.filter(id => !now.has(id)), [], "window " + w.name + " lost a document on " + label);
       while (w.session.pendingSync) await new Promise(resolve => setImmediate(resolve)); // (a guest's sheet can meet one the guest does not see yet)
+      if (loss.count) await w.session.revisionStore(); // (What a new worker read can have been the project file, and the revisions are read again when needed.)
       if (!["undo", "redo"].includes(step.op)) {
         const p = w.session.project, designs = [p, ...RV.list(p).filter(r => !RV.unavailable(p).some(x => x.id === r.id)).map(r => RV.designOf(p, r.id))];
         const names = new Map(designs.flatMap(p => p.documents.map(d => [d.id, d.name])).reverse());
@@ -2164,20 +2193,24 @@ const FIXED = {
 require("../support/async-suite.cjs")(async () => {
   // OPS='[[window, op, pick], …]' replays one sequence step by step (windows 0 and 1), for a shrunk failure.
   if (process.env.OPS) { await run(named(JSON.parse(process.env.OPS)), {log: true, from: process.env.FOLDER}); console.log("ok"); return; }
+  loss.share = Number(process.env.LOSSES || 0); loss.seed = Number(process.env.SEED || 1);
   await scenarios();
   for (const [name, ops] of Object.entries(FIXED)) {
     try { await run(ops, {after: ops.after, from: ops.from}); }
     catch (error) { console.log("FAIL " + name + ": " + error.message + "\n  " + (error.steps || []).join("\n  ")); throw error; }
   }
   const steps = Number(process.env.STEPS || 24), seeds = process.env.SEED ? [Number(process.env.SEED)] : Array.from({length: Number(process.env.SEEDS || 24)}, (_, i) => i + Number(process.env.SEED_FROM || 1));
-  for (const seed of seeds) for (const from of Object.keys(FOLDERS)) {
+  // (And some with the worker lost now and then.)
+  const lossy = loss.share || process.env.SEED ? [] : [1, 2, 3, 4, 5, 6];
+  for (const [seed, share] of [...seeds.map(seed => [seed, loss.share]), ...lossy.map(seed => [seed, 0.3])]) for (const from of Object.keys(FOLDERS)) {
     const ops = generate(seed, steps, from);
+    Object.assign(loss, {seed, share});
     try { await run(ops, {from}); }
     catch (error) {
       const small = await shrink(ops, error.message, from);
       let detail = "";
       try { await run(small, {log: true, from}); } catch (e) { detail = e.message; }
-      throw Error("seed " + seed + " from " + from + ": " + error.message + "\nshrunk to " + small.length + " steps (" + detail + "):\n  " +
+      throw Error("seed " + seed + (share ? " with losses" : "") + " from " + from + ": " + error.message + "\nshrunk to " + small.length + " steps (" + detail + "):\n  " +
         small.map(s => "window " + (s.win + 1) + " " + s.op + (s.pick ? " " + s.pick.toFixed(2) : "")).join("\n  "));
     }
   }

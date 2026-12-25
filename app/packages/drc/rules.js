@@ -1348,18 +1348,42 @@ globalThis.WaffleRules = (() => {
     if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
   }
+  // What can change a check without an edit: the day (=CurrentDate in board text), the language of its findings, imported
+  // copper becoming Waffle's own (polygon-pour.js adopt, in place), the 3D models and the enclosure loaded for the board, and
+  // which of the lazy modules below are loaded: those drc() and the modules it calls use when present.
+  // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
+  // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
+  const READ_MODULES=Object.freeze([...new Set([...Object.values(RULE_MODULES),"WaffleXSignals","WaffleRooms","WaffleRigidFlex","WaffleImpedance","WaffleStackup","WaffleStackupMaterials",
+    "WaffleViaStack","WaffleConnectivity","WafflePolygonPour","WafflePCBPours","WafflePCBDraw","WafflePCBText","WafflePCBTextRich","WaffleStrokeFont","WaffleVectorize","WaffleNoteFields",
+    "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
+    "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
+    "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
+    "WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
+  const surroundings=doc=>JSON.stringify([new Date().toISOString().slice(0,10),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
+    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,...READ_MODULES.filter(name=>globalThis[name])]);
+  // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
+  function firstOfEach(all,limit){
+    const listed=new Map();
+    return {...all,violations:all.violations.filter(v=>{const n=(listed.get(v.ruleId)||0)+1;listed.set(v.ruleId,n);return n<=limit;})};
+  }
   // One raw physical DRC for the release gate and the Output Jobs report.
   // The gate counts active findings and the report retains the waived findings separately.
+  // raw is the check itself, for a second reader of the same board (kept: its owner, release.js, has proved that it would
+  // be the same now). keep: the most findings per rule a later reader lists. A kept check that listed fewer is not used.
   function reportInput(doc,options={}){
-    const project=options.project,defs=new Map(project.library.map(d=>[d.id,d]));
-    const rules=stored(doc,project)||defaults();
-    const host=options.cache;let cached,conn=null;
-    if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
-    const all=(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
+    const project=options.project,limit=options.limit??2000;
+    let raw=options.kept;
+    if(!(raw?.limit>=limit)){
+      const defs=new Map(project.library.map(d=>[d.id,d])),rules=stored(doc,project)||defaults(),host=options.cache;let cached,conn=null;
+      if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
+      const most=options.keep>limit?options.keep:limit;
+      raw={limit:most,all:(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:most,checkMode:"all"})};
+    }
+    const all=raw.limit===limit?raw.all:firstOfEach(raw.all,limit);
     const W=globalThis.WaffleDRCWaivers,hasWaivers=Array.isArray(doc.drcWaivers)&&doc.drcWaivers.length>0;
     const split=hasWaivers&&W?.apply?W.apply(doc,all):null;
     const warnings=hasWaivers&&!W?.apply?["DRC waivers are not loaded: waived violations are counted."]:[];
-    return {all,result:split?split.result:all,waived:split?.waived||[],warnings};
+    return {raw,all,result:split?split.result:all,waived:split?.waived||[],warnings};
   }
   function resolver(board,options={}){
     const R=options.compiled||compiledRules(board,options);
@@ -2477,6 +2501,7 @@ globalThis.WaffleRules = (() => {
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
+  // stats.copperPending: the state of poured copper still waiting for verification: the same board can give another result later.
   function drc(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
@@ -2670,8 +2695,10 @@ globalThis.WaffleRules = (() => {
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
       else{
         copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
-        if(copperReport.state==="pending"||copperReport.state==="unknown")
+        if(copperReport.state==="pending"||copperReport.state==="unknown"){
+          stats.copperPending=copperReport.state;
           notes.push("Modified Polygon checks are waiting for copper verification.");
+        }
         const changed=new Set(copperReport.stale);
         for(const i of doc.items)if(i.kind==="polygon"&&!i.cutout&&i.points?.length){
           const r=R.first("modifiedPolygon",{id:i.id,item:i,kind:"polygon",polygon:i.name||"",net:i.net||"",layer:i.layer,at:i.points[0],box:A.bounds(i.points)});
@@ -2789,7 +2816,7 @@ globalThis.WaffleRules = (() => {
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
         const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
-        else if(checked.state!=="current")notes.push("Thermal relief checks are waiting for copper verification.");
+        else if(checked.state!=="current"){stats.copperPending=checked.state;notes.push("Thermal relief checks are waiting for copper verification.");}
         else{
           // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
@@ -3488,7 +3515,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
