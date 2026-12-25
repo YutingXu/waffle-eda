@@ -2,7 +2,8 @@
 // Whole-row expressions in the files the workers' board mirrors run. A row of a packed board
 // (app/kernel/model/packed-board.js) has its fields on its prototype, so {...row}, Object.keys, values,
 // entries, hasOwn, getOwnPropertyNames or assign, Reflect.ownKeys, JSON.stringify, structuredClone,
-// for (key in row) and "key" in row all answer as if it were empty. Running a mirror with its rows guarded
+// for (key in row) and "key" in row all answer as if it were empty, and an object made on it by Object.create
+// throws at the first field read. Running a mirror with its rows guarded
 // (tests/support/packed-mirror.cjs) refuses most of them where a test goes; this counts them in the source,
 // for the paths no test reaches: every such expression whose operand is named as a row is (ROW, or an element
 // of an items list), per file, against whole-rows.json. ROW is every name that held a packed row when the design
@@ -17,8 +18,8 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {execFileSync} = require("node:child_process");
 const {scan, appScripts} = require("../support/app-scripts.cjs");
 
-const ROW = /^(?:item|i|it|row|part|track|via|pad|polygon|region|graphic|was|before|now|after|old|previous|current|live|source|next|p|v|o|a|b|g|x|tr|bp|rec|src|first|object|parent|copy)$/;
-const OWN = new Set(["keys", "values", "entries", "hasOwn", "getOwnPropertyNames", "getOwnPropertyDescriptors", "assign"]);
+const ROW = /^(?:item|i|it|row|part|track|via|pad|polygon|region|graphic|was|before|now|after|old|previous|current|live|source|next|p|v|o|a|b|g|x|tr|bp|rec|src|first|object|parent|copy|shape)$/;
+const OWN = new Set(["keys", "values", "entries", "hasOwn", "getOwnPropertyNames", "getOwnPropertyDescriptors", "assign", "create"]);
 const OPEN = {"(": ")", "[": "]", "{": "}"};
 
 // [{line, what}] of one script.
@@ -61,10 +62,10 @@ function wholeRows(src) {
   const of = src => wholeRows(src).map(x => x.what);
   assert.deepEqual(of("f({...item, x: 1}); g([...item]); h(...item); ({a, ...row}); ({...record.item}); ({...doc.items[k + f(1)]}); ({...options});"),
     ["{...} item", "{...} row", "{...} item", "{...} item"]);
-  assert.deepEqual(of('Object.keys(item); Object.assign({}, row); Object.assign(row, o); Object.keys(item.parameters); JSON.stringify(i, null); structuredClone(part); for (const k in track) {} "x" in via; own.hasOwnProperty.call(pad, k); Reflect.ownKeys(was)'),
-    ["Object.keys item", "Object.assign row", "Object.assign row", "JSON.stringify i", "structuredClone part", "in track", "in via", "hasOwnProperty.call pad", "Reflect.ownKeys was"]);
+  assert.deepEqual(of('Object.keys(item); Object.assign({}, row); Object.assign(row, o); Object.keys(item.parameters); JSON.stringify(i, null); structuredClone(part); for (const k in track) {} "x" in via; own.hasOwnProperty.call(pad, k); Reflect.ownKeys(was); Object.create(item, {})'),
+    ["Object.keys item", "Object.assign row", "Object.assign row", "JSON.stringify i", "structuredClone part", "in track", "in via", "hasOwnProperty.call pad", "Reflect.ownKeys was", "Object.create item"]);
   assert.deepEqual(of("const {x, ...rest} = item; const {...o} = options; ({x, ...p}); f({y, ...p} = a)"), ["...rest of item", "{...} p", "...rest of a"]);
-  assert.deepEqual(of("// {...item}\nplain(item); Object.keys(plain(item)); ({...plain(item)}); item + 1 in y"), []);
+  assert.deepEqual(of("// {...item}\nplain(item); Object.keys(plain(item)); Object.create(plain(item)); ({...plain(item)}); item + 1 in y"), []);
 }
 
 const BASELINE = path.join(__dirname, "whole-rows.json"), root = path.join(__dirname, "../.."), {source} = appScripts();

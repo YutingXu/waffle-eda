@@ -6,8 +6,8 @@
  },
  "files": {
   "kernel/geometry/board-shape-core.js": {
-   "count": 2,
-   "why": "Segments of a contour, not rows."
+   "count": 3,
+   "why": "Segments of a contour and the region they bound, not rows."
   },
   "kernel/geometry/land-contours.js": {
    "count": 2,
@@ -18,16 +18,16 @@
    "why": "An opening's shape as computed, not a row."
   },
   "kernel/geometry/resolved-geometry.js": {
-   "count": 6,
-   "why": "A keep-out's row after clone(), which reads a packed row through plain, regions of stored copper, and an owner's drawing values."
+   "count": 7,
+   "why": "A keep-out's row after clone(), which reads a packed row through plain, a shape of a footprint, regions of stored copper, and an owner's drawing values."
   },
   "kernel/model/layers.js": {
    "count": 3,
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
-   "count": 30,
-   "why": "Arcs, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
+   "count": 31,
+   "why": "Arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
   },
   "kernel/model/net-ties.js": {
    "count": 1,
@@ -70,8 +70,8 @@
    "why": "Calculation results, not rows."
   },
   "packages/connectivity/connectivity.js": {
-   "count": 1,
-   "why": "A pad of a definition."
+   "count": 2,
+   "why": "A pad of a definition, and the outline computed for an entity."
   },
   "packages/dfm-dfa/dfa.js": {
    "count": 3,
@@ -102,8 +102,8 @@
    "why": "Values of a finding, not rows."
   },
   "packages/drc/flex-drc.js": {
-   "count": 1,
-   "why": "A coverlay opening made by coverlayOpenings, not a board row."
+   "count": 2,
+   "why": "A coverlay opening made by coverlayOpenings, and the fields of a finding: no board rows."
   },
   "packages/drc/more-rules.js": {
    "count": 7,
@@ -138,7 +138,7 @@
    "why": "A schematic's compiled pins; sheets stay plain."
   },
   "packages/fab-outputs/fab-outputs.js": {
-   "count": 11,
+   "count": 12,
    "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
   },
   "packages/fab-outputs/pick-and-place.js": {
@@ -182,8 +182,8 @@
    "why": "Parameters, contours, bodies, parts of a model and options, not rows."
   },
   "packages/pcb-editing/board-shape.js": {
-   "count": 1,
-   "why": "Segments of a contour, not rows."
+   "count": 3,
+   "why": "Segments of a contour and the region they bound, not rows."
   },
   "packages/pcb-editing/component-classes.js": {
    "count": 2,
@@ -206,8 +206,8 @@
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },
   "packages/pcb-pours/polygon-pour.js": {
-   "count": 32,
-   "why": "Regions, islands, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
+   "count": 33,
+   "why": "Regions, islands, solve shapes, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
   },
   "packages/pcb-routing/length-tuning.js": {
    "count": 31,
@@ -226,8 +226,8 @@
    "why": "xSignals and their results, not rows."
   },
   "packages/pcb-stackup/rigid-flex.js": {
-   "count": 4,
-   "why": "hasOwnProperty.call(o, k) is the module's own helper for stack layers; the others copy bend lines and stiffeners of doc.stackup, which are never board rows."
+   "count": 7,
+   "why": "hasOwnProperty.call(o, k) is the module's own helper for stack layers; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
    "count": 6,
@@ -302,8 +302,8 @@
    "why": "own() of parameter tables, options, and rule subjects."
   },
   "packages/translator-worker/board-shape-sources.js": {
-   "count": 2,
-   "why": "Segments of a contour, not rows."
+   "count": 3,
+   "why": "Segments of a contour, and the module itself."
   },
   "packages/view3d/flex-fold.js": {
    "count": 2,

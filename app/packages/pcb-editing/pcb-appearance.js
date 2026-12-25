@@ -246,7 +246,7 @@ globalThis.WafflePCBAppearance = (() => {
     for(const [field,film] of [["maskExpansion"," mask"],["pasteExpansion"," paste"]]){
       if(!Number.isFinite(shape[field]))continue;
       const width=shape.width+2*shape[field];
-      if(width>0)openings.push({...shape,kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""});
+      if(width>0)openings.push({...globalThis.WafflePackedBoard.plain(shape),kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""});
     }
     return openings;
   }

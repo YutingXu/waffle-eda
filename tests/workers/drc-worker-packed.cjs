@@ -67,15 +67,36 @@ function flex() {
   S.splitRegion(board, {a: [20, -1], b: [20, 32]});
   S.assignStack(board, RF.regions(board).find(g => RF.geometry.inside([30, 15], g.points)).id, "flex");
   RF.addBend(board, {a: [30, 0], b: [30, 31], angle: 90, radius: 2, name: "B1"});
+  // Openings in the coverlay that tracks and a drawing carry themselves, and a text whose project field is long
+  // enough to reach a track that the text as written does not.
+  const line = (id, kind, y) => ({id, kind, layer: "Top", width: .3, net: kind === "track" ? id : "", maskExpansion: .1, points: [[22, y], [27, y]]});
+  project.parameters = {Rev: "REV B, SECOND"};
+  board.items.push(line("open-1", "track", 5), line("open-2", "track", 5.55), line("open-3", "graphic", 6.1),
+    {id: "field", kind: "label", layer: "Top", text: ".Rev", x: 23, y: 12, size: 1.2, angle: 0, net: ""}, {id: "tail", kind: "track", layer: "Top", width: .2, net: "TAIL", points: [[34, 10], [34, 14]]});
   return project;
 }
-const census = () => { const {project, board, partial} = require("../support/census-board.cjs").census(); board.items = board.items.filter(i => !partial.has(i.id)); board.items.push(...["Top", "Bottom"].map((layer, k) => P.make(rect(1, 1, 94, 129), {id: "all-" + k, net: "SIG", layer, pourIndex: 9}))); return withBoard(project, board); };
+function census() {
+  const {project, board, partial} = require("../support/census-board.cjs").census();
+  board.items = board.items.filter(i => !partial.has(i.id));
+  board.items.push(...["Top", "Bottom"].map((layer, k) => P.make(rect(1, 1, 94, 129), {id: "all-" + k, net: "SIG", layer, pourIndex: 9})),
+    // A pad whose stack names no land for an inner layer (its own is there), beside a track on that layer.
+    {id: "inner-pad", kind: "pad", number: "1", layer: "Multi", net: "N8", x: 10, y: 100, w: 2, h: 2, drill: .6, shape: "round", angle: 0, stackMode: "full", padStack: {Top: {w: 1, h: 1}, Bottom: {w: 1, h: 1}}},
+    {id: "inner-track", kind: "track", layer: "Inner 1", width: .2, net: "N9", points: [[8, 101.15], [12, 101.15]]},
+    // A part that is higher in the active variant, under a body that hangs over it.
+    {id: "raised", kind: "part", def: "std-r", ref: "R90", value: "1k", x: 30, y: 100, angle: 0, layer: "Top", pinNets: {}},
+    {id: "over", kind: "part", def: "std-r", ref: "R91", value: "1k", x: 30, y: 101, angle: 0, layer: "Top", pinNets: {}, bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "r", identifier: "b", modelId: "", at: [0, 0], angle: 0, dz: 0, minZ: 5, maxZ: 6, rotation: [0, 0, 0], rings: [rect(-2, -2, 2, 2)]}]});
+  project.variants = [{id: "v1", name: "V1", parts: {raised: {params: {Height: "9mm"}}}}]; project.activeVariant = "v1";
+  return withBoard(project, board);
+}
 const file = name => () => oracle.load([{name: path.basename(name), bytes: new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures", name)))}]).project;
-// steps; every: whether every rule type is on.
-const boards = [["dense", () => dense(20), 40, false], ["dense, every rule", () => dense(12), 30, true], ["flex", flex, 28, true], ["census", census, 44, true], ["demo.kicad_pcb", file("import/demo.kicad_pcb"), 28, true], ["census.kicad_pcb", file("census/kicad/census.kicad_pcb"), 28, true]];
+// steps; every: whether every rule type is on; shows: findings of the first Manual DRC that need a reader the other
+// boards do not reach, or reach without a change of the answer.
+const boards = [["dense", () => dense(20), 40, false], ["dense, every rule", () => dense(12), 30, true],
+  ["flex", flex, 28, true, [["flexBuild", "Opening open-1 – Opening open-2"], ["flexBuild", "Opening open-2 – Opening open-3"], ["clearance", 'Text ".Rev" (Top Layer) ↔ Track (Top Layer) TAIL']]],
+  ["census", census, 44, true, [["clearance", "N8 ↔ Track (Mid-Layer 1) N9"], ["componentClearance", "R90 ↔ R91"]]], ["demo.kicad_pcb", file("import/demo.kicad_pcb"), 28, true], ["census.kicad_pcb", file("census/kicad/census.kicad_pcb"), 28, true]];
 
 // ---- A session ---------------------------------------------------------------------------------
-async function session(name, project, steps, every) {
+async function session(name, project, steps, every, shows = []) {
   const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d])), r = random(steps + board.items.length);
   WaffleSignals.attach(project);
   const book = R.migrate(R.stored(board, project) ?? R.create()), have = new Set(book.list.map(x => x.type));
@@ -124,7 +145,10 @@ async function session(name, project, steps, every) {
   const text = list => list.filter(v => v.type !== "short" && v.type !== "viaStub").map(v => JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]]))).sort();
   const online = async () => { const got = await ask("online"); modes[got.mode] = (modes[got.mode] ?? 0) + 1; for (const v of [...got.violations, ...got.netWide ?? [], ...got.pours ?? []]) found.add(v.type); return got; };
   try {
-    await online(); await ask("certificates");
+    await online();
+    const {violations} = (await ask("batch")).result;
+    for (const [type, title] of shows) assert.ok(violations.some(v => v.type === type && v.title.includes(title)), name + ": " + type + ", " + title);
+    await ask("certificates");
     const names = Object.keys(edits), random = names.slice(0, -2);
     for (let k = 0; k < Math.max(steps, names.length); k++) {
       const what = k < names.length ? names[k] : name.startsWith("census") && k % 2 ? "each" : random[Math.floor(r() * random.length)];
@@ -145,9 +169,9 @@ async function session(name, project, steps, every) {
 
 require("../support/async-suite.cjs")(async () => {
   const types = new Set();
-  for (const [name, read, steps, every] of boards) {
+  for (const [name, read, steps, every, shows] of boards) {
     if (only && name !== only) continue;
-    const {sent, answers, modes, found, items} = await session(name, read(), steps, every), requests = sent.filter(m => m.type === "drc").length, results = answers.filter(m => m.type === "result");
+    const {sent, answers, modes, found, items} = await session(name, read(), steps, every, shows), requests = sent.filter(m => m.type === "drc").length, results = answers.filter(m => m.type === "result");
     assert.ok(results.length === requests && results.every(m => !m.error), name + ": " + results.map(m => m.error || "").join(""));
     for (const type of found) types.add(type);
     const [plain, short, shortPlain] = await Promise.all([{plain: true}, {journal: 1}, {journal: 1, plain: true}].map(options => again(sent, options)));
