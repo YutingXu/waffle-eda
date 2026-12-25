@@ -642,7 +642,15 @@ globalThis.WaffleAltiumExport = (() => {
       lockedObject = item.locked === true; unionObject = unionIndex.get(item.unionId);
       try { return write(); } finally { lockedObject = false; unionObject = undefined; }
     };
-    const lines = [], push = fields => lines.push(record([...fields, ...lockedObject ? [["LOCKED", "TRUE"]] : [], ...unionObject ? [["UNIONINDEX", unionObject]] : []], report));
+    // Objects on a mechanical layer above 16, as Altium writes them (AR.highMechanical): the layer's name in the file to the board's keys for it.
+    const highLayers = new Map();
+    const onHighLayer = fields => {
+      const name = fields.find(f => f[0] === "LAYER")?.[1];
+      if (!AR.highMechanical(name)) return fields;
+      if (!highLayers.has(name)) highLayers.set(name, new Set());
+      return fields.flatMap(f => f[0] === "LAYER" || f[0] === "DIMENSIONLAYER" ? [[f[0], "MECHANICAL16"], [f[0] + "_V7", name]] : [f]);
+    };
+    const lines = [], push = fields => lines.push(record([...onHighLayer(fields), ...lockedObject ? [["LOCKED", "TRUE"]] : [], ...unionObject ? [["UNIONINDEX", unionObject]] : []], report));
     let stack = null;
     try { stack = doc.stackup ? globalThis.WaffleStackup?.get?.(doc, defs) || doc.stackup : null; } catch { stack = doc.stackup || null; }
     const copper = (stack?.layers || []).filter(l => COPPER.test(l.key || ""));
@@ -844,6 +852,7 @@ globalThis.WaffleAltiumExport = (() => {
     if (mask[1]) board.push(["BOTTOMHEIGHT", mil(mask[1].thickness || .01016)], ["BOTTOMMATERIAL", text(mask[1].material || "Solder Resist")], ["BOTTOMCONST", n4(mask[1].dk || 3.5)]);
     for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.[AR.pcbLayerFromAltium(56 + k)]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
     push(board);
+    const boardLine = lines.length - 1;
     netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", text(name)]]); counts.nets++; });
     // Primitives. owner: component ID or null.
     const ownerField = owner => owner == null ? [] : [["COMPONENT", owner]];
@@ -1060,6 +1069,7 @@ globalThis.WaffleAltiumExport = (() => {
       const raw = o.layer || (o.style === "package" ? "Mechanical 13" : side === "Bottom" ? "Bottom silk" : "Silk");
       const layer = planes.has(raw) ? planes.get(raw) : keep && o.keepout !== true ? "KEEPOUT" : layerOf(raw);
       if (!layer) { report("Graphics on layers Altium has no equivalent for (" + raw + ") omitted."); return; }
+      if (AR.highMechanical(raw)) highLayers.set(layer, (highLayers.get(layer) || new Set()).add(raw));
       const extra = keep ? [["KEEPOUT", "TRUE"], ["KEEPOUTRESTRICTIONS", o.keepoutRestrictions]] : [...pourParent(o), ...maskFields(o)];
       if (keep && o.keepout === true) report("Single-layer keep-outs are written as keep-out primitives on their copper layer (KEEPOUT=TRUE).");
       if (o.dimension) { dimensionRecord(o, layer, owner, world, angle); return; }
@@ -1380,11 +1390,14 @@ globalThis.WaffleAltiumExport = (() => {
       });
     }
     // Altium's own keys for substacks and board regions are not documented, and a file it refuses is worse than a
-    // stated loss. The drawing uses the layer the fabrication outputs use (rigid-flex.js fabLayers).
-    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), flexDrawing = flexLoss ? WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), "Mechanical 15") : [];
+    // stated loss. The regions and bend lines are drawn on a mechanical layer nothing else is on; courtyards are on 15 and 16.
+    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), drawnOn = new Set();
+    if (flexLoss) for (const l of lines) drawnOn.add(Number((/\|LAYER_V7=MECHANICAL(\d+)/.exec(l) || /\|LAYER=MECHANICAL(\d+)/.exec(l))?.[1]));
+    const free = flexLoss ? WaffleRigidFlex.drawingNumber(n => drawnOn.has(n) || !!doc.layerNames?.["Mechanical " + n], 16) : 0, flexLayer = "Mechanical " + (free > 32 ? 15 : free);
+    const flexDrawing = flexLoss ? WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), flexLayer) : [];
     for (const o of flexDrawing) graphic(o, null);
     if (flexLoss) {
-      report(flexLoss + (flexDrawing.length ? " Their outlines and bend lines are drawn on Mechanical 15 for reference." : ""));
+      report(flexLoss + (flexDrawing.length ? " Their outlines and bend lines are drawn on " + flexLayer + " for reference." : ""));
       observer?.observed(doc, {id: "rigid-flex"}, "Rigid-flex data", "dropped", flexLoss);
     }
     const nextIsland = new Map();
@@ -1579,6 +1592,17 @@ globalThis.WaffleAltiumExport = (() => {
       report(stepNotice);
       if (doc.sourceEncoding !== "ascii" && /\.pcbdoc$/i.test(doc.sourceName || "")) report(nativeBodyRoute);
       if (missingBodyFiles) report(missingBodyFiles + " STEP body reference(s) have no STEP companion in this export.");
+    }
+    if (highLayers.size) {
+      // Altium's table of these layers, Mechanical 17 first, with the names the designer gave them.
+      const named = k => doc.layerNames?.["Mechanical " + k] || doc.layerNames?.["MECHANICAL" + k];
+      for (let k = 17; k <= 32; k++) board.push(["LAYERV7_" + (k - 17) + "LAYERID", AR.v7LayerId(AR.pcbLayerToByte("Mechanical " + k))],
+        ["LAYERV7_" + (k - 17) + "NAME", text(named(k) || "Mechanical " + k)], ["LAYERV7_" + (k - 17) + "MECHENABLED", TRUE(highLayers.has("MECHANICAL" + k))]);
+      lines[boardLine] = record(board, report);
+      const used = [...highLayers.keys()].map(AR.highMechanical).sort((a, b) => a - b);
+      report(used.map(k => "Mechanical " + k + (named(k) ? " \"" + named(k) + "\"" : "")).join(", ") +
+        ": written on the same layers in Altium. A program that knows only 16 mechanical layers shows them on Mechanical 16.");
+      for (const [name, keys] of highLayers) if (keys.size > 1) report([...keys].join(" and ") + " are one layer in Altium, " + name + ".");
     }
     const content = lines.join("\r\n") + "\r\n";
     return {name: fileName(doc.name, ".PcbDoc"), content, bytes: encode(content), diagnostics: notes.list(), counts, offset: [sx, -sy]};

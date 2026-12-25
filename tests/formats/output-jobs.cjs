@@ -162,7 +162,7 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
   for (const [set, masks] of [["JLCPCB order", true], ["PCBWay order", false]]) {
     const {notes, zip} = order(set);
     assert.match(notes, /^Board type: +flexible \(FPC\)/m); assert.match(notes, /^Flex base material: +Polyimide/m); assert.match(notes, /^Coverlay: +top and bottom \(GCT, GCB\)/m); assert.match(notes, /^Solder mask: +none/m);
-    assert.match(notes, /^Stiffener S1: +Fingers, bottom side, Polyimide, 0\.2 mm thick, 10 x 10 mm \(GSTB\)/m); assert.match(notes, /^Thickness: +0\.195 mm \(stack-up, without stiffeners\)/m);
+    assert.match(notes, /^Stiffener S1: +Fingers, bottom side, Polyimide, 0\.2 mm thick, 10 x 10 mm \(GSTB\)/m); assert.equal(/, layer name pib_0\.2\r?$/m.test(notes), masks, "JLCPCB names stiffener layers"); assert.match(notes, /^Thickness: +0\.195 mm \(stack-up, without stiffeners\)/m);
     assert.match(notes, /FLEX FABRICATION NOTES/); assert.match(notes, /90 deg toward the bottom side/); assert.match(notes, /Not compared with a fab profile/); assert.doesNotMatch(notes, /Against /);
     // JLCPCB takes a flex board's coverlay openings in the solder mask files.
     assert.deepEqual([zip.some(n => /\.GTS$/.test(n)), zip.some(n => /\.GBS$/.test(n)), zip.some(n => /\.GCT$/.test(n))], [masks, masks, true], set);
