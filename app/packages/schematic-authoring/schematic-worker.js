@@ -8,7 +8,7 @@ globalThis.WaffleSchematicWorker = (() => {
     if (state?.generation !== generation || !state) {
       const library = project.library;
       state = {generation, library, defs:state?.library === library ? state.defs : new Map(library.map(def => [def.id, def])),
-        erc:state?.erc ?? new WeakMap(), topology:new Map(), wire:new WeakMap(), navigator:state?.navigator ?? new Map(), netRows:new Map(),
+        erc:state?.erc ?? new WeakMap(), sent:state?.sent ?? new Map(), topology:new Map(), wire:new WeakMap(), navigator:state?.navigator ?? new Map(), netRows:new Map(),
         insights:state?.insights};
       projectCaches.set(project, state);
     }
@@ -33,7 +33,7 @@ globalThis.WaffleSchematicWorker = (() => {
     const store = G.WaffleUndoStore;
     const v0 = project.documents[0] && store?.documentVersions?.(project.documents[0], project);
     const stamp = v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null;
-    return drain(G.WaffleERC.steps(project, {cache:state.erc, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
+    return drain(G.WaffleERC.steps(project, {cache:state.erc, redate:false, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
       compileHierarchy: options => topology(options.scope)}), signal);
   }
   async function insights(args, {project, store, signal}, state) {
@@ -103,7 +103,12 @@ globalThis.WaffleSchematicWorker = (() => {
       checkCancelled(signal);
       if (!result) return {hierarchy, result:null};
       titles ??= Object.fromEntries(G.WaffleERC.CHECKS.map(({id,name}) => [id,name]));
-      return {hierarchy, result:{...W.erc(result), titles}};
+      // The findings of the pass the page holds and of this one: the next pass sends only what differs from either.
+      const held = state.sent.get(args.from);
+      state.sent.clear();
+      if (held) state.sent.set(args.from, held);
+      state.sent.set(args.pass, result.messages);
+      return {hierarchy, result:{...W.erc(result, held), titles}};
     }
     throw Error("Unknown schematic worker operation.");
   }

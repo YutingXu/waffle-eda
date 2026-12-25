@@ -129,4 +129,45 @@ async function workerTopology() {
     console.log("ok - shared worker topology and ERC parity through repeated sheet instances");
   } finally {H.compileCached = compile; N.summary = summary; U.reset();}
 }
-require("../support/async-suite.cjs")(workerTopology);
+// After an edit the worker sends only the findings that differ from the list the page holds; the page ends with the whole list.
+async function changedFindings() {
+  const W = WaffleSchematicWire, worker = WaffleSchematicWorker, project = synthetic(), text = m => JSON.stringify({...m, time:undefined});
+  const store = {documentIndex:id => project.documents.findIndex(doc => doc.id === id)};
+  let pass = 0, held;
+  const ask = async from => {
+    const args = {check:true, hierarchy:false, calculationSnapshot:null, pass:++pass, from:from?.pass};
+    return {wire:structuredClone((await worker.run("schematic-live", args, {project, generation:pass, store})).result), pass};
+  };
+  const receive = (reply, from) => ({...W.restoreERC(project, reply.wire, null, from?.messages), pass:reply.pass});
+  const edit = (sheet, ref) => { const doc = project.documents[sheet], item = doc.items.find(i => i.kind === "part"); item.ref = ref; U.record(project, {doc, items:[item]}); };
+  const whole = (r, label) => assert.deepEqual(r.messages.map(text), E.run(project).messages.map(text), label);
+  try {
+    U.reset(); U.touch(project); U.sync(project);
+    const first = await ask();
+    assert.ok(first.wire.messages && !first.wire.changes, "the first pass sends every finding");
+    held = receive(first); whole(held, "first");
+    assert.ok(held.messages.length > 20);
+
+    edit(0, "X1");
+    const second = await ask(held), rows = second.wire.changes.filter(row => !Array.isArray(row));
+    assert.ok(!second.wire.messages && rows.length && rows.length < held.messages.length / 2, "an edit sends what changed: " + rows.length + " of " + held.messages.length);
+    const next = receive(second, held); whole(next, "after an edit");
+    assert.equal(next.change.from, held.messages);
+    assert.equal(next.messages.length, held.messages.length - next.change.gone.length + next.change.added.length);
+    const before = new Set(held.messages);
+    assert.ok(next.messages.every(m => before.has(m) || next.change.added.includes(m)), "a finding that stays is the object the page had");
+    held = next;
+
+    edit(1, "X2"); await ask(held); // superseded: this reply never reaches the page
+    edit(2, "X3");
+    const later = await ask(held);
+    assert.ok(later.wire.changes, "a lost reply does not cost a whole list");
+    held = receive(later, held); whole(held, "after a lost reply");
+
+    // A list this worker does not have (another worker sent it, or Compile made it) is replaced whole.
+    const other = await ask({pass:99});
+    assert.ok(other.wire.messages && !other.wire.changes); whole(receive(other, held), "after another worker");
+    console.log("ok - a live pass sends the findings that changed, through lost replies and a new worker");
+  } finally { U.reset(); }
+}
+require("../support/async-suite.cjs")(async () => { await workerTopology(); await changedFindings(); });
