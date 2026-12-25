@@ -395,6 +395,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     return {clearance:r4(soft(rule.clearance,NaN)*U),trackWidth:r4(soft(rule.trackWidth,NaN)*U),viaDrill:r4(soft(rule.viaHoleD,NaN)*U)};
   }
   const ASSUMED = "The file gives no thickness for the board's layers, so the standard layer stack is assumed. Set it in the Layer Stack Manager";
+  const INCOMPLETE = "The thicknesses in the file do not cover every copper layer and what is between them, so the standard layer stack is assumed. Set it in the Layer Stack Manager";
   function stdBoard(name, data, notes, defs, evidence, scope) {
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name; doc.sourceEncoding = "easyeda-standard";
@@ -630,7 +631,8 @@ globalThis.WaffleEasyEDAImport = (() => {
   // The LAYER_PHYS rows as a layer stack, in mil from top to bottom (a V3 row gives its place, a V2 row has
   // it). null unless they name every copper layer in Waffle's order with a thickness, and what is between them.
   function proStack(rows, names) {
-    const phys = rows.filter(r => r[0] === "LAYER_PHYS").sort((a, b) => (a[7] ?? 0) - (b[7] ?? 0)).map(r => ({r, layer: proLayer(r[1], names), mm: r4(soft(r[3]) * MIL)}));
+    // A panel can hold the table once for each of its boards.
+    const once = new Set(), phys = rows.filter(r => r[0] === "LAYER_PHYS" && !once.has(JSON.stringify(r)) && once.add(JSON.stringify(r))).sort((a, b) => (a[7] ?? 0) - (b[7] ?? 0)).map(r => ({r, layer: proLayer(r[1], names), mm: r4(soft(r[3]) * MIL)}));
     const copper = phys.filter(p => isCopper(p.layer)), n = copper.length;
     if (n < 2 || copper.some((p, i) => !(p.mm > 0 && p.mm < 10) || p.layer !== (i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i))) return null;
     const stack = {...WaffleStackup.build(copper.map(() => "Signal")), source: "EasyEDA"}, dielectrics = stack.layers.filter(l => l.type === "Dielectric");
@@ -807,7 +809,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     }
     finishOutline(doc, edges, outlineRecords, notes);
     const stack = proStack(rows, names);
-    if (stack) doc.stackup = stack; else notes.add(ASSUMED);
+    if (stack) doc.stackup = stack; else notes.add(rows.some(r => r[0] === "LAYER_PHYS" && r[3] > 0) ? INCOMPLETE : ASSUMED);
     own.name(doc);
     if (stiffeners.size) notes.add("Stiffeners of the file: " + [...stiffeners].map(([what, n]) => what + (n > 1 ? " (" + n + ")" : "")).join(", "));
     if (flexLayers) notes.add("The board uses EasyEDA's stiffener layers, as a flexible board does, but the file does not say that it is flex. If it is, turn on Flex for the stack in the Layer Stack Manager and check the materials of its layers");

@@ -412,7 +412,9 @@ async function viewerLifetime(){
     append(...children){this.children.push(...children);},insertBefore(){},setAttribute(k,v){this.attributes.set(k,v);},
     getAttribute(k){return this.attributes.get(k)??null;},hasAttribute(k){return this.attributes.has(k);},removeAttribute(k){this.attributes.delete(k);},
     querySelector(s){return s===":scope > canvas[tabindex]"?covered:null;},
-    addEventListener(){},removeEventListener(){},remove(){this.isConnected=false;},focus(){},contains(){return false;},
+    listeners:{},addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);},
+    removeEventListener(){},remove(){this.isConnected=false;},focus(){},contains(){return false;},
+    getBoundingClientRect(){return {left:0,top:0,width:500,height:360};},
     getContext:k=>k==="webgl2"?gl:null});
   // Copper and silk build in time slices (one timer each): drain the timers a slice schedules.
   const run=jobs=>{for(let n=0;n<200&&jobs.size;n++)for(const [id,fn] of [...jobs])if(jobs.delete(id))fn();};
@@ -680,6 +682,48 @@ async function viewerLifetime(){
       assert.ok(v.closed&&!V.isOpen(pane)&&deferred.log.lost);
       assert.equal(deferred.live.size,0,"the deferred opening releases allocated GL objects");
       assert.deepEqual([frames.size,timers.size,powerListeners.size,observers.size],[0,0,0,0]);
+    }
+    // A board that cannot be built says why until it can, and the pointer has nothing to act on meanwhile.
+    {
+      gl=mockGL(2).gl;
+      const working=globalThis.WaffleSTEP, board=JSON.parse(JSON.stringify(doc));let edition=1;
+      install("WaffleSTEP",{...working,model(){throw Error("no board here");}});
+      const failed=V.open({doc:board,stage:elt(),project:{...project,documents:[board]},revision:()=>edition});
+      const hud=failed.root.children.find(c=>c.className==="v3d-hud"), said="3D build failed: no board here";
+      const send=(type,more={})=>{for(const fn of failed.canvas.listeners[type]||[])
+        fn({type,pointerType:"mouse",pointerId:1,button:0,clientX:200,clientY:150,deltaX:0,deltaY:40,deltaMode:0,key:"ArrowLeft",preventDefault(){},stopPropagation(){},...more});};
+      assert.equal(hud.textContent,said);
+      run(timers);run(frames);
+      assert.equal(hud.textContent,said,"the progress line does not replace the reason");
+      for(const type of ["pointermove","pointerdown","pointermove","pointerup","wheel","dblclick","keydown","pointerleave"]){send(type);run(frames);}
+      send("pointerdown",{pointerType:"touch"});send("pointermove",{pointerType:"touch"});send("pointerup",{pointerType:"touch"});run(frames);
+      assert.equal(hud.textContent,said,"moving the mouse does not clear it");
+      globalThis.WaffleSTEP=working;edition++;board.items.pop();
+      failed.refresh();run(timers);run(frames);
+      assert.ok(failed.scene(),"a later edit builds the board");
+      assert.doesNotMatch(hud.textContent,/failed/);
+      failed.close();run(timers);
+    }
+    // Coverlay has the colour of its material, on the board and on the copper under it, also where one track runs from under
+    // the solder mask to under the coverlay; the mask colour of the view is for solder mask.
+    {
+      gl=mockGL(2).gl;
+      const S2=WaffleStackup,board=Waffle.sheet("pcb","Flex"),st=S2.preset(4);delete st.derived;board.outline=[[0,0],[40,0],[40,10],[0,10]];
+      st.substacks=[{id:"flex",name:"Flex",flex:true,layers:S2.flexLayers(["Top","Bottom"],st.layers.filter(S2.isCopper))}];
+      board.stackup=JSON.parse(JSON.stringify(st));S2.splitRegion(board,{a:[20,-1],b:[20,11]});
+      const flex=WaffleRigidFlex.regions(board).find(g=>g.points.some(p=>p[0]>30));S2.assignStack(board,flex.id,"flex");
+      board.items.push({id:"t",kind:"track",points:[[5,5],[35,5]],width:1,layer:"Top",net:"A"});
+      const shown=board=>{
+        const view=V.open({doc:board,stage:elt(),project:{...project,documents:[board]},revision:()=>1});run(timers);run(frames);
+        const all=view.scene().batches.flatMap(b=>b.instances.filter(x=>x.kind==="board"||x.kind==="copper").map(x=>[x.kind,Math.round(x.box[0]),Math.round(x.box[3]),x.rgba.slice(0,3).map(v=>Math.round(v*255))]));
+        view.close();run(timers);return all.sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]);
+      };
+      const lift=c=>c.map((v,i)=>Math.round((v*.68/255+[.83,.68,.32][i]*.32)*255)),green=[13,84,38],amber=[179,118,44];
+      const got=shown(board),near=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<=1);
+      assert.deepEqual(got.map(x=>x.slice(0,3)),[["board",0,20],["board",20,40],["copper",5,20],["copper",20,35]]);
+      for(const [i,c] of [green,amber,lift(green),lift(amber)].entries())assert.ok(near(got[i][3],c),got[i]+" is not "+c);
+      S2.assignStack(board,flex.id,"main");
+      for(const x of shown(board))assert.ok(near(x[3],x[0]==="board"?green:lift(green)),"a board without coverlay keeps the mask colour: "+x);
     }
     const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;

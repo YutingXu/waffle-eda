@@ -258,6 +258,70 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.equal(edges.length, 4, "the outline keeps its closing edge");
 }
 
+// The file has no fields for board regions and bend lines: they are drawn on a mechanical layer nothing else is on. Courtyards
+// are on Mechanical 15 and 16.
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["rigid-flex", "flex-transfer"]) require(appFile(m + ".js"));
+  const project = A.project("Drawn"), board = project.documents.find(d => d.kind === "pcb"), line = n => ({id: "m" + n, kind: "graphic", layer: "Mechanical " + n, width: .1, points: [[1, 1], [4, 1]]});
+  board.outline = [[0, 0], [40, 0], [40, 10], [0, 10]];
+  board.stackup = {...WaffleStackup.preset(2), bends: [{id: "b1", name: "Fold", a: [20, 0], b: [20, 10], angle: 90, radius: 1, width: 0, dynamic: false}]}; delete board.stackup.derived;
+  project.library.push({id: "yard", name: "Yard", prefix: "U", footprint: {name: "YARD", pads: [], shapes: [{kind: "path", layer: "Mechanical 15", width: .05, points: [[0, 0], [2, 0]]}]}});
+  const drawnOn = items => {
+    board.items = items;
+    const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes).documents[0], layer = back.items.find(i => i.kind === "label" && i.text.startsWith("Fold: 90")).layer;
+    assert.ok(out.diagnostics.some(n => n.endsWith("bend lines are drawn on " + layer + " for reference.")), layer);
+    return layer;
+  };
+  const part = {id: "u1", kind: "part", def: "yard", ref: "U1", x: 5, y: 5, angle: 0, layer: "Top"};
+  assert.equal(drawnOn([]), "Mechanical 15");
+  assert.equal(drawnOn([part]), "Mechanical 16", "a courtyard of a part is on 15");
+  assert.equal(drawnOn([part, {...part, id: "u2", ref: "U2", x: 30, layer: "Bottom"}, line(16), line(14)]), "Mechanical 12", "part values are on 13");
+  board.layerNames = {"Mechanical 12": "Fab"};
+  assert.equal(drawnOn([part, line(16), line(14)]), "Mechanical 11", "nor on a layer with a name");
+}
+
+// Every mechanical layer is an Altium layer. Altium writes an object above Mechanical 16 with LAYER=MECHANICAL16 and its
+// own layer in LAYER_V7 (in a binary record: layer byte 72 and the V7 layer ID), and names these layers in LAYERV7_<n>.
+// The keys are those of a KiCad board: User.1 is Mechanical 32, User.11 and up Mechanical 20 and up, adhesive and Margin 17 to 19.
+{
+  const project = A.project("Mechanical layers"), board = project.documents.find(d => d.kind === "pcb");
+  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32], key = n => "Mechanical " + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
+  board.items.push(...numbers.flatMap(n => [
+    {id: "line" + n, kind: "graphic", layer: key(n), width: .1, points: [[1, n], [4, n]]},
+    {id: "text" + n, kind: "label", layer: key(n), text: "On " + n, x: 6, y: n, size: 1, width: .1, angle: 0},
+    {id: "area" + n, kind: "graphic", layer: key(n), fill: true, closed: true, width: 0, points: [[10, n], [12, n], [12, n + .5], [11, n + .7], [10, n + .5]]}]),
+    WafflePCBDraw.dimensionItem("linear", [[0, 0], [8, 0]], {dir: "h", offset: -3, units: "mm", precision: 2, textHeight: 1, layer: "Mechanical 20"}));
+  board.layerNames = {"Mechanical 32": "F.Stiffener", "Mechanical 20": "Fold lines"};
+  const def = {id: "drawn", name: "Drawn", prefix: "U", footprint: {name: "DRAWN", pads: [], shapes: numbers.map(n => ({kind: "path", layer: key(n), width: .1, points: [[0, n], [3, n]]}))}};
+  project.library.push(def);
+  board.items.push({id: "u1", kind: "part", def: "drawn", ref: "U1", x: 20, y: 0, angle: 0, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes), doc = back.documents[0];
+  const layers = rows => rows.map(r => r.layer).sort(), want = numbers.map(name).sort();
+  assert.deepEqual(layers(doc.items.filter(i => i.kind === "graphic" && !i.fill && !i.dimension)), want, "lines");
+  assert.deepEqual(layers(doc.items.filter(i => i.kind === "graphic" && i.fill)), want, "areas");
+  assert.deepEqual(layers(doc.items.filter(i => i.kind === "label")), want, "texts");
+  assert.deepEqual(doc.items.filter(i => i.dimension).map(i => i.layer), ["MECHANICAL20"]);
+  assert.deepEqual(layers(back.library.find(d => d.id === doc.items.find(i => i.ref === "U1").def).footprint.shapes), want, "footprint");
+  assert.match(out.content, /\|RECORD=Track\|LAYER=MECHANICAL16\|LAYER_V7=MECHANICAL32\|/);
+  assert.match(out.content, /\|LAYERV7_15LAYERID=16908320\|LAYERV7_15NAME=F\.Stiffener\|LAYERV7_15MECHENABLED=TRUE/);
+  assert.ok(doc.notes.some(n => /MECHANICAL20 "Fold lines".*MECHANICAL32 "F\.Stiffener"/.test(n)), "the import reads the names");
+  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener": written on the same layers/.test(n)), "the notes name the layers");
+  assert.ok(!out.diagnostics.some(n => /omitted/.test(n)), out.diagnostics.join("\n"));
+  // What came from Altium goes back on the same layer.
+  const again = X.exportBoard(back, doc);
+  assert.deepEqual(new Set(again.content.match(/LAYER_V7=MECHANICAL\d+/g)), new Set(out.content.match(/LAYER_V7=MECHANICAL\d+/g)));
+  // Two keys for one Altium layer are not joined in silence.
+  board.items.push({id: "raw", kind: "graphic", layer: "MECHANICAL20", width: .1, points: [[1, 30], [4, 30]]});
+  assert.ok(X.exportBoard(project, board).diagnostics.includes("Mechanical 20 and MECHANICAL20 are one layer in Altium, MECHANICAL20."));
+  // A board without such a layer has none of these fields.
+  board.items = board.items.filter(i => i.layer === key(9));
+  assert.doesNotMatch(X.exportBoard(project, board).content, /LAYER_?V7/);
+  // Binary footprint library: a track's layer byte and its V7 layer ID.
+  const track = R => { const bytes = WaffleAltiumRecords.trackRecord([0, 0], [1, 0], WaffleAltiumRecords.pcbLayerToByte(R), .1); return [bytes[5], new DataView(bytes.buffer, bytes.byteOffset).getUint32(5 + 41, true)]; };
+  assert.deepEqual([track("Mechanical 16"), track("Mechanical 32"), track("MECHANICAL20")], [[72, 0x01020010], [72, 0x01020020], [72, 0x01020014]]);
+}
+
 // An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
 // that has only a board, are left out; a project with nothing drawn has nothing to export.
 {

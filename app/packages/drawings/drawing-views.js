@@ -95,8 +95,13 @@ globalThis.WaffleDrawingViews = (() => {
     const extents = model.extents && model.extents.every(fin) ? model.extents.slice() : outline.length ? Ah.bounds(outline) : [0, 0, 50, 40];
     if (!(extents[2] > extents[0])) extents[2] = extents[0] + 1;
     if (!(extents[3] > extents[1])) extents[3] = extents[1] + 1;
+    // The stack the board is made with. flex: the regions, bends and stiffeners of a flex or rigid-flex board (rigid-flex.js),
+    // stacks: each stack its regions use, with the thickness that is finished without stiffeners.
+    const flex = model.flex?.resolved.flexBoard ? model.flex.resolved : null;
     let stack = null;
-    try { stack = globalThis.WaffleStackup?.get?.(board, model.defs) || null; } catch { stack = null; }
+    try { stack = globalThis.WaffleStackup?.get?.(board, model.defs) || null; if (flex) stack = globalThis.WaffleRigidFlex.builtStack(board, model.defs, stack); } catch { stack = null; }
+    const stacks = flex && flex.stacks.map(id => flex.regions.filter(g => g.stack === id)).filter(list => list.length)
+      .map(list => ({id: list[0].stack, name: list[0].stackName, flex: list[0].flex, layers: list[0].layers, copper: list[0].copper, thickness: list[0].thickness, regions: list.map(g => g.name)}));
     // Drill hits grouped by finished size, plating, layer pair, slots and backdrills.
     const FAB = globalThis.WaffleDrawingFab;
     if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module (drawing-fab.js).");
@@ -125,7 +130,7 @@ globalThis.WaffleDrawingViews = (() => {
       parts.push({id: item.id, ref: String(item.ref ?? ""), value: String(item.value ?? ""), side, at: [item.x, item.y], angle: item.angle || 0,
         body, circles, pads, box, dnp: !!model.dnp?.has?.(item), outline: !body.length && !circles.length});
     }
-    return {board, project, model, outline, cutouts, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, thickness: stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
+    return {board, project, model, outline, cutouts, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, flex, stacks, thickness: stacks?.length === 1 ? stacks[0].thickness : stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
   }
 
   // ------------------------------------------------------------------ isometric
@@ -267,9 +272,15 @@ globalThis.WaffleDrawingViews = (() => {
       out.head = ["#", "Layer", "Type", "Material", "Thickness (mm)", "Dk"];
       const layers = G.stack?.layers || [];
       let cu = 0;
-      out.rows = layers.filter(l => l.type !== "Overlay" || view.options?.overlay).map(l => [l.type === "Signal" || l.type === "Plane" ? String(++cu) : "", l.name || "", l.type === "Dielectric" ? l.dielectric || "Dielectric" : l.type || "",
+      const number = l => G.stacks ? G.model.stack.indexOf(l.key) + 1 : ++cu;
+      const rowsOf = layers => layers.filter(l => l.type !== "Overlay" || view.options?.overlay).map(l => [l.type === "Signal" || l.type === "Plane" ? String(number(l)) : "", l.name || "", l.type === "Dielectric" ? l.dielectric || "Dielectric" : l.type || "",
         l.material || "", fin(l.thickness) && l.thickness > 0 ? l.thickness.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : "", fin(l.dk) ? String(l.dk) : ""]);
-      out.foot = ["", "Total", "", "", G.thickness != null ? G.thickness.toFixed(3) : "", ""];
+      // More than one stack: each follows a row of its own with its regions and its thickness.
+      const several = G.stacks?.length > 1, stiff = G.stacks?.some(s => s.layers.some(l => l.type === "Stiffener"));
+      if (several) for (const s of G.stacks) { out.heads = [...out.heads || [], out.rows.length]; out.rows.push(["", s.name, (s.flex ? "Flex, " : "Rigid, ") + s.copper.length + (s.copper.length === 1 ? " layer" : " layers"), s.regions.join(", "), s.thickness.toFixed(3), ""], ...rowsOf(s.layers)); }
+      else out.rows = rowsOf(G.stacks?.[0].layers || layers);
+      if (several && stiff) out.note = "Thickness of each stack without its stiffeners.";
+      if (!several) out.foot = ["", stiff ? "Total without stiffeners" : "Total", "", "", G.thickness != null ? G.thickness.toFixed(3) : "", ""];
       if (!layers.length) out.note = "No layer stack.";
     } else if (view.type === "bom") {
       out.title = "BILL OF MATERIALS";
@@ -305,10 +316,15 @@ globalThis.WaffleDrawingViews = (() => {
     const k = view.scale > 0 ? view.scale : 1, size = TEXT * k, width = (view.options?.width > 20 ? view.options.width : 130) * k;
     const lines = [];
     (ctx.drawing.notes || []).forEach((n, i) => wrap(n.text, size, width - size * 2.2).forEach((l, j) => lines.push({num: j ? "" : String(i + 1) + ".", text: l})));
+    // The notes on the regions, bends, coverlay and stiffeners are the ones of the fabrication files, numbered on.
+    if (view.options?.flex) for (const note of ctx.geometry(view).model.flex?.notes.slice(1) || []) {
+      const [, n, body] = /^(?:(\d+)\. | *)(.*)$/.exec(note);
+      wrap(body, size, width - size * 2.2).forEach((l, j) => lines.push({num: n && !j ? (ctx.drawing.notes || []).length + +n + "." : "", text: l}));
+    }
     const rowH = size * 1.6;
     return {title: "NOTES", lines, size, rowH, w: width, h: rowH * (lines.length + 1.4) + (lines.length ? 0 : rowH)};
   }
-  const notes = (view, ctx) => ctx.memo ? ctx.memo(view, "n|" + view.scale + "|" + view.options?.width, () => notesOf(view, ctx)) : notesOf(view, ctx);
+  const notes = (view, ctx) => ctx.memo ? ctx.memo(view, "n|" + view.scale + "|" + (view.board || "") + "|" + JSON.stringify(view.options || {}), () => notesOf(view, ctx)) : notesOf(view, ctx);
   // The box a view takes on the sheet.
   function box(view, ctx) {
     const k = view.scale > 0 ? view.scale : 1;
@@ -516,12 +532,27 @@ globalThis.WaffleDrawingViews = (() => {
   }
   // Board and assembly content through a frame F (the whole view, one piece of a broken view, or a
   // detail view's magnified window). `src` is the view whose type, side and options apply.
+  // Regions, bend lines with their zones, and stiffeners, labelled as on the region drawing of the Gerber files.
+  function flexContent(c, G, F, env) {
+    const R = G.flex, M = F.map, line = (points, closed, width, dash) => { c.lineWidth = lw(env, width); c.setLineDash?.(dash); poly(c, points.map(M), closed); c.stroke(); };
+    c.save();
+    if (R.regions.length > 1) for (const g of R.regions) line(g.points, true, LW.thin, []);
+    for (const s of R.stiffeners) if (s.region == null) line(s.points, true, LW.thin, [1.6, .8]);
+    for (const b of R.bends) { line([b.a, b.b], false, LW.medium, [6, 1, 1, 1]); for (const [p, q] of [[0, 1], [3, 2]]) line([b.zone[p], b.zone[q]], false, LW.thin, [.6, .6]); }
+    c.restore();
+    // drawingLabels places letters of 0.5 to 1 mm: given the board at half the size it has on the sheet, they come out twice as high.
+    const k = 2, P = p => M(p).map(v => v / k), len = F.s / k, on = x => ({...x, points: x.points.map(P)});
+    const shown = {regions: R.regions.map(on), stiffeners: R.stiffeners.map(on), bends: R.bends.map(b => ({...b, a: P(b.a), b: P(b.b), zone: b.zone.map(P), width: b.width * len, axis: {...b.axis, length: b.axis.length * len}}))};
+    const avoid = G.holes.map(h => { const [x, y] = P(h.at), r = Math.max(2, h.d * F.s / 2) / k; return [x - r, y - r, x + r, y + r]; });
+    for (const l of globalThis.WaffleRigidFlex.drawingLabels(shown, {avoid})) text(c, env, l.text, l.at[0] * k, l.at[1] * k, l.size * k, {align: "center", baseline: "middle", angle: l.angle * Math.PI / 180});
+  }
   function boardContent(c, G, F, o, env) {
     const s = F.s, M = F.map;
     c.strokeStyle = env.ink; c.fillStyle = env.ink; c.lineJoin = "round"; c.lineCap = "round";
     if (G.outline.length >= 3) { c.lineWidth = lw(env, LW.heavy); poly(c, G.outline.map(M), true); c.stroke(); }
     c.lineWidth = lw(env, LW.thick);
     for (const cut of G.cutouts) { poly(c, cut.map(M), true); c.stroke(); }
+    if (G.flex) flexContent(c, G, F, env);
     if (o.drillSymbols !== false) {
       c.lineWidth = lw(env, LW.thin);
       const r = Math.max(.6, Math.min(1.6, 1.1 * Math.sqrt(s)));
@@ -836,7 +867,7 @@ globalThis.WaffleDrawingViews = (() => {
       r.forEach((v, i) => {
         if (i === 0 && t.symbols) { c.lineWidth = lw(env, LW.thin); symbol(c, +v, colX[0] + (colX[1] - colX[0]) / 2, y + t.rowH / 2, t.size * .5, meta); return; }
         const right = i > 0 && /^(?:[±⌀]?[-+]?\d+(?:\.\d+)?%?(?:\s*\*)?)$/.test(String(v ?? "").trim());
-        text(c, env, v, right ? colX[i + 1] - t.pad : colX[i] + t.pad, y + t.rowH * .66, t.size, {align: right ? "right" : "left", max: colX[i + 1] - colX[i] - t.pad * 1.5});
+        text(c, env, v, right ? colX[i + 1] - t.pad : colX[i] + t.pad, y + t.rowH * .66, t.size, {align: right ? "right" : "left", bold: t.heads?.includes(ri), max: colX[i + 1] - colX[i] - t.pad * 1.5});
       });
       y += t.rowH; rowLine(y);
     });

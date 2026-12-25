@@ -1966,6 +1966,19 @@ globalThis.WaffleAutorouter = (() => {
     return {promise, cancel};
   }
 
+  // The errors of the flex rules in what a plan adds, counted and told in its report: the router keeps to the layers
+  // and via areas of the board regions, but does not turn a track for a bend.
+  function flexCheck(doc, defs, out, options = {}) {
+    const R = globalThis.WaffleRules;
+    if (!globalThis.WaffleRegionLimits.of(doc, defs) || !out.add.length) return;
+    const found = R.drc({...doc, items: out.add}, defs, R.stored(doc, options.project) || R.defaults(), {project: options.project, types: ["flexLayers", "flexVias", "bendCrossing"], limit: 1e6}).violations.filter(v => !v.warning);
+    if (!found.length) return;
+    const by = new Map();
+    for (const v of found) by.set(v.type, (by.get(v.type) || 0) + 1);
+    out.report.flexErrors = found.length;
+    out.report.notes = [...(out.report.notes || []), "The new copper has " + found.length + " flex rule error" + (found.length === 1 ? "" : "s") + ": " + [...by].map(([type, n]) => R.types[type].title + " " + n).join(", ") + "." +
+      (by.has("bendCrossing") ? " The autorouter does not turn tracks for a bend; route these across it by hand." : "")];
+  }
   // Synchronous convenience for tests and scripts: route a board, return the plan.
   function routeBoard(doc, defs, options = {}) {
     let fan = null, work = doc, remove = [];
@@ -1982,6 +1995,7 @@ globalThis.WaffleAutorouter = (() => {
     const result = core.runSync(prep.job, options.onProgress);
     const out = plan(prep, result, {...options,remove,original:doc});
     if (fan) { out.add.unshift(...fan.add); out.report.fanout = fan.report; }
+    flexCheck(doc, defs, out, options);
     return out;
   }
 
@@ -2322,6 +2336,7 @@ globalThis.WaffleAutorouter = (() => {
         if (!current()) return;
         const out = plan(prep, result, {remove,original:doc});
         if (fan) { out.add.unshift(...fan.add); out.report.fanout = fan.report; }
+        flexCheck(doc, ctx.defs, out, {project: ctx.project});
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }
         if (out.add.length || out.remove.length) Waffle.editOrThrow(ctx, () => apply(ctx.doc, out), undefined, planHint(ctx.doc, out));
         showReport(out.report, Date.now() - t0);
@@ -2340,6 +2355,7 @@ globalThis.WaffleAutorouter = (() => {
       if (r.pairs?.length) rows.push(["Differential pairs", r.pairs.map(p => p.positive.replace(/_?P$/i, "") + " " + Math.round(p.coupled * 100) + "% coupled").join(" · ")]);
       if (r.tuning) rows.push(["Length tuning", r.tuning.nets + " nets tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
       if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + " vias removed"]);
+      if (r.flexErrors) message(r.notes.at(-1), "ar-warn");
       if (r.alternate) rows.push(["Retry", "best result from " + r.alternate]);
       if (r.changes) rows.push(["Changes", r.changes.length + " nets: " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
       rows.push(["Passes", r.passes.map(p => p.name + " " + Math.round(p.ms) + " ms").join(" · ")]);
@@ -2363,7 +2379,7 @@ globalThis.WaffleAutorouter = (() => {
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
 
-  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, regionLimits, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
+  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, flexCheck, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, regionLimits, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
 })();
 
 // Engine v2 (autorouter-v2.js) is its own lazy module, registered here so app/lazy.js (eager) does not grow.
