@@ -491,9 +491,13 @@ globalThis.WaffleOutputJobs = (() => {
     }).fm;
   }
   const after = (r, fn) => r && typeof r.then === "function" ? {pending:r.then(fn)} : fn(r);
-  // The Output Jobs DRC report, once the rule modules are loaded.
+  // The findings per rule a job's DRC reports list; 0 without one.
+  const REPORT_LIMIT = 2000;
+  const drcReportLimit = set => set.outputs.reduce((most, o) => o.enabled !== false && o.kind === "drc" ? Math.max(most, Number(o.options?.limit ?? REPORT_LIMIT) || 0) : most, 0);
+  // The Output Jobs DRC report, once the rule modules are loaded. ctx.ruleChecks(project, board): the check a release
+  // already made of exactly this project and board (WaffleRules.reportInput raw), if any (release.js).
   function drcReport(R, ctx, opt) {
-    const doc = ctx.board, prepared = R.reportInput(doc, {project: ctx.project, limit: opt.limit ?? 2000, cache: ctx});
+    const doc = ctx.board, prepared = R.reportInput(doc, {project: ctx.project, limit: opt.limit ?? REPORT_LIMIT, cache: ctx, kept: ctx.ruleChecks?.(ctx.project, doc)});
     const {result, waived, warnings} = prepared, W = globalThis.WaffleDRCWaivers;
     const name = safe(doc.name) + " DRC." + (opt.format === "json" ? "json" : "html");
     let data;
@@ -801,7 +805,7 @@ globalThis.WaffleOutputJobs = (() => {
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
     return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, date, vars, connections: null,
-      calculationSnapshot: opts.calculationSnapshot, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
+      calculationSnapshot: opts.calculationSnapshot, ruleChecks: opts.ruleChecks, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
       odbEnabled:odbAvailable(opts), provenance:opts.provenance,
 
       ...(opts.translate ? {translate:(id, p, o) => opts.translate(id, p, {...o, provenance:opts.provenance})} : {})};
@@ -1100,5 +1104,5 @@ globalThis.WaffleOutputJobs = (() => {
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
     run:(project,ref,opts={})=>measuredBuild(opts,()=>run(project,ref,opts)),
     runAsync:(project,ref,opts={},progress)=>measuredBuild(opts,()=>runAsync(project,ref,opts,progress)),
-    selection, revisionOf, releaseBOMs, bomSnapshot, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});
+    selection, revisionOf, releaseBOMs, bomSnapshot, drcReportLimit, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});
 })();

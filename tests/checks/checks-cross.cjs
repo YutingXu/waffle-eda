@@ -7,7 +7,7 @@
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
 const assert = require("node:assert/strict");
 globalThis.WafflePref = {get: (k, d) => d};
-for (const m of ["i18n", "model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["i18n", "model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks, X = WaffleChecksCross, E = WaffleERC;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
