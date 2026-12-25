@@ -19,12 +19,15 @@ globalThis.WafflePDF = (() => {
   const TAU = Math.PI * 2;
 
   // ------------------------------------------------------------ zlib deflate
-  // Fixed-Huffman deflate with hash-chain LZ77: synchronous, deterministic.
+  // Runs a paced work (one that stops now and then for the browser) straight through.
+  const finish = work => { for (;;) { const {done, value} = work.next(); if (done) return value; } };
+  // Fixed-Huffman deflate with hash-chain LZ77: deterministic. deflating() stops after every 16 KB.
   const LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
   const LE = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
   const DB = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
   const DE = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
-  function deflate(d) {
+  const deflate = d => finish(deflating(d));
+  function* deflating(d) {
     const n = d.length;
     let out = new Uint8Array(1024 + (n >> 1)), o = 0, bit = 0, nb = 0;
     const byte = v => { if (o >= out.length) { const g = new Uint8Array(out.length * 2); g.set(out); out = g; } out[o++] = v; };
@@ -36,7 +39,8 @@ globalThis.WafflePDF = (() => {
     const head = new Int32Array(32768).fill(-1), prev = new Int32Array(32768);
     const hash = i => (d[i] << 10 ^ d[i + 1] << 5 ^ d[i + 2]) & 32767;
     const insert = p => { if (p + 2 < n) { const k = hash(p); prev[p & 32767] = head[k]; head[k] = p; } };
-    for (let i = 0; i < n;) {
+    for (let i = 0, turn = 16384; i < n;) {
+      if (i >= turn) { yield; turn = i + 16384; }
       let bl = 0, bd = 0;
       if (i + 2 < n) {
         const max = Math.min(258, n - i);
@@ -335,8 +339,6 @@ globalThis.WafflePDF = (() => {
     for (let i = 0; i < bytes.length; i++) h = h.map((v, k) => Math.imul(v ^ bytes[i] ^ k, 0x01000193) >>> 0);
     return h.map(v => v.toString(16).padStart(8, "0")).join("");
   }
-  // Runs a paced work (one that stops after each page) straight through.
-  const finish = work => { for (;;) { const {done, value} = work.next(); if (done) return value; } };
   function document(info = {}) {
     const pages = [], files = new Map();
     let tree = null;
@@ -356,7 +358,7 @@ globalThis.WafflePDF = (() => {
       },
       outline(items) { tree = items; },
       bytes: (o = {}) => finish(api.writing(o)),
-      // The same with a stop after each page, for a caller that gives the browser a turn there.
+      // The same with a stop after each page and within a long one, for a caller that gives the browser a turn there.
       *writing(o = {}) {
         const compress = o.compress !== false && info.compress !== false;
         const stamp=info.date instanceof Date ? "(D:"+info.date.toISOString().replace(/[-:T]/g,"").slice(0,14)+"Z)" : "";
@@ -369,10 +371,11 @@ globalThis.WafflePDF = (() => {
         const ids = pages.map(() => [alloc(), alloc()]);
         const ref = n => n + " 0 R";
         const dest = t => { const p = pages[t.page]; return p ? "[" + ref(ids[t.page][0]) + " /XYZ " + (t.x == null ? "null" : N(t.x)) + " " + (t.y == null ? "null" : N(p.h - t.y)) + " " + (t.zoom == null ? "null" : N(t.zoom)) + "]" : null; };
-        const stream = (dict, data) => {
-          if (compress && !/\/Filter/.test(dict)) { data = deflate(data); dict += " /Filter /FlateDecode"; }
+        const streaming = function* (dict, data) {
+          if (compress && !/\/Filter/.test(dict)) { data = yield* deflating(data); dict += " /Filter /FlateDecode"; }
           return {dict: dict + " /Length " + data.length, data};
         };
+        const stream = (dict, data) => finish(streaming(dict, data));
         let noteAppearance;
         for (const [i, p] of pages.entries()) {
           const annots = p.annots.map(a => {
@@ -398,7 +401,7 @@ globalThis.WafflePDF = (() => {
           }).filter(Boolean);
           objs[ids[i][0] - 1] = "<< /Type /Page /Parent " + ref(PAGES) + " /MediaBox [0 0 " + N(p.w) + " " + N(p.h) + "] /Resources " + ref(RES) +
             " /Contents " + ref(ids[i][1]) + (annots.length ? " /Annots [" + annots.join(" ") + "]" : "") + " >>";
-          objs[ids[i][1] - 1] = stream("<<", streams[i]);
+          objs[ids[i][1] - 1] = yield* streaming("<<", streams[i]);
           yield;
         }
         const fonts = [...res.font].sort().map(k => {

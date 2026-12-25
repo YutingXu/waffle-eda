@@ -310,13 +310,14 @@ function xrefOK(bytes) {
   assert.match(s, /\/Title <feff004e006500740073>/i, "a Nets bookmark group");
   assert.match(s, /\/Title <feff0043006f006d0070006f006e0065006e00740073>/i, "a Components bookmark group for the board");
 }
-// The assembly and drill pages show no poured copper, so a pour that is not current is not solved for them.
+// The assembly and drill pages show no poured copper, so none is solved or checked against the clearance rules for them.
 {
-  const kept = globalThis.WafflePolygonPour; let asked = 0;
+  const kept = globalThis.WafflePolygonPour, F = globalThis.WaffleFabOutputs, checks = []; let asked = 0;
+  globalThis.WaffleFabOutputs = {...F, analyse(p, d, o) { checks.push(o.pourCheck); return F.analyse(p, d, o); }};
   globalThis.WafflePolygonPour = {...kept, outputCopper: () => { asked++; return {state: "none", regions: [], filled: [], pending: [], imported: null}; }};
   try { assert.deepEqual(PR.build(project, {date, layerSets: ["assembly-top", "drill"]}).pages.map(p => p.kind), ["schematic", "assembly", "drill"]); }
-  finally { globalThis.WafflePolygonPour = kept; }
-  assert.equal(asked, 0);
+  finally { globalThis.WafflePolygonPour = kept; globalThis.WaffleFabOutputs = F; }
+  assert.equal(asked, 0); assert.deepEqual(checks, [false], "one analysis for both pages, without the check of the pours");
 }
 // WafflePDF.export is the headless entry point (MCP export_pdf).
 {
