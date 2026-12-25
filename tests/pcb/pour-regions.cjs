@@ -430,6 +430,18 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
     assert.deepEqual(heights(flat, "copper"), heights(own, "copper"), what + ": with its copper");
     assert.ok(!flat.notes.some(n => /different layer stacks/.test(n)), what + ": " + flat.notes);
   }
+  // Two flex stacks and no rigid part: the copper stays where the drills reach it, and in the planes of the frame if it can.
+  for (const [holds, tail, together] of [[["Inner 1", "Inner 2"], ["Inner 1"], true], [["Top", "Inner 1", "Inner 2", "Bottom"], ["Bottom"], false]]) {
+    const {p, d} = make("Tail", all, {holds, lines: [[[20, 0], [20, 20]]], flexAt: [[10, 10], [28, 10]]}), what = holds.join(", ") + " and " + tail;
+    d.stackup.substacks.push({id: "tail", name: "Tail", flex: true, layers: S.flexLayers(tail, S.get(d).layers.filter(S.isCopper))}); S.touch(d);
+    RF.assignStack(d, RF.regionsResolved(d).regionAt([28, 10]).id, "tail");
+    const panel = WafflePanel.create(p, {board: d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}}); p.documents.push(panel);
+    const input = WafflePanel.stepInput(p, panel, {copper: true}), planes = (p, d) => WaffleSTEP.model(p, d, {copper: true}).layers.filter(l => l.kind === "copper").flatMap(l => l.prisms).map(q => q.z0.toFixed(5));
+    const own = new Set(planes(p, d)), flat = planes(input.project, input.doc);
+    if (together) assert.ok(flat.every(z => own.has(z)), what + ": " + flat);
+    const [low, high] = WaffleGeometryMaterial.datum(d).layers.filter(l => l.kind === "copper").map(l => l.z).reduce(([a, b], z) => [Math.min(a, z[0]), Math.max(b, z[1])], [9, -9]);
+    assert.ok(flat.every(z => +z > low - 1e-4 && +z < high), what + ": " + flat);
+  }
   for (const order of [0, 1]) {
     const boards = [make("Tail", ["Inner 1"], {holds: ["Inner 1"], lines: []}), make("Plain", ["Top", "Bottom"], {lines: [], flexAt: []})], [first, second] = order ? boards.reverse() : boards;
     first.d.stackup.layers.find(l => l.type === "Dielectric").thickness += order ? .3 : 0; second.d.stackup.layers.find(l => l.type === "Dielectric").thickness += order ? 0 : .3;

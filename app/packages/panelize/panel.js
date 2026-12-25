@@ -1184,6 +1184,7 @@ globalThis.WafflePanel = (() => {
     const base = boards.reduce((a, b) => (S.copperLayers(b, defs).length - S.copperLayers(a, defs).length || copper(b).length - copper(a).length) > 0 ? b : a);
     if (S.unreadable(base)) return {stackup: {...base.stackup, regions: [], bends: [], stiffeners: []}};
     const {derived, ...main} = S.get(base, defs), stacks = new Map(), notes = [], regions = [], bends = [], stiffeners = [];
+    const drilled = S.layerDepths(main).filter(p => S.isCopper(p.row)), top = drilled[0], bottom = drilled.at(-1);
     for (const {board, mirror, index, poly, transform: {at, layer}} of G.instances) {
       const R = resolved.get(board), key = board.id + "|" + mirror;
       const add = (list, row, fields) => list.push({id: index + "-" + list.length, name: row.name + "_" + index, ...fields});
@@ -1192,10 +1193,12 @@ globalThis.WafflePanel = (() => {
         const difference = mains && stackDifference({board: base, defs}, {board, defs, mirror}) || S.unreadable(board).replace(/\.$/, "");
         const lost = mirror && mirrorProblem(board, copper(board), {layer});
         if (lost) notes.push(lost);
-        // A mirrored board made with a substack alone is turned over in its own place, in the plane of the frame: depth is
-        // where its first copper layer then starts (rigid-flex.js stackFacts).
-        const whole = mirror && R.regions.find(r => r.stack === made.get(board).main?.id);
-        const depth = id => { const r = whole && R.regions.find(r => r.stack === id); return r && {depth: whole.zTop + whole.zBottom - r.layers.findLast(S.isCopper).z1}; };
+        // A mirrored board made with substacks alone is turned over in its own place, its copper in the planes that copper
+        // has in the frame: depth is where the first copper layer of each then starts (rigid-flex.js stackFacts). Where that
+        // would lift copper out of the main stack, which the drills go through, it is turned over like any other board.
+        const foils = r => r.layers.filter(S.isCopper), whole = mirror && R.regions.find(r => r.stack === made.get(board).main?.id);
+        const turn = whole && foils(whole)[0].z0 + foils(whole).at(-1).z1, within = whole && R.regions.every(r => turn - foils(r).at(-1).z1 > top.z - 1e-6 && turn - foils(r)[0].z0 < bottom.end + 1e-6);
+        const depth = id => { const r = within && R.regions.find(r => r.stack === id); return r && {depth: turn - foils(r).at(-1).z1}; };
         if (difference) notes.push(base.name + " and " + board.name + (mirror ? " (mirrored)" : "") + " have different layer stacks: " + difference + ". The model has one build-up, that of " + base.name + ".");
         stacks.set(key, new Map(S.substacks(board, defs).slice(1).map((s, n) => [s.id, {...s, id: "s" + index + "-" + n, turned: mirror, ...depth(s.id),
           layers: mirror ? s.layers.map(l => l.key ? {...l, key: layer(l.key)} : l).reverse() : s.layers}])));
