@@ -38,6 +38,23 @@ const byType=(E,t)=>[...E.values()].filter(e=>e.type===t);
     assert.ok(Math.abs(s-want)<1e-6*Math.max(1,want),"trial "+trial+": area "+s+" != "+want);
     assert.equal(tri.length/3,N+2*(rings.length-1)-2,"triangle count");
   }
+  // Rings that meet: at a corner, with a corner on an edge, along an edge, and an outline that comes back to a point.
+  {
+    const square=[[0,0],[10,0],[10,10],[0,10]];
+    const cases={
+      "a hole on an outline corner":[square,[[0,0],[2,5],[5,5],[5,2]]],
+      "two holes that share a corner":[square,[[2,2],[2,5],[5,5],[5,2]],[[5,5],[5,8],[8,8],[8,5]]],
+      "a hole corner on an outline edge":[square,[[5,0],[3,3],[7,3]]],
+      "two holes that share an edge":[square,[[2,2],[2,5],[5,5],[5,2]],[[5,2],[5,5],[8,5],[8,2]]],
+      "an outline that touches itself":[[[0,0],[5,5],[10,0],[10,10],[5,5],[0,10]]]
+    };
+    for(const [name,rings] of Object.entries(cases))for(let d=0;d<360;d+=3){
+      const c=Math.cos(d*Math.PI/180),s=Math.sin(d*Math.PI/180);
+      const turned=rings.map(r=>r.flatMap(([x,y])=>[x*c-y*s,x*s+y*c])).map((r,i)=>(ringArea(r)>0)===(i===0)?r:r.reduceRight((o,v,k)=>k%2?o:[...o,v,r[k+1]],[]));
+      const {s:got,neg}=area(turned.flat(),S.triangulate(turned,true)),want=turned.reduce((a,r)=>a+ringArea(r),0);
+      assert.ok(Math.abs(got-want)<1e-4&&neg===0,name+" at "+d+" degrees: "+got+" != "+want);
+    }
+  }
 }
 
 // ---- Sample board --------------------------------------------------------------

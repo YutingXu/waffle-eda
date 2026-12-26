@@ -151,9 +151,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   const resolvedPrisms = (p, index) => areaPrisms(resolvedArea(p.loops), index, [p.z0, p.z1], p);
   const CROSSED = "The board outline crosses itself. The model fills everything inside it, and the outline on the board stays as it is. Redraw the outline to clear this note.";
-  // Can faces be made of these contours, the outer one first?
+  // Can the faces of one solid be made of these contours, the outer one first?
   function builds(contours) {
-    try { triangulate(contours.map((c, i) => flattenLoop(orient(shapeLoop(c), i === 0), 0.02)), true); return true; }
+    try { triangulate(contours.map((c, i) => flattenLoop(orient(shapeLoop(c), i === 0), 0.02)), true, false); return true; }
     catch (e) { if (!(e instanceof TriangulationError)) throw e; return false; }
   }
   function boardShape(doc, notes) {
@@ -446,7 +446,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const rings = flat(loops);
     try {
       if (touchingVertices(rings)) throw new TriangulationError("The region has coincident boundary vertices.");
-      triangulate(rings, true);
+      triangulate(rings, true, false);
       return [loops];
     } catch (e) {
       if (!(e instanceof TriangulationError) || !globalThis.WafflePolygonPour?.boolean) throw e;

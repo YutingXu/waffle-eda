@@ -44,8 +44,10 @@ globalThis.WaffleSTEPImport = (() => {
     // rings: arrays of [x0,y0,x1,y1,...] with the interior on the left of every
     // ring (outer counter-clockwise, holes clockwise). Returns a Uint32Array of
     // counter-clockwise triangles indexing the concatenated ring points.
+    // Rings may meet: at a corner, along an edge, or with a corner on an edge. A caller that makes a solid of the
+    // region wants none of that: touching = false leaves such rings to the plain sweep, which can refuse them.
     class TriangulationError extends Error {}
-    function triangulate(rings, verify = false) {
+    function triangulate(rings, verify = false, touching = true) {
       let N = 0;
       for (const r of rings) N += r.length >> 1;
       const X = new Float64Array(N), Y = new Float64Array(N), prev = new Int32Array(N), next = new Int32Array(N);
@@ -54,6 +56,96 @@ globalThis.WaffleSTEPImport = (() => {
         const n = r.length >> 1, s = k;
         for (let i = 0; i < n; i++, k++) { X[k] = r[2 * i]; Y[k] = r[2 * i + 1]; prev[k] = s + (i + n - 1) % n; next[k] = s + (i + 1) % n; }
       }
+      let out = null, failed = null;
+      try { out = sweep(X, Y, prev, next); } catch (e) { if (!touching || !(e instanceof TriangulationError)) throw e; failed = e; }
+      // The sweep cannot always tell rings that meet apart. Where they are within MEET, the sliver between them may be lost.
+      if (touching && (failed || !covers(out, MEET))) {
+        const apart = partRings(X, Y, next);
+        if (apart) try {
+          const parted = sweep(apart.X, apart.Y, apart.prev, apart.next).map(i => apart.id[i]);
+          if (covers(parted, MEET)) return Uint32Array.from(parted);
+        } catch (e) { if (!(e instanceof TriangulationError)) throw e; }
+        if (failed) throw failed;
+      }
+      if (verify && !covers(out, 0)) throw new TriangulationError("The triangles do not cover the region and its holes.");
+      return Uint32Array.from(out);
+
+      function covers(out, sliver) {
+        const cross = (a, b, c) => (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
+        let expected = 0, actual = 0, begin = 0;
+        for (const r of rings) {
+          const end = begin + (r.length >> 1);
+          for (let i = begin + 1; i + 1 < end; i++) expected += cross(begin, i, i + 1);
+          begin = end;
+        }
+        for (let i = 0; i < out.length; i += 3) actual += cross(out[i], out[i + 1], out[i + 2]);
+        const off = Math.abs(expected - actual) - 1e-10 * Math.max(1, expected);
+        return expected > 0 && actual > 0 && (off <= 0 || sliver > 0 && off <= sliver * X.reduce((sum, x, i) => sum + Math.hypot(X[next[i]] - x, Y[next[i]] - Y[i]), 0));
+      }
+    }
+    // The same region for the sweep, with its rings a hair apart where they meet. Points within MEET are one point and a
+    // point on an edge splits it. An edge run both ways encloses nothing and goes. At a point several corners share, each
+    // edge in is joined to the edge out across its own piece of the interior, and that corner moves into the piece.
+    // id: the ring point of each corner. Null when nothing meets, when the rings cross, or when the search takes too long.
+    const MEET = 1e-6;
+    function partRings(X, Y, next) {
+      const N = X.length, one = new Int32Array(N), cells = new Map(), CELL = 1e-3;
+      let met = false, low = Infinity, high = -Infinity, left = 1e5 + 64 * N;
+      for (let v = 0; v < N; v++) {
+        const x = X[v], y = Y[v], [x0, x1, y0, y1] = [x - MEET, x + MEET, y - MEET, y + MEET].map(c => Math.floor(c / CELL));
+        one[v] = v;
+        for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) for (const a of cells.get(i + "," + j) || []) {
+          if (--left < 0) return null;
+          if (one[v] === v && Math.hypot(X[a] - x, Y[a] - y) < MEET) one[v] = a;
+        }
+        if (one[v] === v) { const k = Math.floor(x / CELL) + "," + Math.floor(y / CELL); if (!cells.has(k)) cells.set(k, [v]); else cells.get(k).push(v); } else met = true;
+        low = Math.min(low, y); high = Math.max(high, y);
+      }
+      // Edges by the bands of height they cross, to find the points on each.
+      const bands = Array.from({length: Math.min(1024, N)}, () => []), band = y => Math.max(0, Math.min(bands.length - 1, Math.floor((y - low) / (high - low || 1) * bands.length)));
+      const cuts = new Map(), runs = new Map();
+      for (let e = 0; e < N; e++) {
+        const a = Y[e], b = Y[next[e]];
+        for (let k = band(Math.min(a, b) - MEET), to = band(Math.max(a, b) + MEET); k <= to; k++) { if (--left < 0) return null; bands[k].push(e); }
+      }
+      for (let v = 0; v < N; v++) if (one[v] === v) for (const e of bands[band(Y[v])]) {
+        if (--left < 0) return null;
+        const a = one[e], b = one[next[e]], dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy), x = X[v] - X[a], y = Y[v] - Y[a], t = x * dx + y * dy;
+        if (v === a || v === b || !(t > 0 && t < l * l) || Math.abs(x * dy - y * dx) >= MEET * l) continue;
+        if (!cuts.has(e)) cuts.set(e, []);
+        cuts.get(e).push([t, v]); met = true;
+      }
+      const run = (a, b) => { const back = b * N + a, n = runs.get(back); if (n) { met = true; if (n > 1) runs.set(back, n - 1); else runs.delete(back); } else if (a !== b) runs.set(a * N + b, (runs.get(a * N + b) || 0) + 1); };
+      for (let e = 0; e < N; e++) {
+        let a = one[e];
+        for (const [, v] of (cuts.get(e) || []).sort((p, q) => p[0] - q[0])) { run(a, v); a = v; }
+        run(a, one[next[e]]);
+      }
+      if (!met) return null;
+      const id = [...runs.keys()].map(k => Math.floor(k / N)), ends = [...runs.keys()].map(k => k % N), n = id.length;
+      const PX = id.map(v => X[v]), PY = id.map(v => Y[v]), P = new Int32Array(n), Q = new Int32Array(n), corners = new Map();
+      if ([...runs.values()].some(c => c > 1)) return null;
+      for (let e = 0; e < n; e++) for (const out of [true, false]) {
+        const v = out ? id[e] : ends[e], w = out ? ends[e] : id[e];
+        if (!corners.has(v)) corners.set(v, []);
+        corners.get(v).push({e, out, angle: Math.atan2(Y[w] - Y[v], X[w] - X[v]), reach: Math.hypot(X[w] - X[v], Y[w] - Y[v])});
+      }
+      for (const list of corners.values()) {
+        list.sort((a, b) => a.angle - b.angle);
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i], b = list[(i + 1) % list.length];
+          if (a.out === b.out) return null;
+          if (!a.out) continue;
+          Q[b.e] = a.e; P[a.e] = b.e;
+          if (list.length === 2) continue;
+          const width = i + 1 < list.length ? b.angle - a.angle : b.angle - a.angle + TAU, to = a.angle + width / 2, by = Math.min(1e-7, 1e-3 * a.reach, 1e-3 * b.reach);
+          PX[a.e] += by * Math.cos(to); PY[a.e] += by * Math.sin(to);
+        }
+      }
+      return {X: PX, Y: PY, prev: P, next: Q, id};
+    }
+    function sweep(X, Y, prev, next) {
+      const N = X.length;
       // A shear makes equal heights distinct without changing connectivity or orientation.
       const SH = 1.3712e-7, YS = new Float64Array(N);
       for (let i = 0; i < N; i++) YS[i] = Y[i] + SH * X[i];
@@ -137,19 +229,7 @@ globalThis.WaffleSTEPImport = (() => {
       };
       for (let u = 0; u < N; u++) if (!usedBoundary[u]) walk(u, next[u]);
       for (const [a, list] of extra) for (const b of list) if (!usedDiag.has(a * N + b)) walk(a, b);
-      if (verify) {
-        const cross = (a, b, c) => (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
-        let expected = 0, actual = 0, begin = 0;
-        for (const r of rings) {
-          const end = begin + (r.length >> 1);
-          for (let i = begin + 1; i + 1 < end; i++) expected += cross(begin, i, i + 1);
-          begin = end;
-        }
-        for (let i = 0; i < out.length; i += 3) actual += cross(out[i], out[i + 1], out[i + 2]);
-        if (!(expected > 0 && actual > 0 && Math.abs(expected - actual) <= 1e-10 * Math.max(1, expected)))
-          throw new TriangulationError("The triangles do not cover the region and its holes.");
-      }
-      return Uint32Array.from(out);
+      return out;
 
       function monotone(f, out) {
         const n = f.length;
@@ -873,7 +953,7 @@ globalThis.WaffleSTEPImport = (() => {
         parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I)});
       }
       if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn as their boundary polygon.");
-      if (stats.skipped) notes.push(stats.skipped + " faces had no readable boundary and were skipped.");
+      if (stats.skipped) notes.push(stats.skipped + " faces could not be read or drawn and were skipped.");
       if (unread.size) notes.push([...unread].map(([type, n]) => n + " " + type).join(", ") + " representation item" + (unread.size > 1 || [...unread.values()][0] > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
