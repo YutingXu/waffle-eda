@@ -1150,7 +1150,13 @@ globalThis.WafflePCB = (() => {
     box.writingOffset=[mirrored?-q[0]:q[0],q[1]].map(v=>Number(v.toFixed(9)));
     box.sourceJustify=obj.justify;
   }
-  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null) {
+  // The layer byte ends at Mechanical 16. An object on Mechanical 17 to 32 has 72 there and its own layer in its V7 layer ID.
+  const v7LayerOffset={1:52,2:114,4:41,5:226,6:42};
+  function binaryLayer(geom,type){
+    const at=v7LayerOffset[type],number=at&&geom.length>=at+4?view(geom).getUint32(at,true)-0x01020000:0;
+    return number>16&&number<=32?"MECHANICAL"+number:layer(geom[0]);
+  }
+  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null,highLayers=true) {
     const type=bytes[c.i++], b=block(bytes,c);
     let geom=b,number="",padDetails;
     if(type===2){
@@ -1188,7 +1194,7 @@ globalThis.WafflePCB = (() => {
     if(geom.length<{1:45,2:60,3:31,4:33,5:21,6:37}[type]){report("Truncated binary "+["","arc","pad","via","track","text","fill"][type]+" records");return null;}
     const v=view(geom),U=i=>v.getUint16(i,true),L=i=>tickMM(v.getInt32(i,true)),D=i=>v.getFloat64(i,true);
     const position=i=>[L(i),-L(i+4)];
-    const l=layer(geom[0]),owner=U(7),net=U(3),polygon=U(5);
+    const l=highLayers?binaryLayer(geom,type):layer(geom[0]),owner=U(7),net=U(3),polygon=U(5);
     const [x,y]=position(13);
     let obj;
     if(type===1){
@@ -1815,7 +1821,7 @@ globalThis.WafflePCB = (() => {
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -2290,7 +2296,8 @@ globalThis.WafflePCB = (() => {
           if(bytes[c.i]!==type)throw Error("Unexpected record in "+key+" at byte "+c.i);
           const src=dataPath(key)+"#"+index;
           const warnings=[];
-          const row=binaryObject(bytes,c,evidence?why=>{warnings.push(why);report(why);}:report,appearance&&textPlacement,legacyArcPaths,preserveText,keepoutExtension);
+          const row=binaryObject(bytes,c,evidence?why=>{warnings.push(why);report(why);}:report,appearance&&textPlacement,legacyArcPaths,preserveText,keepoutExtension,null,highLayers);
+          if(highLayers&&WaffleAltiumRecords.highMechanical(row?.obj.layer))doc.sourceLayerVersion=1;
           const missingBefore=missingFontOutlines;
           const mask=traceMasks[key]?.get(index);
           if(mask && row)Object.assign(row.obj,mask);

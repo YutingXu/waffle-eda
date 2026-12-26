@@ -342,6 +342,18 @@ async function run() {
   assert.equal((await S.buildAsync(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
   const broken = {...assets[0], zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA"};
   assert.throws(() => fmt.stepBytes(broken), /checksum|compressed/i);
+  // A part's own model that cannot be read gives way to its generated body, with one note, however the file is made.
+  for (const generated of [true, false]) {
+    const p = structuredClone(ep), d = p.documents[0], bad = {file: "part.step", zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA", model: {sha256: "0".repeat(64), byteLength: 9}};
+    p.library.push({id: "own", name: "own", prefix: "J", pins: [], footprint: {name: "F", height: 2, pads: [{number: "1", x: 0, y: 0, w: 4, h: 4, shape: "rect"}], shapes: [], model3d: bad}});
+    d.items.push({id: "own1", kind: "part", def: "own", ref: "J901", x: 0, y: 0, angle: 0, layer: "Bottom"});
+    const made = S.build(p, d, {...opts, generated}), later = await S.buildAsync(p, d, {...opts, generated});
+    assert.equal(/PRODUCT\('J901'/.test(later.data), generated);
+    assert.equal(later.data, made.data);
+    const notes = r => r.notes.filter(n => /component model/i.test(n));
+    assert.deepEqual(notes(later), notes(made)); assert.equal(notes(later).length, 1);
+    assert.match(notes(later)[0], generated ? /could not be read \(.*\); a generated body was used\./ : /could not be read \(.*\); the component was omitted\./);
+  }
   const cancelled = {aborted: true};
   await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
   await assert.rejects(() => S.buildAsync(project, doc, opts, cancelled), /cancelled/);
