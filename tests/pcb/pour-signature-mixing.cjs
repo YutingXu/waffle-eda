@@ -379,6 +379,21 @@ test("an import's stamp is verified again without hashing every row", () => {
   assert.notEqual(P.polygonSignatures(d, defs, {project: p}).top, own.top);
 });
 
+test("a pour is solved again when the edge of the one poured before it moves between 0 and 2 mm", () => {
+  const p = E.project(), d = boardOf(p), options = {project: p};
+  const top = () => WaffleCopper.regions(d).filter(r => r.polygon === "top").map(r => P.rings(r).map(ring => Array.from(ring)));
+  const first = {...P.make(E.rect(2, 4, 9, 7), {layer: "Top", net: "V", pourIndex: -1, clearance: .2, removeDeadCopper: false}), id: "first"};
+  d.items.push(first);
+  P.apply(d, defsOf(p), options); U.reset(); U.mark(p);
+  first.points = E.rect(0, 4, 9, 7); U.record(p);
+  P.apply(d, defsOf(p), options); U.record(p);
+  assert.deepEqual(stale(p), []);
+  const solved = top(), under = {...d, pcbDrawing: {...d.pcbDrawing, pours: d.pcbDrawing.pours.filter(r => r.polygon === "top")}};
+  assert.ok(!covers(under, "Top", 1, 5.5), "copper of two nets on each other");
+  P.apply(d, defsOf(p), {...options, reuse: false});
+  assert.deepEqual(solved, top());
+});
+
 test("Repour All fills copper known only by an earlier build's evidence, and says so once", () => {
   const p = opened(5), d = boardOf(p), said = [], repour = () => P.repour(d, defsOf(p), {project: p}, fn => { fn(); U.record(p); }, text => said.push(text));
   // Wrong copper such a build took for current: the track moved to the other side of the axis.

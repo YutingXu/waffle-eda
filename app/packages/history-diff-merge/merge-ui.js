@@ -139,6 +139,17 @@ globalThis.WaffleMergeUI = (() => {
     let selected = conflictCount ? 0 : -1, checkTimer = 0, checkTicket = 0, baseline = null;
     const copyIds = new Map();
     const resolved = () => M().resolve(result, choices, copyIds);
+    // The merged design to check or open. Copper that an earlier build signed is judged on the three designs, as their
+    // files have them (openFiles), and what holds there goes with that copper.
+    async function mergedDesign() {
+      const project = resolved(), {WaffleCopper} = G;
+      if (!o.active && project.documents.some(doc => WaffleCopper.signedBefore(doc).length)) {
+        const engine = await G.WaffleLazy.need("WafflePolygonPour"), sources = [o.base, o.ours, o.theirs];
+        for (const source of sources) { await engine.evidenceReady(source); WaffleCopper.look(source, engine); }
+        engine.carryEvidence(project, sources);
+      }
+      return project;
+    }
     const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
     const compareResult = async () => {
       try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}, {active:current}); } catch (e) { host.info(e.message); }
@@ -229,9 +240,11 @@ globalThis.WaffleMergeUI = (() => {
       checkTimer = setTimeout(async () => {
         if (!ready()) return;
         status("Checking the merged design…");
+        const project = await mergedDesign();
+        if (id !== checkTicket || !ready()) return;
         if (!baseline) baseline = await checks(o.ours);
         if (id !== checkTicket || !ready()) return;
-        const now = await checks(resolved());
+        const now = await checks(project);
         if (id !== checkTicket || !ready()) return;
         const part = (name, n, b) => n == null ? "" : name + " " + n + (b != null && b !== n ? " (" + (n > b ? "+" : "") + (n - b) + " vs ours)" : "");
         const open_ = result.conflicts.filter(x => !choices[x.id]).length;
@@ -249,7 +262,8 @@ globalThis.WaffleMergeUI = (() => {
       if (!ready()) return;
       const open_ = result.conflicts.filter(c => !choices[c.id]).length;
       if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
-      const project = resolved();
+      const project = await mergedDesign();
+      if (!ready()) return;
       // A board one side deleted leaves the other side's rules for it in the merged book.
       const gone = [o.base, o.ours, o.theirs].flatMap(p => p?.documents || []).filter(d => d?.kind === "pcb" && !project.documents.some(x => x.id === d.id)).map(d => d.id);
       if (gone.length && project.rules) {
@@ -376,6 +390,7 @@ globalThis.WaffleMergeUI = (() => {
     const base = await pick("base (common ancestor)"); if (!base) return null;
     const ours = await pick("ours"); if (!ours) return null;
     const theirs = await pick("theirs"); if (!theirs) return null;
+    for (const {project} of [base, ours, theirs]) project.documents.forEach(G.WaffleCopper.reads);
     return open(host, {base: base.project, ours: ours.project, theirs: theirs.project, merging: theirs.name + " into " + ours.name,
       labels: {base: "Base · " + base.name, ours: "Ours · " + ours.name, theirs: "Theirs · " + theirs.name}}, current);
   }

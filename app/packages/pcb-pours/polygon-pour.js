@@ -10303,6 +10303,21 @@ globalThis.WafflePolygonPour=(()=>{
       try{await queryReady(doc,{project});await readMembers(doc,project);}
       catch{/* silent: probe (without it the evidence does not count, and the pour is filled again) */}
   }
+  // A project that was merged from others is as no file has it. Its copper that an earlier build signed counts by what was
+  // found on the boards of those others (WaffleCopper.look): a pour takes the signature of the ones that have its evidence,
+  // unless they differ, and it is compared with the merged board as any other.
+  function carryEvidence(project,sources){
+    const basesOf=doc=>new Map(polygonRows(doc).map(p=>[p.id,p.copperBasis]));
+    for(const doc of project.documents){
+      const ids=WaffleCopper.signedBefore(doc);if(!ids.length)continue;
+      const own=basesOf(doc),held={},boards=sources.flatMap(source=>source.documents.filter(d=>d.id===doc.id)).map(d=>[basesOf(d),storedSignatures(d.pcbDrawing)]);
+      for(const [id,{inputs,contours}] of copperBases(doc,Object.fromEntries(ids.map(id=>[id,own.get(id).inputs])),ids)){
+        const [signature,...others]=new Set(boards.filter(([bases])=>bases.get(id)?.inputs===inputs).map(([,signed])=>signed[id]));
+        if(signature&&!others.length&&contours===own.get(id).contours)held[id]=signature;
+      }
+      if(Object.keys(held).length){doc.pcbDrawing.pourSignatures=held;doc.pcbDrawing.pourSignatureVersion=SIGNATURE_VERSION;}
+    }
+  }
   function sourceMode(doc){
     const d=doc.pcbDrawing;
     if(d?.sourceFill)return d.sourceFill==="pour"?"fill":"adopt";
@@ -12926,7 +12941,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,padMemo,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,awaitsMembers,readMembers,evidenceReady,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
+    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,awaitsMembers,readMembers,evidenceReady,carryEvidence,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

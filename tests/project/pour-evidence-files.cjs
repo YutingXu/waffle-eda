@@ -6,7 +6,7 @@ if (!globalThis.process?.versions?.node) return;
 const assert = require("node:assert/strict");
 const path = require("node:path"), root = path.join(__dirname, "../.."), paths = require("../support/app-source-paths.cjs");
 require("../e2e/modules.cjs").load(root);
-for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "collab-crdt", "pour-manager", "command-broker",
+for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "merge3", "collab-crdt", "pour-manager", "command-broker",
   "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author",
   "project-history-summary", "format-2-git", "window-workspace"])
   require(paths.appFile(name + ".js"));
@@ -292,6 +292,34 @@ const cases = {
       if (edited) Object.assign(shown.library.find(d => d.id === "land").footprint.pads[0], {x: 5, y: 5});
       assert.deepEqual(P.stale(boardOf(shown), defsOf(shown), {project: shown}), edited || offline ? ["top", "bottom"] : [], edited ? "edited before anything showed the board" : offline ? "nothing tells whether it was edited since" : "as the commit has it");
     }
+  },
+  async "a design merged from three files"() {
+    const given = written(), note = (id, y) => p => boardOf(p).items.push({id, kind: "label", layer: "Top Overlay", x: 100, y, text: "Note", size: 1, angle: 0});
+    const track = move => p => { const t = boardOf(p).items.find(i => i.id === "track"); t.points = t.points.map(move); };
+    const mirrored = track(([x, y]) => [x, -y]), nothing = () => {};
+    const merged = (sides, change = nothing) => {
+      const sources = sides.map(edit => { const p = open(given.files, given.manifestPath); edit(p); return p; });
+      const result = WaffleMerge3.merge(...sources), p = WaffleMerge3.resolve(result, {});
+      WaffleSignals.attach(p);
+      change(p);
+      assert.equal(result.conflicts.length, 0);
+      for (const source of sources) WaffleCopper.look(source, P);
+      P.carryEvidence(p, sources);
+      return p;
+    };
+    const stale = p => P.stale(boardOf(p), defsOf(p), {project: p});
+    const notes = merged([nothing, note("ours", 100), note("theirs", 101)]);
+    assert.deepEqual(stale(notes), []);
+    assert.deepEqual(evidence(signedNow(notes)), ["5:", "5:"], "its rows keep what the earlier build wrote");
+    // An edit from one side makes it stale, also a mirrored one, which that side's own file cannot tell.
+    assert.deepEqual(stale(merged([nothing, note("ours", 100), track(([x, y]) => [x, y + 1])])), ["top"]);
+    assert.deepEqual(stale(merged([nothing, note("ours", 100), mirrored])), ["top"]);
+    // So does one that only the other side knows of: the base has another fill.
+    const other = p => { boardOf(p).items.find(i => i.id === "top").copperBasis.inputs = "5:0"; };
+    assert.deepEqual(stale(merged([other, mirrored, note("theirs", 101)])), ["top"]);
+    assert.deepEqual(stale(merged([other, note("ours", 100), note("theirs", 101)])), []);
+    // Evidence that came with other copper than its own does not count.
+    assert.deepEqual(stale(merged([nothing, nothing, nothing], p => { const d = boardOf(p).pcbDrawing; d.pours = d.pours.filter(r => r.polygon !== "bottom"); })), ["bottom"]);
   },
   async "a script under Node, which loads what it needs itself"() {
     const {files, manifestPath} = written("pcb", E.longNets()), p = open(files, manifestPath), {WaffleLength: length} = globalThis;
