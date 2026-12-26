@@ -202,7 +202,8 @@ test("a pour that both a one-layer pad's hole and a text reach needs one fill, a
   for (const queried of [false, true]) for (const build of ["neither", "hole"]) {
     const b = drilledBoard(queried), options = {project: b.project}, what = build + (queried ? " under a query's rule" : ""), old = before[build][+queried];
     fill(b);
-    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, late = build === "hole" ? ["bottom", "beside"] : ["bottom", "inner", "beside"];
+    // (The query's rule asks more of net A, and so of the wall of its hole, which no build before asked: barrels.cjs.)
+    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, late = build === "hole" && !queried ? ["bottom", "beside"] : ["bottom", "inner", "beside"];
     const sign = to => { drawing.pourSignatures = {...to}; for (const id in to) find(b, id).copperBasis.inputs = to[id]; };
     for (const id in old) assert.equal(here[id] === old[id], !late.includes(id), what + ": the signature of " + id);
     sign(old);assert.deepEqual(new Set(stale(b)), new Set(late), what);
