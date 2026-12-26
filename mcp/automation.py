@@ -761,11 +761,12 @@ class Automation:
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
                   hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
-        tool("waive", "Waive one problem by its check key (from check), with a note. holds: while-not-worse (default for a measured problem: holds while "
+        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note. Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
              "schematic ones with the project; a waiver that stops holding turns stale and is never removed silently.",
-             dict(violation_key={"type": "string", "maxLength": 200}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
-                  author={"type": "string", "maxLength": 80}, **edit), ["violation_key"], "edit")
+             dict(violation_key={"type": "string", "maxLength": 200},
+                  violation_keys={"type": "array", "items": {"type": "string", "maxLength": 200}, "minItems": 1, "maxItems": 500, "uniqueItems": True}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
+                  author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
         tool("waivers", "Waivers in the project (board, schematic and dismissed insights): list (default) with each one's state (holds, stale, unused), "
              "stale (waivers to review), remove (ids) or remove_stale. ids also narrows list and stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
@@ -2969,7 +2970,7 @@ class Automation:
 
     def release_modules(self):
         from board_runner import MODULES
-        return ("release", "drc-waivers") + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
+        return ("release",) + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
 
     def tool_release(self, a):
         if "definition" in a and not self.allow_write:

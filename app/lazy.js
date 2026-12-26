@@ -396,7 +396,7 @@ globalThis.WaffleLazy = (() => {
     WaffleTeardrops: {scripts: ["packages/pcb-editing/teardrops.js"], deps: ["WaffleRouter"]},
     WaffleAbout: {scripts: ["shell/workbench/about.js"], deps: ["WaffleCanvasGPUPref"]},
     WaffleInputDiagnostics: {scripts:["shell/canvas-host/input-diagnostics.js"]},
-    WafflePerformanceDiagnostics: {scripts:["shell/problems-diagnostics/performance-diagnostics.js"]},
+    WafflePerformanceDiagnostics: {scripts:["shell/problems-diagnostics/performance-diagnostics.js"], deps:["WaffleTrace"]},
     WaffleFrameMonitor: {scripts:["shell/canvas-host/frame-monitor.js"], deps:["WafflePerformanceDiagnostics"]},
     WaffleUpdate: {scripts: ["shell/workbench/update-check.js"], css: ["shell/workbench/compat.css"]},
     WafflePCBDraw: {scripts: ["packages/pcb-editing/pcb-draw.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours", "WaffleDesignators", "WafflePCBText"]},
@@ -507,17 +507,21 @@ globalThis.WaffleLazy = (() => {
   register("WaffleRelated", {scripts: ["packages/library/related-parts.js"], deps: []}, ["related-components"]);
   register("WaffleFieldSolver", {scripts: ["packages/impedance/field-solver.js"], deps: ["WaffleWorkerPool", "WaffleImpedance"]});
   register("WaffleStress", {scripts: ["packages/stress/stress.js"], css: ["shell/ui/analysis-panels.css", "packages/stress/stress.css"], deps: ["WaffleNetIntent", "WaffleVariants", "WaffleUIKit", "WaffleElectricalMaterial"]}, ["component-stress"]);
+  // Long calculations as jobs, and the trace of what ran; loaded with their first user.
+  register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
+  register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
+  register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
-  register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleWorkerPool", "WaffleLandContours", "WaffleElectricalMaterial"]});
-  register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
-  register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
+  register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});
+  register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
+  register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleJobHost", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
   // Impedance plan (app/packages/impedance/impedance-plan.js): the layout transplant's width adaptation reads it.
   // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.
   register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance"]});
   // Thermal (docs/thermal.md).
-  register("WaffleIPC2152", {scripts: ["packages/thermal/ipc2152.js"], deps: ["WaffleRules", "WaffleCopperSolver", "WafflePDN"]});
-  register("WaffleThermal", {scripts: ["packages/thermal/thermal.js"], deps: ["WaffleCopperSolver", "WafflePDN", "WaffleStackup", "WaffleVariants"]});
-  register("WaffleThermalView", {scripts: ["packages/thermal/thermal-view.js"], css: ["shell/ui/analysis-panels.css", "packages/thermal/thermal.css"], deps: ["WaffleIPC2152", "WaffleThermal", "WaffleMessages", "WaffleMotion", "WaffleUIKit"]}, ["thermal-current-check", "thermal-map", "rules-current-capacity"]);
+  register("WaffleIPC2152", {scripts: ["packages/thermal/ipc2152.js"], deps: ["WaffleRules", "WaffleJobs", "WaffleCopperSolver", "WafflePDN"]});
+  register("WaffleThermal", {scripts: ["packages/thermal/thermal.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WafflePDN", "WaffleStackup", "WaffleVariants"]});
+  register("WaffleThermalView", {scripts: ["packages/thermal/thermal-view.js"], css: ["shell/ui/analysis-panels.css", "packages/thermal/thermal.css"], deps: ["WaffleIPC2152", "WaffleThermal", "WaffleJobHost", "WaffleMessages", "WaffleMotion", "WaffleUIKit"]}, ["thermal-current-check", "thermal-map", "rules-current-capacity"]);
   // File › Import › Altium project / document… (altium-bridge.js) and schematic Find Similar
   // (sch-similar.js plus packages/editor-tools/find-similar-dialog.js; boards still match in pcb-edit.js,
   // so the schematic module loads only for the action on a sheet).
@@ -742,7 +746,7 @@ globalThis.WaffleLazy = (() => {
 
   registeringBuiltins = false;
   // Use existing command metadata and a few shared-menu exceptions. Never report the action ID.
-  const diagnosticModules = new Set(["WafflePerformanceDiagnostics","WaffleInputDiagnostics","WaffleFrameMonitor","WaffleMotionDiagnostics"]);
+  const diagnosticModules = new Set(["WafflePerformanceDiagnostics","WaffleTrace","WaffleInputDiagnostics","WaffleFrameMonitor","WaffleMotionDiagnostics"]);
   const diagnosticActions = new Set(["frame-monitor","crash-diagnostics","input-diagnostics"]);
   const isDiagnosticAction = action => diagnosticActions.has(action);
   const commandCategories = {Project:"project",Routing:"routing",Reports:"manufacturing",Window:"ui",Help:"ui",Extensions:"extensions"};
@@ -1026,6 +1030,8 @@ globalThis.WaffleLazy = (() => {
     }
     return out;
   }
+  // The app scripts this page has run, eager and lazy.
+  const loadedFiles = () => [...doc().querySelectorAll("script[src]")].map(s => s.getAttribute("src"));
   const stylesheets = () => [...new Set(Object.values(MODULES).flatMap(m => m.css || []))];
 
   // ---- stubs for lazy modules that register things at load time --------------------------
@@ -1607,6 +1613,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, loadedFiles, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

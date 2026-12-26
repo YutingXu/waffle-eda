@@ -224,7 +224,7 @@ test("rule: Creepage Distance checks confirmed voltages in DRC (unified violatio
   assert.equal(u.check, "layout.creepage"); assert.equal(u.severity, "error"); assert.equal(u.domain, "layout");
   assert.deepEqual(u.measure, {actual: 1, required: 4, limit: "min", unit: "mm"});
   assert.equal(u.objects.length, 2, "both tracks, for cross-probe"); assert.ok(u.at[0].point.every(Number.isFinite));
-  assert.equal(WaffleFindings.check("layout.creepage").ruleTypes[0], "creepage", "in the check registry");
+  assert.equal(WaffleFindings.check("layout.creepage")?.source, "drc", "in the check registry");
   // A check of one net finds the pair from either side, also where the other is a component's pad.
   const P = withRule(project([track("DCLINK", [[5, 10], [40, 10]]), {id: "r1", kind: "part", def: "two", ref: "R1", value: "1k", x: 20, y: 12, angle: 0, pinNets: {"1": "GND", "2": "SDA"}}],
     {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}));

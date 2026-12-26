@@ -484,12 +484,17 @@ globalThis.Waffle = (() => {
     }
     return inside;
   }
+  // Made once: made in each call, they are new functions to the engine, which then stops inlining them, and every
+  // check after the first on a board with much text takes up to four times as long.
+  const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1], sameRef = (a,b) => a === b;
+  const turnAtA = (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+  // Native GPU coverage uses exact zero in its prior edge-relative turn.
+  const turnAtB = (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
   // Keep input vertices and winding order stable. Electrical checks require
   // full coverage. Paint recovers slit contours, including touching bridges.
   function triangulateRing(points, area, mode) {
     const paint = mode === "paint", requireCoverage = mode === "complete";
-    const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1];
-    const sameCorner = paint ? equalXY : (a,b) => a === b;
+    const sameCorner = paint ? equalXY : sameRef;
     if (paint && points.length > 3 && equalXY(points[0], points.at(-1))) points = points.slice(0,-1);
     if (points.length < 3) return requireCoverage ? null : [];
     if (area === undefined) {
@@ -499,9 +504,7 @@ globalThis.Waffle = (() => {
         area += a[0] * b[1] - b[0] * a[1];
       }
     }
-    // Native GPU coverage uses exact zero in its prior edge-relative turn.
-    const turn = paint ? (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0])
-      : (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const turn = paint ? turnAtB : turnAtA;
     const reverse = paint ? area < 0 : !(area > 0), tolerance = paint ? 0 : 1e-12;
     const indices = points.map((_,i) => reverse ? points.length-1-i : i), triangles = [];
     let covered = 0;
@@ -1036,6 +1039,24 @@ globalThis.Waffle = (() => {
     return typeof pad.nativeId === "string" && pad.nativeId && (!pad.nativeIdOwner || pad.nativeIdOwner === def)
       ? {padKey: "pad:" + JSON.stringify([def, pad.nativeId]), padFallback: fallback} : {padKey: fallback};
   }
+  // Where copper or overlay of a footprint is in it: a pad's number and its place, which stay as the part moves, turns or
+  // goes to the other side (where its footprint is the mirrored one). "" for an object of its own. feature: {parent, item};
+  // {art, of} for overlay and text, whose part rule scopes do not read: the shape, or {number} for a label of the part.
+  function inFootprint({parent, item, art, of = parent}) {
+    const i = art || parent && item, sign = of?.layer === "Bottom" ? -1 : 1, um = v => (Math.round(v * 1e3) / 1e3 + 0).toFixed(3);
+    return i ? (i.number ?? "") + "@" + (i.points?.length ? [i.points[0], i.points.at(-1)] : [[i.x || 0, i.y || 0]]).map(([x, y]) => um(sign * x) + "," + um(y)).join(",") : "";
+  }
+  // The objects a finding is about, and within: where in their footprints, as all the pads of a part have its one id, and
+  // what of them (part), where one pair can have a finding for each.
+  function about(a, b, part = "") {
+    const p = inFootprint(a), q = b ? inFootprint(b) : "", v = {id: a.id ?? null};
+    if (b) v.otherId = b.id ?? null;
+    if (p || q || part) v.within = (!b ? p : (a.id === b.id ? p <= q : a.id < b.id) ? p + "|" + q : q + "|" + p) + (part && "|" + part);
+    return v;
+  }
+  // The objects and pads a finding is about, in any order, and poured copper without a polygon (copper: drc-pours.js): the
+  // same finding in two checks of a board has the same.
+  const aboutKey = v => [v.id, v.otherId, v.copper].filter(Boolean).sort().join("|") + (v.within ? "|in:" + v.within : "");
   function terminalGeometry(terminal) {
     if (!terminal || !Object.hasOwn(terminal, "nativeId")) return terminal;
     const {nativeId, nativeIdOwner, ...geometry} = terminal;
@@ -3057,5 +3078,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

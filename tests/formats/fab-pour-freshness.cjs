@@ -11,8 +11,9 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape",
-  "polygon-pour", "zip", "fab-outputs", "step-export", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "polygon-pour", "zip", "fab-outputs", "step-export", "output-jobs", "resolved-geometry", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, PP = WafflePolygonPour, F = WaffleFabOutputs, J = WaffleOutputJobs;
+const {preview} = require("../support/release-here.cjs");
 const date = new Date(Date.UTC(2026, 10, 20, 12)), wait = ms => new Promise(r => setTimeout(r, ms));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -94,12 +95,10 @@ require("../support/async-suite.cjs")(() => (async () => {
     assert.equal(JSON.stringify(pcb(p)), saved, "making outputs leaves the design unchanged");
     assert.ok(out.warnings.some(w => /filled again for these outputs: GND on Top/.test(w)), out.warnings.join("\n"));
     assert.match(readmeOf(out.files), /Copper pours: exact fill made for these outputs \(\d+ regions?\); 1 pour was out of date or not yet poured in the design file\./);
-    // Output Jobs (synchronous, MCP) and the asynchronous runner away from the editor: the same copper.
+    // Output Jobs: the same copper.
     const job = J.run(p, gerberSet, {date});
     assert.equal(top(job.files), ref.gtl, "Output Jobs run()");
     assert.ok(job.report.warnings.some(w => /filled again/.test(w)));
-    const progress = [], ajob = await J.runAsync(p, gerberSet, {date}, e => progress.push(e));
-    assert.equal(top(ajob.files), ref.gtl, "Output Jobs runAsync()");
     // The dialog's deferred analysis names the pending pour instead of solving it.
     const deferred = F.analyse(p, pcb(p), {pourFill: "defer"});
     assert.equal(deferred.pours, "pending");
@@ -135,7 +134,8 @@ require("../support/async-suite.cjs")(() => (async () => {
     PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); PP.live.attach(H);
     setClearance(p, 1.4);
     const ref = reference(p), progress = [];
-    const res = await J.runAsync(p, gerberSet, {date}, e => progress.push(e));
+    const run = opts => preview(p, gerberSet, {date, ...opts});
+    const res = await run({progress: e => progress.push(e), making: () => { progress.push({phase: "start"}); }});
     assert.equal(H.edits, 1, "Repour All committed once (one undo step)");
     assert.deepEqual(PP.stale(pcb(p), defsOf(p), {project: p}), [], "the design now holds the exact fill");
     assert.equal(top(res.files), ref.gtl, "the files carry the committed copper");
@@ -144,7 +144,7 @@ require("../support/async-suite.cjs")(() => (async () => {
     assert.ok(fill.length >= 2 && fill.at(-1).done === fill.at(-1).total, "the fill reports progress: " + JSON.stringify(fill));
     assert.ok(progress.findIndex(e => e.phase === "pours") < progress.findIndex(e => e.phase === "start"), "outputs start after the fill");
     // Already current: no second Repour All.
-    await J.runAsync(p, gerberSet, {date});
+    await run();
     assert.equal(H.edits, 1);
     console.log("ok - editor Output Jobs wait for Repour All, then plot the committed copper");
 
@@ -154,19 +154,19 @@ require("../support/async-suite.cjs")(() => (async () => {
     let release;
     held = new Promise(r => { release = r; });
     const ac = new AbortController(), events = [];
-    const jobs = pool.jobs, run = J.runAsync(p, gerberSet, {date, signal: ac.signal}, e => events.push(e));
+    const jobs = pool.jobs, cancelled = run({signal: ac.signal, progress: e => events.push(e), making: () => { events.push({phase: "start"}); }});
     for (let i = 0; i < 400 && pool.jobs === jobs; i++) await wait(1);
     assert.ok(pool.jobs > jobs && events.some(e => e.phase === "pours"), "the held worker started filling");
     ac.abort();
     release(); held = null;
-    await assert.rejects(run, e => e.name === "AbortError", "the run rejects as cancelled");
-    assert.ok(!events.some(e => e.phase === "start" || e.phase === "done"), "no output step ran");
+    await assert.rejects(cancelled, e => e.name === "AbortError", "the run rejects as cancelled");
+    assert.ok(!events.some(e => e.phase === "start"), "no output step ran");
     await pool.reply;
     assert.equal(H.edits, 1, "nothing committed");
     assert.equal(JSON.stringify(pcb(p).pcbDrawing), stored, "the stored copper is unchanged");
     assert.deepEqual(PP.stale(pcb(p), defsOf(p), {project: p}), ["gnd"], "the pour is still out of date");
     // The next run fills it.
-    const again = await J.runAsync(p, gerberSet, {date});
+    const again = await run();
     assert.equal(H.edits, 2);
     assert.equal(top(again.files), reference(p).gtl);
     console.log("ok - a cancel mid-fill writes nothing and commits nothing");

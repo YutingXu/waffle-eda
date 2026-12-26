@@ -173,6 +173,16 @@ require("../support/async-suite.cjs")(async () => {
   inbox.shift().worker.onerror({preventDefault() {}});
   assert.equal(await moved, "rebuilt locally", "the local fallback builds the original");
   lazyLocal.close();
+  // In the trace an attempt stands under its own request, also when it begins in the work of another.
+  const shared = W.create("shared", () => "", {size: 1, local: x => x}), {performance: perf} = diagnostics, asked = [];
+  const under = () => { const spans = WaffleTrace.spans(), up = s => spans.find(o => o.id === s.parent); return spans.filter(s => s.type === "compute" || s.type === "fallback").slice(-2).map(s => [s.type, up(s)?.type, up(up(s))?.name]); };
+  perf.begin("editor", "edit", "first").run(() => { for (const n of [1, 2]) asked.push(shared.run(n)); });
+  asked[0].catch(() => {});
+  perf.begin("editor", "edit", "second").run(() => asked[0].cancel());
+  assert.deepEqual(under(), [["compute", "request", "first"], ["compute", "request", "first"]]);
+  inbox.splice(0).at(-1).worker.onerror({preventDefault() {}});
+  assert.equal(await asked[1], 2); assert.deepEqual(under(), [["compute", "request", "first"], ["fallback", "request", "first"]]);
+  shared.close();
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
   recording.stop();
@@ -226,7 +236,7 @@ require("../support/async-suite.cjs")(async () => {
         read(entry);
       }
       assert.equal(messages.shift()?.type, "ready", url + " boots without CommonJS");
-      scope.onmessage({data: {type: "solve", id: 7, job: {layers: []}}});
+      scope.onmessage({data: {type: "solve", id: 7, work: error === "No copper layers." ? "pdn.solve" : "thermal.solve", job: {layers: []}}});
       assert.deepEqual(messages.map(message => [message.type, message.id, message.message]), [["error", 7, error]]);
     }
     async function rejected(page, load, start, fileHref, error) {
@@ -254,21 +264,8 @@ require("../support/async-suite.cjs")(async () => {
       loaded.add(filename);
       vm.runInThisContext(fs.readFileSync(filename, "utf8"), {filename});
     };
-    load("../../app/shared/engineering-constants/electrical-material.js");
-    load("../../app/shared/geometry-graphics/copper-solver.js");
-    await rejected("https://synthetic.invalid/app/packages/pdn/pdn.js", () => load("../../app/packages/pdn/pdn.js"), () => WafflePDN.run({meta: {}}), "https://synthetic.invalid/app/packages/pdn/pdn-worker.js", "No copper layers.");
-    await rejected("https://synthetic.invalid/app/packages/thermal/thermal.js", () => load("../../app/packages/thermal/thermal.js"), () => WaffleThermal.run({meta: {}}), "https://synthetic.invalid/app/packages/thermal/thermal-worker.js", "Nothing to solve.");
     await rejected("https://synthetic.invalid/app/packages/impedance/field-solver.js", () => load("../../app/packages/impedance/field-solver.js"), () => WaffleFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/packages/impedance/field-solver-worker.js");
     resetLifetime(); installWorker(false);
-    const ok = WafflePDN.run({meta: {}});
-    assert.ok(launched.at(-1).url.startsWith("blob:solver/"), "successful construction returns the blob worker");
-    assert.match(created.at(-1).text, /WaffleSolverServe\(self, WafflePDNCore\(WaffleCopperRasterCore\(\)\)\)/);
-    bootSolver(launched.at(-1).url, created.at(-1).text, "No copper layers.");
-    assert.equal(live.size, 1); flush(30000); assert.equal(live.size, 0, "success releases the same blob URL");
-    const stopped = ok.promise.then(() => false, () => true); ok.cancel(); assert.equal(await stopped, true);
-    const thermal = WaffleThermal.run({meta: {}});
-    bootSolver(launched.at(-1).url, created.at(-1).text, "Nothing to solve.");
-    const cancelled = assert.rejects(thermal.promise, /Cancelled\./); thermal.cancel(); await cancelled;
     resetLifetime(); installWorker(true);
     const blocked = W.script("packages/history-diff-merge/diff-worker.js");
     assert.equal(blocked.url, "https://synthetic.invalid/app/packages/history-diff-merge/diff-worker.js");

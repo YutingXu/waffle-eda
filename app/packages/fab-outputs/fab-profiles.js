@@ -158,7 +158,9 @@ globalThis.WaffleFabProfiles = (() => {
   }
 
   // ---------------------------------------------------------------- user profiles
-  const storage = () => {try {return globalThis.localStorage || null;} catch {return null;}};
+  let given = null;   // readFrom(text): what storedText() was on the page, for a worker, which has no storage
+  const readFrom = text => {given = {getItem: () => text};};
+  const storage = () => {try {return given || globalThis.localStorage || null;} catch {return null;}};
   function cleanProfile(raw) {
     if (!plain(raw)) throw Error("A fab profile must be an object.");
     const name = String(raw.name ?? "").trim();
@@ -572,6 +574,6 @@ globalThis.WaffleFabProfiles = (() => {
     return d;
   }
 
-  return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, saveUser, removeUser, exportText, importText,
+  return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, readFrom, saveUser, removeUser, exportText, importText,
     ruleRecords, profileTemplates, applyProfile, install, compare, edgeCheck, fromBoard, open, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

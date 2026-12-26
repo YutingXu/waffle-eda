@@ -44,8 +44,8 @@ if (typeof require === "function") {
 //     asks, or off the board. An internal plane that has an edge distance of its own is held to that.
 // It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
 // always in full before outputs (fab-outputs.js), which report what it finds. What it needs loaded is NEEDS: it throws
-// without one of them, and each loader names them (app/lazy.js WaffleRules, mcp/board_runner.py "drc-pours",
-// diff-worker.js, release-worker-modules.js; tests/checks/drc-hosts.cjs compares them).
+// without one of them, and each loader names them (app/lazy.js WaffleRules, diff-worker.js and, for the MCP server and
+// the workers that scripts/bundle-worker.py lists, mcp/board_runner.py "drc-pours"; tests/checks/drc-hosts.cjs compares them).
 globalThis.WaffleDRCPours = (() => {
   const G = globalThis, R = () => G.WaffleRules, P = () => G.WafflePCBPours;
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
@@ -521,8 +521,8 @@ globalThis.WaffleDRCPours = (() => {
   }
   // What a fact's finding is about: a pour (a region, of copper without one) and an object, a hole apart from its land.
   const keyOf = ({region: r, rec, v}) => (rec.other ? [whose(r), whose(rec.other)].sort().join("|") : whose(r) + "|" + (rec.edge ? EDGE : rec.ref)) + (v?.what === "Hole clearance" ? "|hole" : "");
-  const tooNear = (K, r, rule, otherId, title, what, g, need, more) => g.d + K.EPS >= need ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name, id: r.polygon ?? null, otherId,
-    title, what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: g.at, net: r.net, ...more};
+  const tooNear = (K, r, rule, other, title, what, g, need, more) => g.d + K.EPS >= need ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name,
+    ...G.Waffle.about({id: r.polygon}, other, what === "Hole clearance" ? "hole" : ""), title, what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: g.at, net: r.net, ...more};
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];
@@ -701,7 +701,7 @@ globalThis.WaffleDRCPours = (() => {
       // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
       const plane = f.planeHole ? planeOf(r) : null;
       const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(rule, "poly", f.ck);
-      const violation = (g, need, what) => tooNear(K, r, rule, f.id, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
+      const violation = (g, need, what) => tooNear(K, r, rule, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
       const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(need, 2 * CONTACT) : need);
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance");
@@ -747,7 +747,7 @@ globalThis.WaffleDRCPours = (() => {
       const g = pouredGap(rings, table, copper, Math.max(need, on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
       if (!g.at) return;
       const [x, y] = whose(r) < whose(other) ? [r, other] : [other, r];
-      const v = rule && tooNear(K, x, rule, y.polygon ?? null, label(x) + " ↔ " + label(y), plane == null ? "Pour clearance" : "Plane clearance", g, need,
+      const v = rule && tooNear(K, x, rule, {id: y.polygon}, label(x) + " ↔ " + label(y), plane == null ? "Pour clearance" : "Plane clearance", g, need,
         {...about(x, [x.net, y.net]), ...(x.polygon == null || y.polygon == null) && {copper: [x, y].filter(r => r.polygon == null).map(whose).join(" "), regions: true}});
       if (v) found({v});
       if (on.short && g.d <= CONTACT) found({touch: g.at});

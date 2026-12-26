@@ -1530,6 +1530,7 @@ globalThis.WaffleUndoStore = (() => {
     // a reader that depends on some of them alone compares these (documentKeyVersions).
     if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1;
   }
+  const HISTORY = new Set(["revision", "revisions", "releases"]);
   function journal(r, dir) {
     // Browsing metadata remains in the undo/save log. It changes neither placed
     // geometry nor terminal mappings, even when the first family is added or the last is removed.
@@ -1540,6 +1541,11 @@ globalThis.WaffleUndoStore = (() => {
     if (r.t !== "r" && !r.node.doc && (r.node.path === "parameters" ||
         r.t === "k" && r.node.path === "" && r.key === "parameters")) {
       outer++;parameterVersion++;return;
+    }
+    // The revision record and the history of releases are no part of the design either: texts can show the record, as
+    // they show a parameter. A release must not make every sheet and board be worked out again.
+    if (r.t !== "r" && !r.node.doc && HISTORY.has(r.node.path === "" ? r.t === "k" ? r.key : "" : r.node.path.split(".")[0])) {
+      outer++; parameterVersion++; return;
     }
     // The display units say how lengths are shown, and change no object, definition or rule: a change of
     // the project (the editor puts them back after every undo that would change them), not a gap.

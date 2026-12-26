@@ -61,7 +61,7 @@ Each Current Capacity rule has these fields:
 | Via plating (µm) | The barrel plating thickness. |
 
 - **Required current.** The required current is assumed to flow through every conductor of the net, which is conservative for nets that branch.
-- **PDN currents.** With PDN currents, each track and via is checked at the current it actually carries. Pads are checked only against the required current.
+- **PDN currents.** With PDN currents, each track and via is checked at the current it actually carries. Where rails share copper, that is the larger, in size, of each rail on its own and the signed sum of all rails, with the return of each going to its own supply. In the table, **PDN** marks the current of a rail on its own and **all** that of all rails together. A supply without a pin on the return net is assumed to return to the other supplies, and a note says so. A return net that cannot be solved, because no supply has a pin with copper on it, is named with the result, as a rail that cannot be solved is; each rail that can be solved alone in it is still checked alone. Two setups of one net are both counted. A regulator that is also listed as a load of its input rail draws one current, the larger of the listed one and the one worked out from its output. Where no upstream net is chosen for a rail, and its source also has a pin on another rail's net of higher voltage, the source is assumed to make the rail from that net, and a note says so. A part that is the source of a setup of that net too, such as a connector that supplies both, is not. Other combinations, with some rails on and others off, are not checked: where returns run against each other in the same copper, such a state can carry more than either. Pads are checked only against the required current.
 - **What a violation says.** A violation names the current, the rise it causes, the allowed rise and the current the conductor carries at that rise. For example: "3.00 A raises this 0.25 mm track by 130.5 °C > 10 °C; it carries 924 mA at 10 °C". The DRC lists one violation per track, at its worst segment.
 
 ## Temperature rise map (an estimate)
@@ -130,7 +130,7 @@ The map is a **simple steady-state model**. It shows where heat collects and how
 | 1D convecting fin, held base, insulated tip: θ = θb·cosh(m(L−x))/cosh(mL) | worst point within 0.005 % of θb |
 | Thermal-via array (16 vias) under a 1.5 W part to a bottom plane | peak rise 208 → 94 °C, and the bottom layer gets hotter |
 | Cold plate, forced air | both lower the peak |
-| PDN I²R | total equals the PDN Analyzer's power |
+| PDN I²R | with one supply, total equals the PDN Analyzer's power. With several, each return goes to its own supply, as in the capacity check; the analyser's drops take their return points as one |
 | Current Capacity rule, negative and positive | a 0.25 mm track fails 3 A at 10 °C and 2.5 mm passes; 0.6 mm pads and a 0.3 mm via fail and a 1 mm via passes; scopes; Net currents; with PDN currents only the branch that carries 3 A fails |
 
 ## Speed

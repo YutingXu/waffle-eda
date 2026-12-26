@@ -109,8 +109,10 @@ const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + n
 
 // A page or a worker: the files run in a scope of their own, which resolves importScripts against the folder of the first.
 function host(files, dir = path.dirname(path.join(app, files[0]))) {
-  const G = vm.createContext({TextDecoder, TextEncoder, console});
+  const G = vm.createContext({TextDecoder, TextEncoder, console}), replies = [];
   G.self = G;
+  G.replies = replies;
+  G.postMessage = m => { replies.push(m); };
   const run = file => vm.runInContext(fs.readFileSync(file, "utf8"), G, {filename: file});
   G.importScripts = (...names) => names.forEach(name => run(path.resolve(dir, name)));
   for (const file of files) run(path.join(app, file));
@@ -121,7 +123,9 @@ const absent = G => WaffleDRCPours.NEEDS.filter(name => !G[name]);
 // The page's scripts for a module: those index.html starts with, but for the shell's own, and what the loader adds.
 function page(...names) {
   require(appFile("lazy.js"));
-  const eager = [...fs.readFileSync(path.join(app, "index.html"), "utf8").matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
+  const html = fs.readFileSync(path.join(app, "index.html"), "utf8"), eager = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
+  // (index.html registers the release's modules itself.)
+  if (!WaffleLazy.modules().includes("WaffleReleaseUI")) vm.runInThisContext([...html.matchAll(/<script>(.*?)<\/script>/g)].map(m => m[1]).find(text => text.includes('register("WaffleReleaseUI"')));
   return [...eager.filter(f => !f.startsWith("shell/")), ...new Set(names.flatMap(name => WaffleLazy.files(name)).filter(f => f.endsWith(".js") && !eager.includes(f)))];
 }
 
@@ -149,12 +153,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(found(after, G), manual);
     assert.equal(overlined(G), 1);
   });
-  await test("the release worker finds the same", async () => {
-    const G = host(["packages/fab-outputs/release-worker.js"]);
-    let reply;
-    G.postMessage = m => { reply = m; };
-    await G.onmessage({data: {type: "init", globals: Array.from(G.WaffleReleaseWorkerModules, ([name]) => name)}});
-    assert.equal(reply.type, "ready", reply.message);
+  await test("the release worker, which loads what the page has, finds the same", () => {
+    const G = host(["packages/translator-worker/import-worker.js"]);
+    G.onmessage({data: {type: "init", id: 1, part: {files: page("WaffleRules", "WaffleDesignQuery", "WaffleReleaseUI"), settings: null, language: "en"}}});
+    assert.deepEqual(G.replies.map(m => m.message || m.type), ["ready", "more"]);
     assert.deepEqual(absent(G), []);
     assert.deepEqual(found(after, G), manual);
     assert.equal(overlined(G), 1);

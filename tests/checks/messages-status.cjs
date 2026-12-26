@@ -56,6 +56,7 @@ const emitHost = ev => { for (const fn of hostListeners.get(ev) || []) fn(); };
 const emitChecks = () => { for (const fn of checkListeners) fn(); };
 globalThis.WaffleNavHost = host;
 
+require("../../app/kernel/model/model.js");
 require("../../app/shell/problems-diagnostics/messages.js");
 
 const emptyText = () => document.querySelector(".ui-empty")?.textContent || "";

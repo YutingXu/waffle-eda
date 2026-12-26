@@ -302,4 +302,40 @@ test("problem markers: one size for sheet and board, grown with zoom and clamped
   assert.equal(M.mirrored({}, camera(-1)), true, "a flipped camera corrects count text at the same rotation");
 });
 
-console.log(passed + " cross-domain tests passed");
+// The editor's passes, with the design worker's code behind a copy of each message: the ERC reply has no compiled project.
+async function live() {
+  for (const m of ["schematic-wire", "schematic-worker", "live-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const G = globalThis, U = WaffleUndoStore, p = design(), asked = [];
+  const old = Object.fromEntries(["document", "Worker", "WaffleNavHost", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
+  let revision = 1;
+  const host = {project: () => p, revision: () => revision, defs: () => null, doc: () => p.documents[0], panes: () => [], on() {}};
+  Object.assign(G, {document: {hidden: false, addEventListener() {}, getElementById: () => null, querySelector: () => null}, Worker: function () {}, WaffleNavHost: host,
+    WafflePrefs: {registerPage() {}, on() {}}, WafflePower: {visible: () => true, efficient: () => false},
+    WaffleDesignWorker: {run: async (_, operation, args) => {
+      if (operation !== "schematic-live") throw Error("not here");
+      if (!args.check) asked.push(revision);
+      return JSON.parse(JSON.stringify(await WaffleSchematicWorker.run(operation, args, {project: p, generation: revision, store: {documentIndex: id => p.documents.findIndex(d => d.id === id)}})));
+    }}});
+  const conflicts = async () => {
+    for (const id of ["erc", "cross"]) {
+      K.scheduler.plan(id, {now: true});
+      for (let k = 0; k < 2000 && K.scheduler.pending(id, p); k++) await new Promise(done => setTimeout(done, 1));
+    }
+    assert.ok(K.state("erc") && !K.state("erc").hierarchy);
+    return K.violations({source: "cross"}).filter(v => v.check === "cross.pinMatrix").length;
+  };
+  const edit = (doc, item) => { U.record(p, {doc, items: [item]}); revision++; };
+  try {
+    U.reset(); U.touch(p); U.sync(p); K.scheduler.reset(); K.clear(); WaffleNavCommon.hostReady(host);
+    const [sheet, board] = p.documents;
+    assert.equal(await conflicts(), 1, "the schematic keeps the pins apart");
+    sheet.items[3].text = "OUT1"; edit(sheet, sheet.items[3]);
+    assert.equal(await conflicts(), 0, "the schematic joins them: ERC reports it there");
+    assert.deepEqual(asked, [1, 2]);
+    board.items[1].pinNets["1"] = "Z"; edit(board, board.items[1]);
+    assert.equal(await conflicts(), 0);
+    assert.deepEqual(asked, [1, 2], "with no conflict on the board, the compiled project is not asked for");
+    passed++; console.log("ok - live, the pin matrix reads the compiled project from the design worker, when a board net needs it");
+  } finally { K.scheduler.reset(); K.clear(); U.reset(); Object.assign(G, old); }
+}
+require("../support/async-suite.cjs")(async () => { await live(); console.log(passed + " cross-domain tests passed"); });

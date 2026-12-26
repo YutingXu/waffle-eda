@@ -200,6 +200,28 @@ test("a waiver made before such copper was named still covers it, and not a pair
   assert.equal(WaffleWaivers.match(b.p, rows).waived.length, 2);
 });
 
+test("a waiver covers one pad of a part beside poured copper, its land or its hole, and an earlier one all of them", () => {
+  const def = {id: "two", name: "Two", pins: [], footprint: {pads: [0, 4].map((x, k) => ({number: String(k + 1), x, y: 0, w: 1, h: 1, shape: "rect", drill: .8, plated: true, layer: "Multi"})), shapes: []}};
+  const part = {id: "u", kind: "part", def: "two", ref: "U1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {1: "A", 2: "B"}};
+  for (const polygon of ["p", undefined]) {
+    const keys = new Set();
+    // Copper near both lands, then far enough from them but too near for the rule's hole cell.
+    for (const [y, what] of [[10.6, "Pour clearance"], [10.75, "Hole clearance"]]) {
+      const box = [5, y, 20, 14], b = board([part, ...(polygon ? [pour("p", "GND", box)] : [])], [region("GND", box, {polygon})], [], {defs: [def]});
+      setRule(b, "clearance", {objects: {[R.clearanceKey("poly", "hole")]: .5}});
+      const list = poured(b), nets = v => v.what + " " + v.subject.nets.join("+");
+      assert.deepEqual(list.map(nets), [what + " A+GND", what + " B+GND"]);
+      for (const v of list) keys.add(WaffleDRCFindings.fromDRC(v, b.d.id).key);
+      const left = (v, was) => { b.d.drcWaivers = []; WaffleDRCWaivers.add(b.d, {...v, ...was}); return WaffleDRCWaivers.split(b.d, poured(b)).active; };
+      const [first, second] = list;
+      assert.deepEqual(left(first).map(nets), [nets(second)], "the other pad is not waived");
+      assert.deepEqual(left(first, {within: undefined, copper: undefined}), [], "a waiver from before pads were told apart");
+      if (!polygon) assert.deepEqual(left(first, {copper: undefined}).map(nets), [nets(second)], "one from before such copper was named");
+    }
+    assert.equal(keys.size, 4, "a pad's land and its hole are two findings");
+  }
+});
+
 test("copper with no pour keeps its name over saving", () => {
   // Corners on a 0.1 mil grid, each half way between two microns: the file rounds a region's bounds, not its outline.
   const at = n => (2 * n + 1) * 25 * .00254, boxes = Array.from({length: 24}, (_, k) => { const x = 8 + 30 * (k % 6), y = 12 + 40 * (k >> 2); return [at(x), at(y), at(x + 33), at(y + 43)]; });
@@ -248,6 +270,14 @@ const later = () => {
 test("the manufacturing check finds what poured copper breaks, as Manual DRC does", () => {
   const b = later(), {result} = WaffleRules.reportInput(b.d, {project: b.p});
   assert.deepEqual([batch(b).map(says).sort(), result.violations.map(says).sort(), result.total], [b.found, b.found, 3]);
+});
+
+test("the release check's progress counts the check of poured copper as its last step", () => {
+  const b = later(), steps = [], tell = step => steps.push(step), last = "Poured copper";
+  WaffleRules.reportInput(b.d, {project: b.p, tell});
+  assert.deepEqual(steps.map(s => s.index), steps.map((_, k) => k));
+  assert.ok(steps.length > 2 && steps.every(s => s.total === steps.length), JSON.stringify(steps));
+  assert.deepEqual(steps.filter(s => s.label === last), [steps.at(-1)]);
 });
 
 test("a component's via is measured by its land on each layer", () => {
