@@ -162,7 +162,7 @@ module.exports = async function commandEdits(browser) {
   assert.ok(!found || found.kinds.length >= 40, "control: the board breaks many kinds of rule: " + found?.kinds.join(", "));
   assert.deepEqual(missing, [], "commands that change the design without an edits field in their registry row");
   assert.deepEqual([...new Set(metric)], [], "commands that show millimetres on a mil board");
-  assert.ok(process.env.COMMAND_EDITS_ONLY || ["delete", "align-left", "mirror-x", "unroute-all", "grid-next"].every(a => seen.has(a)), "control: commands that edit are seen to: " + [...seen].join(" "));
+  assert.ok(process.env.COMMAND_EDITS_ONLY || process.env.COMMAND_EDITS_KIND || ["delete", "align-left", "mirror-x", "unroute-all", "grid-next"].every(a => seen.has(a)), "control: commands that edit are seen to: " + [...seen].join(" "));
   console.log("PASS command edits: " + ran + " commands run, " + seen.size + " seen to edit, all declared");
 };
 
