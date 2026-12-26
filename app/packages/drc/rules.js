@@ -1968,7 +1968,7 @@ globalThis.WaffleRules = (() => {
           points=C.project([{...edge,radius:item.r,sweep:-360}],item.r,{minSegments:24,maxSegments:24}).slice(0,-1);
         }
         if(parent)points=points.map(p=>A.world(p,parent));
-        const side=layer==="Silk"?0:127,base={obj,id:owner,group:owner,free:!parent,layer,side,net:"",span:[side,side],label,...(parent&&{art:item})};
+        const side=layer==="Silk"?0:127,base={obj,id:owner,group:owner,free:!parent,layer,side,net:"",span:[side,side],label,...(parent&&{art:item,of:parent})};
         // A filled overlay graphic is ink over its whole area, as Altium's overlay regions are.
         const area=item.fill&&filled(base,item,points,parent,r,r);
         if(area){geo.silk.push(area);return;}
@@ -1990,7 +1990,7 @@ globalThis.WaffleRules = (() => {
         const lettered=T.placedInk(placed,doc,options.project);
         if(!lettered)continue;
         const {source,layer}=placed,idx=copperIndex(layer);
-        const base={...copperSubject(source,parent,"text"),obj,layer,span:[idx,idx],
+        const base={...copperSubject(source,parent,"text"),...(parent&&{art:{number:placed.member.join(":")}}),obj,layer,span:[idx,idx],
           label:"Text "+JSON.stringify(source.text)+(parent?" "+parent.ref:"")+" ("+layerLabel(layer)+")"};
         const ink=textInk(base,lettered.ink);
         geo.copper.push(...ink.strokes,...ink.glyphs);
@@ -2604,7 +2604,7 @@ globalThis.WaffleRules = (() => {
             if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
             const r=ruleOf(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
-            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c),title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
+            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
         }
         // In board order, as the certificate store lists them.

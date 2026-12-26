@@ -291,8 +291,7 @@ globalThis.WaffleChecks = (() => {
   // counted of each layer (counted: the layer, and its findings of the document by raw item); a layer
   // published as a change of the one counted under its key, or of a chain of changes from it (publish),
   // takes away what went and adds what came; any other is read whole. A finding that merges with others
-  // (WaffleFindings.mergesOf) is counted under its group key: once, or once per member when one engine reports it twice
-  // (pick). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
+  // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
   // merge: the others are two numbers. The merged list itself is made when it is read, as merge() makes it.
   const badRank = v => v.severity === "fatal" || v.severity === "error";
   const layerKey = l => l.scope + "|" + l.source;
@@ -347,10 +346,8 @@ globalThis.WaffleChecks = (() => {
       const g = e.keys.get(k);
       e.keyed -= g.count; if (g.bad) e.keyedBad--;
       if (!g.members.size) { e.keys.delete(k); continue; }
-      const sources = new Set();
-      let twice = false, bad = false;
-      for (const v of g.members) { if (sources.has(v.source)) twice = true; sources.add(v.source); bad ||= badRank(v); }
-      g.count = twice ? g.members.size : 1; g.bad = bad;
+      const members = [...g.members], bad = members.some(badRank);
+      g.count = F.rowsOf(members).length; g.bad = bad;
       e.keyed += g.count; if (bad) e.keyedBad++;
     }
     return report(held, doc, e.keys, e.counted, e.plain, e.plainBad, e.keyed, e.keyedBad);

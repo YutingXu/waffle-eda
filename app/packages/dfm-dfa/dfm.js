@@ -126,7 +126,7 @@ globalThis.WaffleDFM = (() => {
         const slot = plated && p.drill < size && core.length === 2 && slotRing ? slotRing(core, p.drill / 2, [p], parent) : undefined;
         out.holes.push({id, label, at: center, core, d: p.drill, plated, via: false, net, span: [0, 127], size,
           ring: !plated || !(p.drill < size) ? null : slot === undefined ? (size - p.drill) / 2 : slot === null ? null : Math.max(0, slot),
-          own: parent ? parent.id + ":" + p.number : id, ...(parent ? {partPad: p, def: parent.def, padIndex, padCount} : null), parent, item: p});
+          own: parent ? parent.id + ":" + p.number : id, ...(parent ? {def: parent.def, padIndex, padCount} : null), parent, item: p});
       }
       const base = {id, label, net, span, kind: "pad", own: parent ? parent.id + ":" + p.number : id, component: parent?.ref || null, parent, item: p, plated, at: center};
       if (size > 0) {
@@ -179,12 +179,12 @@ globalThis.WaffleDFM = (() => {
       for (const s of fp.shapes || []) {
         const layer=WaffleLayers.shapeLayer(item,s);
         if (!SILK[layer] || s.keepout || s.cutout) continue;
-        if (s.kind === "text") text(out, s, SILK[layer], item, "Text of " + ref);
+        if (s.kind === "text") text(out, s, SILK[layer], item, "Text of " + ref, s);
         else silkShape(out, s, layer, id, "Silkscreen of " + ref, item);
       }
       // The preset checks authored text dimensions. Default references keep the editor's generated size.
       for (const row of PCB.partText(doc,item,def))
-        if (row.kind !== "reference" && SILK[row.text.layer]) text(out, {...row.text,id}, SILK[row.text.layer], null, "Text of " + ref);
+        if (row.kind !== "reference" && SILK[row.text.layer]) text(out, {...row.text,id}, SILK[row.text.layer], null, "Text of " + ref, {number: row.member.join(":")});
     }
     return out;
   }
@@ -192,7 +192,7 @@ globalThis.WaffleDFM = (() => {
     if (shape.keepout || shape.cutout || shape.dimension) return;
     const C=globalThis.WaffleGeometryCurves;
     if (C.artworkPolarity(shape)==="clear") return;
-    const transform=part&&C.artworkFrame(part), base={id,label,side:SILK[layer],component:part?.ref || null};
+    const transform=part&&C.artworkFrame(part), base={id,label,side:SILK[layer],component:part?.ref || null,...(part&&{art:shape,of:part})};
     const project=edge=>{
       const placed=C.placeEdge(edge,transform);
       return placed.kind==="line"?[placed.a,placed.b]:C.flatten([placed],.00005);
@@ -215,10 +215,10 @@ globalThis.WaffleDFM = (() => {
       }
     });
   }
-  function text(out, t, side, parent, label) {
+  function text(out, t, side, parent, label, art) {
     const T = globalThis.WafflePCBText, {height:size, width:stroke} = T.props(t);
     const corners = T.corners(t, parent ? {frame:parent} : {});
-    const f = feat({id: parent?.id || t.id, label: label + (t.text ? " “" + String(t.text).slice(0, 24) + "”" : ""), side, size, stroke, component: parent?.ref || null, text: true}, corners, 0);
+    const f = feat({id: parent?.id || t.id, label: label + (t.text ? " “" + String(t.text).slice(0, 24) + "”" : ""), side, size, stroke, component: parent?.ref || null, text: true, art, of: parent}, corners, 0);
     out.text.push(f); out.silk.push(f);
   }
   // Placements can share a footprint. Read its current content once per check, including
@@ -294,7 +294,7 @@ globalThis.WaffleDFM = (() => {
     const skippedTraces=[];
     const add = (check, level, text, id, at, extra = {}) => {
       const where = check === "ring" ? extra.subject.padIndex ?? "" : at ? r4(at[0]) + "," + r4(at[1]) : "";
-      const key = check + "|" + id + "|" + where + "|" + (extra.otherId || "") + "|" + (extra.maskSide || "");
+      const key = check + "|" + id + "|" + where + "|" + (extra.otherId || "") + "|" + (extra.within || "") + "|" + (extra.maskSide || "");
       const previous = seen.get(key);
       if (previous) {
         if (extra.outputs) {
@@ -380,9 +380,9 @@ globalThis.WaffleDFM = (() => {
       if (L.maxHole && h.d - EPS > L.maxHole) add("minHole", "error", h.label + ": hole " + mm(h.d) + " is above the " + mm(L.maxHole) + " maximum.", h.id, h.at, A().about(h));
     }
     for (const t of f.text) {
-      if (L.silkHeight && t.size + EPS < L.silkHeight) add("text", "warning", t.label + ": height " + mm(t.size) + " is below " + mm(L.silkHeight) + ".", t.id, t.core[0]);
-      else if (L.silkWidth && t.stroke + EPS < L.silkWidth) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is below " + mm(L.silkWidth) + ".", t.id, t.core[0]);
-      else if (L.silkRatio && t.stroke + EPS < t.size / L.silkRatio) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is thinner than 1:" + L.silkRatio + " of the height.", t.id, t.core[0]);
+      if (L.silkHeight && t.size + EPS < L.silkHeight) add("text", "warning", t.label + ": height " + mm(t.size) + " is below " + mm(L.silkHeight) + ".", t.id, t.core[0], A().about(t));
+      else if (L.silkWidth && t.stroke + EPS < L.silkWidth) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is below " + mm(L.silkWidth) + ".", t.id, t.core[0], A().about(t));
+      else if (L.silkRatio && t.stroke + EPS < t.size / L.silkRatio) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is thinner than 1:" + L.silkRatio + " of the height.", t.id, t.core[0], A().about(t));
     }
     if (L.silkWidth) {
       const thin = f.silk.find(s => !s.text && s.width > 0 && s.width + EPS < L.silkWidth);
@@ -470,7 +470,7 @@ globalThis.WaffleDFM = (() => {
       const breakout = !h.via && tol > 0 && h.ring - tol < -EPS;
       if (!ringError && !breakout) continue;
       const subject = {ring: h.ring};
-      if (h.partPad) Object.assign(subject, {padIndex: h.padIndex}, A().footprintPadKeys(h.def, h.partPad, h.padIndex, h.padCount));
+      if (h.parent) Object.assign(subject, {padIndex: h.padIndex}, A().footprintPadKeys(h.def, h.item, h.padIndex, h.padCount));
       if (ringError) add("ring", "error", h.label + ": annular ring " + mm(h.ring) + " is below the " + mm(min) + " " + (h.via ? "via" : "PTH") + " minimum.", h.id, h.at, {actual: h.ring, required: min, subject});
       else add("ring", "warning", h.label + ": the ring " + mm(h.ring) + " breaks out at drill tolerance (+" + mm(L.drillTolPlus) + " oversize, ±" + mm(L.holePosition) + " position).", h.id, h.at, {subject});
     }
@@ -519,11 +519,11 @@ globalThis.WaffleDFM = (() => {
   }
   function mask(openings, L, add, openGrid, copperGrid, edges, want) {
     if (want.has("maskWeb") && L.maskWeb > 0) {
-      const done = new Set();
+      const done = new Set(), own = o => o.own + A().inFootprint(o); // (pads of one number are apart)
       for (const o of openings) {
         for (const q of openGrid.near(o.box, L.maskWeb)) {
           if (q === o || q.side !== o.side || q.own === o.own) continue;
-          const k = o.side + "|" + (o.own < q.own ? o.own + "|" + q.own : q.own + "|" + o.own);
+          const k = o.side + "|" + [own(o), own(q)].sort().join("|");
           if (done.has(k)) continue;
           done.add(k);
           const d = gap(o, q);
@@ -552,7 +552,7 @@ globalThis.WaffleDFM = (() => {
       if (sides?.[s.side] === false) continue;
       for (const o of openGrid.near(s.box, need)) {
         if (o.side !== s.side) continue;
-        const k = s.side + "|" + s.id + "|" + o.own;
+        const k = s.side + "|" + s.id + "|" + o.own + A().inFootprint(o);
         if (done.has(k)) continue;
         const d = gap(s, o);
         if (d + EPS >= need) continue;

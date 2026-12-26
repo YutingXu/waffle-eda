@@ -4,7 +4,7 @@
 // Run: node tests/checks/pad-findings.cjs
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "design-query-record", "project-rules", "stackup", "pcb-appearance", "rules", "viastack", "creepage", "same-net-clearance", "z-clearance", "more-rules", "dfm", "drc-findings", "checks", "waivers"]) require(appFile(m + ".js"));
+for (const m of ["model", "design-query-record", "project-rules", "stackup", "pcb-appearance", "rules", "viastack", "creepage", "same-net-clearance", "z-clearance", "more-rules", "dfm", "drc-findings", "checks", "waivers", "board-edit", "pcb-text"]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const A = Waffle, R = WaffleRules, W = WaffleWaivers, F = WaffleFindings;
 const pad = (number, x, y, more) => ({kind: "pad", number, layer: "Top", x, y, w: .5, h: .5, shape: "rect", ...more});
@@ -70,5 +70,55 @@ test("two pads of one part are told apart whichever comes first", () => {
   assert.notEqual(A.about(a, b).within, A.about(a, a).within);
   const far = {id: "z", parent: {id: "z"}, item: pad("9", 0, 0)};
   assert.equal(A.about(a, far).within, A.about(far, a).within);
+});
+const rule = (type, more) => ({id: type, type, name: type, enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), scope2: WaffleDesignQueryRecord.selector("all"), ...more});
+// A part with these pads and shapes at one place, a track under it, and what the rules and the fab's limits then find.
+function small(pads, {shapes = [], list = [], limits, y = -.5, dx = 0, turn = 0, part} = {}) {
+  const p = project(turn, dx), b = board(p), [U, track] = b.items;
+  Object.assign(U, part); p.library[0].footprint = {pads, shapes}; b.items = [U, track];
+  track.points = [[-1, y], [8, y]].map(q => A.world(q, U));
+  b.rules = p.rules = {format: "atrium-rules", version: 3, units: "mm", list};
+  const find = () => [...R.drc(b, defs(p), R.stored(b, p), {project: p, limit: 1e5, checkMode: "all"}).violations.map(v => WaffleDRCFindings.fromDRC(v, b)),
+    ...limits ? WaffleDFM.run(b, defs(p), {preset: "fab", ...limits}, {project: p}).issues.map(i => WaffleChecks.fromDFM(i, b, "fab")) : []];
+  return {p, b, find, of: check => find().filter(v => v.check === check)};
+}
+test("a part taken to the other side keeps its waiver", () => {
+  const {p, b, of} = small([pad("1", 0, 0), pad("2", 1.5, 0), pad("3", 3, 0)], {list: [rule("clearance", {gap: .4})]});
+  const was = of("layout.clearance"), waived = was.find(v => /U1-2/.test(v.text));
+  W.waive(p, waived, {});
+  WaffleBoardEdit.flip(b, p, b.items.map(i => i.id));
+  assert.equal(b.items[0].layer, "Bottom");
+  assert.deepEqual(keysOf(of("layout.clearance")), keysOf(was));
+  assert.deepEqual(W.match(p, of("layout.clearance")).waived.map(x => x.violation.key), [waived.key]);
+});
+test("a part's own text on copper keeps its key as the part moves", () => {
+  const at = dx => keysOf(small([pad("1", 0, 0)], {dx, y: -1.6, list: [rule("clearance", {gap: .4})],
+    part: {boardLabels: [{field: "ref", text: "REF", at: [0, -1.6], angle: 0, size: 1, layer: "Top", justify: "center"}]}}).of("layout.clearance"));
+  assert.ok(at(0).length); assert.deepEqual(at(2.5), at(0));
+});
+test("the land and the hole of one pad, and pads of one number, have a waiver each", () => {
+  const land = small([hole("1", 0, 0), hole("2", 3, 0)], {y: -.85, list: [rule("clearance", {gap: .4, objects: {"track-hole": .62}})]}), list = land.of("layout.clearance");
+  assert.equal(new Set(list.map(v => v.key)).size, 4);
+  for (const v of list) W.waive(land.p, v, {});
+  assert.equal(W.match(land.p, land.of("layout.clearance")).active.length, 0);
+  const silk = {shapes: [{kind: "line", layer: "Silk", width: .12, points: [[-1, 0], [4, 0]]}], limits: {silkToPad: .2}}, twins = [pad("S", 0, 0), pad("S", 3, 0)];
+  const keys = turn => keysOf(small(twins, {...silk, turn}).of("layout.fab.silkPad"));
+  assert.equal(new Set(keys(0)).size, 2); assert.deepEqual(keys(180), keys(0));
+});
+test("the fab's checks report every pair at a pad", () => {
+  const {of} = small([hole("1", 0, 0), hole("2", 1.3, 0), hole("3", 0, 1.3)], {limits: {holeToHolePad: 1}});
+  assert.deepEqual(of("layout.fab.holeToHole").map(v => v.text.match(/U1-\d/g).join()).sort(), ["U1-1,U1-2", "U1-1,U1-3"]);
+});
+test("a rule's finding and the fab's are one row at the same pads, and two at different ones", () => {
+  const hv = WaffleDesignQueryRecord.selector("net", "A"), holes = [hole("1", 0, 0), hole("2", 1.4, 0), hole("3", 10, 0), hole("4", 10.9, 0)];
+  const {p, find} = small(holes, {list: [rule("holeToHole", {gap: .9, scope: hv, scope2: hv})], limits: {holeToHolePad: .35}, part: {pinNets: {1: "A", 2: "A"}}});
+  const rows = () => F.merge(find()).filter(v => v.check === "layout.holeToHole"), pads = list => list.map(v => v.text.match(/U1-\d/g).slice(0, 2).join()).sort();
+  assert.deepEqual(pads(rows()), ["U1-1,U1-2", "U1-3,U1-4"]);
+  W.waive(p, rows().find(v => /U1-1/.test(v.text)), {});
+  assert.deepEqual(pads(W.match(p, rows()).active), ["U1-3,U1-4"]);
+  const both = small(holes, {list: [rule("holeToHole", {gap: .9})], limits: {holeToHolePad: .85}}), merged = F.merge(both.find()).filter(v => v.check === "layout.holeToHole");
+  assert.deepEqual([pads(merged), merged.map(v => v.members.length)], [["U1-1,U1-2", "U1-3,U1-4"], [2, 2]]);
+  const ink = small([pad("1", 0, 0), pad("2", 1, 0)], {shapes: footprint.shapes, list: [rule("silkToMask", {gap: .1})], limits: {silkToPad: .15}});
+  assert.deepEqual(F.merge(ink.find()).filter(v => v.check === "layout.silkToMask").map(v => v.members.length), [2, 2]);
 });
 console.log(passed + " pad finding tests passed");

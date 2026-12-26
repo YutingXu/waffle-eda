@@ -78,7 +78,7 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // A finding at a part names the pads it is at (within), for its waiver; every other field stands
 // (before: 859fb67604eddebd, 9d06a7472bf8d1aa).
 const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "d70772c0bbfe3001", connectivity: "7c701882ebcd83c1"},
-  altium: {violations: 54, total: 54, drc: "94441a1c9074e269", connectivity: "78066be112fa0ae6"}};
+  altium: {violations: 54, total: 54, drc: "f7eb6ea9f2395e48", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }
 else assert.deepEqual(got, EXPECTED);
 console.log("drc-equivalence (" + (WaffleEngine.available ? "Rust/WebAssembly kernels" : "JS") + "): dense " + got.dense.total + " violations, Altium fixture " + got.altium.total + " violations; digests match");
