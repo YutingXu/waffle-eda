@@ -3529,6 +3529,7 @@ globalThis.WaffleRules = (() => {
     const issues=out.violations.map(v=>{
       const issue={rule:key(v),id:v.id,title:v.title,actual:v.actual,required:v.required,source:v.source??v.ruleName};
       if(v.otherId)issue.otherId=v.otherId;if(v.copper)issue.copper=v.copper;if(v.limit==="max")issue.limit="max";
+      if(v.said?.title)issue.said={title:v.said.title};
       return issue;
     });
     issues.sort((a,b)=>(a.actual-a.required)-(b.actual-b.required));
