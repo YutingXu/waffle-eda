@@ -239,7 +239,7 @@ globalThis.WaffleDFM = (() => {
     const stack = globalThis.WaffleStackup, saved = stack?.stored(board);
     const layers = saved && new Set(saved.layers.filter(stack.isCopper).map(l => l.key));
     const candidates = [];
-    const regions = WaffleLayers.regionsOf(board), growth = regions && WaffleRigidFlex.coverlayGrowth(board, project);
+    const regions = WaffleLayers.regionsOf(board), growth = regions?.coverlayGrowth(project);
     for (const {base, source, parent} of sources) {
       const span = source.kind === "via" && layers && !(layers.has(source.fromLayer) && layers.has(source.toLayer)) ? M.FACES : undefined;
       for (const {mask, land} of M.seedsIn(M.regionOf(regions,source,parent),source,parent,rules,span,growth)) {

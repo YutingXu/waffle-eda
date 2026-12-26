@@ -662,7 +662,8 @@ globalThis.WaffleRigidFlex = (() => {
   }
   // Regions with their substack z-ranges and bend lines with their axes, for
   // the 2D checks, Board Planning and 3D/STEP export. z is measured down from
-  // the top of the master stack (mm); shared copper layers line up.
+  // the top of the master stack (mm); shared copper layers line up. coverlayGrowth(project): how far a coverlay opens
+  // around a land.
   function regionsResolved(doc, defs) {
     // The stack's revision (stackup.js): in-place stack edits call WaffleStackup.touch.
     const st = doc?.stackup, sig = (st == null ? "null" : S().revision ? "rev:" + S().revision(doc) : JSON.stringify(st)) + "|" + outlineSig(doc?.outline);
@@ -728,7 +729,7 @@ globalThis.WaffleRigidFlex = (() => {
       const n = Array.isArray(st?.[key]) ? st[key].filter(r => r != null).length - read.length : 0;
       return n && n + " " + noun + (n === 1 ? "" : "s");
     }).filter(Boolean).join(", ");
-    const value = {regions:regs, bends:bl, stiffeners, regionAt, stacks:subs.map(s => s.id), unreadable:lost ? S().unreadable(doc) : "", skipped,
+    const value = {regions:regs, bends:bl, stiffeners, regionAt, coverlayGrowth:project => coverlayGrowth(doc, project), stacks:subs.map(s => s.id), unreadable:lost ? S().unreadable(doc) : "", skipped,
       // unplaced: the regions resolved with the main stack because theirs is not on the board.
       unplaced:lost ? [] : unplaced([st?.regions ?? []].flat(), facts).map(r => r.name || r.id),
       // saved(ids): those the stack stores. The whole board as one region and a piece cut by a new outline have none.
@@ -1486,7 +1487,7 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, misfit, bendLabel, nearestSpot, inPart, misdirected, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayGrowth, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
+    splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, areaOverlap, segInside, cuts, gap, boxesMeet, meets, circleIn}), has:own});
 })();
