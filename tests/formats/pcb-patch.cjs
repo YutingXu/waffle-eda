@@ -216,7 +216,7 @@ function check(streams,real=false){
         main.writeInt32LE(100000,13);main.writeInt32LE(50000,17);
         main.writeInt32LE(60000,21);main.writeInt32LE(60000,25);main.writeInt32LE(70000,29);main.writeInt32LE(70000,33);main.writeInt32LE(80000,37);main.writeInt32LE(80000,41);
         main.writeInt32LE(30000,45);main[49]=1;main[50]=1;main[51]=2;main.writeDoubleLE(15,52);main[62]=1;
-        main.writeUInt32LE(0x01000001,114);
+        main.writeUInt32LE(0x01000001,114);main[1]|=0xa0;  // tented and a test point on top
         const det=Buffer.alloc(596,0);
         det[262]=2;det.writeInt32LE(20000,263);det.writeDoubleLE(30,267);
         det[532]=3;det[564]=4;
@@ -260,6 +260,7 @@ function check(streams,real=false){
       // The turn over takes the part's 90 degrees along: the model's own ROTZ holds it, as Altium writes it.
       assert.match(Buffer.from(flippedMap.get('componentbodies6/data')).toString('latin1'),/MODEL\.2D\.ROTATION=0\.000\|.*MODEL\.3D\.ROTZ=210\.000/);
       const padOut=Buffer.from(flippedMap.get('pads6/data')),padGeom=26;
+      assert.deepEqual([padOut[padGeom+1],padOut[padGeom+2]],[12|0x40,1],'tenting and the test point change sides');
       assert.equal(padOut.readInt32LE(padGeom+21),80000);assert.equal(padOut.readInt32LE(padGeom+37),60000);
       assert.equal(padOut[padGeom+49],2);assert.equal(padOut[padGeom+51],1);
       const flip2=WafflePCBPatch.plan(flippedMap,[{before:p1,after:{...clone(p1),layer:'Top',angle:-(p1.angle||0)}}],{beforeDoc:f1.documents[0],afterDoc:f1.documents[0]});
