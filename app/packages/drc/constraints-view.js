@@ -393,7 +393,7 @@ globalThis.WaffleConstraintsView = (() => {
       const multiTargets = selectedEditableTargets().filter(t => c.kind === "choice" ? t.col.key === c.key : t.col.kind === c.kind);
       const useMulti = multiTargets.length > 1 && multiTargets.some(t => t.row.key === row.key && t.col.key === c.key);
       let input;
-      const isSelect = (c.kind === "choice" || c.kind === "bool") && seedChar == null;
+      const u = unit(), isSelect = (c.kind === "choice" || c.kind === "bool") && seedChar == null;
       if (isSelect) {
         input = el("select", null, "ui-field"); input.dataset.gridEditing = "";
         const addOpt = (lbl, val) => { const o = el("option", lbl); o.value = val; input.append(o); };
@@ -407,8 +407,8 @@ globalThis.WaffleConstraintsView = (() => {
         }
       } else {
         input = el("input", null, "ui-field"); input.dataset.gridEditing = "";
-        input.value = seedChar != null ? seedChar : (c.kind === "len" && typeof v === "number" ? String(R().units.value(v, unit())) : v ?? "");
-        input.placeholder = c.key === "profile" ? "Profile name (blank: none)" : unit();
+        input.value = seedChar != null ? seedChar : (c.kind === "len" && typeof v === "number" ? String(R().units.value(v, u)) : v ?? "");
+        input.placeholder = c.key === "profile" ? "Profile name (blank: none)" : u;
       }
       input.setAttribute("aria-label", c.label + " for " + (useMulti ? multiTargets.length + " selected cells" : row.name));
       td.replaceChildren(input); editor = input; input.focus();
@@ -420,7 +420,7 @@ globalThis.WaffleConstraintsView = (() => {
         if (done) return; done = true;
         if (ok) {
           let val;
-          try { val = parseValue(c, input.value, unit()); } catch (e) { closeEditor(); if (!leaving) { say(e.message, true); grid.refresh(); wrap.focus(); } return; }
+          try { val = parseValue(c, input.value, u); } catch (e) { closeEditor(); if (!leaving) { say(e.message, true); grid.refresh(); wrap.focus(); } return; }
           if (useMulti) {
             commit("Edit " + multiTargets.length + " cells", (set, M2) => {
               const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2);
@@ -624,29 +624,31 @@ globalThis.WaffleConstraintsView = (() => {
       } catch (e) { say(e.message, true); }
     }
     function matrixInput(valueMm, placeholder, onSet, label, source) {
-      const i = el("input", null, source ? "ui-field ui-field-number" : "ui-field");
+      const i = el("input", null, source ? "ui-field ui-field-number" : "ui-field"), u = unit();
       if (source) i.dataset.valueSource = source;
-      i.value = i.defaultValue = valueMm == null ? "" : String(R().units.value(valueMm, unit())); i.placeholder = placeholder ?? ""; i.setAttribute("aria-label", label);
+      i.value = i.defaultValue = valueMm == null ? "" : String(R().units.value(valueMm, u)); i.placeholder = placeholder ?? ""; i.setAttribute("aria-label", label);
       i.onchange = () => {
         if (i.value === i.defaultValue) return;
         let v;
-        try { v = parseValue({key: "x"}, i.value, unit()); } catch (e) { say(e.message, true); i.value = i.defaultValue; return; }
+        try { v = parseValue({key: "x"}, i.value, u); } catch (e) { say(e.message, true); i.value = i.defaultValue; return; }
         if (onSet(v) === false) i.value = i.defaultValue; else i.defaultValue = i.value;
       };
       i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); i.onchange(); } }; // the keyboard stays in the field
       return i;
     }
-    // What is chosen for the next rule stays while the matrix is drawn again.
-    function keepAdding(bar, fields) {
-      state.adding?.forEach((v, i) => { if (!fields[i].options || [...fields[i].options].some(o => o.value === v)) fields[i].value = v; });
-      bar.onchange = () => { state.adding = fields.map(f => f.value); };
-      bar.append(...fields);
+    // What is chosen for the next rule stays while the matrix is drawn again, its gap in mm: the units may be others then.
+    function keepAdding(bar, choices, gap, u) {
+      const {chosen = [], mm = .2} = state.adding || {};
+      chosen.forEach((v, i) => { if ([...choices[i].options].some(o => o.value === v)) choices[i].value = v; });
+      gap.value = String(R().units.value(mm, u));
+      bar.onchange = () => { const mm = R().units.parse(gap.value, u); state.adding = {chosen: choices.map(c => c.value), mm: Number.isFinite(mm) ? mm : undefined}; };
+      bar.append(...choices, gap);
     }
     const paintMatrix = () => K.redraw(matrix, drawMatrix, () => [state.tab, project(), board()]);
     function drawMatrix() {
       const Mo = getModel();
       if (state.tab === "spacing") {
-        const sp = Mo.spacing(), t = el("table", null, "cm-mtx");
+        const sp = Mo.spacing(), u = unit(), t = el("table", null, "cm-mtx"); // (u: a length is read in the unit it was drawn in)
         t.setAttribute("aria-label", "Class-to-class clearance");
         const hr = el("tr"); hr.append(el("th", "Clearance (" + unit() + ")"));
         for (const n of sp.names) hr.append(el("th", n));
@@ -686,12 +688,12 @@ globalThis.WaffleConstraintsView = (() => {
         const selB = el("select", null, "ui-field"); selB.setAttribute("aria-label", "Second scope"); addOpts(selB, opts);
         selType.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
         selA.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
-        const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = gapInp.defaultValue = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
+        const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = u; gapInp.setAttribute("aria-label", "Clearance gap");
         const addBtn = button("Add spacing rule", () => {
-          let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, unit()); } catch (e) { say(e.message, true); return; }
+          let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, u); } catch (e) { say(e.message, true); return; }
           if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value}))) { state.adding = null; paintMatrix(); }
         });
-        keepAdding(addBar, [selType, selA, selB, gapInp]); addBar.append(addBtn);
+        keepAdding(addBar, [selType, selA, selB], gapInp, u); addBar.append(addBtn);
 
         const rt = el("table", null, "cm-dfa-list"), rh = el("tr");
         WaffleUI.labelBy(secHead.firstElementChild, rt);
