@@ -327,7 +327,8 @@ globalThis.WaffleTestpointManager = (() => {
       cachedDoc = doc; cachedRev = rev; cachedLen = len;
       return cachedRep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
     }
-    function paint(forceAnalyze = false) {
+    const paint = forceAnalyze => { G.WaffleUIKit.keepFocus(tbody, () => draw(forceAnalyze)); };
+    function draw(forceAnalyze) {
       if (forceAnalyze) cachedRep = null;
       paintedDuringEdit = true;
       fabBtn.setAttribute("aria-checked", String(state.kind === "fab")); fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
@@ -352,6 +353,7 @@ globalThis.WaffleTestpointManager = (() => {
       tbody.replaceChildren();
       for (const row of rows) {
         const tr = el("tr"), list = state.kind === "assy" ? row.assy : row.fab;
+        tr.dataset.key = row.net;
         if (state.selected.has(row.net)) tr.setAttribute("aria-selected", "true");
         const tdStatus = el("td"), badge = el("span", row.issues.length ? "Issue" : list.length ? "Covered" : "Uncovered", "ui-badge");
         badge.dataset.tone = row.issues.length ? "danger" : list.length ? "success" : "warning";

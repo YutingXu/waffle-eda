@@ -125,7 +125,7 @@
   "packages/history-diff-merge/history-panel.js|WafflePref": 1,
   "packages/history-diff-merge/history-panel.js|WafflePrefs": 3,
   "packages/history-diff-merge/history-panel.js|WaffleShell": 2,
-  "packages/history-diff-merge/history-panel.js|WaffleUIKit": 3,
+  "packages/history-diff-merge/history-panel.js|WaffleUIKit": 2,
   "packages/history-diff-merge/history-panel.js|document": 6,
   "packages/history-diff-merge/history-panel.js|getComputedStyle": 1,
   "packages/history-diff-merge/history-session.js|WaffleNavCommon": 2,
