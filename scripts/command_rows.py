@@ -12,7 +12,8 @@ Two rows for one key are asked in order, and lists, hints and docs/shortcuts.md 
 row among those of all files; a row without one follows the row above it. The numbers leave room for rows between.
 
 The output, app/shell/commands-keymap/command-rows.js, is in Git, as keymap.js cannot start without it: a checkout
-has its keys before anything is prepared.
+has its keys before anything is prepared. So a change of a commands.json comes with a run of this script;
+prepare-assets.py stops where that was forgotten.
 
 Usage: scripts/command_rows.py [--check]
 """

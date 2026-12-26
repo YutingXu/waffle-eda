@@ -79,6 +79,15 @@ def check_first_build():
         assert FAB_PRESET in json.loads(registry)["panel"], "first build omitted the generated JLCPCB module"
         assert f'"{FAB_PRESET}"' in json.loads(first["worker-source.js"].decode("utf-8").split(" = ", 1)[1].rstrip(";\n"))
         subprocess.run([*command, "--check"], cwd=checkout, check=True)
+        # The key map's rows are in Git: preparing refuses stale ones and leaves them, so that every lane sees them.
+        rows, commands = app / "shell/commands-keymap/command-rows.js", app / "packages/pcb-pours/commands.json"
+        tracked, stated = rows.read_bytes(), commands.read_text(encoding="utf-8")
+        assert '"needs": "pour"' in stated
+        commands.write_text(stated.replace('"needs": "pour"', '"needs": "some"', 1), encoding="utf-8")
+        result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
+        assert result.returncode and "command-rows.js is missing or stale" in result.stderr, "stale command rows were accepted"
+        assert rows.read_bytes() == tracked, "preparing rewrote the command rows"
+        commands.write_text(stated, encoding="utf-8")
         # Changing the Python source must invalidate the existing worker projection.
         registry = checkout / "mcp/commands.py"
         source = registry.read_text(encoding="utf-8")

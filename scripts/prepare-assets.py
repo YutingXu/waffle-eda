@@ -41,8 +41,9 @@ def check_untracked():
 def prepare(check=False, engine=True):
     from e2e_modules import prepare_modules
 
+    # In Git, so only a direct run writes it: written here, a stale one would pass the check that follows.
+    subprocess.run([sys.executable, "-B", str(SCRIPTS / "command_rows.py"), "--check"], cwd=ROOT, check=True)
     steps = [
-        ("command_rows.py",),
         ("bundle-extensions.py",),
         ("i18n-extract.py", "--assets"),
         ("gen-search-data.py",),
