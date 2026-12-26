@@ -1500,17 +1500,19 @@ globalThis.WaffleAutorouter = (() => {
         }
         return;
       }
-      if (parent) fn({shape: padShape({...i, w: i.w ?? i.diameter, h: i.h ?? i.diameter, shape: "round"}, parent), layers: viaLayers(i), net, kind: "via", id, item: i, parent, slot});
-      else fn({shape: {k: 0, c: [i.x, i.y], r: i.diameter / 2}, layers: viaLayers(i), net, kind: "via", id, item: i});
+      if (parent) {
+        const shape = padShape({...i, w: i.w ?? i.diameter, h: i.h ?? i.diameter, shape: "round"}, parent);
+        if (shape) fn({shape, layers: viaLayers(i), net, kind: "via", id, item: i, parent, slot});
+      } else fn({shape: {k: 0, c: [i.x, i.y], r: i.diameter / 2}, layers: viaLayers(i), net, kind: "via", id, item: i});
     }
     function pad(p, parent, slot) {
       const layer = padLayer(parent, p), id = parent?.id || p.id;
       const net = parent && Object.hasOwn(parent.pinNets || {}, p.number) ? parent.pinNets[p.number] : p.net || "";
+      if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
       const plated = padPlated(p, parent) && !/^mechanical/i.test(layer);
       const hole = padHole(p, parent);
       const bore = net => fn({shape: hole.from === hole.to ? {k: 0, c: hole.from, r: hole.r} : {k: 1, c: [...hole.from, ...hole.to], r: hole.r}, layers: "all", net, kind: "hole", id, item: p, parent, slot});
       if (hole && !plated) { bore(""); return; }
-      if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
       if(layer!=="Multi"&&!isCopper(layer))return;
       for(const key of padPlanes(p,layer,copper)){
         const shape=padShape(p,parent,key), plane=key??layer;

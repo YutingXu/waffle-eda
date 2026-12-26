@@ -1034,7 +1034,7 @@ globalThis.WaffleLength = (() => {
       } else if (i.kind === "via") {
         const lo = i.fromLayer && i.toLayer ? Math.min(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 0;
         const hi = i.fromLayer && i.toLayer ? Math.max(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 127;
-        capsule(i.net || "", i.id, -1, lo, hi, i.x, i.y, i.x, i.y, (i.diameter || 0) / 2,subjectOf(i));
+        capsule(i.net || "", i.id, -1, lo, hi, i.x, i.y, i.x, i.y, Math.max(i.diameter || 0, i.drill || 0) / 2,subjectOf(i)); // (its hole can be the wider)
         if(rules?.holeClearance && i.drill>0)capsule(i.net||"",i.id,-1,lo,hi,i.x,i.y,i.x,i.y,i.drill/2,{...subjectOf(i),ck:"hole"});
       } else if (i.kind === "pad") {
         const rec = padRecord(i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);

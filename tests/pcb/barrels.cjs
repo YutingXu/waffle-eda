@@ -38,6 +38,13 @@ const pour = (net, more = {}) => ({...PP.make(rect(4, 4, 16, 16), {layer: LAYER,
 const track = (net, points, id = "T") => ({id, kind: "track", net, layer: LAYER, width: .2, points});
 const pin = (net, id, x, y) => ({id, kind: "pad", net, number: "1", layer: LAYER, x, y, w: 1, h: 1, drill: 0, angle: 0, shape: "rect"});
 const connect = rule => { const s = R.migrate(R.defaults()); for (const r of s.list) if (r.type === "polygonConnect") { Object.assign(r, rule); delete r.kinds; } return s; };
+// Rules that ask 0.45 mm of net A.
+const wide = () => {
+  const s = R.migrate(R.defaults()), own = s.list.find(r => r.type === "clearance");
+  s.list.unshift({...structuredClone(own), id: "net", name: "Net A", priority: 1, gap: .45, scope: {languageVersion: 1, source: "object where net.name = 'A'"}});
+  s.list.slice(1).forEach((r, k) => { if (r.type === "clearance") r.priority = k + 2; });
+  return s;
+};
 const CONNECT = {direct: {style: "direct"}, "four spokes": {style: "relief", conductorWidth: .25, airGap: .2, entries: 4, angle: 90}, "two spokes": {style: "relief", conductorWidth: .3, airGap: .35, entries: 2, angle: 45}, none: {style: "none"}};
 
 // ---------------------------------------------------------------- what the consumers say
@@ -69,10 +76,7 @@ test("another net's pour or plane keeps the hole clearance from the wall", () =>
   });
 });
 test("the clearance is the one the rules give the pad or via, by its net too", () => {
-  const rules = R.migrate(R.defaults()), own = rules.list.find(r => r.type === "clearance");
-  rules.list.unshift({...structuredClone(own), id: "net", name: "Net A", priority: 1, gap: .45, scope: {languageVersion: 1, source: "object where net.name = 'A'"}});
-  rules.list.slice(1).forEach((r, k) => { if (r.type === "clearance") r.priority = k + 2; });
-  each(BARE, (hole, o, name) => near(edge(fill(board(hole, [pour("B")], {...o, rules}))), .45, name));
+  each(BARE, (hole, o, name) => near(edge(fill(board(hole, [pour("B")], {...o, rules: wide()}))), .45, name));
   // (the cell of a hole and a pour, not that of a via or a pad, also where its own net's pour keeps clear)
   const cells = connect(CONNECT.none); cells.list.find(r => r.type === "clearance").objects = {"poly-hole": .35, "via-poly": .6, "th-poly": .6};
   each(BARE, (hole, o, name) => { for (const net of ["A", "B"]) near(edge(fill(board(hole, [pour(net)], {...o, rules: cells}))), .35, `${name} and a pour of ${net}`); });
@@ -126,8 +130,18 @@ test("the routers go round it for another net and may end on it for its own", ()
     const auto = WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p}).add; assert.ok(auto.length && past(b, auto) > .2 - 1e-3, `the autorouter and ${name}: ${past(b, auto)}`);
     const own = WaffleRouter.route(b.d, b.defs, {net: "A", layer: LAYER, from: [10, 10], to: [10, 16], project: b.p}); assert.ok(own.ok, name);
     const clear = (net, y) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: LAYER, clearance: .2, gap: 0})(9.99, y, 10.01, y, .1);
-    if (hole.kind === "pad") assert.deepEqual([clear("B", 10.55), clear("B", 12.5)], [false, true], `length tuning and ${name}`);
+    assert.deepEqual([clear("B", 10.65), clear("B", 12.5)], [false, true], `length tuning and ${name}`);
   });
+});
+test("the autorouter goes round the land of a footprint's via that names no net", () => {
+  // (`auto`: the least distance from the hole's wall to a track laid past it on the layer)
+  const auto = hole => {
+    const b = board({...hole, net: ""}, [pin("B", "S1", 4, 10), pin("B", "S2", 16, 10)], {part: true}), [p] = b.defs.get("hole").footprint.pads; for (const k of ["number", "w", "h"]) delete p[k];
+    return past(b, WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p}).add);
+  };
+  for (const more of [{}, {fromLayer: "Top", toLayer: "Inner 2"}]) assert.ok(auto({...via, ...more}) > .6 - 1e-3, `its land, ${auto({...via, ...more})} from the wall`);
+  assert.ok(auto({...via, fromLayer: "Top", toLayer: "Inner 1"}) < 0, "one that ends above is not in the way");
+  assert.ok(auto({kind: "via", layer: "Multi", drill: DRILL}) < 0, "one of no stated size is left out");
 });
 test("net length counts a net open where connectivity does", () => {
   each(BARE, (hole, o, name) => {
@@ -188,6 +202,10 @@ test("a pour that ends short of such a hole stays current", () => {
   each(BARE, (hole, o, name) => {
     if (hole.kind === "pad" && hole.layer !== "Multi") return; // (its own word, tests/pcb/pad-hole-span.cjs)
     for (const net of ["A", "B", ""]) { const b = board(hole, [pour(net, {points: rect(11.9, 4, 16, 16)})], o); earlier(() => fill(b)); assert.deepEqual(stale(H.reopen(b.p)), [], `${name} and a pour of ${json(net)}`); }
+    if (o.part) { // (also beside a text of the hole's part, where the pour signs what it reads of that part)
+      const b = board(hole, [pour("B", {points: rect(12.5, 4, 16, 16)})], {...o, rules: wide()}); b.defs.get("hole").footprint.shapes.push({kind: "text", layer: LAYER, text: "A", x: 2.5, y: 0, size: 1, angle: 0});
+      earlier(() => fill(b)); assert.deepEqual(stale(H.reopen(b.p)), [], name + ", with a text in its part");
+    }
   });
 });
 // Copper of `net` that a file brought, poured on the board without the hole or with it, adopted by `adopt`.
