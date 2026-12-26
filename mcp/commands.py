@@ -230,7 +230,7 @@ COMMANDS = {
     "sheet_cross_refs": cmd("Update or clear the generated sheet cross-references (the [sheet zone] text beside ports and off-sheet connectors). "
                             "Hand-written cross-references are kept.", "edit", ("channel-tabs",),
                             dict(action={"enum": ["update", "clear"]}), ["action"], group="place and edit items"),
-    "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
+    "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", ("sch-place",),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
                            "component_id, designator or where selects the component; ref renames it, and is refused when another part has "

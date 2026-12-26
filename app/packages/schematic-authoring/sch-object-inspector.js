@@ -160,15 +160,12 @@ globalThis.WaffleSchObjectInspector = (() => {
   // c: {edit, info, project(), doc(), units:{parse,value,unit}, selectDocument, choose}
   function inspector(s, item, c, {el, button, field = defaultField, descend, grid}) {
     const A = globalThis.Waffle;
-    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, withEntryWires, resizeBox} = globalThis.WaffleSchObjects;
+    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, editEntries} = globalThis.WaffleSchObjects;
     // An edit of this inspector changes the inspected object, unless it says what else (touched).
     const edit = (fn, touched) => c.edit(fn, undefined, touched ?? [item]), project = c.project();
     const editNotebookObject = () => command("edit-notebook-object", c, item).catch(e => c.info(e.message));
     const uLabel = label => label + " (" + c.unit() + ")";
-    const editWires = fn => {
-      let touched;
-      edit(() => { touched = withEntryWires(c.doc(), c.defs?.(), item, fn); }, () => touched);
-    };
+    const editWires = fn => editEntries(c, item, fn);
     const dim = (key, fallback) => [item[key] ? A.units.value(item[key], c.unit()) : fallback ? A.units.value(fallback, c.unit()) : "", v => {
       const n = A.units.parse(v, c.unit());
       if (n > 0) edit(() => { item[key] = n; });
@@ -180,13 +177,11 @@ globalThis.WaffleSchObjectInspector = (() => {
       v => edit(() => { if (!!v === def) delete item[key]; else item[key] = !!v; }), {check: true}];
     const len = (label, key, obj = item, min = 0) => {const input=field(s, uLabel(label), A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
-      let touched;
+      if (WaffleSchObjects.hasEntries(obj)) {put(key, n); return;}
       edit(() => {
         if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;}
-        else if (obj.kind === "sheetsymbol" || obj.kind === "harnessconnector") {
-          touched = resizeBox(c.doc(), c.defs?.(), obj, key, n);
-        } else obj[key]=n;
-      }, () => touched || [obj]);
+        else obj[key]=n;
+      }, [obj]);
     });
       globalThis.WaffleLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
         locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,c.doc().id),
@@ -199,7 +194,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         const r = el("div", null, "sch-entry-row");
         const name = el("input"); name.value = e.name; name.setAttribute("aria-label", label + " name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
         const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", label + " side");
-        side.onchange = () => editWires(() => {e.side = side.value; onReflow?.();});
+        side.onchange = () => editWires(() => {item.entries.find(x => x.id === e.id).side = side.value; onReflow?.();});
         const rm = button("×", () => {
           let touched = [item];
           edit(() => {

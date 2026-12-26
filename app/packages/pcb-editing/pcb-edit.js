@@ -374,7 +374,11 @@ globalThis.WafflePCBEdit = (() => {
       case "w": case "h":
         if (i.kind === "pad") return padSize(i, {[key]: value});
         if (!(value > 0)) return "Enter a size above 0.";
-        if (i.kind === "sheetsymbol" || i.kind === "harnessconnector") { for (const o of globalThis.WaffleSchObjects.resizeBox(doc, defs, i, key, value)) c.touched?.add(o); return; }
+        if (sheet && globalThis.WaffleSchObjects.hasEntries(i)) {
+          try { for (const o of globalThis.WaffleSchObjects.resizeBox(doc, defs, i, key, value)) c.touched?.add(o); }
+          catch (e) { if (!e.quiet) throw e; return e.message; }
+          return;
+        }
         break;
       case "minLand": raiseLands(i, value); delete i.template; return;
       case "shape": case "roundrectRadiusRatio": if (i.kind === "pad") return padOutline(i, key, value); break;

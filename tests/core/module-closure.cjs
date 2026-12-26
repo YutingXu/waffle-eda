@@ -158,7 +158,7 @@ assert.deepEqual(stale, [], "ELSEWHERE entries the check now sees, or that no lo
 {
   // Read only by code that no output reaches: dialogs and commands, the editor's own steps, and jobs the page makes.
   const PAGE = new Set(["WafflePCB", "WaffleCanvas", "WaffleCamera", "WaffleKeymap", "WaffleNavCommon", "WaffleShell", "WaffleLazy", "WaffleEngine",
-    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleDRCWaivers", "WaffleImport", "WaffleImportFormats"]);
+    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleEditSelection", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleDRCWaivers", "WaffleImport", "WaffleImportFormats"]);
   const at = "packages/fab-outputs/release-worker-modules.js";
   require("../../app/" + at);
   const listed = globalThis.WaffleReleaseWorkerModules.map(([, file]) => path.posix.join(path.posix.dirname(at), file));

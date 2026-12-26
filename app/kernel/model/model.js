@@ -1518,7 +1518,7 @@ globalThis.Waffle = (() => {
   }
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
   // A nodes array collects [key, root] for each pin ("part/number"), net label, power port, port and off-sheet
-  // connector (its ID) and sheet or harness entry ("symbol/index"); equal roots share a net.
+  // connector (its ID) and sheet or harness entry ("symbol/entry"); equal roots share a net.
   function connectivity(doc, defs, nodes = null) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
     return span ? span.run(buildConnectivity, doc, defs, nodes) : buildConnectivity(doc, defs, nodes);
@@ -1539,7 +1539,7 @@ globalThis.Waffle = (() => {
       if (i.kind==="junction") tags.push([node([i.x,i.y]),i.id]);
       if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) {const k=node([i.x,i.y]);if(i.text)names.push([k,i.text]);tags.push([k,i.id]);}
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [n,[p,name]] of WaffleSchObjects.netSources(i).entries()) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);else nodes?.push([i.id+"/"+n,k]);if(name)names.push([k,name]);else entryNodes.add(k);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name,entry] of WaffleSchObjects.netSources(i)) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);else nodes?.push([i.id+"/"+entry,k]);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
