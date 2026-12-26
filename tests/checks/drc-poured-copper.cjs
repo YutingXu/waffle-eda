@@ -250,6 +250,21 @@ test("the manufacturing check finds what poured copper breaks, as Manual DRC doe
   assert.deepEqual([batch(b).map(says).sort(), result.violations.map(says).sort(), result.total], [b.found, b.found, 3]);
 });
 
+test("a component's via is measured by its land on each layer", () => {
+  const def = {id: "drop", name: "Via", pins: [], footprint: {shapes: [], pads: [{kind: "via", number: "1", net: "V", x: 0, y: 0, w: 1.6, h: 1.6, diameter: 1.6, shape: "round", drill: .4, layer: "Multi", stackMode: "full", padStack: {Top: {diameter: .8}, "Inner 2": {diameter: 0}}}]}};
+  const part = {id: "u", kind: "part", def: "drop", ref: "V1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "V"}}, layers = ["Top", "Inner 1", "Inner 2", "Bottom"], fields = {defs: [def], stackup: WaffleStackup.build(Array(4).fill("Signal"))};
+  const seen = b => [batch(b), R.reportInput(b.d, {project: b.p}).result.violations].map(list => list.map(v => [v.type, v.layer, ...(v.actual == null ? [] : [+v.actual.toFixed(3)])]));
+  const twice = list => [list, list];
+  // The copper round it is cut to the land of its layer, or to the hole.
+  const b = fill(board([part, ...layers.map(layer => pour("g " + layer, "G", [2, 2, 18, 18], {layer}))], [], [], fields));
+  assert.equal(b.d.pcbDrawing.pours.length, 4);
+  assert.deepEqual(seen(b), twice([]));
+  // 0.5 mm from its centre: 0.1 mm from the land on Top, 0.3 mm from the hole on Inner 2, on the full land elsewhere.
+  const beside = board([part], layers.map(layer => region("G", [10.5, 8, 14, 12], {layer})), [], fields);
+  const sorted = seen(beside).map(list => list.map(v => v.join(" ")).sort());
+  assert.deepEqual(sorted, twice(["pourClearance Bottom 0", "pourClearance Inner 1 0", "pourClearance Top 0.1", "short Bottom", "short Inner 1"]));
+});
+
 test("checking the rules of one net finds a component's pads on it, beside copper and beside poured copper", () => {
   const def = {id: "chip", name: "Chip", pins: [], footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
   const part = {id: "u", kind: "part", def: "chip", ref: "U1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VCC"}};
@@ -331,8 +346,9 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   assert.equal(signed(0), signed(.5), "a pour filled as with a distance of the rule's signs as that");
   assert.notEqual(signed(.5), signed(.7));
   // Its signature holds the rule's distance only where an edge comes within it: another pour keeps the signature it had.
+  let rules = [edge(.5)];
   const raised = (outline, ...holes) => {
-    const b = board([pour("p", "GND", [15, 10, 25, 20])], [], [edge(.5)]);
+    const b = board([pour("p", "GND", [15, 10, 25, 20])], [], rules);
     if (holes.length) cutouts(b, ...holes); else b.d.outline = outline;
     const [own, rule] = [0, .5].map(boardClearance => { b.d.items = [{...b.d.items[0], boardClearance}]; b.d.pcbDrawing = {annotations: {}, pours: []}; return [PP.polygonSignatures(b.d, b.defs, {project: b.p}).p, fill(b).d.pcbDrawing.pours.map(r => r.data)]; });
     assert.deepEqual(own[1], rule[1], "the copper is that of the rule's distance either way");
@@ -344,6 +360,11 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   assert.equal(raised(whole, rect(30, 10, 32, 20)), false, "a cutout far away");
   assert.equal(raised(rect(14.6, 0, 40, 30)), true, "the outline within the rule's distance");
   assert.equal(raised(whole, rect(25.4, 10, 27, 20)), true, "a cutout within it");
+  // A rule for another pour that reaches further leaves the signature as it is.
+  rules = [["boardOutlineClearance", {id: "far", name: "far", gap: 3, scope: {languageVersion: 1, source: "polygon where net.name = 'OTHER'"}}], edge(.5)];
+  assert.equal(raised(rect(13, 0, 40, 30)), false, "the outline within the distance of another pour's rule alone");
+  assert.equal(raised(whole, rect(27, 10, 29, 20)), false, "a cutout within it alone");
+  assert.equal(raised(rect(14.6, 0, 40, 30)), true, "the outline within the distance of its own rule too");
   assert.ok(Math.abs(fill(make([edge(.5)], {boardClearance: .7})).d.pcbDrawing.pours[0].bounds[0] - .7) < .01, "its own larger distance stands");
   assert.ok(Math.abs(fill(make([edge(.5)], {layer: "Inner 1", boardClearance: .2, powerPlane: {sourceLayer: "PLANE1"}})).d.pcbDrawing.pours[0].bounds[0] - .2) < .01, "a plane's pullback stands");
 });
