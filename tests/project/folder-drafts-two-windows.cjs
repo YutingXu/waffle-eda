@@ -1804,6 +1804,26 @@ async function scenarios() {
     if (change === "board") assert.deepEqual([...tagsOf(RV.designOf(p,kept.id))],["tag-1-1","tag-2-2"]);
     await one.session.close();
   }
+  // A private draft of the settings, restored here: a revision that another window deletes meanwhile leaves them as they
+  // are, so the save that writes them retires both drafts.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), left = () => storage.drafts.data.size;
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const lost = await window_(storage,"lost");
+    edit(lost,p => { p.notes = "Mine"; },{fields:true});
+    await lost.session.flushDrafts({required:true});
+    const two = await window_(storage,"2"), [offer] = await two.session.listDrafts();
+    await two.session.resolveDraft(offer,"restore");
+    await two.session.flushDrafts({required:true});
+    assert.equal(left(),2);
+    edit(one,p => RV.remove(p,drafts(p)[0].id),{fields:true});
+    await save(one); await OPS.deliver(two);
+    assert.match(two.notices.join(" "),/no longer has Rev A/);
+    await save(two); await two.session.flushDrafts();
+    assert.equal((await window_(storage,"disk")).session.project.notes,"Mine");
+    assert.equal(left(),0,"the restored draft is not offered again once its work is saved");
+    await one.session.close();
+  }
   // A draft relabelled and then parked here, unsaved, keeps its saved label when the window follows, and says so. A
   // draft the other window deleted has no label to keep.
   for (const change of ["open", "parked", "deleted"]) {
