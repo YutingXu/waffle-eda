@@ -216,6 +216,39 @@ async function loneTabs(browser) {
     await win.locator(".dock-tabs").focus();
     await page.keyboard.press("ArrowLeft");
     assert.equal(Math.round((await win.boundingBox()).x - after.x), -10, "arrows move the focused window");
+    // A main window made smaller presses the float in; made larger, it lets it grow back. Whatever the user does in
+    // between starts from what is drawn and changes only its own side.
+    const box = async () => {
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const {x, y, width, height} = await win.boundingBox();
+      return [x, y, width, height].map(Math.round);
+    };
+    const whole = page.viewportSize(), corner = async by => {
+      const [x, y, width, height] = await box();
+      await page.mouse.move(x + width - 3, y + height - 3);
+      await page.mouse.down();
+      await page.mouse.move(x + width - 3 + by, y + height - 3, {steps:5});
+      await page.mouse.up();
+    };
+    for (const [name, change, side, by] of [
+      ["ArrowLeft", () => page.keyboard.press("ArrowLeft"), 0, -10], ["ArrowUp", () => page.keyboard.press("ArrowUp"), 1, -10],
+      ["Alt+ArrowLeft", () => page.keyboard.press("Alt+ArrowLeft"), 2, -10], ["Alt+ArrowUp", () => page.keyboard.press("Alt+ArrowUp"), 3, -10],
+      ["a drag of the corner", () => corner(-100), 2, -100],
+    ]) {
+      await page.evaluate(() => WaffleDock.moveTo("calculators", {area:"float", rect:{x:240, y:160, w:900, h:700}}));
+      const own = await box();
+      await page.setViewportSize({width:770, height:500});
+      if (side < 2) await page.evaluate(() => WaffleDock.moveTo("calculators", {area:"float", rect:{x:600, y:400, w:420, h:300}}));
+      const placed = side < 2 ? [600, 400, 420, 300] : own, pressed = await box();
+      assert.ok(pressed[0] >= 0 && pressed[1] >= 0 && pressed[0] + pressed[2] <= 770 && pressed[1] + pressed[3] <= 500, "a float stays inside a smaller window: " + pressed);
+      await win.locator(".dock-tabs").focus();
+      await change();
+      assert.equal((await box())[side], pressed[side] + by, name + " starts from what is drawn");
+      await page.setViewportSize(whole);
+      const expected = placed.slice(); expected[side] = pressed[side] + by;
+      assert.deepEqual(await box(), expected, name + " leaves the float's other sides to grow back");
+    }
+    await win.locator(".dock-tabs").focus();
     await win.getByRole("button", {name:"Dock Calculators back to its side bar"}).click();
     await page.waitForFunction(() => WaffleDock.panels().find(p => p.id === "calculators")?.where === "right");
 

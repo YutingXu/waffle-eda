@@ -683,7 +683,8 @@ globalThis.WaffleDock = (() => {
     if (w) w.style.zIndex = String(++floatZ);
   }
   // Where a float is drawn: its own size and place, as far as the window holds them. The layout keeps what the user set,
-  // so a float that a smaller window pressed in grows back with it. A move starts from where it is drawn.
+  // so a float that a smaller window pressed in grows back with it. A move or a resize starts from what is drawn, and
+  // stores only the side it changes.
   function floatBox(w, f) {
     const vw = innerWidth || 1200, vh = innerHeight || 800, y = captionTop();
     const width = Math.min(Math.max(f.w, parseFloat(w.style.minWidth) || 0), vw - 16), height = Math.min(Math.max(f.h, parseFloat(w.style.minHeight) || 0), vh - 16 - y);
@@ -1578,9 +1579,9 @@ globalThis.WaffleDock = (() => {
     const {w, f} = floatOf(bar) || {}; if (!f) return;
     const v = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (!v) return;
     e.preventDefault(); e.stopPropagation();
-    const step = e.shiftKey ? 50 : 10;
-    if (e.altKey) {f.w = Math.max(MIN.floatW, f.w + v[0] * step); f.h = Math.max(MIN.floatH, f.h + v[1] * step);}
-    else {const {left, top} = floatBox(w, f); f.x = Math.max(0, left + v[0] * step); f.y = Math.max(captionTop(), top + v[1] * step);}
+    const step = e.shiftKey ? 50 : 10, {left, top, width, height} = floatBox(w, f);
+    const [side, from, least] = e.altKey ? v[0] ? ["w", width, MIN.floatW] : ["h", height, MIN.floatH] : v[0] ? ["x", left, 0] : ["y", top, captionTop()];
+    f[side] = Math.max(least, from + (v[0] + v[1]) * step);
     L.name = null; renderFloats();
     let nonTransient = false;
     for (const id of f.panels) {
@@ -1594,8 +1595,10 @@ globalThis.WaffleDock = (() => {
     for (const en of entries) {
       const w = en.target, f = L?.floats[+w.dataset.dockFloat?.split(":")[1]]; if (!f || w.hidden) continue;
       const r = w.getBoundingClientRect(), own = floatBox(w, f); if (!r.width || !r.height) continue;
-      if (Math.abs(r.width - own.width) > 2 || Math.abs(r.height - own.height) > 2) {
-        f.w = Math.round(r.width); f.h = Math.round(r.height);
+      const wide = Math.abs(r.width - own.width) > 2, high = Math.abs(r.height - own.height) > 2;
+      if (wide) f.w = Math.round(r.width);
+      if (high) f.h = Math.round(r.height);
+      if (wide || high) {
         const p = reg.get(f.active);
         if (p?.transient) toolChanged.push(p.id);
         else changed = true;
