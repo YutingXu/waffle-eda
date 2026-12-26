@@ -157,6 +157,11 @@ async function chosenThere(t, w) {
       await panel.locator('.ui-thumb[data-id="' + ids.slides[2] + '"]').click({button: "right"});
       await w.page.getByRole("menuitem", {name: /^Present from here/}).click();
     }],
+    ["pptx.exportSlides", undefined, async () => {
+      await panel.getByRole("button", {name: "Export…", exact: true}).click();
+      await w.page.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…"}).click();
+    }],
+    ["pptx.exportSlides", undefined, () => w.page.evaluate(() => [...document.querySelectorAll('.menubar .ext-menuitem')].find(b => b.textContent.startsWith("Slides (PowerPoint)")).click())],
     ["drawing-templates", undefined, () => drawing.page.getByRole("button", {name: "Templates…", exact: true}).click()]
   ]) {
     await t.main.evaluate(() => { window.__asked.length = 0; });

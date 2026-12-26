@@ -1475,7 +1475,8 @@ globalThis.WaffleExtensions = (() => {
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
     finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
-  const run = (id, ...args) => execute(id, ...args).catch(() => {});
+  // What a person starts: a menu row, a key or a panel's button. (A detached window hands a command about the whole project over.)
+  const run = (id, ...args) => host?.handOver?.(id) || execute(id, ...args).catch(() => {});
 
   // Ordinary extension packages never request the notebook worker bridge.
   let notebookRuntime;
