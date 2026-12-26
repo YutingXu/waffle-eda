@@ -3885,7 +3885,7 @@ globalThis.WafflePolygonPour=(()=>{
     }else if(!list.length)gapFn=(net,kind,item)=>raised(.2,kind,item);
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
-      const gapOf=(rule,ck,landless)=>landless&&!(options.asBefore&BEFORE_LANDLESS)?K.landlessGap(rule):K.clearanceGap(rule,"poly",ck);
+      const gapOf=(rule,ck,landless)=>landless&&!(options.asBefore&BEFORE_LANDLESS)?K.landlessGap(rule,compiled):K.clearanceGap(rule,"poly",ck);
       gapFn=(net,kind,item,parent,at,core,radius=0,landless=false)=>{
         if(unscoped)return raised(gapOf(unscoped,kind,landless),kind,item);
         const ck=kind||"track";
@@ -7946,14 +7946,14 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // ---- A pour used to fill across the hole of a drilled pad whose land is on another copper layer. A pour with such a
   // hole in its area, off the land's layer, signs one more word: its fill from before reads stale. So does a pour to which
-  // a clearance rule whose scope is a query gives other gaps now, or any rule at the hole of a pad without a land there,
+  // a clearance rule whose scope is a query gives other gaps now, or a rule from Altium at the hole of a pad without a land,
   // and the word holds those. Every other pour signs as it did, and so does copper that came with the board
   // (regionSignatureSteps).
   const holeWords=new WeakMap(); // by a pour's words, which are the same object while nothing near it changed
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const holes=[...basis.holes.values()].flat();if(!holes.length)return;
     const h=fastHasher(true),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
-    const padsAsk=()=>asks??=(compiledFor(doc,defs,options)?.byType.clearance||[]).some(r=>K.landlessGap(r)>K.clearanceGap(r,"poly","hole"));
+    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>K.landlessGap(r,C)>K.clearanceGap(r,"poly","hole"));}return asks;};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(word===undefined){

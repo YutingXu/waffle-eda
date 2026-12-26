@@ -15,12 +15,13 @@ let n = 0; const ok = text => { n++; console.log("ok - " + text); };
 const none = {w: 0, h: 0};
 const FORMS = {top: {layer: "Top"}, removed: {layer: "Multi", stackMode: "full", padStack: {"Inner 1": none, "Inner 2": none, Bottom: none}}, multi: {layer: "Multi"}};
 // The pad PAD at (10, 10), free or of a part turned 30 degrees, and `items`.
-function board(form, items, {part = false, net = "A", rules = null, ...fields} = {}) {
+function board(form, items, {part = false, net = "A", rules = null, altium = false, ...fields} = {}) {
   const p = A.project("Holes"), pad = {number: "1", w: 1.6, h: 1.6, angle: 0, drill: .8, shape: "round", ...structuredClone(FORMS[form]), ...fields};
   if (part) p.library.push({id: "hole", name: "Hole", prefix: "H", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: [{...pad, x: 0, y: 0}]}});
   const d = {id: "board", name: "Board", kind: "pcb", outline: rect(0, 0, 20, 20), stackup: WaffleStackup.preset(4), items: structuredClone([
     part ? {id: "PAD", kind: "part", def: "hole", ref: "H1", value: "", x: 10, y: 10, angle: 30, layer: "Top", pinNets: net ? {1: net} : {}} : {id: "PAD", kind: "pad", net, x: 10, y: 10, ...pad}, ...items])};
-  p.documents = [d]; WaffleSignals.attach(p); if (rules) R.store(d, p, rules);
+  p.documents = [d]; WaffleSignals.attach(p);
+  if (rules) R.store(d, p, rules, altium ? new Map(rules.list.filter(r => r.type === "clearance").map(r => [r.id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: 1}}])) : undefined);
   return {p, d, defs: new Map(p.library.map(x => [x.id, x]))};
 }
 const pour = (net, layer, more = {}) => ({...PP.make(rect(4, 4, 16, 16), {layer, net, removeDeadCopper: false}), id: "POUR", ...more});
@@ -80,16 +81,18 @@ ok("a pour on another layer keeps clear of the hole and joins no land");
     const [top, removed] = ["top", "removed"].map(form => { const b = board(form, [pour("B", "Bottom")], {plated, rules: holeRules("poly", .5)}); PP.apply(b.d, b.defs, {project: b.p}); return b; });
     near(edge(top), .9, "the Poly-Hole gap from the wall"); assert.deepEqual(tell(top), tell(removed));
   }
-  // A pad whose land is not there is still a through-hole pad: the greater of the two gaps, as the fills of Altium boards have it.
-  for (const [hole, th, want] of [[.2, .4, .4], [.4, .2, .4]]) for (const part of [false, true]) for (const plated of [true, false]) {
+  // A pad whose land is not there is still a through-hole pad under a rule from Altium: the greater of the two gaps, as the
+  // fills of Altium boards have it. Any other rule holds it by the hole's gap.
+  for (const [altium, hole, th, want] of [[true, .2, .4, .4], [true, .4, .2, .4], [false, .2, .4, .2], [false, .4, .2, .4]]) for (const part of [false, true]) for (const plated of [true, false]) {
     const rules = holeRules("poly", hole), cells = rules.list.find(r => r.type === "clearance").objects; cells[R.kit.clearKey("poly", "th")] = th;
-    const [top, removed] = ["top", "removed"].map(form => { const b = board(form, [pour("B", "Bottom")], {part, plated, rules}); PP.apply(b.d, b.defs, {project: b.p}); return b; });
-    near(edge(top), .4 + want, "the greater of Poly-Hole and Poly-TH Pad from the wall"); assert.deepEqual(tell(top), tell(removed));
+    const [top, removed] = ["top", "removed"].map(form => { const b = board(form, [pour("B", "Bottom")], {part, plated, rules, altium}); PP.apply(b.d, b.defs, {project: b.p}); return b; });
+    near(edge(top), .4 + want, "the gap from the wall"); assert.deepEqual(tell(top), tell(removed));
     assert.deepEqual(said(inCopper(top)), [], "what was poured keeps the rule");
     // Copper poured with the hole's gap alone is a finding in every check.
     const less = structuredClone(rules); delete less.list.find(r => r.type === "clearance").objects[R.kit.clearKey("poly", "th")];
-    if (th > hole) for (const form of ["top", "removed"]) {
-      const b = board(form, [pour("B", "Bottom")], {part, plated, rules: less}); PP.apply(b.d, b.defs, {project: b.p}); R.store(b.d, b.p, rules);
+    if (want > hole) for (const form of ["top", "removed"]) {
+      const b = board(form, [pour("B", "Bottom")], {part, plated, rules: less, altium}); PP.apply(b.d, b.defs, {project: b.p});
+      const now = R.stored(b.d, b.p); now.list.find(r => r.type === "clearance").objects = {...cells}; R.store(b.d, b.p, now);
       for (const [mode, list] of [["batch", batch(b)], ["alone", inCopper(b)], ["online", session(b)]]) assert.deepEqual(list.filter(v => v.type === "pourClearance").map(v => [v.what, +v.actual.toFixed(2), v.required]), [["Hole clearance", hole, want]], mode);
     }
   }
@@ -251,12 +254,14 @@ function queryRules(source, gap) {
     const q = H.boardOf(old); PP.apply(q, H.defsOf(old), {project: old, reuse: false});
     assert.ok(is(q) === was, "and is poured and signed as it was");
   }
-  // Where the pad itself has the greater gap, copper that kept the hole's alone needs a fill, once. Copper of a file does not.
-  for (const part of [false, true]) for (const plated of [true, false]) for (const [th, source] of [[.4, null], [.4, "altium"], [.1, null]]) {
+  // Where the pad itself has the greater gap, copper that kept the hole's alone needs a fill, once. Copper of a file does not, nor
+  // does any under a rule that is not from Altium: that is poured and signed as it was.
+  for (const part of [false, true]) for (const plated of [true, false]) for (const [th, source, altium = true] of [[.4, null], [.4, "altium"], [.1, null], [.4, null, false]]) {
     const rules = holeRules("poly", .2); rules.list.find(r => r.type === "clearance").objects[R.kit.clearKey("poly", "th")] = th;
-    const b = board("removed", [pour("B", "Bottom"), {...pour("B", "Top"), id: "OWN"}], {part, plated, rules});
+    const b = board("removed", [pour("B", "Bottom"), {...pour("B", "Top"), id: "OWN"}], {part, plated, rules, altium});
     earlier(() => { PP.apply(b.d, b.defs, {project: b.p, reuse: false}); if (source) for (const g of b.d.pcbDrawing.pours) g.source = source; }); near(edge(b), .6, "the hole's gap");
-    const old = H.reopen(b.p); assert.deepEqual(stale(old), th > .2 && !source ? ["POUR"] : [], `Poly-TH Pad ${th}, ${source}`);
+    const old = H.reopen(b.p); assert.deepEqual(stale(old), th > .2 && !source && altium ? ["POUR"] : [], `Poly-TH Pad ${th}, ${source}, ${altium}`);
+    if (!altium) { const q = H.boardOf(old), is = () => json([copper({d: q}), q.items.find(i => i.id === "POUR").copperBasis.inputs]), was = is(); PP.apply(q, H.defsOf(old), {project: old, reuse: false}); assert.ok(is() === was); }
     if (!source) { const now = H.mcp(old, "pour", {action: "repour_stale"}).project; assert.deepEqual(stale(H.reopen(now)), []); }
   }
   // A pour out of the pad's reach does not read it.
