@@ -10247,9 +10247,10 @@ globalThis.WafflePolygonPour=(()=>{
     if(!G.WaffleRigidFlex&&splitBoard(doc))return "WaffleRigidFlex";
     // (Without them a pour signs other gaps: what an earlier build signed must not be judged by those.)
     if((!G.WaffleRules?.stored||!G.WaffleProjectRules)&&(project?.rules!=null||options?.rules?.list||doc.rules?.list||
-        WaffleCopper.isRead(doc)&&WaffleCopper.signedBefore(doc).length))
+        WaffleCopper.toVerify(doc)))
       return "WaffleRules";
-    if(G.WaffleDesignQuery)return null;
+    // (The same for a rule that asks for the length of a net.)
+    if(G.WaffleDesignQuery)return !G.WaffleLength&&WaffleCopper.toVerify(doc)&&readsNetLength(doc,options?.defs,{...options,project})?"WaffleLength":null;
     const book=pourRules(doc,{...options,project}),lazy=G.WaffleLazy?.needsRuleQuery;
     const needs=lazy || G.WaffleRuleScopeDemand;
     const copper=book?.version===1?book:book?.list?{...book,list:book.list.filter(r=>copperRuleTypes.has(r.type))}:null;
@@ -10276,6 +10277,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(typeof globalThis.WaffleLazy?.need==="function"||typeof module==="undefined"||typeof require!=="function")return false;
     if(name==="WaffleRigidFlex")require("../pcb-stackup/rigid-flex.js");
     else if(name==="WaffleRules")require("../drc/rules.js");
+    else if(name==="WaffleLength")require("../pcb-routing/length-tuning.js");
     else require("../query/design-query.js");
     return !!globalThis[name];
   }
@@ -10294,6 +10296,12 @@ globalThis.WafflePolygonPour=(()=>{
       if(load)await load;
       else if(!loadCommonJSRules(name))throw Error(name==="WaffleRigidFlex"?NO_REGIONS:"The design rules' scope compiler is unavailable.");
     }
+  }
+  // Loads what the evidence of an earlier build on these boards is judged with, where nobody has asked for it yet.
+  async function evidenceReady(project,boards=project.documents){
+    for(const doc of boards)if(WaffleCopper.toVerify(doc))
+      try{await queryReady(doc,{project});await readMembers(doc,project);}
+      catch{/* silent: probe (without it the evidence does not count, and the pour is filled again) */}
   }
   function sourceMode(doc){
     const d=doc.pcbDrawing;
@@ -11819,7 +11827,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(options.solve===false)return pending(requested(active.map(p=>p.id)));
       throw Error("The copper rules need unavailable project members. No outputs were made.");
     }
-    if(report.reason==="WaffleRules"||report.reason==="WaffleDesignQuery"||report.reason==="WaffleRigidFlex"){
+    if(["WaffleRules","WaffleDesignQuery","WaffleLength","WaffleRigidFlex"].includes(report.reason)){
       if(options.solve===false)return pending(requested(active.map(p=>p.id)));
       if(report.reason==="WaffleRigidFlex")throw Error(NO_REGIONS+" No outputs were made.");
       throw Error(report.state==="pending"?"The design rules' scopes are still loading. Try the outputs again in a moment.":
@@ -12918,7 +12926,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,padMemo,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,awaitsMembers,readMembers,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
+    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,awaitsMembers,readMembers,evidenceReady,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

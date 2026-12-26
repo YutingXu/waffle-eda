@@ -545,7 +545,7 @@ globalThis.WaffleRevisionsUI = (() => {
   }
   // The copper of a revision that is opened is verified inside the edit (revision-store.js adopt), where nothing can be
   // waited for: what its signatures can need is loaded before. (Without it those pours are filled again.)
-  const copperReady = () => Promise.allSettled(["WaffleRules", "WaffleRigidFlex", "WaffleDesignQuery"].map(name => G.WaffleLazy.need(name)));
+  const copperReady = () => Promise.allSettled(["WaffleRules", "WaffleRigidFlex", "WaffleDesignQuery", "WaffleLength"].map(name => G.WaffleLazy.need(name)));
   // A new draft from the working design or from a revision (ref). An open draft is parked, with its edits.
   async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());

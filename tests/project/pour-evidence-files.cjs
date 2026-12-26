@@ -7,21 +7,14 @@ const assert = require("node:assert/strict");
 const path = require("node:path"), root = path.join(__dirname, "../.."), paths = require("../support/app-source-paths.cjs");
 require("../e2e/modules.cjs").load(root);
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "collab-crdt", "pour-manager", "command-broker",
-  "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author"])
+  "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author",
+  "project-history-summary", "format-2-git", "window-workspace"])
   require(paths.appFile(name + ".js"));
 require("../../mcp/folder-save.js");
 const {shelf, captureRestore} = require("./folder-drafts.cjs");
 const E = require("../support/earlier-copper.cjs"), F = WaffleFormat2, M = WaffleFormat2Model, P = WafflePolygonPour;
-const {boardOf, defsOf, covers} = E;
+const {boardOf, defsOf, covers, open, written} = E;
 
-// The files of a project as an earlier build wrote them: its evidence is of the project as read from them.
-function written(entry = "pcb", p = E.project()) {
-  const {manifestPath, files} = M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === entry).id});
-  const read = E.sign(open(new Map(files.map(m => [m.path, F.serialize(m.file)])), manifestPath)), rows = boardOf(read).items.filter(i => i.kind === "polygon");
-  const bytes = files.map(({path: name, file}) => [name, F.serialize(file.header.kind !== "pcb" ? file :
-    F.applyDelta(file, {put: rows.map(row => ({...file.get(row.id), copperBasis: row.copperBasis}))}).file)]);
-  return {manifestPath, files: new Map(bytes)};
-}
 // The project of these files with a parked Rev A, written while an earlier build had signed its copper, and an open Rev B.
 function revised(change = () => {}, given = E.project()) {
   const {manifestPath, files} = written("pcb", given), p = open(files, manifestPath);
@@ -31,13 +24,20 @@ function revised(change = () => {}, given = E.project()) {
   change(p);
   return p;
 }
-// The files of this project as this build writes them.
-const signedNow = p => new Map(M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === "schematic").id}).files.map(m => [m.path, F.serialize(m.file)]));
-function open(files, manifestPath) {
-  const p = M.projectOfFiles(files, manifestPath);
-  WaffleSignals.attach(p);
+// A project whose pours connect as its sheets ask.
+function asked() {
+  const p = E.project();
+  for (const row of boardOf(p).items) if (row.kind === "polygon") row.connectStyle = "auto";
+  P.apply(boardOf(p), defsOf(p), {project: p, reuse: false});
   return p;
 }
+function withSecondSheet(given) {
+  const p = structuredClone(given);
+  p.documents.push(Object.assign(structuredClone(p.documents.find(d => d.kind === "schematic")), {id: "second", name: "Second sheet"}));
+  return p;
+}
+// The files of this project as this build writes them.
+const signedNow = p => new Map(M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === "schematic").id}).files.map(m => [m.path, F.serialize(m.file)]));
 const boardFile = files => [...files.values()].map(bytes => M.parse(bytes)).find(file => file.header.kind === "pcb");
 const boardPath = files => [...files.keys()].find(name => name.endsWith(".wpcb"));
 const evidence = files => ["top", "bottom"].map(id => boardFile(files).get(id).copperBasis?.inputs.slice(0, 2) ?? null);
@@ -47,7 +47,7 @@ const inPlace = ({result, old, list, at}) => { if (!old) list.splice(at, 0, resu
 // The project in the editor's folder session. reads: how the host answers a read of files; more: the session's options.
 async function folder({files, manifestPath}, {reads, more = {}} = {}) {
   const storage = WaffleBrowserProject.create(manifestPath, files, {temporary: !more.draftStore, draftScope: "folder"}), engine = WaffleFolderProjectEngine.create();
-  const host = {...storage.host, ...(reads && {folderRead: async ask => reads(await storage.host.folderRead(ask))})};
+  const host = {...storage.host, folderLocalState: async () => true, ...(reads && {folderRead: async ask => reads(await storage.host.folderRead(ask))})};
   const session = await WaffleFolderProject.open(storage, {install: inPlace, ...more, host, workerFactory: () => ({run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}})});
   const id = [...M.manifest(M.parse(files.get(manifestPath))).members].find(m => m.kind === "pcb").id, S = {
     session, id, project: session.project, get doc() { return session.loadedDocument(id); },
@@ -179,17 +179,17 @@ const cases = {
     globalThis.WaffleUndoStore = inert;
   },
   async "the command that opens a draft loads first what its signatures read"() {
-    const {WaffleRules: rules, WaffleLazy: lazy, WaffleNavCommon: nav} = globalThis, said = [];
+    const {WaffleRules, WaffleLength, WaffleLazy: lazy, WaffleNavCommon: nav} = globalThis, late = {WaffleRules, WaffleLength}, said = [];
     let p = null;
     // The part of a page that this module installs itself with.
     globalThis.document = {createElement: () => ({}), querySelector: () => null, getElementById: () => null};
     globalThis.WaffleNavCommon = {...nav, ready: install => install({project: () => p, edit: run => { run(); }, info: text => said.push(text)})};
     try { require(paths.appFile("revisions-ui.js")); } finally { delete globalThis.document; globalThis.WaffleNavCommon = nav; }
     for (const take of [() => WaffleRevisionsUI.newFrom({}, "A"), () => WaffleRevisionsUI.switchDraft({}, "A")]) {
-      p = revised(p => { p.documents = p.documents.filter(d => d.kind !== "pcb"); });
-      globalThis.WaffleRules = undefined;
-      globalThis.WaffleLazy = {...lazy, need: async names => { if ([names].flat().includes("WaffleRules")) globalThis.WaffleRules = rules; }};
-      try { assert.ok(await take(), said.at(-1)); } finally { Object.assign(globalThis, {WaffleRules: rules, WaffleLazy: lazy}); }
+      p = revised(p => { p.documents = p.documents.filter(d => d.kind !== "pcb"); }, E.longNets());
+      globalThis.WaffleRules = globalThis.WaffleLength = undefined;
+      globalThis.WaffleLazy = {...lazy, need: async name => { if (name in late) globalThis[name] = late[name]; }};
+      try { assert.ok(await take(), said.at(-1)); } finally { Object.assign(globalThis, late, {WaffleLazy: lazy}); }
       assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
       assert.deepEqual(evidence(signedNow(p)), ["5:", "5:"]);
     }
@@ -237,12 +237,7 @@ const cases = {
     }
   },
   async "a sheet that arrives and is not read when the board is saved"() {
-    const p = E.project();
-    for (const row of boardOf(p).items) if (row.kind === "polygon") row.connectStyle = "auto";
-    P.apply(boardOf(p), defsOf(p), {project: p, reuse: false});
-    const given = written("schematic", p), more = structuredClone(p), sheet = structuredClone(more.documents.find(d => d.kind === "schematic"));
-    more.documents.push(Object.assign(sheet, {id: "second", name: "Second sheet"}));
-    const wider = written("schematic", more).files, S = await (await folder(given)).load(), at = () => P.inspectCopper(S.doc, S.defs, {project: S.project});
+    const p = asked(), given = written("schematic", p), wider = written("schematic", withSecondSheet(p)).files, S = await (await folder(given)).load(), at = () => P.inspectCopper(S.doc, S.defs, {project: S.project});
     let revision = 1;
     S.defs = defsOf(S.project);
     globalThis.WaffleNavHost = {project: () => S.project, doc: () => S.doc, defs: () => S.defs, revision: () => revision, on() {}, onEdit() {}, info() {}, derive(fn) { fn(); }, edit(fn) { fn(); }, folderProject: () => S.session};
@@ -255,6 +250,58 @@ const cases = {
       assert.equal(S.session.completeFor("erc"), false);
       assert.deepEqual(evidence(await S.save()), ["5:", "5:"]);
     } finally { P.live.reset(); delete globalThis.WaffleNavHost; }
+  },
+  async "a second window that shows a board the main window never looked at"() {
+    const [main, second] = [1, 2].map(n => "00000000-0000-4000-8000-00000000000" + n), kept = {...globalThis};
+    for (const late of [false, true]) {
+      const S = await folder(written("schematic", late ? withSecondSheet(asked()) : E.project()), {more: {draftStore: shelf()}});
+      await S.library();
+      const sheet = S.project.documents.find(d => d.kind === "schematic").id;
+      Object.assign(globalThis, {WafflePrefs: {get: () => true}, WaffleLazy: {need: async name => globalThis[name] = kept[name]},
+        WaffleHost: {async workspaceWindow({operation}) { return operation !== "describe" || {writer: true, project: S.project.id, window: main, tab: sheet}; }},
+        WaffleNavHost: {project: () => S.project, folderProject: () => S.session, authoredRevision: () => 1, afterWorkspaceGesture: run => run(), on() {}, onEdit() {}, currentId: () => sheet, info() {}}});
+      if (late) globalThis.WaffleRules = globalThis.WafflePolygonPour = undefined;
+      try {
+        await S.session.setView({projectWindows: {version: WaffleWindowWorkspace.version, project: S.project.id, owner: main, current: {focused: main, windows: [{id: main, tabs: [sheet], active: sheet}, {id: second, tabs: [S.id], active: S.id}]}, saved: []}}, {strict: true});
+        delete require.cache[paths.appFile("project-window-client.js")];
+        require(paths.appFile("project-window-client.js"));
+        await WaffleProjectWindowClient.discardPending();
+        const {project} = JSON.parse(JSON.stringify(await WaffleProjectWindowClient.serve({operation: "snapshot", from: second, value: {document: S.id}})));
+        WaffleSignals.attach(project);
+        assert.deepEqual(P.stale(boardOf(project), defsOf(project), {project}), [], "the second window has it as current");
+      } finally { Object.assign(globalThis, {WaffleRules: kept.WaffleRules, WafflePolygonPour: P}); for (const name of ["WafflePrefs", "WaffleLazy", "WaffleHost", "WaffleNavHost"]) delete globalThis[name]; }
+      // An edit made there arrives here as any other.
+      S.grid(.5);
+      assert.deepEqual(evidence(await S.save()), ["5:", "5:"]);
+    }
+  },
+  async "a commit opened as a copy"() {
+    const {files, manifestPath} = written("pcb", E.longNets()), {createHash} = require("node:crypto"), blobs = {}, objects = {}, {WaffleLength: length} = globalThis;
+    for (const [name, bytes] of files) { blobs[name] = createHash("sha1").update(bytes).digest("hex"); objects[blobs[name]] = Buffer.from(bytes).toString("base64"); }
+    const read = async () => structuredClone((await WaffleFormat2Git.run({project: "c1", bundle: {revisions: [{revision: "c1", blob: blobs[manifestPath], manifest: manifestPath, files: blobs}], objects}})).value.project);
+    globalThis.document = {currentScript: null, baseURI: "https://waffle.test/"};
+    try { require(paths.appFile("git-picker.js")); } finally { delete globalThis.document; }
+    // The measuring of nets is not loaded yet, or cannot be.
+    for (const [edited, offline] of [[false, false], [true, false], [false, true]]) {
+      let shown = null;
+      globalThis.WaffleLength = undefined;
+      globalThis.WaffleLazy = {need: async name => name !== "WaffleLength" ? globalThis[name] : offline ? assert.fail("offline") : globalThis.WaffleLength = length};
+      try { assert.equal(await WaffleGit.openPrivateCopy({replaceProject: async p => { shown = p; return true; }}, await read(), "c1"), true); }
+      finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
+      WaffleSignals.attach(shown);
+      if (edited) Object.assign(shown.library.find(d => d.id === "land").footprint.pads[0], {x: 5, y: 5});
+      assert.deepEqual(P.stale(boardOf(shown), defsOf(shown), {project: shown}), edited || offline ? ["top", "bottom"] : [], edited ? "edited before anything showed the board" : offline ? "nothing tells whether it was edited since" : "as the commit has it");
+    }
+  },
+  async "a script under Node, which loads what it needs itself"() {
+    const {files, manifestPath} = written("pcb", E.longNets()), p = open(files, manifestPath), {WaffleLength: length} = globalThis;
+    p.documents.forEach(WaffleCopper.reads);
+    globalThis.WaffleLength = undefined;
+    delete require.cache[paths.appFile("length-tuning.js")];
+    try {
+      await P.evidenceReady(p);
+      assert.equal(P.inspectCopper(boardOf(p), defsOf(p), {project: p}).state, "current");
+    } finally { globalThis.WaffleLength = length; }
   },
   async "a board new to the folder"() {
     const given = written(), S = await (await folder(given)).load(), back = open(given.files, given.manifestPath), owner = Object.assign(boardOf(back), {id: "other", name: "Other board"});

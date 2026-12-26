@@ -4,7 +4,7 @@
 // pad read as current. Such evidence counts once, on a board as its file has it (settleSteps).
 const assert = require("node:assert/strict");
 for (const name of ["model", "undo-store", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup",
-  "net-intent", "signals", "rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "land-contours", "design-query-record", "design-query-parser", "query-fields", "design-query", "project-session", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
+  "net-intent", "signals", "rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "land-contours", "design-query-record", "design-query-parser", "query-fields", "design-query", "length-tuning", "project-session", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const E = require("../support/earlier-copper.cjs"), P = WafflePolygonPour, U = WaffleUndoStore, {boardOf, defsOf, covers} = E;
 const stale = p => P.stale(boardOf(p), defsOf(p), {project: p}), find = (p, id) => boardOf(p).items.find(row => row.id === id);
@@ -30,6 +30,13 @@ function editor(p, more = {}) {
   return {host: WaffleNavHost, moved, close() { P.live.reset(); delete globalThis.WaffleNavHost; }};
 }
 const query = (id, source, more) => ({...WaffleRules.create().list.find(rule => rule.type === "clearance"), id, name: id, enabled: true, priority: 1, scope: {languageVersion: 1, source}, scope2: {languageVersion: 1, source: "object"}, ...more});
+// Its clearance is that of nets of some length, or of the pins of one part.
+function ruled(source, version = 5) {
+  const p = E.project();
+  p.rules = {version: 3, units: "mm", list: [query("Scoped", source, {gap: .8})]};
+  P.apply(boardOf(p), defsOf(p), {project: p, reuse: false}); E.sign(p, version); WaffleCopper.reads(boardOf(p)); U.reset(); U.mark(p);
+  return p;
+}
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
@@ -77,6 +84,10 @@ test("the signatures of each version are read as they were written", () => {
   assert.deepEqual(words(flexible, 6), {first: "6:9876df1ee2dabc72", top: "6:a78041398bb39690", bottom: "6:15241b2fb6490e32"});
   assert.deepEqual(words(flexible, 5), {first: "5:28ff8ab2410ea458", top: "5:cb54c5adf34fffa1", bottom: "5:9f6a010c7acb5f3c"});
   assert.deepEqual(words(flexible, 4), {first: "4:1ba0105ef2caa198", top: "4:d91d4ee7bbb5f98b", bottom: "4:56c2b65ae807de34"});
+  // A rule for one pin: from version 5 on such a signature says at its end that it holds each row's own answers.
+  const scoped = ruled('pad where component.designator = "U1" and pin.number = "1"');
+  assert.deepEqual(words(scoped, 5), {top: "5:d3bcc85856cf5238r", bottom: "5:69c80db77f1fe9a1r"});
+  assert.deepEqual(words(scoped, 4), {top: "4:26e786bba23f3363", bottom: "4:7ec677989988f4c6"});
 });
 
 test("copper of an earlier build is current as read, and stays so by the signature of that moment", () => {
@@ -194,6 +205,19 @@ test("nothing is decided inside an edit, on a view, or before the library is rea
   }
 });
 
+test("nothing is decided between an edit and its record", () => {
+  // The undo store records an edit when the page is idle.
+  for (const named of [true, false]) {
+    const p = opened(5), d = boardOf(p), t = find(p, "track");
+    t.points = mirror(t.points);
+    U.touch(p, ...named ? [{doc: d, items: [t]}] : []);
+    assert.deepEqual(stale(p), ["top", "bottom"], named ? "the edit names the track" : "the edit names nothing");
+    assert.equal(d.pcbDrawing.pourSignatures, undefined);
+    assert.ok(covers(d, "Top", 0, 12), "the track lies in the copper");
+    U.reset();
+  }
+});
+
 test("nothing is decided before the modules that a signature reads are loaded", () => {
   for (const [name, make] of [["WaffleRules", E.project], ["WaffleProjectRules", E.project], ["WaffleRigidFlex", E.flexible]]) {
     const p = make(), d = boardOf(p), module = globalThis[name];
@@ -207,6 +231,48 @@ test("nothing is decided before the modules that a signature reads are loaded", 
     } finally { globalThis[name] = module; }
     assert.deepEqual(stale(p), [], name + " came later");
   }
+  // The measuring of nets, where a rule asks for their length.
+  const {WaffleLength: length} = globalThis;
+  for (const [source, reads] of [["net where length > 14 mm", true], ["net where length > 100 mm", true], ['object.net = "S"', false]]) for (const version of [4, 5]) {
+    const p = ruled(source, version), d = boardOf(p), look = () => P.inspectCopper(d, defsOf(p), {project: p});
+    globalThis.WaffleLength = undefined;
+    globalThis.WaffleLazy = {need: async name => { globalThis[name] = length; }};
+    try {
+      const {state, reason} = look();
+      assert.deepEqual([state, reason], reads ? ["pending", "WaffleLength"] : ["current", null], source);
+      assert.equal(WaffleCopper.isRead(d), reads);
+      assert.throws(() => reads ? P.outputCopper(d, defsOf(p), {project: p}) : assert.fail("still loading"), /still loading/);
+    } finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
+    assert.deepEqual(look().stale, [], source);
+  }
+  // Only evidence that still counts waits for it: not that of an edited board, and not a pour of this version.
+  for (const change of [WaffleCopper.edited, (d, p) => { P.apply(d, defsOf(p), {project: p, reuse: false}); WaffleCopper.reads(d); }]) {
+    const p = ruled("net where length > 14 mm"), d = boardOf(p);
+    change(d, p);
+    globalThis.WaffleLength = undefined;
+    try { assert.notEqual(P.inspectCopper(d, defsOf(p), {project: p}).reason, "WaffleLength"); } finally { globalThis.WaffleLength = length; }
+  }
+});
+
+test("what the evidence is judged with is loaded before a copy is made", async () => {
+  const p = ruled("net where length > 14 mm"), {WaffleLength: length} = globalThis, asked = [];
+  globalThis.WaffleLength = undefined;
+  globalThis.WaffleLazy = {need: async name => { asked.push(name); globalThis[name] = length; }};
+  try {
+    await P.evidenceReady(p);
+    WaffleCopper.look(p, P);
+    await P.evidenceReady(p);
+  } finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
+  assert.deepEqual(asked, ["WaffleLength"]);
+  const copy = JSON.parse(JSON.stringify(p));
+  assert.deepEqual(stale(copy), []);
+  // One that cannot be loaded leaves the evidence open, and a copy without it.
+  const q = ruled("net where length > 14 mm");
+  globalThis.WaffleLength = undefined;
+  globalThis.WaffleLazy = {need: async () => { throw Error("offline"); }};
+  try { await P.evidenceReady(q); WaffleCopper.look(q, P); } finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
+  assert.ok(WaffleCopper.isRead(boardOf(q)));
+  assert.equal(boardOf(q).pcbDrawing.pourSignatures, undefined);
 });
 
 test("nothing is decided while a track is in the hand", () => {
@@ -325,6 +391,14 @@ test("Repour All fills copper known only by an earlier build's evidence, and say
   repour();
   assert.deepEqual(said, SAID);
   assert.deepEqual(stale(p), []);
+});
+
+test("Repour All leaves a shelved pour and its evidence, and is up to date after it", () => {
+  const p = opened(5), d = boardOf(p), said = [];
+  find(p, "bottom").shelved = true; U.reset(); U.mark(p);
+  for (let k = 0; k < 2; k++) P.repour(d, defsOf(p), {project: p}, fn => { fn(); U.record(p); }, text => said.push(text));
+  assert.deepEqual(said, [SAID[0].replace("2", "1"), SAID[1]]);
+  assert.deepEqual(E.inputs(d), ["6:", "5:"]);
 });
 
 test("so does Repour All in the editor", async () => {

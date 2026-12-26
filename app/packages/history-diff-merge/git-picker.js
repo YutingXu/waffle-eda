@@ -133,6 +133,13 @@ globalThis.WaffleGit = (() => {
   // After a verified read, open that historical project as a dirty unsaved copy.
   async function openPrivateCopy(host, project, revision, current) {
     project.name = String(project.name || "Untitled") + " (" + short(revision) + ")";
+    // The project is as the commit's files have it. Copper that an earlier build signed is judged now: nothing tells of
+    // the edits of a copy that has no folder.
+    const {WaffleCopper} = G;
+    project.documents.forEach(WaffleCopper.reads);
+    const engine = project.documents.some(WaffleCopper.toVerify) ? await G.WaffleLazy.need("WafflePolygonPour") : null;
+    await engine?.evidenceReady(project);
+    WaffleCopper.lastLook(project, engine);
     return host.replaceProject(project, {copy: true, dirty: true, current});
   }
   // {project, label, spec}. host: WaffleNavHost (for the working design).

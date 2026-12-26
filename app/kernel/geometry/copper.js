@@ -161,15 +161,16 @@ globalThis.WaffleCopper = (() => {
   const reads = doc => { unedited.add(doc); }, edited = doc => { unedited.delete(doc); }, isRead = doc => unedited.has(doc);
   // Whether such evidence can still be answered for: it was, or nothing has changed since.
   const answers = doc => isRead(doc) || !!doc.pcbDrawing?.pourSignatures;
-  // The boards of a project that is about to be edited, or taken into another one: what an earlier build signed on them is
-  // answered for now, or never. engine: the pour engine, where it is loaded.
-  function lastLook(project, engine) {
+  // Whether a board has such evidence that still counts and that nobody has asked for.
+  const toVerify = doc => isRead(doc) && signedBefore(doc).length > 0;
+  // Asks for it on these boards, as of a project that is about to be copied: a copy cannot say that it is as the file has
+  // it. engine: the pour engine, where it is loaded (evidenceReady loads what it reads).
+  function look(project, engine, boards = project.documents) {
     let defs;
-    for (const doc of project.documents) {
-      if (engine && isRead(doc) && signedBefore(doc).length) engine.inspectCopper(doc, defs ??= new Map(project.library.map(d => [d.id, d])), {project});
-      edited(doc);
-    }
+    if (engine) for (const doc of boards) if (toVerify(doc)) engine.inspectCopper(doc, defs ??= new Map(project.library.map(d => [d.id, d])), {project});
   }
+  // The same for a project that is about to be edited, or taken into another one: it is answered for now, or never.
+  function lastLook(project, engine) { look(project, engine); project.documents.forEach(edited); }
   // The signatures a board has now, as the fields of its drawing. null: none.
   const evidence = ({pcbDrawing: d}) => d?.pourSignatures ? {pourSignatures: {...d.pourSignatures}, pourSignatureVersion: d.pourSignatureVersion} : null;
   // The pours whose evidence of an earlier build a file must not keep: their copper is not current on the board now. (A
@@ -186,6 +187,6 @@ globalThis.WaffleCopper = (() => {
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, answers, lastLook, evidence, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, answers, toVerify, look, lastLook, evidence, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

@@ -43,12 +43,33 @@ function flexible() {
   WafflePolygonPour.apply(doc, defsOf(p), {project: p, reuse: false});
   return p;
 }
+// The same with a clearance rule for nets of some length.
+function longNets() {
+  const p = project(), rules = WaffleRules.create(), query = source => ({languageVersion: 1, source});
+  WaffleProjectRules.store(p, boardOf(p), {...rules, list: [...rules.list, {...rules.list.find(rule => rule.type === "clearance"), id: "long", name: "Long", enabled: true, priority: 1,
+    scope: query("net where length > 14 mm"), scope2: query("object"), gap: .8}]});
+  WafflePolygonPour.apply(boardOf(p), defsOf(p), {project: p, reuse: false});
+  return p;
+}
 // The evidence as that build wrote it. A file holds nothing else of it.
 function sign(p, signatureVersion = 5) {
   const doc = boardOf(p), words = WafflePolygonPour.polygonSignatures(doc, defsOf(p), {project: p, signatureVersion});
   for (const row of doc.items) if (row.kind === "polygon") row.copperBasis = {...row.copperBasis, inputs: words[row.id]};
   delete doc.pcbDrawing.pourSignatures;
   delete doc.pcbDrawing.pourSignatureVersion;
+  return p;
+}
+// The files of a project as an earlier build wrote them: its evidence is of the project as read from them.
+function written(entry = "pcb", p = project()) {
+  const {manifestPath, files} = WaffleFormat2Model.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === entry).id});
+  const read = sign(open(new Map(files.map(m => [m.path, WaffleFormat2.serialize(m.file)])), manifestPath)), rows = boardOf(read).items.filter(i => i.kind === "polygon");
+  const bytes = files.map(({path: name, file}) => [name, WaffleFormat2.serialize(file.header.kind !== "pcb" ? file :
+    WaffleFormat2.applyDelta(file, {put: rows.map(row => ({...file.get(row.id), copperBasis: row.copperBasis}))}).file)]);
+  return {manifestPath, files: new Map(bytes)};
+}
+function open(files, manifestPath) {
+  const p = WaffleFormat2Model.projectOfFiles(files, manifestPath);
+  WaffleSignals.attach(p);
   return p;
 }
 const inputs = doc => doc.items.filter(row => row.kind === "polygon").map(row => row.copperBasis?.inputs?.slice(0, 2) ?? null);
@@ -60,4 +81,4 @@ function covers(doc, layer, x, y) {
       if ((g[i + 1] > y) !== (g[j + 1] > y) && x < g[i] + (y - g[i + 1]) * (g[j] - g[i]) / (g[j + 1] - g[i + 1])) inside = !inside;
   return inside;
 }
-module.exports = {rect, boardOf, defsOf, project, crowded, flexible, sign, inputs, covers};
+module.exports = {rect, boardOf, defsOf, project, crowded, flexible, longNets, sign, written, open, inputs, covers};
