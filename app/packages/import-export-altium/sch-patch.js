@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
+if (!globalThis.WaffleAltiumNetCase) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("net-case.js"); else if (typeof require === "function") require("./net-case.js"); }
 
 // SchDoc records are length-prefixed. Treat the payload as bytes, including its
 // original field casing, repeated separators, encodings and trailing NULs.
@@ -746,37 +747,11 @@ globalThis.WaffleSchPatch = (() => {
     if(!same(connections(doc,defs),connections(reopened,reopenedDefs)))
       throw Error("After these edits Altium would connect a port at its other end, or a wire to a pin close to it, and so change the nets. Undo the last move of a wire or part, or export as KiCad / Save as Waffle project.");
   }
-  // The nets of this sheet, and those on the project's other Altium sheets, that Altium joins and Waffle does not
-  // because their names differ only in letter case: a list of the names of each. The nets are those that meet once
-  // every name is in capitals, so scopes, buses and hierarchy count as they do elsewhere.
-  function caseJoins(doc,library,project) {
-    const altium=d=>d.kind==="schematic" && (d.id===doc.id || /\.schdoc$/i.test(d.sourceName||"")),up=s=>typeof s==="string"?s.toUpperCase():s;
-    const docs=(project?.documents||[]).map(d=>d.id===doc.id?doc:d),model={...project,documents:docs.includes(doc)?docs:[...docs,doc],library};
-    const sheets=model.documents.filter(altium),defs=new Map(library.map(d=>[d.id,d])),spelled=new Map();
-    const own=d=>d.items.flatMap(i=>Waffle.isNetTag(i)?[i.text]:i.entries?i.entries.map(e=>e.name):i.kind==="part"?(defs.get(i.def)?.symbol?.pins||[]).map(Waffle.implicitPowerNet):[]);
-    const members=n=>n?globalThis.WaffleSchObjects.busMembers(n):[];
-    for(const d of sheets)for(const n of new Set(own(d)))for(const m of members(n)){const k=up(m);if(!spelled.has(k))spelled.set(k,new Set());spelled.get(k).add(m);}
-    if(!own(doc).some(n=>members(n).some(m=>spelled.get(up(m)).size>1)))return [];
-    const capital={...model,
-      documents:model.documents.map(d=>!altium(d)?d:{...d,items:d.items.map(i=>Waffle.isNetTag(i)?{...i,text:up(i.text)}:i.entries?{...i,entries:i.entries.map(e=>({...e,name:up(e.name)}))}:i)}),
-      library:library.map(d=>!d.symbol?.pins?.some(Waffle.implicitPowerNet)?d:{...d,symbol:{...d.symbol,pins:d.symbol.pins.map(p=>Waffle.implicitPowerNet(p)?{...p,connectTo:up(Waffle.implicitPowerNet(p))}:p)}})};
-    const now=WaffleHierarchy.compile(model),then=WaffleHierarchy.compile(capital),met=new Map(),here=new Set();
-    for(const [id,a] of now.byInstance){
-      const b=then.byInstance.get(id),mine=a.instance.doc.id===doc.id;
-      for(const map of ["byPin","byWire","byTag"])for(const [k,n] of a[map]){
-        const to=b?.[map].get(k);
-        if(!n||!to)continue;
-        if(!met.has(to))met.set(to,new Set());
-        met.get(to).add(n);if(mine)here.add(to);
-      }
-    }
-    return [...met].filter(([to,names])=>names.size>1&&here.has(to)).map(([,names])=>[...names].sort());
-  }
   // Refuses a copy in which edits made Altium join two nets by letter case; what the original has so is a note.
   function checkCase(doc,defs,before,project) {
-    const library=[...new Map(defs.map(d=>[d.id,d])).values()],joins=caseJoins(doc,library,project);
+    const library=[...new Map(defs.map(d=>[d.id,d])).values()],joins=WaffleAltiumNetCase.joins(doc,library,project);
     if(!joins.length)return [];
-    const known=caseJoins(before,library,project),list=l=>l.slice(0,10).map(n=>n.join(" and ")).join("; ")+(l.length>10?"; and "+(l.length-10)+" more":"");
+    const known=WaffleAltiumNetCase.joins(before,library,project),list=l=>l.slice(0,10).map(n=>n.join(" and ")).join("; ")+(l.length>10?"; and "+(l.length-10)+" more":"");
     const added=joins.filter(names=>!known.some(k=>names.every(n=>k.includes(n))));
     if(added.length)throw Error("Altium does not tell capital from small letters in net names, so it would join these nets of the copy: "+list(added)+". Rename one of each, or export as KiCad / Save as Waffle project.");
     return ["Altium joins nets whose names differ only in letter case, in the original as in the copy: "+list(joins)+"."];

@@ -1017,3 +1017,50 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(pair.includes("|M0=" + nets[0] + "|M1=" + nets[1] + "|"), pair);
   assert.ok(file.diagnostics.some(n => n.includes('"A|B" as "' + nets[0] + '"')));
 }
+
+// Altium does not tell capital from small letters in net names. Two nets that differ only there stay two in a new file:
+// one gets another name, the same on the sheets and the board. Names that must stay as they are are named in the notes.
+{
+  const p = A.project("Case"), [top, board] = p.documents, child = {...structuredClone(top), id: "child", name: "Child", items: []};
+  const pin = (id, x, y, ref) => ({id, kind: "part", def: "tp", ref, x, y, angle: 0});
+  p.library = [{id: "tp", name: "TP", prefix: "TP", symbol: {shapes: [], pins: [{x: 0, y: 0, name: "1", number: "1"}]}}];
+  const wire = (id, y, text, extra = {}) => [{id: id + "w", kind: "wire", points: [[0, y], [20, y]]}, {id: id + "n", kind: "netlabel", x: 5, y, text, ...extra}, pin(id + "p", 0, y, id)];
+  top.items = [...wire("TP1", 0, "RST"), ...wire("TP2", 10, "rst"), ...wire("TP3", 20, "Clk"), ...wire("TP4", 30, "Clk"),
+    {id: "s", kind: "sheetsymbol", name: "S", file: "Child.SchDoc", x: 20, y: 0, w: 20, h: 30, entries: [{id: "e", name: "rst", side: "left", offset: 10}]}];
+  child.items = [...wire("TP5", 0, "rst", {kind: "port", io: "input"}), ...wire("TP6", 10, "Local")];
+  board.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  board.items = ["RST", "rst", "Clk"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]}));
+  p.documents = [top, child, board];
+  const rules = R.create(), rule = (name, scope) => ({...rules.list.find(r => r.type === "width"), id: name, name, priority: 1, scope});
+  rules.netClasses = {Reset: ["RST", "rst"]};
+  rules.list.push(rule("One", WaffleDesignQueryRecord.selector("net", "rst")));
+  R.store(board, p, rules);
+  p.rules.list.push({id: "scope", type: "ercNetScope", scope: {languageVersion: 1, source: "object"}, netScope: "hierarchical"});
+  board.sourceRules = ["RECORD=Rule|RULEKIND=PlaneClearance|NAME=Kept|SCOPE1EXPRESSION=InNet('rst')|SCOPE2EXPRESSION=All|PRIORITY=1"];
+  const before = JSON.stringify(p), lines = (f, type) => f.content.split("\r\n").filter(l => l.startsWith("|RECORD=" + type + "|")), value = (l, key) => new RegExp("\\|" + key + "=([^|]*)").exec(l)?.[1];
+  const files = X.exportProject(p), [, sheet, sub, pcb] = files.files, names = (f, type, key = "TEXT") => lines(f, type).map(l => value(l, key));
+  assert.equal(JSON.stringify(p), before, "the project keeps its names");
+  assert.deepEqual([names(sheet, 25), names(sheet, 16, "NAME"), names(sub, 18, "NAME"), names(sub, 25)], [["RST", "rst_2", "Clk", "Clk"], ["rst_2"], ["rst_2"], ["Local"]]);
+  assert.deepEqual(names(pcb, "Net", "NAME"), ["Clk", "RST", "rst_2"]);
+  assert.match(pcb.content, /RECORD=Class\|NAME=Reset\|[^\r]*\|M0=RST\|M1=rst_2\|/);
+  // A rule keeps the nets it named. Altium's own rule named both.
+  const scope = name => value(lines(pcb, "DXPRule").find(l => value(l, "NAME") === name), "SCOPE1EXPRESSION");
+  assert.deepEqual(["One", "Kept"].map(scope), ["InNet('rst_2')", "(InNet('RST') Or InNet('rst_2'))"]);
+  for (const d of p.documents) assert.ok(files.diagnostics.some(n => n.startsWith(d.name + ": ") && n.includes('"rst" as "rst_2"')), files.diagnostics.join("\n"));
+  // A sheet or a board alone gets the names it has in the whole project.
+  assert.deepEqual([X.exportSchematic(p, child).content, X.exportBoard(p, board).content], [sub.content, pcb.content]);
+
+  // The members of a bus keep their names, so the other net gets one; two buses cannot be told apart.
+  top.items = [...wire("TP1", 0, "D0"), ...wire("TP2", 10, "d0"), {id: "b", kind: "bus", points: [[0, 40], [20, 40]]}, {id: "bn", kind: "netlabel", x: 5, y: 40, text: "d[0..1]"}];
+  p.documents = [top];
+  let out = X.exportSchematic(p, top);
+  assert.deepEqual(names(out, 25), ["D0_2", "d0", "d[0..1]"]);
+  top.items.push({id: "c", kind: "bus", points: [[0, 50], [20, 50]]}, {id: "cn", kind: "netlabel", x: 5, y: 50, text: "D[0..1]"});
+  out = X.exportSchematic(p, top);
+  assert.deepEqual(names(out, 25), ["D0", "d0", "d[0..1]", "D[0..1]"]);
+  assert.ok(out.diagnostics.some(n => /joins/.test(n) && n.includes("D0 and d0")), out.diagnostics.join("\n"));
+  // Names of one net, and of nets that Altium keeps apart too, stay as they are.
+  top.items = [...wire("TP1", 0, "RST"), {id: "x", kind: "netlabel", x: 10, y: 0, text: "rst"}]; child.items = wire("TP2", 0, "Rst");
+  p.documents = [top, child];
+  assert.deepEqual([X.exportSchematic(p, top), X.exportSchematic(p, child)].map(f => [names(f, 25), f.diagnostics.filter(n => /capital/.test(n))]), [[["RST", "rst"], []], [["Rst"], []]]);
+}
