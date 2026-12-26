@@ -1810,7 +1810,7 @@ globalThis.WafflePCB = (() => {
     }
     if (counts.step || counts.extruded || counts.unsupported) doc.bodyModelVersion = 1;
     if (used.size) doc.bodyModels = [...used.values()];
-    if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + " STEP references).");
+    if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + (counts.step === 1 ? " STEP reference)." : " STEP references)."));
     if (counts.missing) notes.push(counts.missing + " STEP body reference(s) need a matching project model.");
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
