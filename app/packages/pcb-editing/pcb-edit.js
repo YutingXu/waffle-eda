@@ -977,10 +977,6 @@ globalThis.WafflePCBEdit = (() => {
       const key = JSON.stringify([docKind, f, CC ? [CC.filterValue?.(), CC.names?.(ctx.doc(), ctx.project())] : null, globalThis.WaffleI18n?.locale?.() ?? null]);
       // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
       if (filterBuilt?.key === key && filterBuilt.doc.deref() === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
-      const changed = () => {
-        ctx.pruneSelection?.();
-        ctx.inspect();
-      };
       const section = el("section", null, "inspect-section pcb-edit-filter-section");
       section.dataset.collapseKey = "Selection Filter";
       const header = el("div", null, "inspect-section-heading");
@@ -992,7 +988,7 @@ globalThis.WafflePCBEdit = (() => {
         // Click toggles one kind; Alt/Option-click selects only that kind (Altium's "solo").
         const b = button(label, e => {
           if (e?.altKey) for (const [o] of kinds) setFilter(o, o === k, docKind); else setFilter(k, !f[k], docKind);
-          changed();
+          ctx.selectionFiltered();
         }, "ui-chip");
         b.dataset.selectionKind = k;
         b.setAttribute("aria-pressed", String(f[k])); b.title = (f[k] ? "Exclude " : "Include ") + label.toLowerCase() + " (Alt-click: only " + label.toLowerCase() + ")";
@@ -1002,12 +998,12 @@ globalThis.WafflePCBEdit = (() => {
       const all = WaffleUI.nativeButton("Select all", () => {
         if (count === kinds.length) return;
         for (const [k] of kinds) if (!f[k]) setFilter(k, true, docKind);
-        changed();
+        ctx.selectionFiltered();
       }, "selection-filter-all", null, {variant: "quiet", size: "sm"});
       all.dataset.selectionKind = "all";
       header.append(head, all);
       section.append(header, bar);
-      if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);
+      if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, ctx.selectionFiltered);
       panel.append(section);
       filterBuilt = {key, doc: new WeakRef(ctx.doc()), section};
     }
@@ -1092,7 +1088,7 @@ globalThis.WafflePCBEdit = (() => {
       return false;
     }
     snapChanged = () => { syncSnapButton(); ctx.syncChecks?.(); properties?.snapChanged(); };
-    filterStore = ctx.shared?.(FILTER_KEY, {read: readFilters, text: () => JSON.stringify(filters), changed: () => { ctx.pruneSelection?.(); ctx.inspect(); }});
+    filterStore = ctx.shared?.(FILTER_KEY, {read: readFilters, text: () => JSON.stringify(filters), changed: () => ctx.selectionFiltered()});
     snapStore = ctx.shared?.(SNAP_KEY, {read: readSnap, text: () => JSON.stringify(snapPrefs), changed: snapChanged});
     filterStore?.sync(); snapStore?.sync();
     syncSnapButton();
