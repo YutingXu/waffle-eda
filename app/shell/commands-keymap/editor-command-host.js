@@ -140,11 +140,6 @@
   const surfaceRuns = {
     "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(() => L.need("WaffleMacrosUI")).then(ui => ui.stopRecording())
   };
-  // A command, and its action by the same name: a detached window hands an action over (editor.js handOver).
-  function register(spec) {
-    G.WaffleNavCommon?.ready?.(host => host.registerAction?.(spec.id, spec.run));
-    return G.WaffleKeymap.registerCommand({...spec, action:spec.id});
-  }
   function sync(feature) {
     intelSurfaces(feature);
     if (feature === "slides" || feature === "savedViews") syncViewsPanel();
@@ -159,12 +154,13 @@
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
       const id = key(feature) + "." + spec.id, acts = actsAlone(feature, spec);
-      handles.push(register({id, title:spec.title, category:descriptor.title, palette:acts, run() {
+      handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
+        palette:acts, run(args = {}) {
         if (!enabled(feature)) return;
         const host = G.WaffleNavHost, say = message => {if (message) host?.info(message);};
         if (!acts) return say(B.argumentSchema(spec).required?.length ? "This command requires arguments."
           : spec.title + " runs from its panel, a macro or an MCP client, not from a key.");
-        (surfaceRuns[id]?.() ?? B.run(id, {}, {mode:"write", grant:writeGrant}).then(({result, exported}) =>
+        (surfaceRuns[id]?.() ?? B.run(id, args, {mode:"write", grant:writeGrant}).then(({result, exported}) =>
           say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported)))).catch(error => host?.info(error.message));
       }}));
     }
@@ -178,7 +174,7 @@
     "butter.savedViews.panel": m => m.toggle("views"),
     "butter.savedViews.capture-current": (m, current) => m.open("views").then(() => current() && m.captureView()),
     "butter.slides.panel": m => m.toggle("slides"),
-    "butter.slides.present": (m, current) => m.open("slides").then(() => current() && m.presentSlides()),
+    "butter.slides.present": (m, current, from) => m.open("slides").then(() => current() && m.presentSlides(from)),
     "butter.datasheets.reader": m => m.toggle(),
     "butter.datasheets.open-pdf": m => m.choose()
   };
@@ -188,12 +184,13 @@
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
-      const run = () => {
+      const run = chosen => {
         if (!enabled(feature)) return;
         const current = G.WaffleProjectSession.capture(G.WaffleNavHost, {document:true});
-        L.need(action.module).then(m => current() && handle(m, current)).catch(error => G.WaffleNavHost?.info(error.message));
+        L.need(action.module).then(m => current() && handle(m, current, chosen)).catch(error => G.WaffleNavHost?.info(error.message));
       };
-      handles.push(register({id, title:action.title, category:title, run}));
+      G.WaffleNavCommon?.ready?.(host => host.registerAction?.(id, run));
+      handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));
     }
   }
 

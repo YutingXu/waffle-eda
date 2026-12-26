@@ -577,7 +577,7 @@ globalThis.WaffleKeymap = (() => {
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
     const when=contextOf(focus&&"focus == "+focus,spec.when),action=spec.action??spec.id,own=typeof spec.run==="function"?spec.run:null;
     // A command that runs itself never reaches the editor's action switch, so it asks the main window here.
-    const run=own&&wholeProject(action,"main")?param=>globalThis.WaffleNavHost?.handOver?.(action)||own(param):own;
+    const run=own&&wholeProject(action,"main")?param=>globalThis.WaffleNavHost?.handOver?.(action,param)||own(param):own;
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run,priority:!!spec.priority,keysFrom:spec.keysFrom,owner:spec.owner||"",palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};

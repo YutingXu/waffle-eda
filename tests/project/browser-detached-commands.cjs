@@ -51,7 +51,16 @@ async function documents(t) {
 }
 
 // 1: each command, as its menu row starts it, and as Quick Search and a key do where it runs itself. The main window's
-// own start of it is recorded, not run.
+// own start of it is recorded, not run: a command that runs itself asks the hand-over there too, with what it was given.
+async function record(t) {
+  await t.main.evaluate(() => {
+    const h = WaffleNavHost, {act, handOver} = h;
+    const start = (action, param) => window.__asked.push({action, param, document: h.currentId(), selection: [...h.selection()], label: h.docById(h.currentId())?.items?.some(i => i.text === action)});
+    window.__asked = [];
+    Object.assign(h, {act: action => { start(action); }, handOver: start});
+    window.__runAgain = () => Object.assign(h, {act, handOver});
+  });
+}
 async function handedOver(t, w) {
   const commands = await w.page.evaluate(() => {
     const ids = new Set([...document.querySelectorAll(".menu-items [data-action]")].map(b => b.dataset.action));
@@ -60,15 +69,10 @@ async function handedOver(t, w) {
       [false, true].filter(own => !own || WaffleKeymap.command(action)?.run).map(own => ({action, own, here: WaffleKeymap.wholeProject(action, "here")})));
   });
   assert.ok(commands.length > 60 && commands.filter(c => c.own).length > 8, "the declared commands are in the app's own lists: " + commands.length);
-  await t.main.evaluate(() => {
-    const h = WaffleNavHost, act = h.act;
-    window.__asked = [];
-    h.act = action => { window.__asked.push({action, document: h.currentId(), selection: [...h.selection()], label: h.docById(h.currentId())?.items.some(i => i.text === action)}); };
-    window.__runAgain = () => { h.act = act; };
-  });
   const start = await t.main.evaluate(() => WaffleNavHost.currentId());
   assert.notEqual(start, w.tab, "the main window shows another document");
   const third = new Set(commands.filter((_, n) => n % 3 === 0).map(c => c.action));
+  await record(t);
   for (const {action, own, here} of commands) {
     await t.main.evaluate(async id => { await WaffleNavHost.selectDocument(id); window.__asked.length = 0; }, start);
     t.log.length = 0;
@@ -81,24 +85,65 @@ async function handedOver(t, w) {
       }
       h.select([chosen.id], chosen.id);
       const refused = h.refusal(action);
-      if (own) WaffleKeymap.command(action).run(); else h.act(action);
+      if (own) WaffleKeymap.command(action).run({ids: [action]}); else h.act(action);
       return [[chosen.id], refused];
     }, {action, own, edited: here && third.has(action)});
     if (refused) continue;
     await later(t.main, () => window.__asked.length > 0, null, action + " reaches the main window");
     const [asked] = await t.main.evaluate(() => window.__asked);
-    assert.equal(asked.action, action);
+    assert.deepEqual([asked.action, asked.param], [action, own ? {ids: [action]} : undefined], action + " starts with what it was given");
     assert.ok(t.log.some(row => row.operation === "apply-layout" && row.focused === "main"), action + " brings the main window forward");
     if (here) assert.deepEqual([asked.document, asked.selection], [w.tab, selection], action + " starts on the document and selection it was started on");
     else assert.equal(asked.document, start, action + " leaves the main window's document");
     if (here && third.has(action)) assert.ok(asked.label, action + " runs after the edits made before it");
   }
   await t.main.evaluate(id => { window.__runAgain(); return WaffleNavHost.selectDocument(id); }, start);
-  // The main window's action switch has the catalogue's commands too.
+  // The catalogue's commands run there.
   await t.said(t.main);
   await w.page.evaluate(() => WaffleKeymap.command("butter.slides.export-pdf").run());
   await later(t.main, () => window.__said.includes("Choose at least one slide to export."));
   await agree(t, w, "after the commands");
+}
+
+// 1: a panel's own control starts its command there too, with what is chosen in the panel.
+async function chosenThere(t, w) {
+  await t.main.evaluate(() => { WaffleNavHost.act("add-drawing"); });
+  await t.main.getByRole("dialog", {name: "Add drawing", exact: true}).getByRole("button", {name: "Add", exact: true}).click();
+  const drawing = await t.detach(await (await t.main.waitForFunction(() => WaffleNavHost.project().documents.find(d => d.kind === "drawing")?.id)).jsonValue());
+  const ids = await w.page.evaluate(async () => {
+    const h = WaffleNavHost, B = await WaffleLazy.need("WaffleButterEditor"), views = [], slides = [];
+    for (const name of ["One", "Two", "Three"]) {
+      const {view} = (await B.apply("butter.savedViews.capture", {name})).result;
+      views.push(view.id);
+      slides.push((await B.apply("butter.slides.add", {name, source: {kind: "savedView", savedViewId: view.id}})).result.slide.id);
+    }
+    await (await WaffleLazy.need("WaffleViewsPanel")).open("views");
+    return {views, slides};
+  });
+  const panel = w.page.locator(".panel-views"), view = id => panel.locator('.ui-row[data-id="' + id + '"]');
+  await view(ids.views[1]).click();
+  await view(ids.views[2]).click({modifiers: ["ControlOrMeta"]});
+  await record(t);
+  for (const [action, param, press] of [
+    ["butter.savedViews.export-pdf", {ids: ids.views.slice(1)}, () => panel.getByRole("button", {name: "Export PDF…"}).click()],
+    ["butter.slides.present", ids.slides[2], async () => {
+      await panel.getByRole("tab", {name: "Slides"}).click();
+      await panel.locator('.ui-thumb[data-id="' + ids.slides[2] + '"]').click({button: "right"});
+      await w.page.getByRole("menuitem", {name: /^Present from here/}).click();
+    }],
+    ["drawing-templates", undefined, () => drawing.page.getByRole("button", {name: "Templates…", exact: true}).click()]
+  ]) {
+    await t.main.evaluate(() => { window.__asked.length = 0; });
+    await press();
+    await later(t.main, () => window.__asked.length > 0, null, action + " reaches the main window from its panel");
+    assert.deepEqual(await t.main.evaluate(() => window.__asked.map(({action, param}) => [action, param])), [[action, param]]);
+  }
+  await t.main.evaluate(() => window.__runAgain());
+  // The main window starts at the slide that was chosen, before its own panel has listed any.
+  await w.page.evaluate(id => WaffleKeymap.command("butter.slides.present").run(id), ids.slides[2]);
+  await later(t.main, () => document.querySelector(".docs-stage-bar .ui-pager-position")?.textContent === "3 of 3", null, "the main window presents the chosen slide");
+  await t.main.keyboard.press("Escape");
+  await w.page.evaluate(() => WaffleViewsPanel.close());
 }
 
 // 2: the person is told which dialog of the main window is in the way.
@@ -292,6 +337,7 @@ module.exports = async function detachedCommands(browser) {
     await records(t, sheet, 4);
     await records(t, board, 4);
     await placing(t, sheet);
+    await chosenThere(t, sheet);
     await reviewed(t, board);
     for (const w of [sheet, board]) { await keeps(t, w); await closes(t, w); }
     assert.deepEqual([...t.mainErrors, ...sheet.errors, ...board.errors], []);
