@@ -402,7 +402,7 @@
     const lines = [
       "* " + (input.title || "Waffle design") + " (Waffle SPICE netlist)",
       "* Assembly variant: " + (input.variant || "base design"),
-      "* Coverage: " + cov.simulated + " of " + cov.total + " parts simulate · " + models().RUNGS.filter(r => cov.counts[r]).map(r => r + " " + cov.counts[r]).join(" · ")
+      "* Coverage: " + cov.simulated + " of " + cov.total + (cov.total === 1 ? " part" : " parts") + (cov.simulated === 1 ? " simulates" : " simulate") + " · " + models().RUNGS.filter(r => cov.counts[r]).map(r => r + " " + cov.counts[r]).join(" · ")
     ];
     const seenTpl = new Set();
     for (const e of elements) {
