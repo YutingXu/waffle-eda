@@ -793,8 +793,8 @@ globalThis.WaffleSTEPImport = (() => {
         if (!rings.length) return false;
         rings.sort((a, b) => Math.abs(area2(b)) - Math.abs(area2(a)));
         const T = [...triangulateFace(rings)], wn = norm(xd(M, z)), N = flat.map(() => wn);
-        // A curved face can have a boundary with no area on any plane (a bent tube): a fan over each loop.
-        if (!T.length && reach) { let i = 0; for (const l of loops) { for (let k = 1; k + 1 < l.length; k++) T.push(i, i + k, i + k + 1); i += l.length; } }
+        // A curved face can have a boundary with no area on any plane (a bent tube, a coil): a strip across each loop.
+        if (!T.length && reach) { let i = 0; for (const l of loops) { for (const k of strip(l)) T.push(i + k); i += l.length; } }
         for (const {p, n} of reach || []) {
           const id = flat.length, d = sub(p, o), q = [dot(d, x), dot(d, y)];
           flat.push(p); N.push(norm(xd(M, n)));
@@ -811,6 +811,27 @@ globalThis.WaffleSTEPImport = (() => {
         if (!T.length) return false;
         emit(g, flat.map(p => xp(M, p)), N, T);
         return true;
+      }
+      // Triangles over a loop in space, from one of its edges on along the shorter diagonal each time. Of a few edges to
+      // start from, the one that takes the least area: the short end of a long face.
+      function strip(l) {
+        const n = l.length, far = (a, b) => { const p = l[a % n], q = l[b % n], x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2]; return x * x + y * y + z * z; };
+        const size = (a, b, c) => { const p = l[a % n], q = l[b % n], r = l[c % n], x = q[0] - p[0], y = q[1] - p[1], z = q[2] - p[2], u = r[0] - p[0], v = r[1] - p[1], w = r[2] - p[2];
+          return Math.sqrt((y * w - z * v) ** 2 + (z * u - x * w) ** 2 + (x * v - y * u) ** 2); };
+        const walk = (s, T) => {
+          let area = 0;
+          for (let a = s, b = s + n - 1; b - a > 1;) {
+            const first = far(a + 1, b) <= far(a, b - 1), next = first ? a + 1 : b - 1;
+            area += size(a, next, b); T?.push(a % n, next % n, b % n);
+            if (first) a++; else b--;
+          }
+          return area;
+        };
+        let best = 0, least = Infinity;
+        for (let s = 0; s < n; s += Math.ceil(n / 16)) { const area = walk(s); if (area < least) { least = area; best = s; } }
+        const T = [];
+        walk(best, T);
+        return T;
       }
       // What the bounds of a trimmed face need of its curved surface, by kind: the normal at a point on it; the points where it can reach
       // furthest in a direction, furthest first; whether the bounds go round one of them, where it can tell; and a grid over all of it, for a face drawn whole. Null for a surface whose
@@ -1016,14 +1037,21 @@ globalThis.WaffleSTEPImport = (() => {
         const P3 = [], N3 = [], UV = [];
         const vert = (th, h) => { P3.push(xp(M, toP(th, h))); N3.push(norm(xd(M, nrm(th)))); UV.push([th * r, h]); return P3.length - 1; };
         let T;
-        const winders = un.filter(l => l.wind !== 0);
-        if (winders.length === 2 && un.length === 2) {
+        const winders = un.filter(l => l.wind !== 0), heights = l => l.pts.reduce(([lo, hi], p) => [Math.min(lo, p[1]), Math.max(hi, p[1])], [Infinity, -Infinity]);
+        const level = l => { const [lo, hi] = heights(l); return hi - lo < tol / 4; };
+        if (winders.length === 2 && un.length === 2 && un.every(level)) {
           // A band between two full circles.
           const hs = winders.map(l => l.pts.reduce((s, p) => s + p[1], 0) / l.pts.length), lo = Math.min(...hs), hi = Math.max(...hs);
           const k = Math.max(12, Math.min(L.curvePoints, Math.ceil(TAU / (r > 0.02 ? 2 * Math.acos(Math.max(-1, 1 - 0.02 / r)) : 0.5)))), ids = [];
           for (let i = 0; i <= k; i++) ids.push([vert(TAU * i / k, lo), vert(TAU * i / k, hi)]);
           T = [];
           for (let i = 0; i < k; i++) T.push(ids[i][0], ids[i + 1][0], ids[i + 1][1], ids[i][0], ids[i + 1][1], ids[i][1]);
+        } else if (winders.length === 2) {
+          const cut = seam(winders, un.filter(l => !l.wind).map(l => l.pts));
+          if (!cut) return false;
+          T = triangulateFace(cut.map(l => l.map(([th, h]) => [th * r, h, vert(th, h)])));
+          if (!T.length) return false;
+          T = bend(flip(T, UV));
         } else if (!winders.length) {
           // Holes unwrap independently: shift each into the outer loop's angle range.
           const ar = l => Math.abs(area2(l.pts));
@@ -1042,6 +1070,59 @@ globalThis.WaffleSTEPImport = (() => {
         if (!same) for (let i = 0; i < T.length; i += 3) { const s = T[i + 1]; T[i + 1] = T[i + 2]; T[i + 2] = s; }
         emit(g, P3, N3, T);
         return true;
+        // The triangles with every edge inside the wall cut in half until none turns by more than 30 degrees.
+        function bend(T) {
+          T = [...T];
+          for (let more = true; more && T.length < 3 * L.loopPoints;) {
+            more = false;
+            const middle = new Map();
+            const half = (a, b) => {
+              if (Math.abs(UV[a][0] - UV[b][0]) <= r * Math.PI / 6) return -1;
+              const k = a < b ? a + "," + b : b + "," + a;
+              if (!middle.has(k)) middle.set(k, vert((UV[a][0] + UV[b][0]) / 2 / r, (UV[a][1] + UV[b][1]) / 2));
+              return middle.get(k);
+            };
+            const next = [];
+            for (let i = 0; i < T.length; i += 3) {
+              // From the edge that turns most: both triangles on it make the same choice of its middle.
+              let [a, b, c] = T.slice(i, i + 3);
+              const turn = (p, q) => Math.abs(UV[p][0] - UV[q][0]), most = Math.max(turn(a, b), turn(b, c), turn(c, a));
+              if (turn(b, c) === most) [a, b, c] = [b, c, a]; else if (turn(c, a) === most) [a, b, c] = [c, a, b];
+              const m = half(a, b), n = half(b, c), o = half(c, a);
+              if (m < 0) next.push(a, b, c);
+              else {
+                more = true;
+                if (n >= 0) next.push(m, b, n, m, n, c); else next.push(m, b, c);
+                if (o >= 0) next.push(m, c, o, m, o, a); else next.push(m, c, a);
+              }
+            }
+            T = next;
+          }
+          return T;
+        }
+        // A full wall with an oblique or stepped end, or with windows: unrolled from a line that crosses no loop, as one
+        // ring round it, then the windows.
+        function seam(ends, windows) {
+          const rising = l => l.wind > 0 ? l.pts : l.pts.slice().reverse(), mean = l => l.reduce((s, p) => s + p[1], 0) / l.length;
+          const [low, high] = ends.map(rising).sort((a, b) => mean(a) - mean(b)), turn = (l, k) => l.map(([th, h]) => [th + k * TAU, h]);
+          // The whole of an end from its corner i on, once round and back to that corner.
+          const from = (l, i) => [...l.slice(i), ...turn(l.slice(0, i + 1), 1)];
+          const side = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+          for (let i = 0; i < low.length; i += Math.ceil(low.length / 64)) {
+            const a = low[i], gap = p => { const d = (p[0] - a[0]) % TAU; return d > Math.PI ? d - TAU : d < -Math.PI ? d + TAU : d; };
+            const j = high.reduce((best, p, k) => Math.abs(gap(p)) < Math.abs(gap(high[best])) ? k : best, 0), b = [a[0] + gap(high[j]), high[j][1]];
+            const crosses = (l, closed) => l.some((p, k) => {
+              if (!closed && k === l.length - 1) return false;
+              const q = l[(k + 1) % l.length], near = TAU * Math.round((a[0] - p[0]) / TAU), u = [p[0] + near, p[1]], v = [q[0] + near, q[1]];
+              return side(a, b, u) * side(a, b, v) < 0 && side(u, v, a) * side(u, v, b) < 0;
+            });
+            if (!(b[1] > a[1]) || crosses(from(low, i), false) || crosses(from(high, j), false) || windows.some(l => crosses(l, true))) continue;
+            const top = from(high, j), lift = Math.round((b[0] - top[0][0]) / TAU);
+            const line = h => a[0] + (b[0] - a[0]) * (h - a[1]) / (b[1] - a[1]);
+            return [[...from(low, i), ...turn(top, lift).reverse()], ...windows.map(l => turn(l, -Math.floor((l[0][0] - line(l[0][1])) / TAU)))];
+          }
+          return null;
+        }
         // A partial wall between two heights over one angle range (an extruded edge, a slot end) is a strip of
         // triangles that each span one step of either edge; a triangulation of the unwrapped loop can join
         // points far apart round the axis, and its chords then cut inside the surface.

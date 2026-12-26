@@ -153,6 +153,26 @@ function cylinderModel(r=2,h=5){
       assert.ok(Math.abs(box(f)[5]-(x===4?1:z(x)))<.05,"patch to "+x+": "+box(f));
     }
   }
+  // A full cylinder wall drawn without a seam: one end cut at 45 degrees, and a wall with a window in it.
+  {
+    const wall=(top,window)=>{
+      const f=new StepModel(),low=f.vertex([2,0,0]),loops=[f.loop([f.edge(low,low,f.circle(2))])];
+      const high=f.vertex(top==="slope"?[2,0,7]:[2,0,10]);
+      loops.push(f.loop(["-"+f.edge(high,high,top==="slope"?f.add(`ELLIPSE('',${f.axes([0,0,5],[-Math.SQRT1_2,0,Math.SQRT1_2],[Math.SQRT1_2,0,Math.SQRT1_2])},${2*Math.SQRT2},2.)`):f.circle(2,[0,0,10]))]));
+      if(window){
+        const at=(d,z)=>[2*Math.cos(d*Math.PI/180),2*Math.sin(d*Math.PI/180),z],v=[[150,3],[210,3],[210,6],[150,6]].map(([d,z])=>f.vertex(at(d,z)));
+        const lines=[[1,2],[0,3]].map(([a,b])=>f.edge(v[a],v[b],f.line(at(a?210:150,3),at(a?210:150,6)))),arcs=[[0,1,3],[3,2,6]].map(([a,b,z])=>f.edge(v[a],v[b],f.circle(2,[0,0,z])));
+        loops.push(f.loop([lines[1],arcs[1],"-"+lines[0],"-"+arcs[0]]));
+      }
+      f.shape([f.sheet([f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},2.)`),loops)])]);
+      const r=SI.tessellate(f.text());assert.equal(r.stats.cylindrical,1);
+      let area=0;for(const {positions:P,indices:I} of r.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>P.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]);area+=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0])/2;}
+      return {area,top:r.bbox[5]};
+    };
+    const slope=wall("slope"),window=wall("flat",true);
+    assert.ok(Math.abs(slope.top-7)<.01&&Math.abs(slope.area-20*Math.PI)<1,"sloping end "+JSON.stringify(slope));
+    assert.ok(Math.abs(window.area-(40*Math.PI-2*Math.PI))<2,"window "+JSON.stringify(window));
+  }
   // Shapes in shapes in shapes, and styles that share styles: a few kB that stand for billions of steps.
   {
     const nest=new StepModel();let shape=nest.shape([nest.axes()]);
