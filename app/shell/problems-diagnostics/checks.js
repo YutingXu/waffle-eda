@@ -59,14 +59,14 @@ globalThis.WaffleChecks = (() => {
   const into = (id, domain) => id ? {into: domain + "." + id} : {};
   const DFM_CHECKS = "acid>acuteAngle sliver maskSliver maskWeb maskTrace ring>annularRing silkPad>silkToMask drillCopper drillEdge holeToHole>holeToHole minHole slot thermal panel text".split(" ").map(s => {
     const [id, to] = s.split(">");
-    return {id: "layout.fab." + id, module: "WaffleDFM", cost: "heavy", origin: "fab", ...into(to, "layout")};
+    return {id: "layout.fab." + id, ...into(to, "layout")};
   });
-  const HINTS = {layout: "neck:pour:heavy returnPlane:net:heavy acuteAngle>acuteAngle:area stub:net widthCurrent:net thermalCurrent:net viaInPad>viasUnderSmd:area decap:net diffPair:net:heavy crosstalk:net:heavy silk>silkToMask:area ringMin>annularRing:area edgeCopper>boardOutlineClearance:area",
-    schematic: "netTypo:doc decoupling:doc i2cPullup:doc wireNearPin:doc singlePin>singlePinNets:doc floatingInput>floatingInputs:doc"};
+  const HINTS = {layout: "neck returnPlane acuteAngle>acuteAngle stub widthCurrent thermalCurrent viaInPad>viasUnderSmd decap diffPair crosstalk silk>silkToMask ringMin>annularRing edgeCopper>boardOutlineClearance",
+    schematic: "netTypo decoupling i2cPullup wireNearPin singlePin>singlePinNets floatingInput>floatingInputs"};
   const hintCheck = x => (x.kind === "pcb" ? "layout" : "schematic") + ".hint." + (x.check || x.id);
   const HINT_CHECKS = Object.entries(HINTS).flatMap(([domain, list]) => list.split(" ").map(s => {
-    const [name, incremental, heavy] = s.split(":"), [id, to] = name.split(">");
-    return {id: domain + ".hint." + id, tiers: ["hint"], module: "WaffleInsights", incremental, cost: heavy ? "heavy" : "cheap", ...into(to, domain)};
+    const [id, to] = s.split(">");
+    return {id: domain + ".hint." + id, ...into(to, domain)};
   }));
   // Design Insights {check, kind, severity: tip|advice, message, objects, at, doc, sig, key, net?}.
   function fromInsight(x) {
@@ -368,7 +368,7 @@ globalThis.WaffleChecks = (() => {
     if (check.startsWith("cross.")) return layers.has("project|cross");
     if (check.startsWith("schematic.")) return layers.has("project|erc");
     if (check.startsWith("layout.fab.")) return layers.has(doc + "|dfm");
-    if (F.check(check)?.incremental === "net") return !!meta(doc, "drc-net")?.batch;
+    if (F.check(check)?.netWide) return !!meta(doc, "drc-net")?.batch;
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }
@@ -975,7 +975,7 @@ globalThis.WaffleChecks = (() => {
     }});
   F.provide({id: "insights", label: "insights", order: 40, reads: ["schematic", "pcb"], finding: fromInsight,
     // (with the checks other modules add to Design Insights: placeholder-parts.js ...)
-    grows: /\.hint\./, checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c), tiers: ["hint"], module: "WaffleInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"}))
+    grows: /\.hint\./, checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c)}))
       .filter(c => !HINT_CHECKS.some(h => h.id === c.id))],
     title: rest => G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5),
     run({project, defs, request}, d) { const I = G.WaffleInsights; return I && request.hints !== false ? {raw: I.analyze(project, d, defs).insights} : null; },

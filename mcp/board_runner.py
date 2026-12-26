@@ -365,7 +365,7 @@ MODULES = ModuleTable({
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
-    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
+    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),

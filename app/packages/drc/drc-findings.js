@@ -18,10 +18,10 @@ globalThis.WaffleDRCFindings = (() => {
   // different measured rings, and separate footprint drills, keep their own rows.)
   const SPOTS = {annularRing: v => (v.subject?.padIndex ?? "") + "\u0001" + (v.subject?.ring ?? ""), viasUnderSmd: v => v.subject?.pad ?? "", acuteAngle: F.placeOf};
   const CHECKS = [
-    ...DRC_TYPES.map(type => ({id: "layout." + type, ruleTypes: [type], module: "WaffleRules", incremental: NET_WIDE.has(type) ? "net" : "area", ...(SPOTS[type] ? {spot: SPOTS[type]} : {})})),
-    ...["netAntennae", "courtyard", "obsoletePart"].map(id => ({id: "layout." + id, tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"})),
+    ...DRC_TYPES.map(type => ({id: "layout." + type, ...(NET_WIDE.has(type) && {netWide: true}), ...(SPOTS[type] ? {spot: SPOTS[type]} : {})})),
+    ...["netAntennae", "courtyard", "obsoletePart"].map(id => ({id: "layout." + id})),
     // Poured copper against the Clearance rules (drc-pours.js): after a refill, in idle slices, and before outputs.
-    {id: "layout.pourClearance", title: "Pour Clearance", ruleTypes: ["clearance"], tiers: ["error"], module: "WaffleDRCPours", incremental: "pour", cost: "heavy"}];
+    {id: "layout.pourClearance", title: "Pour Clearance"}];
 
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
   // The flex rules (rigid-flex.js, flex-drc.js) add {check, place, also, measured, was}: the question asked, which of the answers
