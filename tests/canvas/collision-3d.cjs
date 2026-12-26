@@ -142,8 +142,8 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
 // GJK sanity: unit cubes 2 mm apart, touching, overlapping.
 {
   const cube=(x,y,z)=>{const o=[];for(let i=0;i<8;i++)o.push(x+(i&1),y+(i>>1&1),z+(i>>2&1));return o;};
-  near(C.gjk(cube(0,0,0),cube(3,0,0)),2,1e-9);near(C.gjk(cube(0,0,0),cube(2,2,0)),Math.SQRT2,1e-9);assert.equal(C.gjk(cube(0,0,0),cube(.5,.5,.5)),0);
-  near(C.gjk(cube(0,0,0),[3,3,3, 4,3,3, 3,4,3]),Math.sqrt(12),1e-9,"cube to triangle");
+  near(WaffleMeshDistance.gjk(cube(0,0,0),cube(3,0,0)),2,1e-9);near(WaffleMeshDistance.gjk(cube(0,0,0),cube(2,2,0)),Math.SQRT2,1e-9);assert.equal(WaffleMeshDistance.gjk(cube(0,0,0),cube(.5,.5,.5)),0);
+  near(WaffleMeshDistance.gjk(cube(0,0,0),[3,3,3, 4,3,3, 3,4,3]),Math.sqrt(12),1e-9,"cube to triangle");
 }
 // A flex folded through itself: its pieces against each other, as thick as the layers and stiffeners make them. Pieces that
 // lie clear of each other or only touch are no finding, whatever joins them.

@@ -350,7 +350,8 @@ MODULES = ModuleTable({
     "more-rules": _app("packages/drc/more-rules", "rules", "mask-openings", optional=True),
     "flex-drc": _app("packages/drc/flex-drc", "rigid-flex", "rules", "mask-openings", optional=True),
     "flex-fold": _app("packages/view3d/flex-fold", "rigid-flex", optional=True),
-    "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
+    "mesh-distance": _app("packages/view3d/mesh-distance", "geometry", optional=True),
+    "collision-3d": _app("packages/view3d/collision-3d", "mesh-distance", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
     "drc": _app("packages/drc/drc", "rules", "drc-pours", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",

@@ -676,6 +676,7 @@ declare var WaffleLinksUI: WaffleGen<"WaffleLinksUI">; // app/packages/slides-vi
 declare var WaffleLivePourClient: WaffleGen<"WaffleLivePourClient">; // app/packages/pcb-pours/live-pour-client.js
 declare var WaffleLiveSchematic: WaffleGen<"WaffleLiveSchematic">; // app/packages/schematic-authoring/live-schematic.js
 declare var WaffleMacrosUI: WaffleGen<"WaffleMacrosUI">; // app/packages/macros/macros-ui.js
+declare var WaffleMeshDistance: WaffleGen<"WaffleMeshDistance">; // app/packages/view3d/mesh-distance.js
 declare var WaffleMoreRules: WaffleGen<"WaffleMoreRules">; // app/packages/drc/more-rules.js
 declare var WaffleMultichannelUI: WaffleGen<"WaffleMultichannelUI">; // app/packages/schematic-authoring/multichannel-ui.js
 declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
@@ -799,7 +800,7 @@ declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // 
 declare var WaffleCollabPair: WaffleGen<"WaffleCollabPair">; // app/collab-pair.js
 declare var WaffleCollabPresence: WaffleGen<"WaffleCollabPresence">; // app/collab-presence.js
 declare var WaffleCollabTransport: WaffleGen<"WaffleCollabTransport">; // app/collab-transport.js
-declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/collision-3d.js
+declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/packages/view3d/collision-3d.js
 declare var WaffleCommandBar: WaffleGen<"WaffleCommandBar">; // app/command-bar.js
 declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/commands-headless.js
 declare var WaffleComponentClasses: WaffleGen<"WaffleComponentClasses">; // app/component-classes.js

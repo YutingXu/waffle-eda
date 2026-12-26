@@ -632,9 +632,9 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   const T1 = new Float64Array([0, 0, 0, 4, 0, 0, 0, 4, 0]);
   const T2 = new Float64Array([1, 1, 0, 5, 1, 0, 1, 5, 0]);
   const T2Eps = new Float64Array([1, 1, 1e-16, 5, 1, 1e-16, 1, 5, 1e-16]);
-  const rExact = C.triTriDistance(T1, 0, T2, 0, 0);
+  const rExact = WaffleMeshDistance.triTriDistance(T1, 0, T2, 0, 0);
   assert.ok(rExact && rExact.hit && rExact.dSq === 0, "coplanar overlapping triangles hit with maxDistSq === 0");
-  const rNoise = C.triTriDistance(T1, 0, T2Eps, 0, 0);
+  const rNoise = WaffleMeshDistance.triTriDistance(T1, 0, T2Eps, 0, 0);
   assert.ok(rNoise && rNoise.hit && rNoise.dSq === 0, "coplanar triangles with 1e-16 plane noise hit with maxDistSq === 0");
   // Touching boxes sharing face X = 4 with maxDist = 0:
   const bA = C.buildBVH(MCST.enclosure(cubeStep(4, 4, 4, "A"), {offset: [2, 2, 0]}).tris);
@@ -1027,16 +1027,16 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.deepEqual(pick(C.bvhMeshDistance(cylinder, a, 3)), {d: 0, pA: [0.94121109301443, 1.9845400430893694, 2.000168866989872],
     pB: [0.94121109301443, 1.9845400430893694, 2.000168866989872], hit: true, penetration: 1.736560533338581, tests: 72}, "a contact tightens the bound");
   const T1 = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), T2 = new Float64Array([1 + 1e-11, 0, 0, 2, 0, 0, 1.5, 1, 0]), T3 = new Float64Array([0.2, 0.2, 1, 0.4, 0.2, 1, 0.2, 0.4, 2]);
-  assert.deepEqual(C.triTriDistance(T1, 0, T2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1.00000000001, 0, 0], hit: true}, "edges 1e-11 apart touch");
-  assert.deepEqual(C.triTriDistance(T1, 0, T3, 0, 4), {dSq: 1, pA: [0.19999999999999998, 0.19999999999999998, 0], pB: [0.2, 0.2, 1], hit: false});
-  assert.equal(C.triTriDistance(T1, 0, T3, 0, 0.5), null, "farther than the limit");
+  assert.deepEqual(WaffleMeshDistance.triTriDistance(T1, 0, T2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1.00000000001, 0, 0], hit: true}, "edges 1e-11 apart touch");
+  assert.deepEqual(WaffleMeshDistance.triTriDistance(T1, 0, T3, 0, 4), {dSq: 1, pA: [0.19999999999999998, 0.19999999999999998, 0], pB: [0.2, 0.2, 1], hit: false});
+  assert.equal(WaffleMeshDistance.triTriDistance(T1, 0, T3, 0, 0.5), null, "farther than the limit");
   const U1 = new Float64Array([0, 0, 0, 2, 0, 0, 0.3, -0.5, 0]), U2 = new Float64Array([1, -1, 1e-11, 1, 1, 1e-11, 1, 0, 1e-3]);
-  assert.deepEqual(C.triTriDistance(U1, 0, U2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1, 0, 1e-11], hit: true}, "skew edges 1e-11 apart touch");
-  assert.equal(C.gjk(new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3])), 2.886751345948129, "GJK between tetrahedra");
+  assert.deepEqual(WaffleMeshDistance.triTriDistance(U1, 0, U2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1, 0, 1e-11], hit: true}, "skew edges 1e-11 apart touch");
+  assert.equal(WaffleMeshDistance.gjk(new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3])), 2.886751345948129, "GJK between tetrahedra");
   // Point clouds whose distance depends on GJK keeping only the closest feature of its simplex.
   const F = a => new Float64Array(a);
-  assert.equal(C.gjk(F([1.987, 0.527, 1.029, 0.258, 0.789, 1.934, 1.784, 0.064, 1.109, 1.181, 1.231, 0.252]),
+  assert.equal(WaffleMeshDistance.gjk(F([1.987, 0.527, 1.029, 0.258, 0.789, 1.934, 1.784, 0.064, 1.109, 1.181, 1.231, 0.252]),
     F([2.555, 1.294, 1.786, 2.041, 1.283, 1.38, 1.916, 2.106, 0.22, 2.294, 1.74, 1.533])), 0.8014095855859205);
-  assert.equal(C.gjk(F([0.435, 0.969, 1.937, 0.522, 1.737, 0.005, 0.446, 0.549, 0.56, 0.117, 1.997, 0.786, 0.137, 1.302, 1.078, 0.119, 1.208, 1.886, 0.413, 0.337, 0.931, 0.968, 1.317, 1.526]),
+  assert.equal(WaffleMeshDistance.gjk(F([0.435, 0.969, 1.937, 0.522, 1.737, 0.005, 0.446, 0.549, 0.56, 0.117, 1.997, 0.786, 0.137, 1.302, 1.078, 0.119, 1.208, 1.886, 0.413, 0.337, 0.931, 0.968, 1.317, 1.526]),
     F([1.892, 3.964, 2.246, 0.561, 3.49, 2.573, 1.618, 3.571, 2.057, 0.716, 3.485, 3.269, 0.297, 4.687, 2.615, 1.494, 3.951, 1.799, 1.195, 3.017, 3.221, 1.663, 4.433, 1.542])), 2.267148224424665);
 }
