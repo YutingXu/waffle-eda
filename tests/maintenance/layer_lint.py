@@ -33,12 +33,9 @@ DECORATIONS = [("packages/insights/naming.js", "nm-ghost", "ghost"), ("packages/
 # on (the expression before .setPointerCapture), with the code that ends that drag however its capture
 # ends. Any other site, in these files or elsewhere, is a handle and drags through WafflePointerDrag.follow
 # (splitters, sashes, grips, title bars, dividers): a sash added beside a listed canvas fails.
-DOC_LOST = ("the document's lostpointercapture cancels it", r'document\.addEventListener\("lostpointercapture"')
 WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
 CANCEL_OR_LOST = r'for \(const type of \["pointercancel", "lostpointercapture"\]\) {0}\.addEventListener\(type'
 CAPTURE_TOOLS = {
-    "packages/drawings/drawing-ui.js": {"H.canvas()": DOC_LOST},
-    "packages/panelize/panel-ui.js": {"H.canvas()": DOC_LOST},
     "shell/canvas-host/canvas-input.js": {"s.pane.canvas": ("a lost capture ends the contact", r'lost=e\.type==="pointercancel"\|\|e\.type==="lostpointercapture"')},
     "packages/view3d/view3d.js": {"canvas": ("release, cancel and lost capture end it", r'\["pointerup", "pointercancel", "lostpointercapture"\]\) canvas\.addEventListener\(type, end\)')},
     "shell/workbench/editor.js": {name: ("a lost capture cancels the canvas contact", r'c\.addEventListener\("lostpointercapture",cancelContact\)') for name in ("canvas", "p.canvas")},
@@ -49,7 +46,6 @@ CAPTURE_TOOLS = {
     "packages/notebook-authoring/notebook-image-ui.js": {"overlay": ("a lost capture cancels the crop", r'overlay\.onlostpointercapture=')},
     "packages/history-diff-merge/diff-view.js": {"c": ("a lost capture ends the pan", r'c\.addEventListener\("lostpointercapture", end\)')},
     "packages/pcb-editing/pcb-draw-ui.js": {"H.canvas()": WINDOW_UP},
-    "packages/pcb-editing/rooms.js": {"H.canvas()": WINDOW_UP},
     "packages/review/review-annotate.js": {"pane.canvas": ("the window hears the release wherever it lands", r'addEventListener\("pointerup", onUp, true\)')},
     "packages/editor-tools/lasso.js": {"pane.canvas": ("the window hears the release and the cancel", r'window\.addEventListener\("pointercancel"')},
 }
