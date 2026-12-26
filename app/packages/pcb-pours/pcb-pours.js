@@ -1127,8 +1127,10 @@ globalThis.WafflePCBPours=(()=>{
   // the stored rings; a frame uses the coarsest built level within tolerance, the stored rings below
   // LOD_MIN. Built in idle slices from the stored rings. Display only: hit tests, DRC, Gerber and data
   // never see them; print/PDF fill the stored rings, a raster export its own resolution's level.
+  // A canvas keeps the board layer it painted while LOD.version stays, so what the idle slices build is held
+  // in lodBuilt (by run) and lodDone (jobs) until the queue is empty, and published with a new version.
   const LOD_BASE=.002,LOD_MIN=4,LOD_MAX=10,LOD_REGION_MIN=1500,LOD_BUDGET=1000000;
-  const lodCache=new Map(),lodQueue=[];
+  const lodCache=new Map(),lodQueue=[],lodDone=[],lodBuilt=new Map();
   let lodVertices=0,lodScheduled=false;
   const LOD={enabled:true,tolerance:.5,version:0,keyAt,stats:()=>({regions:lodCache.size,vertices:lodVertices,queued:lodQueue.length,built:LOD.built,buildMs:+LOD.buildMs.toFixed(1),saved:LOD.saved}),built:0,buildMs:0,saved:0};
   // Vertex count from the encoded size: per ring a 4-byte count, per vertex 16 bytes.
@@ -1176,7 +1178,8 @@ globalThis.WafflePCBPours=(()=>{
   // The coarsest built level within L (L queued for building when it is not), or null. A region some
   // of whose runs already have level L (a new version of a region on screen) builds the runs it lacks
   // at once: the frame then fills the level the frame before it filled, so an edit repaints only where
-  // the copper changed. A region that shares no run with one on screen waits for idle time as before.
+  // the copper changed. A region that shares no run with one on screen waits for idle time as before, and
+  // a region that waits is drawn as it is until its level is published.
   function lodAt(L,region){
     if(L<0||!(region?.count>0)||verticesOf(region)<LOD_REGION_MIN)return null;
     let e=lodCache.get(region);
@@ -1184,13 +1187,13 @@ globalThis.WafflePCBPours=(()=>{
     if(!e){e={lv:[],want:new Set(),used:0,data:dataKey(region),ringCount:region.count};lodCache.set(region,e);}
     else{lodCache.delete(region);lodCache.set(region,e);}
     e.used=Date.now();
-    if(!e.lv[L]){
+    if(!e.lv[L]&&!e.want.has(L)){
       let runs=null;try{runs=runEntries(region);}catch{runs=null;}
-      if(runs?.some(r=>r.lod[L])){for(const r of runs)lodRun(r,L);lodAssemble(region,e,L,runs);e.want.delete(L);lodTrim();}
+      if(runs?.some(r=>r.lod[L])){for(const r of runs)lodRun(r,L);lodAssemble(region,e,L,runs);lodTrim();}
     }
     let best=null;for(let l=L;l>=LOD_MIN&&!best;l--)best=e.lv[l]||null;
     if(!e.lv[L]&&!e.want.has(L)){e.want.add(L);lodQueue.push({region,e,L,runs:null,j:0,i:0,out:null,n:0});}
-    if(lodQueue.length)lodSchedule();
+    if(lodQueue.length||lodDone.length)lodSchedule();
     return best;
   }
   // The GPU renderer (canvas-gpu.js) fills the same rings as the 2D path at k device pixels per mm:
@@ -1210,7 +1213,6 @@ globalThis.WafflePCBPours=(()=>{
     const clock=()=>globalThis.performance?.now?.()??Date.now(),p0=clock();
     const idleMs=deadline&&typeof deadline.timeRemaining==="function"&&!deadline.didTimeout?deadline.timeRemaining():6;
     const budget=Math.max(3,Math.min(6,idleMs)),left=()=>budget-(clock()-p0);
-    let finished=0;
     while(lodQueue.length&&left()>1){
       const j=lodQueue[0];
       if(lodCache.get(j.region)!==j.e){lodQueue.shift();continue;}
@@ -1219,28 +1221,35 @@ globalThis.WafflePCBPours=(()=>{
       const tol=LOD_BASE*2**j.L;
       while(j.j<j.runs.length&&left()>.5){
         const r=j.runs[j.j];
-        if(!r.lod[j.L]){
+        if(!r.lod[j.L]&&!lodBuilt.get(r)?.[j.L]){
           const rings=ringsOf(r);
           j.out??=new Array(rings.length);
           while(j.i<rings.length&&left()>.5){const x=simplify(rings[j.i],tol);j.out[j.i++]=x;j.n+=x.length>>1;}
           if(j.i<rings.length)break;
-          r.lod[j.L]={rings:j.out,count:j.n,path:null};lodVertices+=j.n;LOD.built++;
+          let built=lodBuilt.get(r);if(!built)lodBuilt.set(r,built=[]);
+          built[j.L]={rings:j.out,count:j.n,path:null};LOD.built++;
         }
         j.j++;j.i=0;j.out=null;j.n=0;
       }
       if(j.j<j.runs.length)break;
-      lodQueue.shift();
-      if(j.runs.every(r=>r.lod[j.L]))lodAssemble(j.region,j.e,j.L,j.runs);
-      j.e.want.delete(j.L);finished++;
+      lodQueue.shift();lodDone.push(j);
     }
     LOD.buildMs+=clock()-p0;
-    lodTrim();
-    if(finished&&!lodQueue.length){
+    if(!lodQueue.length&&lodDone.length){
+      lodPublish();
       LOD.version++;
       const host=globalThis.WaffleNavHost;
       try{if(host?.redrawPourLOD)host.redrawPourLOD();else host?.redraw?.();}catch{/* no editor */}
     }
-    if(lodQueue.length)lodSchedule();
+    if(lodQueue.length)lodSchedule();else lodBuilt.clear();
+  }
+  function lodPublish(){
+    for(const [r,built] of lodBuilt)built.forEach((l,L)=>{if(!r.lod[L]){r.lod[L]=l;lodVertices+=l.count;}});
+    for(const j of lodDone.splice(0)){
+      j.e.want.delete(j.L);
+      if(lodCache.get(j.region)===j.e&&j.runs.every(r=>r.lod[j.L]))lodAssemble(j.region,j.e,j.L,j.runs);
+    }
+    lodTrim();
   }
   // Past LOD_BUDGET vertices: the levels of regions no frame used for 2 s, then the levels of the runs
   // used longest ago.
