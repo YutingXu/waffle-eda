@@ -247,7 +247,7 @@ globalThis.WaffleProblemMarks = (() => {
   // with a marker on it can be selected and dragged; a click on the selected object then opens the marker (open), and so
   // does a press where nothing is. What is only an outline or a filled area there (a pour, a region, a sheet frame) leaves
   // the press to the marker. Returns true when the marker takes the press now.
-  const CLICK_PX = 4, DOUBLE_MS = 500, answered = new WeakSet();
+  const DOUBLE_MS = 500, answered = new WeakSet();
   let selecting = -Infinity;
   const isArea = i => i.kind === "polygon" || !!i.points && !!(i.closed || i.fill) || WaffleSchObjects.isFrame(i);
   function press(host, e, open) {
@@ -256,14 +256,15 @@ globalThis.WaffleProblemMarks = (() => {
     // A finger has no hover to read a marker by: its tap opens it.
     const under = e.pointerType !== "touch" && (host.hit?.(e.target, e.clientX, e.clientY, true) || [])[0], ids = under && !isArea(under) ? host.picked(under) : [];
     if (!ids.length) { open(); return true; }
-    const selected = host.selection();
-    if (!ids.every(id => selected.includes(id))) { selecting = e.timeStamp; return false; }
+    const selected = host.selection(), text = host.fieldFocus?.();
+    if (!ids.every(id => selected.includes(id)) && !(text?.mode === "selected" && text.id === under.id)) { selecting = e.timeStamp; return false; }
     if (e.timeStamp - selecting < DOUBLE_MS) return false; // the second click of a double click
     const done = up => {
       if (up.pointerId !== e.pointerId) return;
       for (const type of ["pointerup", "pointercancel"]) globalThis.removeEventListener(type, done, true);
-      // After the editor has ended the press.
-      if (up.type === "pointerup" && Math.hypot(up.clientX - e.clientX, up.clientY - e.clientY) <= CLICK_PX) setTimeout(open, 0);
+      // Escape ends the editor's drag early, and one that has moved is no click. Opened after the editor has ended the press.
+      const drag = host.drag?.();
+      if (up.type === "pointerup" && drag && !drag.before && !drag.moved) setTimeout(open, 0);
     };
     for (const type of ["pointerup", "pointercancel"]) globalThis.addEventListener(type, done, true);
     return false;

@@ -372,8 +372,14 @@ async function underMarker(browser) {
       const steps = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
       await page.mouse.down(); await page.mouse.move(spot.at[0] + 20, spot.at[1] + 20, {steps: 4}); await page.mouse.up(); await page.waitForTimeout(80);
       const moved = await page.evaluate(() => WaffleNavHost.undoSteps().history.length) > steps;
+      if (moved) { await page.evaluate(() => { WaffleNavHost.act("undo"); }); }
       if (!moved || (await now(open)).open) wrong.push("a drag from a marker moves the selected object and opens nothing");
-      if (moved) await page.evaluate(() => WaffleNavHost.act("undo"));
+      // Dragged away and back, or ended with Escape, the press is no click either.
+      for (const end of [() => page.mouse.move(...spot.at, {steps: 3}), () => page.keyboard.press("Escape")]) {
+        await reset(); await click(spot.at); await page.waitForTimeout(550);
+        await page.mouse.down(); await page.mouse.move(spot.at[0] + 20, spot.at[1] + 20, {steps: 4}); await end(); await page.mouse.up(); await page.waitForTimeout(80);
+        if ((await now(open)).open) wrong.push("a press that moved opens nothing");
+      }
     }
     assert.deepEqual(wrong, []);
     for (const need of ["drc on an object", "erc on an object", "insight on an object"]) assert.ok(seen.includes(need), need + " was tried: " + seen);

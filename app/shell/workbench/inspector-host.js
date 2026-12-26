@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let backgroundInspect = false, held = null, heldPanel = null, typed = null, read = false, subject = [];
+    let backgroundInspect = false, held = null, heldPanel = null, typed = null, given = null, read = false, subject = [];
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -137,8 +137,9 @@ globalThis.WaffleInspectorHost = (() => {
       heldPanel = panel;
       // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
       panel.addEventListener("focusin", () => WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
-      panel.addEventListener("input", e => { typed = e.target; }, true);
-      panel.addEventListener("change", () => { typed = null; }, true);
+      panel.addEventListener("focusin", () => { given = null; });
+      panel.addEventListener("input", e => { typed = e.target; if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
+      panel.addEventListener("change", e => { typed = null; given = e.target; }, true);
       panel.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === "Escape") typed = null; }, true);
       panel.addEventListener("focusout", e => {
         typed = null;
@@ -364,8 +365,12 @@ globalThis.WaffleInspectorHost = (() => {
       if (overview) overviewAside = null;
       const form = formBuilding = overview ? null : {binders: [], folds: [], ok: true};
       const build = () => { try { inspectBody(panel); } finally { formBuilding = null; } };
-      // Another object's fields do not take over what is typed for this one.
-      if (G.WaffleUIKit && same && now.every((x, i) => x === was[i] || i > 2 && x.id === was[i].id)) G.WaffleUIKit.keepFocus(panel, build); else build();
+      // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
+      // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
+      const from = document.activeElement, moved = panel.contains(from) && from !== given && same && now.every((x, i) => x === was[i] || i > 2 && x.id === was[i].id);
+      if (G.WaffleUIKit && (moved || from?.matches("#inspector :is([data-selection-kind],[data-keepout-restriction],[data-planned])"))) G.WaffleUIKit.keepFocus(panel, build); else build();
+      // Until something is typed in it, Undo there is the design's.
+      if (moved && panel.contains(document.activeElement)) document.activeElement.dataset.editorHistory = "field";
       selectionBuilt = overview ? null : selectionStamp(d);
       if (form?.ok && form.binders.length && selectionBuilt && selectionBuilt.items.length === 1) {
         form.built = selectionBuilt; form.kind = selectionBuilt.items[0].kind;
