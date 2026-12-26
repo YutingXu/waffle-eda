@@ -348,7 +348,10 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
   if (typeof window!=="undefined") {
     window.addEventListener("atrium-theme",invalidate);
     let start=null;
-    document.addEventListener("pointerdown",e=>{start=e.button===0 && e.target.tagName==="CANVAS"?[e.clientX,e.clientY,e.target,e.pointerType]:null;},true);
+    document.addEventListener("pointerdown",e=>{
+      const h=G.WaffleNavHost;start=null;
+      if(h && e.button===0 && e.target.tagName==="CANVAS" && !WaffleNavCommon.onGrip(h,e))start=[e.clientX,e.clientY,e.target,e.pointerType];
+    },true);
     document.addEventListener("pointercancel",()=>{start=null;},true);
     document.addEventListener("waffle-canvas-tap",e=>{
       const d=e.detail,h=G.WaffleNavHost;

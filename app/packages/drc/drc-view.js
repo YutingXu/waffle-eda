@@ -1604,11 +1604,6 @@ globalThis.WaffleDRCView = (() => {
     client(host);
     schedule();
     if (typeof document === "undefined") return;
-    let after = "drc";
-    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on net"],
-      ["drc-clear", "Clear DRC markers"], ["drc-waivers", "DRC waivers…"], ["drc-next", "Next violation"], ["drc-prev", "Previous violation"]]) {
-      C.menuItem("tools", id, label, {after, ...(checkable ? {checkable} : null), scope: "pcb"}); after = id;
-    }
     C.setChecked("drc-online", enabled);
     // Hover and click on markers in any pane: drc-markers.js writes the status-bar line and opens
     // the Violation inspector on a click (or, with the Altium-style preference, the popover).

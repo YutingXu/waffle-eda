@@ -5,7 +5,7 @@
 // and with presses as German and French keyboards send them. Run: node tests/editor/custom-keys.cjs
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm"), zlib = require("node:zlib");
 const KEY = "atrium-keymap-v1", X = "Ctrl+Alt+Shift+F20", Y = "Ctrl+Alt+Shift+F19", app = path.join(__dirname, "../../app/shell/commands-keymap");
-const NOW = [["../prefs-theme-i18n/theme.js", "keymap.js"], ["keymap-presets.js"], ["editor-keys.js"]].map(list => list.map(f => fs.readFileSync(path.join(app, f), "utf8")).join("\n"));
+const NOW = [["../prefs-theme-i18n/theme.js", "command-rows.js", "keymap.js"], ["keymap-presets.js"], ["editor-keys.js"]].map(list => list.map(f => fs.readFileSync(path.join(app, f), "utf8")).join("\n"));
 const OLD = [String(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, "../fixtures/compat/keymap-0.8.7.js.gz"))))];
 function load(sources, store = new Map()) {
   const g = {console, navigator: {platform: "Win32"}, writes: 0, localStorage: {getItem: k => store.get(k) ?? null, setItem: (k, v) => { g.writes++; store.set(k, String(v)); }}};

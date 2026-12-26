@@ -14,16 +14,15 @@ globalThis.WaffleCanvasInput = (() => {
   const clock = {now: () => performance.now(), later: (f, ms) => setTimeout(f, ms), clear: id => clearTimeout(id)};
   const keys = {shiftKey: false, ctrlKey: false, altKey: false};
   const replayed = new WeakSet(), grips = new WeakSet(), surfaces = new WeakMap(), coasting = new WeakMap();
-  const sketches=new WeakSet(),tools=new WeakSet(),claimed=new WeakMap();
+  const sketches=new WeakSet(),strokes=new WeakMap(); // strokes: canvas to what cancels the stroke under way
   let touchEvent=null;
-  function arm(set,canvas,on){
-    if(on)set.add(canvas);
-    else {set.delete(canvas);const active=claimed.get(canvas);if(active?.set===set)active.cancel();}
+  function setSketchActive(canvas,on){
+    if(on)sketches.add(canvas);
+    else {sketches.delete(canvas);cancelSketch(canvas);}
   }
   function cancelSketch(canvas){
-    const active=claimed.get(canvas);
-    if(active?.set!==sketches)return false;
-    active.cancel();return true;
+    const cancel=strokes.get(canvas);
+    cancel?.();return !!cancel;
   }
   function setModifiers(next = {}) { for (const key of Object.keys(keys)) keys[key] = !!next[key]; }
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -159,14 +158,14 @@ globalThis.WaffleCanvasInput = (() => {
       d.editPoint = s.offset ? world(s, [d.clientX+s.offset[0], d.clientY+s.offset[1]]) : d.world;
       dispatch(s.pane.canvas, "waffle-touch-edit", {...d, phase});
     }
-    function stream(s, e, phase, name=s.stream) {
+    function stream(s, e, phase) {
       let events;
       try { events = e.getCoalescedEvents?.(); } catch {}
       const rect=s.pane.input?null:s.pane.canvas.getBoundingClientRect();
       const project=v=>rect?s.pane.view.screenToWorld([v.clientX-rect.left,v.clientY-rect.top]):world(s,client(v));
       const samples = (events?.length ? events : [e]).map(v => ({world:project(v), pressure:v.pressure,
         tiltX:v.tiltX, tiltY:v.tiltY, twist:v.twist, timeStamp:v.timeStamp}));
-      return dispatch(s.pane.canvas, name, {...detail(s,e), phase, samples, pressure:e.pressure, tiltX:e.tiltX, tiltY:e.tiltY});
+      return dispatch(s.pane.canvas, "waffle-sketch-input", {...detail(s,e), phase, samples, pressure:e.pressure, tiltX:e.tiltX, tiltY:e.tiltY});
     }
     function replay(s, e, type, at) {
       entering = s;
@@ -178,7 +177,7 @@ globalThis.WaffleCanvasInput = (() => {
     }
     function rollback(s) {
       if (s.mode === "drag") replay(s,s.last,"pointercancel");
-      if (s.mode === "stream") {claimed.delete(s.pane.canvas);stream(s,s.last,"cancel");}
+      if (s.mode === "stream") {strokes.delete(s.pane.canvas);stream(s,s.last,"cancel");}
       if (s.aim || s.mode === "drag" || s.mode === "place") editing(s,s.last,"cancel");
       s.aim = false;
     }
@@ -261,7 +260,7 @@ globalThis.WaffleCanvasInput = (() => {
       if (!valid(s)) return;
       s.mode = "hold"; activate(s);
       const d = {...detail(s,e,s.start),point:s.startWorld,world:s.startWorld,source:"hold"};
-      if(s.pane.input?.hold(d)) return;
+      if(s.pane.input?.hold(d) || !s.pane.input && ops.back?.()) return;
       const h = host(s), hit = s.hit;
       if (d.item && !hit.pick && !s.selected) h.select([d.itemId]);
       const open = m => { if (valid(s) && active(s) && h.currentId() === d.docId) m.open(h,d.clientX,d.clientY,{hit,returnFocus:d.canvas,pointer:true}); };
@@ -311,12 +310,10 @@ globalThis.WaffleCanvasInput = (() => {
       }
       if(active(s)){
         const canvas=s.pane.canvas;
-        for(const [set,name] of [[tools,"waffle-canvas-tool-input"],[sketches,"waffle-sketch-input"]]){
-          if((set.has(canvas)||set===sketches&&e.pointerType==="pen")&&stream(s,e,"start",name)){
-            s.mode="stream";s.stream=name;
-            claimed.set(canvas,{set,cancel:()=>{rollback(s);s.mode="ignored";}});
-            return;
-          }
+        if((sketches.has(canvas)||e.pointerType==="pen")&&stream(s,e,"start")){
+          s.mode="stream";
+          strokes.set(canvas,()=>{rollback(s);s.mode="ignored";});
+          return;
         }
       }
       s.selected=selectedAt(s);
@@ -447,7 +444,7 @@ globalThis.WaffleCanvasInput = (() => {
       if (!cancel) move(s,e);
       hideCue(s);
       if (cancel) { rollback(s); s.mode="ignored"; s.invalid=true; s.tap=null; s.swipe=null; s.velocity=null; }
-      else if(s.mode==="stream") {claimed.delete(s.pane.canvas);stream(s,e,"end");}
+      else if(s.mode==="stream") {strokes.delete(s.pane.canvas);stream(s,e,"end");}
       else if(s.mode==="pending") tap(s,e);
       else if(s.mode==="held") menu(s,e);
       else if(s.mode==="drag" || s.mode==="place") {
@@ -610,7 +607,7 @@ globalThis.WaffleCanvasInput = (() => {
       }
       if(e.type==="pointerdown" && e.pointerType==="mouse") {
         stopMotion(); if(pane) state(pane).recent=-Infinity;
-        if(!pane || e.button!==0 || !sketches.has(pane.canvas)&&!tools.has(pane.canvas))return false;
+        if(!pane || e.button!==0 || !sketches.has(pane.canvas))return false;
         const taken=direct(e,pane),s=state(pane);if(taken&&s.mode==="stream")return true;
         if(taken)reset(s);return false;
       }
@@ -646,11 +643,11 @@ globalThis.WaffleCanvasInput = (() => {
       clear();
     },true);
     // Loading touch-only grips can wait until the next fresh, ordinary finger contact.
-    const needsTouchPrecision=canvas=>!owners.size && !sketches.has(canvas) && !tools.has(canvas);
+    const needsTouchPrecision=canvas=>!owners.size && !sketches.has(canvas);
     // Help › Troubleshooting › Input Diagnostics (input-diagnostics.js) watches what the scheme took while it is open.
     const traced=(e,pane)=>{const taken=handle(e,pane);globalThis.__waffleInputTrace?.(e,taken,pane);return taken;};
     return {handle:traced,clear,prune,stopMotion,needsTouchPrecision};
   }
-  return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, cancelSketch, setSketchActive:(c,on)=>arm(sketches,c,on),setToolActive:(c,on)=>arm(tools,c,on),
+  return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, cancelSketch, setSketchActive,
     ignoreSnap:()=>!!touchEvent?.altKey, surface:c=>surfaces.get(c), stopMotion:v=>coasting.get(v)?.(), isReplay:e=>replayed.has(e), isGrip:e=>grips.has(e), setModifiers, modifiers:()=>({...keys})};
 })();

@@ -363,6 +363,14 @@ globalThis.WaffleMacros = (() => {
     for (const {handle} of keys.values()) handle.dispose();
     keys.clear();
   }
+  // What a run changes (keymap.js edits): nothing where every step only reads, so that a route in the hand goes on.
+  function editsOf(macro) {
+    const edits = macro.steps.some(({command}) => {
+      try {return B.resolve(command, "macro").spec.kind === "edit";}
+      catch {/* silent: probe: a command that is off now can be on when the macro runs */return true;}
+    });
+    return edits ? "document" : macro.steps.some(step => step.select) ? "selection" : "";
+  }
   async function syncEditor() {
     const version = ++editorChange, host = G.WaffleNavHost, workspace = host && workspaceOf(host);
     if (!enabled() || workspace !== keyWorkspace) clearKeys();
@@ -374,7 +382,7 @@ globalThis.WaffleMacros = (() => {
     for (const macro of result.records) {
       const id = commandOf(macro);
       const handle = G.WaffleKeymap.registerCommand({id, title:macro.name, category:"Macros",
-        when:scopeOf(macro), defaultKeys:macro.shortcut, keysFrom:"user", owner:"butter.macros",
+        when:scopeOf(macro), needs:macro.selectionOnly ? "some" : undefined, edits:editsOf(macro), defaultKeys:macro.shortcut, keysFrom:"user", owner:"butter.macros",
         async run(parameters) {
           if (!enabled() || workspace !== workspaceOf(host)) return;
           const current = G.WaffleProjectSession.capture(host, {document:true});
@@ -430,7 +438,7 @@ globalThis.WaffleMacros = (() => {
   function selectionCommands() {
     if (!enabled()) return [];
     return [...keys].filter(([, {macro}]) => macro.selectionOnly).map(([id, {macro}]) => ({
-      id:macro.id, name:macro.name, alias:macro.alias, run:parameters => G.WaffleKeymap.command(id)?.run(parameters),
+      id:macro.id, name:macro.name, alias:macro.alias, command:id,
     }));
   }
 

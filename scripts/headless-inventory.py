@@ -6,7 +6,7 @@ Sources (no browser):
   - first-party app/**/*.js WaffleNavCommon.menuItem(...) additions, registerAction(...)
                             handlers, dataset.action buttons, theme and preference items
                             and registerCommand / add({id: "...", title: "..."}) commands
-  - app/shell/commands-keymap/keymap.js           built-in keymap commands (BUILTIN), with their action
+  - app/shell/commands-keymap/keymap.js           built-in keymap commands (every commands.json), with their action
   - app/shell/workbench/editor.js           the act() and executeKey() switches
   - app/lazy.js             cold-start menu and command registration, replayed headlessly
 Optionally --runtime FILE merges the action list of `scripts/click-through.sh --json`.
@@ -192,9 +192,9 @@ def scan_lazy(found):
     registrations = json.loads(raw)
     # Keep the existing static row descriptions for actions with concrete declarations.
     declared = set(found)
+    # (The menu rows of the lazy modules are stated there and nowhere else.)
     for menu, action, label in registrations["menus"]:
-        if action not in declared:
-            add(found, action, "lazy.js menuItem", label, menu)
+        add(found, action, "lazy.js menuItem", label, menu)
     for cid, action, title in registrations["commands"]:
         if action not in declared:
             add(found, action, "lazy.js registerCommand", title, command=cid)

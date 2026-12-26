@@ -135,12 +135,12 @@ globalThis.WaffleInputProbe = async function () {
   down(76,empty);oldTouch("touchstart",63,empty);up(76,empty);oldTouch("touchend",63,empty);
   check(H.doc().items.length===beforeLegacy+3,"pointer-first dual delivery places once");
   H.act("undo");H.act("undo");H.act("undo");H.setTool("select");
-  for(const [type,id] of [["waffle-sketch-input",80],["waffle-canvas-tool-input",83]]){
-    const arm=type==="waffle-sketch-input"?WaffleCanvasInput.setSketchActive:WaffleCanvasInput.setToolActive,seq=[];
+  {
+    const type="waffle-sketch-input",id=80,arm=WaffleCanvasInput.setSketchActive,seq=[];
     const claim=e=>{seq.push(e.detail.phase);if(e.detail.phase==="start")e.preventDefault();};c.addEventListener(type,claim);arm(c,true);
     down(id,empty);move(id,offset(empty,5,5));down(id+1,offset(empty,40,0));
     cancel(id,empty);up(id+1,offset(empty,40,0));arm(c,false);c.removeEventListener(type,claim);
-    check(seq.join(",")==="start,move,cancel"&&state()===baseline,"second finger cancels an opted-in "+(type==="waffle-sketch-input"?"ink":"markup")+" stroke before navigation");
+    check(seq.join(",")==="start,move,cancel"&&state()===baseline,"second finger cancels an opted-in ink stroke before navigation");
   }
   reset();pref("camera.animate",true);document.documentElement.setAttribute("data-motion","full");
   const m=offset(mid,-30,60),n=offset(mid,30,60);

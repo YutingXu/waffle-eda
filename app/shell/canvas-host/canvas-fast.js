@@ -161,7 +161,7 @@ globalThis.WaffleCanvasFast = (() => {
 
   // ------------------------------------------------------------------ board-layer key
   // Options drawn above the board layer (not in the key), and the selection (compared on its own).
-  const TOP = new Set(["measure", "block", "marquee", "marqueeMode", "paste", "pasteAt", "route", "routePreview", "pointer", "lengthTuning", "viaFence", "guides",
+  const TOP = new Set(["measure", "block", "marquee", "marqueeMode", "paste", "pasteAt", "route", "routePreview", "pointer", "viaFence", "guides",
     "ghost", "snapAt", "overlay", "scaleBar", "reuseBase", "noReuse"]);
   const SEL = new Set(["selected", "selectedIds"]);
   // Appearance edits change PCB.system, PCB.opacity and the layer colours in place: a version.

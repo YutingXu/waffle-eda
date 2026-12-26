@@ -11,6 +11,7 @@ globalThis.WaffleDFMLive = (() => {
   // One layer per board, of the board as it is now: an edit drops it.
   const adapters = new Map();
   function run(D, h, board, limits, cache) {
+    h.putMoveBack();
     const preset = limits.preset || null, result = D.run(board, h.defs(), limits, {project: h.project(), cache});
     let a = adapters.get(board.id);
     if (a?.preset !== preset) adapters.set(board.id, a = Object.assign(i => fromDFM(i, board.id, preset), {preset}));
