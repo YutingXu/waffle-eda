@@ -47,7 +47,8 @@ globalThis.WaffleProjectWindowClient = (() => {
   // What a detached window may edit: its own document, the library, and the project's records of the work on them. A
   // sheet symbol may bring its new sheet.
   const NOT_OWN = "This changes more than the document in this window. Do it in the main window.";
-  const OWN_RECORDS = new Set(["rules", "ruleSets", "review", "signals", "insights", "numericExpressions", "simulation", "blobs", "componentFamilies"]);
+  const OWN_RECORDS = new Set(["rules", "ruleSets", "review", "signals", "insights", "numericExpressions", "simulation", "blobs", "componentFamilies",
+    "savedViews", "slides", "savedQueries", "links", "linkAnchors", "datasheets", "datasheetAnnotations"]);
   function ownChanges(ops, document) {
     const own = op => op.target === "item" && op.document === document;
     const sheets = new Set(ops.filter(own).map(op => op.op === "add" ? op.value?.sheet : op.path?.[0] === "sheet" && op.after));
@@ -515,7 +516,7 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   // A command about the whole project, started in a detached window: this window comes to the front and runs it, with the
   // document and the selection it was started on.
-  async function runHere(session, {action, document, selection}) {
+  async function runHere(session, {action, param, document, selection}) {
     const K = G.WaffleKeymap, editor = host();
     if (!K.wholeProject(action, "main")) throw Error("This command runs in its own window.");
     await applyNative(record.current, identity.window);
@@ -536,7 +537,9 @@ globalThis.WaffleProjectWindowClient = (() => {
       }
       // (Its own dialogs and messages are here: what it returns can wait for them. A panel already open comes to the
       // front: its command, a switch, would close it.)
-      if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
+      const run = K.command(action)?.run;
+      if (run) run(param);
+      else if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
       return true;
     });
   }

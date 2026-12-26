@@ -298,7 +298,9 @@ globalThis.WaffleViewsPanel = (() => {
   }
   async function exportViews() {
     await paintViews();
-    const ids = views.selected.size > 1 ? views.rows.filter(v => views.selected.has(v.id)).map(v => v.id) : views.rows.map(v => v.id);
+    const chosen = views.selected.size > 1 ? views.rows.filter(v => views.selected.has(v.id)).map(v => v.id) : undefined;
+    if (host.handOver("butter.savedViews.export-pdf", chosen && {ids: chosen})) return;
+    const ids = chosen || views.rows.map(v => v.id);
     if (!ids.length) return;
     views.notice = null; ui.views.notice();
     const bar = busyLine(ui.views.pane, views, "Exporting " + ids.length + (ids.length === 1 ? " view" : " views"));
@@ -531,7 +533,8 @@ globalThis.WaffleViewsPanel = (() => {
     return "";
   }
   async function presentSlides(fromId) {
-    const index = Math.max(0, fromId ? slides.rows.findIndex(s => s.id === fromId) : 0);
+    if (host.handOver("butter.slides.present", fromId)) return;
+    const index = Math.max(0, fromId ? (host.project().slides || []).findIndex(s => s.id === fromId) : 0);
     let deck, startedAt = Date.now(), at = index;
     const render = r => {
       if (!r || r.status === "empty" || r.status === "inactive") return;
@@ -582,6 +585,7 @@ globalThis.WaffleViewsPanel = (() => {
     ]));
   }
   async function exportSlides() {
+    if (host.handOver("butter.slides.export-pdf")) return;
     const total = slides.total;
     if (!total) return;
     slides.notice = null; ui.slides.notice();

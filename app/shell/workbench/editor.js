@@ -2788,14 +2788,15 @@
     return span?span.run(dispatchAction,a):dispatchAction(a);
   }
   // The main window runs a command about the whole project, after what is typed here, for this document and selection.
-  function inMainWindow(action){
-    const asked={action,document:current,selection:[...selectedIds]};
+  // param: what else was chosen here, as the command's own run takes it.
+  function inMainWindow(action,param){
+    const asked={action,...(param!==undefined&&{param}),document:current,selection:[...selectedIds]};
     return Promise.resolve(commitFields()||true).then(ok=>ok&&afterWorkspaceGesture(()=>forwardMirror("tool-action",asked)),e=>info(e.message));
   }
   // In a detached window: whether the main window runs this command. It is asked to.
-  function handOver(a){
+  function handOver(a,param){
     if(!mirrorWorkspace()||!WaffleKeymap.wholeProject(a,"main"))return false;
-    if(!refused(a))inMainWindow(a);
+    if(!refused(a))inMainWindow(a,param);
     return true;
   }
   function dispatchAction(a){
@@ -4115,7 +4116,7 @@
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,refusal,showing,commitFields,executeKey,keyState,toolShortcut,clearShortcuts,
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,handOver,refusal,showing,commitFields,executeKey,keyState,toolShortcut,clearShortcuts,
     // Whether a key sequence has begun and waits for its next key.
     sequencePending:shortcuts.pending,
     // Whether the key for Pan is held, or a presentation runs: a press then pans, so a tool leaves it alone. A surface

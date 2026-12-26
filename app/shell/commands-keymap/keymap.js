@@ -337,8 +337,8 @@ globalThis.WaffleKeymap = (() => {
   const PROJECT_COMMANDS=[
     ["all main here","compare connectivity compile erc bom annotate annotate-quiet annotate-force annotate-reset mcp eco eco-reverse output-jobs"],
     ["all","fab fab-outputs"],
-    ["main here","pcb-annotate board-channel-overrides sync-settings panelize multichannel mc-sync symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
-    ["main","new new-from-template open start-page tutorial recover close-project next-project prev-project reopen-document save-as save-project-zip discard-import-data import-altium import-report add-schematic add-pcb add-drawing add-existing collab-live changes-since-opened history history-working project-history compare-branches merge-files merge-conflicts git-commit git-merge-driver"]
+    ["main here","pcb-annotate board-channel-overrides sync-settings panelize multichannel mc-sync symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs drawing-templates variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
+    ["main","new new-from-template open start-page tutorial recover close-project next-project prev-project reopen-document save-as save-project-zip discard-import-data import-altium import-report add-schematic add-pcb add-drawing add-existing collab-live changes-since-opened history history-working project-history compare-branches merge-files merge-conflicts git-commit git-merge-driver butter.savedViews.present butter.savedViews.step butter.savedViews.export-pdf butter.slides.start butter.slides.step butter.slides.resume butter.slides.stop butter.slides.present butter.slides.export-pdf"]
   ].map(([needs,actions])=>[needs.split(" "),new Set(actions.split(" "))]);
   const wholeProject=(action,need)=>PROJECT_COMMANDS.some(([needs,actions])=>needs.includes(need)&&actions.has(action));
   const some=f=>f.items.length>0;
@@ -575,10 +575,12 @@ globalThis.WaffleKeymap = (() => {
 
   function addCommand(spec,builtin){
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
-    const when=contextOf(focus&&"focus == "+focus,spec.when);
+    const when=contextOf(focus&&"focus == "+focus,spec.when),action=spec.action??spec.id,own=typeof spec.run==="function"?spec.run:null;
+    // A command that runs itself never reaches the editor's action switch, so it asks the main window here.
+    const run=own&&wholeProject(action,"main")?param=>globalThis.WaffleNavHost?.handOver?.(action,param)||own(param):own;
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
-      action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
-      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,keysFrom:spec.keysFrom,owner:spec.owner||"",palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
+      action,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
+      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run,priority:!!spec.priority,keysFrom:spec.keysFrom,owner:spec.owner||"",palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
     cmd.reach=REACH[spec.reach||"lists"];cmd.needs=typeof spec.needs==="string"?SELECTION[spec.needs]:spec.needs;
     if(cmd.reach===undefined||spec.needs&&!cmd.needs)throw Error("Command "+spec.id+" names an unknown reach or need.");
     cmd.whenTest=compileWhen(cmd.when);

@@ -716,7 +716,7 @@ globalThis.WaffleDrawingUI = (() => {
       button("Break", () => startTool("drawing-break")), button("Linear", () => startTool("drawing-dim-linear")), button("Radial", () => startTool("drawing-dim-radial")),
       button("Ordinate", () => startTool("drawing-dim-ordinate")), button("Callout", () => startTool("drawing-callout")), button("Table…", () => addView(host, null, true)),
       button("Text", () => startTool("drawing-text")), button("Line", () => startTool("drawing-line")),
-      button("Templates…", () => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host)),
+      button("Templates…", () => host.act?.("drawing-templates")),
       button("Export SVG", () => downloadSVG(host)),
       button("Export PDF…", () => host.act ? host.act("export-pdf") : null));
     s1.append(add);
