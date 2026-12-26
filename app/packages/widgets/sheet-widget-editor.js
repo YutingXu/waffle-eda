@@ -52,8 +52,16 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     let detached=false, frame=0, mentionCleanups=[], selectedRow=null, focusAfter=null, dlg=null;
     const clearMentions=()=>{while(mentionCleanups.length)try{mentionCleanups.pop()();}catch{}};
     const schedule=()=>{if(!detached && !frame)frame=requestAnimationFrame(()=>{frame=0;if(!detached)render();});};
-    // An edit that is refused says why here too, and the fields go back to what is stored.
-    const edit=(fn,label,touched)=>{const kept=h.edit(fn,label,touched)!==false;say(kept?"":h.lastInfo?.()||"Nothing was changed.");schedule();};
+    // An edit that is refused, here or by the main window (shown), says why here too, and the fields go back to what is
+    // stored. One that is made is drawn with the host's change or replace.
+    const edit=(fn,label,touched)=>{
+      const answered=made=>{
+        const kept=made!==false && !made?.changed && !made?.unknown;
+        say(kept?"":h.lastInfo?.()||"Nothing was changed.");if(!kept)schedule();
+      };
+      const made=h.edit(fn,label,touched,{documents:[doc.id]});
+      if(made?.shown)made.shown.then(answered);else answered(made);
+    };
     const write=(label,fn)=>{
       const item=get();if(!item){dlg.close();return;}
       try {
