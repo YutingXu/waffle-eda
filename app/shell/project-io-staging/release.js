@@ -421,10 +421,10 @@ globalThis.WaffleRelease = (() => {
     unchanged();
     return result;
   }
-  // A hash that ignores what changes on every run: dates and times, and the SHA-256 lines that
-  // list other files. Two releases of the same design on different days get the same stable hash,
+  // A hash that ignores what changes on every run: dates and times (the last form is a pick and place
+  // header's), and the SHA-256 lines that list other files. Two releases of the same design on different days get the same stable hash,
   // so Compare shows real changes. Stored ZIPs (Gerber packs, xlsx) hash their entries' stable hashes.
-  const DATES = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?|D:\d{8,14}(?:[-+Z][\d']*)?|\b[0-9a-f]{64}\b|\b\d{8}T?\d{4,6}\b/g;
+  const DATES = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?|D:\d{8,14}(?:[-+Z][\d']*)?|\b[0-9a-f]{64}\b|\b\d{8}T?\d{4,6}\b|^(?:Date|Time): +\d{2}[/:]\d{2}(?:\/\d{2})?$/gm;
   function latin1(b) { let t = ""; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return t; }
   function stableHash(data, depth = 0) {
     const b = J().bytesOf(data);

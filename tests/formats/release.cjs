@@ -889,6 +889,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(cmp.notes.some(n => /diff engine/.test(n)));
   }
 
+  // ---- The same design on two days: only the page that lists the checksums differs, a pick and place header does not
+  {
+    const p = project(), made = (...day) => R.releaseSync(p, "Generic fab + assembly", {date: new Date(Date.UTC(...day)), force: true, variants: "base"}).record, {files} = R.compare(made(2026, 10, 19, 12), made(2027, 1, 3, 9, 30));
+    assert.deepEqual([files.added, files.removed, files.changed.map(f => f.path)], [[], [], ["RELEASE.md"]]);
+    assert.ok(files.datesOnly.some(f => /Pick Place/.test(f)));
+  }
+
   // ---- Synchronous release (MCP) makes the same package; groups; BOM cost ---------------
   {
     const p = project(), opts = {date, overrides: [{check: "bom", reason: "starter parts"}]};
