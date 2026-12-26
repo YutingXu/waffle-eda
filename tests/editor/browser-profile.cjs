@@ -56,6 +56,33 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual([landed, up(landed), up(up(landed))].map(s => s && [s.type, s.name]), [["edit", "pours"], ["request", "pours"], ["edit", ""]], moved.text);
       assert.ok(moved.spans.some(s => s.type === "check" && s.name === "drc" && up(s) === landed), moved.text);
     }
+    { // Two in one task: the check is for the edit, not for the command after it. And a frame that nobody asked for
+      // by name, in the page's own time, does not take over the one that shows the edit.
+      const both = await run("an edit and a command", () => {
+        const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part");
+        H.edit(() => { part.x -= 1; }, "Move", [part]); H.act("select-all");
+      });
+      const up = s => both.spans.find(o => o.id === s.parent), root = s => up(s) ? root(up(s)) : s;
+      assert.equal(both.count("pcb command select-all"), 1, both.text);
+      assert.deepEqual([...new Set(both.spans.filter(s => s.type === "check").map(s => root(s).type))], ["edit"], both.text);
+      assert.deepEqual([...new Set(both.spans.filter(s => s.owner === "drc" && s.parent).map(s => root(s).type))], ["edit"], "what the frame's listeners do for the edit is the edit's: " + both.text);
+      assert.ok(both.spans.some(s => s.owner === "drc" && s.type === "publish" && root(s).type === "edit"), both.text);
+      const shown = await run("a frame", () => { WaffleDiagnostics.performance.begin("editor", "edit", "shown").run(() => WaffleNavHost.redraw()); WaffleNavHost.redraw(); });
+      assert.equal(shown.spans.find(s => s.type === "draw").parent, shown.spans.find(s => s.name === "shown").id, shown.text);
+    }
+    { // A command that waits for its code still belongs to what asked for it.
+      assert.equal(await page.evaluate(() => WaffleLazy.has(WaffleLazy.forAction("bom", "pcb"))), false, "the parts list is still to load");
+      const waits = await run("a command that loads", () => WaffleNavHost.act("bom")), up = s => waits.spans.find(o => o.id === s.parent), root = s => up(s) ? root(up(s)) : s;
+      assert.deepEqual(waits.spans.filter(s => ["compute", "build"].includes(s.type)).map(s => [s.type, root(s).name]), [["compute", "bom"], ["build", "bom"]], waits.text);
+      await page.keyboard.press("Escape");
+    }
+    { // Time in which our code only waits is not its processor time.
+      await page.route("**/app/slow-answer", route => setTimeout(() => route.fulfill({body: ""}), 900));
+      await page.addScriptTag({content: `globalThis.waitForAnswer = function waitForAnswer() { const ask = new XMLHttpRequest(); ask.open("GET", "/app/slow-answer", false); ask.send(); };
+//# sourceURL=http://127.0.0.1/app/waiting.js`});
+      const waited = await run("a wait", () => { waitForAnswer(); });
+      assert.deepEqual(waited.blocks(400), [], waited.text);
+    }
     { // A slow function, far over the limit and over any other task, in what an edit makes happen.
       await page.addScriptTag({content: `globalThis.deliberatelySlow = function deliberatelySlow() { for (const end = performance.now() + 600; performance.now() < end;); };
 WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { beSlow = false; deliberatelySlow(); } });
@@ -89,6 +116,26 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
       const late = await run("late work", () => { const search = WaffleDiagnostics.performance.queue("library", "search"); setTimeout(() => search.end("completed"), 1500); });
       assert.deepEqual(late.open, [], late.text); assert.match(late.text, /\nsearch \(library\), completed, \d+ ms/);
     }
+    { // Nor while a check still waits for its delay.
+      const armed = await run("a check with a delay", () => {
+        const S = WaffleChecks.scheduler, d = WaffleNavHost.doc();
+        S.client({id: "late", key: d => d.id, docs: () => [d], due: () => !globalThis.lateRan, delay: () => 1500, start: () => { globalThis.lateRan = true; return null; }});
+        S.plan("late");
+      });
+      assert.deepEqual(armed.open, []); assert.equal(await page.evaluate(() => globalThis.lateRan), true, armed.text);
+    }
+    { // An action that fails says so, one whose promise never settles is named, and the next one is not touched by either.
+      const p = await profiler(page, {most: 1500});
+      await assert.rejects(p.run("fails", () => { throw Error("no such part"); }), /no such part/);
+      assert.equal(await page.evaluate(() => WaffleDiagnostics.performance), null, "the recording has ended");
+      // (Collected, such a promise fails in Chrome.)
+      const cdp = await page.context().newCDPSession(page), [never] = await Promise.all([p.run("never", () => new Promise(() => {})), page.waitForTimeout(700).then(() => cdp.send("HeapProfiler.collectGarbage"))]);
+      runs.push(never);
+      assert.deepEqual(never.open, ["the action itself"]); assert.match(never.text, /\nnot over after 1\.5 s, still open: the action itself$/);
+      const {x, y, width, height} = await page.locator("canvas").first().boundingBox();
+      const wheel = await p.play("wheel", async () => { await page.mouse.move(x + width / 2, y + height / 2); await page.mouse.wheel(0, 120); });
+      assert.deepEqual(wheel.open, []); assert.ok(wheel.count("pcb draw") > 0, wheel.text);
+    }
     { // An action that does not end is named when the time is up.
       const stuck = await (await profiler(page, {most: 1500})).run("stuck", () => { globalThis.stuckSpan = WaffleDiagnostics.performance.queue("library", "load"); });
       runs.push(stuck);
@@ -98,6 +145,8 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
     }
     for (const id of ["undo", "redo", "drc", "repour", "annotate", "save", "quick-open"]) await act(id);
     await page.keyboard.press("Escape");
+    assert.ok(runs.some(r => r.count("workers request")), "requests to the design worker are in the trace");
+    assert.deepEqual([await run("undo", () => {}), await run("undo", () => {})].map(r => path.basename(r.file)), ["undo-2.trace.json.gz", "undo-3.trace.json.gz"]);
     assert.ok(runs.some(r => r.count("history command undo")) && runs.some(r => r.count("save save")), "commands and the save are in the trace");
     // Nothing of the project: not in the spans, the tree, the rows or what the profiler says.
     names.push(await page.evaluate(() => WaffleNavHost.project().name)); // the save named it after its file
@@ -110,11 +159,14 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
     fs.cpSync(path.join(root, "tests/fixtures/cad-native/sample-sensor"), project, {recursive: true});
     const files = () => Object.fromEntries(fs.readdirSync(project, {recursive: true}).filter(f => fs.statSync(path.join(project, f)).isFile()).map(f => [f, fs.readFileSync(path.join(project, f), "hex")]));
     const before = files();
-    const {status, stdout, stderr} = spawnSync(process.execPath, [path.join(root, "scripts/profile.cjs"), path.join(project, "Project.waffle"), "open", "move", "delete", "undo", "drc", "repour", "save", "release", "--keep", keep],
-      {encoding: "utf8", timeout: 200000});
+    const cli = (...args) => spawnSync(process.execPath, [path.join(root, "scripts/profile.cjs"), ...args], {encoding: "utf8", timeout: 200000});
+    const refused = [cli("smaple", "move"), cli(project, "move"), cli("sample", "mvoe")];
+    assert.deepEqual(refused.map(r => r.status), [1, 1, 1]);
+    assert.match(refused[0].stderr, /^No board "smaple": /); assert.match(refused[1].stderr, /^No board /); assert.match(refused[2].stderr, /^No action "mvoe": open, move, /);
+    const {status, stdout, stderr} = cli(path.join(project, "Project.waffle"), "open", "move", "delete", "undo", "drc", "repour", "save", "release", "--keep", keep);
     assert.equal(status, 0, stdout + stderr);
     assert.deepEqual(stdout.match(/^# .*$/gm), ["open", "move", "delete", "undo", "drc", "repour", "save", "release"].map(name => "# " + name), stdout);
-    assert.match(stdout, /\n {2}save \(save\), durable, /); assert.match(stdout, /\nbuild \(manufacturing\)/); assert.doesNotMatch(stdout, /still open/);
+    assert.match(stdout, /\n {2}save \(save\), durable, /); assert.match(stdout, /\n *(build \(manufacturing\)|job release)/); assert.match(stdout, /\nworker of [\w.-]+\.js: /); assert.doesNotMatch(stdout, /still open/);
     assert.ok(!stdout.replaceAll(keep, "").includes("ZEBRA")); assert.deepEqual(files(), before);
   } finally { await close(); fs.rmSync(keep, {recursive: true, force: true}); }
 });

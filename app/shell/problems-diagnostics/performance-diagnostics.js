@@ -10,7 +10,7 @@ globalThis.WafflePerformanceDiagnostics = (() => {
   const RENDER_STAGES = "retained-pan-overlay retained-pan-draw retained-zoom-draw retained-zoom-overlay " +
     "retained-copy-draw retained-copy-overlay full-scope full-overlay full-airwires full-draw " +
     "stationary-dispatch";
-  const PERFORMANCE_VERSION = 1, SAMPLE_LIMIT = 128, MAX_DURATION = 2 ** 40;
+  const PERFORMANCE_VERSION = 1, MAX_DURATION = 2 ** 40;
   const catalog = text => new Map(text.split(" ").map((name, index) => [name, index]));
   const T = G.WaffleTrace, ENDS = new Set(["visible", "durable", "completed", "cancelled", "failed"]);
   const COUNTS = {queued: 0, started: 0, ready: 0, visible: 0, durable: 0, completed: 0, cancelled: 0, failed: 0};
@@ -195,7 +195,7 @@ globalThis.WafflePerformanceDiagnostics = (() => {
   // The trace's rows under the recorder's fixed names, in the order of the catalog; a row of any other name is left out.
   function rowsOf(state) {
     const {components, operations} = state, order = row => components.get(row.component) * operations.size + operations.get(row.operation);
-    const rows = T.rows().map(({type, owner, counts, wait, held, whole}) => ({component: owner, operation: type, counts: {...emptyCounts(), ...counts},
+    const rows = T.rows().map(({type, owner, counts, wait, held, whole}) => ({component: owner, operation: type, counts: Object.fromEntries(Object.keys(COUNTS).map(name => [name, counts[name] || 0])),
       queueP95: p95(wait), runP95: p95(held), endToEndP95: p95(whole)}));
     return [...rows.filter(row => components.has(row.component) && operations.has(row.operation)).sort((a, b) => order(a) - order(b)),
       ...state.stages.map((row, stage) => ({component: "pcb", operation: RENDER_STAGES.split(" ")[stage], stage: true,

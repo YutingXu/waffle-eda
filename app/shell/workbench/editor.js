@@ -40,7 +40,9 @@
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
   // (SHOWN) in one frame reach it as the edit. An edit of the project left for another (navEmit "replace") is not
   // this one's: what the frame owes for it reaches its listeners as SHOWN.
+  let changeCause=(f,...a)=>f(...a); // in the trace the listeners of "change" work for the edit, not for a later command
   function frameEmit(t,detail){
+    if(t==="change"&&(detail!==SHOWN||!framed.has(t)))changeCause=carry(call);
     if(!framed.has(t))framed.set(t,detail);
     else{const was=framed.get(t);if(was!==detail)framed.set(t,was===SHOWN?detail:detail===SHOWN?was:was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
     viewsLater();
@@ -1570,7 +1572,7 @@
       if(chromePanel)apart(inspect,chromeReuse);if(chromeTools)apart(syncTools,true);
       if(framed.size){
         const events=[...framed];framed.clear();
-        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])apart(f,detail);
+        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])t==="change"?changeCause(apart,f,detail):apart(f,detail);
       }
       apart(prepareMark);
     }finally{flushing=false;}

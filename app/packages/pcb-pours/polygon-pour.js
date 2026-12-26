@@ -12365,7 +12365,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const tDiff=only?now()-t0:tScan,tr=[];for(const x of d.diffs)tr.push(x.pack.data.buffer);
       let shown=false;
-      const publish=r=>{
+      const publish=(globalThis.WaffleDiagnostics?.performance?.carry??(f=>f))(r=>{
         if(tiles.state!==st)return false;
         if(H.doc?.()!==doc||H.revision()!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return false;}
         const t1=now(),reveal=(!only||!!record)&&!shown;
@@ -12376,7 +12376,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
         tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
         return true;
-      };
+      });
       // The mirror reveals patches as one revision. Reconcile any outstanding
       // patches together before exposing them under a newer revision.
       const pending=st.unshown?.size||st.mirror&&tiles.patches.size;

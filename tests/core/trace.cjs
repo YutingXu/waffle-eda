@@ -54,6 +54,31 @@ const lease = D.startPerformance(), P = D.performance;
   assert.equal(D.performanceSnapshot().rows.find(r => r.component === "idle").counts.completed, 9004, "a row counts them all");
   assert.equal(open.end(), true);
 }
+{ // Kinds of work that ask for one another without end: the tree is cut, not the program.
+  let next = P.carry(f => f());
+  for (let i = 0; i < 6000; i++) next(() => P.begin(...i % 2 ? ["idle", "idle"] : ["editor", "request"]).run(() => { next = f => f(); next = P.carry(next); }));
+  const text = T.tree();
+  assert.ok(text.split("\n").some(line => /^ +\(and what these asked for\)$/.test(line)), text.slice(0, 200)); assert.ok(text.length < 40000);
+}
+{ // Much work left open is not walked again whenever something else ends.
+  const open = Array.from({length: 9000}, () => P.queue("library", "load")), keys = Map.prototype.keys;
+  let walks = 0;
+  Map.prototype.keys = function () { if (this.size > 4096) walks++; return keys.call(this); };
+  try { for (let i = 0; i < 5000; i++) P.begin("idle", "idle").end(); } finally { Map.prototype.keys = keys; }
+  assert.ok(walks < 5, walks + " walks"); for (const span of open) span.end();
+  assert.ok(T.spans().length <= 6145, "and they go when they have ended");
+}
+{ // A name the recorder does not know is refused, and in development it says so.
+  const {console: real} = globalThis, dev = globalThis.ATRIUM_DEV, said = [];
+  globalThis.console = {...real, warn: text => said.push(text)}; globalThis.ATRIUM_DEV = true;
+  try { assert.equal(P.queue("workers", "eco-compare"), null); globalThis.ATRIUM_DEV = false; assert.equal(P.queue("workers", "eco-compare"), null); }
+  finally { globalThis.console = real; globalThis.ATRIUM_DEV = dev; }
+  assert.deepEqual(said, ["Not a performance name: workers eco-compare"]);
+}
+{ // A row has the recorder's own counts only.
+  const id = T.open("request", "sum", {owner: "workers"}); T.count(id, "lost"); T.close(id, "completed");
+  assert.deepEqual(Object.keys(D.performanceSnapshot().rows.find(r => r.component === "workers").counts), ["queued", "started", "ready", "visible", "durable", "completed", "cancelled", "failed"]);
+}
 { // The end of a recording. What it left open is not in the next one; a job that runs is, without counting in it.
   const late = P.queue("drc", "request"), job = T.open("job", "sum", {owner: "test"}), carried = P.carry(() => T.current);
   assert.equal(lease.stop(), true);

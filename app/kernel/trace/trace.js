@@ -10,9 +10,10 @@
 //   tree(id?) -> text, spans() -> [plain spans], openSpans(), rows() -> [{type, owner, counts, wait, held, whole}]
 //   reset()   a new recording: forgets the rows, the spans that ended and those of the last one (recorded)
 globalThis.WaffleTrace = (() => {
-  const KEEP = 2048, SAMPLES = 128, STEP = 8; // spans kept; samples a row keeps; ms from which one step is kept by itself
+  // Spans kept; samples a row keeps; ms from which one step is kept by itself; levels of a tree that are shown.
+  const KEEP = 2048, SAMPLES = 128, STEP = 8, DEEP = 100;
   const all = new Map(), rows = new Map(), open = new Set();
-  let last = 0, current = 0;
+  let last = 0, current = 0, closed = 0; // closed: since the last walk
   function now() {
     try {
       const clock = globalThis.performance;
@@ -39,6 +40,7 @@ globalThis.WaffleTrace = (() => {
 
   function forget(kept) {
     for (const id of all.keys()) { if (all.size <= kept) break; if (!open.has(id)) all.delete(id); }
+    closed = 0;
   }
   function start(id) {
     const span = all.get(id);
@@ -63,7 +65,7 @@ globalThis.WaffleTrace = (() => {
     if (span.phase === "running") sample(row.held, span.ended - span.started);
     sample(row.whole, span.ended - span.at);
     span.phase = "ended";
-    if (all.size > 2 * KEEP) forget(KEEP); // in batches: one at a time costs more than the rest of a span
+    if (++closed >= KEEP && all.size > 2 * KEEP) forget(KEEP); // in batches: a walk for each costs more than the rest of a span
     return true;
   }
   function count(id, name) {
@@ -89,6 +91,7 @@ globalThis.WaffleTrace = (() => {
   const round = ms => Math.round(ms) + " ms";
   // One line for spans of the same kind that ended the same way, so a check of 200 steps is not 200 lines.
   function lines(list, indent, under) {
+    if (list.length && indent.length > 2 * DEEP) return [indent + "(and what these asked for)"];
     const same = new Map();
     for (const span of list) {
       const who = [span.owner, span.cause].filter(Boolean).join(", ");
