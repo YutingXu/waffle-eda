@@ -1025,7 +1025,7 @@ globalThis.WaffleIPC356 = (() => {
       const warnNote = exportWarnings.length
         ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
         : "";
-      host.info("Exported " + file.name + " (" + stats.records + " test points, " + stats.nets + " nets)." + warnNote);
+      host.info("Exported " + file.name + " (" + stats.records + (stats.records === 1 ? " test point" : " test points") + ", " + stats.nets + (stats.nets === 1 ? " net" : " nets") + ")." + warnNote);
     } catch (e) { if (current()) host.info(e.message); }
   }
   function attach(h) {

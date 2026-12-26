@@ -2365,7 +2365,7 @@ globalThis.WaffleFabOutputs = (() => {
     function render() {
       const holes = model.drills.length, parts = model.parts.length;
       stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
-        (model.pours === "current" ? " · " + model.pourRegions + " pour regions" : model.pours === "pending" ? " · copper pours filling" : "");
+        (model.pours === "current" ? " · " + model.pourRegions + (model.pourRegions === 1 ? " pour region" : " pour regions") : model.pours === "pending" ? " · copper pours filling" : "");
       // The warnings: one notice holding a list, one item per warning.
       const items = warnings(model);
       warn.replaceChildren(...(items.length ? [K.notice({tone: "warning", items})] : []));
@@ -2466,8 +2466,8 @@ globalThis.WaffleFabOutputs = (() => {
         row("Units", units), row("Layout", style), row("Centroid", centroid), row("Assembler", asm),
         row("Part overrides", overrides, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and set per-part rotation and centroid overrides.")),
       K.section("Drawings", {},
-        row("Top drawing", check(options.assemblyTop, "Top assembly drawing", change(t => { options.assemblyTop = t.checked; })), model.parts.length - bottoms + " components."),
-        row("Bottom drawing", check(options.assemblyBottom, "Bottom assembly drawing", change(t => { options.assemblyBottom = t.checked; })), bottoms ? bottoms + " components, mirrored view." : "No bottom-side components."),
+        row("Top drawing", check(options.assemblyTop, "Top assembly drawing", change(t => { options.assemblyTop = t.checked; })), model.parts.length - bottoms + (model.parts.length - bottoms === 1 ? " component." : " components.")),
+        row("Bottom drawing", check(options.assemblyBottom, "Bottom assembly drawing", change(t => { options.assemblyBottom = t.checked; })), bottoms ? bottoms + (bottoms === 1 ? " component" : " components") + ", mirrored view." : "No bottom-side components."),
         row("Readme", check(options.readme, "Readme", change(t => { options.readme = t.checked; })), "File list and settings for the fabricator.")));
     }
     function renderFiles() {
@@ -2517,7 +2517,7 @@ globalThis.WaffleFabOutputs = (() => {
         }
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
         say("");
-        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); return; }
+        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + (files.length === 1 ? " file" : " files") + ")"); return; }
       } catch (e) { if (e?.name !== "AbortError") say(e.message); }
       finally { busy = false; }
       return false;

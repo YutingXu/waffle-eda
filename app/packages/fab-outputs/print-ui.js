@@ -233,7 +233,7 @@ globalThis.WafflePrintUI = (() => {
       }
       if (!current()) return;
       paintPages(pages, p => p.svg, (p, n) => n + ". " + p.title);
-      d.update({status: result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + result.links + " cross-reference links" +
+      d.update({status: result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + WaffleI18n.plural(result.links, "cross-reference link") +
         (result.notes.length ? " · " + result.notes.join(" ") : "")});
     }
     const actions = outputActions(how.mode, async (which, signal) => {

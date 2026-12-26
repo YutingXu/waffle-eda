@@ -588,7 +588,7 @@ globalThis.WaffleGerberOverlay = (() => {
       if (hasBoard) host?.info?.("Loading Gerber overlay…");
       return void open({ showPanel: true }).then(opened => {
         if (!opened) return;
-        if (state.layers.length) host?.info?.("Gerber overlay: " + state.layers.length + " layers generated from this board.");
+        if (state.layers.length) host?.info?.("Gerber overlay: " + WaffleI18n.plural(state.layers.length, "layer") + " generated from this board.");
         else if (hasBoard) host?.info?.("This board has no Gerber layers to overlay.");
       }, error => host?.info?.("Gerber overlay failed: " + (error?.message || error)));
     }

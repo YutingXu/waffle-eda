@@ -558,7 +558,7 @@ globalThis.WaffleFabProfiles = (() => {
         const res = applyProfile(doc, p, {mode:mode.value, project:ctx.project, templates:templates.querySelector("input").checked});
         // Fields of the board: its via templates and the profile's limits.
         Waffle.editOrThrow(ctx, () => install(doc, res, ctx.project), undefined, [{doc, items: [], fields: true}]);
-        ctx.info?.(p.name + " applied · " + res.added.length + " rule types" + (res.templates.length ? " · " + res.templates.length + " via templates" : "") + " · values approximate");
+        ctx.info?.(p.name + " applied · " + res.added.length + (res.added.length === 1 ? " rule type" : " rule types") + (res.templates.length ? " · " + res.templates.length + (res.templates.length === 1 ? " via template" : " via templates") : "") + " · values approximate");
         pick(current);
         say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.");
       } catch (e) {fail(e);}
