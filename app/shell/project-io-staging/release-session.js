@@ -126,7 +126,7 @@ globalThis.WaffleReleaseSession = (() => {
       const drawnFirst = packages.flatMap(({set}) => [...set.outputs.filter(o => o.enabled).map(drawn), false]);
       const total = 2 + drawnFirst.length + (opts.freeze ? 1 : 0), early = drawnFirst.filter(Boolean).length;
       const at = (index, label, part) => show({index, total, label, ...(part && {part})});
-      let judged = [];
+      let judged = [], held = null;
       at(0, "Preparing");
       await modules(all);
       signal.throwIfAborted();
@@ -135,17 +135,20 @@ globalThis.WaffleReleaseSession = (() => {
         examine: examine(project, use, part => at(1, part.label, part)),
         pack: async ({set, packages, options}) => {
           judged = options.preflight.checks;
+          held = await worker(project, signal);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
           if (opts.outputs === false) return null;
           const pages = await drawings(project, packages, options, {signal, show: (index, label) => at(2 + index, label)});
-          const given = await sources(project, packages, options, signal), s = await worker(project, signal);
-          return use(heard(s.run("release.package", {...input(project, set, {...options, archive: opts.archive}), given, drawn: pages}),
+          const given = await sources(project, packages, options, signal);
+          signal.throwIfAborted();
+          return use(heard(held.run("release.package", {...input(project, set, {...options, archive: opts.archive}), given, drawn: pages}),
             e => { if (!drawnFirst[e.index]) at(2 + early + drawnFirst.slice(0, e.index).filter(x => !x).length, e.label); }));
         }});
       if (!opts.freeze) return result;
       at(total - 1, "Freezing the design");
-      const {project: open, options, files} = opts.freeze, more = await files(), s = await worker(project, signal);
+      const {project: open, options, files} = opts.freeze, more = await files();
+      signal.throwIfAborted();
       const chunks = open.revisionStore && Object.keys(open.revisionStore);
-      const frozen = await use(s.run("release.freeze", {...input(open, null, {...options, checks: options.checks?.map(c => judged.find(j => j.id === c.id) || c), release: result?.record.id, ...more}), chunks}));
+      const frozen = await use(held.run("release.freeze", {...input(open, null, {...options, checks: options.checks?.map(c => judged.find(j => j.id === c.id) || c), release: result?.record.id, ...more}), chunks}));
       return {...result, frozen};
     });
     /** One job set's outputs without its checks, to look at. subscribe hears each output begin ({index, total, label,

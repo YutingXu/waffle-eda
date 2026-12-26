@@ -134,11 +134,16 @@ require("../support/async-suite.cjs")(async () => {
         const reasons = r => r.checks.map(c => ({check: c.id, reason: "Bench board"}));
         const released = await W.release(p, set, {...K.opts, preflight: before, overrides: reasons(before), recheck: true}).done;
         out.release = of({checks: released.record.gates}); out.check = of(await W.check(p, set, K.opts).done); out.page = page(); out.edited = told() !== from;
+        // One that loads while the page draws a release's PDF: the files come from the copy that was checked.
+        WaffleMCADStep.attach(b, null); const J = WaffleOutputJobs, all = {...set, outputs: [...set.outputs, {id: "p", kind: "pdf", enabled: true}]}, first = await W.check(p, all, K.opts).done; K.workers = 0;
+        WaffleOutputJobs = {...J, session: (...a) => { const s = J.session(...a); return {...s, async generate(o) { const r = await s.generate(o); WaffleMCADStep.attach(b, enc); return r; }}; }};
+        const late = await W.release(p, all, {...K.opts, preflight: first, overrides: reasons(first)}).done; WaffleOutputJobs = J;
+        out.late = [K.workers, of({checks: late.record.gates}) === out.before, late.packages[0].report.outputs.find(o => o.kind === "drc").summary, !!WaffleMCADStep.current(b)];
         const pours = b.pcbDrawing ||= {}, had = pours.sourceHatchSignature; pours.sourceHatchSignature = "adopted"; K.workers = 0;
         await W.check(p, set, K.opts).done; out.adopted = K.workers; if (had === undefined) delete pours.sourceHatchSignature; else pours.sourceHatchSignature = had;
         W.close(); H.act("undo"); return out;
       });
-      assert.notEqual(r.before, r.page, "the enclosure matters"); assert.deepEqual([r.check, r.release, r.edited, r.adopted], [r.page, r.page, false, 1], JSON.stringify(r));
+      assert.notEqual(r.before, r.page, "the enclosure matters"); assert.deepEqual([r.check, r.release, r.edited, r.adopted], [r.page, r.page, false, 1], JSON.stringify(r)); assert.equal(r.late[2].split(" ")[0], r.before.split(" ")[0]); r.late.splice(2, 1); assert.deepEqual(r.late, [0, true, true]);
     }
     { // an edit while the files are made: no release of half of each
       const r = await page.evaluate(async () => {

@@ -610,6 +610,7 @@ globalThis.WaffleRelease = (() => {
    *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. */
   async function releaseAsync(source, ref, opts) {
     const {set, selected, unchanged} = await settled(source, ref, opts, "The design changed while making the release."), date = dateOf(opts.date);
+    const calculationSnapshot = await ercInputs(source, set, opts);   // first: nothing is waited for between the judgement and the pack
     let preflight = opts.preflight, prior = approval(preflight?.checks, source, set, opts, source);
     if (opts.recheck ? !prior?.reading.same() : !reviewed.has(preflight?.checks)) {
       preflight = await preflightAsync(source, set, opts);
@@ -621,7 +622,7 @@ globalThis.WaffleRelease = (() => {
     const revision = J().revisionOf(source, set, opts, selected.board);
     const result = await opts.pack({set, packages: packagesOf(source, set, {...opts, date, revision}), options: {date, revision, variants: opts.variants, overrides: opts.overrides, notes: opts.notes,
       force: opts.force, git: opts.git, toolVersion: toolVersion(), odbEnabled: J().odbAvailable(opts), provenance: opts.provenance,
-      calculationSnapshot: await ercInputs(source, set, opts),
+      calculationSnapshot,
       preflight: {checks: preflight.checks}, judged: prior.reading.same() ? [...prior.reading.drc] : []}});
     unchanged();   // a module or a model that this window loaded meanwhile is nothing the worker's copy was checked or made with
     return result;
