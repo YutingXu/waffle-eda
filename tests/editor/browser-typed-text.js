@@ -7,7 +7,8 @@
 // the project in front. A name field that was only opened creates nothing.
 // "numbers" leaves a number for the next field while the module that reads numbers is still loading, so that the number is
 // given under what is typed next. "units" changes the units after each length was given: none is read in the other unit.
-// "forms" leaves each field that keeps its text for a button of its own, and asks for it after the same updates.
+// "forms" leaves each field that keeps its text for a button of its own, and asks for it after the same updates, also with
+// its section folded meanwhile. Then its button is pressed: the fields are emptied when the project took the text, not before.
 // Run: node tests/editor/browser-typed-text.js [group ...]; the groups are below, each fixture group (fixtures: all of them) and "<kind> dialogs".
 const assert = require("node:assert/strict");
 const {chromium} = require("../support/playwright.cjs");
@@ -31,6 +32,10 @@ function inPage() {
     fields: within => [...new Set(fields(within).map(id))],
     numbers: (within, yes = true) => [...new Set(fields(within).filter(n => isNumber(n) === yes && n.type !== "search").map(id))],
     length(within, field) { const n = fields(within).find(n => id(n) === field); return n && {text:n.value, unit:unit(n), refused:n.getAttribute("aria-invalid") === "true"}; },
+    // Of these fields those of each form, the heading that folds the section a field is in, and the button of its form.
+    forms(within, names) { return [...new Set(fields(within).map(n => n.form))].filter(Boolean).map(form => names.filter(name => fields(within).some(n => n.form === form && id(n) === name))).filter(names => names.length); },
+    fold(within, field) { return fields(within).find(n => id(n) === field)?.closest("details[data-disclosure-key]")?.dataset.disclosureKey; },
+    button(within, field) { const all = [...fields(within).find(n => id(n) === field).form.querySelectorAll("button")]; return all.find(b => b.type === "submit") || all[0]; },
     // Points at a field, and says what to type in it: a value the design does not hold yet.
     aim(within, field) {
       const n = fields(within).find(n => id(n) === field); if (!n) return null;
@@ -243,11 +248,11 @@ async function units(page, faults) {
 // An empty field that gives the design nothing when it is left waits for the button of its form: it keeps its text, with
 // the keyboard in another field or nowhere.
 async function forms(page, faults) {
-  for (const [name, within, open] of await surfaces(page)) {
+  for (const [name, within, open, {updated = true} = {}] of [...await surfaces(page), bill]) {
     const shown = field => page.evaluate(([within, field]) => Typed.length(within, field) || {}, [within, field]), waits = [];
     await open(page); await settle(page);
     const empty = await page.evaluate(within => [...Typed.numbers(within), ...Typed.numbers(within, false)].filter(field => !Typed.length(within, field).text), within);
-    for (const field of empty) for (const [update, next] of [["held", "Tab"], ["refreshed", "Tab"], ["held", "nowhere"], ["other units", "Tab"]]) {
+    for (const field of empty) for (const [update, next] of updated ? [["held", "Tab"], ["refreshed", "Tab"], ["held", "nowhere"], ["other units", "Tab"]] : []) {
       if ((await shown(field)).text === undefined) await open(page);
       const typed = await type(page, within, field); if (!typed || typed.before.text !== typed.text || typed.given) break;
       if (next === "Tab") await page.keyboard.press("Tab"); else await page.evaluate(() => { document.activeElement.blur(); });
@@ -257,9 +262,33 @@ async function forms(page, faults) {
       await page.evaluate(update => Typed.update(update), update); await settle(page); await settle(page);
       const now = (await shown(field)).text; if (!now?.includes(typed.mark)) faults.push(`${name} / ${field.split("|")[1]}: ${update}, the keyboard ${next === "Tab" ? "in the next field" : "nowhere"}, "${typed.text}" is "${now}"`);
     }
+    if (waits.length) { await open(page); await settle(page); }
+    for (const fields of await page.evaluate(([within, names]) => Typed.forms(within, names), [within, updated ? waits : empty])) await pressed(page, name, within, fields, faults);
     if (show) console.log(`  ${name}: ${waits.map(field => field.split("|")[1]).join(", ") || "none waits"}`);
     await geometry.dismiss(page);
   }
+}
+
+// The bill of materials has the form of Part choices too. (Its table is made anew after an edit elsewhere.)
+const bill = ["the bill of materials", "dialog.bom-dialog[open]", async page => { await go(page, "schematic"); if (!await page.locator("dialog.bom-dialog[open]").count()) await act(page, "bom"); await page.locator("dialog.bom-dialog[open] .pc-add-form").waitFor(); }, {updated:false}];
+// The fields of one form together: folded over an update and typed in again, then its button while someone else holds the
+// sheet, and once more when it is free.
+async function pressed(page, name, within, waits, faults) {
+  const fill = async () => { const all = []; for (const field of waits) all.push(await type(page, within, field)); await page.keyboard.press("Tab"); await settle(page); count.fields += all.length; return all; };
+  const same = async (typed, when) => { for (const [i, field] of waits.entries()) { const now = await page.evaluate(([within, field]) => Typed.length(within, field)?.text, [within, field]); if (now !== typed[i].text) faults.push(`${name} / ${field.split("|")[1]}: ${when}, "${typed[i].text}" is "${now}"`); } };
+  const update = async () => { await page.evaluate(() => Typed.update("held")); await settle(page); await settle(page); };
+  const key = await page.evaluate(([within, field]) => Typed.fold(within, field), [within, waits[0]]);
+  if (key) {
+    const heading = page.locator(`${within} details[data-disclosure-key="${key}"] > summary`), typed = await fill();
+    await heading.click(); await settle(page); await update(); await page.waitForTimeout(3200); // (longer than late parts are awaited)
+    await heading.click(); await settle(page); await same(typed, "folded over an update");
+    const again = await fill(); await update(); await same(again, "typed again, held");
+  }
+  const typed = await fill(), press = async () => { await (await page.evaluateHandle(([within, field]) => Typed.button(within, field), [within, waits[0]])).click(); await settle(page); await settle(page); return page.evaluate(mark => Typed.holds(mark), typed.at(-1).mark); };
+  await page.evaluate(() => { globalThis.heldLock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {...heldLock, guard:() => "Someone else holds this sheet."}; });
+  const early = await press(); await page.evaluate(() => { globalThis.WaffleCollabLock = heldLock; });
+  if (early) faults.push(`${name}: the button was not refused`); else await same(typed, "refused");
+  if (await press()) await same(typed.map(() => ({text:""})), "taken"); else faults.push(`${name}: the button gave nothing to the project`);
 }
 
 const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences", "numbers", "units", "forms"];
