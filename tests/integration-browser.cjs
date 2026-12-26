@@ -821,6 +821,7 @@ const groups={
     "./editor/browser-cursor-ownership.js",
     "./editor/browser-command-targets.cjs",
     "./editor/browser-mirror-window-tools.js",
+    "./editor/browser-dialog-refresh.cjs",
     "./checks/browser-annular-problems.js",
     "./checks/browser-drc-messages.js",
     "./checks/browser-drc-unrouted.js",

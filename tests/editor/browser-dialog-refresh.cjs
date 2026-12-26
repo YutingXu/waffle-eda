@@ -1,0 +1,211 @@
+"use strict";
+// A dialog or tool belongs to its project, draft and document, not to the objects that hold them. A second window
+// gets the project as new objects after every edit made in any window (replaceProject(..., {workspaceMirror: true}),
+// project-window-client.js). Every command of the key map is run on a board and on a sheet. Where it opens a dialog, a
+// tool or a panel, each button that edits the design is pressed again after such a refresh, which brings an edit of
+// another sheet. The surface is still there, with what was typed in it, and the button makes the same edit as without
+// the refresh, on the design shown now: the objects the refresh replaced are emptied and frozen, so a write to them fails
+// and what is read from them is missed. An editor that writes back a whole value refuses when the refresh brings another
+// one. An export after the refresh has the files of the design with that edit in it.
+// Run: node tests/editor/browser-dialog-refresh.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the commands
+// whose name contains it; ONLY= runs all. With either, it prints what each did.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+
+// These leave the project or the page.
+const LEAVES = /^(?:new|open|save|close|exit|quit|next-project|prev-project|reopen|add-existing|reload|reveal|recover|start-page|tutorial|share|undo|redo|mcp|preferences|ui-gallery|crash|update)(?:-|$)/;
+
+// The editors that write back a whole value, and the button that does.
+const WHOLE = {stackup: "Save stackup", rules: "Save"};
+
+// (The walk is long: pages of one browser share it.)
+const PAGES = 4;
+
+const def = (id, prefix) => ({id, name: prefix, category: prefix, prefix, value: "1k",
+  symbol: {pins: [{number: "1", name: "1", x: -5.08, y: 0}, {number: "2", name: "2", x: 5.08, y: 0}], shapes: [{kind: "path", points: [[-2.54, -1], [2.54, -1], [2.54, 1], [-2.54, 1]], closed: true}]},
+  footprint: {name: prefix, pads: [{number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}],
+    shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2.5, -1], [2.5, 1], [-2, 1]], closed: true}]}});
+const DEFS = [def("r", "R"), def("c", "C")];
+const part = (id, ref, x, y, o = {}) => ({id, kind: "part", def: "r", ref, value: "1k", x, y, angle: 0, ...o}), nets = {layer: "Top", pinNets: {1: "A", 2: "B"}};
+const ITEMS = {
+  pcb: [part("p1", "R1", 10, 10, nets), part("p2", "R2", 20, 11.3, nets), part("p3", "C1", 30, 12.1, {...nets, def: "c"}),
+    {id: "t1", kind: "track", layer: "Top", width: .3, net: "A", points: [[9, 10], [9, 20], [19, 20], [19, 11.3]]},
+    {id: "t2", kind: "track", layer: "Top", width: .3, net: "DP_P", points: [[5, 30], [45, 30]]}, {id: "t3", kind: "track", layer: "Top", width: .3, net: "DP_N", points: [[5, 30.6], [40, 30.6]]},
+    {id: "v1", kind: "via", layer: "Multi", x: 9, y: 20, diameter: .8, drill: .4, net: "A"}, {id: "d1", kind: "pad", number: "1", x: 40, y: 10, w: 1.5, h: 1.5, shape: "rect", layer: "Multi", drill: .6, net: "B"},
+    {id: "l1", kind: "label", x: 40, y: 20, angle: 0, size: 1.5, text: "TXT", layer: "Silk"}, {id: "g1", kind: "graphic", layer: "Silk", width: .2, points: [[40, 25], [48, 25]]},
+    {id: "y1", kind: "polygon", layer: "Bottom", net: "B", points: [[30, 32], [50, 32], [50, 38], [30, 38]]}],
+  schematic: [part("p1", "R1", 25.4, 25.4), part("p2", "R2", 50.8, 26.67), part("p3", "C1", 76.2, 27.94, {def: "c"}), part("p4", "R?", 76.2, 50.8),
+    {id: "w1", kind: "wire", points: [[30.48, 25.4], [45.72, 25.4], [45.72, 26.67]]}, {id: "n1", kind: "netlabel", x: 38.1, y: 25.4, text: "NET1"},
+    {id: "pt", kind: "port", x: 101.6, y: 50.8, text: "IN", angle: 0, io: "input"}]};
+
+async function open(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
+  page.setDefaultTimeout(8000);
+  page.on("popup", p => p.close().catch(() => {}));
+  page.on("dialog", d => d.dismiss().catch(() => {}));
+  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never", "routing.livePours": false}})));
+  await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+  await page.evaluate(async ([DEFS, ITEMS]) => {
+    const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
+    await WaffleLazy.need(["WafflePCBEdit", "WaffleUndoStore", "WaffleProposal", "WaffleUIKit", "WaffleRevisions"]);
+    // written: the project after the last press.
+    let written = null;
+    const files = [], errors = [], exportFile = async (name, data) => { files.push(name + " " + (data?.length ?? data?.byteLength ?? data?.size)); return true; };
+    globalThis.WaffleIO = {...WaffleIO, exportFile}; addEventListener("error", e => errors.push(e.message)); addEventListener("unhandledrejection", e => errors.push(String(e.reason?.message || e.reason)));
+    const SURFACE = "dialog[open],[data-tool-surface],.ui-popover[role=dialog]";
+    const shown = n => n.isConnected && n.getClientRects().length > 0;
+    // (A dialog that is not about the open project says so: data-ui-scope.)
+    const surfaces = () => [...document.querySelectorAll(SURFACE)].filter(s => shown(s) && s.dataset.uiScope !== "app" && !s.querySelector(".nav-palette-foot"));
+    const nameOf = c => (c.getAttribute("aria-label") || c.textContent || c.title).replace(/\s+/g, " ").trim();
+    const FOOT = ".work-actions,.ui-dialog-actions,.ui-split-foot,.ui-tool-foot,footer";
+    const buttons = s => [...s.querySelectorAll("button")].filter(b => shown(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true" && nameOf(b));
+    const freeze = o => { if (o && typeof o === "object" && !Object.isFrozen(o) && !ArrayBuffer.isView(o)) { Object.freeze(o); for (const v of Object.values(o)) freeze(v); } };
+    const settled = async () => { for (let last = "", same = 0, n = 0; same < 4 && n < 120; n++) { await wait(15); const now = document.querySelectorAll("*").length + status.textContent + host.revision(); same = now === last && !document.querySelector("[aria-busy=true]") && !/^(Loading|Checking|Repouring)/.test(status.textContent) ? same + 1 : 0; last = now; } };
+    const field = s => [...s.querySelectorAll("input:not([type=hidden]):not([type=radio]):not([type=file]):not([type=color]),textarea")].find(c => shown(c) && !c.disabled && !c.readOnly && !/filter|search|find/i.test(c.type + nameOf(c) + c.placeholder));
+    const change = c => {
+      if (c.type === "checkbox") return c.click();
+      c.focus(); c.value = c.type === "number" || /^[\d.]+$/.test(c.value) ? String((parseFloat(c.value) || 1) + .01) : "Z9";
+      for (const type of ["input", "change"]) c.dispatchEvent(new Event(type, {bubbles: true}));
+    };
+    globalThis.refreshTest = {
+      async run(action, kind, {press, refresh, edit, find, elsewhere, exports, changed} = {}) {
+        for (const d of [...document.querySelectorAll("dialog[open]")].reverse()) d.close();
+        for (const s of document.querySelectorAll("[data-tool-surface]")) globalThis.WaffleToolSurface?.close?.(s.dataset.toolSurface);
+        const project = Waffle.project("Main", structuredClone(DEFS)), copy = structuredClone(ITEMS);
+        for (const doc of project.documents) if (copy[doc.kind]) { doc.id = doc.kind; doc.items = copy[doc.kind]; doc.grid = doc.kind === "pcb" ? .5 : 1.27; if (doc.kind === "pcb") { doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; doc.rooms = [{id: "room", name: "Room", points: [[2, 2], [50, 2], [50, 28], [2, 28]]}]; } }
+        project.documents.push({...structuredClone(project.documents.find(d => d.kind === "schematic")), id: "sheet2", name: "Sheet 2", items: [{id: "far", kind: "netlabel", x: 38.1, y: 25.4, text: "FAR"}]});
+        const edited = p => { p.documents.find(d => d.id === "sheet2").items.push({id: "elsewhere", kind: "netlabel", x: 50.8, y: 50.8, text: "ELSEWHERE"}); return p; };
+        if (elsewhere) edited(project);
+        project.revision = {letter: "A", status: "draft", date: "2026-12-20"};
+        await host.openProject(project); await host.selectDocument(kind);
+        host.select(ITEMS[kind].map(i => i.id), ITEMS[kind][0].id);
+        if (/paste|stamp/.test(action)) host.act("copy");
+        await wait(20); errors.length = 0; status.textContent = "";
+        const was = new Set(surfaces());
+        try { await Promise.race([Promise.resolve(host.act(action)), wait(1500)]); } catch (e) { return {refused: String(e.message)}; }
+        await settled();
+        const surface = surfaces().filter(s => !was.has(s)).at(-1);
+        if (!surface) return {none: true};
+        const id = surface.dataset.toolSurface, live = () => id ? document.querySelector(`[data-tool-surface="${id}"]`) : surface.isConnected && shown(surface) ? surface : null;
+        const input = field(surface);
+        if (edit && input) { change(input); await settled(); }
+        const typed = input && (input.type === "checkbox" ? input.checked : input.value), names = buttons(live() || surface).map(nameOf), foot = buttons(live() || surface).filter(b => b.closest(FOOT)).map(nameOf);
+        if (!live()) return {names: [], closed: "field"};
+        const old = host.project();
+        if (refresh) {
+          // (As project-window-client.js shows a snapshot.)
+          const view = {...host.captureViewState(), selection: host.selection(), netHighlight: host.highlight()};
+          const next = changed ? {...written, id: old.id} : edited(structuredClone(old));
+          await host.replaceProject(next, {force: true, dirty: false, workspaceMirror: true, document: host.currentId()});
+          host.applyViewState(view);
+          for (const doc of old.documents) doc.items = [];
+          freeze(old); await settled();
+          if (!live()) return {names, closed: "refresh", said: status.textContent};
+        }
+        // find: the first of these buttons that edits the design.
+        if (find) {
+          for (const name of find) {
+            const steps = host.undoSteps().history.length;
+            buttons(live() || document.createElement("p")).find(b => nameOf(b) === name)?.click(); await settled();
+            if (host.undoSteps().history.length > steps) return {found: name};
+          }
+          return {};
+        }
+        const before = structuredClone(host.project()), result = {names, foot, field: input && nameOf(input), typed, title: nameOf(surface.querySelector("h1,h2,h3") || surface)};
+        if (input && refresh && edit) { const now = input.isConnected ? input : field(live()); result.kept = !!now && (now.type === "checkbox" ? now.checked : now.value) === typed; }
+        if (press) {
+          const b = buttons(live()).find(b => nameOf(b) === press);
+          if (!b) return {...result, missing: true, now: buttons(live()).map(nameOf)};
+          errors.length = files.length = 0; status.textContent = ""; b.click(); await settled();
+          // (An export of an older design is made again, and says so: the second press writes it.)
+          for (let n = 0; exports && !files.length && n < 160; n++) { await wait(50); if (n % 40 === 20) buttons(live() || document.createElement("p")).find(b => nameOf(b) === press)?.click(); }
+          result.files = files.slice();
+          result.wrote = WaffleProposal.diff(before, host.project()).filter(o => !/^revision(Store|Assets)$/.test(o.path?.[0])).map(o => [o.op, o.target, o.document || o.id || "", (o.path || []).join(".")].join(" ").replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "#")).sort();
+          written = structuredClone(host.project()); result.open = !!live(); result.said = [status, ...live()?.querySelectorAll(".ui-dialog-status,.ui-status-text") || []].map(n => n.textContent).filter(Boolean).join(" | ");
+        }
+        result.errors = errors.splice(0);
+        return result;
+      }
+    };
+  }, [DEFS, ITEMS]);
+  return page;
+}
+
+module.exports = async function dialogRefresh(browser) {
+  const only = process.env.ONLY, say = (...a) => { if (only !== undefined) console.log(...a); };
+  const faults = [], counts = {surfaces: 0, edits: 0, exports: 0}, walked = new Set(), first = await open(browser);
+  const actions = (await first.evaluate(() => [...new Set(WaffleKeymap.commands().map(c => c.action || c.id))])).filter(a => !LEAVES.test(a) && a.includes(only || ""));
+  const jobs = ["pcb", "schematic"].flatMap(kind => actions.map(action => [action, kind]));
+  await Promise.all(Array.from({length: Math.min(PAGES, jobs.length)}, (_, i) => walk(browser, i ? open(browser) : first, jobs, {faults, counts, walked, say})));
+  console.log(JSON.stringify(counts));
+  if (!only) assert.ok(counts.surfaces > 100 && counts.edits > 40, "the walk reached too few dialogs");
+  assert.deepEqual(faults, []);
+};
+
+// One page, taking the next command until none is left.
+async function walk(browser, opening, jobs, {faults, counts, walked, say}) {
+  let page = await opening;
+  const run = async (action, kind, o) => {
+    let timer;
+    try { return await Promise.race([page.evaluate(a => refreshTest.run(...a), [action, kind, o]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 20 s")), 20000); })]); }
+    catch (e) { say("  !", action, kind, JSON.stringify(o), e.message.split("\n")[0]); await page.close().catch(() => {}); page = await open(browser); return null; }
+    finally { clearTimeout(timer); }
+  };
+  try {
+    for (let job; (job = jobs.shift());) {
+      const [action, kind] = job;
+      const first = await run(action, kind, {edit: true});
+      if (!first || first.none || first.refused || !first.names) continue;
+      // (Several commands open the same dialog.)
+      const same = kind + first.title + first.names;
+      if (walked.has(same)) continue;
+      walked.add(same);
+      counts.surfaces++;
+      const what = action + " on a " + kind, still = await run(action, kind, {edit: true, refresh: true});
+      if (still?.closed && !first.closed) { faults.push(what + ": the refresh closed it: " + still.said); say("CLOSED", what, still.said); continue; }
+      if (still && still.kept === false) { faults.push(what + ": the refresh dropped what was typed in " + still.field); say("TYPED", what, still.field); }
+      say(what, "·", first.title, "·", first.names.join(", ").slice(0, 300));
+      // The buttons of the foot, or those of the body where none of the foot edits.
+      const pressed = async press => {
+        for (const edit of [true, false]) {
+          const control = await run(action, kind, {edit, press});
+          if (!control?.wrote?.length) continue;
+          counts.edits++;
+          const got = await run(action, kind, {edit, press, refresh: true}), label = what + ", " + press + (edit ? " (changed)" : "");
+          const fault = !got ? "no answer after the refresh" : got.missing ? "the button is gone or off after the refresh; there are " + got.now : got.errors.length ? got.errors[0] + " (" + got.said + ")" :
+            String(got.wrote) !== String(control.wrote) ? "wrote [" + got.wrote + "] instead of [" + control.wrote.slice(0, 6) + "], and said: " + got.said : "";
+          if (fault) faults.push(label + ": " + fault);
+          say(fault ? "  FAULT" : "  ok", label, fault.slice(0, 400));
+          if (WHOLE[action] === press) {
+            await run(action, kind, {edit, press});
+            const over = await run(action, kind, {edit, press, refresh: true, changed: true}), refused = over && !over.wrote.length && /changed/.test(over.said);
+            if (!refused) faults.push(label + ": did not refuse to write over another window's change, and said: " + over?.said);
+            say(refused ? "  ok" : "  FAULT", label, "refused:", over?.said);
+          }
+          return true;
+        }
+        return false;
+      };
+      const pressable = names => [...new Set(names)].filter(n => !/^(Cancel|Close|Done|Print|Export|Open|Save as)/.test(n)), inFoot = pressable(first.foot);
+      let edited = false;
+      for (const press of inFoot) edited = await pressed(press) || edited;
+      for (const press of first.foot.filter(n => /^Export/.test(n))) {
+        const control = await run(action, kind, {press, elsewhere: true, exports: true});
+        if (!control?.files?.length) continue;
+        counts.exports++;
+        const got = await run(action, kind, {press, refresh: true, exports: true}), same = String(got?.files) === String(control.files);
+        if (!same) faults.push(what + ", " + press + ": exported [" + got?.files + "] instead of [" + control.files + "], and said: " + got?.said);
+        say(same ? "  ok" : "  FAULT", what, press, String(got?.files), String(control.files), got?.said);
+      }
+      const found = !edited && (await run(action, kind, {find: pressable(first.names).filter(n => !inFoot.includes(n)).slice(0, 30)}))?.found;
+      if (found) await pressed(found);
+    }
+  } finally { await page.close(); }
+}
+
+if (require.main === module) (async () => {
+  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"});
+  try { await module.exports(browser); } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });
