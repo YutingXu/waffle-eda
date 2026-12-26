@@ -346,7 +346,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     proposalRows(design, pathOf(primary), sink, approximations);
     return reference(library ? [primary, library] : [primary], {design});
   }
-  const BODY_SOURCE = {body:"the component's 3D bodies.", model:"the component's 3D model.", generated:"a body made from the footprint: the component has no readable 3D model on its side of the board."};
+  const BODY_SOURCE = {body:"the component's 3D bodies.", model:"the component's 3D model.", unread:"the outline and height the board file stores: the component's 3D model is not loaded, and its height was never measured.", generated:"a body made from the footprint: the component has no readable 3D model on its side of the board."};
   function exchangeExport(id, model, opt, sink) {
     const {project, doc} = designFor(model, opt), o = {...opt, record:false}, MC = G.WaffleMCAD;
     const mode = opt.mode || "baseline";
@@ -368,7 +368,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       sink.add("Mechanical board profile", "kept", ref(doc.name, doc.id + "/outline"));
       for (const part of snap.parts) {
         sink.add("Component placement", "kept", ref(doc.name, part.key));
-        sink.add("Package body", "approximated", ref(doc.name, part.key), "The exchange uses a planar package outline and height to represent " + BODY_SOURCE[part.body.source]);
+        sink.add("Package body", "approximated", ref(doc.name, part.key), "The exchange uses a planar package outline and height to represent " + BODY_SOURCE[part.body.unread ? "unread" : part.body.source]);
       }
       for (const item of snap.keepouts) {
         const limited = id === "idf" && (item.kind === "keepin" ? item.z0 !== 0 : item.z1 != null || item.kind === "other") || id === "idf" && !["Top","Bottom","Keepout","All"].includes(item.layer);

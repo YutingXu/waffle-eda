@@ -77,6 +77,9 @@ for (const id of ["idx","idf"]) {
   p.library.find(d => d.id === "res").footprint.bodies3d = [{type:"extruded", sourceRecord:"b", side:"Top", rings:[[[-1,-1],[1,-1],[1,1],[-1,1]]], minZ:0, maxZ:2}];
   p.variants = [{id:"v", name:"Lean", parts:{pJ1:{fitted:false}}}]; p.activeVariant = "v";
   assert.deepEqual(rows("Package body").map(r => /the component's 3D bodies/.test(r.reason)), [true, false]);
+  const [extruded] = p.library.find(d => d.id === "res").footprint.bodies3d;
+  Object.assign(extruded, {type:"step", modelId:"gone", maxZ:.254, at:[0,0], angle:0, dz:0, rotation:[0,0,0]});
+  assert.match(rows("Package body")[0].reason, /not loaded, and its height was never measured/);
   assert.deepEqual(rows("Component placement", "dropped").map(r => r.reason), ["The component is not fitted in this assembly variant."]);
   assert.match(JSON.stringify(T.export(id, p, {date}).report), id === "idf" ? /Mounting heights count from the board side/ : /Z = 0 is the outside of the board's bottom/);
 }

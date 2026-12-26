@@ -214,22 +214,25 @@ globalThis.WaffleMCAD = (() => {
   // The one body IDX and IDF have for a component, as the board shows it from its own side: {outline (its own frame, Y down), height
   // (over the board), source ("body", "model" or "generated")}. Several 3D bodies give the outline around them all. Their stored
   // outlines and heights stand for STEP bodies, so that the status of a board does not wait for every model file; one with the
-  // 10 mil Altium stores for a height nobody measured is read.
+  // 10 mil Altium stores for a height nobody measured is read. stored: what the board has of such bodies, for the record of what
+  // was sent, as the file may not be loaded; unread: one was not.
   // item, def: as shown (a variant's alternate); own: the board item. generated(): the outline of a body made from the footprint.
   function partBody(item, own, def, project, doc, defs, generated) {
     const S = G.WaffleSTEP, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
     const mine = def.id === own.def && own.bodies3d?.length, records = mine ? own.bodies3d : def.footprint?.bodies3d || [];
     const asset = id => { for (const o of mine ? [doc, def.footprint] : [def.footprint]) { const a = o?.bodyModels?.find(a => a.id === id); if (a) return a.assetId ? o.bodyModels.find(x => x.id === a.assetId) : a; } return null; };
-    const bodies = [];
+    const bodies = [], stored = [];
+    let unread = false;
     for (const raw of records) {
       let b = M.bodyOn(own, raw);
       if ((b.side === "Bottom") !== bottom) continue;
-      const box = S && b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3 ? assetExtent(asset(b.modelId)) : null;
+      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, box = guess && S ? assetExtent(asset(b.modelId)) : null;
+      if (guess) { stored.push([b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
       if (box) b = placedBox(box, bottom, [0, 0, b.dz], b.rotation, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
       const ring = b.contour?.length ? BS().flattenContour(b.contour, .02) : b.rings?.[0];
       if (ring?.length > 2 && b.maxZ > Math.max(0, b.minZ || 0)) bodies.push({ring: own.mirror === true ? ring.map(([x, y]) => [-x, y]) : ring, top: b.maxZ});
     }
-    if (bodies.length) return {outline: round(bodies.length > 1 ? G.WaffleGeometry.convexHull(bodies.flatMap(b => b.ring)) : bodies[0].ring), height: r4(Math.max(...bodies.map(b => b.top))), source: "body"};
+    if (bodies.length) return {outline: round(bodies.length > 1 ? G.WaffleGeometry.convexHull(bodies.flatMap(b => b.ring)) : bodies[0].ring), height: r4(Math.max(...bodies.map(b => b.top))), source: "body", ...(stored.length && {stored, unread})};
     const m3 = !records.length && S ? M.modelOn(item, def, footprintModel(def), defs) : null, text = typeof m3?.stepText === "string" ? m3.stepText : project?.blobs?.[m3?.sha256]?.stepText;
     const box = typeof text === "string" ? S.extentOf(text) : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
     if (seen?.maxZ > 0 && seen.rings[0].length > 2) return {outline: round(seen.rings[0]), height: r4(Math.max(0.01, seen.maxZ)), source: "model"};
@@ -415,8 +418,8 @@ globalThis.WaffleMCAD = (() => {
   // A stable 32-bit FNV-1a digest of what MCAD cares about for one object.
   function hashOf(o) {
     const pick = o.key === "board" ? {o: o.outline, c: o.cutouts, t: o.thickness, k: {}}
-      : o.ref != null ? {x: o.x, y: o.y, a: o.angle, s: o.side, h: o.height, m: o.model, l: o.locked, p: o.package, r: o.mirror,
-        def: o.def, outline: digest(o.body.outline), ref: o.ref, value: o.value, z: o.z}
+      : o.ref != null ? {x: o.x, y: o.y, a: o.angle, s: o.side, h: o.body.stored || o.height, m: o.model, l: o.locked, p: o.package, r: o.mirror,
+        def: o.def, outline: o.body.stored ? "" : digest(o.body.outline), ref: o.ref, value: o.value, z: o.z}
       : o.area ? {p: o.area, z: o.z, f: o.flex, s: o.side, m: o.material}
       : o.points ? {p: o.points, k: o.kind, z: [o.z0, o.z1], l: o.layer, f: o.type, a: o.areas}
       : o.d != null ? {x: o.x, y: o.y, d: o.d, p: o.plated, s: o.slot}
@@ -742,7 +745,7 @@ globalThis.WaffleMCAD = (() => {
       const cur = key && snap.index.get(key);
       if (!cur || cur.ref == null) { add("info", null, c.ident, "MCAD has a component " + (c.ref || c.ident?.number || "") + " that is not on the board (not applied).", null, null); continue; }
       seen.add(key);
-      if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) heights.push(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
+      if (c.height > 0 && !cur.body.unread && Math.abs(c.height - cur.height) > 0.01) heights.push(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
       const side = c.side || "Top", moved = Math.hypot(c.x - cur.x, c.y - cur.y) > EPS, turned = angDiff(c.angle, cur.angle) > ANG, flipped = side !== cur.side;
       // How far the part stands off its seat: IDF says so (lift), IDX gives the seat's height, on its own board
       // or on this one. On a flex board a moved part can have another.

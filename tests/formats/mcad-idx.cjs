@@ -981,6 +981,23 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   const scene = WaffleSTEP.model(p, d, {}).parts.filter(x => x.ref === "R1" && x.side === "Top");
   assert.equal(Math.max(...scene.map(x => x.body.z1)), 8);
 }
+// Altium stores 10 mil for a STEP body nobody measured: its file has the height. A file that is not loaded is named as such, its
+// height is not compared, and loading it is no change to send.
+{
+  const p = mcadBoard(), d = p.documents[0], cube = mcadBoard();
+  cube.library[0].footprint.bodies3d = [{type: "extruded", sourceRecord: "c", side: "Top", rings: [[[-2, -1], [2, -1], [2, 1], [-2, 1]]], minZ: 0, maxZ: 3}];
+  cube.documents[0].items = cube.documents[0].items.filter(i => i.id === "pR1").map(i => ({...i, x: 0, y: 0, angle: 0}));
+  const scene = WaffleSTEP.model(cube, cube.documents[0], {}), stepText = WaffleSTEP.step({...scene, board: {...scene.board, bodies: []}}, {}), top = WaffleSTEP.extentOf(stepText)[5];
+  const asset = {id: "m", file: "cube.step", stepText}, part = () => MC.snapshot(p, d).index.get("pR1");
+  Object.assign(p.library[0].footprint, {bodyModels: [asset], bodies3d: [{type: "step", modelId: "m", sourceRecord: "s", side: "Top", rings: [[[-.1, -.1], [.1, -.1], [.1, .1]]], minZ: 0, maxZ: .254, at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]}]});
+  assert.deepEqual([part().height, part().body.unread], [Math.round(top * 1e4) / 1e4, false]);
+  assert.deepEqual(Waffle.bounds(part().body.outline).map(v => Math.round(v * 1e3) / 1e3), [-2, -1, 2, 1]);
+  const text = I.baseline(p, d, {date: DATE}).text;
+  delete asset.stepText; asset.model = {sha256: "0".repeat(64), byteLength: 1};
+  assert.deepEqual([part().height, part().body.unread], [.254, true]);
+  assert.equal(offers(p, d, I.read(text)), "");
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)), {added: [], changed: [], removed: []});
+}
 // The nets a proposed place touches: its own, and those whose copper is too close there.
 {
   const p = mcadBoard(), d = p.documents[0], r1 = d.items[0];

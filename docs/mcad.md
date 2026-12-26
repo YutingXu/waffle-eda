@@ -22,7 +22,7 @@ Each file but IDF states this in words, with the step between the two zeros for 
 
 1. **File › Export › IDX baseline…** writes the board for MCAD, and Waffle records it as the baseline. The file contains:
    - the board outline (exact arcs), cutouts and thickness;
-   - every component as a placed body: designator, value, package, height, side, a locked flag and its 3D model's file name. The body is one outline and one height: those of the 3D bodies on the component's own side, else of its 3D model, else of the body Waffle makes from the footprint. The export report says which, and names the components left out because the variant does not fit them;
+   - every component as a placed body: designator, value, package, height, side, a locked flag and its 3D model's file name. The body is one outline and one height: those of the 3D bodies on the component's own side, else of its 3D model, else of the body Waffle makes from the footprint. Altium stores 10 mil for a STEP body whose height was never set; Waffle reads such a height from the model, if it is loaded. The export report says which, and names the components left out because the variant does not fit them;
    - plated and non-plated holes: free holes, plus the non-plated holes of footprints (mounting pegs); a slot is its outline;
    - keep-outs and keep-ins with their heights;
    - on a flex board, its bends (angle, radius and the bend line), its rigid and flexible regions and its stiffeners, each with its own height; a part sits on the region or stiffener under it.
