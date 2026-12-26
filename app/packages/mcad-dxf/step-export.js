@@ -809,7 +809,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const fold = foldOf(o.fold);
     if (fold > 0) applyFold(doc, defs, fold, board, parts, layers, notes, o);
     delete notes.add;
-    const scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, layers, notes, layerWarnings, options: o};
+    const scene = {version: VERSION, units: "mm", up: "Z", frame: globalThis.WaffleGeometryMaterial.frame(datum, "step"), documentId: doc.id, name, board, parts, layers, notes, layerWarnings, options: o};
     physicalInputs.set(scene, {project, doc, defs, datum, places, cover, bores: all, boreView: o.holes !== false || o.copper ? view : null});
     return scene;
   }
@@ -1448,11 +1448,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
     const name = m.name;
     const top = assembly(name, "PCB assembly exported by Waffle");
-    const {doc: source, datum: frame} = physicalInputs.get(m);
     const boardColor = m.board.color;
     for (const b of m.board.bodies) {
       const bp = solidProduct(m.board.bodies.length > 1 ? name + " " + b.name : name + " PCB", b.stiffener ? "Stiffener" : "Printed circuit board", [b.poly ? {poly: b.poly} : b.prism], b.color || boardColor);
-      place(top, bp, b.name, b.name, undefined, undefined, "atrium:" + source.id);
+      place(top, bp, b.name, b.name, undefined, undefined, "atrium:" + m.documentId);
     }
     const merged = new Map(), owners = new Map();
     function mergedModel(data) {
@@ -1493,7 +1492,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
     const file = String(o.fileName || name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-") + ".step");
     const head = ["ISO-10303-21;", "HEADER;",
-      "FILE_DESCRIPTION(('Waffle PCB assembly'," + globalThis.WaffleGeometryMaterial.frame(frame, "step").split(/ (?=Z = 0 is)/).map(str).join(",") + "),'2;1');", // a line holds 256 characters
+      "FILE_DESCRIPTION(('Waffle PCB assembly'," + m.frame.split(/ (?=Z = 0 is)/).map(str).join(",") + "),'2;1');", // a line holds 256 characters
       "FILE_NAME(" + str(file) + "," + str(timestamp(o)) + ",(" + str(o.author || "") + "),(" + str(o.organization || "") + "),'Waffle STEP export " + VERSION + "','Waffle','');",
       "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 }'));", "ENDSEC;", "DATA;"];
     const text = head.join("\n") + "\n" + out.join("\n") + "\nENDSEC;\nEND-ISO-10303-21;\n";
