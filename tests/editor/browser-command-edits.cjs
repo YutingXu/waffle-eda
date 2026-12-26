@@ -148,7 +148,8 @@ module.exports = async function commandEdits(browser) {
     assert.ok(process.env.COMMAND_EDITS_ONLY || kind === "faulty" || (await run(kind, "delete")).edited, "control: after the last command of the " + kind + " sweep, Delete still edits");
   }
   // Every finding of that board, as each reader words it: the rule check's two ways of breaking a limit, DFM and Insights.
-  const found = !/^(?:|findings)$/.test(process.env.COMMAND_EDITS_ONLY || "") ? null : await page.evaluate(async () => {
+  const findings = /^(?:|findings)$/.test(process.env.COMMAND_EDITS_ONLY || ""); if (findings) await load();
+  const found = !findings ? null : await page.evaluate(async () => {
     const U = Waffle.units, MM = /(?:\d\s?|\b)mm\b/, kinds = new Set(), metric = [];
     const read = (kind, ...texts) => { kinds.add(kind); for (const text of texts) if (MM.test(text || "")) metric.push(kind + ": " + text); };
     for (const long of [true, false]) {
