@@ -203,7 +203,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (enc) {
       const gap = gapOf(d);
       try { result = {doc: d.id, ...ST().clearance(host.project(), d, enc, {gap})}; }
-      catch (e) { result = {doc: d.id, error: e.message, findings: [], incomplete: [], stats: {}}; }
+      catch (e) { result = {doc: d.id, error: e.message, findings: [], incomplete: [], ruled: [], stats: {}}; }
       result.flagged = new Set(result.findings.flatMap(f => f.id || []));
       checks.set(d, {matrix: enc.matrix, gap, revision: authoredRevision(), result});
     } else checks.delete(d);
@@ -211,6 +211,12 @@ globalThis.WaffleMCADPanel = (() => {
     host.invalidate?.();
     schedule();
     return result;
+  }
+  // What a clearance result comes to. A rule may hold components to another gap or exempt them, and the flat board may touch.
+  function verdict({findings, incomplete, ruled, gap}) {
+    if (findings.length) return plural(findings.length, "clearance problem") + " with the enclosure (" + gap + " mm)";
+    if (incomplete.length) return "No clearance problem found, but not everything was checked";
+    return (ruled.length ? "All but the components listed" : "All components") + " clear the enclosure by " + gap + " mm" + (ruled.some(x => x.board && x.gap == null) ? "" : ", and the board does not go into it");
   }
   function refresh3D(d, colorsOnly) {
     for (const v of G.Waffle3D?.viewers?.values?.() || []) {
@@ -395,9 +401,8 @@ globalThis.WaffleMCADPanel = (() => {
       if (clear) {
         if (clear.error) box.append(el("p", "mcad-note is-bad", clear.error));
         else {
-          const bad = clear.findings, open = clear.incomplete;
-          box.append(el("p", "mcad-note" + (bad.length ? " is-bad" : ""), (bad.length ? plural(bad.length, "clearance problem") + " with the enclosure (" + clear.gap + " mm)" :
-            open.length ? "Nothing found closer to the enclosure than " + clear.gap + " mm, but not everything was checked" : "The board and every component clear the enclosure by " + clear.gap + " mm") + " · " + clear.stats.ms + " ms"));
+          const bad = clear.findings, open = clear.incomplete, ruled = clear.ruled;
+          box.append(el("p", "mcad-note" + (bad.length ? " is-bad" : ""), verdict(clear) + " · " + clear.stats.ms + " ms"));
           const l = el("div", "mcad-list"), row = (f, tone, text) => {
             const r = el("div", "mcad-row" + tone); r.append(el("span", "mcad-dot"), el("span", "mcad-label", f.ref + " · " + text));
             if (f.id) r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]);
@@ -405,6 +410,7 @@ globalThis.WaffleMCADPanel = (() => {
           };
           for (const f of bad.slice(0, 50)) row(f, " is-bad", (f.kind === "collision" ? "collides" : f.distance + " mm") + (f.folded ? " (folded)" : ""));
           for (const f of open.slice(0, 50)) row(f, "", "not checked in full: " + f.reason);
+          for (const f of ruled.slice(0, 50)) row(f, "", f.gap == null ? "exempt from the enclosure check by a rule" : "held to " + f.gap + " mm by a rule");
           box.append(l);
         }
       }
@@ -489,5 +495,5 @@ globalThis.WaffleMCADPanel = (() => {
     h.on?.("change", schedule); h.on?.("document", schedule);
   }
   if (hasDOM()) G.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({attach, toggle, isOpen: () => !!panel && !panel.hidden, clearance, runClearance, receive, adoptTranslation, importEnclosure});
+  return Object.freeze({attach, toggle, isOpen: () => !!panel && !panel.hidden, clearance, runClearance, verdict, receive, adoptTranslation, importEnclosure});
 })();

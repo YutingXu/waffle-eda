@@ -1115,8 +1115,20 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   const post = z1 => makeStepSolids("Post", [{loops: [rectLoop(5, -8, 8, -5)], z0: -4, z1}]), wall = x => makeStepSolids("Wall", [{loops: [rectLoop(x - 2, -60, x, 0)], z0: -4, z1: 6}]);
   const board = (text, rules = []) => check(flat([], [], text), rules).violations.map(v => v.title);
   assert.deepEqual([post(0), post(-0.01), wall(0)].map(t => board(t)), [[], [], []], "contact is no collision");
-  assert.deepEqual([post(0.02), wall(0.02), post(6)].map(t => board(t)), [["Board \u2194 case"], ["Board \u2194 case"], ["Board \u2194 case"]]);
+  assert.deepEqual([post(0.05), wall(0.05), post(6)].map(t => board(t)), [["Board \u2194 case"], ["Board \u2194 case"], ["Board \u2194 case"]]);
   assert.deepEqual(board(post(6), [clears("r", {mode: "authored", board: false, fold: "flat"})]), ["Board \u2194 case"]);
+  // So does a round board in a round wall, though the chords of the two curves overlap.
+  const round = (r, gap) => { const b = flat([], [], makeStepSolids("Ring", [{loops: [S.circleLoop([50, -50], r + 5, true), S.circleLoop([50, -50], r + gap, false)], z0: -2, z1: 4}]));
+    b.doc.outline = Array.from({length: 720}, (_, i) => [50 + r * Math.cos(i * Math.PI / 360), 50 + r * Math.sin(i * Math.PI / 360)]); return check(b, []).violations.length; };
+  assert.deepEqual([20, 45].map(r => [0, 0.005, -0.06].map(gap => round(r, gap))), [[0, 0, 1], [0, 0, 1]]);
+  // A pin or a screw post may stand in a hole of the board: a free one, or a mounting hole's, which has no body of its own.
+  const pin = r => makeStepSolids("Pin", [{loops: [S.circleLoop([30, -20], r, true)], z0: -6, z1: 3}]), hole = {number: "1", w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", plated: false};
+  const holed = r => {
+    const free = flat([], [], pin(r)), mount = flat([{def: "mh", x: 30, y: 20}], [{id: "mh", name: "mh", prefix: "H", footprint: {name: "mh", pads: [{...hole, x: 0, y: 0}], shapes: [{kind: "circle", layer: "F.Courtyard", x: 0, y: 0, r: 3}]}}], pin(r));
+    free.doc.items.push({...hole, id: "h", kind: "pad", x: 30, y: 20, net: ""});
+    return [free, mount].map(b => [check(b, []).violations.map(v => v.title), MCST.clearance(b.project, b.doc, MCST.enclosure(pin(r), {name: "case"})).findings.map(f => f.ref)]);
+  };
+  assert.deepEqual([1.25, 1.6, 1.8].map(holed), [[[[], []], [[], []]], [[[], []], [[], []]], Array(2).fill([["Board \u2194 case"], ["Board"]])]);
   // The panel and mcad_status ask the same question.
   const b = flat([], [], post(6)), r = MCST.clearance(b.project, b.doc, MCST.enclosure(post(6), {name: "case"}));
   assert.deepEqual([r.findings.map(f => [f.id, f.ref, f.kind]), r.incomplete], [[[null, "Board", "collision"]], []]);
@@ -1145,6 +1157,19 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   assert.equal(check(flat([{def: "can", x: 10, y: 10}, {def: "box", x: 10, y: 10}], [stepDef("can", undefined), boxDef("box", 2, 2, 1)]), [clears("r")]).violations.length, 1);
   const b = flat([{def: "can", x: 10, y: 10}], [stepDef("can", cut(round))]), far = MCST.enclosure(makeStepSolids("Far", [{loops: [rectLoop(200, 0, 210, 10)], z0: 0, z1: 1}]), {name: "far"});
   assert.deepEqual(MCST.clearance(b.project, b.doc, far).incomplete, [{id: "p0", ref: "U1", reason: "STEP model only partly read"}]);
+  // The 3D view reads the same list, the enclosure included.
+  const shown = b => C.leftOut(C.check(b.doc, b.defs, {project: b.project, rules: [], t: 0, gap: 0, vertical: 0}).unassessed), can = [{def: "can", x: 10, y: 10}], tube = makeStepSolids("Tube", [{loops: [S.circleLoop([40, -40], 5, true)], z0: 3, z1: 8}]);
+  assert.deepEqual([undefined, true, tube, cut(tube)].map(e => shown(flat(can, [stepDef("can", round)], e))), ["", " \u00b7 enclosure case not loaded, not checked", "", " \u00b7 enclosure case only partly read"]);
+  assert.equal(C.leftOut([{id: "a", ref: "U1"}, {id: "b", ref: "U2"}]), " \u00b7 2 parts not fully checked");
+}
+// So is a body record that is not drawn, and a part without any body. A stored outline stands in for the record.
+{
+  const odd = (id, body) => { const d = extruded(id, [ring(-2, -1, 2, 1)], 0, 3); Object.assign(d.footprint.bodies3d[0], body); return d; }, part = boxDef("part", 4, 2, 2), empty = {id: "empty", name: "empty", prefix: "L", footprint: {name: "empty", pads: [], shapes: [], height: 7}};
+  const over = (def, mode = "bodies") => { const r = check(flat([{def: def.id, x: 10, y: 10}, {def: "part", x: 10, y: 10}], [def, part]), [clears("r", {mode})]); return [r.violations.length, r.unassessed.map(u => u.text.replace("Component clearance is not checked in full: ", ""))]; };
+  const undrawn = "U1 (a 3D body that Waffle cannot draw).";
+  assert.deepEqual(over(odd("sphere", {type: "unsupported"})), [1, [undrawn]]);
+  assert.deepEqual(over(odd("sphere", {type: "unsupported"}), "authored"), [0, [undrawn, "U2 (no 3D body)."]]);
+  assert.deepEqual([odd("bare", {rings: []}), odd("thin", {maxZ: 0}), empty].map(d => over(d)), [[0, [undrawn]], [0, [undrawn]], [0, ["U1 (no 3D body)."]]]);
 }
 // Bodies and the board anywhere in space, for a board that is part of an assembly.
 {
@@ -1165,13 +1190,16 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   const limit = [ruleOf("h", "componentHeight", {min: 0, max: 3})], bare = (id, more) => { const d = boxDef(id, 4, 2); delete d.footprint.height; return {...d, ...more}; };
   const asset = cubeStep(4, 2, 8), stored = extruded("stored", [ring(-2, -1, 2, 1)], 0, 0.254, {bodyModels: [{id: "m", stepText: asset}]});
   Object.assign(stored.footprint.bodies3d[0], {type: "step", modelId: "m", at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]});
+  // A model kept as its packed file, as an opened folder project has it, is read like any other.
+  const packed = require("node:zlib").deflateSync(Buffer.from(cubeStep(4, 2, 7.5))).toString("base64"), native = stepDef("native", undefined);
+  Object.assign(native.footprint.model3d, {file: "n.step", model: {sha256: "0".repeat(64), byteLength: 1}, zlib: packed});
   const lib = [boxDef("height", 4, 2, 8), extruded("body", [ring(-2, -1, 2, 1)], 0, 8), extruded("low", [ring(-2, -1, 2, 1)], 0, 2, {height: 8}), stepDef("model", asset), stored,
-    {...stepDef("lying", asset)}, bare("symbol", {height: 8}), bare("parameter", {parameters: {Height: "8mm"}}), bare("none"), stepDef("lost", undefined)];
+    {...stepDef("lying", asset)}, native, bare("symbol", {height: 8}), bare("parameter", {parameters: {Height: "8mm"}}), bare("none"), stepDef("lost", undefined)];
   lib.find(d => d.id === "lying").footprint.model3d.rotation = [90, 0, 0];
   const b = makeFlatBoard(lib.map((d, i) => ({def: d.id, ref: d.id, x: 5 + i * 7, y: 10, layer: i % 2 ? "Bottom" : "Top"})), lib), r = check(b, limit, ["componentHeight"]);
-  assert.deepEqual(r.violations.map(v => v.title + " " + Math.round(v.actual * 1000) / 1000).sort(), ["body 8", "height 8", "model 8", "parameter 8", "stored 8", "symbol 8"]);
+  assert.deepEqual(r.violations.map(v => v.title + " " + Math.round(v.actual * 1000) / 1000).sort(), ["body 8", "height 8", "model 8", "native 7.5", "parameter 8", "stored 8", "symbol 8"]);
   assert.deepEqual(r.notes.filter(n => /^Height/.test(n)).sort(), ["Height is not checked in full: lost (3D model missing or not readable).", "Height is not checked in full: none (no 3D body or height)."]);
-  assert.deepEqual(r.unassessed.map(u => [u.type, u.ids]), [["componentHeight", ["p8"]], ["componentHeight", ["p9"]]]);
+  assert.deepEqual(r.unassessed.map(u => [u.type, u.ids]), [["componentHeight", ["p9"]], ["componentHeight", ["p10"]]]);
   assert.equal(R.fullyChecked(check(b, [ruleOf("any", "componentHeight", {min: 0})], ["componentHeight"])), true, "a rule without a limit asks nothing");
   // While editing, a model no full check has read stands in with its stored height.
   const own = makeStepSolids("Other", [{loops: [rectLoop(-2, -1, 2, 1)], z0: 0, z1: 7}]), late = makeFlatBoard([{def: "model", x: 10, y: 10}], [stepDef("model", own)]), set = R.create();
@@ -1213,4 +1241,22 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   // An estimated height proves nothing.
   assert.deepEqual(run([{def: "guess", x: 10, y: 10}], [area("a", "component", [0, 0, 60, 20], [5, null])]), [[], [not("U1", "no 3D body or height")]]);
   assert.deepEqual(run(parts, [area("a", "route", [0, 0, 60, 20])]), [[], []]);
+}
+// What a height remembers of a STEP file does not keep the file once its project is gone.
+{
+  let gc = null;
+  try { require("node:v8").setFlagsFromString("--expose-gc"); gc = require("node:vm").runInNewContext("gc"); } catch {}
+  if (gc) {
+    const held = () => { gc(); gc(); const m = process.memoryUsage(); return m.heapUsed + m.external; };
+    const measure = () => {
+      const lib = Array.from({length: 20}, (_, i) => stepDef("big" + i, Buffer.alloc(1e6, "unread" + i + ";").toString("latin1")));
+      const b = makeFlatBoard(lib.map((d, i) => ({def: d.id, x: 5 + i, y: 10})), lib), of = WafflePartBody.heights(b.project, b.doc, b.defs, {});
+      return b.doc.items.filter(i => i.kind === "part").map(i => of(i).reason);
+    };
+    const before = held(), reasons = measure();
+    for (let i = 0; i < 64; i++) WaffleSTEPImport.ensure("small" + i); // the reader keeps the last 64 files it read
+    const kept = held() - before;
+    assert.deepEqual(reasons, Array(20).fill("3D model missing or not readable"));
+    assert.ok(kept < 5e6, "20 files of 1 MB are gone with their project, " + Math.round(kept / 1e6) + " MB kept");
+  }
 }

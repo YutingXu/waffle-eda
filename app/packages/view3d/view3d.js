@@ -1050,12 +1050,12 @@ void main(){
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
       const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
-      const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
+      const encGap = C.resolveEnclosure(d).enc ? (d.mcad?.enclosure?.gap ?? 1) : 0;
       const what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
       coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
         res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
-        : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + (res.unassessed.length ? " · " + res.unassessed.length + (res.unassessed.length === 1 ? " part" : " parts") + " not fully checked" : "") + " · " + res.stats.ms.toFixed(0) + " ms";
+        : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + C.leftOut(res.unassessed) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
     function setCollisions(on) {

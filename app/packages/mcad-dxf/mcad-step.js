@@ -11,7 +11,7 @@
 //
 //   WaffleMCADStep.enclosure(text, {name, offset:[x,y,z], rz})  -> enclosure {name, digest, tris, bbox, levels, triangles, notes}
 //   WaffleMCADStep.place(enc, {offset, rz})                       -> the same enclosure placed again
-//   WaffleMCADStep.clearance(project, doc, enc, {gap})            -> {findings:[{id, ref, distance, kind, at3d}], incomplete:[{id, ref, reason}], stats}
+//   WaffleMCADStep.clearance(project, doc, enc, {gap})            -> {findings:[{id, ref, distance, kind, at3d}], incomplete:[{id, ref, reason}], ruled:[{id, ref, gap}], stats}
 //   WaffleMCADStep.levels(enc)                                    -> horizontal face levels [{z, up, area}]
 //   WaffleMCADStep.faceLoops(enc, z, {up}) / section(enc, z)      -> closed loops (Y up)
 //   WaffleMCADStep.derive(project, doc, enc, {mode, z, up, inset}) -> design (board outline, keep-outs) for WaffleMCAD
@@ -63,7 +63,8 @@ globalThis.WaffleMCADStep = (() => {
 
   // ---------------------------------------------------------------- clearance
   // Every component body and the board against the enclosure, as the DRC checks them: flat, and folded when the board
-  // bends (o.t: one fold state only). -> {findings, incomplete: [{id, ref, reason}], gap, stats, ...}
+  // bends (o.t: one fold state only). -> {findings, incomplete: [{id, ref, reason}], ruled (held to
+  // another gap by a rule, or exempt: gap null), gap, stats, ...}
   function clearance(project, doc, enc, o = {}) {
     const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
     const defs = new Map((project.library || []).map(d => [d.id, d]));

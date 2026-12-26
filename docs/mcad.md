@@ -72,10 +72,11 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 - **Clearance.** Every component body and the board are measured against the enclosure's triangles, in the MCAD panel, the design rule check and `mcad_status` alike:
   - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height.
   - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas. A component wholly inside a wall counts as a collision.
-  - The flat board may touch the enclosure it rests in. It is reported where it goes more than 0.01 mm into it.
+  - The flat board may touch the enclosure it rests in, along a curved edge too. It is reported where it goes more than 0.03 mm into it.
+  - The board's holes are open, so a pin or a screw post may stand in one. A mounting hole without plating, a body or a model has no part body of its own.
   - A board with bends is checked flat and folded; folded, the board keeps the clearance too.
-  - A Component Clearance rule can set another enclosure clearance for the components it names, or exempt them. Without such a rule the enclosure's own clearance holds.
-  - Components whose 3D model is missing or only partly read are listed as not checked in full.
+  - A Component Clearance rule can set another enclosure clearance for the components it names, or exempt them. Without such a rule the enclosure's own clearance holds. The panel lists these components, and `mcad_status` names them in `by_rule`.
+  - Components without a 3D body, and those whose body or 3D model is missing, only partly read or of a kind Waffle cannot draw, are listed as not checked in full.
 - **Derive** proposes board geometry from the enclosure:
   - **Section** cuts the enclosure at a height (default 0.5 mm above the board). The wall round the board, pulled in by the inset, becomes the outline, and islands inside it become keep-outs.
   - **Face** picks a horizontal face (a boss or rib underside). Its loops become component keep-outs whose height is the face's distance above the board.
