@@ -235,6 +235,37 @@ function cylinderModel(r=2,h=5){
       return f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},2.)`),[f.loop([f.edge(v[3],v[0],f.line([2,0,3],[2,0,0])),low,f.edge(v[1],v[2],f.line([-2,0,0],[-2,0,3])),top])]);
     });
     near(area(half),2*P*3,.2,"half a wall");
+    // A loop too narrow to tell its inside by: a strip whose bound runs either way, a pinhole, an arc there and back.
+    const globe=(f,r)=>f.add(`SPHERICAL_SURFACE('',${f.axes()},${r}.)`),at=(u,z)=>[Math.sqrt(1-z*z)*Math.cos(u),Math.sqrt(1-z*z)*Math.sin(u),z];
+    const strip=(f,[a,b,c,d]=[at(0,-.001),at(1,-.001),at(1,.001),at(0,.001)].map(p=>f.vertex(p)))=>[f.edge(a,b,f.circle(Math.sqrt(1-1e-6),[0,0,-.001])),f.edge(b,c,f.line(at(1,-.001),at(1,.001))),f.edge(c,d,f.circle(Math.sqrt(1-1e-6),[0,0,.001],[0,0,-1])),f.edge(d,a,f.line(at(0,.001),at(0,-.001)))];
+    near(area(drawn(f=>f.face(globe(f,1),[f.loop(strip(f))]))),.002,1e-4,"a strip");
+    for(const [name,loop] of [["a strip outside in",f=>strip(f).reverse().map(e=>"-"+e)],["a pinhole",f=>["-"+ring(f,.002,[Math.sqrt(1-4e-6),0,0],[1,0,0],[0,1,0])]]])
+      near(area(drawn(f=>f.face(globe(f,1),[f.loop(loop(f))]))),4*P,.3,name);
+    const there=(f,a=f.vertex(at(0,0)),b=f.vertex(at(1,0)))=>f.face(globe(f,1),[f.loop([f.edge(a,b,f.circle(1)),"-"+f.edge(a,b,f.circle(1))])]);
+    // A face that cannot be read costs that face and a note, not the model.
+    for(const [name,bad] of [["an arc there and back",there],["a bound that is none",f=>f.face(f.plane(),[f.add("EDGE_LOOP('',5)")])]]){
+      const f=new StepModel(),kinds=[];f.shape([f.sheet([bad(f)]),f.cube()]);const r=SI.tessellate(f.text(),{faceResult:(id,kind)=>kinds.push(kind)});
+      near(area(r)>10?area(r)-4*P:area(r),6,.3,name);assert.equal(r.stats.faces,7,name);
+      if(name!=="an arc there and back"){assert.equal(kinds.filter(k=>k==="skipped").length,1,name);assert.match(r.notes.join(" "),/^1 faces could not be read or drawn/,name);}
+    }
+    // Balls with holes in their sides, up to one of 200 mm: no triangle folds over, and the ends join the middle without a crack.
+    for(const r of [2,100,200]){
+      const x=Math.sqrt(1-.436**2)*r,ball=drawn(f=>f.face(globe(f,r),[f.loop(["-"+ring(f,.436*r,[x,0,0],[1,0,0],[0,1,0])]),f.loop([ring(f,.436*r,[-x,0,0],[1,0,0],[0,1,0])])]));
+      near(area(ball)/(4*P*r*x),1,.01,"a ball of "+r+" with holes");
+      const open=new Map(),name=(Q,i)=>[0,1,2].map(k=>(Q[3*i+k]/r).toFixed(6)).join();
+      for(const {positions:Q,indices:I} of ball.parts)for(let i=0;i<I.length;i+=3)for(let k=0;k<3;k++){const a=I[i+k],b=I[i+(k+1)%3],[u,v]=[name(Q,a),name(Q,b)];if(u===v)continue;const back=v+" "+u;if(open.get(back)>0)open.set(back,open.get(back)-1);else open.set(u+" "+v,(open.get(u+" "+v)||0)+1);}
+      const loose=[...open].filter(([e,n])=>n&&e.split(" ").some(p=>Math.abs(p.split(",")[0])<.89));
+      assert.equal(loose.length,0,"cracks in a ball of "+r+": "+loose.length);
+    }
+  }
+  // A solid with a void: the walls of the void are drawn too, and face into it.
+  {
+    const f=new StepModel(),shell=c=>/CLOSED_SHELL\('',\(.*\)\)/.exec(f.lines.find(l=>l.startsWith(c+"=")))&&c,of=cube=>shell(/'',(#\d+)/.exec(f.lines.find(l=>l.startsWith(cube+"=")))[1]);
+    const outer=of(f.cube(3)),inner=of(f.cube(1,[1,1,1]));
+    f.shape([f.add(`BREP_WITH_VOIDS('',${outer},(${f.add(`ORIENTED_CLOSED_SHELL('',*,${inner},.F.)`)}))`)]);
+    const r=SI.tessellate(f.text());assert.equal(r.stats.faces,12);near(Math.abs(vol(r)),26,1e-6,"a void");
+    for(const {positions:Q,normals:N,indices:I} of r.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>Q.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]),n=N.slice(3*I[i],3*I[i]+3);
+      assert.ok((u[1]*w[2]-u[2]*w[1])*n[0]+(u[2]*w[0]-u[0]*w[2])*n[1]+(u[0]*w[1]-u[1]*w[0])*n[2]>0,"normals and triangles agree");}
   }
   // A trimmed curve that runs against its basis, an unknown curve, and a shape joined by the plain kind of relationship.
   {

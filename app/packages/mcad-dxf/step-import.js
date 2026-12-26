@@ -36,7 +36,7 @@
 if (!globalThis.WaffleSTEPTriangulation && typeof require === "function") require("./step-triangulation.js");
 globalThis.WaffleSTEPImport = (triangulation => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
-  function STEPCore({triangulate, TriangulationError}) {
+  function STEPCore({triangulate, TriangulationError, flip}) {
     // A 32 MB file of real records (40 to 60 bytes each) holds up to about 800000 entities; each costs about 0.6 kB here.
     const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000, visits: 10000000};
     const TAU = Math.PI * 2;
@@ -279,7 +279,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
     // ------------------------------------------------------------ vectors and placements
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const norm = a => { const l = Math.hypot(a[0], a[1], a[2]); return l > 1e-15 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 1]; };
+    const norm = a => { const l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); return l > 1e-15 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 1]; };
     // 4x4 as 12 numbers, row-major [R | t].
     const I4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
     // Powers of ten of the ISO 10303-41 SI prefixes; "" is the bare unit.
@@ -604,44 +604,16 @@ globalThis.WaffleSTEPImport = (triangulation => {
         try { return triangulate(coords, true, touching).map(i => ids[i]); }
         catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return new Uint32Array(); }
       };
-      // Lawson flips toward Delaunay on 2D coordinates UV (indexed by vertex id); boundary edges stay. bend, how far an edge
-      // is from the surface, comes first.
-      function flip(T, UV, bend = (a, b) => 0) {
-        const key = (a, b) => a < b ? a * 4194304 + b : b * 4194304 + a, edges = new Map(), stack = [];
-        for (let t = 0; t < T.length / 3; t++) for (let k = 0; k < 3; k++) { const kk = key(T[t * 3 + k], T[t * 3 + (k + 1) % 3]); const l = edges.get(kk); if (l) l.push(t); else edges.set(kk, [t]); }
-        for (const [kk, l] of edges) if (l.length === 2) stack.push(kk);
-        const ccw = (a, b, c) => (UV[b][0] - UV[a][0]) * (UV[c][1] - UV[a][1]) - (UV[b][1] - UV[a][1]) * (UV[c][0] - UV[a][0]);
-        const inCircle = (a, b, c, d) => {
-          const m = [a, b, c].map(v => { const x = UV[v][0] - UV[d][0], y = UV[v][1] - UV[d][1]; return [x, y, x * x + y * y]; });
-          return m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2]) - m[0][1] * (m[1][0] * m[2][2] - m[2][0] * m[1][2]) + m[0][2] * (m[1][0] * m[2][1] - m[2][0] * m[1][1]) > 1e-12;
-        };
-        const swap = (kk, from, to) => { const l = edges.get(kk); if (l) { const i = l.indexOf(from); if (i >= 0) l[i] = to; } };
-        let budget = T.length * 4;
-        while (stack.length && budget-- > 0) {
-          const kk = stack.pop(), l = edges.get(kk);
-          if (!l || l.length !== 2) continue;
-          const [t1, t2] = l, A = [T[t1 * 3], T[t1 * 3 + 1], T[t1 * 3 + 2]], B = [T[t2 * 3], T[t2 * 3 + 1], T[t2 * 3 + 2]];
-          const p = A.find(v => !B.includes(v)), q = B.find(v => !A.includes(v));
-          if (p == null || q == null) continue;
-          const ia = A.indexOf(p), a = A[(ia + 1) % 3], b = A[(ia + 2) % 3];
-          if (!(ccw(p, a, q) > 1e-14 && ccw(q, b, p) > 1e-14)) continue;
-          const off = bend(p, q) - bend(a, b);
-          if (off > 1e-9 || off > -1e-9 && !inCircle(p, a, b, q)) continue;
-          T[t1 * 3] = p; T[t1 * 3 + 1] = a; T[t1 * 3 + 2] = q; T[t2 * 3] = q; T[t2 * 3 + 1] = b; T[t2 * 3 + 2] = p;
-          edges.delete(kk); edges.set(key(p, q), [t1, t2]);
-          swap(key(a, q), t2, t1); swap(key(b, p), t1, t2);
-          stack.push(key(p, a), key(a, q), key(q, b), key(b, p));
-        }
-        return T;
-      }
-
       // ---------------------------------------------------------- faces
       const groups = new Map();
       const groupFor = c => { const k = c.map(v => v.toFixed(3)).join(","); let g = groups.get(k); if (!g) groups.set(k, g = {color: c, P: [], N: [], I: []}); return g; };
       const DEFAULT = [0.62, 0.62, 0.64];
-      // Emit triangles: P3 world points, N3 normals (per vertex), T index triples into them.
+      // Emit triangles: P3 world points, N3 normals (per vertex), T index triples into them. turned: in a shell used the
+      // other way round, as the wall of a void is.
+      let turned = false;
       function emit(g, P3, N3, T) {
         const b = g.P.length / 3;
+        if (turned) { N3 = N3.map(n => scaled(n, -1)); T = Array.from(T).reverse(); }
         for (let k = 0; k < P3.length; k++) { g.P.push(P3[k][0], P3[k][1], P3[k][2]); g.N.push(N3[k][0], N3[k][1], N3[k][2]); }
         for (const t of T) g.I.push(b + t);
         stats.triangles += T.length / 3;
@@ -742,7 +714,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const ids = [], coords = rings.map(ring => ring.flatMap(q => { ids.push(vert(q)); return up ? [q[0], q[1]] : [-q[1], q[0]]; }));
         let T;
         try { T = Array.from(triangulate(coords, true), i => ids[i]); } catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return null; }
-        return halve(T, XY, vert, at, off);
+        return halve(T, XY, vert, at, off, off < tol);
       }
       // The region between two loops that go round, less the others, cut along a line of one x: rings that no longer go
       // round, [x, y, point] each. The line runs between the points, where it is furthest from any, and may cross loops.
@@ -779,8 +751,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
         }
         return rings;
       }
-      // Triangles with every edge cut in half until its chord is near the surface.
-      function halve(T, XY, vert, at, near) {
+      // Triangles with every edge cut in half until its chord is near the surface. even: better shaped ones, at some cost.
+      function halve(T, XY, vert, at, near, even) {
         const P = XY.map(q => at(q[0], q[1])), off = new Map();
         const key = (a, b) => a < b ? a * 4194304 + b : b * 4194304 + a;
         // How far an edge is from the surface at a third of its length from either end, 0 when that is near enough. One bent
@@ -802,7 +774,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
           const middle = new Map(), next = [];
           const half = (a, b) => {
             const k = key(a, b);
-            if (!middle.has(k)) { const q = [(XY[a][0] + XY[b][0]) / 2, (XY[a][1] + XY[b][1]) / 2]; middle.set(k, vert(q)); P.push(at(q[0], q[1])); }
+            if (!middle.has(k)) { const x = (XY[a][0] + XY[b][0]) / 2, y = (XY[a][1] + XY[b][1]) / 2, p = at(x, y); middle.set(k, vert([x, y, p])); P.push(p); }
             return middle.get(k);
           };
           for (let i = 0; i < T.length; i += 3) {
@@ -816,6 +788,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
             if (ca) { const n = half(c, a); next.push(m, c, n, m, n, a); } else next.push(m, c, a);
           }
           T = next;
+          if (more && even) flip(T, XY, bend);
         }
         return T;
       }
@@ -848,6 +821,11 @@ globalThis.WaffleSTEPImport = (triangulation => {
           last = next;
         }
       }
+      // The points the mesh has on the circle that begins at from: where a cap goes on, both have the same.
+      function edgeRow(XY, [x, y], turn) {
+        const at = XY.filter(q => q[1] === y).map(q => q[0] - x - turn * Math.floor((q[0] - x) / turn)).sort((a, b) => a - b);
+        return at.filter((v, i) => v < turn * (1 - 1e-9) && !(i && v - at[i - 1] < turn * 1e-9)).map(v => [x + v, y]);
+      }
       // A curved face whose boundary has no area on a plane, or crosses itself there (a bent tube, a coil): meshed on its surface.
       function drape(S, loops, same, M, g) {
         S.refine?.();
@@ -868,7 +846,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
             if (!Number.isFinite(y)) return false;
             const up = Math.sign(y), past = given.reduce((m, l) => l.pts.reduce((m, p) => Math.max(m, up * p[1]), m), -Infinity) + r * apart(r) / 2;
             if (!given.length) caps.push([circle(x, 0, r), y]);
-            else if (r && given.length === 1 && given[0].pts.every(p => Math.abs(p[1] - given[0].pts[0][1]) < tol / 8)) { un = []; caps.push([winders[0].wind[0] > 0 ? given[0].pts : given[0].pts.slice().reverse(), y]); }
+            else if (r && winders.length && given.length === 1 && given[0].pts.every(p => Math.abs(p[1] - given[0].pts[0][1]) < tol / 8)) { un = []; caps.push([winders[0].wind[0] > 0 ? given[0].pts : given[0].pts.slice().reverse(), y]); }
             else if (up * y - past > r * apart(r) / 2) { const row = circle(x, up * past, r); un.push({pts: row, wind: [1, 0]}); caps.push([row, y]); }
             else un.push({pts: rim(x, x + turn[0], y, turn[0]), wind: [1, 0]});
           }
@@ -883,7 +861,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const XY = [], P = [], vert = q => { P.push(q[2] || at(q[0], q[1])); return XY.push([q[0], q[1]]) - 1; };
         const T = !un.length ? [] : mesh(un, turn, XY, vert, at, S.r ? tol / 2 : tol)?.filter(S.tips ? (_, i, T) => { const t = i - i % 3, tip = v => S.tips.includes(XY[T[v]][1]); return tip(t) + tip(t + 1) + tip(t + 2) < 2; } : () => true);
         if (!T) return false;
-        for (const [row, end] of caps) cap(row, end, S.r, vert, T);
+        for (const [row, end] of caps) cap(un.length ? edgeRow(XY, row[0], turn[0]) : row, end, S.r, vert, T);
         if (same === swap) for (let i = 0; i < T.length; i += 3) { const v = T[i + 1]; T[i + 1] = T[i + 2]; T[i + 2] = v; }
         const h = 1e-3, normal = ([x, y], i) => S.normal ? S.normal(P[i], x) : norm(scaled(cross(sub(at(x + h, y), at(x - h, y)), sub(at(x, y + h), at(x, y - h))), swap ? -1 : 1));
         emit(g, P.map(p => xp(M, p)), XY.map((q, i) => norm(xd(M, scaled(normal(q, i), same ? 1 : -1)))), T);
@@ -904,7 +882,7 @@ globalThis.WaffleSTEPImport = (triangulation => {
         if ((s = args(surf, "SPHERICAL_SURFACE")) && s[2] > 0) {
           const F = frame(s[1]), r = s[2] * scale;
           return {normal: p => norm(sub(p, F.o)), r, tips: [-Math.PI * r / 2, Math.PI * r / 2], turn: [TAU * r, 0],
-            at: (x, y) => { const c = r * Math.cos(y / r); return add(add(add(F.o, F.x, c * Math.cos(x / r)), F.y, c * Math.sin(x / r)), F.z, r * Math.sin(y / r)); },
+            at: (x, y) => { const h = r * Math.cos(y / r), a = h * Math.cos(x / r), b = h * Math.sin(x / r), c = r * Math.sin(y / r), {o, x: X, y: Y, z: Z} = F; return [o[0] + X[0] * a + Y[0] * b + Z[0] * c, o[1] + X[1] * a + Y[1] * b + Z[1] * c, o[2] + X[2] * a + Y[2] * b + Z[2] * c]; },
             map: p => { const d = sub(p, F.o), x = dot(d, F.x), y = dot(d, F.y); return [r * Math.atan2(y, x), r * Math.atan2(dot(d, F.z), Math.hypot(x, y))]; }};
         }
         if ((s = args(surf, "TOROIDAL_SURFACE")) && s[3] > 0 && s[2] > s[3]) {
@@ -1203,10 +1181,18 @@ globalThis.WaffleSTEPImport = (triangulation => {
         return false;
       }
       function shellFaces(sr, M, colour) {
-        const sh = get(sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
+        const way = args(get(sr), "ORIENTED_CLOSED_SHELL") || args(get(sr), "ORIENTED_OPEN_SHELL"), sh = get(way ? way[2] : sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
         if (!a) return;
+        turned = way?.[3]?.e === "F";
         const c = colourOf.get(sr.r) || colour;
-        for (const fr of a[1] || []) face(fr, M, c);
+        for (const fr of a[1] || []) {
+          try { face(fr, M, c); }
+          catch (e) {
+            // A face that cannot be drawn costs that face, not the model; a limit ends the reading.
+            if (e instanceof Limit) throw e;
+            stats.skipped++; opts.faceResult?.(fr.r, "skipped");
+          }
+        }
       }
       function item(ir, M, outer, depth = 0) {
         const e = get(ir);
