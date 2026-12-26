@@ -176,6 +176,37 @@ async function test(browser) {
     await dialog.waitFor({state: "detached"});
   });
 
+  for (const engine of ["v1", "v2"]) await section(browser, "Autorouter, a lost worker, " + engine, async page => {
+    // The first worker of the route stops once it has said how far it is.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleAutorouter"); await WaffleLazy.need("WaffleAutorouterV2");
+      const Native = globalThis.Worker, {preview} = WaffleAutorouterV2, {clear} = preview;
+      globalThis.routeWorkers = []; preview.clear = () => { document.querySelector(".ar-log")?.append("(cleared)"); clear(); };
+      globalThis.Worker = class extends Native {
+        postMessage(message, ...rest) {
+          if (message.work !== "route") { super.postMessage(message, ...rest); return; }
+          routeWorkers.push(this);
+          if (routeWorkers.length > 1) { super.postMessage(message, ...rest); return; }
+          this.onmessage({data: {type: "progress", id: message.id, value: {phase: "Main routing", iteration: 3, routed: 7, total: 9, fraction: .8, landed: [{net: 999, segs: [[0, 1, 1, 5, 5]], vias: []}]}}});
+          globalThis.shownBefore = [document.querySelector(".ar-progress .ui-progress").getAttribute("aria-valuenow"), preview.size];
+          this.onerror(new ErrorEvent("error"));
+        }
+      };
+    });
+    await act(page, "autoroute-all");
+    const dialog = page.getByRole("dialog", {name: /Autorouter/}), log = dialog.locator(".ar-log"), before = await undo(page);
+    await dialog.getByLabel("Engine", {exact: true}).selectOption(engine);
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
+    await dialog.getByRole("button", {name: "Route all", exact: true}).click();
+    await log.filter({hasText: "Routing finished"}).waitFor({timeout: 60000});
+    const lines = (await log.textContent()).split(/\d{1,2}:\d\d:\d\d(?:\s*[AP]M)?/).map(l => l.trim()), starts = lines.flatMap((l, k) => /^Starting /.test(l) ? [k] : []);
+    assert.equal(starts.length, 2, "the log says that the route started again: " + lines.join(" | "));
+    assert.ok(lines.slice(starts[0], starts[1]).some(l => l.startsWith("Main routing…")), "after the first had begun");
+    if (engine === "v2") { assert.ok(lines.slice(starts[0], starts[1]).some(l => l.endsWith("(cleared)")), "what the lost one had drawn goes"); await dialog.getByRole("button", {name: "Accept", exact: true}).click(); }
+    assert.equal(await undo(page), before + 1, "one undo step"); assert.equal(await page.evaluate(() => shownBefore[1]), engine === "v2" ? 1 : 0);
+    await page.keyboard.press("Escape"); await dialog.waitFor({state: "detached"});
+  });
+
   await section(browser, "Autorouter delayed engine", async page => {
     await page.evaluate(async () => {
       const lazy = WaffleLazy;

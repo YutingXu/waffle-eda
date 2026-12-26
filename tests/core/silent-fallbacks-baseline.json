@@ -344,7 +344,7 @@
   "packages/panelize/panel.js|catch": 11,
   "packages/pcb-autorouter/autorouter-v2.js|catch": 15,
   "packages/pcb-autorouter/autorouter.js|.catch": 1,
-  "packages/pcb-autorouter/autorouter.js|catch": 17,
+  "packages/pcb-autorouter/autorouter.js|catch": 12,
   "packages/pcb-autorouter/fanout.js|catch": 5,
   "packages/pcb-editing/board-shape-ui.js|.catch": 2,
   "packages/pcb-editing/board-shape-ui.js|catch": 13,

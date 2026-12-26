@@ -1556,7 +1556,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return isExcellonText(sample, base) || isGerberText(sample);
     }
     // -----------------------------------------------------------------------
-    // ZIP extraction delegating strictly to WaffleImportFormats.unzip (sexpr.js).
+    // ZIP extraction delegating strictly to WaffleImportFormats.unzip (sexpr.js). again() unpacks that file once more,
+    // for a reader that lost its bytes.
     function extractArchive(bytes) {
       const unzip = globalThis.WaffleImportFormats?.unzip;
       if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleImportFormats.");
@@ -1565,67 +1566,19 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const files = [];
       for (const [name, data] of map) {
         if (!isCamContent(name, data)) continue;
-        files.push({name, data});
+        files.push({name, data, again: () => unzip(raw).get(name)});
       }
       return files;
     }
 
-    // -----------------------------------------------------------------------
-    // Worker pool integration for heavy parse & XOR raster comparisons.
-    function runWorkerTask(task) {
-      if (task.op === "parse") return parseFile(task.name, task.text, task.options);
-      if (task.op === "compare") {
-        if (task.kind === "excellon") {
-          const ref = parseExcellon(task.refText), out = parseExcellon(task.outText);
-          return {kind: "excellon", drills: compareDrills(ref, out, task.options?.tol), ref, out};
-        }
-        const res = compareLayer(task.refText, task.outText, {...(task.options || {}), keepDiff: true});
-        return {
-          kind: "gerber",
-          raw: res.raw,
-          masked: res.masked,
-          vector: res.vector,
-          flashes: res.flashes,
-          refStats: res.refStats,
-          outStats: res.outStats,
-          warnings: res.warnings,
-          grid: res.grid
-        };
+    // Compares two files of one kind, each given as its text or parsed.
+    function compareFiles(ref, out, {kind, pixel}) {
+      if (kind === "excellon") {
+        const holes = file => typeof file === "string" ? parseExcellon(file) : file;
+        return {kind, drills: compareDrills(holes(ref), holes(out))};
       }
-      throw Error("Unknown Gerber worker task: " + task.op);
-    }
-
-    function workerSource() {
-      return '"use strict";\nconst engine = (' + buildGerberEngine.toString() + ")();\n" +
-        "self.onmessage = ({data}) => {\n" +
-        "  try {\n" +
-        "    const result = engine._runWorkerTask(data.task);\n" +
-        "    const transfer = [];\n" +
-        "    if (result?.raw?.onlyABits?.buffer) transfer.push(result.raw.onlyABits.buffer);\n" +
-        "    if (result?.raw?.onlyBBits?.buffer) transfer.push(result.raw.onlyBBits.buffer);\n" +
-        "    self.postMessage({id: data.id, result}, transfer);\n" +
-        "  } catch (e) {\n" +
-        "    self.postMessage({id: data.id, error: e?.message || String(e)});\n" +
-        "  }\n" +
-        "};\n";
-    }
-
-    function pool() {
-      const W = globalThis.WaffleWorkerPool;
-      if (!W?.get) return null;
-      return W.get("gerber-cam", workerSource, {local: runWorkerTask});
-    }
-    async function parseFileAsync(name, content, options = {}) {
-      const text = decodeText(content);
-      const p = pool();
-      if (p) return p.run({op: "parse", name, text, options});
-      return parseFile(name, text, options);
-    }
-    async function compareAsync(refText, outText, options = {}) {
-      const kind = options.kind || (isExcellonText(refText, options.name || "") ? "excellon" : "gerber");
-      const p = pool();
-      if (p) return p.run({op: "compare", refText, outText, kind, options});
-      return runWorkerTask({op: "compare", refText, outText, kind, options});
+      const {ref: refFile, out: outFile, ...result} = compareLayer(ref, out, {pixel, keepDiff: true});
+      return {kind, ...result};
     }
 
     // -----------------------------------------------------------------------
@@ -1834,13 +1787,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
 
     return Object.freeze({
-      parseGerber, parseExcellon, excellonShapes, parseFile, parseFileAsync, compareAsync,
+      parseGerber, parseExcellon, excellonShapes, parseFile, compareFiles,
       vectorDeviation, pathDeviation, drawSegments, regionSegments,
       rasterize, gridFor, compareImages, compareLayer, compareFlashes, compareDrills, compareOutlines,
       holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isExcellonText, isGerberText,
       CAM_ACCEPT, CAM_EXT_RE, CAM_DOC_IGNORE_RE,
       paintLayerBuffer, flatShapes, createCamView, camViewportFor,
-      count, evalExpr, bboxOf, shapeBox, MM_PER_IN, _runWorkerTask: runWorkerTask
+      count, evalExpr, bboxOf, shapeBox, MM_PER_IN
     });
   }
 
@@ -1936,7 +1889,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       onChange?.();
       return at;
     }
-    async function parseCamItems(items, { filterNonCam = false, isStale = () => false } = {}) {
+    // What reads the files: it needs this script, not the other way round.
+    const jobs = async () => G.WaffleGerberJobs || await G.WaffleLazy.need("WaffleGerberJobs");
+    async function parseCamItems(items, { filterNonCam = false, signal, isStale = () => false } = {}) {
       const toParse = [], errors = [];
       let emptyArchives = 0;
       for (const item of items || []) {
@@ -1956,12 +1911,12 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         } else if (filterNonCam && !engine.isCamContent(name, data)) {
           continue;
         } else {
-          toParse.push({ name, data });
+          toParse.push({ name, data, again: item.again });
         }
       }
       const results = await Promise.all(toParse.map(async item => {
         if (item.preParsed) return { ok: true, entry: item.preParsed };
-        try { return { ok: true, entry: await engine.parseFileAsync(item.name, item.data) }; }
+        try { return { ok: true, entry: await (await jobs()).read(item, { signal }) }; }
         catch (err) { return { ok: false, name: item.name, error: err?.message || String(err) }; }
       }));
       if (isStale()) return { stale: true, parsed: [], errors, emptyArchives };
@@ -1971,6 +1926,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         else if (!r.ok) errors.push(`Couldn’t parse ${r.name}: ${r.error}`);
       }
       return { stale: false, parsed, errors, emptyArchives };
+    }
+    // The outputs of the open board: all of them, or none once this load is out of date.
+    async function readOutputs(files, { signal, isStale }) {
+      try {
+        const { read } = await jobs(), entries = await Promise.all(files.map(f => read({ name: f.name, data: f.content }, { signal })));
+        return isStale() ? [] : entries;
+      } catch (error) { if (isStale()) return []; throw error; }
     }
     function reportLoadOutcome({ parsed, errors, emptyArchives }, filterNonCam) {
       if (parsed.length) { if (errors.length) notifyUser(errors[0], "warn"); }
@@ -1991,7 +1953,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       onStart?.();
       let loaded;
       try {
-        loaded = await Promise.all(list.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+        loaded = await Promise.all(list.map(async f => {
+          const again = async () => new Uint8Array(await f.arrayBuffer());
+          return { name: f.name, data: await again(), again };
+        }));
       } catch (err) {
         if (!isStale()) notifyUser(`${errPrefix}: ${err?.message || err}`, "error");
         return { done: true };
@@ -2031,10 +1996,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
     return Object.freeze({
       camAccept, entryBox, unionBoxes, tokenColor, layerColor, isDesignDropFile, hasWaffleManifest,
-      notifyUser, captureTarget, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems,
+      notifyUser, captureTarget, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems, readOutputs,
       reportLoadOutcome, readFileList, scheduleStandaloneReturn, wireStandaloneHost
     });
   })();
 
-  globalThis.WaffleGerberParser = Object.freeze({ ...engine, camUI });
+  globalThis.WaffleGerberParser = Object.freeze({ ...engine, camUI, source: () => "(" + buildGerberEngine + ")()" });
 })();

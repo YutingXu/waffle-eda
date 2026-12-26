@@ -326,15 +326,18 @@ globalThis.WaffleGerberOverlay = (() => {
     invalidateOverlay(wasActive !== state.active);
   }
 
-  let loadGen = 0;
+  // A load ends the one before it, its reads too. What it returns says whether this load is still wanted.
+  let load = new AbortController();
   function beginLoad() {
-    const current = U()?.captureTarget(), gen = ++loadGen;
-    return () => gen === loadGen && (!current || current());
+    load.abort();
+    load = new AbortController();
+    const {signal} = load, current = U()?.captureTarget();
+    return Object.assign(() => !signal.aborted && (!current || current()), {signal});
   }
   async function loadRawFiles(items, current = beginLoad()) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
     if (!parser?.camUI || !current()) return [];
-    const out = await parser.camUI.parseCamItems(items, {isStale: () => !current()});
+    const out = await parser.camUI.parseCamItems(items, {signal: current.signal, isStale: () => !current()});
     if (!current()) return [];
     if (out.parsed.length) setEntries(out.parsed);
     (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
@@ -359,8 +362,7 @@ globalThis.WaffleGerberOverlay = (() => {
     }
     const pkg = FAB().build(project, doc);
     const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
-    const entries = await Promise.all(cam.map(f => P().parseFileAsync(f.name, f.content)));
-    if (!current()) return [];
+    const entries = await P().camUI.readOutputs(cam, {signal: current.signal, isStale: () => !current()});
     if (entries.length) setEntries(entries);
     return entries;
   }
@@ -610,7 +612,7 @@ globalThis.WaffleGerberOverlay = (() => {
   }
 
   function resetForProjectSwitch() {
-    loadGen++;
+    load.abort();
     const wasActive = state.active;
     state.layers = [];
     state.active = false;

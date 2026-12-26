@@ -177,7 +177,7 @@ test("routing core reports landed routes for live drawing", () => {
   // The worker merges deltas of progress events it does not post.
   const posted = [], scope = {postMessage: m => posted.push(m)};
   AR.WaffleRouteServe(scope, AR.core);
-  scope.onmessage({data: {type: "route", id: 1, job: AR.prepare(b, defs, {project: p, router: {live: true}}).job}});
+  scope.onmessage({data: {type: "solve", id: 1, job: AR.prepare(b, defs, {project: p, router: {live: true}}).job}});
   assert.equal(posted.at(-1).type, "result");
 });
 

@@ -9371,7 +9371,7 @@ globalThis.WafflePolygonPour=(()=>{
   const PARTITIONING=new WeakMap();
   // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
   // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
-  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.WaffleWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),crash:"fail",sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
+  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.WaffleWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
   // It runs only in idle time, through the cooperative check scheduler (checks.js, client "pour-solve")
   // when that is attached, else through idle callbacks of its own: the JS core in steps (one per
