@@ -1118,7 +1118,7 @@ globalThis.WaffleUIKit = (() => {
   const holds = new WeakMap(), TYPED = "textarea,input:not([type=checkbox],[type=radio],[type=button])";
   // (A closed project is not kept for what was drawn of it.)
   const note = x => x && typeof x === "object" ? {ref: new WeakRef(x)} : {value: x}, is = (was, x) => was.ref ? was.ref.deref() === x : was.value === x;
-  const unitsNow = () => G.WaffleNavHost?.units?.();
+  const unitsNow = () => G.WaffleNavHost.units();
   const entering = i => G.WaffleNumericFields ? G.WaffleNumericFields.entering(i) : !!i?.waffleNumericEdited;
   const refused = i => i.getAttribute("aria-invalid") === "true" && entering(i) && !G.WaffleNumericFields?.inFlight().length;
   function holdOf(container) {

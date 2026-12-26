@@ -166,12 +166,12 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
   const session = {id: "p", projectEpoch: 1, project: hp};
   const host = {activeProjectId: () => session.id, session: () => session, project: () => hp, doc: () => hp.documents[0], docById: id => hp.documents.find(d => d.id === id), currentId: () => "board-1", defs: () => new Map(),
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
-    registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
+    registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {}, units: () => "mm",
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleReviewCommentsUI", "WaffleNoteFields", "WaffleMentions", "__pwned"];
+  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleReviewCommentsUI", "WaffleNoteFields", "WaffleMentions", "WaffleNavHost", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
-    globalThis.document = fakeDocument;
+    globalThis.document = fakeDocument; globalThis.WaffleNavHost = host;
     globalThis.Option = class { constructor(t, v) { const o = new Node("option"); o.textContent = t; o.value = v; return o; } };
     const load = file => vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app", file), "utf8"));
     load("shell/workbench/nav-common.js");
