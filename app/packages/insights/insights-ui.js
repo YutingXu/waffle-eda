@@ -74,7 +74,7 @@ globalThis.WaffleInsightsUI = (() => {
   });
   // Board canvas palette (the board is dark in every theme); schematic markers read --insight.
   const BOARD = Object.freeze({mark: "#b7a2ff", halo: "rgba(0,0,0,.72)", ring: "#ffffff", line: "#cbbcff"});
-  const PM = () => G.WaffleProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300;
+  const PM = () => G.WaffleProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300, PAUSE_MS = 3000;
   let planFor;
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
   let host = null, engine = null, nowNext = false;
@@ -135,7 +135,12 @@ globalThis.WaffleInsightsUI = (() => {
     G.WaffleChecks?.attach?.(h);
     S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle",
       unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
-      delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
+      // A large board's pass waits for a pause in editing, which a refill that lands does not lengthen: each edit
+      // would drop the pass and start it again, and the garbage of those is what the page's memory peaks with.
+      delay: (o, quiet) => {
+        if (nowNext || o?.now) { nowNext = false; return 0; }
+        return Math.max(efficient() ? 1500 : 400, G.WafflePolygonPour?.large(host.doc()) ? PAUSE_MS - quiet : 0);
+      },
       enabled: () => enabled,
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
       // What a pass compares before it publishes, or a kept pass would end for nothing and no other be planned: a
@@ -297,7 +302,7 @@ globalThis.WaffleInsightsUI = (() => {
   const adapted = new WeakMap();
   function adapt(x) {
     let v = adapted.get(x);
-    if (v === undefined) { v = G.WaffleChecks.fromInsight(x); adapted.set(x, v); }
+    if (v === undefined) { v = G.WaffleInsightsFindings.fromInsight(x); adapted.set(x, v); }
     return v;
   }
 
@@ -438,7 +443,7 @@ globalThis.WaffleInsightsUI = (() => {
     if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = PM();
     const group = M.pick(markerPlan(d, rows, M.paneFrame(pane, b)), x - b.left, y - b.top);
-    return group && {...group, get findings() { return group.members.map(G.WaffleChecks.fromInsight); }};
+    return group && {...group, get findings() { return group.members.map(G.WaffleInsightsFindings.fromInsight); }};
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
   const busy = () => { try { return host.tool() !== "select" || !!host.liveRoute?.() || !!host.drag?.(); } catch { return false; } };
@@ -796,6 +801,7 @@ globalThis.WaffleInsightsUI = (() => {
   }
   if (!registerPrefs() && doc) G.WaffleLazy?.need?.("WafflePrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
+  G.WaffleChecks.engine({id: "insights", open: ins => openCard(ins, null, {pinned: true})});
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
     showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!S()?.running?.("insights"), _card: () => card});
 })();

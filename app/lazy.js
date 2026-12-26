@@ -198,6 +198,8 @@ globalThis.WaffleLazy = (() => {
     WaffleWaivers: {scripts: ["kernel/findings/waivers.js"], deps: ["WaffleFindings"]},
     WaffleDRCFindings: {scripts: ["packages/drc/drc-findings.js"], deps: ["WaffleFindings"]},
     WaffleERCFindings: {scripts: ["packages/erc/erc-findings.js"], deps: ["WaffleFindings"]},
+    WaffleDFMFindings: {scripts: ["packages/dfm-dfa/dfm-findings.js"], deps: ["WaffleFindings"]},
+    WaffleInsightsFindings: {scripts: ["packages/insights/insights-findings.js"], deps: ["WaffleFindings"]},
     WaffleDRCWaivers: {scripts: ["packages/drc/drc-waivers.js"], css: ["packages/drc/drc-markers.css"], deps: ["WaffleWaivers", "WaffleDRCFindings"]},
     WaffleDRCInspector: {scripts: ["packages/drc/drc-inspector.js"], css: ["packages/drc/drc-inspector.css"], deps: ["WaffleDRCMarkers", "WaffleDRCFixesUI"]},
     // Imported board rules (import-rules.js): after an import, "Use the board's rules?" in Messages.
@@ -367,7 +369,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLogo: {scripts: ["packages/editor-tools/logo-creator.js"], deps: ["WaffleVectorize", "WaffleBoardMarks"]},
     WaffleBoardMarks: {scripts: ["packages/editor-tools/board-marks.js"]},
     WaffleMessages: {scripts: ["shell/problems-diagnostics/messages.js"], css: ["packages/erc/erc.css"], deps: ["WaffleSpatialMotion", "WaffleFindings"]},
-    WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "packages/erc/erc-live.js", "packages/schematic-authoring/sch-markers.js", "packages/eco-netlist/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover", "WaffleDRCFindings", "WaffleERCFindings"]},
+    WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "packages/erc/erc-live.js", "packages/dfm-dfa/dfm-live.js", "packages/schematic-authoring/sch-markers.js", "packages/eco-netlist/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover", "WaffleDRCFindings", "WaffleERCFindings", "WaffleDFMFindings", "WaffleInsightsFindings"]},
     WaffleERC: {scripts: ["packages/erc/erc.js"], deps: ["WaffleMessages", "WaffleMultichannel"]},
     WaffleERCUI: {scripts: ["packages/erc/erc-ui.js"], deps: ["WaffleERC", "WaffleMessages"]},
     WaffleNoteFields: {scripts: ["kernel/records/note-fields.js"]},
@@ -429,7 +431,7 @@ globalThis.WaffleLazy = (() => {
     "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "shell/extension-host/extension-palette.js": "WaffleExtensionPalette", "shell/extension-host/extensions.js": "WaffleExtensions", "shell/commands-keymap/scripting.js": "WaffleScripting",
     "packages/library/library-panel.js": "WaffleLibrary", "packages/library/library-panel-ui.js": "WaffleLibraryPanelUI", "packages/library/footprint-wizard.js": "WaffleFootprintWizard", "packages/library/footprint-wizard-ui.js": "WaffleFootprintWizardUI", "packages/library/footprint-editor.js": "WaffleFootprintEditor", "packages/library/symbol-editor.js": "WaffleSymbolEditor", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex"};
   for (const [name, m] of Object.entries(MODULES)) if (m.scripts.length === 1) DEFINES[m.scripts[0]] ??= name;
-  Object.assign(DEFINES, {"shell/problems-diagnostics/checks.js": "WaffleChecks", "packages/erc/erc-live.js": "WaffleERCLive", "shell/problems-diagnostics/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
+  Object.assign(DEFINES, {"shell/problems-diagnostics/checks.js": "WaffleChecks", "packages/erc/erc-live.js": "WaffleERCLive", "packages/dfm-dfa/dfm-live.js": "WaffleDFMLive", "shell/problems-diagnostics/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
   Object.assign(ALIAS, {WaffleDrawingFab: "WaffleDrawing", WaffleDrawingTemplates: "WaffleDrawing", WaffleDrawingViews: "WaffleDrawing", WaffleDrawingTitleBlockUI: "WaffleDrawingUI", WaffleFontDejaVuSans: "WafflePDFFonts"});
 
   // Editor action -> modules it needs. {pcb:[...]} limits the need to one document kind.
@@ -487,8 +489,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleViaStubs"], "via-stubs");
   register("WaffleFabPresets", {scripts: ["packages/fab-outputs/fab-presets.js"], css: ["packages/fab-outputs/fab-presets.css"], deps: ["WaffleRules"]}, ["fab-preset"]); // fab-presets: + data, dfm.js
   register("WaffleFabPresetsJLCPCB", {scripts: ["packages/fab-outputs/presets/jlcpcb.js"], deps: ["WaffleFabPresets"]});
-  register("WaffleDFM", {scripts: ["packages/dfm-dfa/dfm.js"], deps: ["WaffleFabPresetsJLCPCB", "WaffleMessages", "WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"]}, ["dfm-check"]);
-  on(["WaffleOutputJobs", "WaffleFabOutputs"], "dfm-check"); // mask openings as the board's Gerber job set plots them (dfm.js maskPolicies)
+  register("WaffleDFM", {scripts: ["packages/dfm-dfa/dfm.js"], deps: ["WaffleFabPresetsJLCPCB", "WaffleMessages", "WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"]});
+  on(["WaffleChecks", "WaffleDFM"], "dfm-check");
   // Design › HDI via setup… (hdi.js; the HDI model and checks are in viastack.js). hdi-ui
   register("WaffleHDI", {scripts: ["packages/pcb-stackup/hdi.js"], css: ["packages/pcb-stackup/hdi.css"], deps: ["WaffleViaStack", "WaffleRules"]}, ["hdi-setup"]);
   // SI-lite and component stress (si.js, stress.js): Tools menu, loaded on first use.

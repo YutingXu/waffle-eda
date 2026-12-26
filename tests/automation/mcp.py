@@ -2931,6 +2931,22 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("issues", dfm)
         self.assertEqual(self.tool("dfm_check", {"preset": "jlcpcb-2l", "checks": ["minHole"]})["errors"], 0)
 
+    def test_check_reads_mask_openings_as_dfm_check_does(self):
+        """Both read them as the board's own output job set plots them, not as the export's defaults."""
+        board = next(d for d in self.design["documents"] if d["kind"] == "pcb")
+        (x0, y0), *_ = board["outline"]
+        for i, net in enumerate(("MASKA", "MASKB")):
+            board["items"].append({"id": f"maskvia{i}", "kind": "via", "x": x0 + 3 + i * .65, "y": y0 + 3, "diameter": .6, "drill": .3,
+                                   "layer": "Multi", "net": net, "maskExpansion": 0})
+        self.design["outputJobs"] = [{"name": "Opened", "outputs": [{"kind": "gerber", "options": {"tentVias": False}}]}]
+        write_design(self.path, self.design)
+        self.start()
+        ours = {"maskvia0", "maskvia1"}
+        alone = [i for i in self.tool("dfm_check", {"preset": "jlcpcb-2l", "checks": ["maskWeb"]})["issues"] if i["id"] in ours]
+        found = self.tool("check", {"checks": ["layout.fab.maskWeb"], "limit": 500})["items"]
+        self.assertTrue(alone)
+        self.assertEqual(len([v for v in found if set(v["objects"]) == ours]), len(alone))
+
     def test_pours_on_a_board_without_pours(self):
         """A board without pours repours, repours stale pours and lists to empty lists, alone and after a fab preset in a pipeline."""
         board = next(d for d in self.design["documents"] if d["kind"] == "pcb")

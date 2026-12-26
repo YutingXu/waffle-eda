@@ -355,6 +355,8 @@ MODULES = ModuleTable({
     "waivers": _app("kernel/findings/waivers", "findings", "model", optional=True),
     "drc-findings": _app("packages/drc/drc-findings", "findings"),
     "erc-findings": _app("packages/erc/erc-findings", "findings"),
+    "dfm-findings": _app("packages/dfm-dfa/dfm-findings", "findings"),
+    "insights-findings": _app("packages/insights/insights-findings", "findings"),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", "drc-findings", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
     "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),

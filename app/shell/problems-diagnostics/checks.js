@@ -32,6 +32,7 @@
 //     manual: only queue(id, doc) runs it (an edit neither re-plans nor abandons it); a task that
 //     yields scheduler.WAIT ends its slice early (polygon-pour.js: a pour solve without a worker).
 //     An iterator that yields a promise resumes when its background result is ready.
+//     delay(options, quiet): the debounce in ms; quiet, how long ago the last edit was (a landed refill is none).
 //     dispatch(phase): start in a microtask after the edit, ahead of its frame (a request to a worker);
 //     yields(doc): not this time, the task keeps its place in the edit pipeline's phase.
 //     reads(doc): the versions of what a pass reads (null: not known), for a client that reads no poured
@@ -51,42 +52,6 @@ globalThis.WaffleChecks = (() => {
     "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
   });
   const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
-
-  // ---------------------------------------------------------------- the engines of DFM and Design Insights
-  // Their checks, and each one's report as a finding (kernel/findings/findings.js). ERC's and DRC's are in their packages
-  // (erc-findings.js, drc-findings.js), the cross-domain ones in checks-cross.js. ">" names the check of another engine
-  // that asks the same question (into).
-  const into = (id, domain) => id ? {into: domain + "." + id} : {};
-  const DFM_CHECKS = "acid>acuteAngle sliver maskSliver maskWeb maskTrace ring>annularRing silkPad>silkToMask drillCopper drillEdge holeToHole>holeToHole minHole slot thermal panel text".split(" ").map(s => {
-    const [id, to] = s.split(">");
-    return {id: "layout.fab." + id, ...into(to, "layout")};
-  });
-  const HINTS = {layout: "neck returnPlane acuteAngle>acuteAngle stub widthCurrent thermalCurrent viaInPad>viasUnderSmd decap diffPair crosstalk silk>silkToMask ringMin>annularRing edgeCopper>boardOutlineClearance",
-    schematic: "netTypo decoupling i2cPullup wireNearPin singlePin>singlePinNets floatingInput>floatingInputs"};
-  const hintCheck = x => (x.kind === "pcb" ? "layout" : "schematic") + ".hint." + (x.check || x.id);
-  const HINT_CHECKS = Object.entries(HINTS).flatMap(([domain, list]) => list.split(" ").map(s => {
-    const [id, to] = s.split(">");
-    return {id: domain + ".hint." + id, ...into(to, domain)};
-  }));
-  // Design Insights {check, kind, severity: tip|advice, message, objects, at, doc, sig, key, net?}.
-  function fromInsight(x) {
-    if (!x || !x.check) return null;
-    const check = hintCheck(x), d = x.doc ?? null, q = F.point(x.at), h = String(x.key || "").slice(String(x.key || "").indexOf(":") + 1) || F.hash((x.objects || []).join(",") + "|" + (x.sig ?? ""));
-    return F.make({key: check + ":" + h, check, source: "insights", severity: "hint", hint: x.severity, domain: x.kind === "pcb" ? "layout" : "schematic", doc: d,
-      objects: (x.objects || []).map(id => ({doc: d, id})), at: q ? [{doc: d, point: q}] : [], text: x.message, subject: x.net ? {...x.subject, net: x.net} : x.subject}, x);
-  }
-  // DFM issues {check, level, title, text, fix, id, otherId?, at}.
-  function fromDFM(i, doc, preset) {
-    if (!i || !i.check) return null;
-    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = "layout.fab." + i.check, q = F.point(i.at), idStr = F.pairIds(i.id, i.otherId);
-    const idA = typeof i.id === "string" ? i.id : "", idB = typeof i.otherId === "string" ? i.otherId : "";
-    const objects = !idA ? (idB ? [{doc: d, id: idB}] : []) : !idB || idA === idB ? [{doc: d, id: idA}] : idA < idB ? [{doc: d, id: idA}, {doc: d, id: idB}] : [{doc: d, id: idB}, {doc: d, id: idA}];
-    const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null, sig = pad ?? (i.within ? "in:" + i.within : "");
-    const keys = pad ? F.padKeys(check, "", idStr, subject) : i.within ? [F.keyRaw(check, "", idStr)] : null;
-    return F.make({key: F.keyRaw(check, "", idStr, sig), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
-      domain: "layout", doc: d, objects, at: q ? [{doc: d, point: q}] : [], subject, text: i.title + ": " + i.text,
-      measure: i.actual != null && i.required != null ? {actual: i.actual, required: i.required, limit: i.limit || "min", unit: i.unit || "mm"} : null}, i);
-  }
 
   // ---------------------------------------------------------------- the live store
   const layers = new Map(), listeners = new Set();
@@ -128,10 +93,10 @@ globalThis.WaffleChecks = (() => {
     span?.end("completed");
     return true;
   }
-  // After an edit: layers of documents that are gone, and DFM results of a board that changed since its
-  // DFM run (DFM is not re-run live; Check Design or Tools › DFM check run it again).
+  // After an edit: layers of documents that are gone, and those published for one version of a document that changed
+  // since (meta.version, docVersion: a check that is not run again live, as DFM).
   // (Nothing to look at while the document list is the one last looked at (by the journal), no layer came under a new
-  // key, and no layer is a DFM run's: a layer published again under its key is of the same document.)
+  // key, and no layer is of one version: a layer published again under its key is of the same document.)
   let prunedAt = null, keysAdded = 0;
   function pruneLayers() {
     const p = scheduler.host?.()?.project?.();
@@ -139,17 +104,15 @@ globalThis.WaffleChecks = (() => {
     const docs = p.documents || [], U = G.WaffleUndoStore;
     // (The journal's count of changes outside the objects moves with any change of the document list.)
     const outer = U?.outer && U.root?.() === p && !U.unrecorded?.() ? U.outer() : NaN;
-    if (prunedAt && prunedAt.docs === docs && prunedAt.outer === outer && prunedAt.keys === keysAdded && !prunedAt.dfm) return;
+    if (prunedAt && prunedAt.docs === docs && prunedAt.outer === outer && prunedAt.keys === keysAdded && !prunedAt.versioned) return;
     const ids = new Set(docs.map(d => d.id));
     let n = 0;
     for (const [k, l] of [...layers]) {
       if (l.scope !== "project" && !ids.has(l.scope)) { layers.delete(k); n++; continue; }
-      if (l.source === "dfm" && l.meta?.version != null) { const d = p.documents.find(x => x.id === l.scope); if (docVersion(d, p) !== l.meta.version) { layers.delete(k); n++; } }
+      if (l.meta?.version != null) { const d = p.documents.find(x => x.id === l.scope); if (docVersion(d, p) !== l.meta.version) { layers.delete(k); n++; } }
     }
     if (n) { shadow.read = false; revision++; notify(); }
-    let dfm = false;
-    for (const l of layers.values()) if (l.source === "dfm" && l.meta?.version != null) { dfm = true; break; }
-    prunedAt = {docs, outer, keys: keysAdded, dfm};
+    prunedAt = {docs, outer, keys: keysAdded, versioned: [...layers.values()].some(l => l.meta?.version != null)};
   }
   function docVersion(d, p) { const v = d && G.WaffleUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
   function clear(scope, source) {
@@ -403,7 +366,7 @@ globalThis.WaffleChecks = (() => {
   const scheduler = (() => {
     const clients = new Map();
     // edits: the number of edits seen (each task and timer notes it when it is made).
-    let host = null, project = null, attached = false, edits = 0;
+    let host = null, project = null, attached = false, edits = 0, editedAt = -Infinity;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -468,7 +431,7 @@ globalThis.WaffleChecks = (() => {
         let docs;
         try { docs = (c.docs?.() || []).filter(d => { noteReads(c, d); return c.due(d, o); }); } catch (e) { G.console?.warn?.("Checks", c.id, e); continue; }
         if (!docs.length) continue;
-        const gen = c.gen, wait = o.now ? 0 : Math.max(0, +c.delay?.(o) || 0);
+        const gen = c.gen, wait = o.now ? 0 : Math.max(0, +c.delay?.(o, now() - editedAt) || 0);
         const fire = () => {
           if (c.gen !== gen) return;
           c.timer = null; workChanged(c);
@@ -627,7 +590,7 @@ globalThis.WaffleChecks = (() => {
       };
       h.on?.("change", detail => {
         edits++;
-        if (detail?.source !== "pours") edited = true;
+        if (detail?.source !== "pours") { edited = true; editedAt = now(); }
         if (owed) return;
         owed = true;
         if (sent) return;
@@ -703,7 +666,8 @@ globalThis.WaffleChecks = (() => {
     }
     const p = v.at.find(a => a.doc === v.doc)?.point || v.at[0]?.point;
     if (p) { const m = h.doc?.()?.kind === "pcb" ? 2 : 8; h.zoomTo?.([p[0] - m, p[1] - m, p[0] + m, p[1] + m]); }
-    if (v.source === "insights" && v.raw && G.WaffleInsightsUI?.open) { G.WaffleInsightsUI.open(v.raw); return; }
+    const open = v.raw && engines.get(v.source)?.open;
+    if (open) { open(v.raw); return; }
     const ids = v.objects.filter(o => o.doc === v.doc || o.doc == null).map(o => o.id);
     if (ids.length) h.select?.(ids, ids[0]);
     G.WaffleSchMarkers?.focus?.(v);
@@ -726,8 +690,9 @@ globalThis.WaffleChecks = (() => {
     // The page side of every engine: one whose file failed to load is asked for again, not left out.
     if (L) try { await L.need("WaffleChecks"); } catch (e) { report(e); return; }
     if (!current()) return;
-    for (const {id, domain, check} of engines.values()) {
-      if (!check || !domains.includes(domain) || !p.documents.some(d => F.engine(id).reads.includes(d.kind))) continue;
+    const partsOf = per => [...engines.values()].filter(e => e.check && domains.includes(e.domain) && F.engine(e.id).per === per);
+    for (const {id, check} of partsOf("project")) {
+      if (!p.documents.some(d => F.engine(id).reads.includes(d.kind))) continue;
       await check({...ctx, isCurrent: current});
       if (!current()) return;
     }
@@ -742,13 +707,8 @@ globalThis.WaffleChecks = (() => {
         }
         try { await G.WaffleDRCView.run({focusMoved: ctx.focusMoved}); } catch (e) { report(e); }
         if (!current()) return;
-        if (b.fabPreset?.id) {
-          try {
-            await need(["WaffleDFM"]);
-            if (!current()) return;
-            const D = G.WaffleDFM, lim = D.limitsFor?.(p, b);
-            if (lim) publishDFM(b, D.run(b, h.defs(), lim, {project: p}), b.fabPreset.id);
-          } catch (e) { report(e); }
+        for (const e of partsOf("document")) {
+          await e.check({...ctx, isCurrent: current}, b);
           if (!current()) return;
         }
       }
@@ -763,13 +723,6 @@ globalThis.WaffleChecks = (() => {
     h.info?.("Check design: " + text + " · " + Math.round(now() - t0) + " ms");
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
-  }
-  // DFM results join Problems (origin fab), one layer per board.
-  const dfmAdapters = new Map();
-  function publishDFM(doc, result, preset) {
-    let a = dfmAdapters.get(doc.id);
-    if (!a || a.preset !== preset) { a = i => fromDFM(i, doc.id, preset); a.preset = preset; dfmAdapters.set(doc.id, a); }
-    publish(doc.id, "dfm", result?.issues || [], a, {preset, ms: result?.ms, version: docVersion(doc, scheduler.host?.()?.project?.())});
   }
 
   // ---------------------------------------------------------------- MCP: check, waive, waivers (§2.8)
@@ -901,7 +854,9 @@ globalThis.WaffleChecks = (() => {
   // ---------------------------------------------------------------- install
   // What an engine brings to the page beside its checks (F.provide), all of it optional; registered as its file loads:
   //   attach(host)   its clients of the scheduler    state() → the last result, for the checks that read it (checks-cross.js)
-  //   domain, check(context)   its run in Check Design, when that covers the domain and a document it reads
+  //   domain, check(context, board)   its run in Check Design, when that covers the domain and a document it reads: once,
+  //                  or for an engine that runs per document on each board, after the design rules
+  //   open(raw)      goes to a finding the engine's own way
   //   preferences(container, api, prefs), preference(key)   its rows on the Design checks page; one of its keys changed
   const engines = new Map();
   function engine(spec) {
@@ -965,32 +920,7 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  // ---------------------------------------------------------------- the engines (their converters are above)
-  const isFab = id => id.startsWith("layout.fab");
-  F.provide({id: "dfm", label: "DFM", order: 20, reads: ["pcb"], checks: DFM_CHECKS, finding: (i, d, result) => fromDFM(i, d, result.preset),
-    title: rest => G.WaffleDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title,
-    // A board with no fab preset is checked only when asked, against the plain one nearest its layers.
-    run({project, defs, request}, d) {
-      if (!d.fabPreset?.id && !request.fab && !request.checks?.some(c => isFab(c) || F.mergesOf(F.mergedId(c))?.some(isFab))) return null;
-      const D = G.WaffleDFM, FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.nearest?.(d, 2)?.id;
-      const lim = D && preset && (D.limitsFor?.(project, d) || FP?.limits?.(preset));
-      return lim ? {raw: D.run(d, defs, lim, {project}).issues, preset} : null;
-    }});
-  F.provide({id: "insights", label: "insights", order: 40, reads: ["schematic", "pcb"], finding: fromInsight,
-    // (with the checks other modules add to Design Insights: placeholder-parts.js ...)
-    grows: /\.hint\./, checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c)}))
-      .filter(c => !HINT_CHECKS.some(h => h.id === c.id))],
-    title: rest => G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5),
-    run({project, defs, request}, d) { const I = G.WaffleInsights; return I && request.hints !== false ? {raw: I.analyze(project, d, defs).insights} : null; },
-    // A dismissed hint is kept with the insights (project.insights), not as a waiver.
-    waive(project, v, {note, date}) {
-      const I = G.WaffleInsights;
-      if (!I) throw Error("Design Insights are not loaded.");
-      return I.dismiss(project, v.raw, {note, date: date.slice(0, 10)});
-    }});
-
-  return Object.freeze({shadowed, fromInsight, fromDFM,
-    publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    scheduler, attach, engine, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
+  return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+    scheduler, attach, engine, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));
