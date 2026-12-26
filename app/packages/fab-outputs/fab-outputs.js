@@ -525,7 +525,7 @@ globalThis.WaffleFabOutputs = (() => {
       // copper without an editable pour is not filled, so it cannot fail.
       const ids = globalThis.WafflePolygonPour.polygons(doc).map(p => p.id), why = error.message.replace(/, so no outputs were made| No outputs were made\./, "").replace(/\.?$/, ".");
       copper = {state: "failed", regions: WaffleCopper.regions(doc).filter(r => r.polygon == null), filled: ids,
-        missing: "Copper pours are missing from this file: " + ids.map(id => pourName(doc, id)).join(", ") + ". " + why + " The other copper is in it."};
+        missing: "Copper pours are missing from this file: " + [...new Set(ids.map(id => pourName(doc, id)))].join(", ") + ". " + why + " The other copper is in it."};
     }
     if (options?.strictLayers) enforceLayers(admitCopper(doc, defs, copper).layerIssues);
     const filled = new Set(copper.filled);

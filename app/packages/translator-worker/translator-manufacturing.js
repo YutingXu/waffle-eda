@@ -254,7 +254,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       const flat = surface === "faceted" || surface === "planar";
       const status = surface === "skipped" ? "dropped" : flat ? "kept" : "approximated";
       const reason = surface === "skipped" ? "The face had no readable boundary." : surface === "approximated" ?
-        "The reader projected the surface boundary onto a plane." : flat ? undefined : "The curved surface is tessellated to the display chord tolerance.";
+        "The surface is drawn approximately, from its boundary." : flat ? undefined : "The curved surface is tessellated to the display chord tolerance.";
       sink.add("STEP preview face", status, ref(pathOf(f), "#" + id), reason);
     }});
     if (mesh.error) throw Error(mesh.error);

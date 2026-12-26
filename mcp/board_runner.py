@@ -206,7 +206,8 @@ MODULES = ModuleTable({
     "flex-transfer": _app("packages/pcb-stackup/flex-transfer", "model", "stackup"),  # rigid-flex wording and drawing for other tools' files
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "region-limits": _app("packages/pcb-routing/region-limits", "geometry", "land-contours", "stackup", "rules", "rigid-flex", optional=True),
-    "step-import": _app("packages/mcad-dxf/step-import", optional=True),
+    "step-triangulation": _app("packages/mcad-dxf/step-triangulation", optional=True),
+    "step-import": _app("packages/mcad-dxf/step-import", "step-triangulation", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "kicad-library-export", "sch-objects"),
     "spatial": _app("kernel/model/spatial", "geometry"),

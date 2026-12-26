@@ -828,6 +828,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function prepareArtwork(project, doc, o, note) {
     if (!o.copper && !o.silk) return null;
     if (o.geometryView) return {view:o.geometryView};
+    const missing = why => note((o.copper && o.silk ? "Copper and silkscreen are" : o.copper ? "Copper is" : "Silkscreen is") + " missing from this file. " + why);
     try {
       if ((!globalThis.WaffleFabOutputs || !globalThis.WaffleResolvedGeometry) && typeof require === "function") {
         if (!globalThis.WaffleLazy) require("../../lazy.js");
@@ -839,8 +840,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       if (globalThis.WaffleFabOutputs && globalThis.WaffleResolvedGeometry)
         return globalThis.WaffleFabOutputs.stepArtwork(project, doc, o.fab);
-      note("Copper and silkscreen need the fabrication outputs module.");
-    } catch (error) { note("Copper and silkscreen could not be analysed: " + error.message); }
+      missing("The fabrication outputs module is not loaded.");
+    } catch (error) { missing("The board could not be analysed: " + error.message); }
     return null;
   }
   function* artworkLayers(datum, places, cover, bores, o, artwork, note, pause, coverlayOpenings) {
