@@ -117,7 +117,7 @@ try {
     const online = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30});
     if (mode) assert.equal(online.mode, mode, what);
     assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
-    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone"].includes(v.id)).map(v => v.id).sort(), expected, what);
+    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone", "last"].includes(v.id)).map(v => v.id).sort(), expected, what);
   };
   check("copper from before the split", ["bottom", "run"]);
   // (bottomB ends at the border; gone lies in the region alone, so nothing of it can be poured)
@@ -125,6 +125,13 @@ try {
   check("pours not poured yet", ["bottom", "gone", "late", "run"], "incremental");
   P.apply(doc, defs, {project: p});
   check("the refill", ["run"], "copper");
+  // Also with that rule alone, no other of which reads poured copper.
+  R.store(doc, p, {...rules(), list: rules().list.filter(r => r.type === "flexLayers")});
+  assert.equal(rules().list.length, 1);
+  doc.items.push(P.make(rect(32, 14, 38, 19), {id: "last", net: "C", layer: "Bottom", pourIndex: 4}));
+  check("that rule alone, a pour not poured yet", ["last", "run"]);
+  P.apply(doc, defs, {project: p});
+  check("that rule alone, the refill", ["run"], "copper");
 }
 assert.ok(counts.starved > 0, "starved thermals are found: " + JSON.stringify(counts));
 assert.ok(counts.keepout > 0, "keep-out findings on poured copper are found: " + JSON.stringify(counts));

@@ -816,7 +816,8 @@ globalThis.WaffleDRCOnline = (() => {
         state.carriers = carriers;
         for (const t of onLayers) state.capped.add(t);
       }
-      for (const t of onLayers) readsPours.delete(t);
+      // The one that reads each pour's copper alone runs near an edit too, and after a refill for the pours (pourLayers).
+      for (const [t, reads] of readsPours) if (reads === "layers" || reads === "pours") readsPours.delete(t);
       // A check that reads the copper and the items themselves, not the extracted board features, is given an empty
       // extraction, which spares a pass over the board.
       const noFeatures = () => R().kit?.extract ? {geo: R().kit.extract(WaffleCopper.part(doc, []), defs)} : null;
@@ -1258,10 +1259,10 @@ globalThis.WaffleDRCOnline = (() => {
     if (budgetMs <= 0) return empty([...changedSet], true);
     const project = opts?.project, sourceRules = rulesApi.stored?.(doc, project);
     const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
-    // The poured copper is as it was before the drag. A type that measures it is left out; one that reads only which
-    // layers have some is given it; the others get a board without it.
+    // The poured copper is as it was before the drag. A type that measures it with other objects is left out; one that
+    // reads only which layers have some is given it; the others get a board without it.
     const readsPours = pouredTypes({list: Object.keys(rulesApi.types).map(type => ({type}))}), onLayers = t => readsPours.get(t) === "layers";
-    let candidateTypes = localTypes(doc).filter(t => !readsPours.has(t) || onLayers(t));
+    let candidateTypes = localTypes(doc).filter(t => !["board", "features"].includes(readsPours.get(t)));
     if (!candidateTypes.length) return empty([...changedSet]);
     const reach = reachOf(rawRules);
 

@@ -40,8 +40,9 @@ try {
   assert.equal(r.mode, "copper", "a refill re-runs the copper checks only");
   // The types that read where poured copper lies on the whole board, then Polygon Connect for the polygon whose regions
   // were replaced (once the copper is verified: until then the pass reads only its state). The layers that have copper
-  // are the same, so the types that read only those have nothing new to read.
-  const copper = [...R.rulesReadingPours(rules.list, types)].filter(([t, reads]) => t !== "polygonConnect" && reads !== "layers").map(([t]) => t).sort(), ran = calls.flatMap(c => c.split(","));
+  // are the same, so the types that read only those have nothing new to read, and the board has no regions for the one that
+  // reads each pour's copper alone.
+  const copper = [...R.rulesReadingPours(rules.list, types)].filter(([t, reads]) => t !== "polygonConnect" && reads !== "layers" && reads !== "pours").map(([t]) => t).sort(), ran = calls.flatMap(c => c.split(","));
   assert.deepEqual(ran.filter(t => t !== "polygonConnect").sort(), copper, "no Clearance, Width or other check runs");
   assert.ok(ran.length <= copper.length + 1, "each once: " + ran);
   const full = drc0(doc, defs, rules, {types, limit: 5000}).violations, key = v => JSON.stringify([v.type, v.ruleId, v.id, v.otherId, v.title]);
