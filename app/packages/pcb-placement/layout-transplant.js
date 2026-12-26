@@ -872,8 +872,9 @@ globalThis.WaffleLayoutTransplant = (() => {
       for (const [k, v] of Object.entries(item.padStack)) next[mapLayer(k)] = v;
       item.padStack = next;
     }
-    if (item.kind === "via" && item.backdrill && A().backdrillsOf && A().packBackdrill) {
-      const mapped = A().backdrillsOf(item).map(b => ({...b, toLayer: mapLayer(b.toLayer)}));
+    if (item.kind === "via" && item.backdrill) {
+      // A drill whose layer lands on the side it starts from has nothing left to remove.
+      const mapped = A().backdrillsOf(item).map(b => ({...b, toLayer: mapLayer(b.toLayer)})).filter(b => b.toLayer.toLowerCase() !== b.side);
       const packed = A().packBackdrill(mapped);
       if (packed) item.backdrill = packed;
       else delete item.backdrill;

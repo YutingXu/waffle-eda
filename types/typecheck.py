@@ -18,10 +18,12 @@ types/baseline.json is the ratchet:
 
 The second pass is no ratchet. A name that is not declared in its scope, or is read before it is
 initialised, stops the code that reads it, so none is allowed in any script, whatever the
-baseline says. HOST_NAMES lists what a host supplies.
+baseline says. HOST_NAMES lists what a host supplies. A member that a module does not export reads as
+undefined, so none of those is allowed either. Only a plain module counts, through whatever variable it
+is read: not a union, not a module that gen-globals.py cannot read.
 
 The check fails when:
-  * a script reads an undefined name (also under --update);
+  * a script reads an undefined name, or a member its module does not export (also under --update);
   * tsc stops before it checks names, as it does for all files when one does not parse (also under
     --update, which then writes nothing);
   * a checked file has more errors of a code than `expected` allows (a new error);
@@ -55,6 +57,8 @@ UNDECLARED = {"TS2304", "TS2552", "TS2583", "TS2591", "TS2592", "TS2593", "TS286
 # A let, const or class read before its declaration or before a value is assigned, and a parameter
 # default that reads its own or a later parameter.
 UNDEFINED = UNDECLARED | {"TS2448", "TS2449", "TS2454", "TS2372", "TS2373"}
+# "Property 'x' does not exist on type 'WaffleModule_WaffleRooms'". What the native bridge offers differs by host.
+MISSING_MEMBER = re.compile(r"error TS(?:2339|2551): Property '.*' does not exist on type '(?:WaffleModule_\w+|(?!WaffleHostAPI)Waffle\w+API)'")
 # Names a host supplies, by the scripts that run in it. They are kept out of the declarations so
 # that a common word such as `load` stays an error everywhere else.
 HOST_NAMES = {
@@ -223,6 +227,9 @@ def main():
     stopped = [f for f in (failed, names_failed) if f]
     problems += stopped
     undefined = [text for path, _, code, text in name_reports if code in UNDEFINED and path in named and not from_host(path, code, text)]
+    dead = [text for path, _, _, text in name_reports if path in named and MISSING_MEMBER.search(text)]
+    if dead:
+        problems.append(f"{len(dead)} read(s) of a member that its module does not export:\n  " + "\n  ".join(dead))
     if undefined:
         problems.append(f"{len(undefined)} undefined name(s). None is allowed; a name that a host supplies goes in HOST_NAMES (types/typecheck.py):\n  " +
                         "\n  ".join(undefined))
@@ -269,9 +276,9 @@ def main():
     for p in problems:
         print("FAIL  " + p)
     print(f"typecheck: {len(present)} files ({lines} lines) checked in {elapsed:.1f}s; {total} known error(s) within the baseline; "
-          f"{len(named)} scripts read no undefined name ({names_elapsed:.1f}s)"
+          f"{len(named)} scripts read no undefined name or missing member ({names_elapsed:.1f}s)"
           if not problems else f"typecheck: {len(problems)} problem(s)")
-    sys.exit(1 if undefined or stopped or (problems and not update) else 0)
+    sys.exit(1 if undefined or dead or stopped or (problems and not update) else 0)
 
 
 if __name__ == "__main__":
