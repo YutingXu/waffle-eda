@@ -248,8 +248,7 @@ globalThis.WaffleDRCCerts = (() => {
     const near = new Map(), distance = p => near.get(p) ?? QD.at(PQ.at(p));
     function settle(p, a, b, g) {
       if (near.size) near.delete(p);
-      const arcs = X.arcsIn(a, b);
-      if (arcs && PF.at(p) & EXACT && X.nearLimit(QD.at(PQ.at(p)), g, arcs)) near.set(p, X.pieceGap(a, b, g).d);
+      if (PF.at(p) & EXACT && Math.abs(QD.at(PQ.at(p)) - g) <= X.MAX_SLACK && X.nearLimit(QD.at(PQ.at(p)), g, X.arcSlack(a, b))) near.set(p, X.pieceGap(a, b, g).d);
     }
     // The rule and gap of pair p under rules c again (index: each Clearance rule's place in them). It is measured, and
     // true returned, when its bound does not keep the gap.

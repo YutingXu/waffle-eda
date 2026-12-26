@@ -219,11 +219,8 @@ globalThis.WaffleConstraints = (() => {
     M.classesOf = n => classMap.get(n) || [];
     M.pairOf = n => pairOf.get(n) || null;
     M.templates = () => templates(set);
-    // The width limits the check holds a net's tracks to on a layer: a pair's come from its Differential Pairs Routing rule.
-    function heldWidth(net, layer) {
-      const pair = M.pairOf(net), r = pair && q("diffPairsRouting", {pairName: pair.name, layer});
-      return r ? {min: r.widthMin, max: r.widthMax} : q("width", {net, layer});
-    }
+    // The width limits the check holds a net's tracks to on a layer.
+    const heldWidth = (net, layer) => q.trackWidth({net, layer});
     // ---- delay (ps/mm) per layer and width; vias at the outer-layer Dk.
     const factors = new Map();
     function factor(layer, width) {
@@ -552,7 +549,9 @@ globalThis.WaffleConstraints = (() => {
         const c = coupling(e.get(row.positive)?.tracks || [], e.get(row.negative)?.tracks || [], dp?.gapMax);
         cells.gapActual = c.gap; cells.uncoupled = c.uncoupled;
         if (dp) {
-          if (c.gap != null && c.gap + EPS < dp.gapMin && (dp.impedance || !Rl.altiumPairRules(boardDoc, project).has(dp.ruleId))) fails.add("gapActual");
+          // The gap of a pair rule from Altium is a minimum only where no Clearance rule holds the space (see rules.js pairClearance).
+          const least = dp.impedance || !Rl.altiumRules(boardDoc, project).has(dp.ruleId) ? dp.gapMin : q.pairClearance(row.name, layer);
+          if (c.gap != null && least != null && c.gap + EPS < least) fails.add("gapActual");
           if (dp.maxUncoupled != null && c.uncoupled - EPS > dp.maxUncoupled) fails.add("uncoupled");
         }
         const w = pos.width || neg.width;

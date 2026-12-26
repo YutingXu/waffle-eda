@@ -328,8 +328,8 @@ for(const side of [1,2]){
   const none=board((p,b)=>{b.sourceRules.shift();});
   assert.deepEqual([none.r.converted,none.r.unchecked,none.b.ruleCheckSelection],[0,undefined,undefined],"no rule taken, no default switched off");
 
-  // The kind stays off only while Waffle's unchanged default is its one rule on the board. A rule that comes by any route
-  // is checked, with no change of the selection; a check the user has switched off stays off.
+  // What is left out is what Waffle's unchanged default governs. What a rule that comes by any route governs is checked, with
+  // no change of the selection, and brings the default's limit back for nothing else; a check the user has switched off stays off.
   const P=WaffleProjectRules,C=WaffleConstraints,width=set=>set.list.find(r=>r.type==="width");
   const note=({p,b})=>WaffleDRC.batch(b,new Map(),R.stored(b,p),{project:p}).notes.find(n=>/^Not checked/.test(n))||"";
   const online=({p,b})=>WaffleDRCOnline.create().update(b,new Map(),R.stored(b,p),{project:p}).violations.some(v=>v.type==="width");
@@ -345,18 +345,23 @@ for(const side of [1,2]){
     "in a rule set switched on":x=>{edit(x,set=>{set.ruleSets=[{name:"Fine",enabled:false}];R.placeRule(set.list,own({set:"Fine"}),1);});assert.ok(!online(x),"a rule set that is off");
       edit(x,set=>{set.ruleSets.find(s=>s.name==="Fine").enabled=true;});},
     "a net's constraint":x=>edit(x,set=>C.setCell(set,"nets",{name:"A"},"widthMin",.2)),
-    "in the rule book":x=>P.edit(x.p,book=>{book.list.push({...own(),priority:1});}),
-    "with a merged rule book":x=>{const other=A.clone(x.p);P.edit(other,book=>{book.list.push({...own(),priority:1});});x.p.rules=other.rules;},
+    "in the rule book":x=>P.edit(x.p,book=>{book.list.unshift({...own(),priority:1});}),
+    "with a merged rule book":x=>{const other=A.clone(x.p);P.edit(other,book=>{book.list.unshift({...own(),priority:1});});x.p.rules=other.rules;},
   };
   for(const [route,run] of Object.entries(routes)){
     const x=board(),selection=JSON.stringify(x.b.ruleCheckSelection);
-    assert.ok(!online(x),route);assert.match(note(x),/default rules for them: Width, /,route);
+    assert.ok(!online(x),route);assert.match(note(x),/only Waffle's default rule applies: Width, /,route);
     run(x);A.validate(x.p);
-    assert.deepEqual(types(x),["width"],route);assert.ok(online(x),route);assert.doesNotMatch(note(x),/Width/,route);
+    assert.deepEqual(types(x),["width"],route);assert.ok(online(x),route);
+    const narrow=route==="a net's constraint",wide=mode=>WaffleDRC.batch(x.b,new Map(),R.stored(x.b,x.p),{project:x.p,checkMode:mode}).violations.filter(v=>v.type==="width").map(v=>v.id).sort().join();
+    assert.deepEqual(["batch","online","all"].map(wide),narrow?["a","a","a,b"]:["a,b","a,b","a,b"],route);assert.equal(/Width/.test(note(x)),narrow,route);
     assert.equal(JSON.stringify(x.b.ruleCheckSelection),selection,route);
     for(const mode of ["batch","online"])x.b.ruleCheckSelection[mode].push("width");
     assert.ok(!online(x)&&!types(x).length,route+", switched off by the user");
   }
+  // A rule behind the default governs nothing, and the note stays.
+  const behind=board();P.edit(behind.p,book=>{book.list.push({...own(),priority:1});});
+  assert.deepEqual(types(behind),[]);assert.ok(!online(behind));assert.match(note(behind),/applies: Width/);
   // The default as the project file gives it back is still the default.
   const saved=require("../support/native-cad.cjs").nativeRoundTrip(plain.p),again={p:saved,b:saved.documents[0]};
   assert.deepEqual(again.b.ruleCheckSelection,plain.b.ruleCheckSelection);assert.deepEqual(types(again),[]);assert.ok(!online(again));

@@ -199,7 +199,7 @@ globalThis.WaffleRules = (() => {
       fields:[L("min","Minimum height",0),L("preferred","Preferred height",null,{optional:true,info:true}),L("max","Maximum height",null,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","preferred","max"]]},
     unrouted:{reads:["*"],category:"Electrical",title:"Un-Routed Net",altium:"UnRoutedNet",
       help:"Reports connections of a net that copper does not join yet.",fields:[]},
-    width:{reads:["*"],category:"Routing",title:"Width",altium:"Width",help:"Track width limits. The tracks of a differential pair follow its Differential Pairs Routing rule instead. The preferred width is used by routing tools and is not checked. With an impedance profile, each layer's min, preferred and max width come from the profile and its tolerance.",
+    width:{reads:["*"],category:"Routing",title:"Width",altium:"Width",help:"Track width limits. The tracks of a differential pair follow its Differential Pairs Routing rule instead, unless that is Waffle's unchanged default. The preferred width is used by routing tools and is not checked. With an impedance profile, each layer's min, preferred and max width come from the profile and its tolerance.",
       fields:[PROFILE(["single","cpw"]),L("min","Min width",.15),L("preferred","Preferred width",null,{optional:true,info:true}),L("max","Max width",null,{optional:true,upper:MAX_ALTIUM_LENGTH}),NECK,{key:"layers",label:"Per-layer values",kind:"layerTable",keys:WIDTH_LAYER_KEYS,def:null,optional:true,omitNull:true}],ranges:[["min","preferred","max"]]},
     routingTopology:{reads:["*"],category:"Routing",title:"Routing Topology",altium:"RoutingTopology",help:"Connection pattern of the net. Shortest, Horizontal and Vertical steer the ratsnest and routers only. Daisy chains, Fly-by, T-branch and Starburst are checked on the routed copper (topology.js): stubs off the trunk up to the max stub length, the load order (Design › Constraint manager › Topology sets a custom order and the source), and T-branch / Starburst arms balanced within the branch tolerance.",
       fields:[C("topology","Topology",TOPOLOGY,"shortest"),L("maxStub","Max stub length",null,{optional:true,omitNull:true}),L("branchTolerance","Branch length tolerance",null,{optional:true,omitNull:true})]},
@@ -217,7 +217,7 @@ globalThis.WaffleRules = (() => {
       fields:[I("max","Max vias per net",2,0,10000)]},
     fanoutControl:{reads:["*"],category:"Routing",title:"Fanout Control",altium:"FanoutControl",help:"Fanout style for surface-mount pads, chosen by component package. Stored for fanout tools.",
       fields:[C("package","Package",PACKAGES,"default"),C("style","Fanout style",FANOUT_STYLE,"auto"),C("direction","Fanout direction",FANOUT_DIRECTION,"alternating"),C("viaPlacement","Via placement (BGA)",VIA_PLACEMENT,"close")]},
-    diffPairsRouting:{reads:["*"],category:"Routing",title:"Differential Pairs Routing",altium:"DiffPairsRouting",help:"Width and gap of differential pair tracks and the longest uncoupled run. The min gap of a rule imported from Altium is not checked: the Clearance rule holds the space between the two nets, as in Altium. Layer rows override the rule values. With an impedance profile, width and gap per layer come from the profile and its tolerance.",
+    diffPairsRouting:{reads:["*"],category:"Routing",title:"Differential Pairs Routing",altium:"DiffPairsRouting",help:"Width and gap of differential pair tracks and the longest uncoupled run. The min gap of a rule imported from Altium is checked only where no Clearance rule applies: a Clearance rule holds the space between the two nets, as in Altium. Layer rows override the rule values. With an impedance profile, width and gap per layer come from the profile and its tolerance.",
       fields:[PROFILE(["diff","cpw-diff"]),L("widthMin","Min width",.1),L("widthPreferred","Preferred width",.15,{optional:true,info:true}),L("widthMax","Max width",.3,{optional:true,upper:MAX_ALTIUM_LENGTH}),
         L("gapMin","Min gap",.1),L("gapPreferred","Preferred gap",.15,{optional:true,info:true}),L("gapMax","Max gap",.3),
         L("maxUncoupled","Max uncoupled length",6.35,{optional:true}),NECK,{key:"layers",label:"Per-layer values",kind:"layerTable",keys:PAIR_KEYS,def:{}}],
@@ -627,10 +627,10 @@ globalThis.WaffleRules = (() => {
     if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
-  // The pair rules imported from Altium (their ids). Their gaps guide routing: as in Altium Designer the check does not use
-  // them as a minimum, and the Clearance rule holds the space between the two nets.
-  function altiumPairRules(board,project){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
-    return new Set(P&&p?P.book(p).list.filter(r=>r.type==="diffPairsRouting"&&r.origin?.kind==="import"&&r.origin.tool==="Altium").map(r=>r.id):[]);}
+  // The rules imported from Altium (their ids). The gaps of its pair rules guide routing: as in Altium Designer the check
+  // does not use them as a minimum where a Clearance rule holds the space between the two nets (pairClearance).
+  function altiumRules(board,project){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
+    return new Set(P&&p?P.book(p).list.filter(r=>r.origin?.kind==="import"&&r.origin.tool==="Altium").map(r=>r.id):[]);}
   function store(board,project,set,extras,options){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
     if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
@@ -1161,7 +1161,19 @@ globalThis.WaffleRules = (() => {
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
+    let stockIds=null;
+    const isStock=r=>(stockIds??=new Set(set.list.filter(stockRule).map(x=>x.id))).has(r.id);
+    // The rules that hold the width of a track: {pair, width}, each null for none. A pair's track follows its own
+    // Differential Pairs Routing rule (pair) in place of the Width rule where that rule states a width; Waffle's unchanged
+    // default is no such rule. A fabricator's Width rule holds every track: beside a pair rule, width is its minimum.
+    // Every check, the editors and the router ask here, whatever the check selection, so they agree.
+    function trackWidth(t){
+      const p=(t.width===undefined||t.width>0)&&!(t.points?.length<2)&&pairOfNet.get(t.net),layer=t.layer||"Top",r=p?pairRule({first},p,layer):null;
+      if(!r||isStock(r)||!statesWidth(r,layer))return {pair:null,width:first("width",t)};
+      return {pair:r,width:byType.width.find(w=>/^(?:fab|fp)-/.test(presetRuleKey(w)??"")&&w.m1(t))??null};
+    }
+
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,isStock,trackWidth,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1184,6 +1196,28 @@ globalThis.WaffleRules = (() => {
     const min=row.widthMin??r.min,max=row.widthMax??r.max;
     const preferred=row.widthPreferred??(r.preferred==null?null:Math.min(max??Infinity,Math.max(min,r.preferred)));
     return {min,max,preferred};
+  }
+  // The Differential Pairs Routing rule a pair's tracks on a layer follow, and whether it limits their width there.
+  const pairRule=(R,pair,layer)=>R.first("diffPairsRouting",{net:pair.positive,pair:pair.name,layer,span:sideSpan(layer)});
+  function statesWidth(r,layer){const row={...r,...(r.layers&&own(r.layers,layer)?r.layers[layer]:null)};return !!r.impedanceProfile||row.widthMin>0||row.widthMax!=null;}
+  // In Altium Designer the Clearance rule also holds the two tracks of a pair apart. Where no Clearance rule of an imported
+  // board governs them, as the source rule was not converted, the gap its pair rule states does, else Waffle's default
+  // clearance. -> null: Clearance rules hold every pair; else (pair, a, b, layer) -> {gap, rule, judged} or null for these two.
+  const PAIR_CLEARANCE="Pair clearance";
+  function pairClearance(R,board,project){
+    if(!R.pairs.size||R.byType.clearance.some(r=>allScope(r.scope)&&allScope(r.scope2)))return null;
+    const altium=altiumRules(board,project);if(!altium.size)return null;
+    const limits=new Map();
+    return (p,a,b,layer)=>{
+      if(R.clearanceRule(a,b))return null;
+      const key=p.name+"\u0001"+layer;let limit=limits.get(key);
+      if(!limit){
+        const r=pairRule(R,p,layer),rule=r&&!R.isStock(r)?r:null,gap=rule&&constraint(rule,layer,null,board,R.profiles).gapMin;
+        // judged: the pair check itself holds the tracks to this rule's gap (diffPairCheck).
+        limits.set(key,limit={gap:gap>0?gap:defaults().defaults.clearance,rule,judged:!!rule&&(!altium.has(rule.id)||!!profileAt(rule,layer,board,R.profiles))});
+      }
+      return limit;
+    };
   }
   function constraint(r,layer,kind,board,cache,stack){
     if(!r)return null;
@@ -1434,6 +1468,19 @@ globalThis.WaffleRules = (() => {
       }
       return constraint(R.first(type,a),o.layer,o.padKind,board,R.profiles,st);
     };
+    // The width limits a track is held to ({net, layer, at}): its Width rule's, or its pair rule's as {min, preferred, max}.
+    resolve.trackWidth=o=>{
+      const a=objectFor(R,o),{pair,width}=R.trackWidth(a),layer=o.layer||"Top";
+      if(!pair)return resolve("width",o);
+      const c=constraint(pair,layer,null,board,R.profiles);
+      return {...c,min:Math.max(c.widthMin??0,width?.min??0),preferred:c.widthPreferred??c.widthMin,max:c.widthMax??null};
+    };
+    // The gap that stands in between the two tracks of a pair where no Clearance rule governs them (pairClearance), or null.
+    resolve.pairClearance=(name,layer)=>{
+      const p=R.pairs.get(name),held=p&&pairClearance(R,board,options.project);if(!held)return null;
+      const [a,b]=[p.positive,p.negative].map(net=>copperSubject({kind:"track",net,layer},null,"track"));
+      return held(p,a,b,layer)?.gap??null;
+    };
     // Match the same via-land and plated-hole subjects as the batch manufacturing checks.
     resolve.viaLimits = (net, style = {}, at, span = [0,127]) => {
       const item = {...style,kind:"via",layer:"Multi",net,x:at?.[0],y:at?.[1]};
@@ -1565,7 +1612,7 @@ globalThis.WaffleRules = (() => {
   const expansion=(board,kind,item,options={})=>expansionResolver(board,kind,options)(item,options.parent||null,options.layer);
 
   // ---------------------------------------------------------------- geometry
-  const {closestSegments,inRing,orient,projectPointOnSegment:project}=globalThis.WaffleGeometry;
+  const {closestSegments,inRing,orient,pointSegmentDistanceSquared,projectPointOnSegment:project}=globalThis.WaffleGeometry;
   const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   function containsConvex(p,poly) {
     if(poly.length<3)return false;
@@ -1636,41 +1683,68 @@ globalThis.WaffleRules = (() => {
     const parts=fillPieces(shape.core);
     return parts?.length?compound(clean,parts.map(core=>feature(clean,core,shape.radius))):null;
   }
-  // An arc track is held as chords no farther than CHORD from its arc. Each chord keeps the arc ({c, r}).
+  // An arc track is held as chords no farther than CHORD from its arc. Each chord keeps the arc: {c, r, bulge}, bulge being
+  // how far the arc really leaves its chords.
   const CHORD=.001;
-  function arcChord(base,core,radius,arc){
-    const f=feature(base,core,radius),m=mid(core[0],core[1]),bulge=arc.r-dist(arc.c,m),[x0,y0,x1,y1]=f.box;
-    return Object.assign(f,{arc,box:[x0-bulge,y0-bulge,x1+bulge,y1+bulge]});
+  function trackArc(curve,pts,parent){
+    const c=parent?A.world(curve.c,parent):curve.c;let bulge=0;
+    for(let n=1;n<pts.length;n++)bulge=Math.max(bulge,curve.r-Math.hypot((pts[n-1][0]+pts[n][0])/2-c[0],(pts[n-1][1]+pts[n][1])/2-c[1]));
+    return {c,r:curve.r,bulge};
+  }
+  // (Straight tracks have arc: null, so that all track features are of one shape: reading several is slower.)
+  function trackFeature(base,core,radius,arc){
+    const [p,q]=core,m=arc?radius+arc.bulge:radius;
+    return {...base,core,radius,box:[Math.min(p[0],q[0])-m,Math.min(p[1],q[1])-m,Math.max(p[0],q[0])+m,Math.max(p[1],q[1])+m],arc};
+  }
+  // The distance along the arcs between two sides p-q and s-t, each a segment or, with an arc e or f, the part of the arc on
+  // it. Asked of many pairs of a dense board: it makes no lists.
+  function sideGap(p,q,e,s,t,f){
+    let d=Math.min(toSide(p[0],p[1],s,t,f),toSide(q[0],q[1],s,t,f),toSide(s[0],s[1],p,q,e),toSide(t[0],t[1],p,q,e));
+    // Besides at an end, an arc is closest in line with the other centre, or square to the other side.
+    if(e)d=Math.min(d,fromArc(p,q,e,s,t,f));
+    return f?Math.min(d,fromArc(s,t,f,p,q,e)):d;
+  }
+  function fromArc(p,q,e,s,t,f){
+    let x,y;
+    if(f){x=f.c[0]-e.c[0];y=f.c[1]-e.c[1];}
+    else{const at=project(e.c,s,t);x=at[0]-e.c[0];y=at[1]-e.c[1];}
+    const l=Math.hypot(x,y);if(!l)return Infinity;
+    x*=e.r/l;y*=e.r/l;
+    const d=onArc(p,q,e,x,y)?toSide(e.c[0]+x,e.c[1]+y,s,t,f):Infinity;
+    return f&&onArc(p,q,e,-x,-y)?Math.min(d,toSide(e.c[0]-x,e.c[1]-y,s,t,f)):d;
+  }
+  // Whether the point (x, y) from e's centre, on its circle, is on the part over the chord p-q.
+  function onArc(p,q,e,x,y){
+    const mx=(p[0]+q[0])/2-e.c[0],my=(p[1]+q[1])/2-e.c[1];
+    return x*mx+y*my>=mx*mx+my*my;
+  }
+  function toSide(x,y,p,q,e){
+    if(e){
+      const dx=x-e.c[0],dy=y-e.c[1],l=Math.hypot(dx,dy);
+      return l&&onArc(p,q,e,dx*e.r/l,dy*e.r/l)?Math.abs(l-e.r):Math.min(Math.hypot(x-p[0],y-p[1]),Math.hypot(x-q[0],y-q[1]));
+    }
+    return Math.sqrt(pointSegmentDistanceSquared(x,y,p[0],p[1],q[0],q[1]));
   }
   // The gap between two features (no compounds) along their arcs, where they have one.
   function arcGap(a,b){
-    const sides=f=>Array.from({length:sideCount(f)},(_,k)=>({p:sideA(f,k),q:sideB(f,k),arc:f.arc}));
-    // The point of e's circle towards (sign -1: away from) x, if it is on e's part of the circle.
-    const onArc=(e,x,sign=1)=>{
-      const {c,r}=e.arc,l=dist(c,x);if(!l)return null;
-      const at=[c[0]+sign*r*(x[0]-c[0])/l,c[1]+sign*r*(x[1]-c[1])/l],m=mid(e.p,e.q),mx=m[0]-c[0],my=m[1]-c[1];
-      return (at[0]-c[0])*mx+(at[1]-c[1])*my>=mx*mx+my*my?at:null;
-    };
-    const nearest=(e,x)=>e.arc?onArc(e,x)||(dist(x,e.p)<=dist(x,e.q)?e.p:e.q):project(x,e.p,e.q);
-    // Where e can be closest to f: its ends, and on an arc the points in line with the other centre or square to the other side.
-    const candidates=(e,f)=>[e.p,e.q,...!e.arc?[]:f.arc?[onArc(e,f.arc.c),onArc(e,f.arc.c,-1)]:[onArc(e,project(e.arc.c,f.p,f.q))]].filter(Boolean);
-    let d=Infinity;
-    for(const e of sides(a))for(const f of sides(b)){
-      for(const x of candidates(e,f))d=Math.min(d,dist(x,nearest(f,x)));
-      for(const x of candidates(f,e))d=Math.min(d,dist(x,nearest(e,x)));
-    }
+    const na=sideCount(a),nb=sideCount(b);let d=Infinity;
+    for(let i=0;i<na;i++)for(let j=0;j<nb;j++)d=Math.min(d,sideGap(sideA(a,i),sideB(a,i),a.arc,sideA(b,j),sideB(b,j),b.arc));
     return Math.max(0,d-a.radius-b.radius);
   }
   // Gap between features, either of which may be a compound of convex pieces. An arc's chords decide where the gap is;
   // when their distance is too close to the limit for them to tell which side it is on, the arc gives the distance.
-  const nearLimit=(d,limit,arcs)=>arcs>0&&d>0&&Math.abs(d-limit)<=arcs*CHORD;
-  const arcsIn=(a,b)=>(a.arc?1:0)+(b.arc?1:0);
+  // slack: how far the arcs of two features leave their chords, MAX_SLACK at most: a distance further from the limit needs no
+  // look at them.
+  const MAX_SLACK=2*CHORD+EPS;
+  const arcSlack=(a,b)=>(a.arc?a.arc.bulge:0)+(b.arc?b.arc.bulge:0);
+  const nearLimit=(d,limit,slack)=>slack>0&&d>0&&Math.abs(d-limit)<=slack+EPS;
   function pieceGap(a,b,limit){
-    const g=chordGap(a,b,limit),arcs=arcsIn(a,b);
-    if(!nearLimit(g.d,limit,arcs)||boreGap(a,b)||boreGap(b,a))return g;
+    const g=chordGap(a,b,limit);
+    if(!(Math.abs(g.d-limit)<=MAX_SLACK)||!nearLimit(g.d,limit,arcSlack(a,b))||boreGap(a,b)||boreGap(b,a))return g;
     let d=Infinity;
-    for(const p of a.pieces||[a])for(const q of b.pieces||[b])d=Math.min(d,arcGap(p,q));
-    return {...g,d};
+    if(!a.pieces&&!b.pieces)d=arcGap(a,b);
+    else for(const p of a.pieces||[a])for(const q of b.pieces||[b])d=Math.min(d,arcGap(p,q));
+    return {d,at:g.at,...(g.pa&&{pa:g.pa,pb:g.pb})};
   }
   function chordGap(a,b,limit){
     if(!a.pieces&&!b.pieces)return gap(a,b);
@@ -1927,12 +2001,12 @@ globalThis.WaffleRules = (() => {
       if((physical||options.padSlots)&&i.kind==="pad"&&Number.isSafeInteger(slot))base.padIndex=slot;
       if(i.kind==="track"){
         const points=WaffleGeometryCurves.pathPoints(i,CHORD),pts=parent?points.map(p=>A.world(p,parent)):points;
-        const curve=!i.fill&&i.arc?A.pathArc(i):null,arc=curve&&{c:parent?A.world(curve.c,parent):curve.c,r:curve.r};
-        if(!copperOnly&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,...(arc&&{arc}),width:i.width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
+        const curve=!i.fill&&i.arc?A.pathArc(i):null,arc=curve&&trackArc(curve,pts,parent);
+        if(!copperOnly&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,arc,width:i.width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
         if(!net)geo.unassigned++;
         if(!(i.width>0)||pts.length<2){geo.excluded++;return;}
-        for(let n=1;n<pts.length;n++)geo.copper.push(arc?arcChord(base,[pts[n-1],pts[n]],i.width/2,arc):feature(base,[pts[n-1],pts[n]],i.width/2));
-        if(i.closed&&!A.same(pts[0],pts.at(-1)))geo.copper.push(feature(base,[pts.at(-1),pts[0]],i.width/2));
+        for(let n=1;n<pts.length;n++)geo.copper.push(trackFeature(base,[pts[n-1],pts[n]],i.width/2,arc));
+        if(i.closed&&!A.same(pts[0],pts.at(-1)))geo.copper.push(trackFeature(base,[pts.at(-1),pts[0]],i.width/2,null));
         return;
       }
       const center=PCB.padCenter(i,parent);base.at=center;
@@ -2382,20 +2456,27 @@ globalThis.WaffleRules = (() => {
     const mode=checkMode(options);
     return (!options.types||options.types.includes(type))&&optedIn(type,options)&&!checkOff(doc?.ruleCheckSelection?.[mode],type,()=>stored(doc,options.project));
   }
-  // A list of doc.ruleCheckSelection names the checks that are off. "width" is switched off, by the user or the board's
-  // source. "widthDefaults" (an import, altium-rule-conversion.js) is off for as long as the board has no Width rule but
-  // Waffle's unchanged defaults: any other rule in effect, however it came, is checked.
+  // A list of doc.ruleCheckSelection names what is not checked. "width" is the check, switched off by the user or the
+  // board's source. "widthDefaults" (an import, altium-rule-conversion.js) is Waffle's unchanged default Width rule: what
+  // it governs is not checked for width, what any other rule governs is.
   const WHILE_DEFAULT="Defaults";
   let stock=null;
   function stockRule(rule){
     const text=({id,priority,...r})=>JSON.stringify(Object.keys(r).filter(k=>r[k]!==undefined).sort().map(k=>[k,r[k]]));
     return (stock??=new Set(create().list.map(text))).has(text(rule));
   }
-  // rules(): the board's rule set, or null for the default one.
+  // Whether only such default rules are in effect, so that nothing is checked. rules(): the board's rule set, or null for the default one.
   function offByDefault(list,type,rules){
     if(!list?.includes(type+WHILE_DEFAULT)||list.includes(type))return false;
     const set=rules()??create(),held=set.list.filter(r=>r.type===type&&ruleActive(set,r));
     return held.length>0&&held.every(stockRule);
+  }
+  // Whether something on the board is left unchecked so: a default behind an own rule for every object governs nothing.
+  function defaultsLeft(list,type,rules){
+    if(!list?.includes(type+WHILE_DEFAULT)||list.includes(type))return false;
+    const set=rules()??create(),held=set.list.filter(r=>r.type===type&&ruleActive(set,r)).sort((a,b)=>a.priority-b.priority);
+    const all=held.find(r=>allScope(r.scope)&&(!TYPES[type].two||allScope(r.scope2)));
+    return held.slice(0,all?held.indexOf(all)+1:undefined).some(stockRule);
   }
   const checkOff=(list,type,rules)=>!!list&&(list.includes(type)||offByDefault(list,type,rules));
 
@@ -2602,21 +2683,23 @@ globalThis.WaffleRules = (() => {
       only=options.types||selection||netSet?new Set(baseTypes.filter(t=>!off(t))):null;
     const active=t=>(!only||only.has(t))&&R.byType[t].length>0;
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],stats={candidates:0};
+    // What Waffle's defaults of these kinds govern is not checked (WHILE_DEFAULT): their findings are none.
+    const unheld=new Set((selection??[]).some(t=>t.endsWith(WHILE_DEFAULT))?set.list.filter(r=>selection.includes(r.type+WHILE_DEFAULT)&&stockRule(r)).map(r=>r.id):[]);
     if(selection?.length&&mode==="batch"){
-      const unowned=ORDER.filter(t=>offByDefault(selection,t,()=>set));
+      const unowned=ORDER.filter(t=>defaultsLeft(selection,t,()=>set));
       if(selection.some(t=>!t.endsWith(WHILE_DEFAULT)))notes.push("Using the board's batch check selection (Design › Rules › Check Selection).");
-      if(unowned.length)notes.push("Not checked, as the board has only Waffle's default rules for them: "+unowned.map(t=>TYPES[t].title).join(", ")+". Add a rule, or turn the check on under Design › Rules › Check Selection.");
+      if(unowned.length)notes.push("Not checked where only Waffle's default rule applies: "+unowned.map(t=>TYPES[t].title).join(", ")+". Add a rule, or turn the whole check on under Design › Rules › Check Selection.");
     }
     let netIdx=options.netIndex??null,xsAll=null;
     const getXsAll=()=>xsAll??=globalThis.WaffleXSignals?.list?.(scopeDoc,undefined,options.project)||[];
     const hasFilterHit=v=>!netSet||violationNets(v,v.net&&!v.xSignal&&!v.otherId&&!v.subject?.nets?null:(netIdx??=itemNetIndex(scopeDoc)),R,v.xSignal?getXsAll:null).some(n=>netSet.has(n));
     function flag(r,v){
-      if(netSet&&!hasFilterHit(v))return;
+      if(unheld.has(r.id)||netSet&&!hasFilterHit(v))return;
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
       if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
     }
     R.measurementIssues.clear();
-    let netDoc=null;
+    let netDoc=null,pairRow=null;
     const getNetDoc=()=>netDoc??=netSubDocument(doc,defs,netSet,{keepUnassigned:active("unrouted"),netIndex:options.netIndex});
     const pureNetWide=!!netSet&&ORDER.every(t=>!active(t)||NET_SCOPED_SET.has(t));
     const extractDoc=pureNetWide&&!options.geo?getNetDoc():doc;
@@ -2700,14 +2783,30 @@ globalThis.WaffleRules = (() => {
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
+    // The two tracks of a pair that no Clearance rule governs, unless the pair check holds them to the gap.
+    const pairNeed=!options.legacyLabels&&(!only||only.has("clearance"))?pairClearance(R,scopeDoc,options.project):null;
+    if(pairNeed){
+      const row={id:"pair-clearance",type:"clearance",name:"PairClearance",label:"Clearance between the tracks of a differential pair"},byNet=new Map(),found=new Map();
+      for(const f of geo.copper)if(f.item?.kind==="track"&&!f.parent&&R.pairOfNet.has(f.net)){const l=byNet.get(f.net);if(l)l.push(f);else byNet.set(f.net,[f]);}
+      const reach=Math.max(defaults().defaults.clearance,...R.byType.diffPairsRouting.flatMap(r=>[r,...Object.values(r.layers||{})]).map(r=>r.gapMin||0));
+      for(const p of R.pairs.values()){
+        const P=byNet.get(p.positive),N=byNet.get(p.negative);if(!P||!N||netSet&&!netSet.has(p.positive)&&!netSet.has(p.negative))continue;
+        stats.candidates+=pairs(P.concat(N),reach,(a,b,i,j)=>{
+          if(a.layer!==b.layer||ties&&ties.skip(a,b))return;
+          const need=pairNeed(p,a,b,a.layer||"Top");if(!need||need.judged&&!off("diffPairsRouting"))return;
+          const g=pairGap(a,b,need.gap);if(g.d+EPS>=need.gap)return;
+          best(found,pairKey(a.obj,b.obj),{r:row,id:a.id,otherId:b.id,title:"Pair "+p.name+" · "+a.label+" ↔ "+b.label,what:PAIR_CLEARANCE,source:need.rule?need.rule.name:"Waffle's default clearance",actual:g.d,required:need.gap,limit:"min",at:g.at,otherAt:g.at},a,b,i,j);
+        },P.length);
+      }
+      flagBest([...found].sort((x,y)=>x[0]-y[0]).map(x=>x[1]));
+      pairRow={id:row.id,name:row.name,type:row.type,priority:0,count:tallies.get(row.id)?.count||0,description:"The tracks of a pair stay apart where no Clearance rule applies"};
+    }
     const IMP=globalThis.WaffleImpedance;
     const zText=(p,v)=>{const z=IMP?.solve?.({...p.geom,...v});return z?.ok?" · Z "+(v.s!=null?z.zdiff:z.z).toFixed(1)+" Ω (profile "+p.target+" Ω ±"+p.tolerance+" %)":"";};
-    // The rule for its pair holds the width of a pair's track, and Width does not, wherever the pair check runs.
-    const pairsChecked=!options.legacyLabels&&!off("diffPairsRouting");
     if(active("width"))for(const t of geo.tracks){
       if(netSet&&!netSet.has(t.net))continue;
-      const pair=pairsChecked&&R.pairOfNet.get(t.net);if(pair&&pairRule(R,pair,t.item.layer||"Top"))continue;
-      const r=R.first("width",t);if(!r||!Number.isFinite(t.width))continue;
+      const {pair,width:r}=options.legacyLabels?{pair:null,width:R.first("width",t)}:R.trackWidth(t);if(!r||!Number.isFinite(t.width))continue;
+      if(pair){if(t.width+EPS<r.min)flag(r,{id:t.id,title:t.label,actual:t.width,required:r.min,limit:"min",at:t.at});continue;}
       // Rigid-flex: each substack the track runs through has its own profile values.
       const parts=r.impedanceProfile&&globalThis.WaffleRigidFlex?.stacksAlong?.(doc,t.points)||[{stack:null}];
       let profiled=false;
@@ -2899,7 +2998,7 @@ globalThis.WaffleRules = (() => {
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
     if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
-    if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,altiumPairRules(scopeDoc,options.project));
+    if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,altiumRules(scopeDoc,options.project));
     if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     const flexFrom=notes.length,flexModel=boardRegions(scopeDoc,defs,notes);
@@ -2987,12 +3086,13 @@ globalThis.WaffleRules = (() => {
     if((doc.pcbDrawing?.pours||[]).some(p=>!p.polygon)||(doc.notes||[]).some(n=>/polygon|pour|region/i.test(n)))notes.push("Imported copper pours and regions are not checked; Waffle polygon pours are checked for clearance and starved thermals.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
-    const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
+    const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&!unheld.has(r.id)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
     if(!netSet&&globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
     if(!netSet&&!active("componentClearance")&&mode!=="online"&&(!options.scopeDoc||options.scopeDoc===doc)&&(!only||only.has("componentClearance"))&&globalThis.WaffleCollision3D?.hasEnclosure?.(doc,{enclosure:options.enclosure})){
       const encRow=WaffleCollision3D.drcEnclosure(doc,defs,{flag,tallies,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});
       if(encRow)summary.push(encRow);
     }
+    if(pairRow)summary.push(pairRow);
     const total=summary.reduce((n,r)=>n+r.count,0);
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,flexNotes,emptyScopes:empty,
       ...(netSet?{checkedNets:[...netSet]}:null),
@@ -3055,8 +3155,6 @@ globalThis.WaffleRules = (() => {
     },ink.length);
     for(const {rule,...v} of worst.values())flag(rule,v);
   }
-  // The Differential Pairs Routing rule a pair's tracks on a layer follow.
-  const pairRule=(R,pair,layer)=>R.first("diffPairsRouting",{net:pair.positive,pair:pair.name,layer,span:sideSpan(layer)});
   function diffPairCheck(geo,R,flag,board,zText,netSet,altium){
     const byNet=new Map(),strictCrossing=globalThis.WaffleGeometry.strictCrossing;
     // At this magnitude in mm, endpoint projection rounds by far less than EPS.
@@ -3107,7 +3205,7 @@ globalThis.WaffleRules = (() => {
           // The legacy zero branch can report a crossing for disjoint nearly collinear segments.
           if(outside&&boundedSegment(b)&&!strictCrossing(a.a,a.b,b.a,b.b))continue;
           const c=closestSegments(a.a,a.b,b.a,b.b),chords=Math.max(0,c.d-a.w/2-b.w/2);
-          const piece=s=>({core:[s.a,s.b],radius:s.w/2,arc:s.arc}),g=nearLimit(chords,m.c.gapMin,arcsIn(a,b))?arcGap(piece(a),piece(b)):chords;
+          const g=nearLimit(chords,m.c.gapMin,arcSlack(a,b))?Math.max(0,sideGap(a.a,a.b,a.arc,b.a,b.b,b.arc)-a.w/2-b.w/2):chords;
           if(g+EPS<m.c.gapMin){if(altium.has(m.r.id)&&!m.pf)continue;const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
             if(!prev||g<prev.actual)gaps.set(key,{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+(m.pf?zText(m.pf,{w:a.w,s:g}):""),what:"Pair gap",actual:g,required:m.c.gapMin,limit:"min",at:mid(c.pa,c.pb)});}
           // Impedance profile: coupled (parallel, near) segments wider apart than the profile allows.
@@ -3622,12 +3720,12 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcsIn,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
-    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumPairRules,neckLength,NECK_DEFAULT,
+    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,offByDefault,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},

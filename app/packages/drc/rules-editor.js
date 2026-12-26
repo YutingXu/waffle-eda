@@ -7,7 +7,7 @@ globalThis.WaffleRulesEditor = (() => {
   const A=globalThis.Waffle;
   const {kit:{compile,extract,EPS},types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,clearanceKey:clearKey,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit},
-    validate,migrate,fromFile,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,checkOff,offByDefault,WHILE_DEFAULT,scopeQuery,layerLabel,
+    validate,migrate,fromFile,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,checkOff,defaultsLeft,stockRule,WHILE_DEFAULT,scopeQuery,layerLabel,
     constraintLabel,sentence,
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
@@ -84,8 +84,11 @@ globalThis.WaffleRulesEditor = (() => {
     const isBatchExcluded=t=>checkOff([...checkSel.batch],t,rulesInEffect);
     const isOnlineExcluded=t=>!BATCH_ONLY.has(t)&&checkOff([...checkSel.online],t,rulesInEffect);
     const selectCheck=(mode,t,on)=>{if(on){checkSel[mode].delete(t);checkSel[mode].delete(t+WHILE_DEFAULT);}else checkSel[mode].add(t);};
-    const defaultReason=t=>["batch","online"].some(mode=>offByDefault([...checkSel[mode]],t,rulesInEffect))?
-      "The board has only Waffle's default rule for this check. Changing it or adding a rule turns the check on.":"";
+    const leftOut=(mode,t)=>!(mode==="online"&&BATCH_ONLY.has(t))&&defaultsLeft([...checkSel[mode]],t,rulesInEffect);
+    const defaultReason=t=>["batch","online"].some(mode=>leftOut(mode,t))?
+      "Not checked where only Waffle's default rule applies. What another rule governs is checked.":"";
+    // A check that leaves out only what the default governs is neither on nor off.
+    const showCheck=(cb,mode,t)=>{const off=mode==="online"?isOnlineExcluded(t):isBatchExcluded(t);cb.indeterminate=!off&&leftOut(mode,t);cb.checked=!off&&!cb.indeterminate;};
     const excludedCheckCount=()=>{let n=0;for(const t of ALL_CHECK_TYPES)if(isBatchExcluded(t)||isOnlineExcluded(t))n++;return n;};
     const fieldDrafts=new Map(),scopeControllers=[];
     const disposeScopes=()=>{while(scopeControllers.length){try{scopeControllers.pop()?.dispose?.();}catch{}}};
@@ -411,13 +414,13 @@ globalThis.WaffleRulesEditor = (() => {
           box.append(cb,el("span","Batch only"));
           onlineCell.append(box);
         }else{
-          const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.checked=!isOnlineExcluded(type);
+          const cb=el("input",null,"ui-checkbox");cb.type="checkbox";showCheck(cb,"online",type);
           cb.setAttribute("aria-label",title+" Online DRC");
           cb.onchange=()=>{selectCheck("online",type,cb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
           onlineCell.append(cb);
         }
         const batchCell=el("td",null,"rules-col-center");
-        const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";bcb.checked=!isBatchExcluded(type);
+        const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";showCheck(bcb,"batch",type);
         bcb.setAttribute("aria-label",title+" Batch DRC");
         bcb.onchange=()=>{selectCheck("batch",type,bcb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
         batchCell.append(bcb);
@@ -451,13 +454,13 @@ globalThis.WaffleRulesEditor = (() => {
           onlineRow.title="Only checked during batch Design Rule Check.";
           onlineRow.append(onlineCb,el("span","Online DRC (batch only)"));
         }else{
-          onlineCb.checked=!isOnlineExcluded(type);
+          showCheck(onlineCb,"online",type);
           onlineCb.setAttribute("aria-label",t.title+" Online DRC");
           onlineCb.onchange=()=>{selectCheck("online",type,onlineCb.checked);paintTree();};
           onlineRow.append(onlineCb,el("span","Online DRC"));
         }
         const batchRow=el("label",null,"ui-checkbox-row"),batchCb=el("input",null,"ui-checkbox");
-        batchCb.type="checkbox";batchCb.checked=!isBatchExcluded(type);
+        batchCb.type="checkbox";showCheck(batchCb,"batch",type);
         batchCb.setAttribute("aria-label",t.title+" Batch DRC");
         batchCb.onchange=()=>{selectCheck("batch",type,batchCb.checked);paintTree();};
         batchRow.append(batchCb,el("span","Batch DRC"));
@@ -489,16 +492,17 @@ globalThis.WaffleRulesEditor = (() => {
       const up=button("Increase priority",()=>move(r,-1)),down=button("Decrease priority",()=>move(r,1));
       up.disabled=r.priority===1;down.disabled=r.priority===count;tools.append(dup,del,up,down);
       pane.append(heading,el("p",t.category+" › "+t.title+". "+t.help,"rules-help"),tools);
-      if(isCheckableType(r.type)&&(isOnlineExcluded(r.type)||isBatchExcluded(r.type))){
+      const unheld=stockRule(r)&&!!defaultReason(r.type);
+      if(isCheckableType(r.type)&&(isOnlineExcluded(r.type)||isBatchExcluded(r.type)||unheld)){
         const onlineOff=isOnlineExcluded(r.type),batchOff=isBatchExcluded(r.type);
         const notice=el("div",null,"ui-notice rules-check-notice");notice.dataset.tone="warning";notice.setAttribute("role","status");
         const dot=el("span",null,"ui-dot");dot.setAttribute("aria-hidden","true");
         const msg=onlineOff&&batchOff?"Online and Batch DRC are off for "+t.title+" on this board."
           :onlineOff?"Online DRC is off for "+t.title+" on this board."
-          :"Batch DRC is off for "+t.title+" on this board.",reason=defaultReason(r.type);
+          :batchOff?"Batch DRC is off for "+t.title+" on this board.":"",reason=defaultReason(r.type);
         const actions=el("div",null,"ui-notice-actions"),jump=button("Check selection",()=>select({kind:"checks"}));
         jump.dataset.variant="quiet";jump.dataset.size="sm";actions.append(jump);
-        notice.append(dot,el("div",msg+(reason&&" "+reason),"ui-notice-text"),actions);
+        notice.append(dot,el("div",[msg,reason].filter(Boolean).join(" "),"ui-notice-text"),actions);
         pane.append(notice);
       }
       const form=el("div",null,"rules-form"),name=el("input"),comment=el("input"),enabled=el("input");

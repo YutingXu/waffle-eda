@@ -45,22 +45,26 @@ assert.equal(M.metrics("nets", nets[2]).status, "pass", "GND passes the default 
 {
   const strict = JSON.parse(JSON.stringify(R.effective(doc, project)));
   strict.list.find(r => r.type === "width").min = .18;
+  const pair = strict.list.find(r => r.type === "diffPairsRouting"), stock = JSON.parse(JSON.stringify(R.migrate(R.defaults()).list.find(r => r.type === "diffPairsRouting")));
+  pair.comment = "Own";
   const status = change => {change?.(strict); const own = withRules(strict), m = K.model(own, own.documents[0], defs); return m.metrics("nets", m.rows("nets").find(r => r.name === "USB_P")).status;};
-  assert.deepEqual([status(), status(s => {for (const r of s.list) if (r.type === "diffPairsRouting") r.enabled = false;})], ["pass", "fail"]);
+  assert.deepEqual([status(), status(s => {for (const r of s.list) if (r.type === "diffPairsRouting") r.enabled = false;}), status(() => {Object.assign(pair, stock, {id: pair.id, priority: pair.priority});})], ["pass", "fail", "fail"], "the pair rule, none, and Waffle's unchanged default");
 }
 
 // The min gap of a pair rule from Altium is not a check there, nor here: Clearance holds the space between the nets.
 {
   const wide = JSON.parse(JSON.stringify(R.effective(doc, project)));
   for (const r of wide.list) if (r.type === "diffPairsRouting") r.gapMin = r.gapPreferred = .19;
-  const status = origin => {
+  const status = (origin, scope) => {
     const own = withRules(wide);
+    if (scope) for (const r of own.rules.list) if (r.type === "clearance") r.scope = scope;
     for (const r of own.rules.list) if (r.type === "diffPairsRouting") {delete r.origin; if (origin) r.origin = origin;}
     const m = K.model(own, own.documents[0], defs), row = m.metrics("pairs", m.rows("pairs")[0]);
     row.heavy();
     return row.fails.has("gapActual");
   };
-  assert.deepEqual([status(), status({kind: "import", tool: "Altium", board: doc.id, record: 1})], [true, false]);
+  const altium = {kind: "import", tool: "Altium", board: doc.id, record: 1};
+  assert.deepEqual([status(), status(altium), status(altium, WaffleDesignQueryRecord.selector("net", "GND"))], [true, false, true], "a Waffle rule, a rule from Altium, and one where no Clearance rule governs the pair");
 }
 
 // ---- edits write scoped rules (one change each) ---------------------------------------------------

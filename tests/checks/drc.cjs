@@ -539,8 +539,9 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
   close(rows[0].at[1],0);
 }
 
-// A pair's tracks follow the width of the pair rule and not Width, as in Altium Designer. No track is left unchecked:
-// Width holds them again when no enabled pair rule matches the pair, or the pair check is not selected.
+// A pair's tracks follow the width of the pair rule and not Width, as in Altium Designer. Width holds them when no enabled
+// pair rule of the board's own, which Waffle's unchanged default is not, governs them. It depends on nothing else: every
+// mode and choice of checks judges the same tracks by Width.
 {
   const items=[P(0,10,.16),N(.4,10,.12),track("s","S",[[0,5],[5,5]],.12)];
   const check=(edit=()=>{},options={},b={})=>run(items,pairRules(c=>{Object.assign(c.list.find(r=>r.type==="width"),{min:.2});edit(c.list.find(r=>r.type==="diffPairsRouting"),c);}),options,b)
@@ -550,8 +551,40 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
   assert.deepEqual(check(r=>{r.enabled=false;}),widths,"a disabled pair rule");
   assert.deepEqual(check((r,c)=>{c.list=c.list.filter(x=>x!==r);}),widths,"no pair rule");
   assert.deepEqual(check(r=>{r.scope=scope("diffpair","OTHER");}),widths,"a pair rule for another pair");
-  assert.deepEqual(check(()=>{},{},{ruleCheckSelection:{batch:["diffPairsRouting"],online:[]}}),widths,"the pair check not selected");
-  assert.deepEqual(check(()=>{},{types:["width"]}),[["width","s"]],"a check of Width alone does not judge the pair by it");
+  const other=(r,c)=>{Object.assign(r,JSON.parse(JSON.stringify(base.list.find(x=>x.type==="diffPairsRouting"))));
+    c.list.push(rule("diffPairsRouting","Other",{...JSON.parse(JSON.stringify(r)),id:"other",name:"Other",priority:1,scope:scope("diffpair","OTHER"),widthMin:.15}));r.priority=2;};
+  const modes=[[{},{}],[{checkMode:"online"},{}],[{checkMode:"all"},{}],[{types:["width"]},{}],[{},{ruleCheckSelection:{batch:["diffPairsRouting"],online:[]}}],
+    [{checkMode:"online"},{ruleCheckSelection:{batch:[],online:["diffPairsRoutingDefaults"]}}]];
+  for(const [options,b] of modes){
+    const at=JSON.stringify([options,b]),width=edit=>check(edit,options,b).filter(([type])=>type==="width");
+    assert.deepEqual(width(),[["width","s"]],"an own pair rule: "+at);
+    assert.deepEqual(width(other),widths,"a rule for another pair leaves this one with the default: "+at);
+    assert.deepEqual(width(r=>{Object.assign(r,{layers:{Bottom:{widthMin:.1}},widthMin:0,widthMax:null});}),widths,"a pair rule that limits no width: "+at);
+    assert.deepEqual(width(r=>{r.layers={Top:{widthMin:.1}};}),[["width","s"]],"a pair rule with a limit for this layer: "+at);
+  }
+  // No pair rule judges a track of no width.
+  assert.deepEqual(run([P(0,10,0),N(.4)],pairRules()).violations.filter(v=>v.actual===0).map(v=>[v.type,v.id,v.actual]),[["width","p0Top",0]]);
+}
+
+// The two tracks of a pair on a board from Altium are always held apart: by the Clearance rule that governs them, else by the
+// gap their pair rule states, else by Waffle's default clearance. Without a source rule nothing changes.
+{
+  const near=(edit,options={},b={},source=true)=>{
+    const d={...board([P(0),N(.25)],b),id:"b"},project={name:"P",library:[],documents:[d]},rules=pairRules(c=>{
+      const clearance=c.list.find(r=>r.type==="clearance");clearance.id="cl";clearance.scope=scope("net","GND");c.list.find(r=>r.type==="diffPairsRouting").id="dp";edit?.(c);});
+    const origin={kind:"import",tool:"Altium",board:d.id,record:1};
+    R.store(d,project,rules,new Map(["cl","dp"].map(id=>[id,{boards:[d.id],...(source&&{origin})}])));
+    return R.drc(d,defs,R.stored(d,project),{project,...options}).violations.filter(v=>v.type==="clearance"||v.what==="Pair gap").map(v=>[v.what,v.required,+v.actual.toFixed(6)]);
+  };
+  const off={ruleCheckSelection:{batch:["diffPairsRoutingDefaults"],online:["diffPairsRouting"]}};
+  const stated=[["Pair clearance",.15,.05]],stock=c=>{c.list[c.list.findIndex(r=>r.type==="diffPairsRouting")]={...JSON.parse(JSON.stringify(base.list.find(r=>r.type==="diffPairsRouting"))),priority:1};};
+  for(const mode of ["batch","online","all"]){
+    assert.deepEqual(near(null,{checkMode:mode},off),stated,mode);
+    assert.deepEqual(near(stock,{checkMode:mode},off).filter(([what])=>what!=="Pair gap"),[["Pair clearance",.2,.05]],mode+", no pair rule of the board's own");
+    assert.deepEqual(near(c=>{c.list.find(r=>r.id==="cl").scope=scope("net","USB_P");},{checkMode:mode},off),[[undefined,.1,.05]],mode+", a Clearance rule");
+    assert.deepEqual(near(null,{checkMode:mode},{},false),[["Pair gap",.15,.05]],mode+", rules made in Waffle");
+  }
+  assert.deepEqual(near(null,{types:["clearance"]}),stated);assert.deepEqual(near(null,{types:["width"]}),[]);
 }
 
 // The min gap of a pair rule from Altium guides routing: Clearance checks the space between the nets, as in Altium

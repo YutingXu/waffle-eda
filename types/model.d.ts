@@ -551,7 +551,7 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
   /** Source compound-file indices for each rule and the saved check selections. */
   sourceRuleChecks?: {kinds: number[]; batch: number[]; online: number[]};
   /** Native check types excluded by the adopted Altium mode or in Check Selection, independent of rule enablement.
-   * "<type>Defaults" excludes a type while Waffle's unchanged default rules are the board's only ones of it. */
+   * "<type>Defaults" excludes only what Waffle's unchanged default rule of the type governs. */
   ruleCheckSelection?: {batch: string[]; online: string[]};
   /** One-based source rule records adopted by the board, including rules later deleted. */
   appliedSourceRuleRecords?: number[];

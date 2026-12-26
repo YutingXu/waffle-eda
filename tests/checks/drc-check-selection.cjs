@@ -115,8 +115,8 @@ function makeFixture() {
   assert.equal(rtClean.documents[0].ruleCheckSelection, undefined, "deleted ruleCheckSelection stays absent after round-trip");
 }
 
-// The online engine follows a kind that is off while the board has only Waffle's default rule of it: on with the first
-// other rule and off again, its findings with it, when that rule goes.
+// The online engine leaves out what only Waffle's default rule of a kind governs: findings come with the first other rule,
+// where it applies, and go with it.
 {
   const {project, board, defs} = makeFixture(), engine = WaffleDRCView.online();
   WaffleSignals.attach(project);

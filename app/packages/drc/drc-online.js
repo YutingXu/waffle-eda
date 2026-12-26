@@ -746,6 +746,8 @@ globalThis.WaffleDRCOnline = (() => {
       const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
+      const pairNeed = [compiled, state.compiled].some(c => c && R().pairClearance(c, doc, project));
+      if (run.has("clearance") && pairNeed) state.certs = store = null;
       if (run.has("clearance") && store && !compiled.diagnostics.some(d => d.type === "clearance")) {
         const s = store.setRules(rules), kept = !s.rebuild && store.relabel(list.filter(v => v.type === "clearance" && !CERTS().isPair(v)));
         if (kept) { fromStore = store.violations().concat(kept); run.delete("clearance"); } else state.certs = store = null;
@@ -1066,6 +1068,7 @@ globalThis.WaffleDRCOnline = (() => {
       const store = state.certs, local = all.filter(t => t !== "polygonConnect" && !(copperChanged && COPPER_TYPES.has(t)) && !state.capped.has(t) && !(whole && t === "short"));
       const noClear = store ? local.filter(t => t !== "clearance") : local;
       if (store && dirty.size) store.update(dirty, changedItems);
+      const pairNeed = !!store && !!R().pairClearance(state.compiled, doc, hint?.project);
       const time = typeof opts?.timeRemaining === "function" ? opts.timeRemaining : null;
       for (; k < parts.length; k++) {
         const tp = now();
@@ -1075,8 +1078,9 @@ globalThis.WaffleDRCOnline = (() => {
         // Authored checks (for example component height) also have subjects that
         // emit no physical geometry. Include them by id with no spatial neighbours.
         if ([...part].some(id => boxes.has(id) && !boxes.get(id))) items = state.order.pick(new Set([...items.map(i => i.id), ...part]));
-        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
+        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, a pair no Clearance rule governs).
+        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
+          !(pairNeed && violations.some(v => v.what === R().PAIR_CLEARANCE && (part.has(v.id) || part.has(v.otherId))));
         const features = editFeatures(doc, defs, part, id => {
           const o = S.objects?.get?.(id);
           if (o) return [o.was?.item ?? null, o.now?.item ?? null];

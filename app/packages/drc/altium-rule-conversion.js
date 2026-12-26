@@ -7,7 +7,7 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 //   fromAltium(line, board?)                  -> {rule} or {rule: null, reason}
 //   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
 //   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types, defaults}
-//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off while the board has no rule of its own for them; defaultsNote(defaults) -> what the user is told
+//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off for what only Waffle's default rules of the kind govern; defaultsNote(defaults) -> what the user is told
 //   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
   const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, stockRule, WHILE_DEFAULT} = globalThis.WaffleRules;
@@ -401,6 +401,23 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     }
     return rows;
   }
+  // The layers a stack-up has renamed since the import: name (lower case) in a scope of the source records -> layer key.
+  // rules: Map of record number -> the board's rule from it. A name no layer has now is the layer that rule's scope names.
+  function renamedLayers(sources,board,rules){
+    const layerOf=scopeLayer(board,sourceLayerMap(board)),found=new Map(),literal=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    for(const [n,rule] of rules){
+      const row=WaffleAltiumRules.describe(sources[n-1]);
+      for(const side of [1,2]){
+        const names=[],scope=altiumScope(altiumRuleScope(row,side),name=>layerOf(name)??"Renamed "+names.push(name)),own=rule[side===1?"scope":"scope2"]?.source;
+        if(!names.length||!scope.ok||!own)continue;
+        const keys=new RegExp("^"+scope.scope.source.split(/"Renamed \d+"/).map(literal).join('"([^"]*)"')+"$").exec(own);
+        const order=[...scope.scope.source.matchAll(/"Renamed (\d+)"/g)].map(m=>names[m[1]-1].trim().toLowerCase());
+        if(keys)order.forEach((name,i)=>found.set(name,found.has(name)&&found.get(name)!==keys[i+1]?null:keys[i+1]));
+      }
+    }
+    for(const [name,key] of found)if(!board.stackup?.layers?.some(l=>l.key===key))found.delete(name);
+    return found;
+  }
   function reportRows(rows){
     return rows.map(({index,name,kind,first,second,enabled,priority,line,rule,reason,warning,scopeDiagnostics,checks})=>({
       record:index+1,name,kind,scope:first,scope2:second,enabled,priority,status:rule?(warning?"partial":"supported"):"source-only",
@@ -430,7 +447,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   function defaultsNote(defaults){
     const say=d=>TYPES[d.type].title+" ("+(d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
     const off=defaults.filter(d=>BY_RULE.includes(d.type)),kept=defaults.filter(d=>!BY_RULE.includes(d.type));
-    return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". A rule of the kind, or Design › Rules › Check Selection, turns the check on.",
+    return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". What another rule of the kind governs is checked. Design › Rules › Check Selection turns the whole check on.",
       kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+"."].filter(Boolean).join(" ");
   }
   function replaceWithSource(set,sources,board,adopted){
@@ -455,5 +472,5 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     return {kept:0,repoured:0};
   }
 
-  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions, withoutDefaults, defaultsNote});
+  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions, renamedLayers, withoutDefaults, defaultsNote});
 })();
