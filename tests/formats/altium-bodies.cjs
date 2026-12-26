@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
-  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "import-worker-client", "edit-selection", "paste-plan", "blocks", "selection-clipboard", "panel"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
@@ -154,6 +154,54 @@ function checkBodyTurn() {
     assert.match(Buffer.from([...WaffleIO.streams(lib.bytes)].find(([k]) => /^pkg\/data$/i.test(k))[1]).toString("latin1"), /\|MODEL\.2D\.ROTATION=0\|/);
     if (side === "Top") same(pose({...project, library: [{...read.library[0], id: "d"}]}, doc), "library");
   }
+}
+
+// The STEP models of placed bodies go with the parts: to another board, another project, a block and a panel.
+function carriedModels(project, doc) {
+  const E = WaffleEditSelection, defsOf = p => new Map(p.library.map(d => [d.id, d])), P = WafflePanel;
+  const part = doc.items.find(i => i.bodies3d?.some(b => b.type === "step")), modelsOf = (p, d) => S.model(p, d, {}).parts.filter(q => q.source === "model");
+  const wanted = modelsOf(project, doc).filter(q => q.id === part.id).length;
+  assert.ok(wanted);
+  const clip = E.capture(doc, defsOf(project), new Set([part.id]), false, project.blobs, project);
+  const wire = WaffleSelectionClipboard.decode(WaffleSelectionClipboard.encode(clip, "t").data);
+  const other = A.project("Other", []), board = other.documents.find(d => d.kind === "pcb") || (other.documents.push(A.sheet("pcb", "B")), other.documents.at(-1));
+  board.outline = [[0, 0], [90, 0], [90, 90], [0, 90], [0, 0]];
+  // Another model with the same id is there already, as another board has it.
+  const [first] = clip.bodyModels, cube = S.export(other, board, {components: false});
+  board.bodyModels = [{id: first.id, file: "cube.step", stepText: cube}];
+  board.items.push({...A.clone(part), id: "there", bodies3d: A.clone(part.bodies3d).filter(b => b.type === "step").map(b => ({...b, modelId: first.id})), def: "here"});
+  other.library.push({...A.clone(defsOf(project).get(part.def)), id: "here"});
+  for (const [n, given] of [clip, clip, wire].entries()) {
+    const ids = E.prepare(other, board, given, defsOf(other)).commit([20 * n, 40]), got = modelsOf(other, board);
+    assert.equal(got.filter(q => ids.includes(q.id)).length, wanted, "pasted into another project");
+    assert.ok(got.filter(q => ids.includes(q.id)).every(q => q.model.text !== cube), "with their own model");
+    assert.ok(got.filter(q => q.id === "there").every(q => q.model.text === cube), "and the part that was there keeps its own");
+  }
+  assert.equal(board.bodyModels.length, 1 + clip.bodyModels.length, "each model once");
+  const block = WaffleBlocks.capture(doc, defsOf(project), [-1e4, -1e4], [1e4, 1e4], "All"), empty = A.project("Block", []), at = empty.documents.find(d => d.kind === "pcb") || (empty.documents.push(A.sheet("pcb", "B")), empty.documents.at(-1));
+  const plan = WaffleBlocks.prepare(empty, block, [0, 0]);
+  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, block); at.items.push(...plan.items); at.outline = doc.outline;
+  assert.equal(modelsOf(empty, at).length, modelsOf(project, doc).length, "a block brings the models of its parts");
+  // A panel of two boards that name different models with one id, turned over and rotated: each body where its board has it.
+  const own = A.clone(project), left = own.documents.find(d => d.id === doc.id);
+  left.bodies3d = A.clone(part.bodies3d);
+  const right = {...A.clone(board), id: "right", stackup: left.stackup};
+  own.documents.push(right); own.library.push(...other.library);
+  const panel = P.create(own, {board: left.id, rows: 2, cols: 2, name: "P"}); own.documents.push(panel);
+  panel.panel = P.normalize({...panel.panel, cells: {"0,1": {mirror: true}, "1,0": {rotation: 90}, "1,1": {board: right.id, rotation: 180}}});
+  const flat = P.stepInput(own, panel, {}), whole = S.model(flat.project, flat.doc, {}), layout = P.layout(own, panel);
+  const singles = new Map([left, right].map(d => [d.id, S.model(own, d, {})]));
+  // Some points of a body, on the board or the panel.
+  const mul = (M, [x, y, z]) => [0, 1, 2].map(k => M[k] * x + M[k + 4] * y + M[k + 8] * z + M[k + 12]);
+  const points = q => (q.body ? q.body.loops[0].flatMap(s => s.a ? [[...s.a, q.body.z0], [...s.a, q.body.z1]] : []) : [[0, 0, 0], [3, 0, 0], [0, 2, 0], [0, 0, 1]].map(v => mul(q.model.placement.matrix, v))).map(v => mul(q.matrix, v));
+  const free = whole.parts.filter(q => q.id === flat.doc.id), expected = [], close = (a, b) => a.length === b.length && a.every(v => b.some(w => Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) < 1e-3));
+  for (const inst of layout.instances) for (const q of singles.get(inst.board.id).parts.filter(q => q.model || q.id === inst.board.id)) {
+    const t = singles.get(inst.board.id).board.thickness, moved = points(q).map(([x, y, z]) => { const [X, Y] = inst.transform.at([x, -y]); return [X, -Y, inst.mirror ? t - z : z]; });
+    expected.push([q, moved, inst]);
+  }
+  assert.equal(expected.length, whole.parts.filter(q => q.model).length + free.filter(q => !q.model).length);
+  for (const [q, moved] of expected) assert.ok(whole.parts.some(o => !!o.model === !!q.model && (!q.model || o.model.text === q.model.text) && close(points(o), moved)),
+    q.ref + " " + q.source + " stands where its board has it");
 }
 
 async function run() {
@@ -405,6 +453,7 @@ async function run() {
     assert.deepEqual(notes(later), notes(made)); assert.equal(notes(later).length, 1);
     assert.match(notes(later)[0], generated ? /^J901: the 3D model could not be read \(.*\)\. A body drawn from the footprint stands in for it\.$/ : /^J901: the 3D model could not be read \(.*\)\. The part is left out\.$/);
   }
+  carriedModels(project, doc);
   const cancelled = {aborted: true};
   await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
   await assert.rejects(() => S.buildAsync(project, doc, opts, cancelled), /cancelled/);

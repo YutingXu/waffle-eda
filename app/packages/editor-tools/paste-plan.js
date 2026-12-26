@@ -4,6 +4,7 @@
 globalThis.WafflePastePlan = (() => {
   const A=Waffle;
   if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb-placement/placement.js");
+  if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   const P=WafflePlacement;
   function prepare(project,doc,clip,defs){
     if(!clip || clip.kind!==doc.kind)throw Error("Paste into a "+(clip?.kind==="pcb"?"PCB layout":"schematic")+" document.");
@@ -91,6 +92,7 @@ globalThis.WafflePastePlan = (() => {
       for(const def of newDefs)project.library.push(def);
       // A reused definition names the same 3D model as the copied one, so its STEP blob comes along too.
       if(clip.blobs)for(const k in clip.blobs)(project.blobs||={})[k]||=clip.blobs[k];
+      WaffleBodyModels.add(doc,items,clip);
       for(const item of items){
         if(item.kind!=="imageMarkup")A.moveItem(item,at[0],at[1]);
         doc.items.push(item);
@@ -102,8 +104,8 @@ globalThis.WafflePastePlan = (() => {
   }
   // What committing a plan changes, for the undo journal: the pasted objects (ids: what commit returned),
   // the definitions new to the library (the plan's library; the library as a whole for a plan that does
-  // not list them) and the STEP blobs that come with them. wired: what finish() changed.
-  const touched=(doc,ids,plan,wired=[])=>[{doc,items:ids||[]},...(wired.length?[{doc,items:wired}]:[]),{library:plan?.library??true},{fields:["blobs"]}];
+  // not list them) and the STEP files that come with them. wired: what finish() changed.
+  const touched=(doc,ids,plan,wired=[])=>[{doc,items:ids||[],fields:["bodyModels"]},...(wired.length?[{doc,items:wired}]:[]),{library:plan?.library??true},{fields:["blobs"]}];
   // On a sheet, inside the edit: pasted wires get their junctions and a pasted part splits the wire it lands on.
   function finish(doc,host,ids){
     const WE=globalThis.WaffleWireEdit;

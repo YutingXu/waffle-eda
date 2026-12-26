@@ -3,6 +3,7 @@
 globalThis.WaffleBlocks = (() => {
   const A=Waffle;
   if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb-placement/placement.js");
+  if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   const P=WafflePlacement;
   const types=new Set(["part","track","via","pad","graphic","label","polygon"]);
   const v1Types=new Set(["part","track","via","pad","graphic","label"]);
@@ -19,6 +20,7 @@ globalThis.WaffleBlocks = (() => {
        !block.items.every(i=>allowedKinds.has(i?.kind))||!Array.isArray(block.library))throw Error("Invalid Waffle layout block.");
     const doc=A.sheet("pcb","Block");
     doc.items=block.items;
+    if(block.bodyModels!=null)doc.bodyModels=block.bodyModels;
     A.validate({format:"atrium",version:1,name:block.name,documents:[doc],library:block.library});
     const used=new Set(block.items.filter(i=>i.kind==="part").map(i=>i.def));
     if(block.library.some(d=>!used.has(d.id)))throw Error("The block contains an unused definition.");
@@ -48,7 +50,8 @@ globalThis.WaffleBlocks = (() => {
       A.moveItem(item,-x0,-y0);items.push(item);
     }
     if(!items.length)throw Error("The rectangle contains no complete PCB objects.");
-    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items});
+    const bodyModels=WaffleBodyModels.of(items,doc);
+    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items,...(bodyModels.length?{bodyModels}:{})});
   }
 
   function* netObjects(block) {

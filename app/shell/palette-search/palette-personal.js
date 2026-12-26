@@ -181,7 +181,7 @@ globalThis.WafflePalettePersonal = (() => {
   }
   function placeBlock(block, context) {
     const {h,doc,point} = editor(context,"pcb"), plan = G.WaffleBlocks.prepare(h.project(),block,point);
-    if (h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items}, {library: plan.library}]) === false) return;
+    if (h.edit(() => {h.project().library.push(...plan.library); WaffleBodyModels.add(doc, plan.items, block); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items, fields: ["bodyModels"]}, {library: plan.library}]) === false) return;
     h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
   }
   const saved = clip => clip.pinned && clip.custom;

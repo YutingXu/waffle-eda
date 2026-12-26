@@ -2,6 +2,7 @@
 
 globalThis.WaffleEditSelection = (() => {
   const A=Waffle;
+  if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   function originOf(item,doc){
     if(item.kind==="imageMarkup"){
       const image=doc?.items.find(i=>i.kind==="image"&&i.id===item.imageId);
@@ -9,7 +10,7 @@ globalThis.WaffleEditSelection = (() => {
     }
     return item.points?item.points[0]:[item.x,item.y];
   }
-  // blobs: project.blobs; the 3D models the copied parts use travel with them.
+  // blobs: project.blobs; the 3D models the copied parts use travel with them, those of their own bodies as bodyModels.
   function capture(doc,defs,ids,cut=false,blobs=null,project=globalThis.WaffleNavHost?.project?.()){
     const picked=doc.items.filter(i=>ids.has(i.id));
     if(!picked.length)return null;
@@ -25,9 +26,10 @@ globalThis.WaffleEditSelection = (() => {
     const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
     const used=new Set(items.filter(i=>i.kind==="part").map(i=>i.def)),library=[...used].map(id=>A.clone(PCB?PCB.readDefinition(defs,id,doc):defs.get(id))),b={};
     if(blobs)for(const d of library)for(const m of [d.model3d,d.footprint?.model3d,...(Array.isArray(d.footprints)?d.footprints.map(f=>f?.model3d):[])])if(blobs[m?.sha256])b[m.sha256]=blobs[m.sha256];
+    const models=WaffleBodyModels.of(items,doc);
     const owner=project&&items.some(i=>i.calculation)?{calculationProject:globalThis.WaffleCalculationRecords?.projectToken(project),calculationDoc:doc.id}:{};
     const source=globalThis.WaffleNotebook?.clipboardSource(doc,items,project);
-    return {kind:doc.kind,doc:doc.id,cut,origin:originOf(items[0],doc).slice(),items,library,...owner,...source,...(Object.keys(b).length?{blobs:b}:{})};
+    return {kind:doc.kind,doc:doc.id,cut,origin:originOf(items[0],doc).slice(),items,library,...owner,...source,...(Object.keys(b).length?{blobs:b}:{}),...(models.length?{bodyModels:models}:{})};
   }
   function planner(){
     // @ts-ignore CommonJS loads the planner on first placement.
