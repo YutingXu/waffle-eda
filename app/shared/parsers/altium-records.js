@@ -163,6 +163,16 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     return "|" + out.join("|");
   }
+  // A text with "?" for each character outside Windows-1252, as an 8-bit field has it.
+  const plainText = s => decodeCp1252(encodeCp1252(s));
+  // A property row of a binary PCB file. Altium ends one that has text beyond ASCII with the character codes of each such
+  // field (UNICODE__<key>) and UNICODE=EXISTS. KiCad takes a footprint's name and description from the %UTF8% form instead.
+  function pcbRecord(fields, report) {
+    const wide = fields.filter(([, v]) => typeof v === "string" && /[^\x00-\x7e]/.test(v));
+    if (!wide.length) return record(fields, report);
+    return record([...fields.map(([k, v]) => [k, typeof v !== "string" || k === "PATTERN" || k === "DESCRIPTION" ? v : plainText(v)]),
+      ...wide.map(([k, v]) => ["UNICODE__" + k, encodeWideText(cleanField(v))]), ["UNICODE", "EXISTS"]], report);
+  }
   // A footprint library names its patterns in Windows-1252 only, and a reader finds the footprint by that name. Any
   // other character is written there as its code point (U+57FA), and the name itself stands first in the description.
   const plainChar = ch => isCp1252Char(ch.codePointAt(0)) ? ch : "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
@@ -933,10 +943,10 @@ globalThis.WaffleAltiumRecords = (() => {
 
   return Object.freeze({
     MIL, DXP, TICK, TICK_SQ, TICK_GRID,
-    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
+    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field, pcbRecord, plainText, plainName, nameFirst, fullName,
     mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
-    cleanField, record, plainName, nameFirst, fullName, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
+    cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
     uniqueId, guid,

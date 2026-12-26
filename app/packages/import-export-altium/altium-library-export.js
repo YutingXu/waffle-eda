@@ -911,13 +911,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
       const heightVal = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
       const said = clean(fp.description || def.description || ""), description = fullName === pattern ? said : AR.nameFirst(fullName, said);
-      // Text outside Windows-1252 stands in Altium's binary PCB records as the character codes of the whole text, and UNICODE marks the record.
-      const wide = Array.from(description).some(ch => !AR.isCp1252Char(ch.codePointAt(0)));
-      const paramStr = record([
+      const paramStr = AR.pcbRecord([
         ["PATTERN", pattern],
         ...(heightVal > 0 ? [["HEIGHT", mil(heightVal)]] : []),
-        ["DESCRIPTION", description],
-        ...(wide ? [["UNICODE__DESCRIPTION", AR.encodeWideText(description)], ["UNICODE", "EXISTS"]] : [])
+        ["DESCRIPTION", description]
       ], report);
       fpStreams.push([key + "/Header", u32Bytes(primitives.length)]);
       fpStreams.push([key + "/Parameters", textBlock(paramStr)]);

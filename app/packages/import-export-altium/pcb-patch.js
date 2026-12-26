@@ -1998,7 +1998,7 @@ globalThis.WafflePCBPatch = (() => {
         ["UNIONINDEX",0],["SOURCEDESIGNATOR",item.ref||""],["SOURCECOMMENT",item.value||""],
         ["UNIQUEID",compUid]
       ];
-      newCompBlocks.push(R.textBlock(R.record(compFields)));
+      newCompBlocks.push(R.textBlock(R.pcbRecord(compFields)));
       noteGuid("components6",compIdx,"comp/"+item.id);
       appended.set(item.id,compPath+"#"+compIdx);
       records.push(compPath+"#"+compIdx);
@@ -2071,8 +2071,8 @@ globalThis.WafflePCBPatch = (() => {
           }
           continue;
         }
-        const padWorld={...p,x:pos[0],y:pos[1],angle:(p.angle||0)+partAngle};
         if([p,...Object.values(p.padStack||{})].some(row=>R.isRoundRectShape(row?.shape)&&!R.wholeCornerPercent(p,row)))(result.notes||=new Set()).add(R.CORNER_NOTE);
+        const padWorld={...p,x:pos[0],y:pos[1],angle:(p.angle||0)+partAngle};
         const pIdx=pushPrim("pads6",buildBinaryPad(padWorld,owner,netIdx,label));
         noteGuid("pads6",pIdx,"pad/"+item.id+"/"+(padSeq++));
         notePadUid(pIdx,item.id+"/"+padSeq);
@@ -2220,7 +2220,7 @@ globalThis.WafflePCBPatch = (() => {
         if(entries.length){
           newParamHeaders++;
           newParamBlocks.push(R.textBlock(R.record([["PRIMITIVEID","Component"],["ID","Component#"+compIdx],["COUNT",entries.length]])));
-          for(const [k,v] of entries)newParamBlocks.push(R.textBlock(R.record([["NAME",k],["VALUE",String(v)]])));
+          for(const [k,v] of entries)newParamBlocks.push(R.textBlock(R.pcbRecord([["NAME",k],["VALUE",String(v)]])));
         }
       }
     }

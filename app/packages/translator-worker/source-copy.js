@@ -6,9 +6,10 @@ globalThis.WaffleSourceCopy = (() => {
   const tickTolerance = 0.00000131; // Half an Altium coordinate tick, in millimetres, plus round-off.
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
-  // and a copy whose locks were all removed reopens without the stamp.
+  // and a copy whose locks were all removed reopens without the stamp. So for a copy without the objects that
+  // sourceLayerVersion and sourceRecordVersion (pcb-import.js) were set for.
   const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature", "layerSpellings",
-    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion"]);
+    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
@@ -471,6 +472,7 @@ globalThis.WaffleSourceCopy = (() => {
       smartUnions:doc.sourceMeanderVersion===1,
       rigidFlex:doc.sourceFlexVersion===1,
       highLayers:doc.sourceLayerVersion===1,
+      fullRecords:doc.sourceRecordVersion===1,
       bodyGeometry:!!doc.bodyModelVersion,
       hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")
     };
@@ -821,7 +823,10 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return false;
   }
-  function equalAddedPcbFootprint(expected, observed, side, tol, pinNets=null, highLayers=true) {
+  // A text as an import without the source's exact texts (readOptions, fullRecords) has it: other characters than
+  // Windows-1252's read as question marks. The copy holds the exact text beside it.
+  const readText = (text, exact) => exact ? text : WaffleAltiumRecords.plainText(text);
+  function equalAddedPcbFootprint(expected, observed, side, tol, pinNets=null, highLayers=true, exactText=true) {
     if (!expected || !observed) return false;
     if (expected.name && observed.name !== expected.name) return false;
     // The file holds pads and vias apart, a corner as a whole percent, and no paste setting for a drilled pad, which
@@ -867,7 +872,7 @@ globalThis.WaffleSourceCopy = (() => {
         // An earlier import (readOptions, textPlacement) has a justified text by its writing origin.
         if (u.code !== v.code && v.code) return false;
         const [x, y] = u.code === v.code ? [u.x, u.y] : u.at;
-        return u.text === v.text && Math.abs(x - v.x) <= tol && Math.abs(y - v.y) <= tol &&
+        return (u.text === v.text || readText(u.text, exactText) === v.text) && Math.abs(x - v.x) <= tol && Math.abs(y - v.y) <= tol &&
           Math.abs(u.size - v.size) <= Math.max(tol, 1e-5) && normAng(u.angle, v.angle) <= 1e-3 && !!u.mirrored === !!v.mirrored;
       }
       if (u.kind === "arc") {
@@ -1074,6 +1079,7 @@ globalThis.WaffleSourceCopy = (() => {
         // Without nets of its own a part takes those of its footprint's pads. The reader names a part without a value by its footprint.
         const fp = Waffle.placedFootprint(defs, i, doc);
         if (!i.value && fp && actual?.value === fp.name) ignored.add("value");
+        for (const f of ["ref", "value"]) if (i[f] && actual && actual[f] !== i[f] && readText(i[f], doc.sourceRecordVersion === 1) === actual[f]) ignored.add(f);
         if (!i.pinNets) expectedItem = {...i, pinNets: Object.fromEntries((fp?.pads || []).filter(p => p.number && p.net).map(p => [p.number, p.net]))};
       }
       let actualItem = actual ? sourceItemProjection(actual, i) : null;
@@ -1126,7 +1132,7 @@ globalThis.WaffleSourceCopy = (() => {
         if (newRecord) {
           const expFp = Waffle.placedFootprint(defs, i, doc);
           const ok = doc.kind === "pcb"
-            ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets, doc.sourceLayerVersion === 1)
+            ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets, doc.sourceLayerVersion === 1, doc.sourceRecordVersion === 1)
             : equalAddedSchSymbol(expected, observed, i, tol);
           if (!ok) throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written. Undo the last edit of this part or its footprint, or export as KiCad / Save as Waffle project.");
         } else if(!equal(geometry(expected,doc.kind,observed,i.pinNets),geometry(observed,doc.kind,expected,i.pinNets),tol))

@@ -1383,6 +1383,45 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const over = edit(hole.out.bytes, (doc, prj) => WaffleBoardEdit.flip(doc, prj, [doc.items.find(i => i.ref === "U901").id], {}));
   assert.equal(over.doc.items.find(i => i.ref === "U901").layer, "Bottom");
   console.log("PASS added footprints keep copper and lettering; via links and 3D body outlines follow an edit");
+
+  // Text beyond ASCII. Altium ends such a component's record with the character codes of each of those fields and
+  // UNICODE=EXISTS, beside a plain field with question marks.
+  const codes = text => Array.from({length: text.length}, (_, k) => text.charCodeAt(k)).join(",");
+  const components = bytes => { const data = Buffer.from(WaffleIO.streams(bytes).get("components6/data")), rows = [];
+    for (let at = 0; at < data.length;) { const size = data.readUInt32LE(at); rows.push(data.subarray(at + 4, at + 4 + size).toString("latin1").replace(/\0$/, "")); at += 4 + size; } return rows; };
+  const twins = "|UNICODE__FOOTPRINTDESCRIPTION=" + codes("贴片 ±5%") + "|UNICODE__PATTERN=" + codes("基板_Ω") + "|UNICODE=EXISTS";
+  const parts = components(pidpPcbBytes), u1 = parts.findIndex(r => /\|SOURCEDESIGNATOR=U1(?:\||$)/.test(r)), plain = parts[u1].match(/\|PATTERN=([^|]*)/)[1];
+  parts[u1] = parts[u1].replace("|PATTERN=" + plain, "|PATTERN=??_?") + twins;
+  const wide = altered({"components6/data": R.concatBytes(parts.map(r => framed(r + "\0")))});
+  const nameOf = (project, ref) => project.library.find(d => d.id === project.documents[0].items.find(i => i.ref === ref).def).footprint.name;
+  const streams = bytes => new Map([...WaffleIO.streams(bytes)]);
+  // A project imported before these fields were read has the plain name and no stamp, and stays as it is.
+  const earlier = bytes => { const read = WafflePCB.read("Edited.PcbDoc", streams(bytes), null, {fullRecords: false}), project = Waffle.project("Edited", read.library); project.documents = read.documents; project.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); return project; };
+  for (const [open, name, stamp] of [[bytes => readPcb("Edited.PcbDoc", bytes), "基板_Ω", 1], [earlier, "??_?", undefined]]) {
+    const project = open(wide), board = project.documents[0];
+    assert.deepEqual([nameOf(project, "U1"), board.sourceRecordVersion], [name, stamp]);
+    assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(board, project.library, wide, {project}).bytes), Buffer.from(wide), "an unedited copy is the source");
+    board.items.find(i => i.ref === "U1").x += 2.54;
+    const copy = WaffleSourceCopy.prepare(board, project.library, wide, {project});
+    assert.ok(components(copy.bytes)[u1].endsWith(twins), "an edited part keeps its exact texts");
+    assert.equal(nameOf(readPcb(copy.name, copy.bytes), "U1"), "基板_Ω");
+  }
+  assert.equal(readPcb("Plain.PcbDoc", pidpPcbBytes).documents[0].sourceRecordVersion, undefined, "a board without such text has no stamp");
+
+  // An added part is written the same way. Its name survives this import, an edited copy of that and the next import.
+  const added = place(pidpPcbBytes, {name: "电容_Ω", pads: [pad], shapes: [{kind: "text", layer: "Silk", text: "Ω测", x: 0, y: 2, size: 1, width: .1}]}, {value: "贴片"});
+  const last = components(added.out.bytes).at(-1);
+  assert.match(last, /\|PATTERN=\?\?_\?\|.*\|SOURCECOMMENT=\?\?\|/);
+  assert.ok(last.endsWith("|UNICODE__PATTERN=" + codes("电容_Ω") + "|UNICODE__SOURCECOMMENT=" + codes("贴片") + "|UNICODE=EXISTS"), last);
+  assert.equal(added.fp.name, "电容_Ω");
+  // Altium itself keeps only its own form of the field.
+  const own = WaffleSourceFile.open(added.out.bytes).write(new Map([["components6/data", R.concatBytes(components(added.out.bytes).map(r => framed(r.replace(/\|%UTF8%PATTERN=[^|]*/, "") + "\0")))]]));
+  for (const bytes of [added.out.bytes, own]) {
+    const again = edit(bytes, doc => { doc.items.find(i => i.ref === "U901").x += 1; });
+    assert.equal(nameOf(readPcb(again.copy.name, again.copy.bytes), "U901"), "电容_Ω");
+    assert.ok(components(again.copy.bytes).at(-1).endsWith("|UNICODE=EXISTS"));
+  }
+  console.log("PASS component texts beyond ASCII survive import, an edited copy and import again");
 }
 
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");

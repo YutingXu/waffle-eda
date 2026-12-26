@@ -1821,7 +1821,7 @@ globalThis.WafflePCB = (() => {
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fullRecords=true,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -1918,6 +1918,8 @@ globalThis.WafflePCB = (() => {
     }
     function component(p,i,sourceRecord,ref=sourceRecord){
       let heightError=false;
+      const exact=fullRecords?["PATTERN","SOURCEDESIGNATOR","SOURCECOMMENT"].map(k=>[k,field(p,k)?.trim()]).filter(([k,v])=>v!==p[k]):[];
+      if(exact.length){p={...p,...Object.fromEntries(exact)};if(streams&&!isLib)doc.sourceRecordVersion=1;}
       const part=newPart(p,i);part.def.sourceName=name;
       if(p.HEIGHT!=null&&p.HEIGHT!==""){
         try{
