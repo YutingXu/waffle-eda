@@ -537,10 +537,10 @@ globalThis.WaffleAltiumRecords = (() => {
   }
 
   // The drawn edge of a filled shape (artworkInk, strokeOutline) as open lines and arcs of its width: a fill or a
-  // region of Altium's has no edge of its own.
-  function edgeStrokes(s) {
+  // region of Altium's has no edge of its own. boardShape: WaffleBoardShape, which knows the arcs of a region.
+  function edgeStrokes(s, boardShape) {
     if (!s.fill || s.cutout || !s.strokeOutline || !(s.width > 0) || !(s.points?.length >= 3)) return [];
-    const {fill, fillRect, strokeOutline, regionShape, arc, ...edge} = s, contour = globalThis.WaffleBoardShape?.regionOf?.(s)?.contour;
+    const {fill, fillRect, strokeOutline, regionShape, arc, ...edge} = s, contour = boardShape?.regionOf?.(s)?.contour;
     if (!contour?.some(e => e.kind === "arc")) return [{...edge, closed: true}];
     return contour.map(e => e.kind === "arc" ? {...edge, closed: false, arc: e, points: [globalThis.Waffle.arcPoint(e, e.start), globalThis.Waffle.arcPoint(e, e.end)]} :
       {...edge, closed: false, points: [e.a, e.b]});
@@ -724,20 +724,20 @@ globalThis.WaffleAltiumRecords = (() => {
   const TEXT_JUSTIFICATIONS = ["top-left", "middle-left", "bottom-left", "top-center", "center", "bottom-center", "top-right", "middle-right", "bottom-right"];
   // How Altium holds a text: `code` is its justification about [o.x, o.y] (1 to 9, 0 for none) and `at` the lower-left
   // point where its writing starts. `box` is the source's own text box while it still belongs to this text, `ink` the
-  // width and height of a justified text laid out here.
-  function textPlacement(o, bottom, shown = o.text) {
-    const mirrored = o.mirrored ?? bottom, saved = o.sourceTextBox, T = globalThis.WafflePCBText;
+  // width and height of a justified text laid out here. lettering: WafflePCBText, which lays a text out.
+  function textPlacement(o, bottom, lettering, shown = o.text) {
+    const mirrored = o.mirrored ?? bottom, saved = o.sourceTextBox;
     const justify = o.justify || (o.align === "center" ? "bottom-center" : o.align === "right" ? "bottom-right" : undefined);
     const style = saved && (o.font === "truetype" ? saved.font !== "stroke" && saved.family === (o.family || "Arial") && !!saved.bold === !!o.bold && !!saved.italic === !!o.italic :
       saved.font === "stroke" && saved.strokeFont === (o.strokeFont || "default") && saved.strokeWidth === (o.width || 0));
     const box = style && saved.text === shown && saved.size === (o.size > 0 ? o.size : 1) ? saved : null, code = TEXT_JUSTIFICATIONS.indexOf(justify) + 1;
     let offset = null, ink = null;
     if (code && box?.sourceJustify === justify && Array.isArray(box.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) offset = box.writingOffset;
-    else if (code && T) {
+    else if (code && lettering) {
       // Changed lettering and earlier projects have no matching saved pen offset.
       // Align their actual ink to the same box in the native lower-left writing frame.
-      const item = {...o, text: shown, mirrored: false, justify}, placed = T.layoutItem(item).box;
-      const writing = T.layoutItem({...item, justify: "bottom-left", sourceTextBox: saved ? {...saved, mode: "baseline"} : undefined}).box;
+      const item = {...o, text: shown, mirrored: false, justify}, placed = lettering.layoutItem(item).box;
+      const writing = lettering.layoutItem({...item, justify: "bottom-left", sourceTextBox: saved ? {...saved, mode: "baseline"} : undefined}).box;
       if (placed && writing) {
         offset = [placed[0] - writing[0], placed[1] - writing[1]];
         ink = {width: placed[2] - placed[0], height: placed[3] - placed[1]};
@@ -747,10 +747,10 @@ globalThis.WaffleAltiumRecords = (() => {
     return {mirrored, code, box, ink, at: [o.x + v[0], o.y + v[1]]};
   }
   // A text; `role` "designator" or "comment" marks a component's own strings.
-  function textRecord(o, layerByte, wideIdx, role = null, head = {}, u = ticks) {
+  function textRecord(o, layerByte, wideIdx, role = null, head = {}, u = ticks, lettering = undefined) {
     const size = o.size > 0 ? o.size : 1, width = o.width > 0 ? o.width : Math.min(.25, size / 8);
     const ttf = o.font === "truetype", angle = o.angle || 0;
-    const {mirrored, code, box, ink, at: [bx, by]} = textPlacement(o, /^Bottom/.test(LAYER_BY_BYTE[layerByte]));
+    const {mirrored, code, box, ink, at: [bx, by]} = textPlacement(o, /^Bottom/.test(LAYER_BY_BYTE[layerByte]), lettering);
     const geom = new Uint8Array(252), dv = primitiveHeader(geom, layerByte, head);
     if (code) {
       geom[132] = code;

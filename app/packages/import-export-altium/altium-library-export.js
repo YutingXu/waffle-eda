@@ -671,7 +671,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       let customPadSeq = 0;
 
       // Footprint graphics
-      for (const s of (fp.shapes || []).flatMap(s => [s, ...AR.edgeStrokes(s)])) {
+      for (const s of (fp.shapes || []).flatMap(s => [s, ...AR.edgeStrokes(s, globalThis.WaffleBoardShape)])) {
         const isKeepoutLayer = /^keep-?out/i.test(s.layer || "");
         const keep = s.keepout === true || isKeepoutLayer;
         const raw = s.layer || (s.style === "package" ? "Mechanical 13" : "Silk");
@@ -682,7 +682,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (s.kind === "text" || s.kind === "label") {
           if (!s.text && s.kind === "text") continue;
           const wIdx = addWide(s.text || "");
-          primitives.push(AR.textRecord(s, layerByte, wIdx));
+          primitives.push(AR.textRecord(s, layerByte, wIdx, null, {}, AR.ticks, globalThis.WafflePCBText));
           counts.texts++;
           continue;
         }

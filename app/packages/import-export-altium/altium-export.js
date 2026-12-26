@@ -1010,7 +1010,7 @@ globalThis.WaffleAltiumExport = (() => {
       const size=o.size>0?o.size:1, width=o.width>0?o.width:Math.min(.25,size/8);
       const ttf=o.font==="truetype", angle=o.angle||0, fields=[];
       // Part text (.Designator) is laid out as the part shows it; TEXT keeps the special string.
-      const {mirrored:mirror,code,box,at:baseline}=AR.textPlacement(o, /^BOTTOM/i.test(layer), o.shown ?? o.text);
+      const {mirrored:mirror,code,box,at:baseline}=AR.textPlacement(o, /^BOTTOM/i.test(layer), globalThis.WafflePCBText, o.shown ?? o.text);
       if(code)fields.push(["TTFINVERTEDTEXTJUSTIFY",code],["ADVANCESNAPPING","TRUE"],...XY("JUSTIFICATIONCENETERX","JUSTIFICATIONCENETERY",[o.x,o.y]));
       if(box && box.width>0 && box.height>0){
         const pen=ttf?0:width;
@@ -1109,7 +1109,7 @@ globalThis.WaffleAltiumExport = (() => {
       const pts = (o.points || []).map(world);
       if (pts.length < 2) return;
       if ((o.fill || o.cutout) && pts.length >= 3) {
-        for (const edge of AR.edgeStrokes(o)) graphic(edge, owner, world, angle, partLayer, mirror);
+        for (const edge of AR.edgeStrokes(o, globalThis.WaffleBoardShape)) graphic(edge, owner, world, angle, partLayer, mirror);
         let shape = shapeAPI?.regionOf(o);
         if (!shape && !o.cutout && (o.fillRect || o.width !== 0) && filled(pts, layer, o.net, owner, extra)) return;
         if (shape && owner != null) {
