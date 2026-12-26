@@ -64,7 +64,13 @@ globalThis.WaffleReleaseSession = (() => {
     }
   }
   function open() {
-    let session = null, told = null, scripts = 0, clean = true, checked = false;
+    let session = null, told = null, scripts = 0, clean = true, checked = false, current = null, closed = false;
+    // The next one ends the one before it, and closing ends the last: what the page does for it stops at its next step.
+    const begin = body => {
+      if (closed) throw Error("The release's session is closed.");
+      current?.cancel();
+      return current = task(body);
+    };
     // All that the worker's copy holds of the open design: its edits, what changes without one (WaffleRules.unrecorded: a
     // loaded enclosure or 3D model, adopted copper, the day, the language) and the user's settings.
     const state = () => {
@@ -105,7 +111,7 @@ globalThis.WaffleReleaseSession = (() => {
     const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, provenance, preflight, freeze, ...options}) =>
       use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
 
-    const check = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
+    const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
       return WaffleRelease.preflightAsync(project, ref, {...opts, signal, examine: examine(project, use, show)});
     });
@@ -114,7 +120,7 @@ globalThis.WaffleReleaseSession = (() => {
      *  that Save writes too (release-jobs.js). opts.freeze: the frozen copy too (result.frozen, for
      *  WaffleRevisionStore.applyFreeze), of {project, options, files()}: the open design under its draft record, with the
      *  checks as the release judged them, and what the project's own files hold of it (revisions-ui.js snapshotReady). */
-    const release = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
+    const release = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       const all = WaffleOutputJobs.resolve(project, ref, opts), packages = opts.outputs === false ? [] : WaffleRelease.packagesOf(project, all, opts);
       // The steps, all known now: prepare, check, each output and each package, and the frozen copy.
       const drawnFirst = packages.flatMap(({set}) => [...set.outputs.filter(o => o.enabled).map(drawn), false]);
@@ -144,7 +150,7 @@ globalThis.WaffleReleaseSession = (() => {
     });
     /** One job set's outputs without its checks, to look at. subscribe hears each output begin ({index, total, label,
      *  id}) and end (with its row of the report and its files); done has the report. */
-    const preview = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
+    const preview = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
       return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: e => { if (e.phase === "pours") show({index: 0, total: 1, label: "Filling copper pours", part: {index: e.done, total: e.total || 1}}); },
         make: async ({set, options}) => {
@@ -154,7 +160,7 @@ globalThis.WaffleReleaseSession = (() => {
           return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
         }});
     });
-    return Object.freeze({check, release, preview, words, close() { session?.close(); session = null; }});
+    return Object.freeze({check, release, preview, words, close() { closed = true; current?.cancel(); session?.close(); session = null; }});
   }
   return Object.freeze({open, copy});
 })();

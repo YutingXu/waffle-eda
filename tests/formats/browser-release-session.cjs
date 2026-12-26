@@ -94,6 +94,32 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(r.rows.length > 8 && r.rows.every(x => x.cancelled && x.ms < 300 && x.open === 0), JSON.stringify(r.rows));
       assert.ok(r.files > 0, r.error);
     }
+    { // closing at any time ends it as a cancel does: nothing goes on, no worker lives or starts after it
+      const r = await page.evaluate(async () => {
+        const p = WaffleNavHost.project(), Start = Worker, live = new Set(), rows = []; let made = 0;
+        globalThis.Worker = class extends Start {
+          postMessage(m, ...rest) { if (m?.type === "init" && !live.has(this)) { live.add(this); made++; } super.postMessage(m, ...rest); }
+          terminate() { live.delete(this); super.terminate(); }
+        };
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        // The page's own steps, each met at work: the pours before the worker, a drawn PDF, and the project's files after it.
+        const J = WaffleOutputJobs, met = {}, meet = step => { met[step]?.(); return wait(40); };
+        WaffleOutputJobs = {...J, async settle(...a) { await meet("pours"); return J.settle(...a); },
+          session: (...a) => { const s = J.session(...a); return {...s, async generate(out) { await meet("PDF"); return s.generate(out); }}; }};
+        const freeze = K.freeze([]), given = {...freeze, async files() { await meet("files"); return freeze.files(); }};
+        for (const [work, at] of [["check", 0], ["check", 60], ["release", "pours"], ["release", "PDF"], ["release", 200], ["release", "files"], ["preview", "pours"], ["preview", "PDF"], ["preview", 200]]) {
+          const reached = typeof at === "number" ? wait(at) : new Promise(resolve => { met[at] = resolve; });
+          const W = WaffleReleaseSession.open(), end = K.end(W[work](p, K.set, {...K.opts, freeze: given}));
+          await reached; W.close(); made = 0; delete met[at];
+          const {cancelled} = await end; await wait(150);
+          let refused = ""; try { W.check(p, K.set, K.opts); } catch (e) { refused = e.message; }
+          rows.push({work, at, cancelled, live: live.size, made, open: WaffleTrace.openSpans().length, refused: /closed/.test(refused)});
+        }
+        globalThis.Worker = Start; WaffleOutputJobs = J;
+        return rows;
+      });
+      assert.deepEqual(r.filter(x => !x.cancelled || x.live || x.made || x.open || !x.refused), []);
+    }
     { // An enclosure that loads between two checks, or between the check and the release, is no edit: the next one reads it.
       const r = await page.evaluate(async () => {
         for (const name of ["WaffleMCADStep", "WaffleSTEP"]) await WaffleLazy.need(name);
