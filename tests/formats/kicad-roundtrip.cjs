@@ -11,7 +11,7 @@
 // Runs under Node and under the JSC shim (scripts/test-jsc.sh).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
+  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "bom", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, PP = WafflePolygonPour, R = WaffleRules, D = WafflePCBDraw, enc = new TextEncoder();
 const file = (name, text) => ({name, bytes: enc.encode(text)});
@@ -46,7 +46,7 @@ const summary = doc => ({
   nets: new Set(doc.items.flatMap(i => [i.net, ...Object.values(i.pinNets || {})]).filter(Boolean)).size
 });
 
-// Preferred via sizes and DRC bounds are independently authored (Task 63 F1).
+// Preferred via sizes and DRC bounds are independently authored.
 {
   for(const f of ["router","format-2-codec","format-2-units","format-2-values","format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(f+".js"));
@@ -130,7 +130,7 @@ const summary = doc => ({
   const preferencesOnly=reimport({...out,files:[{name:inputs[1].name,content:JSON.stringify(projectFile)}]});
   verify(preferencesOnly.project,false);
   assert.equal(R.resolver(imported.board,{project:imported.project}).viaLimits("POWER").minDiameter,.42,"project minimum is independent of the class");
-  console.log("PASS F1 native bytes, authored via DRC, placement, router and KiCad class/constraint round trip");
+  console.log("PASS native bytes, authored via DRC, placement, router and KiCad class/constraint round trip");
 }
 
 // ------------------------------------------------------------------ 1. a board with everything
@@ -265,7 +265,8 @@ for (const src of nonCutPours) {
   assert.equal(got.removeDeadCopper, src.removeDeadCopper, "island removal");
   if (src.reliefAirGap) assert.ok(near(got.reliefAirGap, src.reliefAirGap), "relief gap");
   if (src.fillMode === "hatched") { assert.ok(near(got.hatchWidth, src.hatchWidth)); assert.ok(near(got.hatchPitch, src.hatchPitch)); assert.equal(got.hatchAngle, src.hatchAngle); }
-  if (src.clearance != null) assert.ok(near(got.clearance, src.clearance), "clearance");
+  // The zone keeps its own clearance, as the least it fills at.
+  if (src.clearance != null) assert.ok(near(got.clearance, src.clearance) && got.clearanceMode === "minimum", "clearance");
   // Saved fill: the same copper area as the outputs' (holes included, fractured into one ring per island).
   const before = fillOf(plotted.regions, src.id);
   const after = fillOf(b2.pcbDrawing?.pours || [], got.id);
@@ -284,7 +285,8 @@ assert.ok(back.project.rules, "rules back from the .kicad_pro");
 const rq = (doc, p, type, net) => R.query(doc, type, {net}, {project: p});
 for (const net of ["VDD", "GND"]) {
   assert.equal(rq(b2, back.project, "clearance", net).gap, rq(board, project, "clearance", net).gap, net + " clearance");
-  assert.equal(rq(b2, back.project, "width", net).min, .5, net + " width (KiCad's class width is the preferred width)");
+  assert.equal(rq(b2, back.project, "width", net).preferred, .5, net + " width (KiCad's class width is the preferred width)");
+  assert.equal(rq(b2, back.project, "width", net).min, pro.board.design_settings.rules.min_track_width, net + " minimum width is the board's");
 }
 assert.equal(rq(b2, back.project, "clearance", "FILTER").gap, .2, "default class");
 // Text and the dimension texts' labels survive as board text.
@@ -358,7 +360,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const oval = pad(t, "J1", "2");
   assert.deepEqual([oval[3], nums(oval, "size"), kids(oval, "drill")[0].slice(1)], ["oval", [1.7, 2.2], ["oval", "1", "1.4"]], "a capsule is KiCad's oval");
   const chamfer = pad(t, "U2", "1");
-  assert.deepEqual([chamfer[3], nums(chamfer, "size"), nums(chamfer, "chamfer_ratio"), kids(chamfer, "chamfer")[0].slice(1)], ["chamfered_rect", [1.2, 1.2], [.25], ["top_left"]]);
+  assert.deepEqual([chamfer[3], nums(chamfer, "size"), nums(chamfer, "chamfer_ratio"), kids(chamfer, "chamfer")[0].slice(1)], ["roundrect", [1.2, 1.2], [.25], ["top_left"]]);
   const trapezoid = pad(t, "U2", "2");
   assert.deepEqual([trapezoid[3], nums(trapezoid, "size"), nums(trapezoid, "rect_delta")], ["trapezoid", [1, 1.4], [0, .4]]);
   const custom = pad(t, "U2", "3"), poly = kids(kids(custom, "primitives")[0], "gr_poly")[0];
@@ -372,8 +374,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const board2 = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net 0 "")
     (footprint "Forms" (layer "F.Cu") (at 10 10 30) (property "Reference" "U9" (at 0 -3) (layer "F.SilkS"))
       (pad "1" smd trapezoid (at 0 0) (size 1.4 1) (rect_delta 0.3 0) (layers "F.Cu"))
-      (pad "2" smd chamfered_rect (at 3 0 90) (size 2 1) (chamfer_ratio 0.2) (chamfer top_left top_right bottom_left bottom_right) (layers "F.Cu"))
-      (pad "3" smd chamfered_rect (at 6 0) (size 2 1) (roundrect_rratio 0.2) (chamfer_ratio 0.2) (chamfer bottom_right) (layers "F.Cu"))
+      (pad "2" smd roundrect (at 3 0 90) (size 2 1) (roundrect_rratio 0) (chamfer_ratio 0.2) (chamfer top_left top_right bottom_left bottom_right) (layers "F.Cu"))
+      (pad "3" smd roundrect (at 6 0) (size 2 1) (roundrect_rratio 0.2) (chamfer_ratio 0.2) (chamfer bottom_right) (layers "F.Cu"))
       (pad "4" smd custom (at 9 0) (size 0.4 0.4) (layers "F.Cu") (options (clearance outline) (anchor circle))
         (primitives (gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 0 1)) (width 0) (fill yes))))
       (pad "5" smd oval (at 12 0) (size 2 1) (layers "F.Cu"))
@@ -381,14 +383,14 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
         (primitives (gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy 0 1.2) (xy -1 1)) (width 0) (fill yes))))
       (pad "7" smd custom (at 18 0) (size 0.5 0.5) (layers "F.Cu") (options (clearance outline) (anchor rect))
         (primitives (gr_poly (pts ${"NOTCH"}) (width 0) (fill yes))))
-      (pad "8" smd chamfered_rect (at 21 0) (size 2 1) (chamfer_ratio 0.5) (chamfer top_left top_right) (layers "F.Cu"))
-      (pad "9" smd chamfered_rect (at 24 0) (size 2 1) (chamfer_ratio 0.5) (chamfer top_left bottom_left) (layers "F.Cu"))))`
+      (pad "8" smd roundrect (at 21 0) (size 2 1) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer top_left top_right) (layers "F.Cu"))
+      (pad "9" smd roundrect (at 24 0) (size 2 1) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer top_left bottom_left) (layers "F.Cu"))))`
     .replace("NOTCH", notch.map(v => "(xy " + v.join(" ") + ")").join(" "));
   const forms = reimport({name: "forms.kicad_pcb", content: board2}), t2 = parse(K.exportBoard(forms.project, forms.board).content);
   const f = number => pad(t2, "U9", number);
   assert.deepEqual([f("1")[3], nums(f("1"), "size"), nums(f("1"), "rect_delta")], ["trapezoid", [1.4, 1], [.3, 0]]);
   assert.deepEqual([f("2")[3], nums(f("2"), "size"), nums(f("2"), "chamfer_ratio"), kids(f("2"), "chamfer")[0].slice(1)],
-    ["chamfered_rect", [2, 1], [.2], ["top_left", "top_right", "bottom_left", "bottom_right"]]);
+    ["roundrect", [2, 1], [.2], ["top_left", "top_right", "bottom_left", "bottom_right"]]);
   assert.equal(f("3")[3], "custom", "sampled round corners stay an outline");
   assert.deepEqual([f("4")[3], nums(f("4"), "size"), kids(kids(f("4"), "options")[0], "anchor")[0][1]], ["custom", [.4, .4], "circle"]);
   assert.deepEqual([f("5")[3], nums(f("5"), "size")], ["oval", [2, 1]]);
@@ -403,10 +405,10 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const fpPad = number => fp.pads.find(q => q.number === number);
   fpPad("6").poly = notch.map(v => [...v]);
   assert.deepEqual(anchorOf(pad(parse(K.exportBoard(forms.project, forms.board).content), "U9", "6")), [[.01, .01], "circle"], "an anchor cut by its outline is not written");
-  assert.equal(fpPad("7").poly.length, 4, "the same pad read from a file is the anchor and the outline together");
+  assert.deepEqual([fpPad("7").poly.length, fpPad("7").poly.filter(v => Math.abs(v[1] - .25) < 1e-6).length], [8, 2], "the same pad read from a file is the anchor and the outline together: the notch stops at the anchor");
   // A chamfer of half the short side reaches the middle of that side.
   for (const [number, corners] of [["8", ["top_left", "top_right"]], ["9", ["top_left", "bottom_left"]]])
-    assert.deepEqual([f(number)[3], nums(f(number), "size"), nums(f(number), "chamfer_ratio"), kids(f(number), "chamfer")[0].slice(1)], ["chamfered_rect", [2, 1], [.5], corners]);
+    assert.deepEqual([f(number)[3], nums(f(number), "size"), nums(f(number), "chamfer_ratio"), kids(f(number), "chamfer")[0].slice(1)], ["roundrect", [2, 1], [.5], corners]);
   // Three points at the file's precision do not hold a sliver of an arc: 0.05 degrees of a 5 mm
   // radius reads back as 13.9 mm. Those keep their chords, and every arc written reads back as itself.
   const arcTrack = src.board.items.find(i => i.kind === "track" && A.pathArc(i));
@@ -423,11 +425,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad source saved back: arc track, oval, chamfered, trapezoid and custom pads in their own records");
 }
 
-// ------------------------------------------------------------------ 3. fracture and project export
+// ------------------------------------------------------------------ 3. project export
 {
-  const square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
-  const ring = K.fracture([square(0, 0, 10), square(2, 2, 2).reverse(), square(6, 6, 2), square(2, 6, 1)]);
-  assert.ok(near(Math.abs(area(ring)), 100 - 4 - 4 - 1, 1e-9), "fractured area");
   const zipOut = K.exportProject(project, board);
   const names = zipOut.files.map(f => f.name).sort();
   const base = K.nameFor(board.name, "");
@@ -682,7 +681,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
 }
 
 // The build of a flex board without its flex marks: coverlay with its adhesive is KiCad's mask layer, an adhesive
-// between copper layers adds to the dielectric, a dielectric keeps its colour, and drawing layers keep their names.
+// between copper layers is a sheet of the dielectric, a dielectric keeps its colour, and drawing layers keep their names.
 {
   const p = A.project("Flex"), d = A.sheet("pcb", "Flex"), l = (type, name, thickness, more = {}) => ({type, name, thickness, material: type === "Signal" ? "Copper" : type, ...more});
   p.documents = [d];
@@ -694,9 +693,9 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const saved = K.exportBoard(p, d), back = reimport(saved).board;
   assert.match(saved.content, /"User\.3" user "B\.Stiffener"\)/);
   assert.deepEqual(back.layerNames, d.layerNames);
-  assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .037], ["Signal", .018], ["Solder Mask", .02]]);
+  assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .012], ["Dielectric", .025], ["Signal", .018], ["Solder Mask", .02]]);
   assert.equal(back.stackup.layers.find(x => x.type === "Coverlay").material, "Kapton HN coverlay");
-  assert.equal(back.stackup.layers.find(x => x.type === "Dielectric").color, "Polyimide");
+  assert.equal(back.stackup.layers.find(x => x.material === "PP").color, "Polyimide");
   console.log("PASS KiCad flex build: coverlay, adhesive and dielectric colour, and the names of drawing layers");
 }
 
@@ -757,9 +756,13 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.doesNotMatch(first.kicad_pcb, /\) unlocked/, "never a bare word after the position");
   assert.deepEqual([uuidOf(fp), uuidOf(kids(t, "segment")[0]), ...kids(t, "arc").map(uuidOf), uuidOf(kids(t, "via")[0])],
     [id(1), id(7), id(8), id(9), id(10), id(11)], "the footprint, track, arcs and via keep their UUIDs");
-  // A pair rule for every net binds pair members only: KiCad's track_width binds every track it matches.
-  const pairRules = kids(parse("(rules " + first.kicad_dru + ")"), "rule").filter(r => kids(r, "constraint").some(c => c[1] === "diff_pair_gap"));
-  assert.ok(pairRules.length && pairRules.every(r => /A\.inDiffPair\('\*'\)/.test(kids(r, "condition")[0]?.[1] || "")), "a board-wide pair rule binds pair members");
+  // A pair rule for every net binds the members of Waffle's pairs only: KiCad's track_width binds every track it matches.
+  const native = A.project("pairs"), plain = A.sheet("pcb", "pairs");
+  native.documents = [plain]; plain.outline = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  require(require("../support/app-source-paths.cjs").appFile("altium-rules.js"));
+  plain.sourceClasses = ["RECORD=DifferentialPair|NAME=D|POSITIVENETNAME=D_P|NEGATIVENETNAME=D_N"];
+  const pairRules = kids(parse("(rules " + K.exportBoard(native, plain).files.find(f => f.name.endsWith(".kicad_dru")).content + ")"), "rule").filter(r => kids(r, "constraint").some(c => c[1] === "diff_pair_gap"));
+  assert.ok(pairRules.length && pairRules.every(r => /^\(A\.NetName == 'D_P' \|\| A\.NetName == 'D_N'\)$/.test(kids(r, "condition")[0]?.[1] || "")), "a board-wide pair rule binds pair members");
   const hole = kids(t, "footprint").find(f => uuidOf(f) === id(12));
   assert.deepEqual(kids(hole, "attr")[0].slice(1), ["dnp"], "do not populate");
   assert.deepEqual(kids(hole, "property").map(p => p.slice(1, 3)), [["MFR", "ERJ-2RKF22R0X"], ["ki_fp_filters", "R_*"]], "the part's own fields");
@@ -783,6 +786,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
 // omit out-of-range bounds or skip rules cleanly with diagnostics rather than throwing.
 {
   const p = WaffleParts.example(), d = p.documents.find(x => x.kind === "pcb"), rset = R.create();
+  for (const r of rset.list) r.priority += 3;
   rset.list.push(
     {id: "len-default", type: "length", name: "DefaultLength", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 2540},
     {id: "len-min", type: "length", name: "MinLength", comment: "", enabled: true, priority: 2, scope: {kind: "net", value: "VDD"}, min: 10, max: 2540},
@@ -812,14 +816,14 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.match(seen.find(s => s.id === maskRule.id)?.reason || "", /2147\.483647/);
   assert.match(out.content, /\(pad_to_mask_clearance 0\)/);
   assert.ok(out.diagnostics.some(m => /Solder mask expansion exceeds KiCad's ±2147\.483647 mm range/.test(m)));
-  assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range\./.test(m)));
+  assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range \(/.test(m)));
   assert.ok(out.diagnostics.some(m => /Constraint bounds exceeding KiCad's ±2147\.483647 mm range were omitted\./.test(m)));
   const imported = reimport(out);
   assert.ok(imported.board, "re-imports and validates cleanly");
   console.log("PASS KiCad rule bounds exceeding ±2147.483647 mm omit/skip cleanly and re-import");
 }
 
-// Round-2 C2 (switchable footprints in board & BOM export) & C5 (pad.pasteApertures in board export)
+// Switchable footprints and paste apertures of a placed part
 {
   const fpPrimary = {
     name: "SOIC-8",
@@ -884,41 +888,38 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const out = K.exportBoard(p, pcb, observer);
   const tree = parse(out.content);
   const layerNames = kids(tree, "layers")[0].slice(1).map(l => l[1]);
-  assert.ok(layerNames.includes("In2.Cu"), "C2: inner copper layer from alternate footprint is declared");
+  assert.ok(layerNames.includes("In2.Cu"), "inner copper layer from alternate footprint is declared");
   const netNames = kids(tree, "net").map(x => x[2]);
-  assert.ok(netNames.includes("ALT_ONLY_NET"), "C2: pad net from alternate footprint is declared");
+  assert.ok(netNames.includes("ALT_ONLY_NET"), "pad net from alternate footprint is declared");
   const fps = kids(tree, "footprint");
   const fpU1 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U1"));
   const fpU2 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U2"));
   const fpU3 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U3"));
-  assert.equal(fpU1[1], "Pkg:SOIC-8", "C2: primary placement preserves def.source.entry");
-  assert.ok(kids(fpU1, "pad").some(pd => Math.abs(Number(kids(pd, "at")[0][1]) - (-2.125)) < 1e-4), "C2: primary placement applies observer.precision.footprint");
-  assert.equal(fpU2[1], "Waffle:QFN-16", "C2: alternate placement uses resolved alternate footprint name, not def.source.entry");
+  assert.equal(fpU1[1], "Pkg:SOIC-8", "primary placement preserves def.source.entry");
+  assert.ok(kids(fpU1, "pad").some(pd => Math.abs(Number(kids(pd, "at")[0][1]) - (-2.125)) < 1e-4), "primary placement applies observer.precision.footprint");
+  assert.equal(fpU2[1], "Waffle:QFN-16", "alternate placement uses resolved alternate footprint name, not def.source.entry");
   const u2Pads = kids(fpU2, "pad");
-  assert.equal(u2Pads.length, 5, "C2+C5: U2 emits 3 QFN-16 pads + 2 paste-only aperture pads");
+  assert.equal(u2Pads.length, 5, "U2 emits 3 QFN-16 pads + 2 paste-only aperture pads");
   const u2Pad1 = u2Pads.find(pd => pd[1] === "1");
   const u2Pad1Layers = kids(u2Pad1, "layers")[0].slice(1);
-  assert.ok(u2Pad1Layers.includes("F.Cu") && u2Pad1Layers.includes("F.Mask") && !u2Pad1Layers.includes("F.Paste"), "C5: board export suppresses F.Paste on copper pad with pasteApertures");
+  assert.ok(u2Pad1Layers.includes("F.Cu") && u2Pad1Layers.includes("F.Mask") && !u2Pad1Layers.includes("F.Paste"), "board export suppresses F.Paste on copper pad with pasteApertures");
   const u2PastePads = u2Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "F.Paste");
-  assert.equal(u2PastePads.length, 2, "C5: board export emits 2 F.Paste aperture pads");
+  assert.equal(u2PastePads.length, 2, "board export emits 2 F.Paste aperture pads");
   // Pad 1 at (-1, 0) rotated 90 deg CW: apertures (-0.5, 0) -> (-1, -0.5) and (0.5, 0) -> (-1, 0.5); global angle = 90+90=180
   const u2PastePts = u2PastePads.map(pd => kids(pd, "at")[0].slice(1).map(Number)).sort((a, b) => a[1] - b[1]);
-  assert.ok(nearP(u2PastePts[0], [-1, -0.5]) && near(u2PastePts[0][2], 180), "C5: rotated board paste aperture 0 position & global angle");
-  assert.ok(nearP(u2PastePts[1], [-1, 0.5]) && near(u2PastePts[1][2], 180), "C5: rotated board paste aperture 1 position & global angle");
+  assert.ok(nearP(u2PastePts[0], [-1, -0.5]) && near(u2PastePts[0][2], 180), "rotated board paste aperture 0 position & global angle");
+  assert.ok(nearP(u2PastePts[1], [-1, 0.5]) && near(u2PastePts[1][2], 180), "rotated board paste aperture 1 position & global angle");
   // Mirrored bottom part U3 emits B.Paste aperture pads and suppresses B.Paste on copper pad
   const u3Pads = kids(fpU3, "pad");
   const u3Pad1 = u3Pads.find(pd => pd[1] === "1");
-  assert.ok(!kids(u3Pad1, "layers")[0].slice(1).includes("B.Paste"), "C5: mirrored bottom copper pad suppresses B.Paste");
-  assert.equal(u3Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "B.Paste").length, 2, "C5: mirrored bottom part emits 2 B.Paste aperture pads");
-  assert.ok(reimport(out).board, "C2+C5: board with alternate footprint & pasteApertures re-imports cleanly");
+  assert.ok(!kids(u3Pad1, "layers")[0].slice(1).includes("B.Paste"), "mirrored bottom copper pad suppresses B.Paste");
+  assert.equal(u3Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "B.Paste").length, 2, "mirrored bottom part emits 2 B.Paste aperture pads");
+  assert.ok(reimport(out).board, "board with alternate footprint & pasteApertures re-imports cleanly");
 
-  // C2: BOM export resolves placed alternate footprint
-  const pcbBom = K.exportBOM(p, pcb).content;
-  assert.match(pcbBom, /"U1","SW1","SOIC-8"/, "C2: PCB BOM resolves primary footprint");
-  assert.match(pcbBom, /"U2","SW1","QFN-16"/, "C2: PCB BOM resolves alternate footprint");
-  const schBom = K.exportBOM(p, sch).content;
-  assert.match(schBom, /"U2","SW1","QFN-16"/, "C2: Schematic BOM resolves item.footprintName");
-  console.log("PASS Round-2 C2/C5 KiCad board & BOM export regressions (switchable footprints + pasteApertures)");
+  // The parts list resolves the placed alternate footprint
+  const listed = source => Object.fromEntries(WaffleBOM.collect(p, {source}).parts.map(r => [r.ref, r.footprint]));
+  assert.deepEqual([listed("pcb").U1, listed("pcb").U2, listed("schematic").U2], ["SOIC-8", "QFN-16", "QFN-16"]);
+  console.log("PASS KiCad board export and parts list (switchable footprints + pasteApertures)");
 }
 
 // ------------------------------------------------------------------ 4. real designs (optional)
@@ -951,4 +952,386 @@ if (at >= 0) {
     if (ruled) console.log("  net class clearance and width equal on " + ruled + " nets");
   }
   console.log("PASS " + found.length + " real KiCad boards round trip");
+}
+
+// A mains board's rules: a class width is no minimum, a bare hole keeps the board's hole clearance, and
+// custom clearances between classes (an isolation distance) reach the design check.
+{
+  for (const f of ["design-query", "drc-pours"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const pcb = gap => `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+    (net 0 "") (net 1 "HV") (net 2 "SEC") (net 3 "PRI") (net 4 "SEC2")
+    (gr_rect (start 0 0) (end 40 30) (layer "Edge.Cuts") (stroke (width 0.1) (type solid)))
+    (segment (start 5 5) (end 15 5) (width 0.5) (layer "F.Cu") (net 1))
+    (segment (start 5 7.4) (end 15 7.4) (width 0.5) (layer "F.Cu") (net 2))
+    (segment (start 5 3.8) (end 15 3.8) (width 0.5) (layer "F.Cu") (net 3))
+    (segment (start 20 5) (end 30 5) (width 0.1) (layer "F.Cu") (net 4))
+    (via (at 17 23) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1))
+    (footprint "M:Hole" (layer "F.Cu") (at 10 20) (property "Reference" "H1" (at 0 0) (layer "F.SilkS"))
+      (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Cu" "*.Mask")))
+    (zone (net 1) (net_name "HV") (layer "B.Cu") (name "HV pour") (connect_pads (clearance 0.4)) (min_thickness 0.2)
+      (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 4 14) (xy 20 14) (xy 20 26) (xy 4 26)))
+      (filled_polygon (layer "B.Cu") (pts (xy ${11.5 + gap} 14) (xy 20 14) (xy 20 26) (xy ${11.5 + gap} 26)))))`;
+  const classes = [["Default", .2, .25], ["P_HV", .6, 1], ["P_SIG", .2, .3], ["S_HI", .4, 1.5], ["S_SIG", .2, .3]].map(([name, clearance, track_width]) => ({name, clearance, track_width}));
+  const pro = limits => JSON.stringify({board: {design_settings: {rules: limits}}, net_settings: {classes, netclass_assignments: {HV: "P_HV", PRI: "P_SIG", SEC: "S_HI", SEC2: "S_SIG"}}});
+  const dru = `(version 1)
+    (rule "loose" (condition "A.NetName == 'SEC2'") (constraint clearance (min 0.1mm)))
+    (rule "repeats the class" (condition "A.NetName == 'SEC2' && B.NetName == 'KEEP'") (constraint clearance (min 0.5mm)))
+    (rule "repeats the board" (condition "A.NetName == 'HV'") (constraint clearance (min 0.6mm)))
+    (rule "primary pairs" (condition "(A.NetClass == 'P_HV' || A.NetClass == 'P_SIG') && B.NetClass == 'P_SIG'") (constraint clearance (min 0.3mm)))
+    (rule "isolation" (condition "(A.NetClass == 'P_HV' || A.NetClass == 'P_SIG') && (B.NetClass == 'S_HI' || B.NetClass == 'S_SIG')") (constraint clearance (min 2.5mm)))
+    (rule "vias to pads" (condition "A.Type == 'Via' && B.Type != 'Zone' && !(B.Type == 'Track')") (constraint clearance (min 0.7mm)))
+    (rule "jumper" (condition "A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')") (constraint clearance (min 0.5mm)))
+    (rule "either side" (condition "A.NetClass == 'P_HV' || B.NetClass == 'S_HI'") (constraint clearance (min 3mm)))
+    (rule "thin" (condition "A.NetClass == 'P_SIG'") (constraint track_width (min 0.2mm)))`;
+  const open = (limits, gap = .26) => {
+    const p = A.project("Mains");
+    const results = I.readSet([file("mains.kicad_pcb", pcb(gap)), file("mains.kicad_pro", pro(limits)), file("mains.kicad_dru", dru)]);
+    p.documents = results.flatMap(r => r.documents); p.library = results.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    return {p, doc: p.documents[0]};
+  };
+  const {p, doc} = open({min_track_width: 0, min_hole_clearance: .25});
+  const rules = R.resolver(doc, {project: p}), on = (net, kind = "track", ck = kind) => ({net, kind, ck, layer: "Top"});
+  const gap = (a, b) => rules.clearanceBetween(a, b);
+  for (const [a, b] of [["HV", "SEC"], ["SEC", "HV"], ["HV", "SEC2"], ["SEC2", "PRI"]]) assert.equal(gap(on(a), on(b)), 2.5, a + " to " + b + " isolation");
+  assert.equal(gap(on("HV"), on("PRI")), .3, "a custom rule replaces the larger class clearance, as KiCad does");
+  assert.equal(gap(on("SEC2"), on("OTHER")), .1);
+  assert.equal(gap(on("SEC2"), on("KEEP")), .5, "a later custom rule wins over an earlier one");
+  assert.equal(gap(on("HV"), on("OTHER")), .6, "other nets keep the class clearance");
+  assert.equal(gap(on("OTHER", "via"), on("OTHER2", "pad", "smd")), .7, "object types on both sides");
+  assert.equal(gap(on("OTHER", "via"), on("OTHER2", "arc")), .2, "an arc track is a Track");
+  assert.equal(gap(on("OTHER", "via"), on("OTHER2")), .2, "a type the condition excludes keeps the class clearance");
+  const width = net => { const r = R.query(doc, "width", {net}, {project: p}); return [r.min, r.preferred]; };
+  assert.deepEqual(["HV", "SEC2", "PRI", "OTHER"].map(width), [[0, 1], [0, .3], [.2, .3], [0, .25]], "class widths route, the board and custom minimums check");
+  assert.deepEqual(doc.notes.filter(n => /^Clearance rule/.test(n)).map(n => /"([^"]+)" \((.*?)\)/.exec(n).slice(1)), [["either side", "min 3mm"], ["jumper", "min 0.5mm"]], "an unread clearance is named");
+  const found = R.drc(doc, defsOf(p), null, {project: p}).violations.filter(v => v.type === "clearance" || v.type === "width");
+  assert.deepEqual(found.map(v => [v.type, v.required]), [["clearance", 2.5]], "only the isolation gap is too small; thin tracks pass a zero minimum");
+  // KiCad's saved fill keeps the board's 0.25 mm from the bare hole, not the zone's 0.4 mm.
+  const poured = o => WaffleDRCPours.verify(o.doc, defsOf(o.p), null, {project: o.p}).violations.filter(v => v.what === "Hole clearance").map(v => [v.required, +v.actual.toFixed(2)]);
+  assert.deepEqual(poured({p, doc}), [], "a fill at the hole clearance passes");
+  assert.deepEqual(poured(open({min_hole_clearance: .25}, .2)), [[.25, .2]], "a fill inside it is found");
+  // The export states both board limits, so the next import holds them.
+  const saved = K.exportBoard(p, doc), limits = JSON.parse(saved.files.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
+  assert.deepEqual([limits.min_track_width, limits.min_hole_clearance], [0, .25]);
+  assert.ok(!saved.diagnostics?.some(d => /object-kind matrices/.test(d.message ?? d)), "one hole clearance is no matrix");
+  const strict = open({min_track_width: .15});
+  assert.equal(R.query(strict.doc, "width", {net: "HV"}, {project: strict.p}).min, .15);
+  assert.equal(R.resolver(strict.doc, {project: strict.p}).holeClearance, false, "no hole clearance is invented");
+  console.log("PASS KiCad class widths, hole clearance and custom clearances between classes reach the design check and the export");
+}
+
+// Waffle's clearance rules come back from its own KiCad files as they were, however often: a rule the project file states but for its
+// hole clearance, one between two nets, and those that keep a zone's own clearance beside them.
+{
+  const Q = WaffleDesignQueryRecord, p = A.project("Trips"), b = p.documents.find(d => d.kind === "pcb"), box = [[5, 2], [40, 2], [40, 30], [5, 30]];
+  b.outline = [[0, 0], [60, 0], [60, 60], [0, 60]];
+  b.items = ["HV", "HI", "SEL", "LO"].map((net, i) => ({kind: "track", id: "t" + net, layer: "Top", net, width: .2, points: [[5, 5 + 5 * i], [15, 5 + 5 * i]]}));
+  b.items.push(Object.assign(PP.make(box, {layer: "Top", net: "SEL", clearance: .5}), {id: "own"}), Object.assign(PP.make(box, {layer: "Bottom", net: "SEL", clearance: .7}), {id: "least", clearanceMode: "minimum"}));
+  const kinds = R.clearanceKinds.filter(k => k.key !== "hole"), stock = X => R.kit.migrate(R.defaults()).list.filter(r => r.type !== X);
+  const rule = (name, priority, scope, scope2, gap, hole) => ({id: name, name, type: "clearance", enabled: true, priority, scope: Q.create(scope), scope2: Q.create(scope2), gap, objects: Object.fromEntries(kinds.map(k => [R.clearanceKey(k.key, "hole"), hole]))});
+  R.store(b, p, R.normalize({netClasses: {HV: ["HV"]}, list: [...stock("clearance"), rule("near", 1, 'object where net.name = "HI"', 'object where net.name = "LO"', .1, .25),
+    rule("vias", 2, 'object where kind = "via" and net.name = "LO"', "object", .4, .6), rule("class", 3, 'object where in class "HV"', "object", .3, .45), rule("all", 4, "object", "object", .2, .25)]}));
+  const list = [["near", .1, .25], ["vias", .4, .6], ["Clearance_HV", .3, .45], ["Clearance", .2, .25]], sizes = [];
+  for (let trip = 1, q = p, d = b; trip <= 3; trip++) {
+    const out = K.exportBoard(q, d);
+    const read = I.readSet([file("t.kicad_pcb", out.content), ...out.files.map(f => file("t" + /\.\w+$/.exec(f.name)[0], f.content))]);
+    q = A.project("Trip"); q.documents = read.flatMap(r => r.documents); q.library = read.flatMap(r => r.library); WaffleImportLink.reconcile(q, q.documents); d = q.documents[0];
+    const rules = R.stored(d, q).list;
+    assert.deepEqual(rules.filter(r => r.type === "clearance").map(r => [r.name, r.gap, r.objects["track-hole"]]), list, "trip " + trip);
+    assert.deepEqual(d.notes.filter(n => /learance|onstraint|ondition/.test(n)), []);
+    sizes.push(rules.length);
+  }
+  assert.equal(new Set(sizes).size, 1, "no rule is added on the way: " + sizes);
+  console.log("PASS KiCad clearance rules of Waffle's own files, three times out and back");
+}
+
+// Custom rules as KiCad 10.0.9's own check applies them (kicad-cli pcb drc names the winning rule), and none
+// of them stops the import.
+{
+  const classes = [["Default", .2, .25], ["HV", .6, 1], ["LV", .3, .3]].map(([name, clearance, track_width]) => ({name, clearance, track_width}));
+  const open = (dru, {limits = {}, nets = ["HV", "LV", "X", "/A{slash}B"], assign = {HV: "HV", LV: "LV"}} = {}) => {
+    const pcb = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+      (net 0 "") ${nets.map((n, i) => `(net ${i + 1} "${n}")`).join(" ")}
+      ${nets.map((n, i) => `(segment (start 5 ${5 + i * 5}) (end 15 ${5 + i * 5}) (width 0.25) (layer "F.Cu") (net ${i + 1}))`).join("\n")})`;
+    const p = A.project("Rules"), pro = {board: {design_settings: {rules: limits}}, net_settings: {classes, netclass_assignments: assign}};
+    const results = I.readSet([file("r.kicad_pcb", pcb), file("r.kicad_pro", JSON.stringify(pro)), file("r.kicad_dru", "(version 1)\n" + dru)]);
+    p.documents = results.flatMap(r => r.documents); p.library = results.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    const doc = p.documents[0], rules = R.resolver(doc, {project: p}), on = net => ({net, kind: "track", ck: "track", layer: "Top"});
+    return {p, doc, gap: (a, b) => rules.clearanceBetween(on(a), on(b)), width: net => { const r = R.query(doc, "width", {net}, {project: p}); return [r.min, r.preferred, r.max ?? null]; },
+      named: doc.notes.filter(n => /^Clearance rule/.test(n)).length, list: doc.rules?.list ?? p.rules.list};
+  };
+  const rule = (name, condition, constraint) => `(rule "${name}" ${condition && `(condition "${condition}")`} (constraint ${constraint}))\n`;
+  const gapOf = (condition, a = "HV", min = "3mm") => { const o = open(rule("r", condition, `clearance (min ${min})`)); return [o.gap(a, "X"), o.named]; };
+
+  // Names: KiCad allows a repeated one, and one Waffle's own rules use.
+  let o = open(rule("a", "A.NetClass == 'HV'", "clearance (min 1mm)") + rule("a", "", "clearance (min 2mm)") + rule("clearance", "A.NetClass == 'LV'", "clearance (min 4mm)") +
+    ["1", "2"].map(n => rule("n".repeat(119) + " " + n, `A.NetName == 'X${n}'`, "clearance (min 5mm)")).join(""));
+  assert.deepEqual([o.gap("HV", "X"), o.gap("LV", "X"), o.gap("X1", "X")], [2, 4, 5], "repeated names keep every rule, and the later one wins");
+  assert.equal(new Set(o.list.map(r => r.name.toLowerCase())).size, o.list.length);
+
+  // KiCad's manual and program read && beside || differently: left out and named, unless brackets settle it.
+  assert.deepEqual(gapOf("A.NetClass == 'HV' || A.NetClass == 'LV' && A.Type == 'Via'"), [.6, 1]);
+  assert.deepEqual(gapOf("A.NetClass == 'HV' || (A.NetClass == 'LV' && A.Type == 'Via')"), [3, 0]);
+  assert.deepEqual(gapOf("A.NetClass == 'LV' && A.Type == 'Via' || A.NetClass == 'HV'"), [.6, 1]);
+  // == ignores case, hasNetclass does not; a net name is compared as KiCad stores it.
+  assert.deepEqual(gapOf("A.NetClass == 'hv'"), [3, 0]);
+  assert.deepEqual(gapOf("A.NetName == 'hv'"), [3, 0]);
+  assert.deepEqual(gapOf("A.hasNetclass('hv')"), [.6, 0]);
+  assert.deepEqual(gapOf("A.NetName == '/A{slash}B'", "/A/B"), [3, 0]);
+  // A footprint and a pad number name pads; a clearance to holes counts with the clearance it stands beside.
+  const named = open(rule("r", "A.Type == 'Pad' && (A.memberOfFootprint('U1') && A.Pad_Number == '2')", "clearance (min 0.7mm)) (constraint hole_clearance (min 0.9mm)"));
+  const own = named.list.find(r => r.name === "r");
+  assert.deepEqual([own.scope.source, own.gap, own.objects["track-hole"], named.named], ['object where kind = "pad" and component.designator = "U1" and pin.number = "2"', .7, .9, 0]);
+  const twins = open(rule("r", "A.NetName == 'hv'", "clearance (min 3mm)"), {nets: ["HV", "hv", "X"]});
+  assert.deepEqual([twins.gap("HV", "X"), twins.gap("hv", "X")], [3, 3], "both nets the comparison matches");
+  // KiCad applies none of these: they are left out and named.
+  assert.deepEqual(gapOf("A.Net == 'HV'"), [.6, 1]);
+  assert.deepEqual(gapOf("!A.Type == 'Via' && A.NetClass == 'HV'"), [.6, 1]);
+  assert.deepEqual(gapOf("A.NetClass == 'HV'", "HV", "0.5"), [.6, 1]);
+  assert.deepEqual(gapOf("!(A.Type == 'Via') && !A.hasNetclass('LV') && A.NetClass == 'HV'"), [3, 0]);
+  // A custom clearance replaces the board minimum, as a custom track width does.
+  assert.equal(open(rule("r", "", "clearance (min 0.1mm)"), {limits: {min_clearance: .4}}).gap("HV", "X"), .1);
+
+  // A hole clearance alone in a rule: in the clearance rules of its scope, or in every one but those above it with their own.
+  const holesOf = (...args) => { const o = open(...args); return {rows: o.list.filter(r => r.type === "clearance").map(r => [r.name, r.gap, r.objects?.["track-hole"]]), named: o.doc.notes.filter(n => /^(Hole c|C)learance rule|Unsupported/.test(n))}; };
+  const alone = (condition, min) => rule("holes", condition, `hole_clearance (min ${min})`), hv = "A.NetClass == 'HV'";
+  assert.deepEqual(holesOf(alone("", "0.5mm") + rule("far", "A.NetName == 'X'", "clearance (min 2mm)) (constraint hole_clearance (min 0.4mm)") + rule("near", "A.NetName == 'LV'", "clearance (min 1mm)")),
+    {rows: [["near", 1, .5], ["far", 2, .4], ["Clearance_HV", .6, .5], ["Clearance_LV", .3, .5], ["Clearance", .2, .5]], named: []});
+  assert.deepEqual(holesOf(rule("far", "A.NetName == 'X'", "clearance (min 2mm)) (constraint hole_clearance (min 0.4mm)") + alone("", "0.5mm")).rows[0], ["far", 2, .5], "the later rule holds");
+  assert.deepEqual(holesOf(alone(hv, "0.5mm"), {limits: {min_hole_clearance: .25}}), {rows: [["Clearance_HV", .6, .5], ["Clearance_LV", .3, .25], ["Clearance", .2, .25]], named: []});
+  const single = holesOf(alone("A.Type == 'Via'", "0.5mm"), {limits: {min_hole_clearance: .25}});
+  assert.deepEqual([single.rows, single.named.length], [[["Clearance_HV", .6, .25], ["Clearance_LV", .3, .25], ["holes", .2, .5], ["Clearance", .2, .25]], 1], "a scope of its own has the board's clearance");
+  // A rule that repeats a zone's own clearance is the zone's: no rule and no note. A user's other rule on zones is named.
+  const zones = v => `((A.Type == 'Zone' && A.Clearance == ${v}) || (B.Type == 'Zone' && B.Clearance == ${v}))`, both = v => `clearance (min ${v})) (constraint hole_clearance (min ${v})`;
+  const plain = holesOf(rule("r", "A.NetName == 'X'", "clearance (min 0.1mm)"));
+  assert.deepEqual(holesOf(rule("r", "A.NetName == 'X'", "clearance (min 0.1mm)") + rule("r (zones of 0.5mm)", "A.NetName == 'X' && " + zones("0.5mm"), both("0.5mm")) + rule("h", zones("0.5mm"), "hole_clearance (min 0.5mm)")), plain);
+  assert.deepEqual(holesOf(rule("z", zones("0.5mm"), "clearance (min 0.4mm)")).named.length, 1);
+
+  // Widths against the board minimum.
+  o = open(rule("w", "A.NetClass == 'HV'", "track_width (opt 0.15mm)") + rule("m", "A.NetClass == 'LV'", "track_width (max 0.15mm)"), {limits: {min_track_width: .2}});
+  assert.deepEqual([o.width("HV"), o.width("LV")], [[.2, .2, null], [.2, .3, null]], "a preferred width is held to the board minimum, a maximum below it is left out");
+  // A board-wide width takes the place of the class widths: one rule each, however many nets.
+  const many = Array.from({length: 1700}, (_, i) => "N" + i), assign = Object.fromEntries(many.map(n => [n, "HV"]));
+  const wide = rule("one", "A.NetName == 'N0'", "track_width (min 0.5mm)") + rule("all", "", "track_width (min 0.127mm)");
+  const before = open("", {nets: many, assign}), after = open(wide, {nets: many, assign});
+  assert.deepEqual([after.width("N0"), after.width("N9"), after.width("X")], [[.127, 1, null], [.127, 1, null], [.127, .25, null]]);
+  assert.equal(before.list.length, open("", {nets: ["N0"], assign: {N0: "HV"}}).list.length, "a class of 1700 nets has as many rules as a class of one");
+  assert.equal(after.list.length, before.list.length + 1, "only the custom rule for one net is added");
+  console.log("PASS KiCad custom rules: names, brackets, letter case, units and board minimums as KiCad applies them");
+}
+
+// Net classes and board limits as KiCad 10.0.9's own check applies them (each value below was read off
+// kicad-cli pcb drc on the same nets, 0.05 mm apart).
+{
+  const cls = (name, clearance, more) => ({name, clearance, track_width: .25, via_diameter: .8, via_drill: .4, ...more});
+  const D = cls("Default", .2), HV = cls("HV", .6, {priority: 0, track_width: 1}), LV = cls("LV", .3, {priority: 1, track_width: .5}), Thin = cls("Thin", .1, {priority: 2});
+  const open = (nets, classes, {patterns = [], assign, limits, extra = "", project = {}, dru} = {}) => {
+    const pcb = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user))
+      (net 0 "") ${nets.map((n, i) => `(net ${i + 1} "${n}")`).join(" ")}
+      (gr_rect (start 0 0) (end 60 60) (layer "Edge.Cuts") (stroke (width 0.1) (type solid)))
+      ${nets.slice(0, 40).map((n, i) => `(segment (start 5 ${5 + i}) (end 15 ${5 + i}) (width 0.25) (layer "F.Cu") (net ${i + 1}))`).join("\n")}
+      ${nets.slice(40).map((n, i) => `(via (at ${20 + i % 60 * .5} ${5 + Math.floor(i / 60) * .5}) (size 0.4) (drill 0.2) (layers "F.Cu" "B.Cu") (net ${i + 41}))`).join("\n")}
+      ${extra})`;
+    const files = [file("n.kicad_pcb", pcb)];
+    if (classes) files.push(file("n.kicad_pro", JSON.stringify({board: {design_settings: {rules: limits}}, net_settings: {classes, netclass_assignments: assign,
+      netclass_patterns: patterns.map(([pattern, netclass]) => ({pattern, netclass}))}, ...project})));
+    if (dru) files.push(file("n.kicad_dru", "(version 1)\n" + dru));
+    const results = I.readSet(files), p = A.project("Classes"), notes = results.flatMap(r => r.notes);
+    p.documents = results.flatMap(r => r.documents); p.library = results.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    const doc = p.documents[0], rules = R.resolver(doc, {project: p});
+    const on = net => ({net, kind: "track", ck: "track", layer: "Top"}), stored = R.stored(doc, p);
+    return {p, doc, notes, stored, gap: (a, b) => rules.clearanceBetween(on(a), on(b)), width: net => R.query(doc, "width", {net}, {project: p}).preferred,
+      all: type => stored.list.filter(r => r.type === type), drc: (...types) => R.drc(doc, defsOf(p), null, {project: p}).violations.filter(v => types.includes(v.type))};
+  };
+  const rules = [D, LV, HV, Thin];
+
+  // A net keeps every class a pattern or an assignment gives it. Each value comes from the first class by priority, then by name.
+  const both = [["X", "LV"], ["X*", "HV"]];
+  let o = open(["X", "Y"], rules, {patterns: both});
+  assert.deepEqual([o.gap("X", "Y"), o.width("X")], [.6, 1], "patterns X (LV) and X* (HV): HV is first");
+  assert.deepEqual(R.effective(o.doc, o.p).netClasses, {HV: ["X"], LV: ["X"]}, "the net is in both classes");
+  assert.equal(open(["X", "Y"], rules, {patterns: [["X", "HV"]], assign: {X: "LV"}}).gap("X", "Y"), .6, "an assignment does not stop a pattern");
+  assert.equal(open(["X", "Y"], rules, {assign: {X: ["LV", "HV"]}}).gap("X", "Y"), .6, "every assigned class counts");
+  assert.equal(open(["X", "Y"], [D, {...HV, priority: 3}, LV], {patterns: both}).gap("X", "Y"), .3, "a smaller clearance of an earlier class wins");
+  assert.equal(open(["X", "Y"], [D, {...HV, clearance: null}, LV], {patterns: both}).gap("X", "Y"), .3, "a class without a clearance leaves it to the next");
+  assert.equal(open(["X", "Y"], [D, cls("b", .6), cls("C", .3)], {patterns: [["X", "b"], ["X", "C"]]}).gap("X", "Y"), .3, "equal priorities go by name");
+  assert.equal(open(["X", "Y"], rules, {patterns: both, dru: `(rule "far" (condition "A.hasNetclass('LV')") (constraint clearance (min 3mm)))`}).gap("X", "Y"), 3, "a custom rule finds the net in its second class");
+
+  // Classes tighter than Default hold among themselves; against any other net the larger clearance counts.
+  o = open(["T1", "T2", "U", "Y", "X"], [...rules, cls("Thin2", .15, {priority: 3})], {patterns: [["T?", "Thin"], ["U", "Thin2"], ["X", "HV"]]});
+  assert.deepEqual([["T1", "T2"], ["T1", "U"], ["T1", "Y"], ["T1", "X"], ["Y", "Z"]].map(([a, b]) => o.gap(a, b)), [.1, .15, .2, .6, .2]);
+  // The board minimum raises every class.
+  o = open(["T1", "T2", "X", "Y"], rules, {patterns: [["T?", "Thin"], ["X", "HV"]], limits: {min_clearance: .4}});
+  assert.deepEqual([o.gap("T1", "T2"), o.gap("Y", "Z"), o.gap("X", "Y")], [.4, .4, .6]);
+
+  // Patterns and rule names compare with the net name as KiCad stores it.
+  const slash = ["/A{slash}B", "Y"], far = name => `(rule "far" (condition "A.NetName == '${name}'") (constraint clearance (min 3mm)))`;
+  assert.equal(open(slash, rules, {patterns: [["/A{slash}B", "HV"]]}).gap("/A/B", "Y"), .6);
+  assert.equal(open(slash, rules, {assign: {"/A{slash}B": "HV"}}).gap("/A/B", "Y"), .6);
+  assert.equal(open(slash, rules, {patterns: [["/A/B", "HV"]]}).gap("/A/B", "Y"), .2);
+  assert.equal(open(slash, rules, {dru: far("/A{slash}B")}).gap("/A/B", "Y"), 3);
+  assert.equal(open(slash, rules, {dru: far("/A/B")}).gap("/A/B", "Y"), .2);
+
+  // A pattern is a wildcard or a regular expression over the whole name; one Waffle cannot bound is named.
+  const matches = (pattern, net) => open([net, "Y"], rules, {patterns: [[pattern, "HV"]]}).gap(net, "Y") === .6;
+  assert.deepEqual([["(X|Q)", "X"], ["(X|Q)", "XY"], ["X[0-9]+", "X12"], ["x.", "X1"], ["XY*", "X"], ["+5V", "+5V"], ["/A(1)", "/A(1)"], ["*V?", "+5V1"], ["X{2}", "XX"]].map(c => matches(...c)),
+    [true, false, true, false, true, true, true, true, false]);
+  o = open(["XX", "Y"], rules, {patterns: [["(X+)+", "HV"]]});
+  assert.ok(o.notes.some(n => n.includes('"(X+)+"')), "an expression that is not matched is named");
+  // Every pattern counts, and a class has the same rules however many nets it holds.
+  const many = Array.from({length: 2600}, (_, i) => "N" + i);
+  o = open(many, rules, {patterns: many.map(n => [n, "HV"])});
+  assert.equal(o.gap("N2599", "Y"), .6);
+  assert.equal(o.stored.list.length, open(["N0"], rules, {patterns: [["N0", "HV"]]}).stored.list.length);
+
+  // A class without a priority comes before priority 0.
+  const {priority: _, ...LV0} = LV;
+  assert.equal(open(["X", "Y"], [D, HV, LV0], {patterns: both}).gap("X", "Y"), .3);
+
+  // Two nets that differ in an escape alone stay two, each with its own class and rules.
+  o = open(["/A{slash}B", "/A/B", "Y"], rules, {patterns: [["/A{slash}B", "HV"], ["/A/B", "LV"]], dru: `(rule "far" (condition "A.NetName == '/A{slash}B' && B.NetName == '/A/B'") (constraint clearance (min 3mm)))`});
+  assert.deepEqual([o.gap("/A{slash}B", "Y"), o.gap("/A/B", "Y"), o.gap("/A{slash}B", "/A/B")], [.6, .3, 3]);
+  assert.deepEqual(o.doc.items.filter(i => i.kind === "track").map(i => i.net), ["/A{slash}B", "/A/B", "Y"]);
+  assert.deepEqual(o.notes.filter(n => /as KiCad stores it/.test(n)), ['Net "/A{slash}B" keeps its name as KiCad stores it: "/A/B" is another net']);
+  assert.ok(!open(slash, rules).notes.some(n => /as KiCad stores it/.test(n)), "an escape alone is no clash");
+
+  // Classes that differ in letter case alone: both import. hasNetclass tells them apart; == does not.
+  const cased = [D, HV, cls("hv", .4, {priority: 1})], split = {patterns: [["X", "HV"], ["Y", "hv"]]}, far3 = test => `(rule "far" (condition "${test}") (constraint clearance (min 3mm)))`;
+  o = open(["X", "Y", "Z"], cased, split);
+  assert.deepEqual([o.gap("X", "Z"), o.gap("Y", "Z")], [.6, .4]);
+  assert.equal(o.notes.filter(n => n === 'Net class "hv" is named "hv (2)": another class has its name in other letter case').length, 1);
+  o = open(["X", "Y", "Z"], cased, {...split, dru: far3("A.hasNetclass('hv')")});
+  assert.deepEqual([o.gap("X", "Z"), o.gap("Y", "Z")], [.6, 3]);
+  o = open(["X", "Y", "Z"], cased, {...split, dru: far3("A.NetClass == 'hv'")});
+  assert.deepEqual([o.gap("X", "Z"), o.gap("Y", "Z")], [3, 3]);
+
+  // A hole rule with a maximum alone keeps the board's minimum. The board's own properties are known.
+  o = open(["X"], rules, {limits: {min_through_hole_diameter: .3}, extra: '(property "REV" "B")', dru: `(rule "big" (constraint hole_size (max 6mm)))`});
+  assert.deepEqual(o.all("holeSize").map(r => [r.min, r.max ?? null])[0], [.3, 6]);
+  assert.ok(!o.notes.some(n => /property/.test(n)));
+
+  // The project's board limits replace Waffle's stock ones, and none is made up.
+  const hole = (x, y, drill, size = drill) => `(footprint "M:H" (layer "F.Cu") (at ${x} ${y}) (pad "1" ${size > drill ? "thru_hole" : "np_thru_hole"} circle (at 0 0) (size ${size} ${size}) (drill ${drill}) (layers "*.Cu" "*.Mask")))`;
+  const holes = hole(30, 30, 7) + hole(40, 30, 1) + hole(41.252, 30, 1) + hole(50, 30, 1, 1.1) + `(segment (start 5 59.55) (end 9 59.55) (width 0.3) (layer "F.Cu") (net 1))`;
+  const limits = ["holeSize", "holeToHole", "annularRing", "boardOutlineClearance"];
+  assert.deepEqual(open(["X"], rules, {extra: holes}).drc(...limits), [], "no limit the project does not state");
+  assert.deepEqual(open(["X"], null, {extra: holes}).drc(...limits), [], "nor for a board without its project");
+  o = open(["X"], rules, {extra: holes, limits: {min_through_hole_diameter: 1.2, min_hole_to_hole: .3, min_via_annular_width: .1, min_copper_edge_clearance: .5}});
+  assert.deepEqual(o.drc(...limits).map(v => [v.type, v.required]).sort(), [["annularRing", .1], ["boardOutlineClearance", .5], ["holeSize", 1.2], ["holeSize", 1.2], ["holeSize", 1.2], ["holeToHole", .3]]);
+  const again = JSON.parse(K.exportBoard(o.p, o.doc).files.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
+  assert.deepEqual([again.min_through_hole_diameter, again.min_hole_to_hole, again.min_via_annular_width, again.min_copper_edge_clearance], [1.2, .3, .1, .5], "the limits are written back");
+  // A limit of 0 comes back as 0, and Waffle's stock rules are not added to the project.
+  o = open(["X"], rules, {limits: {min_silk_clearance: 0, min_hole_to_hole: 0}, extra: "(setup (solder_mask_min_width 0.09))"});
+  const back = K.exportBoard(o.p, o.doc).files, limited = JSON.parse(back.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
+  assert.deepEqual([limited.min_silk_clearance, limited.min_hole_to_hole, o.all("diffPairsRouting").length], [0, 0, 0]);
+  assert.doesNotMatch(back.find(f => f.name.endsWith(".kicad_dru"))?.content ?? "", /silk_clearance|diff_pair/);
+  assert.equal(o.notes.filter(n => /minimum solder mask web \(0\.09 mm\)/.test(n)).length, 1);
+
+  // A zone keeps its own clearance as the least: each neighbour gets the larger of it and its rule.
+  const zone = `(zone (net 1) (net_name "X") (layer "B.Cu") (name "P") (connect_pads (clearance 0.4)) (min_thickness 0.2) (fill yes) (polygon (pts (xy 20 20) (xy 28 20) (xy 28 28) (xy 20 28))))`;
+  o = open(["X"], rules, {extra: zone, patterns: [["X", "HV"]]});
+  const poured = o.doc.items.find(i => i.kind === "polygon");
+  assert.deepEqual([poured.clearance, poured.clearanceMode], [.4, "minimum"]);
+  assert.match(K.exportBoard(o.p, o.doc).content, /\(connect_pads (?:\w+ )?\(clearance 0\.4\)\)/, "the file's own value is written back");
+  o = open(["X", "Y", "T1"], rules, {limits: {min_hole_clearance: .5}, patterns: [["X", "HV"], ["T?", "Thin"]],
+    extra: `(zone (net 2) (net_name "Y") (layer "B.Cu") (name "P") (connect_pads (clearance 0.3)) (min_thickness 0.2) (fill yes (island_removal_mode 1)) (polygon (pts (xy 20 20) (xy 50 20) (xy 50 50) (xy 20 50))))
+      (segment (start 25 25) (end 45 25) (width 0.2) (layer "B.Cu") (net 1)) (segment (start 25 30) (end 45 30) (width 0.2) (layer "B.Cu") (net 3)) ${hole(35, 40, 1)}`});
+  PP.apply(o.doc, defsOf(o.p), {project: o.p});
+  // The height of each opening in the zone: the object's and twice its gap.
+  const openingsOf = o => o.doc.pcbDrawing.pours.flatMap(r => PP.rings(r).slice(1)).map(ring => { const ys = ring.filter((_, i) => i % 2); return +(Math.max(...ys) - Math.min(...ys)).toFixed(1); }).sort();
+  assert.deepEqual(openingsOf(o), [.2 + 2 * .3, .2 + 2 * .6, 1 + 2 * .5], "a class below the zone's own, class HV, and the board's hole clearance");
+  // A custom rule below the classes replaces the zone's clearance, a class below Default (Thin) does not, and the zone fills up
+  // to the edge of a rule area (KiCad's refill gives the same gaps).
+  o = open(["X", "Y", "T1"], rules, {patterns: [["X", "HV"], ["T?", "Thin"]], dru: `(rule "near" (condition "A.NetClass == 'HV'") (constraint clearance (min 0.15mm)))`,
+    extra: `(zone (net 2) (net_name "Y") (layer "B.Cu") (name "P") (connect_pads (clearance 0.4)) (min_thickness 0.2) (fill yes (island_removal_mode 1)) (polygon (pts (xy 20 20) (xy 50 20) (xy 50 50) (xy 20 50))))
+      (zone (net 0) (net_name "") (layer "B.Cu") (name "K") (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)) (polygon (pts (xy 30 35) (xy 34 35) (xy 34 37) (xy 30 37))))
+      (segment (start 25 25) (end 45 25) (width 0.2) (layer "B.Cu") (net 1)) (segment (start 25 30) (end 45 30) (width 0.2) (layer "B.Cu") (net 3))`});
+  PP.apply(o.doc, defsOf(o.p), {project: o.p});
+  assert.deepEqual(openingsOf(o), [.2 + 2 * .15, .2 + 2 * .4, 2], "the custom rule, the class, the rule area");
+  // A pad's clearance, or its footprint's, comes before class and custom rules, and the board's minimum holds (KiCad's refill gives
+  // the same gaps). Before KiCad 9 a pad's 0 takes the footprint's. Pads that a rule cannot tell apart are named.
+  const fitted = (ref, x, own, pads) => `(footprint "M:P" (layer "B.Cu") (at ${x} 25) ${own} (property "Reference" "${ref}" (at 0 0) (layer "B.SilkS")) ${pads})`;
+  const land = (number, y, own = "") => `(pad "${number}" smd rect (at 0 ${y}) (size 1 1) (layers "B.Cu") ${own})`;
+  o = open(["Y"], rules, {limits: {min_clearance: .15, min_hole_clearance: .25}, dru: `(rule "far" (condition "A.Type == 'Pad'") (constraint clearance (min 0.3mm)))`,
+    extra: `(zone (net 1) (net_name "Y") (layer "B.Cu") (name "P") (connect_pads (clearance 0.1)) (min_thickness 0.2) (fill yes (island_removal_mode 1)) (polygon (pts (xy 20 20) (xy 50 20) (xy 50 50) (xy 20 50))))
+      ${fitted("U1", 23, "", land(1, 0, "(clearance 0.7)") + land(2, 5) + land(3, 10, "(clearance 0.1)"))}
+      ${fitted("U2", 30, "(clearance 0.6)", land(1, 0, "(clearance 0)") + '(pad "" np_thru_hole circle (at 0 5) (size 1 1) (drill 1) (layers "*.Cu")) (pad "" np_thru_hole circle (at 0 10) (size 1 1) (drill 0.5) (layers "*.Cu"))')}
+      ${fitted("U3", 36, "(clearance 0.5)", land(1, 0)) + fitted("U3", 42, "", land(1, 0)) + fitted("", 48, "(clearance 0.5)", land(1, 0))}
+      ${fitted("U4", 40, "", '(pad "1" thru_hole oval (at 0 15) (size 1 3) (drill 1) (layers "*.Cu"))')}`});
+  PP.apply(o.doc, defsOf(o.p), {project: o.p});
+  assert.deepEqual(openingsOf(o), [1.3, 1.6, 1.6, 1.6, 1.6, 2.2, 2.2, 2.2, 2.4, 3.6], "the last is a land as narrow as its hole, but longer");
+  assert.equal(o.notes.filter(n => /Clearances of single pads were not imported.*: U3, \?$/.test(n)).length, 1, o.notes.join("\n"));
+  // Pads of the same numbers and clearance share one rule, whatever their part.
+  const same = ref => fitted(ref, 25 + 5 * ref.length, "", land(1, 0, "(clearance 0.8)") + land(2, 5, "(clearance 0.8)") + land(3, 10));
+  o = open(["Y"], rules, {extra: same("U") + same("UU") + same("UUU")});
+  assert.deepEqual((o.doc.rules ?? o.p.rules).list.filter(r => r.name.startsWith("KiCad pad clearance")).map(r => [r.gap, r.scope.source]),
+    [[.8, 'pad where (pin.number = "1" or pin.number = "2") and (component.designator = "U" or component.designator = "UU" or component.designator = "UUU")']]);
+  // A via diameter rule below the board minimum applies, as KiCad does with it.
+  o = open(["X"], rules, {limits: {min_via_diameter: .5}, dru: `(rule "small" (constraint via_diameter (min 0.3mm)))`});
+  assert.equal(R.resolver(o.doc, {project: o.p}).viaLimits("X").minDiameter, .3);
+
+  // A class rule is the project's own, also on a board that sets its mask margin.
+  const [masked] = I.readSet([file("n.kicad_pcb", '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) (setup (pad_to_mask_clearance 0.07)) (net 0 ""))'), file("n.kicad_pro", JSON.stringify({net_settings: {classes: [D]}}))]);
+  assert.deepEqual(masked.documents[0].rules.list.filter(r => r.id.startsWith("KiCadClass-")).map(r => r.origin), [undefined]);
+  assert.equal(masked.documents[0].rules.list.find(r => r.type === "solderMask").expansion, .07);
+
+  // A net or a class may be called what JavaScript calls its own.
+  o = open(["constructor", "valueOf"], [D, {...HV, name: "constructor"}], {patterns: [["constructor", "constructor"], ["valueOf", "constructor"]]});
+  assert.equal(o.gap("constructor", "Y"), .6);
+
+  // Export writes each class's own values, also below Default's.
+  o = open(["T1", "X", "Y"], rules, {patterns: [["T1", "Thin"], ["X", "HV"]]});
+  const written = JSON.parse(K.exportBoard(o.p, o.doc).files.find(f => f.name.endsWith(".kicad_pro")).content).net_settings.classes;
+  assert.deepEqual(written.map(c => [c.name, c.clearance, c.track_width]).sort(), [["Default", .2, .25], ["HV", .6, 1], ["Thin", .1, .25]]);
+  o = open(["X", "Y"], rules, {patterns: both});
+  const pair = JSON.parse(K.exportBoard(o.p, o.doc).files.find(f => f.name.endsWith(".kicad_pro")).content).net_settings;
+  assert.deepEqual(pair.classes.filter(c => c.name !== "Default").sort((a, b) => a.priority - b.priority).map(c => [c.name, c.clearance, c.track_width]), [["HV", .6, 1], ["LV", .3, .5]]);
+  assert.deepEqual(pair.netclass_patterns.map(p => p.netclass).sort(), ["HV", "LV"], "a net leaves in every class it came in");
+  console.log("PASS KiCad net classes by priority, stored net names, pattern expressions and board limits");
+}
+
+// A selection of KiCad files says what it lacks, and a damaged file is refused or named.
+{
+  const board = extra => `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") (net 1 "A")
+    (segment (start 0 0) (end 5 0) (width 0.25) (layer "F.Cu") (net 1))
+    ${extra || ""})`;
+  const pro = JSON.stringify({net_settings: {classes: [{name: "Default", clearance: 1.5, track_width: .2}]}});
+  const sheet = extra => `(kicad_sch (version 20250114) (uuid "00000000-0000-4000-8000-000000000001") (paper "A4") ${extra || ""})`;
+  const read = (...files) => I.readSet(files.map(([name, text]) => file(name, text)));
+  const said = (results, pattern) => results.map(r => r.notes.filter(n => pattern.test(n)).length);
+  const gap = result => result.documents[0].rules.list.find(r => r.type === "clearance").gap;
+
+  // Only the project file with the board's name applies to it.
+  let r = read(["a.kicad_pcb", board()], ["b.kicad_pcb", board()], ["b.kicad_pro", pro]);
+  assert.deepEqual([gap(r[0]) === 1.5, gap(r[1])], [false, 1.5]);
+  assert.deepEqual(said(r, /a\.kicad_pro, which was not selected\. b\.kicad_pro is another board's/), [1, 0, 0]);
+  assert.deepEqual(said(read(["a.kicad_pcb", board()]), /Net classes and board limits were not read: .* a\.kicad_pro/), [1]);
+  assert.deepEqual(said(read(["a.kicad_pcb", board('(net_class "Default" "" (clearance 0.3) (trace_width 0.2))')]), /not read/), [0], "a KiCad 5 board holds its own classes");
+  // A rules file without its board, and a sheet without its file.
+  r = read(["a.kicad_pcb", board()], ["b.kicad_dru", '(version 1) (rule "far" (constraint clearance (min 8mm))) (rule "wide" (constraint track_width (min 1mm)))']);
+  assert.deepEqual(said(r, /rules were not read: no selected board is named b\.kicad_pcb/), [0, 1]);
+  const child = `(sheet (at 10 10) (size 20 10) (uuid "00000000-0000-4000-8000-000000000002") (property "Sheetname" "Power" (at 10 9 0)) (property "Sheetfile" "power.kicad_sch" (at 10 21 0)))`;
+  assert.deepEqual(said(read(["top.kicad_sch", sheet(child)]), /without their file: power\.kicad_sch/), [1]);
+  assert.deepEqual(said(read(["top.kicad_sch", sheet(child)], ["power.kicad_sch", sheet()]), /without their file/), [0, 0]);
+  // Every note reaches the import report once.
+  r = read(["old.kicad_pcb", board().replace("20240108", "20171130")]);
+  assert.deepEqual(said(r, /predates KiCad 6/), [1]);
+
+  // A file in the middle of a merge holds both sides: KiCad refuses it, and so does the import.
+  const merge = '<<<<<<< HEAD\n(gr_text "ours" (at 0 0) (layer "F.Cu"))\n=======\n(gr_text "theirs" (at 0 0) (layer "F.Cu"))\n>>>>>>> feature\n';
+  assert.throws(() => read(["a.kicad_pcb", board(merge)]), /a\.kicad_pcb — The file has unresolved merge conflict markers/);
+  assert.throws(() => read(["a.kicad_sch", sheet(merge)]), /merge conflict markers/);
+  assert.throws(() => read(["a.kicad_pcb", board()], ["a.kicad_pro", "{\n<<<<<<< HEAD\n}"]), /merge conflict markers/);
+  assert.throws(() => read(["a.kicad_pcb", board("stray")]), /"stray" stands between its records/);
+  assert.equal(read(["a.kicad_pcb", board('(gr_text "<<<<<<< not a marker" (at 0 0) (layer "F.Cu"))')])[0].documents[0].items.length, 2);
+
+  // A number that is no number drops its object, with a note, and never becomes another value.
+  const items = extra => { const [x] = read(["a.kicad_pcb", board(extra)]); return [x.documents[0].items.length - 1, x.notes.filter(n => /were skipped/.test(n)).length]; };
+  for (const bad of ['(segment (start 0 0) (end 5 0) (width -3) (layer "F.Cu") (net 1))', '(segment (start 0 0) (end 5 0) (width nan) (layer "F.Cu") (net 1))',
+    '(via (at 1 1) (size nan) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))', '(zone (net 1) (layer "F.Cu") (polygon (pts (xy 0 0) (xy nan 5) (xy 5 5) (xy 5 0))))'])
+    assert.deepEqual(items(bad), [0, 1], bad);
+  assert.deepEqual(items('(via (at 1 1) (layers "F.Cu" "B.Cu") (net 1))'), [1, 0], "a size left out has KiCad's default");
+  console.log("PASS KiCad selections name what is missing; merge conflicts and damaged numbers");
 }
