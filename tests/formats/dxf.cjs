@@ -386,5 +386,12 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
     assert.deepEqual([both.layers, both.said.sort()], [["M"], ["dropped","kept"]]);
     assert.match(both.warnings, /^Paper space \(layout\) entities were skipped$/);
   }
+  // A model whose objects can't be read is not empty: its sheet frame is not the drawing.
+  for (const model of [[[0,"TEXT"],[8,"M"],[10,1],[20,1],[1,"note"]], line("M", 9, [60,1]), [[0,"INSERT"],[8,"M"],[2,"GONE"],[10,0],[20,0]]]) for (const order of [[model, line("A", 0, [67,1])], [line("A", 0, [67,1]), model]]) {
+    const none = read(...order);
+    assert.deepEqual([none.layers, none.said], [[], ["dropped","dropped"]]);
+    assert.match(none.warnings, /Nothing in model space could be read/);
+    assert.doesNotMatch(none.warnings, /is empty/);
+  }
 }
 console.log("dxf tests passed");
