@@ -66,7 +66,12 @@ globalThis.WaffleFolderDrafts = (() => {
           }
           if (head) headers.put(head); else headers.delete(key);
           for (const row of rows) owners.put({scope,writer,id:row.id,value:row});
-          for (const a of assets) originals.put({scope,writer,key:a.key,value:a});
+          // (One by one: each is copied on this thread. A part of a file is copied without the rest of it.)
+          const next = i => {
+            const a = assets[i];
+            if (a) originals.put({scope,writer,key:a.key,value:a.key.startsWith("base/") ? {...a,bytes:a.bytes.slice()} : a}).onsuccess = () => next(i + 1);
+          };
+          next(0);
           removeOutside(owners,key,new Set(head?.rows.map(r => r.id)));
           removeOutside(originals,key,new Set(head?.assets));
           done(true);
@@ -74,12 +79,14 @@ globalThis.WaffleFolderDrafts = (() => {
       });
     }
   };
-  // The time from one draft to the next: the Autosave interval, or REST times what the last draft took if that is
-  // longer (five minutes at most), so a very large project spends no more than one part in REST of its time on drafts.
+  // The time from one draft to the next: the Autosave interval the user chose. By default half a minute, or REST times
+  // what the last draft took if that is longer (five minutes at most): a very large project spends no more than one part
+  // in REST of its time on drafts.
   const REST = 50, LONGEST = 300000, AUTOSAVE_MINUTES = .5;
   function pause(took = 0) {
     const minutes = Number(globalThis.WafflePref?.get("general.autosaveMinutes",AUTOSAVE_MINUTES));
-    return Math.max(60000 * Math.min(120,Math.max(.5,Number.isFinite(minutes) ? minutes : AUTOSAVE_MINUTES)),Math.min(LONGEST,REST * took));
+    if (Number.isFinite(minutes) && minutes !== AUTOSAVE_MINUTES) return 60000 * Math.min(120,Math.max(AUTOSAVE_MINUTES,minutes));
+    return Math.max(60000 * AUTOSAVE_MINUTES,Math.min(LONGEST,REST * took));
   }
   // An open project holds a Web Lock that names its draft until it closes or its window is gone. A draft nobody holds
   // was left behind by a crash, a quit or a close. Without Web Locks only this window's own projects are known.

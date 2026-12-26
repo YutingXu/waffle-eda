@@ -13,7 +13,7 @@ const closeWorkers = require("../support/folder-worker.cjs")();
 
 require("../support/async-suite.cjs")(async () => {
   const design = Waffle.project("Large"), pcb = design.documents.find(d => d.kind === "pcb");
-  for (let i = 0; i < 2000; i++) pcb.items.push({id: "t" + i, kind: "track", points: [[i % 50, i / 50], [i % 50 + .5, i / 50]], width: .2, layer: "Top", net: "N" + i % 9});
+  for (let i = 0; i < 12000; i++) pcb.items.push({id: "t" + i, kind: "track", points: [[i % 50, i / 300], [i % 50 + .5, i / 300]], width: .2, layer: "Top", net: "N" + i % 9});
   const {files: members, manifestPath} = WaffleFormat2Model.fromEditor(design, {}), files = new Map(members.map(row => [row.path, WaffleFormat2.serialize(row.file)]));
   const boardPath = [...files.keys()].find(path => path.endsWith(".wpcb")), store = shelf(), written = [];
   const {write} = store;
@@ -36,9 +36,9 @@ require("../support/async-suite.cjs")(async () => {
     const one = await window_(files);
     one.edit("a", 1);
     await one.session.flushDrafts({required: true});
-    const first = written.at(-1), base = first.assets.find(a => a.key.startsWith("base/"));
-    assert.ok(files.get(boardPath).length > 65536);
-    assert.deepEqual(Buffer.from(base.bytes), Buffer.from(files.get(boardPath)), "the first draft keeps the saved file");
+    const first = written.at(-1), base = first.assets[1];
+    assert.ok(first.assets.length > 1 && first.assets.every(a => a.key.startsWith("base/") && a.bytes.length <= 1 << 20));
+    assert.ok(Buffer.concat(first.assets.map(a => a.bytes)).equals(Buffer.from(files.get(boardPath))), "the first draft keeps the saved file, in parts");
     assert.equal(first.head.version, 2, "an older Waffle is told that the draft needs a newer one");
     one.edit("b", 2);
     await one.session.flushDrafts({required: true});
@@ -81,8 +81,8 @@ require("../support/async-suite.cjs")(async () => {
     one.edit("c", 3);
     await one.session.flushDrafts({required: true});
     const [after] = store.data.values(), keys = [...after.originals.keys()];
-    assert.equal(keys.length, 1);
-    assert.notEqual(keys[0], base.key, "the next draft keeps the file as it was saved");
+    assert.equal(keys.length, first.assets.length);
+    assert.notEqual(keys[1], base.key, "the next draft keeps the file as it was saved");
     console.log("folder-drafts-large: ok");
   } finally {
     for (const session of sessions) await session.close();

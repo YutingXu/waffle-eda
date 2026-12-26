@@ -20,6 +20,11 @@ require("../support/async-suite.cjs")(async () => {
   const host = folderHost(browser, {url: "http://127.0.0.1:" + server.address().port + "/index.html", drafts: true});
   const dir = path.join(tmp, "Sensor"), manifest = path.join(dir, "Board.waffle"), all = [];
   fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), dir, {recursive: true});
+  // (A board of over a megabyte: its drafts are the saved file, in parts, and the edits.)
+  const boardFile = path.join(dir, "Sensor board.wpcb"), board = fs.readFileSync(boardFile, "utf8").split("\n");
+  const at = board.findIndex(line => line.includes('"kind":"track"')), track = JSON.parse(board[at]);
+  board.splice(at, 0, ...Array.from({length: 9000}, (_, i) => JSON.stringify({...track, id: "history-0" + String(i).padStart(12, "0")})));
+  fs.writeFileSync(boardFile, board.join("\n"));
   host.pick(manifest);
   host.recents.push(manifest);
   // (A later window's draft sorts after an earlier one's by its random name too, so an order seen here was chosen.)
@@ -132,6 +137,8 @@ require("../support/async-suite.cjs")(async () => {
     const drafts = page => page.evaluate(async () => (await WaffleFolderDrafts.storage.list()).length);
     const settled = page => page.waitForFunction(() => WaffleNavHost.folderProject().workspaceRecoveryReady && !document.querySelector("dialog[open]"));
     await edit(third, "lost-2");
+    assert.deepEqual(await third.evaluate(async () => (await WaffleFolderDrafts.storage.list()).map(h => [h.version, h.assets.filter(key => key.startsWith("base/")).length > 1])),
+      [[2, true], [2, true]], "the drafts keep the saved board once, in parts, and the edits");
     await crash(third);
     const fifth = await start(context);
     d = await recover(fifth);

@@ -34,6 +34,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
       offset = edit.offset + edit.remove;
     }
     parts.push(current.subarray(offset));
+    return joined(parts);
+  }
+  function joined(parts) {
     const bytes = new Uint8Array(parts.reduce((n,part) => n + part.length,0));
     let at = 0;
     for (const part of parts) { bytes.set(part,at); at += part.length; }
@@ -860,7 +863,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         // What draftOwners sent as a saved file and its edits, whole again.
         case "draftOwner": {
-          const {base,row} = m, bytes = base && codec.sha256(base) === row.baseHash && spliced(base,row.edits), sha256 = bytes && codec.sha256(bytes);
+          const {row} = m, base = joined(m.base.filter(Boolean)), bytes = codec.sha256(base) === row.baseHash && spliced(base,row.edits), sha256 = bytes && codec.sha256(bytes);
           if (sha256 !== row.desiredHash) throw Error("The private draft of " + (row.name || row.id) + " is damaged.");
           const entry = parsedMember({path:row.path,bytes,sha256},codec,model,{kind:row.kind,id:row.id});
           const {owner,deps} = projected(row,entry);

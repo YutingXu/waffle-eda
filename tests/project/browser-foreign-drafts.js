@@ -54,14 +54,14 @@ module.exports=async function run(browser) {
           await WaffleForeignDrafts.flush(qaHost);
           const prefs=await WaffleLazy.need("WafflePrefs"), timer=globalThis.setTimeout, delays=[];
           try {
-            globalThis.setTimeout=(_fn,ms)=>{delays.push(ms);return 0;};
+            globalThis.setTimeout=(fn,ms)=>{if(ms<1000)return timer(fn,ms);delays.push(ms);return 0;};
             prefs.set("general.autosaveMinutes",7);WaffleForeignDrafts.schedule(qaHost);
             prefs.set("general.autosaveMinutes",1);WaffleForeignDrafts.configure(qaHost);
             prefs.set("general.autosave",false);WaffleForeignDrafts.configure(qaHost);
             if(delays.length!==2 || delays[0]<410000 || delays[0]>420000 || delays[1]<50000 || delays[1]>60000)
               throw Error("Pending foreign edits did not follow the live autosave interval and enable switch: "+delays);
           } finally {
-            globalThis.setTimeout=timer;prefs.set("general.autosaveMinutes",5);prefs.set("general.autosave",true);
+            globalThis.setTimeout=timer;prefs.set("general.autosaveMinutes",.5);prefs.set("general.autosave",true);
           }
           const earlier=await WaffleForeignDrafts.resolveClose(qaHost,pending,"discard",true);
           if(!earlier || !await WaffleForeignDrafts.finishReview(qaHost,pending.id,false))throw Error("Canceling aggregate Quit failed");

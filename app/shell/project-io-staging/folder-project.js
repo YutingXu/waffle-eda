@@ -71,6 +71,7 @@ globalThis.WaffleFolderProject = (() => {
   }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
+  const BASE_PART = 1 << 20; // bytes: a draft keeps a saved file in parts, so that storing it never holds the page
   // A design comes from the worker as a structured clone: V8 makes a string for every occurrence of a text and a
   // heap number for every coordinate. Before the design is kept, equal texts (texts: those of this reply) become
   // one string, and a pair with a fraction an array of plain doubles, as a slice of such an array is.
@@ -1365,9 +1366,11 @@ globalThis.WaffleFolderProject = (() => {
     async function draftSnapshot(changes,capture,existing) {
       await writeQueue;
       const snapshot = changes.length ? await throughRestart(() => worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes),
-        bases:changes.map(row => row.baseHash).filter(hash => existing.includes("base/" + hash))})) :
+        bases:changes.map(row => row.baseHash).filter(hash => existing.includes("base/" + hash + "/0"))})) :
         {rows:[],held:[],bases:[]};
-      const assets = snapshot.bases.map(({sha256,bytes}) => ({key:"base/" + sha256,bytes})), previous = new Set(existing);
+      const assets = snapshot.bases.flatMap(({sha256,bytes}) => Array.from({length:Math.ceil(bytes.length / BASE_PART)},(_,i) =>
+        ({key:"base/" + sha256 + "/" + i,bytes:bytes.subarray(i * BASE_PART,(i + 1) * BASE_PART)}))), previous = new Set(existing);
+      const partsOf = hash => [...existing,...assets.map(a => a.key)].filter(key => key.startsWith("base/" + hash));
       const pending = new Map(capture.attachments.map(a => [originalKey(a.ownerId,a.assetRef),a]));
       const held = new Map([...Object.entries(capture.held),...snapshot.held.map(row => [row.path,row])]);
       async function keep(ownerId,path,live) {
@@ -1388,7 +1391,7 @@ globalThis.WaffleFolderProject = (() => {
         return key;
       }
       for (const row of snapshot.rows) {
-        row.originals = row.edits ? ["base/" + row.baseHash] : [];
+        row.originals = row.edits ? partsOf(row.baseHash) : [];
         for (const raw of row.assetRefs || []) {
           const assetRef = {sha256:raw.sha256,byteLength:raw.byteLength,mediaType:raw.mediaType};
           const live = pending.get(originalKey(row.id,assetRef));
@@ -1544,9 +1547,9 @@ globalThis.WaffleFolderProject = (() => {
     async function restoreDraft(bundle,separate) {
       if (closed || !o.restoreDraft) throw Error("Open this folder in an editable Waffle window to recover the draft.");
       const originals = new Map(bundle.originals.map(a => [a.key,a]));
-      for (const row of bundle.rows) if (row.edits) {
-        Object.assign(row,await worker.run("draftOwner",{row,base:originals.get("base/" + row.baseHash)?.bytes}));
-        row.originals = row.originals.filter(key => !key.startsWith("base/"));
+      for (const [i,row] of bundle.rows.entries()) if (row.edits) {
+        const isBase = key => key.startsWith("base/"), base = row.originals.filter(isBase).map(key => originals.get(key)?.bytes);
+        bundle.rows[i] = {...row,...await worker.run("draftOwner",{row,base}),originals:row.originals.filter(key => !isBase(key))};
       }
       bundle.originals = bundle.originals.filter(a => !a.key.startsWith("base/"));
       if (separate) {

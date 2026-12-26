@@ -160,7 +160,8 @@ globalThis.WaffleForeignDrafts = (() => {
     const constants=G.WaffleAutosave?.constants || {}, now=Date.now();
     record.firstChange??=now;
     const quiet=G.WafflePower?.delay?.(constants.DEBOUNCE || 1500) ?? (constants.DEBOUNCE || 1500);
-    const after=record.lastEditWrite ? record.lastEditWrite+G.WaffleFolderDrafts.pause(record.took) : 0;
+    // (An import is converted whole each time, much of it on this thread: a large one rests for longer.)
+    const after=record.lastEditWrite ? record.lastEditWrite+G.WaffleFolderDrafts.pause(20*record.took) : 0;
     const due=Math.max(after,Math.min(now+quiet,record.firstChange+(constants.MAX_WAIT || 20000)));
     clearTimeout(record.timer);
     record.timer=setTimeout(()=>{
