@@ -249,9 +249,10 @@ require("../support/async-suite.cjs")(async () => {
     }
     // Pours that are due when a release starts, on a board that was never poured, in both dialogs. The release fills them,
     // which is no edit of the user's, and goes on. Any other edit meanwhile refuses it, and so do checks that find other
-    // problems than those the user gave a reason for. Last, a release soon after an edit.
-    for (const which of ["File > Release", "Board revisions"]) {
-      const due = path.join(tmp, which.replace(/\W/g, "")); fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), due, {recursive: true}); host.pick(path.join(due, "Board.waffle"));
+    // problems than those the user gave a reason for; with the reason given again (again), it releases. Last, a release
+    // soon after an edit.
+    for (const [which, again] of [["File > Release"], ["Board revisions"], ["File > Release", true], ["Board revisions", true]]) {
+      const due = path.join(tmp, which.replace(/\W/g, "") + !!again); fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), due, {recursive: true}); host.pick(path.join(due, "Board.waffle"));
       const {page, errors} = await host.session(); await page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
       await page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
       await page.evaluate(async () => { const H = WaffleNavHost; await H.requireProjectClosure({purpose: "release"}); H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);
@@ -280,14 +281,16 @@ require("../support/async-suite.cjs")(async () => {
       const checked = async again => { // the checks, and a reason for each that failed
         if (again) await footer(dialog).getByRole("button", {name: /^Run checks/}).click();
         await status.getByText(/Fix or give a reason|passed/).waitFor({timeout: 60000});
-        for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
-        while (await dialog.getByRole("button", {name: "Override…"}).count()) { await dialog.getByRole("button", {name: "Override…"}).first().click(); await dialog.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await dialog.getByRole("button", {name: "Override", exact: true}).click(); }
-        return drc();
+        await reasons("Bench board"); return drc();
+      };
+      const reasons = async text => { // for each failed check that has none
+        for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) if (!await why.inputValue()) await why.fill(text);
+        while (await dialog.getByRole("button", {name: "Override…"}).count()) { await dialog.getByRole("button", {name: "Override…"}).first().click(); await dialog.getByRole("textbox", {name: /^Reason for/}).fill(text); await dialog.getByRole("button", {name: "Override", exact: true}).click(); }
       };
       const outcome = async () => { await status.getByText(/^Released |changed|again/).waitFor({timeout: 60000}); return status.textContent(); };
       const others = /^Not released: other problems now in Design rules \(DRC\)\. Give a reason again\.$/;
       for (const [i, [what, act, answer]] of [["an edit", () => D.track(), /^The design changed/], ["an undo", () => WaffleNavHost.act("undo"), /^The design changed/],
-        ["an enclosure that arrives", () => D.lid(0), others], ["as many other problems", () => D.lid(1), others]].entries()) {
+        ["an enclosure that arrives", () => D.lid(0), others], ["as many other problems", () => D.lid(1), others]].filter(([what]) => !again || /arrives/.test(what)).entries()) {
         if (what === "an undo") await page.evaluate(() => D.track());
         const was = await checked(i > 0); assert.equal(await page.evaluate(() => D.poured()), false);
         await page.evaluate(() => { D.slow = 1000; }); await press(dialog, go); await status.getByText(/^Filling copper pours/).waitFor({timeout: 30000});
@@ -299,8 +302,17 @@ require("../support/async-suite.cjs")(async () => {
           if (which === "Board revisions") assert.equal(await dialog.getByRole("textbox", {name: /^Reason to release despite Design rules/}).inputValue(), "");
           else assert.equal(await dialog.getByRole("button", {name: "Override…"}).count(), 1);
         }
+        if (again) {
+          await reasons("Seen again"); await press(dialog, go);
+          const said = await outcome(); assert.match(said, /^Released /, which + " with the reason given again: " + said);
+          const {overrides, gate} = await page.evaluate(() => { const p = WaffleNavHost.project(), r = p.releases.at(-1); return {overrides: p.revisions?.[0]?.overrides ?? r.overrides, gate: (p.revisions?.[0]?.checks ?? r.gates).find(c => (c.id ?? c.check) === "drc").summary}; });
+          assert.ok(gate.startsWith(await drc() + " violation") && !gate.startsWith(was + " "), gate + ", was " + was);
+          assert.deepEqual(["drc", "erc"].map(id => overrides.find(o => o.check === id).reason), ["Seen again", "Bench board"]);
+          continue;
+        }
         assert.equal(await page.evaluate(() => { for (let n = 0; n < 4 && D.poured(); n++) WaffleNavHost.act("undo"); return D.poured(); }), false, "never poured again");
       }
+      if (again) { assert.deepEqual(errors, []); await page.close(); continue; }
       await checked(true);
       const before = await stamp(); await press(dialog, go);
       const said = await outcome(); assert.match(said, /^Released /, which + " with pours that are due: " + said);

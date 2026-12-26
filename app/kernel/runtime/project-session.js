@@ -164,12 +164,12 @@ globalThis.WaffleProjectSession = (() => {
   }
 
   // The design as a run began with it: current() until anything else edits it. own(edit): an edit that the run itself
-  // makes moves the mark along, unless another came before it.
+  // makes moves the mark along, unless another came before it, or during it (what hears an edit can make one).
   function mark(host) {
     let unmoved = capture(host, {revision: true});
     return {current: () => unmoved(), own(edit) {
-      const held = unmoved(), out = edit();
-      if (held) unmoved = capture(host, {revision: true});
+      const held = unmoved(), before = authoredRevision(host), out = edit();
+      if (held && authoredRevision(host) === before + 1) unmoved = capture(host, {revision: true});
       return out;
     }};
   }
