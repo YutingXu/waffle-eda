@@ -252,8 +252,11 @@ for(const name of ["main","Main"]){
   p.documents.push(other);d.panel.cells={"0,1":{board:"b2",rotation:180}};
   const G=P.layout(p,d);
   assert.deepEqual(G.instances.map(i=>i.board.name),["Sensor board","Small"]);assert.equal(G.instances[1].rotation,180);
-  assert.equal(G.fiducials.length,3);assert.equal(G.texts[0].angle,-90,"text runs along vertical rails");
-  assert.match(G.texts[0].value,/Sensor board \+ Small/);
+  assert.equal(G.fiducials.length,3);assert.equal(G.texts.length,0,"the text is longer than this rail");
+  const tall=P.layout(p,{...d,panel:{...d.panel,rows:4}}),[text]=tall.texts;
+  assert.equal(text.angle,-90,"text runs along vertical rails");assert.match(text.value,/Sensor board \+ Small/);
+  const ink=A.bounds(WafflePCBText.strokeText(text.value,text.at,text.angle,text.size).strokes.flat());
+  assert.ok(ink[0]>0&&ink[2]<5&&ink[1]>9&&ink[3]<tall.H-9,"the text lies on the rail, clear of the fiducials: "+ink);
   const r=P.build(p,d,{date});for(const f of r.files.filter(f=>f.kind==="gerber"))assert.deepEqual(gerberCheck(f.content).issues,[],f.name);
   // Mechanical 15 is footprint artwork on both boards. Selecting its film includes both copies.
   assert.ok(r.model.optInMechanical.has("Mechanical 15"));
@@ -402,6 +405,11 @@ for(const name of ["main","Main"]){
   const vcut=r.files.find(f=>/%TF\.FileFunction,Vcut\*%/.test(f.content||""));
   assert.ok(vcut&&!/\.GM2$/.test(vcut.name),vcut?.name);
   assert.ok(r.warnings.some(w=>/V-score lines are on Mechanical \d+ \(GM\d+/.test(w)));
+  // The description, the drawing, the notes and the canvas name the layer the lines are really on.
+  const ext=vcut.name.match(/GM\d+$/)[0],where=text=>[...text.matchAll(/GM\d+/g)].map(m=>m[0]);
+  for(const re of [/-Panel\.txt$/,/-Panel-Drawing\.svg$/])assert.deepEqual([...new Set(where(file(r,re).content))],[ext],re.source);
+  assert.equal(P.layout(p,d).vcut.ext,ext);
+  assert.ok(P.flatten(p,d).doc.items.some(i=>i.layer==="Mechanical "+ext.slice(2)));
 }
 // M1: a board with another copper stack is an error and the panel is not built.
 {
@@ -506,6 +514,62 @@ for(const name of ["main","Main"]){
     }
   }
 }
+// ---- the outline of a board, its tabs and what stands on the rails ----
+// A plain board for one test: a closed outline and the items given.
+function plain(outline,items=[],options={},prepare){
+  const p=A.project("Plain"),b=A.sheet("pcb","Plain");p.documents=[b];b.outline=outline;b.items.push(...items);prepare?.(b);
+  const d=P.create(p,{board:b.id,...options});p.documents.push(d);return {p,b,d};
+}
+const boxOf=(w,h)=>[[0,0],[w,0],[w,h],[0,h]];
+const errorsOf=G=>G.errors.map(e=>e.code);
+{
+  // V-score: corners come out square, which is said; a notch as small as the corners is refused.
+  const arcs=(w,h,r)=>[[r,r,180],[w-r,r,270],[w-r,h-r,0],[r,h-r,90]].flatMap(([x,y,a])=>Array.from({length:9},(_,i)=>{const t=(a+i*90/8)*Math.PI/180;return [x+r*Math.cos(t),y+r*Math.sin(t)];}));
+  const score={rows:1,cols:2,separation:"vscore"},of=outline=>{const {p,d}=plain(outline,[],score);return P.layout(p,d);};
+  const round=of(arcs(100,100,1.05));
+  assert.deepEqual(errorsOf(round),[]);assert.ok(round.warnings.some(w=>/corners come out square/.test(w)),round.warnings.join());
+  assert.ok(!of(boxOf(100,100)).warnings.some(w=>/corners/.test(w)));
+  assert.deepEqual(errorsOf(of([[0,0],[100,0],[100,40],[99,40],[99,40.9],[100,40.9],[100,100],[0,100]])),["vscore-shape"],"a notch is not a corner");
+}
+{
+  // A tab over a step in the outline would fill the recess beside it, welded along a side without holes.
+  const step=[[0,0],[20,0],[20,8],[40,8],[40,30],[0,30]],{p,d}=plain(step,[],{rows:1,cols:1,tabs:{perEdge:1,width:3}});
+  const G=P.layout(p,d),x0=G.instances[0].box[0],top=G.tabs.find(t=>t.side==="top");
+  assert.ok(top.rect[2]<=x0+20+1e-6||top.rect[0]>=x0+20-1e-6,"the tab moves off the step: "+top.rect);
+  assert.ok(top.rect[2]-top.rect[0]>2.99);
+  d.panel.tabs={...d.panel.tabs,manual:{[top.key]:[.5]}};
+  const hand=P.layout(p,d);
+  assert.ok(hand.tabs.some(t=>t.key===top.key&&Math.abs(t.frac-.5)<1e-9),"a tab set by hand stays");
+  assert.ok(hand.warnings.length>G.warnings.length,"and is warned about");
+}
+{
+  // No room for the router beside a side rail.
+  const {p,d}=plain(boxOf(40,20),[],{rows:2,cols:1,spacing:0,spacingY:2,rails:{left:true,right:true,top:false,bottom:false,width:5}});
+  assert.ok(errorsOf(P.layout(p,d)).includes("route-gap-zero"));
+  assert.match(P.layout(p,d).errors.find(e=>e.code==="route-gap-zero").message,/and the rails/);
+  d.panel.spacing=2;assert.ok(!errorsOf(P.layout(p,d)).includes("route-gap-zero"));
+}
+{
+  // Tooling holes that would be off the panel stop the build.
+  const {p,d}=plain(boxOf(10,10),[],{rows:1,cols:1,tooling:{enabled:true,diameter:2,inset:15}});
+  assert.ok(errorsOf(P.layout(p,d)).includes("rail-features"));assert.throws(()=>P.build(p,d,{date}));
+}
+{
+  // Arcs of the outline are arcs in the panel's profile, and an island in a cutout has a contour of its own.
+  const S=WaffleBoardShape,ring=q=>q.map((a,i)=>S.line(a,q[(i+1)%q.length]));
+  const contour=[S.line([0,0],[40,0]),S.line([40,0],[40,20]),{kind:"arc",c:[30,20],r:10,start:0,end:270,ccw:false,a:[40,20],b:[30,30]},S.line([30,30],[0,30]),S.line([0,30],[0,0])];
+  const cutin=ring([[10,6],[25,6],[25,18],[10,18],[10,6],[14,9],[14,14],[20,14],[20,9],[14,9]]);
+  const {p,b,d}=plain(S.flattenContour(contour),[],{rows:1,cols:2,tabs:{perEdge:1}},b=>{
+    b.boardShape={version:1,contour,cutouts:[cutin],cutoutRegions:{0:{version:1,contour:ring([[10,6],[25,6],[25,18],[10,18]]),cutouts:[ring([[14,9],[20,9],[20,14],[14,14]])],sig:S.signature(S.flattenContour(cutin))}},sig:S.signature(b.outline)};
+  });
+  assert.ok(S.fresh(b));
+  const arcs=t=>t.split("\n").filter(l=>/I-?\d+J-?\d+D01/.test(l)).length,contours=t=>t.split("\n").filter(l=>/D02\*/.test(l)).length;
+  const board=file(F.build(p,b.id,{date}),/\.GM1$/).content,gm1=file(P.build(p,d,{date}),/\.GM1$/).content;
+  assert.deepEqual([arcs(board),contours(board)],[1,3]);
+  assert.equal(arcs(gm1),2,"the arc of each board is an arc of the panel");
+  const traced=P.layout(p,d).profile;assert.equal(contours(gm1),traced.outer.length+traced.holes.length+4,"each void and each island is a contour of its own");
+  assert.deepEqual(gerberCheck(gm1).issues,[]);
+}
 // ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
 {
   const node=()=>({children:[],append(...c){this.children.push(...c);},replaceChildren(){this.children=[];},dataset:{},classList:{add(){}}});
@@ -543,6 +607,11 @@ for(const name of ["main","Main"]){
     assert.deepEqual([checks,codes()],[11,"bite-copper"],"with the engine loaded, at the same revision, the check runs again and finds the pour at the bites");
     inspect();assert.equal(checks,11,"and that check is kept");
     board.items=items;
+    // An emptied cell keeps its place and can be picked there, also where its whole column is empty.
+    for(const cells of [{"0,1":{skip:true}},{"0,1":{skip:true},"1,1":{skip:true},"2,1":{skip:true}}]){
+      const G=P.layout(p,{...d,panel:{...d.panel,cells}}),[x0,y0,x1,y1]=G.empty.find(e=>e.row===0).box,hit=WafflePanelUI.hitAt(G,[(x0+x1)/2,(y0+y1)/2],.3);
+      assert.deepEqual([hit?.kind,hit?.inst.row,hit?.inst.col],["cell",0,1]);assert.ok(x1-x0>=4);
+    }
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
 }
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");

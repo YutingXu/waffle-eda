@@ -20,6 +20,9 @@
 .panel-preview .pv-board {cursor:default;outline:none}
 .panel-preview .pv-board:hover path,.panel-preview .pv-board:focus-visible path {fill-opacity:.95}
 .panel-preview .pv-board.is-selected path {stroke:var(--accent);stroke-width:.6;fill-opacity:.95}
+.panel-preview .pv-board.is-empty path {fill-opacity:.12;stroke:color-mix(in srgb,var(--canvas-bg) 45%,var(--on-primary));stroke-dasharray:1.2 .8}
+.panel-preview .pv-board.is-empty:hover path,.panel-preview .pv-board.is-empty:focus-visible path {fill-opacity:.3}
+.panel-preview .pv-board.is-empty.is-selected path {stroke:var(--accent)}
 .panel-preview .pv-bite circle {fill:var(--canvas-bg)}
 .panel-preview .pv-tool {fill:var(--canvas-bg);stroke:color-mix(in srgb,var(--canvas-bg) 45%,var(--on-primary));stroke-width:.25}
 .panel-preview .pv-fid {fill:none;stroke:var(--accent);stroke-width:.3}

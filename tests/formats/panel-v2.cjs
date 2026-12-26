@@ -328,6 +328,18 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
   const r = P.headless(p, {op: "report", date: date.toISOString()});
   assert.equal(r.exists, true); assert.equal(r.board, b.name); assert.ok(Array.isArray(r.check));
   assert.throws(() => P.headless(p, {op: "setup", preset: "nope"}), /Unknown panel preset/);
+  // Cells go out as they come in, and one that is not on the panel is refused with the project left as it was.
+  const flipped = P.headless(p, {op: "setup", params: {rows: 2, cols: 3, cells: {"1,2": {mirror: true}}}});
+  assert.deepEqual(flipped.cells, {"1,2": {mirror: true}});
+  assert.deepEqual(P.headless(p, {op: "setup", params: {cells: flipped.cells}}).cells, flipped.cells);
+  const kept = JSON.stringify(p);
+  for (const cells of [{"9,9": {skip: true}}, {"0,0": {skip: true}}]) assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4, cells}}), /cell/i);
+  assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4}, fill: [5, 5]}), /Not even one board/);
+  assert.equal(JSON.stringify(p), kept, "a refused setup changes nothing");
+  assert.equal(P.normalize({board: b.id, rows: null, tabs: {width: null}}).tabs.width, P.DEFAULTS.tabs.width, "null is not zero");
+  // A preset sets the separation of every gap.
+  const mixed = {...P.normalize({board: b.id, rows: 2, cols: 2, cuts: {"y:0": "vscore"}})};
+  assert.ok(mixed.cuts["y:0"]); assert.deepEqual(P.applyPreset(mixed, "frame-mousebite").cuts || {}, {});
   A.validate(JSON.parse(JSON.stringify(p)));
 }
 // The two lazy loads must keep their initiating document, including when the next project is a copy.

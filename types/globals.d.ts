@@ -1082,6 +1082,7 @@ declare var WafflePalettePersonal: WaffleGen<"WafflePalettePersonal">; // app/pa
 declare var WafflePaletteView: WaffleGen<"WafflePaletteView">; // app/palette-view.js
 declare var WafflePaletteWords: WaffleGen<"WafflePaletteWords">; // app/palette-words.js
 declare var WafflePanel: WaffleGen<"WafflePanel">; // app/panel.js
+declare var WafflePanelGeometry: WaffleGen<"WafflePanelGeometry">; // app/packages/panelize/panel-geometry.js
 declare var WafflePanelUI: WaffleGen<"WafflePanelUI">; // app/panel-ui.js
 declare var WaffleParallelSegment: WaffleGen<"WaffleParallelSegment">; // app/parallel-segment.js
 declare var WafflePartInspector: WaffleGen<"WafflePartInspector">; // app/part-inspector.js
