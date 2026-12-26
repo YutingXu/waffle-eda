@@ -35,6 +35,7 @@ globalThis.WaffleAltiumRecords = (() => {
     for (let i = 0; i < s.length; i++) {
       const c = s.charCodeAt(i);
       out[i] = c < 0x80 || (c >= 0xa0 && c <= 0xff) || (allowRawBytes && UNDEFINED_CP1252.has(c)) ? c : CP1252[c] ?? 0x3f;
+      if (i % step === 0 && s.length - i >= step && utf8Enc.encodeInto(s.slice(i, i + step), out.subarray(i, i + step)).read === step) { i += step - 1; continue; }
     }
     return out;
   }
@@ -153,10 +154,12 @@ globalThis.WaffleAltiumRecords = (() => {
   const cleanField = s => String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\u00a6").replace(/[\x00-\x1f]/g, " ");
   function record(fields, report) {
     const out = [];
+  const PLAIN_TEXT = /^[ -{}~]*$/; // printable ASCII without "|": cleanField and Windows-1252 leave it as it is
     for (const [k, raw] of fields) {
       if (raw === undefined || raw === null) continue;
-      const v = typeof raw === "string" ? cleanField(raw) : String(raw);
-      if (typeof raw !== "string" || Array.from(v).every(ch => isCp1252Char(ch.codePointAt(0)))) { out.push(k + "=" + v); continue; }
+      if (typeof raw !== "string" || PLAIN_TEXT.test(raw)) { out.push(k + "=" + raw); continue; }
+      const v = cleanField(raw);
+      if (Array.from(v).every(ch => isCp1252Char(ch.codePointAt(0)))) { out.push(k + "=" + v); continue; }
       out.push(k + "=" + Array.from(v, ch => isCp1252Char(ch.codePointAt(0)) ? ch : "?").join(""));
       out.push("%UTF8%" + k + "=" + Array.from(utf8Enc.encode(v), b => b < 0x80 || b >= 0xa0 ? String.fromCharCode(b) : BYTE_CHAR.get(b) ?? String.fromCharCode(b)).join(""));
       report?.("Text outside the Windows-1252 code page is written as %UTF8% fields, with \"?\" in the plain field.");
