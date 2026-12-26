@@ -1,0 +1,5 @@
+{
+  "commands": [
+    {"command": "pdn-analysis", "title": "PDN analyser (DC voltage drop, current density)…", "category": "Tools", "when": "pcb", "short": "PDN analyser", "order": 770}
+  ]
+}

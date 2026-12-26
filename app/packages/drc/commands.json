@@ -1,0 +1,17 @@
+{
+  "commands": [
+    {"command": "drc-online", "title": "Online DRC", "category": "Tools", "when": "pcb", "order": 3050},
+    {"command": "drc-check-net", "title": "Run DRC on net", "category": "Tools", "when": "pcb", "needs": "checkNet"},
+    {"command": "drc-clear", "title": "Clear DRC markers", "category": "Tools", "when": "pcb"},
+    {"command": "drc-next", "title": "Next violation", "category": "Tools", "short": "Next violation"},
+    {"command": "drc-prev", "title": "Previous violation", "category": "Tools", "short": "Previous violation"},
+    {"command": "rules", "title": "Design rules…", "category": "Design", "short": "Design rules", "order": 3360},
+    {"command": "drc", "title": "Design rule check…", "category": "Tools", "order": 3380}
+  ],
+  "keybindings": [
+    {"command": "rules", "key": "D R", "label": "Design rules", "order": 560},
+    {"command": "drc", "key": "T D", "label": "Design rule check", "shared": "tools", "order": 640},
+    {"command": "drc-next", "key": "F8", "order": 1240},
+    {"command": "drc-prev", "key": "Shift+F8"}
+  ]
+}

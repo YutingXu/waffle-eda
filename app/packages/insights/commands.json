@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {"command": "insights-panel", "title": "List design insights", "category": "Tools", "order": 3100},
+    {"command": "insights-next", "title": "Next design insight", "category": "Tools", "short": "Next insight"},
+    {"command": "insights-prev", "title": "Previous design insight", "category": "Tools", "short": "Previous insight"},
+    {"command": "insights-markers", "title": "Show design insights", "category": "View"}
+  ],
+  "keybindings": [
+    {"command": "insights-next", "key": "Alt+F8", "order": 1260},
+    {"command": "insights-next", "key": "Mod+F8", "was": ""},
+    {"command": "insights-prev", "key": "Shift+Alt+F8"},
+    {"command": "insights-prev", "key": "Mod+Shift+F8", "was": ""}
+  ]
+}

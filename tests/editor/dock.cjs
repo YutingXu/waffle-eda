@@ -133,9 +133,8 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   const lazy = read("app/lazy.js");
   assert.ok(lazy.includes("WaffleToolSurface:") && lazy.includes("WaffleToolWindow:"), "lazy.js registers WaffleToolSurface and WaffleToolWindow");
   assert.ok(read("app/shell/workbench/shell.js").includes("openTool"), "shell.js exposes openTool");
-  const km = read("app/shell/commands-keymap/keymap.js");
-  assert.ok(km.includes('["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"]'));
-  assert.ok(!/\["F6","focus-pane-other"\]/.test(km), "F6 cycles parts (panes included), not only panes");
+  const {keybindings} = JSON.parse(read("app/shell/commands-keymap/commands.json")), keyed = key => keybindings.filter(row => row.key === key).map(row => row.command);
+  assert.deepEqual(["F6", "Shift+F6", "Mod+K Z"].map(keyed), [["focus-part-next"], ["focus-part-prev"], ["zen-mode"]], "F6 cycles parts (panes included), not only panes");
   const dock = read("app/shell/workbench/dock.js");
   assert.ok(dock.includes('"general.layoutByKind"') && read("app/shell/prefs-theme-i18n/prefs.js").includes('"general.layoutByKind": ["shell/workbench/dock.js"]'), "Preferences reader for the auto switch");
   for (const a of ["move-panel", "zen-mode", "layout-save", "focus-part-next"]) assert.ok(read("mcp/commands.py").includes('"' + a + '": I(VIEW)'), "headless coverage: " + a);

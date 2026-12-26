@@ -1,0 +1,22 @@
+{
+  "commands": [
+    {"command": "plan-power-planes", "title": "Plan power planes…", "category": "Tools", "when": "pcb", "short": "Power planes", "order": 760},
+    {"command": "pour-manager", "title": "Polygon pour manager (pours panel)", "category": "Design", "when": "pcb", "short": "Pours", "order": 790},
+    {"command": "polygon-pour", "title": "Place polygon pour…", "category": "Place", "when": "pcb", "short": "Polygon pour", "order": 1310},
+    {"command": "pcb-pour-cutout", "title": "Place polygon pour cutout", "category": "Place", "when": "pcb", "short": "Pour cutout"},
+    {"command": "repour", "title": "Repour all polygons", "category": "Tools", "when": "pcb", "short": "Repour all", "edits": "document", "order": 3390},
+    {"command": "repour-selected", "title": "Repour selected polygons", "category": "Tools", "when": "pcb", "short": "Repour selected", "needs": "pour"},
+    {"command": "polygon-slice", "title": "Slice polygon pour", "category": "Tools", "when": "pcb", "short": "Slice polygon"},
+    {"command": "polygon-combine", "title": "Combine selected polygons", "category": "Tools", "when": "pcb", "short": "Combine polygons", "edits": "selection", "needs": "samePours"},
+    {"command": "polygon-subtract", "title": "Subtract polygons from selected", "category": "Tools", "when": "pcb", "short": "Subtract polygons", "edits": "document", "needs": "pour"}
+  ],
+  "keybindings": [
+    {"command": "polygon-pour", "key": "P G", "when": "pcb", "shared": "place", "order": 100},
+    {"command": "repour", "key": "T G A", "when": "pcb", "shared": "tune", "order": 590},
+    {"command": "pour-manager", "key": "T G M", "when": "pcb", "label": "Polygon manager", "shared": "tools", "order": 670},
+    {"command": "pcb-pour-cutout", "key": "P Y", "when": "pcb", "label": "Polygon pour cutout", "order": 3790},
+    {"command": "polygon-slice", "key": "T G S", "when": "pcb"},
+    {"command": "polygon-combine", "key": "T G C", "when": "pcb"},
+    {"command": "polygon-subtract", "key": "T G U", "when": "pcb"}
+  ]
+}

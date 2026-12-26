@@ -388,7 +388,7 @@ KM.setPreset("altium");
     ["Mod+B",pcb,"toggle-left"],["Mod+Alt+B",sch,"toggle-right"],["Mod+J",pcb,"messages"],["Mod+K Mod+S",pcb,"keyboard-shortcuts"],["Mod+K Mod+T",sch,"theme-picker"],
     ["Mod+K Z",pcb,"zen-mode"],["Mod+Shift+O",pcb,"goto-object"],["Mod+Shift+E",sch,"focus-projects"],["Mod+Shift+X",pcb,"focus-extensions"],["Mod+Shift+F",pcb,"find-replace"],
     ["Ctrl+Tab",pcb,"doc-next"],["Ctrl+Shift+Tab",sch,"doc-prev"],["Mod+Alt+Right",pcb,"doc-next"],["Mod+F4",pcb,"close-document"],["F2",sel,"rename-object"],
-    ["Mod+=",sch,"zoom-in"],["Mod+-",pcb,"zoom-out"],["Mod+0",pcb,"fit-document"],["Mod+N",sch,"new"],["Ctrl+`",pcb,"toggle-console"],["Mod+?",pcb,"cheatsheet"],["Mod+Shift+/",sch,"cheatsheet"],
+    ["Mod+=",sch,"zoom-in"],["Mod+-",pcb,"zoom-out"],[KM.documentFitBinding[0],pcb,"fit-document"],["Mod+N",sch,"new"],["Ctrl+`",pcb,"toggle-console"],["Mod+?",pcb,"cheatsheet"],["Mod+Shift+/",sch,"cheatsheet"],
     ["Mod+1",sel,"selmem-store-1"],["Mod+9",sel,"selmem-store-9"]])assert.equal(KM.resolve(k,s),id,"default: "+k);
   assert.equal(KM.resolve("F2",{...pcb,tool:"place",interactive:true}),null,"F2 is free while placing");
   // The VS Code-like preset takes VS Code meanings everywhere.

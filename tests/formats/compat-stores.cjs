@@ -49,7 +49,7 @@ function load(files, extra = {}) {
 
 // ---- settings bundle: File › Export Settings… (atrium-settings 1), and a newer one ------------------------
 {
-  const local = storage(), ctx = load(["theme.js", "keymap.js", "prefs.js"], {localStorage: local}), P = ctx.WafflePrefs;
+  const local = storage(), ctx = load(["theme.js", "command-rows.js", "keymap.js", "prefs.js"], {localStorage: local}), P = ctx.WafflePrefs;
   const r = P.importSettings(fixture("settings-v1.atrium-settings.json"));
   assert.ok(r.applied.includes("preferences") && r.applied.includes("appearance") && r.applied.includes("key map"), JSON.stringify(r));
   assert.equal(P.get("general.units"), "mil"); assert.equal(P.get("pcb.smartGuides"), false);
@@ -65,7 +65,7 @@ function load(files, extra = {}) {
 
 // ---- key maps: *.waffle-keys version 1, and an older file with no format or version -----------------------
 {
-  const {WaffleKeymap: K} = load(["theme.js", "keymap.js"], {localStorage: storage()});
+  const {WaffleKeymap: K} = load(["theme.js", "command-rows.js", "keymap.js"], {localStorage: storage()});
   same(K.importJSON(fixture("keymap-v1.atrium-keys")), []);
   const out = JSON.parse(K.exportJSON());
   assert.equal(out.format, "atrium-keys"); assert.equal(out.version, 1);
@@ -77,7 +77,7 @@ function load(files, extra = {}) {
 // A rejected binding must leave the preset in effect across import and reload.
 {
   const local = storage(), state = {kind: "schematic", canvas: true, tool: "select"};
-  const fresh = () => load(["theme.js", "keymap.js"], {localStorage: local}).WaffleKeymap;
+  const fresh = () => load(["theme.js", "command-rows.js", "keymap.js"], {localStorage: local}).WaffleKeymap;
   const keymap = fresh(), importKeys = save => keymap.importJSON({format: "atrium-keys", version: 1, bindings: {save}});
   const stored = () => JSON.parse(local.getItem("atrium-keymap-v1")).bindings;
   same(importKeys(["Ctrl+NotAKey"]), ["save: Unknown key “NotAKey”."]);

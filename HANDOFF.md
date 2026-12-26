@@ -6,6 +6,8 @@ Waffle's editor runs in a platform web view. The native hosts provide windows, f
 
 Write editor modules as plain JavaScript. Modules that register a global use a strict-mode IIFE. Keep startup work in `app/index.html` small and load optional modules through `app/lazy.js` when a command or view first needs them. The eager JavaScript budget is 1,050 KB.
 
+A command and its default keys stand in the `commands.json` of the package that owns them; the shell's own are in `app/shell/commands-keymap/commands.json`. After a change there, run `python3 scripts/command_rows.py` and commit `command-rows.js` with it.
+
 Use the [UI library](docs/ui-library.md) for controls, panels and dialogs. The [design notes](docs/design/) describe rendering, connectivity, rules and other subsystems.
 
 The macOS, Linux and Windows hosts live in `native/`. Their navigation policy allows the app in the main frame and the extension sandbox in a subframe. Preserve those boundaries and route writes through the existing edit and permission checks. See [Extensions](docs/extensions.md) and [MCP and CLI](docs/mcp-and-cli.md).

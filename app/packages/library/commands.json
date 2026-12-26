@@ -1,0 +1,26 @@
+{
+  "commands": [
+    {"command": "symbol-wizard", "title": "Symbol wizard (from a pin table)…", "category": "Tools", "short": "Symbol wizard", "order": 720},
+    {"command": "swap-components", "title": "Swap selected components", "category": "Edit", "short": "Swap components", "edits": "selection", "needs": "parts", "order": 850},
+    {"command": "swap-components-origin", "title": "Swap selected components by origin", "category": "Edit", "short": "Swap by origin", "edits": "selection", "needs": "parts"},
+    {"command": "swap-variant", "title": "Cycle footprint variant", "category": "Edit", "short": "Next footprint variant", "edits": "selection", "needs": "part"},
+    {"command": "swap-variant-back", "title": "Cycle footprint variant backwards", "category": "Edit", "short": "Previous footprint variant", "edits": "selection", "needs": "part"},
+    {"command": "swap-variant-pick", "title": "Change footprint…", "category": "Edit", "short": "Footprint variant", "edits": "selection", "needs": "part"},
+    {"command": "swap-library", "title": "Replace with library part…", "category": "Edit", "short": "Library part", "edits": "selection", "needs": "part"},
+    {"command": "library", "title": "Place component", "category": "Place", "short": "Component", "order": 990},
+    {"command": "quick-place", "title": "Quick place component…", "category": "Place", "palette": "library"},
+    {"command": "library-catalogue", "title": "Component catalogue…", "category": "Place", "short": "Catalogue"},
+    {"command": "components-panel", "title": "Components panel", "category": "Window", "order": 3340},
+    {"command": "symbols", "title": "Symbol preferences…", "category": "Project", "order": 3760}
+  ],
+  "keybindings": [
+    {"command": "library", "key": "P P", "when": "schematic", "shared": "place", "order": 20},
+    {"command": "library", "key": "P C", "when": "pcb", "shared": "place", "order": 70},
+    {"command": "swap-components", "key": "T W S", "shared": "tune", "order": 600},
+    {"command": "swap-variant-pick", "key": "T W F", "shared": "tune"},
+    {"command": "swap-library", "key": "T W L", "shared": "tune"},
+    {"command": "swap-components", "key": "Mod+Alt+S", "shared": "swap", "order": 1120},
+    {"command": "swap-variant", "key": "Alt+F", "shared": "swap"},
+    {"command": "swap-variant-pick", "key": "Alt+Shift+F", "shared": "swap"}
+  ]
+}

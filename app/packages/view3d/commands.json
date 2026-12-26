@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {"command": "view-3d", "title": "3D layout mode", "category": "View", "when": "pcb", "order": 2340},
+    {"command": "view3d-top", "title": "3D: view from top", "category": "View", "when": "pcb"},
+    {"command": "view3d-bottom", "title": "3D: view from bottom", "category": "View", "when": "pcb"},
+    {"command": "view3d-flip", "title": "3D: flip board", "category": "View", "when": "pcb"}
+  ],
+  "keybindings": [
+    {"command": "view-3d", "key": "3", "when": "pcb && !routing && !tuning && !placing", "shared": "views", "order": 2000},
+    {"command": "view3d-top", "key": "0", "when": "view3d", "shared": "views"},
+    {"command": "view3d-bottom", "key": "9", "when": "view3d", "shared": "views"},
+    {"command": "view3d-flip", "key": "F", "when": "view3d", "shared": "views"}
+  ]
+}
