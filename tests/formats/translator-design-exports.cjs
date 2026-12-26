@@ -483,7 +483,7 @@ async function importOnBoard(change) {
     act(id) { eco.push([id,doc.id]); }
   });
   globalThis.WaffleIO = {pickFile:async () => file("One.csv","Net,Designator,Pin\nsolo,R1,1\n")};
-  globalThis.WaffleTranslatorClient = {async import(files,options) {
+  globalThis.WaffleTranslatorClient = {open:async f => f,async import(files,options) {
     imports.push(options.documentId);
     const result = run("netlist-csv","import",files,options);
     if (change === "translator") doc = b;

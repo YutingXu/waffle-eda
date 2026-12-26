@@ -9,34 +9,24 @@ const path = require("node:path");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const {pathToFileURL} = require("node:url");
-const {File, resolveObjectURL} = require("node:buffer");
+const {File} = require("node:buffer");
 const {Worker: NodeWorker} = require("node:worker_threads");
 
 // LinkeDOM provides no browser workers. Run the production translator in the
-// same isolated thread used by the worker suite, with real message transfers.
+// same isolated thread used by the worker suite, with real messages.
 class ImportWorker {
-  constructor(url) {
-    const blob = resolveObjectURL(url);
-    if (blob) {
-      blob.text().then(source => this.start(source)).catch(error => this.onerror?.(error));
-    } else {
-      assert.equal(url, pathToFileURL(path.join(__dirname, "../../app/packages/translator-worker/import-worker.js")).href);
-      this.start();
-    }
-  }
-  start(source) {
-    if (this.stopped) return;
+  constructor(source) {
     const thread = this.thread = new NodeWorker(require.resolve("../workers/import-worker.cjs"), {workerData: {source}});
     thread.on("message", data => { if (!this.stopped) this.onmessage?.({data}); });
     thread.on("error", error => { if (!this.stopped) this.onerror?.(error); });
     thread.on("messageerror", () => { if (!this.stopped) this.onmessageerror?.(); });
     thread.on("exit", status => { if (!this.stopped) this.onerror?.(Error("Translator worker exited (" + status + ").")); });
-    // The client owns startup and request timers. An idle page worker may exit
+    // The job host owns startup and request timers. An idle page worker may exit
     // with the test process when there are no requests left.
     thread.unref();
   }
-  postMessage(message, transfers) { this.thread.postMessage(message, transfers); }
-  terminate() { this.stopped = true; this.thread?.terminate(); }
+  postMessage(message) { this.thread.postMessage(message); }
+  terminate() { this.stopped = true; this.thread.terminate(); }
 }
 
 function option(name, optionalValue=false) {
@@ -191,9 +181,10 @@ async function setup({demo=true,coldScripts=[]}={}) {
     loaded.add(src);
     const file=path.join(app,src);
     if(src==="shared/encoding-crypto/vendor/cfb.min.js")globalThis.CFB=require(file);
-    // Supply this capability only to the translator. Other modules keep their
+    // Supply this capability only to the job host's translator. Other modules keep their
     // existing LinkeDOM host environment.
-    else if(src==="packages/translator-worker/import-worker-client.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["Worker"],{filename:file})(ImportWorker);
+    else if(src==="shell/loader-workers/job-host.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["WaffleWorkerPool"],{filename:file})({
+      blobWorker(source){if(source===globalThis.WaffleImportWorkerSource)return new ImportWorker(source);},script(){}});
     else vm.runInThisContext(fs.readFileSync(file,"utf8"),{filename:file});
   };
   // LinkeDOM parses the page but does not execute its scripts or emit normal loading events.
