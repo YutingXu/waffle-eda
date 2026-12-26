@@ -415,5 +415,5 @@ async function extensionDialogs(browser) {
 }
 
 if (require.main === module)
-  require("../support/standalone-chromium.cjs")({channel:"chrome"}, extensionDialogs, error => { console.error(error); process.exitCode = 1; });
+  require("../support/standalone-chromium.cjs")(() => process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}, extensionDialogs, error => { console.error(error); process.exitCode = 1; });
 module.exports = extensionDialogs;
