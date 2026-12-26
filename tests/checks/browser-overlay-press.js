@@ -171,7 +171,8 @@ module.exports = async function overlayPress(browser) {
       await attempt("a press of the selected object whose release is lost, then a click elsewhere", true, async s => {
         const mouse = (type, [x, y], more) => cdp.send("Input.dispatchMouseEvent", {type, x, y, button: "left", ...more});
         await pick(s.id); await wait(page, 520);
-        await mouse("mousePressed", s.at, {buttons: 1, clickCount: 1}); await mouse("mouseMoved", [s.at[0] + 2, s.at[1] + 2], {button: "none", buttons: 0});
+        // (Without a pause the canvas has not got the pointer yet, and the page hears of no lost capture.)
+        await Promise.all([mouse("mousePressed", s.at, {buttons: 1, clickCount: 1}), mouse("mouseMoved", [s.at[0] + 2, s.at[1] + 2], {button: "none", buttons: 0})]);
         await mouse("mousePressed", nowhere, {buttons: 1, clickCount: 1}); await mouse("mouseReleased", nowhere, {buttons: 0, clickCount: 1});
       }, {opened: false, moved: false});
       await attempt("a drag of the selected object", true, async s => { await pick(s.id); await drag(s.at); }, {opened: false, moved: true});
