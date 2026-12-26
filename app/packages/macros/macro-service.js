@@ -385,7 +385,7 @@ globalThis.WaffleMacros = (() => {
             const result = receipt.result;
             if (result.status === "failed") {host.info(result.steps.at(-1).message); return;}
             if (result.selected && !await reveal(host, result)) return;
-            host.info(macro.name + " · " + result.changes + " changes");
+            host.info(macro.name + " · " + result.changes + (result.changes === 1 ? " change" : " changes"));
           } catch (error) {host.info(error.message);}
         }});
       keys.set(id, {handle, macro});
