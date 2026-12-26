@@ -192,8 +192,8 @@ globalThis.WaffleTranslatorExports = (() => {
     countWritten(fidelity,doc,emitted.counts,format);
     observer.flush(doc,defs);
   }
-  function kicadDocument(p, doc, fidelity, defs, observer) {
-    const r = doc.kind === "pcb" ? WaffleKiCad.exportBoard(p,doc,observer) : WaffleKiCadSchematic.exportSheet(p,doc,observer);
+  function kicadDocument(p, doc, fidelity, defs, observer, plan) {
+    const r = doc.kind === "pcb" ? WaffleKiCad.exportBoard(p,doc,observer) : WaffleKiCadSchematic.exportSheet(p,doc,observer,undefined,undefined,plan);
     pageSource(fidelity,doc,r.page);
     completedDocument(observer,r,doc,fidelity,"KiCad",defs);
     const companions = r.files || [], omitted = observer.primaryOnly ? companions : [];
@@ -274,10 +274,10 @@ globalThis.WaffleTranslatorExports = (() => {
       observer.primaryOnly = options.primaryOnly === true;
       if (scope === "documents") observer.fileStem = documentStems(docs);
       if (!docs.length) throw Error("This project has no schematic or PCB documents.");
-      const files = [], outputs = [], diagnostics = new Set();
+      const files = [], outputs = [], diagnostics = new Set(), plan = docs.some(d => d.kind === "schematic") ? WaffleKiCadSchematic.exportPlan(p) : null;
       let details;
       for (const d of docs) {
-        const r = kicadDocument(p,d,fidelity,defs,observer);
+        const r = kicadDocument(p,d,fidelity,defs,observer,plan);
         files.push(...r.files); outputs.push(...r.outputs);
         for (const m of r.details.diagnostics) diagnostics.add(m);
         if (scope === "document" || singlePrimary) details = r.details;

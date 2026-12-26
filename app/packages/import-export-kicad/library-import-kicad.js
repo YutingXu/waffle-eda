@@ -252,9 +252,8 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   // ------------------------------------------------------------------ pairing
   const geometry = fp => JSON.stringify((fp?.pads || []).map(({net, kicadSourceId, ...pad}) => JSON.stringify(pad)).sort());
   const P = () => globalThis.WaffleLibraryPairing;
-  // A KiCad filter: "*" is any text, "?" one character, in any letter case. Time grows with the two lengths only.
-  function globMatch(pattern, text) {
-    const p = pattern.toLowerCase(), s = text.toLowerCase();
+  // A KiCad filter: "*" is any text, "?" one character. Time grows with the two lengths only.
+  function globMatch(p, s) {
     let i = 0, j = 0, star = -1, from = 0;
     while (j < s.length) {
       if (p[i] === "*") { star = i++; from = j; }
@@ -262,7 +261,8 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       else if (star >= 0) { i = star + 1; j = ++from; }
       else return false;
     }
-    return /^\**$/.test(p.slice(i));
+    while (p[i] === "*") i++;
+    return i === p.length;
   }
   // Which footprints belong to a symbol, for chosen files (join) and library folders (library-sources.js):
   //   1. the footprint its Footprint field names as "Library:Name"; a footprint read without a library, or a
@@ -278,18 +278,19 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const upper = v => String(v || "").toUpperCase(), padKey = list => JSON.stringify([...new Set(list.map(String).filter(Boolean))].sort());
     const push = (map, key, f) => { if (!map.has(key)) map.set(key, []); map.get(key).push(f); };
     for (const f of footprints) {
-      if (library(f)) push(byFull, upper(library(f)) + ":" + upper(name(f)), f);
-      push(byName, upper(name(f)), f);
-      push(byPads, padKey(pads(f)), f);
+      const lib = library(f), own = name(f), key = upper(own), lower = own.toLowerCase();
+      if (lib) push(byFull, upper(lib) + ":" + key, f);
+      push(byName, key, f);
+      push(byPads, padKey(pads(f)), {f, key, name: lower, full: lib ? lib.toLowerCase() + ":" + lower : lower});
     }
     function fitting(filters, pins) {
-      const patterns = (filters || []).filter(p => p && p.length <= LIMITS.fpFilterLength).slice(0, LIMITS.fpFilters);
+      const patterns = (filters || []).filter(p => p && p.length <= LIMITS.fpFilterLength).slice(0, LIMITS.fpFilters).map(p => p.toLowerCase());
       if (!patterns.length) return [];
       const pinKey = padKey(pins), key = JSON.stringify([patterns, pinKey]);
       if (!filtered.has(key)) {
         const fits = new Map();
-        for (const f of byPads.get(pinKey) || []) if (!fits.has(upper(name(f))) &&
-          patterns.some(p => globMatch(p, p.includes(":") && library(f) ? library(f) + ":" + name(f) : name(f)))) fits.set(upper(name(f)), f);
+        for (const row of byPads.get(pinKey) || [])
+          if (!fits.has(row.key) && patterns.some(p => globMatch(p, p.includes(":") ? row.full : row.name))) fits.set(row.key, row);
         filtered.set(key, [...fits.values()]);
       }
       return filtered.get(key);
@@ -299,10 +300,10 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       let hits = lib ? byFull.get(upper(want)) || [] : [];
       if (want && !hits.length) hits = (byName.get(upper(nm)) || []).filter(f => !library(f) || !lib);
       const ambiguous = new Set(hits.map(geometry)).size > 1;
-      let chosen = ambiguous ? null : hits.at(-1) || null, alternates = chosen || !want ? fitting(fpFilters, pins) : [];
-      if (chosen) alternates = alternates.filter(f => upper(name(f)) !== upper(name(chosen)));
-      const broad = alternates.length > LIMITS.fpFilterMatches ? alternates.length : 0, byFilter = !chosen && !broad && alternates.length > 0;
-      if (broad) alternates = [];
+      let chosen = ambiguous ? null : hits.at(-1) || null;
+      const own = chosen && upper(name(chosen)), others = chosen || !want ? fitting(fpFilters, pins).filter(row => row.key !== own) : [];
+      const broad = others.length > LIMITS.fpFilterMatches ? others.length : 0, byFilter = !chosen && !broad && others.length > 0;
+      let alternates = broad ? [] : others.map(row => row.f);
       if (byFilter) [chosen, ...alternates] = alternates;
       return {want, chosen, hits, ambiguous, byFilter, alternates, broad};
     };

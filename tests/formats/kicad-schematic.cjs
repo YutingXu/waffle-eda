@@ -124,6 +124,10 @@ try{
     cs.items.push({id:"h",kind:"wire",points:[[0,0],[5.08,0],[10.16,0]]},{id:"v",kind:"wire",points:[[5.08,-5.08],[5.08,0],[5.08,5.08]]},
       {id:"a",kind:"netlabel",x:0,y:0,text:"NET_A"},{id:"b",kind:"netlabel",x:5.08,y:-5.08,text:"NET_B"});
     assert.equal(roundTrip(cross,cs,"collinear crossing stays two nets").counts.junctions,0);
+    const conflict=()=>K.exportSheet(cross,cs).diagnostics.some(m=>/conflicting source labels/.test(m));
+    assert.equal(conflict(),false,"two labels on two nets agree");
+    cs.items.push({id:"c",kind:"netlabel",x:10.16,y:0,text:"NET_C"});
+    assert.equal(conflict(),true,"two labels on one net are reported");
     {
       // A symbol read from KiCad keeps its own Footprint field where the source board places another footprint
       // (navien: D5's symbol names PIPE-2, its footprint is PIPE-1), as Waffle's netlist and BOM read it.
@@ -138,6 +142,10 @@ try{
       ex.library.push(twin);sheet.items.find(i=>i.ref==="R2").def=twin.id;
       const out=K.exportSheet(ex,sheet),back=WaffleKiCadImport.readSheet(out.name,out.content),names=new Map(back.library.map(d=>[d.id,d.name]));
       assert.deepEqual(back.documents[0].items.filter(i=>/^R[12]$/.test(i.ref)).map(i=>i.ref+" "+names.get(i.def)).sort(),["R1 "+own.name,"R2 "+own.name],"variants keep their definition's name");
+      // One drawn as the first is that one, whatever its footprint.
+      const same={...own,id:"kicad-r-3",footprintName:"R_Third"},third={...sheet.items.find(i=>i.ref==="R1"),id:"r-third",ref:"R3",link:"r-third",def:same.id};
+      ex.library.push(same);third.x+=50.8;sheet.items.push(third);
+      assert.equal(K.exportSheet(ex,sheet).counts.librarySymbols,out.counts.librarySymbols,"definitions drawn alike share one library symbol");
     }
     {
       // A net class directive on a wire or a label (import-kicad.js netClassDirectives) is written as a KiCad

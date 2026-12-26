@@ -877,6 +877,8 @@ globalThis.WaffleRules = (() => {
       }
       return m&&m[question];
     }
+    // Whether every scope of a type reads only what a subject key holds: none reads an outline, a place or a measurement.
+    const byKey=type=>byType[type].every(r=>[r.scopePlan,r.scope2Plan].every(p=>!p||p.dependencies.every(keyRead)));
     // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
     // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
     // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
@@ -1155,7 +1157,7 @@ globalThis.WaffleRules = (() => {
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1816,7 +1818,8 @@ globalThis.WaffleRules = (() => {
   }
   const copperNet=(i,parent)=>parent&&i.kind==="pad"&&parent.pinNets&&own(parent.pinNets,i.number)?parent.pinNets[i.number]:i.net||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
-  function copperSubject(i,parent,kind,at){
+  // (outlined false: without a pour's box, for scopes that do not read it.)
+  function copperSubject(i,parent,kind,at,outlined=true){
     const net=copperNet(i,parent);
     kind=kind||(i.kind==="polygon"?"polygon":i.kind==="pad"||i.kind==="via"?i.kind:i.fill?i.fillRect?"fill":"region":i.arc?"arc":"track");
     const ck=kind==="pad"?i.drill>0?"th":"smd":kind==="polygon"?"poly":kind;
@@ -1826,8 +1829,8 @@ globalThis.WaffleRules = (() => {
     else if(kind==="via")Object.assign(o,{drill:i.drill||0,diameter:i.diameter});
     else if(kind==="polygon"){
       o.polygon=i.name||"";
-      const points=i.points||i.outline;if(points?.length){o.box=A.bounds(points);o.at=points[0];}
-      else if(i.bounds)o.box=i.bounds;
+      const points=outlined&&(i.points||i.outline);if(points?.length){o.box=A.bounds(points);o.at=points[0];}
+      else if(outlined&&i.bounds)o.box=i.bounds;
     }
     else if(kind==="track"||kind==="arc")o.width=i.width;
     else if(i.teardrop||String(i.groupId).startsWith("teardrop:"))o.teardrop=true;
