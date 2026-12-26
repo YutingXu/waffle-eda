@@ -44,6 +44,18 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(move.open, []);
       assert.match(move.text, /^move\n/);
     }
+    { // Copper that lands is an edit of its own, and stands under the edit it was solved for, with the check it needs.
+      await run("pour", () => {
+        const H = WaffleNavHost, d = H.doc(), xs = d.outline.map(p => p[0]), ys = d.outline.map(p => p[1]), [a, b, c, e] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        const net = d.items.filter(i => i.kind === "part").flatMap(i => Object.values(i.pinNets || {})).find(Boolean);
+        const pour = WafflePolygonPour.make([[a, b], [c, b], [c, e], [a, e]], {layer: "Top", net, pourIndex: 0, removeDeadCopper: false});
+        H.edit(() => { d.items.push(pour); }, "Pour", [pour]);
+      });
+      const moved = await run("move by copper", () => { const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part"); H.edit(() => { part.x += 1; }, "Move", [part]); });
+      const up = s => moved.spans.find(other => other.id === s?.parent), landed = moved.spans.find(s => s.type === "edit" && s.name === "pours");
+      assert.deepEqual([landed, up(landed), up(up(landed))].map(s => s && [s.type, s.name]), [["edit", "pours"], ["request", "pours"], ["edit", ""]], moved.text);
+      assert.ok(moved.spans.some(s => s.type === "check" && s.name === "drc" && up(s) === landed), moved.text);
+    }
     { // A slow function, far over the limit and over any other task, in what an edit makes happen.
       await page.addScriptTag({content: `globalThis.deliberatelySlow = function deliberatelySlow() { for (const end = performance.now() + 600; performance.now() < end;); };
 WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { beSlow = false; deliberatelySlow(); } });
