@@ -179,13 +179,13 @@ module.exports = async function commandEdits(browser) {
     d.sourceRules = [source("Clearance", "Odd", 1, "GAP=4mil").replace("=All|", "=Unknown(1)|"), source("Clearance", "Wide", 2, "GAP=10mil"),
       source("RoutingVias", "Vias", 1, "MINWIDTH=50mil|WIDTH=50mil|MAXWIDTH=50mil|MINHOLEWIDTH=28mil|HOLEWIDTH=28mil|MAXHOLEWIDTH=28mil|USEVIATEMPLATES=TRUE|VIATEMPLATEGUID#1={1}|VIATEMPLATENAME#1=70u/200u")];
     await h.replaceProject(p, {force:true, copy:true}); h.selectDocument(d.id);
-    await WaffleLazy.need(["WaffleImportRules", "WaffleMessages"]); await WaffleImportRules.offer(h); h.act("messages");
+    await WaffleLazy.need(["WaffleImportRules", "WaffleImportReports", "WaffleMessages"]); await WaffleImportRules.offer(h); h.act("messages");
     const shown = async (kind, selector, text) => {
       for (let k = 0; k < 100; k++) {
-        for (const card of document.querySelectorAll(".source-rule:not([open])")) card.open = true;
+        for (const card of document.querySelectorAll(".source-rule:not([open]), .import-report-details details:not([open])")) card.open = true;
         const e = [...document.querySelectorAll(selector)].find(e => e.checkVisibility() && e.textContent.includes(text));
-        // (The unit's own name stands on the choice of a unit.)
-        if (e) { read(kind, ...[...__bareMm()].filter(t => t !== "mm" && t !== "Switch to mm")); return e; }
+        // (The unit's own name stands on the choice of a unit, and in the help of a length field.)
+        if (e) { read(kind, ...[...__bareMm()].filter(t => !/^(?:Switch to )?mm$|Suffixes such as/.test(t))); return e; }
         await new Promise(r => setTimeout(r, 50));
       }
       throw Error("not shown: " + text);
@@ -195,6 +195,12 @@ module.exports = async function commandEdits(browser) {
     [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Replace with supported rules").click();
     await shown("source rules replaced", "dialog[open] *", "“Wide” asks for");
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
+    // The import's report, as it opens and after the units were changed under it.
+    WaffleImportReports.remember(h.fileSession(), {report:{translator:"altium", kinds:[]}, provenance:{}}, [d.id], ["Board.PcbDoc"]);
+    await WaffleImportReports.openDocument(); const reason = ".import-report-details details details > p";
+    await shown("import report", reason, "It asks for");
+    h.act("toggle-units"); if (![...document.querySelectorAll(reason)].some(e => /It asks for [\d.]+ mm/.test(e.textContent))) throw Error("the open import report keeps the units it had");
+    h.act("toggle-units"); await shown("import report in changed units", reason, "It asks for");
     return {kinds:[...kinds], metric:[...new Set(metric)]};
   });
   await page.close();

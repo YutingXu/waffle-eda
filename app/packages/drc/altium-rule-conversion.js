@@ -5,7 +5,7 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 // The rule engine is rules.js (WaffleRules), which loads first; altium-rules.js reads the records' text and board limits
 // without it. Import (import-rules.js), the Altium exporter and the Rules editor's Altium Source Rules load this file.
 //   fromAltium(line, board?)                  -> {rule} or {rule: null, reason}
-//   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
+//   sourceReport(lines, board?, unit?)        -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
 //   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, above, report, converted, total, types, defaults, fallback?: the rule for what no converted Clearance rule holds}
 //   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off for what only Waffle's default rules of the kind govern; defaultsNote(defaults, unit?) -> what the user is told
 //   followRenamedLayers(records, lines, board, rules, layerName) -> the board to read records with after a layer got another name
@@ -538,13 +538,14 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       })));
     return {...board,stackup:{...board.stackup,layers:board.stackup.layers.map(l=>was.has(l.key)?{...l,name:was.get(l.key)}:l)}};
   }
-  function reportRows(rows){
-    return rows.map(({index,name,kind,first,second,enabled,priority,line,rule,reason,warning,scopeDiagnostics,checks})=>({
+  // Plain rows, as a reply and a saved import keep them: the reasons in mm, or in the unit of a reader.
+  function reportRows(rows,unit){
+    return rows.map(({index,name,kind,first,second,enabled,priority,line,rule,reason,warning,said,scopeDiagnostics,checks})=>({
       record:index+1,name,kind,scope:first,scope2:second,enabled,priority,status:rule?(warning?"partial":"supported"):"source-only",
-      ...(reason||warning?{reason:reason||warning,text:line}:{}),...(scopeDiagnostics.length?{scopeDiagnostics}:{}),...(checks?{checks}:{})
+      ...(reason||warning?{reason:reason||U.told({warning,said},"warning",unit),text:line}:{}),...(scopeDiagnostics.length?{scopeDiagnostics}:{}),...(checks?{checks}:{})
     }));
   }
-  const sourceReport=(sources,board)=>reportRows(sourceConversions(sources,board));
+  const sourceReport=(sources,board,unit)=>reportRows(sourceConversions(sources,board),unit);
   // Altium makes these checks only where the board has a rule for them. Clearance, short circuits and unrouted nets are
   // checked in any case.
   const BY_RULE=["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"];
