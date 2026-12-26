@@ -864,8 +864,9 @@ globalThis.WaffleSTEPImport = (() => {
           const p = A.find(v => !B.includes(v)), q = B.find(v => !A.includes(v));
           if (p == null || q == null) continue;
           const ia = A.indexOf(p), a = A[(ia + 1) % 3], b = A[(ia + 2) % 3];
+          if (!(ccw(p, a, q) > 1e-14 && ccw(q, b, p) > 1e-14)) continue;
           const off = bend(p, q) - bend(a, b);
-          if (off > 1e-9 || off > -1e-9 && !inCircle(p, a, b, q) || !(ccw(p, a, q) > 1e-14 && ccw(q, b, p) > 1e-14)) continue;
+          if (off > 1e-9 || off > -1e-9 && !inCircle(p, a, b, q)) continue;
           T[t1 * 3] = p; T[t1 * 3 + 1] = a; T[t1 * 3 + 2] = q; T[t2 * 3] = q; T[t2 * 3 + 1] = b; T[t2 * 3 + 2] = p;
           edges.delete(kk); edges.set(key(p, q), [t1, t2]);
           swap(key(a, q), t2, t1); swap(key(b, p), t1, t2);
@@ -886,7 +887,11 @@ globalThis.WaffleSTEPImport = (() => {
         stats.triangles += T.length / 3;
         if (stats.triangles > L.triangles) throw new Limit("The STEP model needs more than " + L.triangles + " triangles.");
       }
-      function newell(R) { let n = [0, 0, 0]; for (let i = 0; i < R.length; i++) { const a = R[i], b = R[(i + 1) % R.length]; n = add(n, [(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])]); } return n; }
+      function newell(R) {
+        let x = 0, y = 0, z = 0;
+        for (let i = 0, a = R[R.length - 1]; i < R.length; a = R[i++]) { const b = R[i]; x += (a[1] - b[1]) * (a[2] + b[2]); y += (a[2] - b[2]) * (a[0] + b[0]); z += (a[0] - b[0]) * (a[1] + b[1]); }
+        return [x, y, z];
+      }
       // reach: for a curved face, gives points of its surface the triangles have to go through, each {p, n}.
       function planar(loops, o, x, y, z, M, g, reach = null, touching = true) {
         const flat = [], rings = [];
@@ -1417,8 +1422,9 @@ globalThis.WaffleSTEPImport = (() => {
       // step-export.js names itself in the header, and the board's product after its assembly, which other tools keep.
       function ours() {
         if (/^[^#]*'Waffle STEP export /.test(text)) return true;
+        if (!text.includes(" PCB'")) return false;
         const names = new Set();
-        for (const [, e] of E) if (e.t === "PRODUCT") names.add(e.a?.[1]?.s);
+        for (const e of E.values()) if (e.t === "PRODUCT") names.add(e.a?.[1]?.s);
         return [...names].some(n => names.has(n + " PCB"));
       }
       function shellFaces(sr, M, colour) {
