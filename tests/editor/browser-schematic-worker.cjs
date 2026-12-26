@@ -274,8 +274,8 @@ async function schematic(page, cdp) {
     await observed(page, name, {operations:["find-replace", "schematic-live", ...operations], input:"click"}, async () => {
       await dialog.getByRole("button", {name:"Replace all", exact:true}).click();
       await displayed();
-      await page.waitForFunction(({before,after}) => {
-        const names = WaffleERCLive.live().result?.hierarchy.nets || [];
+      await page.waitForFunction(async ({before,after}) => {
+        const names = (await WaffleLiveSchematic.request(WaffleNavHost).catch(() => null))?.hierarchy.nets || [];
         return names.some(n => n.name === after && n.pins.length === 256) &&
           !names.some(n => n.name === before) &&
           WaffleNavHost.project().documents.every(d => d.items.find(i => i.id === d.id + "-label").text === after);
