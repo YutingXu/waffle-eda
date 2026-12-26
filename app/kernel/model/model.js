@@ -1842,6 +1842,26 @@ globalThis.Waffle = (() => {
     }
     for (const p of offBase) if (reached.has(pointKey(p))) stops.delete(pointKey(p));
   }
+  // `points` without the stretch at either end that runs along one of `wires`; [] when nothing else is left.
+  function clearOfWires(points, wires) {
+    const trim = path => {
+      for (let on = true; on && path.length > 1;) {
+        const [a, b] = path, length = Math.hypot(b[0] - a[0], b[1] - a[1]), ε = wireContactTolerance;
+        const [ux, uy] = length ? [(b[0] - a[0]) / length, (b[1] - a[1]) / length] : [0, 0];
+        // How far along this leg a wire that covers its start reaches.
+        let reach = 0;
+        for (const {points: q} of wires) for (let n = 1; n < q.length; n++) {
+          const [s, t] = [q[n - 1], q[n]].map(([x, y]) => ({along:(x - a[0]) * ux + (y - a[1]) * uy, off:Math.abs((x - a[0]) * uy - (y - a[1]) * ux)}));
+          if (s.off < ε && t.off < ε && Math.min(s.along, t.along) < ε) reach = Math.max(reach, s.along, t.along);
+        }
+        on = !length || reach > ε;
+        if (reach > length - ε) path = path.slice(1);
+        else if (on) path = [[a[0] + ux * reach, a[1] + uy * reach].map(v => +v.toFixed(6)), ...path.slice(1)];
+      }
+      return path.length > 1 ? path : [];
+    };
+    return trim(trim(points.slice()).reverse()).reverse();
+  }
   // `lines`: the points where buses and signal harnesses meet what moves; those lines follow as wires do.
   /** @param {SchematicAttachmentOptions} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
@@ -1955,14 +1975,26 @@ globalThis.Waffle = (() => {
       return (reverse ? legs.reverse() : legs).every(leg => leg(route));
     }, finish() {
       locks.automatic("attached", affected);
-      const collapsed = new Set();
-      for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
-      if (collapsed.size) {
+      const collapsed = new Set(), was = new Map();
+      const drop = () => {
         let next = 0;
         for (const item of doc.items) if (!collapsed.has(item)) doc.items[next++] = item;
         doc.items.length = next;
+      };
+      for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
+      if (collapsed.size) drop();
+      // A lead gives up the stretch it shares with another wire, unless a net would change.
+      for (const {wire: lead} of branches) if (lead?.kind === "wire" && !collapsed.has(lead)) {
+        const points = clearOfWires(lead.points, doc.items.filter(i => i.kind === "wire" && i !== lead));
+        if (!exactWirePoints(points, lead.points)) {was.set(lead, lead.points); lead.points = points;}
       }
-      return !!collapsed.size;
+      if (was.size) {
+        const nets = points => pinGroups(doc.items.map(i => was.has(i) ? {...i, points:points(i)} : i).filter(i => i.kind !== "wire" || i.points.length), defs);
+        if (sameGroups(nets(i => was.get(i)), nets(i => i.points))) for (const lead of was.keys()) {if (!lead.points.length) collapsed.add(lead);}
+        else {for (const [lead, points] of was) lead.points = points; was.clear();}
+        drop();
+      }
+      return !!(collapsed.size || was.size);
     }};
   }
   // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it. wired:true
