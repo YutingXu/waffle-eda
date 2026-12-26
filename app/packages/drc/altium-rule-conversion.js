@@ -134,7 +134,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     const auto=/^\s*v(\d{1,4})h(\d{1,4})m\d/i.exec(name||""),stated=!auto&&/^\s*(\d+(?:\.\d+)?)\s*(um?|µm?|mm|mils?)?\s*\/\s*(\d+(?:\.\d+)?)\s*(um?|µm?|mm|mils?)?(?![\d.a-z]|\s*\/)/i.exec(name||"");
     if(!auto&&!stated)return null;
     const [,hole_,first,land_,last]=stated||[];
-    if(stated&&!last&&(first||!/^\d+$/.test(hole_)||!/^\d+$/.test(land_)||hole_<3||hole_>=50||land_>200))return null;
+    if(stated&&!last&&(first||!/^\d+$/.test(hole_)||!/^\d+$/.test(land_)||Number(hole_)<3||Number(hole_)>=50||Number(land_)>200))return null;
     const unit=u=>/^mm/i.test(u)?["mm",1]:/^[uµ]/i.test(u)?["µm",.001]:["mil",MIL],v=(n,u)=>+(Number(n)*unit(u)[1]).toFixed(6);
     const [hole,diameter]=auto?[Number(auto[2])/100,Number(auto[1])/100]:[v(hole_,first||last||"mil"),v(land_,last||"mil")];
     const units=auto?"hundredths of a millimetre":[...new Set([first||last||"mil",last||"mil"].map(u=>unit(u)[0]))].join(" and ");

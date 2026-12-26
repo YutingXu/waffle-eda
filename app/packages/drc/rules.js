@@ -979,6 +979,8 @@ globalThis.WaffleRules = (() => {
       return r;
     }
     const clearanceRule=(a,b)=>pair("clearance",a,b);
+    // Whether a Clearance rule holds a pair, asked for no check of it: a rule preview counts what clearanceRule is asked.
+    const heldApart=(a,b)=>!!pair("clearance",a,b);
     // What rules of an Altium source that were not converted can hold of the objects of a Clearance rule below them
     // (origin.above of that rule, altium-rule-conversion.js): rule id -> [{gap, objects, scopes, pairs}]. Waffle cannot tell
     // whether they do, so the least gap holds there, as a copy of the rule (its base). pairs: only the two nets of one pair ("same"), or of two pairs ("other").
@@ -1232,7 +1234,7 @@ globalThis.WaffleRules = (() => {
       return {pair:r,width:byType.width.find(w=>/^(?:fab|fp)-/.test(presetRuleKey(w)??"")&&w.m1(t))??null};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,isStock,altium,trackWidth,above,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,heldApart,isStock,altium,trackWidth,above,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1284,7 +1286,7 @@ globalThis.WaffleRules = (() => {
     const CR=R.byType.clearance;
     if(CR.some(r=>allScope(r.scope)&&allScope(r.scope2)))return null;
     // (Without its id, so that the pads of one footprint stand for any two.)
-    const free=(a,b)=>a!==b&&a.net!==b.net&&a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&!R.clearanceRule({...a,id:undefined},{...b,id:undefined});
+    const free=(a,b)=>a!==b&&a.net!==b.net&&a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&!R.heldApart({...a,id:undefined},{...b,id:undefined});
     const kinds=new Set(),issues=new Set(R.measurementIssues.keys()),of=LOOSE_KINDS.map(([kind,...cks])=>({kind,list:objects.filter(o=>cks.includes(o.ck)),some:[]}));
     let example=null;
     for(const k of of){

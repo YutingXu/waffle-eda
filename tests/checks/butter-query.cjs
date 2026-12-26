@@ -638,6 +638,13 @@ function ruleParity() {
     assert.deepEqual(preview.violations.map(simplify),direct.violations.filter(i => i.ruleId === id).map(simplify));
     assert.ok(preview.violations.length > 0);
   }
+  // Without a Clearance rule for all objects the check also asks which kinds of object none holds apart: no candidates.
+  p.rules.list = p.rules.list.filter(r => r.type !== "clearance").concat({id:"tracks",type:"clearance",name:"Tracks",enabled:true,priority:1,scope:rc("track"),scope2:rc("track"),gap:.2});
+  pcb.items.push(...["c","d"].map((name,i) => ({id:"z-"+name,kind:"track",net:"Near"+name,layer:"Top",width:.2,points:[[60,60+i*.3],[65,60+i*.3]]})));
+  const tracks = Q.applicability("tracks",{project:p,documentId:pcb.id,enabled:true});
+  assert.equal(tracks.coverage,"check-candidates",JSON.stringify(tracks.diagnostics));
+  const candidates = tracks.pairs.rows.map(objects => objects.map(row => row.id).join());
+  assert.ok(candidates.includes("z-c,z-d") && !candidates.some(ids => /z-[ab]/.test(ids)),candidates.join(" "));
   const have = globalThis.WaffleZClearance;
   delete globalThis.WaffleZClearance;
   try {
