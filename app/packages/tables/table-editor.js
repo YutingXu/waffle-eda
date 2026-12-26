@@ -414,7 +414,7 @@ globalThis.WaffleTableEditor=(()=>{
         if(!current())return;
         if(!result.complete){feedback(result.diagnostic.message);return;}
         if(!T.equal(initial,result.state))apply(define?"Bind table to query":"Refresh query table",result.state,{materialize:true});
-        feedback(result.count+" query rows"+(result.removed?", "+result.removed+" removed":""));
+        feedback(WaffleI18n.plural(result.count, "query row")+(result.removed?", "+result.removed+" removed":""));
         latestQuery=host.revision?.()??rev;
       }finally{
         running=false;
@@ -438,7 +438,7 @@ globalThis.WaffleTableEditor=(()=>{
           if(!result.complete){feedback(result.diagnostic.message);return;}
           projection={authored:prior,state:result.state};
           refresh();
-          feedback(result.count+" query rows"+(result.removed?", "+result.removed+" removed":""));
+          feedback(WaffleI18n.plural(result.count, "query row")+(result.removed?", "+result.removed+" removed":""));
         }catch(error){if(current()){latestQuery=rev;feedback(error.message);}}
       };
       if(host.stageEdit)queryJob=host.stageEdit("idle",queryKey,update);
