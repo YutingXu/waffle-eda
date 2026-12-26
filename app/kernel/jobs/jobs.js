@@ -69,8 +69,9 @@ globalThis.WaffleJobs = (() => {
   function start(kindId, input, {key = null, cause = "user", revision = null} = {}) {
     const kind = find(kinds, kindId), before = key === null ? null : [...jobs.values()].find(job => job.key === key);
     const replaced = before ? cancel(before.id, "A new run took its place.") : null;
-    const job = {id: T.open("job", kind.id, {owner: kind.owner, cause}), kind, key, revision, body: kind.run(input), busy: false, cancel: "", request: null, progress: null, lost: false, reached: 0};
+    const job = {id: T.open("job", kind.id, {owner: kind.owner, cause}), kind, key, revision, body: null, busy: false, cancel: "", request: null, progress: null, lost: false, reached: 0};
     jobs.set(job.id, job);
+    try { job.body = kind.run(input); } catch (error) { return {...fail(job, error), replaced}; }
     return {...step(job, "next"), replaced};
   }
   function cancel(id, reason = "Cancelled.") {

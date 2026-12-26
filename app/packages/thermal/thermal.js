@@ -731,6 +731,7 @@ globalThis.WaffleThermal = (() => {
         else if (lb != null) sum += at(lb, meta.at[0], meta.at[1], w);
       }
     }
+    // The power that enters at the pins, where one solve gives it; a sum of solves (WafflePDN.currentsOf) has none.
     const total = res.power > 0 ? res.power : sum, scale = sum > 0 ? total / sum : 0;
     for (const [l, a] of tmp) { const dst = q[l]; for (let c = 0; c < a.length; c++) if (a[c]) dst[c] += a[c] * scale; }
     // Series part I²R (ferrite beads, inductors, shunt resistors, fuses) deposited locally on Top/part side.
@@ -844,7 +845,7 @@ globalThis.WaffleThermal = (() => {
     return {summary: {ambient: S.ambient, maxRise: r2(res.tMax), maxTemperature: r2(S.ambient + res.tMax), maxJunction: maxTj === -Infinity ? null : r2(maxTj), overJunctionLimit: overTj,
       at: res.tMaxAt ? [r4(res.tMaxAt[0]), r4(res.tMaxAt[1])] : null, layer: res.layers[res.tMaxLayer]?.key || null,
       power: r4(totalPower), partsPower: r4(j.meta.sources.parts.reduce((s, p) => s + p.power, 0)), pdnPower: r4(j.meta.sources.pdn), pdnSeriesPower: r4(j.meta.sources.pdnSeries || 0), pdnNets: j.meta.sources.pdnNets,
-      ...(j.meta.sources.pdnFailed?.length ? {railsNotSolved: j.meta.sources.pdnFailed} : {}),
+      ...(j.meta.sources.pdnFailed?.length ? {railsNotSolved: j.meta.sources.pdnFailed} : {}), ...(j.meta.sources.pdnLeft?.length ? {returnsNotSolved: j.meta.sources.pdnLeft} : {}),
       pitch: r4(res.grid.h), nodes: res.stats.nodes, iterations: res.stats.iterations, ms: r2(res.stats.ms.total), phases: Object.fromEntries(Object.entries(res.stats.ms).map(([k, v]) => [k, Math.round(v)])), balance: r4(res.balance),
       minRise: r2(res.layers.reduce((m, l) => { const t = l.t; for (let i = 0; i < t.length; i++) if (t[i] < m) m = t[i]; return m; }, Infinity))},
     layers: res.layers.map(l => ({layer: l.key, maxRise: r2(l.max), meanRise: r2(l.mean), at: l.maxAt ? [r4(l.maxAt[0]), r4(l.maxAt[1])] : null})),
@@ -865,7 +866,7 @@ globalThis.WaffleThermal = (() => {
     const plan = P.prepareSystem(doc, defs, saved, {project, autoUpstream: true, currents: true, onFail});
     return {rho: P.rhoAt(saved.temperature), notes, failed, plan, solves: P.currentsOf(plan).jobs.length};
   }
-  // {out: solved nets, reports, notes, failed}. A supply the solver refuses (its cap on cells) takes all rails with it.
+  // {out: solved nets, reports, notes, failed, left: return nets not solved}. A supply the solver refuses (its cap on cells) takes all rails with it.
   // The reports (drops) are for the coupled map's history and convergence.
   function* solvePdn({rho, notes, failed, plan}, tempField, tell, drops) {
     if (!plan) return {out: [], reports: [], notes, failed};
@@ -873,7 +874,7 @@ globalThis.WaffleThermal = (() => {
     try { sys = yield* globalThis.WafflePDN.solveCurrents(plan, {tempField, tell, drops}); }
     catch (e) { return {out: [], reports: [], notes: [...notes, "PDN: " + e.message], failed: [...failed, ...plan.railsOrder.map(n => ({net: n.net, reason: e.message}))]}; }
     for (const field of sys.fields) field.rho = rho;
-    return {out: sys.fields, reports: sys.reports, notes: [...notes, ...sys.notes], failed};
+    return {out: sys.fields, reports: sys.reports, notes: [...notes, ...sys.notes], failed, left: sys.left};
   }
   // One map in the making: the board's job without the PDN's heat, and the coupled iteration's state. It reads the
   // board now; what it needs later (the parts, for the report) is a copy, since the board may be edited meanwhile.
@@ -896,9 +897,9 @@ globalThis.WaffleThermal = (() => {
     let tempField = null, prevRise = null, prevWorstDrop = 0;
     let lastJob = null, lastRes = null, lastPdn = null, lastPdnReports = [], converged = false, runaway = false, lastDeltaT = Infinity;
 
-    function buildIterJob({out, notes, failed}) {
+    function buildIterJob({out, notes, failed, left}) {
       const q = qParts.map(a => Float64Array.from(a));
-      const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: [], pdnFailed: failed};
+      const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: [], pdnFailed: failed, pdnLeft: left};
       addPDNSources(doc, defs, S, out, q, G, index, tempField, ctx, sources, tMap);
       const meta = {...baseJob.meta, notes: [...baseNotes, ...notes], sources};
       return {...baseJob, q, meta};
@@ -971,13 +972,13 @@ globalThis.WaffleThermal = (() => {
   //   T^(k)(x,y,l) -> PDN with spatial ρ(T) -> I²R + implicit Norton two-resistor model -> Thermal -> T^(k+1)
   function* mapRun({doc, defs, setup, opts = {}}) {
     const S = normalize(setup ?? read(doc)), coupled = !!(opts.coupled || S.coupled);
-    const state = createMapState(doc, defs, S, opts), given = coupled ? null : opts.pdn, plan = S.includePDN && !given ? planPdn(doc, defs, opts) : null;
+    const state = createMapState(doc, defs, S, opts), plan = S.includePDN ? planPdn(doc, defs, opts) : null;
     const rounds = coupled ? state.maxIter : 1, total = (plan?.solves || 0) + 1;
     let done = 0;
     for (let iter = 0; iter < rounds; iter++) {
       // How many rounds a coupled map takes is not known, so it has no total.
       const tell = label => ({progress: coupled ? {label: "Iteration " + (iter + 1) + " of " + rounds + ", " + label} : {label, done: done++, total}});
-      const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell, coupled) : {out: given || [], reports: [], notes: [], failed: []};
+      const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell, coupled) : {out: [], reports: [], notes: [], failed: []};
       const iterJob = state.buildIterJob(pdn);
       yield tell("temperatures");
       const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);
