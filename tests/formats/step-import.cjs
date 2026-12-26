@@ -173,6 +173,19 @@ function cylinderModel(r=2,h=5){
     assert.ok(Math.abs(slope.top-7)<.01&&Math.abs(slope.area-20*Math.PI)<1,"sloping end "+JSON.stringify(slope));
     assert.ok(Math.abs(window.area-(40*Math.PI-2*Math.PI))<2,"window "+JSON.stringify(window));
   }
+  // A trimmed curve that runs against its basis, an unknown curve, and a shape joined by the plain kind of relationship.
+  {
+    const cap=curve=>{const f=new StepModel(),a=f.vertex([1,0,0]),b=f.vertex([0,1,0]),o=f.vertex([0,0,0]),z=f.axes([0,0,0],[0,0,-1]);
+      f.shape([f.sheet([f.face(f.plane(),[f.loop([f.edge(a,b,curve(f,z)),f.edge(b,o,f.line([0,1,0],[0,0,0])),f.edge(o,a,f.line([0,0,0],[1,0,0]))])])])]);
+      const r=SI.tessellate(f.text()),{positions:P,indices:I}=r.parts[0]||{positions:[],indices:[]};let s=0;for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>3*I[i+k]);s+=((P[b]-P[a])*(P[c+1]-P[a+1])-(P[b+1]-P[a+1])*(P[c]-P[a]))/2;}
+      return {area:s,notes:r.notes.join(" ")};};
+    // The circle runs clockwise; trimmed the other way round it is the quarter from (1,0) to (0,1).
+    assert.ok(Math.abs(cap((f,z)=>f.add(`TRIMMED_CURVE('',${f.add(`CIRCLE('',${z},1.)`)},(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.F.,.PARAMETER.)`)).area-Math.PI/4)<.03);
+    assert.match(cap(f=>f.add(`BEZIER_CURVE('',2,(${[[1,0,0],[1,1,0],[0,1,0]].map(p=>f.point(p))}),.UNSPECIFIED.,.F.,.F.)`)).notes,/1 BEZIER_CURVE could not be read/);
+    const f=new StepModel(),frame=f.shape([f.axes()],"SHAPE_REPRESENTATION");f.product(frame,"part");
+    f.add(`REPRESENTATION_RELATIONSHIP('','',${f.shape([f.cube()])},${frame})`);
+    assert.equal(SI.tessellate(f.text()).stats.solids,1);
+  }
   // Shapes in shapes in shapes, and styles that share styles: a few kB that stand for billions of steps.
   {
     const nest=new StepModel();let shape=nest.shape([nest.axes()]);

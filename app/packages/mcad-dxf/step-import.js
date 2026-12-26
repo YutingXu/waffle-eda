@@ -581,7 +581,7 @@ globalThis.WaffleSTEPImport = (() => {
       // Representation tree from the root (the shape of the top product), with transforms.
       // Placements other than axis placements (a Cartesian transformation operator can scale or mirror) and
       // representation items that are not B-rep solids or shells are counted for the notes, never dropped silently.
-      const repTf = new Map(), children = new Map(), productReps = new Map(), parentFor = new Map(), unread = new Map();
+      const repTf = new Map(), children = new Map(), productReps = new Map(), parentFor = new Map(), unread = new Map(), straight = new Map();
       let untransformed = 0;
       for (const e of E.values()) {
         const shape = args(e, "SHAPE_DEFINITION_REPRESENTATION");
@@ -598,7 +598,7 @@ globalThis.WaffleSTEPImport = (() => {
       }
       const addChild = (parent, child, M) => { if (!children.has(parent)) children.set(parent, []); children.get(parent).push({child, M}); };
       for (const [id, e] of E) {
-        if (e.t === "SHAPE_REPRESENTATION_RELATIONSHIP") {
+        if (e.t === "SHAPE_REPRESENTATION_RELATIONSHIP" || e.t === "REPRESENTATION_RELATIONSHIP") {
           // The product shape is often just a coordinate frame. Its related
           // B-rep supplies the geometry in that same frame (no transform).
           const a = e.a[2]?.r, b = e.a[3]?.r;
@@ -642,15 +642,15 @@ globalThis.WaffleSTEPImport = (() => {
       // ---------------------------------------------------------- curves
       // Points of an edge from its start vertex to its end vertex.
       function curvePoints(cr, a, b, same, depth = 0) {
-        const c = get(cr);
-        if (!c || depth > 4) return [a, b];
+        const c = get(cr), chord = () => { const type = !c ? "missing curve" : c.t || Object.keys(c.parts).join(" "); straight.set(type, (straight.get(type) || 0) + 1); return [a, b]; };
+        if (!c || depth > 4) return chord();
         let x;
         if ((x = args(c, "LINE"))) return [a, b];
         if ((x = args(c, "SURFACE_CURVE") || args(c, "SEAM_CURVE") || args(c, "INTERSECTION_CURVE"))) return curvePoints(x[1], a, b, same, depth + 1);
-        if ((x = args(c, "TRIMMED_CURVE"))) return curvePoints(x[1], a, b, same, depth + 1);
+        if ((x = args(c, "TRIMMED_CURVE"))) return curvePoints(x[1], a, b, x[4]?.e === "F" ? !same : same, depth + 1);
         if ((x = args(c, "CIRCLE")) || (x = args(c, "ELLIPSE"))) {
           const f = frame(x[1]), r1 = (+x[2] || 0) * scale, r2 = args(c, "ELLIPSE") ? (+x[3] || 0) * scale : r1;
-          if (!(r1 > 0) || !(r2 > 0)) return [a, b];
+          if (!(r1 > 0) || !(r2 > 0)) return chord();
           const ang = p => { const d = sub(p, f.o); return Math.atan2(dot(d, f.y) / r2, dot(d, f.x) / r1); };
           let t0 = ang(a), t1 = ang(b), d = t1 - t0;
           const closed = Math.hypot(...sub(a, b)) < 1e-9;
@@ -668,15 +668,15 @@ globalThis.WaffleSTEPImport = (() => {
           const deg = bc ? +bc[0] : +bs[1], ctrl = (bc ? bc[1] : bs[2]) || [], mults = bc ? bs[0] : bs[6], knots0 = bc ? bs[1] : bs[7];
           const w = args(c, "RATIONAL_B_SPLINE_CURVE")?.[0];
           const P = ctrl.map(point);
-          if (P.some(p => !p) || !(deg >= 1) || deg > 12 || !Array.isArray(mults) || !Array.isArray(knots0)) return [a, b];
+          if (P.some(p => !p) || !(deg >= 1) || deg > 25 || !Array.isArray(mults) || !Array.isArray(knots0)) return chord();
           const U = knotVector(knots0, mults);
-          if (U.length !== P.length + deg + 1 || P.length > 4096) return [a, b];
+          if (U.length !== P.length + deg + 1 || P.length > 4096) return chord();
           const W = Array.isArray(w) && w.length === P.length ? w.map(Number) : null;
           const u0 = U[deg], u1 = U[U.length - deg - 1], N = Math.min(L.curvePoints, Math.max(8, (P.length - deg) * Math.max(6, 2 * deg))), out = [];
           for (let s = 0; s <= N; s++) out.push(deBoor(deg, U, P, W, u0 + (u1 - u0) * s / N).slice(0, 3));
           return slice(out, a, b, same);
         }
-        return [a, b];
+        return chord();
       }
       function deBoor(p, U, P, W, u) {
         let k = p; while (k < U.length - p - 2 && u >= U[k + 1]) k++;
@@ -868,7 +868,7 @@ globalThis.WaffleSTEPImport = (() => {
         const k = args(surf, "B_SPLINE_SURFACE_WITH_KNOTS"), b = args(surf, "B_SPLINE_SURFACE");
         if (!k) return null;
         const [du, dv, net] = b || k.slice(1), [mu, mv, ku, kv] = b ? k : k.slice(8), w = args(surf, "RATIONAL_B_SPLINE_SURFACE")?.[0];
-        if (![net, mu, mv, ku, kv].every(Array.isArray) || !net.every(Array.isArray) || ![du, dv].every(d => d >= 1 && d <= 12)) return null;
+        if (![net, mu, mv, ku, kv].every(Array.isArray) || !net.every(Array.isArray) || ![du, dv].every(d => d >= 1 && d <= 25)) return null;
         const C = net.map(row => row.map(point)), U = knotVector(ku, mu), V = knotVector(kv, mv), cols = C[0].length;
         if (U.length !== C.length + du + 1 || V.length !== cols + dv + 1 || C.some(row => row.length !== cols || row.some(p => !p))) return null;
         let made = null;
@@ -1189,6 +1189,7 @@ globalThis.WaffleSTEPImport = (() => {
       }
       if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn as their boundary polygon.");
       if (stats.skipped) notes.push(stats.skipped + " faces could not be read or drawn and were skipped.");
+      if (straight.size) notes.push([...straight].map(([type, n]) => n + " " + type).join(", ") + " could not be read; the edges on them are drawn straight.");
       if (unread.size) notes.push([...unread].map(([type, n]) => n + " " + type).join(", ") + " representation item" + (unread.size > 1 || [...unread.values()][0] > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
