@@ -978,6 +978,7 @@ const groups={
     typedText("BoardDialogs","pcb dialogs","panel dialogs"),
     typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
     typedText("Numbers","numbers","units"),
+    typedText("Forms","forms"),
   ],
 };
 

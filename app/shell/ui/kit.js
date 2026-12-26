@@ -1079,20 +1079,10 @@ globalThis.WaffleUIKit = (() => {
   function refocus(container, rebuild, {text, late} = {}) {
     const d = container.ownerDocument, from = d?.activeElement;
     if (!from || from === container || !container.contains(from)) return rebuild();
-    const ROW = "[data-key],[data-command]", keyOf = n => n.localName + "\n" + (n.dataset.key ?? n.dataset.command);
-    const rowOf = n => { const r = n.parentElement.closest(ROW); return r !== container && container.contains(r) ? r : null; };
-    const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type === "number" ? "text" : n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
-    const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && n.getClientRects().length);
-    const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
-    // (Controls with one name and no row to tell them apart are told by their order, as long as none came or went.)
-    const alike = (list, row) => list.filter(n => nameOf(n) === name && (row || !rowOf(n))), twins = alike(controls(row || container), row), nth = twins.indexOf(from);
-    const {selectionStart, selectionEnd} = from, out = rebuild();
+    const place = placeOf(container, from), {selectionStart, selectionEnd} = from, out = rebuild();
     if (d.activeElement && d.activeElement !== d.body) return out;
-    let rowNow, here;
     const again = () => {
-      rowNow = row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey); here = controls(rowNow || container);
-      const now = alike(here, rowNow), same = twins.length < 2 || now.length === twins.length ? now[Math.max(nth, 0)] : null;
-      same?.focus({preventScroll: true});
+      const same = place.find(); same?.focus({preventScroll: true});
       if (!same || d.activeElement !== same) return false;
       // (Typed, not set: the field then gives it on Enter or when it is left, as it would have.)
       if (text != null && same.value !== text) { same.select(); d.execCommand(text ? "insertText" : "delete", false, text); }
@@ -1100,18 +1090,36 @@ globalThis.WaffleUIKit = (() => {
       return true;
     };
     if (again()) return out;
-    // The place of a control: the tab stop now there or after it, else the last one.
-    const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
-    const next = !late && (rowNow && near(here, inRow) || near(controls(container), inAll)) || container;
+    const next = !late && place.next() || container;
     if (next === container && !container.hasAttribute("tabindex")) container.tabIndex = -1;
     next.focus(late ? {preventScroll: true} : undefined);
     if (late) arriving(container, () => d.activeElement !== container || again());
     return out;
   }
-  // Asks done() as each part of a container that is drawn late arrives, until it says so (or nothing more is awaited).
-  function arriving(container, done) {
+  // Where a control stands in its container, asked before that is drawn again. find() is the same control after it, and
+  // next() the tab stop now in its place or after it, else the last one. key names it; among(control): what it is told from.
+  function placeOf(container, from, among = n => n.getClientRects().length) {
+    const ROW = "[data-key],[data-command]", keyOf = n => n.localName + "\n" + (n.dataset.key ?? n.dataset.command);
+    const rowOf = n => { const r = n.parentElement.closest(ROW); return r !== container && container.contains(r) ? r : null; };
+    const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type === "number" ? "text" : n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
+    const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && among(n));
+    const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
+    // (Controls with one name and no row to tell them apart are told by their order, as long as none came or went.)
+    const alike = (list, row) => list.filter(n => nameOf(n) === name && (row || !rowOf(n))), twins = alike(controls(row || container), row), nth = twins.indexOf(from);
+    const rowNow = () => row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey);
+    const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
+    return {
+      key: [rowKey, name, nth].join("\n"),
+      find() { const at = rowNow(), now = alike(controls(at || container), at); return twins.length < 2 || now.length === twins.length ? now[Math.max(nth, 0)] : null; },
+      next() { const at = rowNow(); return at && near(controls(at), inRow) || near(controls(container), inAll); }
+    };
+  }
+  // Asks done() as each part of a container that is drawn late arrives, until it says so or for `limit` ms (0: until the
+  // caller disconnects what this returns).
+  function arriving(container, done, limit = 3000) {
     const added = new MutationObserver(() => { if (done()) added.disconnect(); });
-    added.observe(container, {childList: true, subtree: true}); setTimeout(() => added.disconnect(), 3000);
+    added.observe(container, {childList: true, subtree: true}); if (limit) setTimeout(() => added.disconnect(), limit);
+    return added;
   }
 
   // The hold of redraw() on a container: the field with text not given yet, a press or a composition in progress, what was
@@ -1120,13 +1128,27 @@ globalThis.WaffleUIKit = (() => {
   // (A closed project is not kept for what was drawn of it.)
   const note = x => x && typeof x === "object" ? {ref: new WeakRef(x)} : {value: x}, is = (was, x) => was.ref ? was.ref.deref() === x : was.value === x;
   const unitsNow = () => G.WaffleNavHost.units();
+  const inForm = (container, n) => !!n?.form && container.contains(n.form);
+  // Notes what each form in the container holds for its own button: until form.reset(), whatever its fields were not drawn
+  // with. A field that is not there (its section is folded) keeps what was noted of it.
+  function noteDrafts(container, drafts) {
+    for (const n of container.querySelectorAll(TYPED)) if (inForm(container, n)) {
+      const {key, find} = placeOf(container, n, n => inForm(container, n));
+      if (n.value !== n.defaultValue) drafts.set(key, {text: n.value, find}); else drafts.delete(key);
+    }
+  }
+  // Puts them back in the fields that are there now. Returns whether all are.
+  function fillDrafts(drafts) {
+    for (const [key, {text, find}] of drafts) { const n = find(); if (n) { drafts.delete(key); if (n.value === n.defaultValue) n.value = text; } }
+    return !drafts.size;
+  }
   const entering = i => G.WaffleNumericFields ? G.WaffleNumericFields.entering(i) : !!i?.waffleNumericEdited;
   const refused = i => i.getAttribute("aria-invalid") === "true" && entering(i) && !G.WaffleNumericFields?.inFlight().length;
   function holdOf(container) {
     if (holds.has(container)) return holds.get(container);
     const active = container.ownerDocument.activeElement, on = (type, run, capture = true) => container.addEventListener(type, run, capture);
     // (A field that already has the keyboard may have been typed in before this listens.)
-    const s = {typed: container.contains(active) && active.matches(TYPED) ? active : null, shown: null, units: unitsNow(), busy: false, press: null, composing: false, scrolled: new Set(), owed: null, pay};
+    const s = {typed: container.contains(active) && active.matches(TYPED) ? active : null, shown: null, units: unitsNow(), busy: false, press: null, composing: false, scrolled: new Set(), drafts: new Map(), awaited: null, owed: null, pay};
     function pay() {
       setTimeout(async () => {
         s.busy = !!s.press;
@@ -1163,6 +1185,8 @@ globalThis.WaffleUIKit = (() => {
    *  - Other objects under the same name (a refresh from another window): it runs now, and what was typed is typed again in
    *    the new field, whose handlers know the live project. Another name, or other units (the number would be another
    *    length): the text goes with its field.
+   *  - What the fields of a <form> hold for its button stays in them too, also while their section is folded (no
+   *    lengths: the units may be others then).
    *  The old field gives nothing as it goes. Focus, caret and scroll stay (keepFocus). Returns true.
    *  A search field acts on each key, so it holds nothing: draw it with its text. An open K.nameRow holds for as long as the
    *  name stays: what follows it reads the live project. late: controls may come after draw() returns. keep(control, alike):
@@ -1180,13 +1204,16 @@ globalThis.WaffleUIKit = (() => {
       return false;
     }
     s.owed = s.typed = null;
+    s.awaited?.disconnect();
+    if (alike) noteDrafts(container, s.drafts); else s.drafts.clear();
     const inner = alike ? [...s.scrolled].filter(n => n !== container && container.contains(n)).map(n => [n.getAttribute("class"), [...container.getElementsByClassName(n.getAttribute("class"))].indexOf(n), n.scrollTop, n.scrollLeft]) : [];
     const outer = []; for (let n = alike && from && container; n; n = n.parentElement) if (n.scrollTop) outer.push([n, n.scrollTop]);
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && typed && s.units === units ? from.value : undefined}); else draw();
+      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
+    if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
     // (Asked again: drawing may choose what is shown.)
     const [name, ...now] = subject(); s.shown = [name, ...now.map(note)]; s.units = units;
     s.scrolled.clear();

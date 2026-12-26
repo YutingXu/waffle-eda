@@ -4004,7 +4004,7 @@
     // selectable with the view's options read once, for a pass over many objects (an object snap).
     selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
-    select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
+    select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,selectionFiltered:()=>inspectorHost.selectionFiltered(),
     edit,settle:()=>settle(),field,info,lastInfo:()=>said,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WaffleLayers.name(l),revision:()=>revision,drag:()=>drag||pan,held:()=>selectedItems(drag.ids),hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)

@@ -127,7 +127,7 @@ globalThis.WaffleInspectorHost = (() => {
       // Until something is typed in a field the keyboard was brought back to, Undo there is the design's (editor-keys.js).
       panel.addEventListener("focusin", e => { given = null; if (moved) e.target.dataset.editorHistory = "field"; moved = false; });
       panel.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
-      panel.addEventListener("change", e => { given = e.target; }, true);
+      panel.addEventListener("change", e => { given = e.target.form ? null : e.target; }, true); // (A form gives at its button.)
     }
     // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
     // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
@@ -315,15 +315,20 @@ globalThis.WaffleInspectorHost = (() => {
       });
     }
 
+    // The selection filter changed, maybe in another window: what it takes out stays selected while a value is typed for it.
+    let filtered = false;
+    function selectionFiltered() { filtered = true; inspect(); }
+    const prune = () => { if (filtered) { filtered = false; h.pruneSelection(); h.syncTools(); h.draw(); } };
+
     function inspect(reuseOverview = false, launch = false) {
       h.onInspectStart?.();
       dirty = !visible || !h.viewportVisible() && !launch;
-      if (dirty) return;
+      if (dirty) return prune();
       const panel = $("inspector");
       if (!panel) return;
       watch(panel);
       // (Its sections get their headings before a field is typed in again: a field that moves gives its value.)
-      const K = G.WaffleUIKit, draw = () => { const owed = dirty; dirty = false; drawInspector(panel, !owed && reuseOverview); G.WaffleShell?.decorateInspector?.(); };
+      const K = G.WaffleUIKit, draw = () => { const owed = dirty; dirty = false; prune(); drawInspector(panel, !owed && reuseOverview); G.WaffleShell?.decorateInspector?.(); };
       const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(); return [[project.id, d.id, h.tool(), ...ids].join(), project, d, ids.size ? h.active() : d.outline]; };
       if (K) dirty = !K.redraw(panel, draw, subject, {late: true, keep: keepsKeyboard});
       // (A field with the keyboard waits for the kit, which holds this for it.)
@@ -595,6 +600,7 @@ globalThis.WaffleInspectorHost = (() => {
 
     return {
       inspect,
+      selectionFiltered,
       revealInspector,
       dropForms,
       field,
