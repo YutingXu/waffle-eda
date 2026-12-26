@@ -144,15 +144,17 @@ globalThis.WaffleBusRoute = (() => {
     fail("Choose the bus: nets, a net class or a query.");
   }
   // Copper ends of a net: pads (footprints and free pads), vias and dangling track ends.
-  function endpoints(board, defs, net) {
-    const L = WaffleResolvedLand, out = [], pads = new Map();
+  // `whole`: the board they are on, where `board` has some of its objects alone.
+  function endpoints(board, defs, net, whole = board) {
+    const L = WaffleResolvedLand, out = [], pads = new Map(), regions = WaffleLayers.regionsOf(whole);
     const defOf = id => defs?.get ? defs.get(id) : defs?.[id];
     function addPad(p, part, pin) {
       // Preserve the lead radius used to space candidate bus starts.
       const {at} = L.place(p, part), w = p.w || p.diameter || .5, h = p.h || (part ? p.diameter || .5 : w);
       const round = (part ? /round|circle|oval|obround/i : /round|circle/i).test(p.shape || "round");
       const layer = p.drill > 0 || p.layer === "Multi" ? null : p.layer || part?.layer || "Top";
-      const e = {at, layer, r: round ? Math.max(w, h) / 2 : Math.hypot(w, h) / 2, kind: "pad",
+      const here = WaffleLayers.holeLayers(p, part || null, whole, regions);
+      const e = {at, layer, ...(here && {here}), r: round ? Math.max(w, h) / 2 : Math.hypot(w, h) / 2, kind: "pad",
         ...(part ? {part: part.id, ref: part.ref, pad: pin} : {id: p.id})};
       out.push(e); pads.set(e, {p, part});
     }
@@ -186,14 +188,14 @@ globalThis.WaffleBusRoute = (() => {
       const {p, part} = source, declared = WaffleLayers.padLayer(part, p);
       if (p.drill > 0 && p.plated === false) continue;
       for (const layer of layers) {
-        if (declared !== "Multi" && declared !== layer) continue;
+        if (declared !== "Multi" && declared !== layer || e.here?.includes(layer) === false) continue;
         const land = L.geometry(p, layer);
         if (land && !land.holeOnly) cover({...L.place(land, part), land, layer, r: L.radius(land)});
       }
     }
     for (const t of tracks) for (const at of t.points) put(vertices, cellKey(Math.floor(at[0]),Math.floor(at[1])), {at,t});
     function covered(p, layer) {
-      const meets = e => onLayer(e, layer, board) && (e.land ? L.distance(e.land, p, e.at, e.angle, e.mirror) : dist(e.at, p) - e.r) <= 1e-6;
+      const meets = e => onLayer(e, layer, whole) && (e.land ? L.distance(e.land, p, e.at, e.angle, e.mirror) : dist(e.at, p) - e.r) <= 1e-6;
       if (large.some(meets) || coverage.get(cellKey(Math.floor(p[0]),Math.floor(p[1])))?.some(meets)) return true;
       let first = null;
       for (let i = Math.floor(p[0]-1e-6); i <= Math.floor(p[0]+1e-6); i++) {
@@ -223,7 +225,7 @@ globalThis.WaffleBusRoute = (() => {
       for (const net of nets) {
         const group = index.groups.get(net), items = index.itemsFor(net);
         groups.set(net, items);
-        if (group) group.endpoints ||= endpoints({...board, items}, defs, net);
+        if (group) group.endpoints ||= endpoints({...board, items}, defs, net, board);
         ends.set(net, group?.endpoints || []);
       }
       return {ends, groups, byId: index.byId, parts: index.parts, index};
@@ -236,13 +238,14 @@ globalThis.WaffleBusRoute = (() => {
       } else if (it.kind === "pad" || it.kind === "via" || it.kind === "track") groups.get(it.net)?.push(it);
     }
     const ends = new Map();
-    for (const [net, items] of groups) ends.set(net, endpoints({...board, items}, defs, net));
+    for (const [net, items] of groups) ends.set(net, endpoints({...board, items}, defs, net, board));
     return {ends, groups, byId, parts};
   }
   // Whether a lane on `layer` can start at an end: at a via wherever it joins copper, with a land there or without, as
   // the router joins it.
   function onLayer(end, layer, board) {
     if (!layer) return true;
+    if (end.here?.includes(layer) === false) return false;
     if (end.layer) return end.layer === layer;
     return !end.via || WaffleResolvedLand.viaOn(end.via, layer, board);
   }
@@ -908,7 +911,7 @@ globalThis.WaffleBusRoute = (() => {
       if (timing) for (const via of st.vias) {
         const k = nets.indexOf(via.net);
         for (const p of via.parts || [via]) {
-          const barrel = timing.via({diameter: p.extra?.diameter ?? via.diameter, drill: p.extra?.drill ?? via.drill, fromLayer: p.fromLayer ?? via.fromLayer, toLayer: p.toLayer ?? via.toLayer});
+          const barrel = timing.via({x: via.x, y: via.y, diameter: p.extra?.diameter ?? via.diameter, drill: p.extra?.drill ?? via.drill, fromLayer: p.fromLayer ?? via.fromLayer, toLayer: p.toLayer ?? via.toLayer});
           lens[k] += barrel.length; dly[k] += barrel.ps;
         }
       }

@@ -302,6 +302,9 @@ globalThis.WaffleDiffPair = (() => {
     // Start terminals: explicit, or the nearest P and N pads, vias, or open track endpoints around `start`.
     let sP = o.startP, sN = o.startN;
     if (!sP || !sN) {
+      // On a layer the board region has not, no pad has a land: that is why none is found.
+      const absent = C.denial(W, rules, P, layer, o.start) || C.denial(W, rules, N, layer, o.start);
+      if (absent) throw Error(absent);
       const t = terminals(W, o.start, idP, idN, C.layerIndex(layer));
       if (!t.P || !t.N) throw Error("Start on a pad of " + P + " or " + N + " with its partner nearby.");
       sP = t.P.at; sN = t.N.at; st.startOwners = new Set([t.P.owner, t.N.owner]);

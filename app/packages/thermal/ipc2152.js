@@ -305,6 +305,7 @@ globalThis.WaffleIPC2152 = (() => {
       return r;
     };
     let pdn = null;
+    const regions = WaffleLayers.regionsOf(doc);
     const pdnFor = () => pdn || (pdn = pdnCurrents(doc, defs, {journal}));
     const spanOf = key => { const i = key === "Top" ? 0 : key === "Bottom" ? 127 : +String(key).slice(6); return [i, i]; };
     const currentFor = (r, net, kind, id) => {
@@ -337,7 +338,7 @@ globalThis.WaffleIPC2152 = (() => {
     for (const it of doc.items || []) {
       if (it.kind !== "via" || !it.net || !Number.isFinite(it.x)) continue;
       const o = {id:it.id, item:it, kind:"via", net:it.net, layer:"Multi",
-        span:globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], at:[it.x,it.y]};
+        span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], it, null, doc, regions) ?? [0,127], at:[it.x,it.y]};
       const r = ruleFor(o);
       if (!r || r.checkVias === false) continue;
       const c = currentFor(r, it.net, "via", it.id);
@@ -355,7 +356,8 @@ globalThis.WaffleIPC2152 = (() => {
         if (!net) continue;
         const w = Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0);
         if (!(w > 0)) continue;
-        const key = p.layer && p.layer !== "Multi" ? p.layer : parent?.layer === "Bottom" ? "Bottom" : "Top", L = layers.get(COPPER_KEY.test(key) ? key : "Top") || layers.get("Top");
+        const here = WaffleLayers.holeLayers(p, parent, doc, regions), bottom = parent?.layer === "Bottom";
+        const key = p.layer && p.layer !== "Multi" ? p.layer : (bottom ? here?.at(-1) : here?.[0]) ?? (bottom ? "Bottom" : "Top"), L = layers.get(COPPER_KEY.test(key) ? key : "Top") || layers.get("Top");
         const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
         const o = {id:parent?.id || p.id, item:p, part:parent, definition:parent && defs?.get(parent.def),
           net, layer:L.key, span:spanOf(L.key), kind:"pad", component:parent?.ref, pin:p.number==null?undefined:String(p.number), at};

@@ -109,7 +109,7 @@ globalThis.WaffleDFM = (() => {
 
   // ---------------------------------------------------------------- features of one object
   // {copper:[], holes:[], openings:[], silk:[], text:[], tracks:[]} for one board item.
-  function itemFeatures(item, def, doc, copperKeys) {
+  function itemFeatures(item, def, doc, copper) {
     const out = {copper: [], holes: [], openings: [], silk: [], text: [], tracks: []}, id = item.id;
     const cu = (base, core, r) => out.copper.push(feat(base, core, r));
     const PCB = globalThis.WafflePCBAppearance;
@@ -125,19 +125,18 @@ globalThis.WaffleDFM = (() => {
         const core = PCB.padDrillCore(p, parent, center), slotRing = globalThis.WaffleRules?.kit?.slotRing;
         const slot = plated && p.drill < size && core.length === 2 && slotRing ? slotRing(core, p.drill / 2, [p], parent) : undefined;
         out.holes.push({id, label, at: center, core, d: p.drill, plated, via: false, net, span: [0, 127], size,
-          ring: !plated || !(p.drill < size) ? null : slot === undefined ? (size - p.drill) / 2 : slot === null ? null : Math.max(0, slot),
+          ring: !plated || !(p.drill < size) || copper.here(p, parent)?.length === 0 ? null : slot === undefined ? (size - p.drill) / 2 : slot === null ? null : Math.max(0, slot),
           own: parent ? parent.id + ":" + p.number : id, ...(parent ? {partPad: p, def: parent.def, padIndex, padCount} : null)});
       }
       const base = {id, label, net, span, kind: "pad", own: parent ? parent.id + ":" + p.number : id, component: parent?.ref || null, plated, at: center};
       if (size > 0) {
-        const faces = M.padFaces(layer, p.drill, copperIndex(layer) != null);
-        if (faces.length) out.openings.push({base, source: p, parent, faces});
+        out.openings.push({base, source: p, parent});
       }
       // An unplated hole's land is copper too (of the pad's net, as the DRC and connectivity see it): other
       // holes and panel separations keep their distance from it. A land the drill removes is none.
       if(p.drill>0&&!plated&&!(p.plated===false&&(layer==="Multi"||copperIndex(layer)!=null)))return;
       const L=WaffleResolvedLand;
-      for(const key of PCB.padPlanes(p,layer,()=>copperKeys)){
+      for(const key of PCB.padPlanes(p,layer,copper,parent)){
         const land=L.geometry(p,key);
         if(!land||land.holeOnly)continue;
         const {at,angle,mirror}=L.place(land,parent),{core,r}=L.core(land,at,angle,mirror);
@@ -161,14 +160,15 @@ globalThis.WaffleDFM = (() => {
       const span = WaffleLayers.copperSpan(item) || [0, 127], at = [item.x, item.y];
       const base = {id, label: "Via", net: item.net || "", span, kind: "via", own: id, at}, VS = globalThis.WaffleViaStack;
       // Per-layer lands (via stacks, and none on back-drilled layers): WaffleViaStack.padOn, as the DRC.
-      if (VS && (item.backdrill || VS.modeOf(item) !== "simple")) {
-        for (const key of copperKeys) {
+      const here = copper.here(item, null);
+      if (here || VS && (item.backdrill || VS.modeOf(item) !== "simple")) {
+        for (const key of here ?? copper()) {
           const k = copperIndex(key), land = VS.padOn(item, key);
           if (k != null && land.diameter > 0) cu({...base, span: [k, k]}, [at], land.diameter / 2);
         }
       } else cu(base, [at], (item.diameter || 0) / 2);
-      if (item.drill > 0) out.holes.push({id, label: "Via", at, d: item.drill, plated: true, via: true, net: item.net || "", span, size: item.diameter || 0, ring: item.diameter > item.drill ? (item.diameter - item.drill) / 2 : null, own: id});
-      out.openings.push({base, source: item, faces: M.FACES});
+      if (item.drill > 0) out.holes.push({id, label: "Via", at, d: item.drill, plated: true, via: true, net: item.net || "", span, size: item.diameter || 0, ring: here?.length !== 0 && item.diameter > item.drill ? (item.diameter - item.drill) / 2 : null, own: id});
+      out.openings.push({base, source: item});
     } else if (item.kind === "pad") pad(item, null);
     else if (item.kind === "graphic" && item.keepout !== true) {
       if (SILK[item.layer]) silkShape(out, item, item.layer, id, "Silkscreen line", null);
@@ -239,9 +239,10 @@ globalThis.WaffleDFM = (() => {
     const stack = globalThis.WaffleStackup, saved = stack?.stored(board);
     const layers = saved && new Set(saved.layers.filter(stack.isCopper).map(l => l.key));
     const candidates = [];
-    for (const {base, source, parent, faces} of sources) {
+    const regions = WaffleLayers.regionsOf(board);
+    for (const {base, source, parent} of sources) {
       const span = source.kind === "via" && layers && !(layers.has(source.fromLayer) && layers.has(source.toLayer)) ? M.FACES : undefined;
-      for (const {mask, land} of M.maskSeeds(source,parent,faces,rules,span)) {
+      for (const {mask, land} of M.seedsIn(M.regionOf(regions,source,parent),source,parent,rules,span)) {
         const {at} = WaffleResolvedLand.place(land,parent);
         candidates.push({base:{...base,at},mask,land:M.placedProfile(land,parent)});
       }
@@ -317,7 +318,10 @@ globalThis.WaffleDFM = (() => {
     if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
-      const copperKeys=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"], stackKey=copperKeys.join(",");
+      const copper=WaffleLandContours.copperLookup(doc,defs), stackKey=copper().join(",");
+      // Where a hole lies tells its lands, so what was read of the objects goes with the board's regions.
+      const regions=JSON.stringify(WaffleLayers.regionsOf(doc)?.regions.map(r=>[r.points,r.copper])??null);
+      if(cache.regions!==regions){cache.items.clear();cache.regions=regions;}
       const limKey = want.has("minHole") || want.has("text") || want.has("sliver") ? JSON.stringify(L) : null;
       for (const item of doc.items || []) {
         if (!item?.id) continue;
@@ -326,7 +330,7 @@ globalThis.WaffleDFM = (() => {
         const labels = part && PCB.sourceLabelRows(doc,item);
         const sig = JSON.stringify(item) + (part?.signature || "") + (labels ? JSON.stringify(labels) : "") + stackKey;
         let e = cache.items.get(item.id);
-        if (!e || e.sig !== sig) { e = {sig, f: itemFeatures(item, part?.definition, doc, copperKeys), single: null, lim: null}; cache.items.set(item.id, e); cache.misses++; } else cache.hits++;
+        if (!e || e.sig !== sig) { e = {sig, f: itemFeatures(item, part?.definition, doc, copper), single: null, lim: null}; cache.items.set(item.id, e); cache.misses++; } else cache.hits++;
         for (const k of kinds) for (const x of e.f[k]) F[k].push(x);
         if (e.f.skippedTrace && ["acid","sliver","maskTrace","drillCopper","panel"].some(c=>want.has(c))) skippedTraces.push(e.f.skippedTrace);
         if (limKey != null) {

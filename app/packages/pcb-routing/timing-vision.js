@@ -82,31 +82,42 @@ globalThis.WaffleTiming = (() => {
     let layers = null;
     try { layers = stack?.layers || S()?.get?.(board, defs, index)?.layers || null; } catch { layers = null; }
     const isCu = l => l && (l.type === "Signal" || l.type === "Plane");
-    // z of each copper layer centre and the dielectric profile along z.
-    const z = new Map(), diel = [];
-    let total = 0;
-    if (Array.isArray(layers) && layers.length) {
-      let acc = 0, n = 0;
-      const cu = layers.filter(isCu).length;
-      for (const l of layers) {
-        const t = +l.thickness || 0;
-        if (isCu(l)) { const key = l.key || (n === 0 ? "Top" : n === cu - 1 ? "Bottom" : "Inner " + n); z.set(key, acc + t / 2); n++; }
-        else if (t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish" && l.type !== "Solder Mask" && l.type !== "Stiffener") diel.push({from: acc, to: acc + t, dk: l.dk > 0 ? l.dk : DK});
-        acc += t;
+    // z of each copper layer centre and the dielectric profile along z, of a stack's rows.
+    function profile(layers) {
+      const z = new Map(), diel = [];
+      let total = 0;
+      if (Array.isArray(layers) && layers.length) {
+        let acc = 0, n = 0;
+        const cu = layers.filter(isCu).length;
+        for (const l of layers) {
+          const t = +l.thickness || 0;
+          if (isCu(l)) { const key = l.key || (n === 0 ? "Top" : n === cu - 1 ? "Bottom" : "Inner " + n); z.set(key, acc + t / 2); n++; }
+          else if (t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish" && l.type !== "Solder Mask" && l.type !== "Stiffener") diel.push({from: acc, to: acc + t, dk: l.dk > 0 ? l.dk : DK});
+          acc += t;
+        }
+        total = acc;
       }
-      total = acc;
+      if (!z.size) {
+        total = board?.thickness > 0 ? board.thickness : 1.6;
+        z.set("Top", 0); z.set("Bottom", total); diel.push({from: 0, to: total, dk: DK});
+      }
+      const zOf = key => z.has(key) ? z.get(key) : (k => k == null ? 0 : k / 127 * total)(copperIndex(key));
+      // Thickness-weighted εr of the dielectric between two heights.
+      function erBetween(a, b) {
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        let h = 0, e = 0;
+        for (const d of diel) { const o = Math.min(hi, d.to) - Math.max(lo, d.from); if (o > 0) { h += o; e += o * d.dk; } }
+        return h > 0 ? e / h : DK;
+      }
+      return {z, total, zOf, erBetween};
     }
-    if (!z.size) {
-      total = board?.thickness > 0 ? board.thickness : 1.6;
-      z.set("Top", 0); z.set("Bottom", total); diel.push({from: 0, to: total, dk: DK});
-    }
-    const zOf = key => z.has(key) ? z.get(key) : (k => k == null ? 0 : k / 127 * total)(copperIndex(key));
-    // Thickness-weighted εr of the dielectric between two heights.
-    function erBetween(a, b) {
-      const lo = Math.min(a, b), hi = Math.max(a, b);
-      let h = 0, e = 0;
-      for (const d of diel) { const o = Math.min(hi, d.to) - Math.max(lo, d.from); if (o > 0) { h += o; e += o * d.dk; } }
-      return h > 0 ? e / h : DK;
+    const main = profile(layers), {z, total, zOf, erBetween} = main, profiles = new Map();
+    // The profile a via is drilled through: its board region can have a stack of its own.
+    function profileAt(v) {
+      const rows = v ? WaffleLayers.stackHere(v, null, board) : null;
+      if (!rows) return main;
+      if (!profiles.has(rows)) profiles.set(rows, profile(rows));
+      return profiles.get(rows);
     }
     const factors = new Map();
     function factor(layer, width) {
@@ -140,13 +151,14 @@ globalThis.WaffleTiming = (() => {
       return opts.z0 * c / 2;
     }
     // Effective remaining open stub beyond (from..to) for an un-backdrilled / partially backdrilled via.
-    function stubDelay(v, fromKey, toKey, kind) {
+    function stubDelay(v, fromKey, toKey, kind, {z, total, zOf, erBetween}, here) {
       if (!opts.lumped || kind === "microvia" || !v) return 0;
       const VS = globalThis.WaffleViaStack;
-      const [sA, sB] = VS?.spanOf ? VS.spanOf(v) : [pickLayer(v.fromLayer, keys[0] ?? "Top"), pickLayer(v.toLayer, keys.at(-1) ?? "Bottom")];
+      const [sA, sB] = here ? [here[0], here.at(-1)] : VS?.spanOf ? VS.spanOf(v) : [pickLayer(v.fromLayer, keys[0] ?? "Top"), pickLayer(v.toLayer, keys.at(-1) ?? "Bottom")];
       let zTop = zOf(sA), zBot = zOf(sB);
       if (zTop > zBot) [zTop, zBot] = [zBot, zTop];
       for (const bd of backdrills(v)) {
+        if (here && !z.has(layerKey(bd.toLayer))) continue;
         const zStop = zOf(layerKey(bd.toLayer)), sm = num(bd.stubMax) ? bd.stubMax : 0.2;
         if (bd.side === "top") zTop = Math.max(zTop, Math.max(0, zStop - sm));
         else zBot = Math.min(zBot, Math.min(total, zStop + sm));
@@ -174,17 +186,19 @@ globalThis.WaffleTiming = (() => {
     }
     // Delay of one via (ps) from `from` to `to` copper layer (the full barrel by default).
     function via(v, from, to) {
-      const fromKey = pickLayer(from ?? v?.fromLayer, keys[0] ?? "Top");
-      const toKey = pickLayer(to ?? v?.toLayer, keys.at(-1) ?? "Bottom");
+      const here = v ? WaffleLayers.holeLayers(v, null, board) : null, P = profileAt(v), {zOf, erBetween} = P;
+      const fromKey = pickLayer(from ?? (here ? here[0] : v?.fromLayer), keys[0] ?? "Top");
+      const toKey = pickLayer(to ?? (here ? here.at(-1) : v?.toLayer), keys.at(-1) ?? "Bottom");
       const kind = classifyVia(v || {fromLayer: fromKey, toLayer: toKey}, keys);
-      const a = zOf(fromKey), b = zOf(toKey), len = Math.abs(b - a), er = erBetween(a, b);
+      // (A via whose region has none of its layers has no barrel.)
+      const a = zOf(fromKey), b = here && !here.length ? a : zOf(toKey), len = Math.abs(b - a), er = erBetween(a, b);
       const ov = overrideDelay(v, kind, fromKey, toKey);
       if (ov) return {type: kind, length: len, barrel: ov.ps, lumped: 0, stub: 0, ps: ov.ps, er, source: ov.source};
       const VS = globalThis.WaffleViaStack;
       const padDia = (VS?.diameterOn && v ? Math.max(VS.diameterOn(v, fromKey), VS.diameterOn(v, toKey)) : 0) || v?.diameter || 0;
       const barrel = len * Math.sqrt(er) / C0;
       const lump = lumped(len, er, padDia, kind);
-      const stub = stubDelay(v, fromKey, toKey, kind);
+      const stub = here && !here.length ? 0 : stubDelay(v, fromKey, toKey, kind, P, here);
       return {type: kind, length: len, barrel, lumped: lump, stub, get ps() { return this.barrel + this.lumped + this.stub; }, er, source: "model"};
     }
     const typical = via({diameter: 0.6, fromLayer: keys[0] || "Top", toLayer: keys.at(-1) || "Bottom"}, keys[0] || "Top", keys.at(-1) || "Bottom");

@@ -172,7 +172,7 @@ globalThis.WaffleIPC2581 = (() => {
       return [{...g, hits: g.hits.filter(h => !h.endpoints)}, {...g, hits: slots, slots: true}].filter(row => row.hits.length);
     }), drillLayer = new Map();
     for (const g of groups) {
-      const from = copperName(model.stack[g.span[0]]), to = copperName(model.stack[g.span[1]]), last = model.stack.length - 1;
+      const from = copperName(model.stack[g.stated[0]]), to = copperName(model.stack[g.stated[1]]), last = model.stack.length - 1;
       const kind = g.backdrill ? "BACKDRILL" : g.laser ? "LASER" : !g.plated ? "NPTH" : "PTH";
       let name = (g.slots ? "SLOT_" : "DRILL_") + kind + "_" + from + "_" + to + (g.region ? "_" + ident(g.region.name).toUpperCase() : "");
       while (layerDefs.some(l => l.name === name)) name += "_";

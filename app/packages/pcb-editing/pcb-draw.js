@@ -489,9 +489,8 @@ globalThis.WafflePCBDraw = (() => {
     const {at,angle,mirror}=L.place(land,parent),{core:pts,r}=L.core(land,at,angle,mirror);
     return {pts,filled:pts.length>2,r,layers};
   }
-  function padFeatures(p, parent, doc, defs) {
-    const {padLayer}=WaffleLayers, {padPlanes}=WafflePCBAppearance;
-    const layers=padPlanes(p,padLayer(parent,p),()=>globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"]);
+  function padFeatures(p, parent, copper) {
+    const layers=WafflePCBAppearance.padPlanes(p,WaffleLayers.padLayer(parent,p),copper,parent);
     return layers.map(layer=>padFeature(p,parent,layer)).filter(Boolean);
   }
   /** Copper-style features of a board item (track capsules, pad shapes, filled regions…). */
@@ -537,9 +536,11 @@ globalThis.WafflePCBDraw = (() => {
     C.artworkInk(shape, width, emit);
     return out;
   }
-  function itemFeatures(i, defs, doc) {
+  // copper: the board's (WaffleLandContours.copperLookup), from a caller that asks for many items.
+  function itemFeatures(i, defs, doc, copper) {
     const out = [];
     if (!i) return out;
+    if (i.kind === "via" || i.kind === "pad" || i.kind === "part") copper ??= WaffleLandContours.copperLookup(doc, defs);
     if (i.kind === "track" || (i.kind === "graphic" && !i.dimension)) {
       return graphicFeatures(i, isKeepout(i) ? keepoutLayers(i) : [i.layer || "Top"]);
     } else if (i.kind === "graphic" && i.dimension) {
@@ -549,12 +550,12 @@ globalThis.WafflePCBDraw = (() => {
       if (poured.length) out.push(...poured);
       else if ((i.points || []).length > 2) out.push({pts: i.points, r: 0, filled: true, layers: [i.layer || "Top"], unpoured: true});
     } else if (i.kind === "via") {
-      out.push({pts: [[i.x, i.y]], r: (i.diameter || 0) / 2, layers: "all"});
+      out.push({pts: [[i.x, i.y]], r: (i.diameter || 0) / 2, layers: copper.here(i, null) ?? "all"});
     } else if (i.kind === "pad") {
-      out.push(...padFeatures(i, null, doc, defs));
+      out.push(...padFeatures(i, null, copper));
     } else if (i.kind === "part") {
       const fp = Waffle.placedFootprint(defs, i, doc);   // the footprint the part draws
-      for (const p of fp?.pads || []) for (const f of padFeatures(p, i, doc, defs)) {
+      for (const p of fp?.pads || []) for (const f of padFeatures(p, i, copper)) {
         out.push({...f, restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
       const frame = WaffleGeometryCurves.artworkFrame(i);
@@ -644,12 +645,12 @@ globalThis.WafflePCBDraw = (() => {
    * each tagged with its restriction (a Waffle.keepoutBits kind). None for a keep-out, a dimension, artwork off copper,
    * a cutout or a polygon not poured (a polygon's copper is its pour, on the layers wanted(layer) holds for).
    */
-  function keepoutCopper(i, defs, doc, wanted) {
+  function keepoutCopper(i, defs, doc, wanted, copper) {
     if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
     if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
     if (i.kind === "polygon" && (i.cutout || i.shelved || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
     const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
-    for (const f of i.kind === "polygon" ? pourFeatures(doc, i, wanted) : itemFeatures(i, defs, doc)) {
+    for (const f of i.kind === "polygon" ? pourFeatures(doc, i, wanted) : itemFeatures(i, defs, doc, copper)) {
       if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;
       f.restriction ??= restriction;
       out.push(f);
@@ -720,8 +721,8 @@ globalThis.WafflePCBDraw = (() => {
    * restrict copper it touches.
    */
   function keepoutCopperTest(doc, defs) {
-    const fs = [];
-    for (const i of doc.items) if (i.kind !== "part" && i.kind !== "polygon") for (const f of keepoutCopper(i, defs, doc)) { boundsOf(f); fs.push(f); }
+    const fs = [], copper = WaffleLandContours.copperLookup(doc, defs);
+    for (const i of doc.items) if (i.kind !== "part" && i.kind !== "polygon") for (const f of keepoutCopper(i, defs, doc, undefined, copper)) { boundsOf(f); fs.push(f); }
     const index = WaffleSpatial.create(fs, f => f.box);
     return (k, layers, box) => {
       const near = index.query(box);
@@ -749,8 +750,9 @@ globalThis.WafflePCBDraw = (() => {
       if (!restricted.has(layer)) restricted.set(layer, keeps.some(x => layersMeet([layer], x.layers) && A().keepoutBlocks(x.k, "copper")));
       return restricted.get(layer);
     };
+    const copper = WaffleLandContours.copperLookup(doc, defs);
     for (const i of doc.items) {
-      const fs = keepoutCopper(i, defs, doc, wanted);
+      const fs = keepoutCopper(i, defs, doc, wanted, copper);
       if (!fs.length) continue;
       let candidates = keeps;
       if (index && fs.every(f => indexable(boundsOf(f)))) {

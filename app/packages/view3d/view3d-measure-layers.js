@@ -684,7 +684,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const LAND = globalThis.WaffleResolvedLand;
         const keys = elevations.ordered.map(e => e.key);
         const layerPours = WaffleCopper.regions(doc).filter(p => p.layer === entry.key);
+        // A hole joins the layers its board region has (WaffleLayers.holeLayers).
+        const regions = WaffleLayers.regionsOf(doc), meets = (hole, part) => WaffleLayers.holeLayers(hole, part, doc, regions)?.includes(entry.key) !== false;
         const inViaSpan = via => {
+          if (!meets(via, null)) return false;
           if (VS?.inSpan) return VS.inSpan(via, entry.key) && !VS.backdrilled?.(via, entry.key);
           const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom");
           const lo = Math.min(a, b), hi = Math.max(a, b), idx = copperIndex(entry.key);
@@ -759,7 +762,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               }
             }
           } else if (item.kind === "pad" && opts.includePads !== false) {
-            const onLayer = item.layer === entry.key || (item.layer === "Multi" && item.drill > 0);
+            const onLayer = (item.layer === entry.key || (item.layer === "Multi" && item.drill > 0)) && meets(item, null);
             if (onLayer) {
               const eff = LAND?.effective ? LAND.effective(item, entry.key, keys) : item;
               const outer = padUpRing(item.x, -item.y, eff, eff.angle || 0);
@@ -778,7 +781,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             const fp = readFootprint(defs, item, doc);
             for (const pad of fp?.pads || []) {
               const layer = padEffectiveLayer(pad, item);
-              if (layer !== entry.key && !(layer === "Multi" && pad.drill > 0 && padIsPlated(pad, item))) continue;
+              if (layer !== entry.key && !(layer === "Multi" && pad.drill > 0 && padIsPlated(pad, item)) || !meets(pad, item)) continue;
               const at = padCenter2D(pad, item);
               const eff = LAND?.effective ? LAND.effective(pad, entry.key, keys) : pad;
               const ang = padTurnDeg(eff, item);
@@ -882,7 +885,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       return stop >= lo && stop <= hi && (bd.side === "bottom" ? idx > stop : idx < stop);
     });
   }
-  function resolveViaSpan(via, elevations) {
+  function resolveViaSpan(via, elevations, doc) {
     const VS = globalThis.WaffleViaStack;
     const keys = elevations.ordered.map(e => e.key);
     let from = "Top", to = "Bottom";
@@ -899,7 +902,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       ? "via"
       : (VS?.isMicrovia?.(via, keys) ? "microvia" : (from === keys[0] || to === keys[keys.length - 1] ? "blind-via" : "buried-via"));
     const lo = copperIndex(from), hi = copperIndex(to);
-    const connectedLayers = keys.filter(k => {
+    const connectedLayers = (WaffleLayers.holeLayers(via, null, doc) ?? keys).filter(k => {
       const idx = copperIndex(k);
       return idx >= lo && idx <= hi && !isViaBackdrilled(via, k, lo, hi);
     });
@@ -996,7 +999,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const [zBot, zTop] = placedSpan(places?.at(at), from, to, isThrough, Math.min(A.z0, B.z0), Math.max(A.z1, B.z1));
       if (!(zTop > zBot + 1e-6)) return;
       const {rInner, rOuter, rHole} = radiiFor(d);
-      const connectedLayers = keys.filter(k => {
+      const connectedLayers = (WaffleLayers.holeLayers(pad, parent, doc) ?? keys).filter(k => {
         const idx = copperIndex(k);
         return idx >= Math.min(copperIndex(from), copperIndex(to)) && idx <= Math.max(copperIndex(from), copperIndex(to));
       });
@@ -1023,7 +1026,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       if (item.kind === "via") {
         const d = item.drill;
         if (!(d > 0)) continue;
-        const span = resolveViaSpan(item, elevations);
+        const span = resolveViaSpan(item, elevations, doc);
         const bds = resolveBackdrills(item, span, elevations);
         const place = places?.at([item.x, item.y]);
         const {zBot: z0, zTop: z1} = trimBarrelBackdrillZ(span, bds, place);
@@ -1588,7 +1591,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     for (const item of doc?.items || []) {
       if (item.kind === "via") {
-        const span = resolveViaSpan(item, elevations);
+        const span = resolveViaSpan(item, elevations, doc);
         const bds = resolveBackdrills(item, span, elevations);
         const at = [item.x, item.y], {zBot, zTop, topBd, botBd} = trimBarrelBackdrillZ(span, bds, places?.at(at));
         if (!(zTop > zBot + 1e-6)) continue;

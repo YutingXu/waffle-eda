@@ -158,7 +158,12 @@ globalThis.WafflePCBAppearance = (() => {
 
   // A row selects geometry fields; the authored pad and its drill remain unchanged.
   const hasPadRows=p=>!!(p.padStack && p.stackMode && p.stackMode!=="simple");
-  function padPlanes(p,layer,copper){
+  // The layers the lands of a pad are read on, one after the other: [undefined] for one land that all its layers have.
+  // `copper` is the board's (WaffleLandContours.copperLookup). In a region of a rigid-flex board a drilled pad, and any via,
+  // has lands on the layers it meets there alone.
+  function padPlanes(p,layer,copper,parent){
+    const here=copper.here(p,parent);
+    if(here)return layer==="Multi"?here:here.includes(layer)?[layer]:empty;
     return !hasPadRows(p)?[undefined]:layer==="Multi"?copper():[layer];
   }
   function padStackRow(p,layer,copperLayers){
@@ -194,6 +199,16 @@ globalThis.WafflePCBAppearance = (() => {
     if(!land.holeOnly&&(land.w??land.diameter)>0&&(land.h??land.diameter)>0)return land;
     if(!(p.drill>0))return land;
     return {...globalThis.WafflePackedBoard.plain(p),w:p.drill,h:p.drill,shape:"round",holeOnly:true};
+  }
+  // ---- A pad or via as the canvas paints it on a board of several stacks: a hole shows on the layers it has lands on
+  // where it lies (WaffleLayers.holeLayers), as a blind or buried one does. Until the regions' module has loaded it is
+  // painted as authored; nothing but painting and picking goes by this.
+  const paintRegions=doc=>WaffleLayers.splitStack(doc)&&globalThis.WaffleRigidFlex?WaffleLayers.regionsOf(doc):null;
+  function shown(p,parent,regions){
+    const here=regions&&WaffleLayers.holeLayers(p,parent,null,regions);
+    if(!here)return p;
+    const as=here.length?{fromLayer:here[0],toLayer:here.at(-1)}:{w:p.drill,h:p.drill,diameter:p.drill,padStack:undefined,stackMode:undefined};
+    return {...globalThis.WafflePackedBoard.plain(p),...as};
   }
   function visible(layer,item,opts){
     if (opts.visibleLayers && (!opts.visibleLayers.includes(layer) || layer==="Multi" && item && !onLayer(layer,opts.layer,item))) return false;
@@ -394,7 +409,7 @@ globalThis.WafflePCBAppearance = (() => {
   }
   // Whether a via joins the copper of its net on a copper layer: the barrel is there, or, where no drill is stated, a land.
   const viaOn=(via,layer,board)=>via.drill>0?WaffleLayers.holeOn(via,null,layer,board):
-    WaffleLayers.onLayer("Multi",layer,via)&&landGeometry(via,layer)!==null;
+    WaffleLayers.onLayer("Multi",layer,via)&&landGeometry(via,layer)!==null&&WaffleLayers.holeLayers(via,null,board)?.includes(layer)!==false;
   // The layers of a board's copper (`copper` lists them) where it is bare.
   const bareLayers=(p,parent,copper,board)=>mayBeBare(p)?copper().filter(layer=>bareOn(p,parent,layer,board)):empty;
   const landRadius=g=>g.poly?g.poly.reduce((r,[x,y])=>Math.max(r,Math.hypot(x,y)),0):Math.hypot(g.w,g.h)/2;
@@ -621,7 +636,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,paintRegions,shown,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

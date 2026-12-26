@@ -87,6 +87,25 @@ globalThis.WaffleMaskOpenings = (() => {
     }
   }
 
+  // The faces a pad or via can open the mask on where it lies, each with the copper layer whose land shows there:
+  // [face, layer]. `region` is the one of a rigid-flex board that holds its centre (regionOf), or null. A face opens only
+  // where the region has a mask on it, and over the outer layer the region has there.
+  const regionOf=(regions,item,parent)=>regions&&regions.regionAt(PCB.padCenter(item,parent));
+  function facesIn(region,item,parent){
+    const via=item.kind==="via",layer=WaffleLayers.padLayer(parent,item),faces=via?FACES:padFaces(layer,item.drill,WaffleLayers.index(layer)>=0);
+    if(!region)return faces.map(face=>[face,face]);
+    return FACES.filter(face=>region.mask[face]).map(face=>[face,face==="Top"?region.copper[0]:region.copper.at(-1)])
+      .filter(([face,outer])=>outer===face?faces.includes(face):outer&&WaffleLayers.onLayer(via?"Multi":layer,outer,item));
+  }
+  function* seedsIn(region,item,parent,rules,span){
+    for(const [face,outer] of facesIn(region,item,parent)){
+      if(outer===face){yield* maskSeeds(item,parent,[face],rules,span);continue;}
+      if(item.kind!=="via"){const mask=pad(item,parent,face,rules);if(mask)yield {mask,land:padLand(item,outer)};continue;}
+      const diameter=L.geometry(item,outer)?.w;
+      if(diameter>0)yield* maskSeeds({...globalThis.WafflePackedBoard.plain(item),diameter,fromLayer:"Top",toLayer:"Bottom",stackMode:undefined,padStack:undefined,backdrill:undefined},parent,[face],rules);
+    }
+  }
+
   // Whether the opening is covered, and what decided it: by "own" (the object's
   // tenting or IPC-4761 type), "rule" (named) or "export" (the output settings).
   function decide(opening, policy) {
@@ -124,7 +143,7 @@ globalThis.WaffleMaskOpenings = (() => {
     const pads=part?PCB.readDefinition(defs,part.def,doc,part)?.footprint?.pads:[item];
     if(!pads?.length)return;
     const policy={...DEFAULTS,...defaults};
-    const rules=landRules??rulesForView(doc,project),copper=layers.filter(l=>l.kind==="copper").map(l=>l.name);
+    const regions=WaffleLayers.regionsOf(doc),rules=landRules??rulesForView(doc,project),copper=layers.filter(l=>l.kind==="copper").map(l=>l.name);
     function flash(land,parent){
       const {at,angle,mirror}=L.place(land,parent);
       return {kind:"flash",aperture:C.aperture(land),at,clockwiseDegrees:angle,mirrorLocalX:mirror};
@@ -133,7 +152,8 @@ globalThis.WaffleMaskOpenings = (() => {
       const p=pads[i],member=part?["pad",String(i)]:[],roleLayer=WaffleLayers.padLayer(part,p),net=PCB.padNet(p,part)||null;
       const source=L.geometry(p);
       if(source)nominal(member,flash(source,part));
-      for(const layer of copper){
+      const here=WaffleLayers.holeLayers(p,part,doc,regions);
+      for(const layer of here??copper){
         if(!WaffleLayers.onLayer(roleLayer,layer,p))continue;
         const land=C.film(p,layer,copper);
         if(land)emit(member,"land",layer,flash(land,part),{net});
@@ -142,7 +162,7 @@ globalThis.WaffleMaskOpenings = (() => {
         const role=/silk/i.test(roleLayer)?"legend":/ mask$/.test(roleLayer)?"mask":/ paste$/.test(roleLayer)?"paste":null;
         if(role)emit(member,role,roleLayer,flash(source,part),{net});
       }
-      for(const {mask,land} of maskSeeds(p,part,padFaces(roleLayer,p.drill,WaffleLayers.index(roleLayer)>=0),rules.mask)){
+      for(const {mask,land} of seedsIn(regionOf(regions,p,part),p,part,rules.mask)){
         if(!land.min&&!(p.drill>0))continue;
         const opening=aperture(mask,land,policy,rules.mask?.defaultExpansion);
         if(opening?.w>0&&opening.h>0)emit(member,"mask",mask.face+" mask",flash(opening,part));
@@ -157,5 +177,5 @@ globalThis.WaffleMaskOpenings = (() => {
   }
 
   return Object.freeze({FACES, DEFAULTS, openingShape:L.core, rulesFor, rulesForView, collect, pad, via, maskSeeds, decide, aperture, padShape:(raw,w,h)=>L.shape(raw,w,h,true),
-    padGeom:L.profile, padFaces, padLand, expandPad, placedProfile, paste, plotPad});
+    padGeom:L.profile, padFaces, regionOf, facesIn, seedsIn, padLand, expandPad, placedProfile, paste, plotPad});
 })();

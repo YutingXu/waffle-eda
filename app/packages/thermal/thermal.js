@@ -590,13 +590,15 @@ globalThis.WaffleThermal = (() => {
     ) || {poured: new Set(), missingReader: WaffleCopper.regions(doc).length > 0};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
     let assumed = 0;
-    const vias = [];
+    const vias = [], regions = WaffleLayers.regionsOf(doc);
     const span = (a, b) => { const i = index.get(a), j = index.get(b); return i == null || j == null ? [0, nl - 1] : [Math.min(i, j), Math.max(i, j)]; };
     const partPads = new Map();   // part id -> [{layer, box, area}]
     const addPad = (p, parent) => {
       const L0 = P?.padLayer ? P.padLayer(parent, p) : (p.layer || (p.kind === "via" || p.drill > 0 ? "Multi" : parent?.layer || "Top")), ring = P?.padRing ? P.padRing(p, parent) : null;
       if (!ring) return;
-      const ls = L0 === "Multi" ? (p.kind === "via" ? (([a, b]) => L.map((_, k) => k).filter(k => k >= a && k <= b))(span(p.fromLayer, p.toLayer)) : L.map((_, k) => k)) : index.has(L0) ? [index.get(L0)] : [];
+      let ls = L0 === "Multi" ? (p.kind === "via" ? (([a, b]) => L.map((_, k) => k).filter(k => k >= a && k <= b))(span(p.fromLayer, p.toLayer)) : L.map((_, k) => k)) : index.has(L0) ? [index.get(L0)] : [];
+      const here = WaffleLayers.holeLayers(p, parent, doc, regions);
+      if (here) ls = ls.filter(l => here.includes(L[l].key));
       for (const l of ls) L[l].shapes.push([ring]);
       const c = parent ? (P?.world ? P.world([+p.x || 0, +p.y || 0], parent) : globalThis.Waffle?.world ? Waffle.world([+p.x || 0, +p.y || 0], parent) : [(+p.x || 0) + parent.x, (+p.y || 0) + parent.y]) : [+p.x || 0, +p.y || 0];
       if (+p.drill > 0 && ls.length > 1 && p.plated !== false) vias.push({x: c[0], y: c[1], from: ls[0], to: ls.at(-1), drill: +p.drill});

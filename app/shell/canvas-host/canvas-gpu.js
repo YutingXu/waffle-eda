@@ -827,13 +827,14 @@ void main(){
       geometryProvider: G.WaffleResolvedGeometry, layers: new Map(), recs: new Map(), nets: new Map([["", 0]]), netNames: [""],
       prints: mode === "prints" ? new Map(c.prints) : null, edge: buffer("seg"), air: buffer("seg", 2), airRes: null,
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
-      stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
+      stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, regions: PCB.paintRegions(c.doc), textItems: new Set(), reorder: new Set(), pending: null,
       textBoxes: new Map(), textModules: textModules(),
       guides: retainGuides(), units: displayUnits(), unretained: new Set(),
       // Captions are glyph instances. A page that cannot rasterize the caption font has none.
       captions: !!glyphCell(600, "0"), captionNets};
   }
-  // A layer bucket; Multi objects with a layer span (blind and buried vias) get a bucket per span, so their
+  // A layer bucket; Multi objects with a layer span (blind and buried vias, and holes of a rigid-flex board whose region
+  // lacks layers: PCB.shown) get a bucket per span, so their
   // visibility and dim ink follow the span (WaffleLayers.onLayer with the object) and their ring shows both colours.
   function L(S, layer, item) {
     const span = layer === "Multi" && item && (item.fromLayer || item.toLayer) ? layer + "\u0001" + (item.fromLayer || "") + "\u0001" + (item.toLayer || "") : layer;
@@ -1080,7 +1081,8 @@ void main(){
           }
         }
         const later = S.captions ? laterPads(group.pads) : null;
-        for (const [k, p] of group.pads.entries()) {
+        for (const [k, pin] of group.pads.entries()) {
+          const p = PCB.shown(pin, i, S.regions), own = p === pin ? l : L(S, group.layer, p);
           if (stacked(p)) dep = true;
           const local=rad(p.angle);
           // The board boxes of the later lands that can reach this one.
@@ -1091,7 +1093,7 @@ void main(){
             const hx = (g.w * c + g.h * sn) / 2, hy = (g.w * sn + g.h * c) / 2;
             return [at[0] - hx, at[1] - hy, at[0] + hx, at[1] + hy];
           }).filter(Boolean);
-          pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror, over);
+          pad(own, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror, over);
         }
       }
       captions(i);
@@ -1157,8 +1159,8 @@ void main(){
     } else if (i.kind === "via" || i.kind === "pad") {
       if (fault("smallVias") && i.kind === "via" && (i.diameter || 0) < .7) return out;
       if (stacked(i)) dep = true;
-      const layer = L(S, boardLayer(i), i), net = netOf(S, i.net);
-      pad(layer, false, i, i.x, i.y, rad(i.angle), rad(i.angle), i.kind === "via" ? 2 : 3, net, id);
+      const p = PCB.shown(i, null, S.regions), layer = L(S, boardLayer(i), p), net = netOf(S, i.net);
+      pad(layer, false, p, i.x, i.y, rad(i.angle), rad(i.angle), i.kind === "via" ? 2 : 3, net, id);
       captions(null);
       if (marked(i)) {
         const geometry = G.WaffleViaStack?.markGeometry;
@@ -1324,6 +1326,8 @@ void main(){
     if (!S || S.lib !== c.lib && !rebound) return build(st, c, active, transient);
     // Captions hold their text: showing or hiding net names lays every one out again.
     if (S.captions && S.captionNets !== netNames) return build(st, c, active, transient);
+    // So does another state of a board's regions with every hole.
+    if (S.regions !== PCB.paintRegions(c.doc)) return build(st, c, active, transient);
     const stackDisplay=G.WaffleViaStack?.display, stackChanged=S.stackDisplay!==stackDisplay;
     if (S.awaitingMarks?.size && G.WaffleViaStack?.markGeometry) {
       // The board can start drawing before the idle-loaded via stack module.

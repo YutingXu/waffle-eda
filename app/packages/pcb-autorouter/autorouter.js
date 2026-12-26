@@ -320,7 +320,10 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       const key = nets[n].vz + "/" + nets[n].vd + "/" + nets[n].vh;
       if (!zoneMasks.has(key)) {
         const mask = new Uint8Array(N2);
-        for (const z of zones) cellsNear(z, z.clr + (z.hole ? nets[n].vh : nets[n].vd) / 2, cell => { mask[cell] = 1; });
+        for (const z of zones) {
+          const free = (x, y) => z.free?.some(f => ptCore(x, y, f) - f.r <= 0);
+          cellsNear(z, z.clr + (z.hole ? nets[n].vh : nets[n].vd) / 2, cell => { if (!free(ox + cell % W * g, oy + Math.floor(cell / W) * g)) mask[cell] = 1; });
+        }
         zoneMasks.set(key, mask);
       }
       return zoneMasks.get(key);
@@ -1470,8 +1473,7 @@ globalThis.WaffleAutorouter = (() => {
   // Kind "hole" is a drill: of no net when unplated, of its pad's net where the barrel has no land on some layer.
   function eachCopper(doc, defs, fn) {
     const At = A(), {padLayer}=WaffleLayers, {padPlanes,padHole,padPlated}=globalThis.WafflePCBAppearance;
-    let cuCache = null;
-    const copper = () => cuCache ??= globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
+    const copper = WaffleLandContours.copperLookup(doc, defs);
     const isCopper = k => copperIndex(k) >= 0;
     const keep = k => k === "Keepout" || /keep.?out/i.test(k || "");
     function viaLayers(i) {
@@ -1479,16 +1481,16 @@ globalThis.WaffleAutorouter = (() => {
       return {from: i.fromLayer || "Top", to: i.toLayer || "Bottom"};
     }
     function emitVia(i, parent, net, id, slot) {
-      const VS = globalThis.WaffleViaStack;
-      if (VS && (i.backdrill || i.stackMode && i.stackMode !== "simple" || WaffleResolvedLand.mayBeBare(i))) {
+      const VS = globalThis.WaffleViaStack, here = copper.here(i, parent);
+      if (here || VS && (i.backdrill || i.stackMode && i.stackMode !== "simple" || WaffleResolvedLand.mayBeBare(i))) {
         const c = parent ? At.world([i.x, i.y], parent) : [i.x, i.y];
         const cu = copper();
-        for (const key of cu) {
+        for (const key of here ?? cu) {
           const p = VS.padOn(i, key);
           const shape = p.diameter > 0 && padShape({...i, w: p.diameter, h: p.diameter, shape: p.shape}, parent);
           if (shape) fn({shape, layers: [key], net, kind: "via", id, item: i, ...(parent && {parent, slot})});
         }
-        const walls = WaffleResolvedLand.bareLayers(i, parent, copper, doc);
+        const walls = [...WaffleResolvedLand.bareLayers(i, parent, copper, doc), ...WaffleLayers.holeBeyond(i, parent, cu, here)];
         if (walls.length) fn({shape: {k: 0, c, r: i.drill / 2}, layers: walls, net, kind: "hole", id, item: i, ...(parent && {parent, slot})});
         if (i.backdrill) {
           for (const op of VS.drillSpans(i, cu)) {
@@ -1511,14 +1513,15 @@ globalThis.WaffleAutorouter = (() => {
       if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
       const plated = padPlated(p, parent) && !/^mechanical/i.test(layer);
       const hole = padHole(p, parent);
-      const bore = net => fn({shape: hole.from === hole.to ? {k: 0, c: hole.from, r: hole.r} : {k: 1, c: [...hole.from, ...hole.to], r: hole.r}, layers: "all", net, kind: "hole", id, item: p, parent, slot});
+      const bore = (net, layers = "all") => layers.length && fn({shape: hole.from === hole.to ? {k: 0, c: hole.from, r: hole.r} : {k: 1, c: [...hole.from, ...hole.to], r: hole.r}, layers, net, kind: "hole", id, item: p, parent, slot});
       if (hole && !plated) { bore(""); return; }
       if(layer!=="Multi"&&!isCopper(layer))return;
-      for(const key of padPlanes(p,layer,copper)){
+      for(const key of padPlanes(p,layer,copper,parent)){
         const shape=padShape(p,parent,key), plane=key??layer;
         if(shape)fn({shape,layers:plane==="Multi"?"all":[plane],net,kind:"pad",id,item:p,parent,slot,pad:true});
       }
       if(hole?.bare)bore(net);
+      else if(hole)bore(net, WaffleLayers.holeBeyond(p, parent, copper(), copper.here(p, parent)));
     }
     function line(s, parent, id, net, slot) {
       const layer = s.layer || parent?.layer;
@@ -1609,7 +1612,7 @@ globalThis.WaffleAutorouter = (() => {
   // ---------------------------------------------------------------- job
   // What board regions and bends forbid (region-limits.js) as router shapes, or null when nothing is. tracks:
   // areas a track's centre line keeps clr from, whatever its width; vias(net, lo, hi): zones a via keeps clr plus
-  // its land's (hole: its hole's) radius from; viaDenial says why a via may not stand at a point.
+  // its land's (hole: its hole's) radius from, unless it stands in one of its free areas; viaDenial says why a via may not stand at a point.
   function regionLimits(doc, defs, rules, maskOf) {
     const limits = globalThis.WaffleRegionLimits.of(doc, defs);
     if (!limits) return null;
@@ -1617,7 +1620,7 @@ globalThis.WaffleAutorouter = (() => {
     return {
       denial: limits.denial,
       tracks: limits.tracks.map(t => ({...shape(t.points), lm: maskOf(t.layers), net: 0, clr, centre: true, blockVia: false})).filter(t => t.lm),
-      vias: (net, lo, hi) => limits.vias(rules.query, net, lo, hi).map(z => ({...shape(z.points), clr: z.r - clr, hole: z.hole})),
+      vias: (net, lo, hi) => limits.vias(rules.query, net, lo, hi).map(z => ({...shape(z.points), clr: z.r - clr, hole: z.hole, free: z.free?.map(points => shape(points))})),
       viaDenial: (net, at, diameter, drill, [lo, hi]) => limits.viaDenial(limits.vias(rules.query, net, lo, hi), at, diameter / 2, drill / 2)
     };
   }

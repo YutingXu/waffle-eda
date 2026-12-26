@@ -151,6 +151,28 @@ require("../support/async-suite.cjs")(async () => {
   await cold.onmessage({data: {before: clear, after: {...near, variants}}});
   assert.match(coldReply.error, /Assembly variants:.*fitted/);
 
+  // A board of several stacks: the worker reads its regions, and the rule check of the two boards is the editor's.
+  for (const name of ["stackup", "viastack", "rigid-flex"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  const split = Waffle.clone(clear), S = WaffleStackup, board = split.documents[1], stack = S.preset(4);
+  delete stack.derived; for (const l of stack.layers) if (l.type === "Plane") l.type = "Signal";
+  board.outline = [[0, 0], [60, 0], [60, 30], [0, 30]];
+  stack.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], stack.layers.filter(S.isCopper))}];
+  stack.regions = [["main", 0, 30], ["flex", 30, 60]].map(([id, x, X]) => ({id: "r-" + id, name: id, stack: id, points: [[x, 0], [X, 0], [X, 30], [x, 30]]}));
+  board.stackup = stack; delete split.rules;
+  board.items = [{id: "v", kind: "via", layer: "Multi", net: "A", x: 45, y: 15, diameter: .6, drill: .3}, {id: "t", kind: "track", layer: "Inner 1", net: "B", width: .2, points: [[50, 5], [50, 25]]}];
+  for (const [layer, count] of [["Inner 1", 1], ["Top", 0]]) {
+    const one = Waffle.clone(split), two = Waffle.clone(split);
+    for (const p of [one, two]) p.documents[1].items[1].layer = layer;
+    two.documents[1].items[1].points = [[45.45, 5], [45.45, 25]];
+    const fresh = coldWorker("packages/history-diff-merge/diff-worker.js");
+    let reply; fresh.postMessage = m => { if (!m.progress) reply = m; };
+    await fresh.onmessage({data: {before: one, after: two, opts: {drc: true}}});
+    assert.ok(reply?.result, reply?.error);
+    const said = newViolations(reply.result);
+    assert.equal(said.filter(c => /clearance/i.test(JSON.stringify(c))).length, count, "a track beside the via in the flex, on " + layer);
+    assert.deepEqual(said, newViolations(D.compare(one, two, {drc: true})));
+  }
+
   const route = coldWorker("packages/pcb-routing/route-suggest-worker.js");
   let routeReply;
   route.postMessage = reply => { routeReply = reply; };

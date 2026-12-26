@@ -84,7 +84,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFolderProjectUI: {scripts: ["shell/project-io-staging/folder-project.js", "shell/project-io-staging/folder-project-ui.js"], css: ["shell/project-io-staging/folder-project-ui.css"], deps: ["WaffleFolderDrafts", "WaffleUndoStore", "WaffleWorkerPool", "WaffleFormat2Values"]},
     WaffleEditorWorkflows: {scripts: ["shell/workbench/editor-workflows.js"]},
     WaffleEditorDemand: {scripts: ["shell/workbench/editor-demand.js"]},
-    WaffleConnectivity: {scripts: ["packages/connectivity/connectivity.js"], deps: ["WaffleGeometryCurves"]},
+    WaffleConnectivity: {scripts: ["packages/connectivity/connectivity.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours"]},
     WaffleNetsPanel: {scripts: ["shell/navigation/nets-panel.js"]},
     WaffleCrossProbe: {scripts: ["shell/navigation/crossprobe.js"], deps:["WaffleNetsPanel", "WaffleMultichannel"]},
     WaffleContextMenu: {scripts: ["shell/workbench/context-menu.js"], deps:["WaffleLayer"]},
@@ -1002,6 +1002,8 @@ globalThis.WaffleLazy = (() => {
     if (documents.some(d => d?.kind === "schematic" && Object.keys(d.schRestored?.definitions || {}).length)) out.push("WaffleSourceFile");
     // Rule sets are validated by WaffleRules; boards also want the rest of the board core.
     if (project?.rules != null || documents.some(d => d?.kind === "pcb" || d?.rules != null)) out.push("WaffleRules");
+    // Which lands a hole has on a board of several stacks: every reader of its copper asks, an edit included.
+    if (documents.some(d => d?.kind === "pcb" && WaffleLayers.splitStack(d))) out.push("WaffleRigidFlex");
     if (WaffleRuleScopeDemand(project?.rules) || documents.some(d=>WaffleRuleScopeDemand(d?.rules))) out.push("WaffleDesignQuery");
     if (project?.signals != null) out.push("WaffleSignals");
     if (documents.some(d => d?.items?.some?.(i => i?.url))) out.push("WaffleSchObjectInspector");

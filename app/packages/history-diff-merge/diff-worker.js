@@ -15,6 +15,11 @@ globalThis.WaffleDiffWorker = (() => {
       } catch { /* DRC delta is skipped */ }
     }
   }
+  // The rule check of a board with several stacks needs their readers.
+  function loadStacks(...projects) {
+    if (!globalThis.WaffleRigidFlex && projects.some(p => p?.documents?.some(d => WaffleLayers.splitStack(d))))
+      importScripts("../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../../kernel/geometry/mask-openings.js", "../pcb-stackup/rigid-flex.js");
+  }
   function strip(result) {
     // `matching` is a non-enumerable Map bundle; structured clone drops it anyway.
     return {summary: result.summary, changes: result.changes, byObject: result.byObject, byNet: result.byNet, stats: result.stats, routing: result.routing, components: result.components};
@@ -75,6 +80,7 @@ globalThis.WaffleDiffWorker = (() => {
         }
         const {before, after, opts} = e.data || {};
         load(!!opts?.drc);
+        if (opts?.drc) loadStacks(before, after);
         self.postMessage({result: strip(compare(before, after, {...(opts || {}), worker: false}))});
       } catch (error) {
         self.postMessage({error: String(error?.message || error)});

@@ -362,10 +362,54 @@ globalThis.WaffleLayers = (() => {
   }
   // Whether the drill of a pad or via has its wall on a copper layer, with a land there or without: the drill passes the
   // layer (holeSpan) and no back-drill took the barrel away. Every reader that asks which layers a hole meets asks
-  // this. `board` is the board the hole is in, for an answer that depends on where on it the hole lies.
+  // this. `board` is the board the hole is in: the answer depends on where on it the hole lies (holeLayers).
   function holeOn(item,parent,layer,board){
     const span=holeSpan(item,parent),i=index(layer);
-    return span!==null&&i>=span[0]&&i<=span[1]&&!(item.backdrill&&backdrillOn(item,layer));
+    if(span===null||i<span[0]||i>span[1]||item.backdrill&&backdrillOn(item,layer))return false;
+    const here=holeLayers(item,parent,board);
+    return here===null||here.includes(key(layer));
+  }
+  // ---- The regions of a rigid-flex board. Each has the copper of its own layer stack, a part of the board's or all of
+  // it, so a hole meets the layers of the region its centre lies in. Their reader (rigid-flex.js regionsResolved) is
+  // given here by its own module.
+  let readRegions=null;
+  const regionsFrom=read=>{readRegions=read;};
+  // Whether a board may have another stack from place to place: it stores regions and stacks for them.
+  const splitStack=board=>board?.stackup?.substacks?.length>0&&board.stackup.regions?.length>0;
+  // The regions of such a board, or null for every other one.
+  function regionsOf(board){
+    if(!splitStack(board))return null;
+    if(!readRegions)throw Error("The board's regions have layer stacks of their own, and the module that reads them (rigid-flex.js) is not loaded.");
+    return readRegions(board);
+  }
+  // The copper layers the hole of a pad or via, or a via without one, meets where it lies, in stack order: those of its
+  // span that its region has. They may have a gap, and there may be none. null: all of its span, as on a board of one
+  // stack, in no region, and for a pad without a drill. Whoever asks for many holes at once gives the regions
+  // (regionsOf) himself.
+  function holeLayers(item,parent,board,regions=regionsOf(board)){
+    const via=item.kind==="via";
+    if(!regions||!via&&!(item.drill>0))return null;
+    const region=regions.regionAt(parent?globalThis.Waffle.world([item.x,item.y],parent):[item.x,item.y]);
+    if(!region?.lacks.length)return null;
+    const span=via?copperSpan(item)||[0,127]:holeSpan(item,parent),within=i=>i>=span[0]&&i<=span[1];
+    return span&&region.lacks.some(within)?region.copper.filter(k=>within(index(k))):null;
+  }
+  // The layers of `copper` a hole is drilled through that its region has not, for its answer `here` of holeLayers. It has no
+  // land and joins nothing there, but it can reach over the region's edge: other copper keeps clear of its wall.
+  function holeBeyond(item,parent,copper,here){
+    const span=here&&holeSpan(item,parent);
+    return span?copper.filter(k=>{const i=index(k);return i>=span[0]&&i<=span[1]&&!here.includes(k)&&!backdrillOn(item,k);}):[];
+  }
+  // The span of a pad's or via's copper, [first, last], as narrow as the layers it meets where it lies (holeLayers):
+  // `span` itself where they are all of it, and null for none. Between the two a layer may be missing: no copper is there.
+  function spanHere(span,item,parent,board,regions){
+    const here=holeLayers(item,parent,board,regions);
+    return here===null?span:here.length?[index(here[0]),index(here.at(-1))]:null;
+  }
+  // The layer rows of the stack a hole is drilled in, where that is not the board's main one; else null.
+  function stackHere(item,parent,board,regions=regionsOf(board)){
+    const region=regions?.regionAt(parent?globalThis.Waffle.world([item.x,item.y],parent):[item.x,item.y]);
+    return region&&region.stack!=="main"?region.layers:null;
   }
   function onLayer(layer,active,item){
     if(layer===active)return true;
@@ -383,5 +427,5 @@ globalThis.WaffleLayers = (() => {
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   return Object.freeze({index,copperExtension,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
-    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,BACKDRILL_OVERSIZE,backdrillOn,holeOn,onLayer,throughSpan,partialSpan,isKeepout});
+    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,BACKDRILL_OVERSIZE,backdrillOn,holeOn,regionsFrom,splitStack,regionsOf,holeLayers,holeBeyond,spanHere,stackHere,onLayer,throughSpan,partialSpan,isKeepout});
 })();

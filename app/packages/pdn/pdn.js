@@ -68,7 +68,7 @@ function WafflePDNCore(cu) {
   // ---------------------------------------------------------------- the solver
   // job: {rho Ω·mm, rho20?, alpha?, tempField?, plating mm, maxCells, minPitch, pitch?, tol, maxIter,
   //   layers:[{key, t, zMid, cuLayer?}], shapes:[{layer, rings}], tracks:[{layer, pts, w}],
-  //   pads:[{layers:[li], ring, x, y, lead, barrel, drill, term, via}],
+  //   pads:[{layers:[li], ring, x, y, lead, barrel, drill, term, via, z?:[the height of each layer, where not zMid]}],
   //   series?:[{ref, padA, padB, r, kind?, netA?, netB?, at?}],
   //   terms:[{kind:"source"|"sink", i}]}
   // Calls progress({phase, done?, unknowns?}); returns the result. A plain function, not a
@@ -383,7 +383,7 @@ function WafflePDNCore(cu) {
       if (!p.barrel || p.lead || p.layers.length < 2) continue;
       const area = platedBarrelArea(p.drill, tp);
       for (let i = 1; i < p.layers.length; i++) {
-        const la = p.layers[i - 1], lb = p.layers[i], dz = Math.max(1e-3, Math.abs(L[lb].zMid - L[la].zMid));
+        const la = p.layers[i - 1], lb = p.layers[i], dz = Math.max(1e-3, Math.abs(p.z ? p.z[i] - p.z[i - 1] : L[lb].zMid - L[la].zMid));
         const rBar = tf ? .5 * (localRho(la, p.x, p.y) + localRho(lb, p.x, p.y)) : rho;
         const gBar = area / (rBar * dz);
         barrels.push({pad: k, a: lumpNode[k][la], b: lumpNode[k][lb], la, lb, g: gBar});
@@ -1047,16 +1047,20 @@ globalThis.WafflePDN = (() => {
     }
     if (assumed) notes.push(assumed + " unpoured polygon" + (assumed === 1 ? " is" : "s are") + " assumed solid; repour for exact voids and reliefs.");
     if (hatched) notes.push("Hatched polygons are treated as solid copper.");
-    const termOf = new Map();   // "ref\u0001pin\u0001net" & "ref\u0001pin" -> [pad indices]
+    const regions = WaffleLayers.regionsOf(doc), termOf = new Map();   // "ref\u0001pin\u0001net" & "ref\u0001pin" -> [pad indices]
     const addPad = (p, parent, ref, pin, id, padNet) => {
       const L0 = padLayer(parent, p), plated = p.drill > 0 && p.plated !== false && !WaffleResolvedLand.geometry(p)?.holeOnly;
       let ls;
       if (L0 === "Multi") ls = p.kind === "via" ? spanFor(padNet, p.fromLayer, p.toLayer) : spanFor(padNet, null, null);
       else { const li = layerOf(padNet, L0); if (li < 0) return; ls = [li]; }
+      // Where the hole's board region has a stack of its own, it joins the layers of that one, at their heights there.
+      const here = WaffleLayers.holeLayers(p, parent, doc, regions), rows = WaffleLayers.stackHere(p, parent, doc, regions);
+      if (here) ls = ls.filter(l => here.includes(layers[l].key));
       if (!ls.length) return;
+      const heights = rows && {z: ls.map(l => {const row = rows.find(r => r.key === layers[l].key); return row ? (row.z0 + row.z1) / 2 : layers[l].zMid;})};
       const ring = padRing(p, parent), c = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
       const k = pads.length;
-      pads.push({layers: ls, ring, x: c[0], y: c[1], lead: !!parent && ls.length > 1, barrel: plated && ls.length > 1 && !parent, drill: +p.drill || 0, term: -1, via: p.kind === "via"});
+      pads.push({layers: ls, ring, x: c[0], y: c[1], lead: !!parent && ls.length > 1, barrel: plated && ls.length > 1 && !parent, drill: +p.drill || 0, term: -1, via: p.kind === "via", ...heights});
       ids.pads.push({id, ref: ref || null, pin: pin ?? null, net: padNet, via: p.kind === "via", at: c});
       if (ref != null) {
         const k1 = ref + "\u0001" + pin, k2 = k1 + "\u0001" + padNet;

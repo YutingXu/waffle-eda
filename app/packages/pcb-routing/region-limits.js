@@ -87,8 +87,8 @@ globalThis.WaffleRegionLimits = (() => {
       return (nets.size === 1 ? [...nets][0] || "The track" : nets.size + " nets") + (one ? " runs" : " run") + " through " + (bendsOf.size === 1 ? globalThis.WaffleRigidFlex.bendLabel([...bendsOf][0]) : bendsOf.size + " bends") +
         " at a wrong angle, " + (one ? "" : "up to ") + worst.off.toFixed(0) + "° from perpendicular (limit " + worst.limit + "°)";
     }
-    // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, why}]. Its
-    // land (hole: its hole) keeps r from points. ask(type, subject) gives the design rule for a subject.
+    // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, free, why}]. Its
+    // land (hole: its hole) keeps r from points, unless it stands in a region of `free`. ask(type, subject) gives the design rule for a subject.
     const sets = new Map();
     function vias(ask, net, lo, hi) {
       const kit = globalThis.WaffleRules?.kit, item = {kind:"via", layer:"Multi", net:net || ""};
@@ -96,11 +96,21 @@ globalThis.WaffleRegionLimits = (() => {
       const banned = !!rule && globalThis.WaffleRigidFlex.bansVias(resolved, rule), keep = rule ? rule.bendKeepout : null;
       const key = [lo, hi, banned, keep].join("|");
       if (!sets.has(key)) {
-        const spanned = copper.filter(layer => index(layer) >= lo && index(layer) <= hi), ends = [spanned[0], spanned.at(-1)], zones = [];
+        const spanned = copper.filter(layer => index(layer) >= lo && index(layer) <= hi), zones = [];
+        // A via joins the layers of the region its centre lies in (WaffleLayers.holeLayers), and it needs two. The land of
+        // one beside a region does not hang over it where an end of the layers it joins is missing, and its hole does not
+        // cross into a region where it would join others.
+        const joined = regions.map((_, i) => spanned.filter(layer => !lacking[i].includes(layer))), where = test => regions.filter((_, j) => test(joined[j])).map(g => g.points);
         regions.forEach((r, i) => {
-          const missing = ends.find(layer => lacking[i].includes(layer));
-          if (missing) zones.push({points:r.points, r:0, hole:false, why:"A via cannot end on " + missing + " here: board region " + r.name + " has no such layer."});
-          else if (banned && r.flex) zones.push({points:r.points, r:0, hole:false, why:"The Flex Via Keepout rule allows no vias in flex region " + r.name + "."});
+          const missing = spanned.filter(layer => lacking[i].includes(layer)), left = joined[i], {points} = r;
+          if (missing.length && left.length < 2) zones.push({points, r:0, hole:false, why:"A via would join fewer than two layers here: board region " + r.name + " has no " + missing.join(", ") + "."});
+          else if (missing.includes(spanned[0]) || missing.includes(spanned.at(-1))) {
+            const within = globalThis.WaffleLandContours.offsetPoly(points, -GAP);
+            if (within) zones.push({points:within, r:GAP, hole:false, free:where(on => left.includes(on[0]) && left.includes(on.at(-1))), why:"The land of a via would hang over board region " + r.name + ", which has no " + missing.join(", ") + "."});
+          }
+          const same = where(on => on.join() === left.join());
+          if (same.length < regions.length) zones.push({points, r:0, hole:true, free:same, why:"The hole of a via would cross into board region " + r.name + ", which has other copper layers."});
+          if (banned && r.flex) zones.push({points, r:0, hole:false, why:"The Flex Via Keepout rule allows no vias in flex region " + r.name + "."});
         });
         // GAP more than the rule asks: a stored position is rounded.
         if (keep != null) for (const b of bends) zones.push({points:[b.a, b.b], r:b.width / 2 + keep + GAP, hole:true, why:"The Flex Via Keepout rule keeps vias " + keep + " mm from bend " + b.name + "."});
@@ -108,9 +118,12 @@ globalThis.WaffleRegionLimits = (() => {
       }
       return sets.get(key);
     }
+    function stops(zone, reach, x, y) {
+      return distance(zone.points, x, y) < reach && !zone.free?.some(points => distance(points, x, y) === 0);
+    }
     // Why such a via may not stand at a point: a sentence, or "".
     function viaDenial(zones, at, landRadius, holeRadius) {
-      return zones.find(z => distance(z.points, at[0], at[1]) < z.r + (z.hole ? holeRadius : landRadius) - CLEAR)?.why || "";
+      return zones.find(z => stops(z, z.r + (z.hole ? holeRadius : landRadius) - CLEAR, at[0], at[1]))?.why || "";
     }
     // Sets the cells of grid {x0, y0, pitch, nx, ny} where such a via may not stand to `value` in mask.
     function stamp(zones, landRadius, holeRadius, {x0, y0, pitch, nx, ny}, mask, value) {
@@ -118,7 +131,7 @@ globalThis.WaffleRegionLimits = (() => {
         const reach = z.r + (z.hole ? holeRadius : landRadius) - CLEAR, [ax, ay, bx, by] = globalThis.Waffle.bounds(z.points);
         const i1 = Math.min(nx - 1, Math.floor((bx + reach - x0) / pitch)), j1 = Math.min(ny - 1, Math.floor((by + reach - y0) / pitch));
         for (let j = Math.max(0, Math.ceil((ay - reach - y0) / pitch)); j <= j1; j++) for (let i = Math.max(0, Math.ceil((ax - reach - x0) / pitch)); i <= i1; i++)
-          if (mask[j * nx + i] !== value && distance(z.points, x0 + i * pitch, y0 + j * pitch) < reach) mask[j * nx + i] = value;
+          if (mask[j * nx + i] !== value && stops(z, reach, x0 + i * pitch, y0 + j * pitch)) mask[j * nx + i] = value;
       }
     }
     return Object.freeze({tracks, denial, denialAlong, bendNote, vias, viaDenial, stamp});

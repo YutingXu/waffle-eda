@@ -19,10 +19,10 @@ require(resolve(root, "tests/pcb/dense-board.js"));
 const P = WafflePolygonPour, lazy = WafflePCBDraw;
 // The same module with the rings not kept and no layer skipped: every poured feature made whole, every edge on the edge grid.
 const source = readFileSync(appFile("pcb-draw.js"), "utf8"), marker = "POURED.set(f, copper); ";
-const skipping = "keepoutCopper(i, defs, doc, wanted);";
+const skipping = "keepoutCopper(i, defs, doc, wanted, copper);";
 assert.ok(source.includes(marker), "pcb-draw.js keeps a poured feature's rings");
 assert.ok(source.includes(skipping), "pcb-draw.js skips the layers no keep-out restricts");
-new Function(source.replace(marker, "").replace(skipping, "keepoutCopper(i, defs, doc);"))();
+new Function(source.replace(marker, "").replace(skipping, "keepoutCopper(i, defs, doc, undefined, copper);"))();
 const whole = globalThis.WafflePCBDraw;
 globalThis.WafflePCBDraw = lazy;
 assert.notEqual(whole, lazy);

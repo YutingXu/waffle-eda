@@ -24,13 +24,13 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
     if(i.kind==="via" || i.kind==="pad"){
       // Tenting draws nothing of its own (canvas.js drawPad), so tented vias batch like any other.
       if(i.kind==="via" && (i.stackMode || i.ipc4761 || i.backdrill || i.viaInPad))return null;
-      const geom=batchPad(i);
+      const geom=batchPad(PCB.shown(i,null,PCB.paintRegions(doc)));
       return geom?{box,kind:"p",geom}:null;
     }
     if(i.kind!=="part")return null;
     const fp=PCB.readDefinition(defs,i.def,doc,i)?.footprint;
     if(!fp)return null;
-    const info={box,kind:"part",groups:[],texts:[],maxText:0,pads:[],maxPad:0,nets:new Set()};
+    const regions=PCB.paintRegions(doc),info={box,kind:"part",groups:[],texts:[],maxText:0,pads:[],maxPad:0,nets:new Set()};
     for(const group of PCB.footprintLayers(i,fp)){
       const shapes=[],texts=[],pads=[],guides=[];
       for(const s of group.shapes){
@@ -42,7 +42,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
         shapes.push(s);
       }
       for(const p of group.pads){
-        const geom=batchPad(p);
+        const geom=batchPad(PCB.shown(p,i,regions));
         if(!geom)return null;
         const net=PCB.padNet(p,i);if(net)info.nets.add(net);
         pads.push({p,geom});info.pads.push({layer:group.layer,p,min:geom.min});

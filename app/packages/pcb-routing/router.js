@@ -997,7 +997,7 @@ globalThis.WaffleRouter = (() => {
     const rec = {item:it, parent, slot, kind:it.kind, first:W.n, count:0, movable:false, net:NONET, id:parent ? parent.id : it.id};
     W.owners.push(rec);
     const finish = () => { rec.count = W.n - rec.first; if (!rec.count) { W.owners.pop(); return -1; } if (!parent && it.id != null) W.ownerById.set(it.id, o); return o; };
-    const netName = parent && it.kind === "pad" && parent.pinNets && Object.hasOwn(parent.pinNets, it.number) ? parent.pinNets[it.number] : it.net || "";
+    const copper = W.contactCopper, netName = parent && it.kind === "pad" && parent.pinNets && Object.hasOwn(parent.pinNets, it.number) ? parent.pinNets[it.number] : it.net || "";
     if (it.kind === "track" || it.kind === "graphic" || it.kind === "path") {
       const layer = it.layer, li = layerIndex(layer), all = layer === "Keepout", keep = all || it.keepout === true && li >= 0;
       if (it.cutout || li < 0 && !keep) return finish();
@@ -1026,17 +1026,17 @@ globalThis.WaffleRouter = (() => {
       }
       const c = WafflePCBAppearance.padCenter(it,parent), diameter = finite(it.diameter) ? it.diameter : .6;
       rec.net = W.nid(netName); rec.movable = !parent && !it.locked;
-      if (physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round" || WaffleResolvedLand.mayBeBare(it))) {
-        const C = WaffleLandContours, L = WaffleResolvedLand;
-        const copper = W.contactCopper ??= C.copperLookup(W.board, W.defs);
+      const C = WaffleLandContours, L = WaffleResolvedLand;
+      if (copper.here(it, parent) || physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round" || L.mayBeBare(it))) {
         rec.viaSpan = span; rec.shoveRadius = diameter / 2;
         rec.viaLands = C.placedCopper(it, parent, copper).map(q => {
           const {core, r} = L.core(q.land, [0,0], q.angle, q.mirror), layer = layerIndex(q.layer);
           rec.shoveRadius = Math.max(rec.shoveRadius, r + Math.max(...core.map(p => Math.hypot(...p))));
           return {core, r, lo:layer < 0 ? span[0] : layer, hi:layer < 0 ? span[1] : layer};
         });
-        // The wall of its drill is copper where no land covers it, and moves with the via.
-        for (const layer of L.bareLayers(it, parent, copper, W.board)) {
+        // The wall of its drill is copper where no land covers it, and moves with the via. So it is on the layers its
+        // board region has not: the hole can reach over the region's edge.
+        for (const layer of [...L.bareLayers(it, parent, copper, W.board), ...WaffleLayers.holeBeyond(it, parent, copper(), copper.here(it, parent))]) {
           rec.shoveRadius = Math.max(rec.shoveRadius, it.drill / 2);
           rec.viaLands.push({core:[[0, 0]], r:it.drill / 2, lo:layerIndex(layer), hi:layerIndex(layer)});
         }
@@ -1052,7 +1052,7 @@ globalThis.WaffleRouter = (() => {
       const bore=net=>addCapsule(W,o,...hole.from,...hole.to,hole.r,...hole.span,net);
       rec.net=W.nid(netName);
       if(hole&&!WafflePCBAppearance.padPlated(it,parent)){bore(HOLE);rec.kind="hole";return finish();}
-      for(const layer of padPlanes(it,declared,W.padCopper)){
+      for(const layer of padPlanes(it,declared,copper,parent)){
         const land=layer==null?nominal:L.geometry(it,layer);
         if(!land||land.holeOnly)continue;
         const {at,angle,mirror}=L.place(land,parent),{core,r}=L.core(land,at,angle,mirror);
@@ -1063,6 +1063,7 @@ globalThis.WaffleRouter = (() => {
       }
       if(W.holes&&hole)bore(HOLE);
       if(hole?.bare)bore(rec.net);
+      else if(hole)for(const l of WaffleLayers.holeBeyond(it,parent,copper(),copper.here(it,parent)).map(layerIndex))addCapsule(W,o,...hole.from,...hole.to,hole.r,l,l,rec.net);
       return finish();
     }
     return finish();
@@ -1186,7 +1187,7 @@ globalThis.WaffleRouter = (() => {
   function buildWorld(board, defs, holes, v = null) {
     const t0 = now(), W = createWorld();
     W.board = board; W.defs = defs; W.holes = holes;
-    W.padCopper = () => W.copperKeys ??= globalThis.WaffleStackup?.copperLayers(W.board,W.defs) || ["Top","Bottom"];
+    W.contactCopper = WaffleLandContours.copperLookup(board, defs);
     // The net names each object asks for when it is added, where they are not those of its owners in order
     // (an owner that came to no feature), for the next build from this world (copyItem).
     const asked = new Map(), log = [], nid = W.nid;
@@ -3240,6 +3241,8 @@ globalThis.WaffleRouter = (() => {
     const usable = o => W.owners[o].kind === "track" && W.owners[o].item.points?.length >= 2 && free(o) && !branched(o);
     // The single-track rule: both ends on the route's own tracks.
     const single = o => { const [a, b] = endsOf(o), li = layerIndex(W.owners[o].item.layer); return onLine(a, li) && onLine(b, li) && dist(a, b) > 1e-6; };
+    // Whether a via with lands on some layers of its span has one on a track's.
+    const meets = (rec, k) => !rec.viaLands || W.owners[k].kind !== "track" || rec.viaLands.some(q => q.lo <= W.lo[W.owners[k].first] && W.lo[W.owners[k].first] <= q.hi);
     // Follows the chain from track o's end e to the route (drag-reroute.js chainFrom, through vias too).
     // Returns the end reached on the route ({p, li}), or null.
     function walkTo(o, e, pieces, via) {
@@ -3252,7 +3255,7 @@ globalThis.WaffleRouter = (() => {
           const vr = W.owners[v], it = vr.item;
           if (!free(v) || via.includes(v)) return null;
           at = [it.x, it.y]; r = (finite(it.diameter) ? it.diameter : .6) / 2;
-          const joined = near(at, r, vr.viaSpan?.[0] ?? W.lo[vr.first], vr.viaSpan?.[1] ?? W.hi[vr.first]).filter(k => k !== v);
+          const joined = near(at, r, vr.viaSpan?.[0] ?? W.lo[vr.first], vr.viaSpan?.[1] ?? W.hi[vr.first]).filter(k => k !== v && meets(vr, k));
           if (joined.length !== 2 || !joined.includes(o) || cs.some(k => k !== v && !joined.includes(k))) return null;
           next = joined.find(k => k !== o); via.push(v);
         } else if (cs.length === 1) next = cs[0];
@@ -3953,7 +3956,7 @@ globalThis.WaffleRouter = (() => {
       const land = part ? Waffle.placedFootprint(defs, part, board)?.pads?.find(p => String(p.number) === String(pad.number)) : owner;
       if (!land) continue;
       const on = WaffleLayers.padLayer(part, land), span = WaffleLayers.copperSpan(land), at = layerIndex(layer);
-      if (on !== layer && !(on === "Multi" && span && span[0] <= at && at <= span[1])) continue;
+      if (on !== layer && !(on === "Multi" && span && span[0] <= at && at <= span[1]) || WaffleLayers.holeLayers(land, part, board)?.includes(layer) === false) continue;
       const it = byId.get(item.id) || item, pts = it.points.map(p => [p[0], p[1]]);
       pts[reversed ? pts.length - 1 : 0] = part ? Waffle.world([land.x, land.y], part) : [land.x, land.y];
       keep(it); it.points = pts;

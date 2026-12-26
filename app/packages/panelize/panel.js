@@ -882,6 +882,7 @@ globalThis.WafflePanel = (() => {
       if (flex) for (const [side, open] of Object.entries(flex.coverOpenings)) for (const f of m.flex.coverOpenings[inSide(inst, side)]) open.push({...xf(f, inst.transform), instance: inst.index});
       for (const h of m.drills) drills.push({...h, at: inst.T(h.at), instance: inst.index,
         ...(inst.mirror && {span: [m.stack.length - 1 - h.span[1], m.stack.length - 1 - h.span[0]],
+          ...(h.stated && {stated: [m.stack.length - 1 - h.stated[1], m.stack.length - 1 - h.stated[0]]}),
           ...(Array.isArray(h.viaSpan) ? {viaSpan: [m.stack.length - 1 - h.viaSpan[1], m.stack.length - 1 - h.viaSpan[0]]} : {}),
           ...(h.backdrill && {backdrill: h.backdrill === "top" ? "bottom" : "top", stop: inst.transform.layer(h.stop)})}),
         ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {}),

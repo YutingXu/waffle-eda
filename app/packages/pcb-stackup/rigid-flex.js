@@ -115,11 +115,7 @@ globalThis.WaffleRigidFlex = (() => {
     return d;
   }
   const TOUCH = 1e-6; // mm: closer than this to a boundary counts as on it
-  function onEdge(p, poly, touch = TOUCH) {
-    if (grids && gridOf(poly)) return near(poly, [p[0], p[1], p[0], p[1]], touch, (j, i) => segDist(p, poly[j], poly[i]) <= touch);
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segDist(p, poly[j], poly[i]) <= touch) return true;
-    return false;
-  }
+  const onEdge = (p, poly, touch = TOUCH) => near(poly, [p[0], p[1], p[0], p[1]], touch, (j, i) => segDist(p, poly[j], poly[i]) <= touch);
   const strictlyInside = (p, poly, touch) => inside(p, poly) && !onEdge(p, poly, touch);
   // Parameters along ab where it crosses the edges of poly, with 0 and 1.
   function cuts(a, b, poly, ts = [0, 1]) {
@@ -683,16 +679,32 @@ globalThis.WaffleRigidFlex = (() => {
       const f = facts.get(r.stack) || main;
       return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, fixed:false, implicit:list.length === 1 && f === main, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
         zTop:f.zTop, zBottom:f.zBottom, thickness:f.thickness, copper:f.copper, copperIndex:new Set(f.copper.map(k => S().copperIndex(k))),
-        layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay, coverColor:f.coverColor, turned:f.turned};
+        lacks:main.copper.filter(k => !f.copper.includes(k)).map(k => S().copperIndex(k)), mask:{Top:masked(f, "Top"), Bottom:masked(f, "Bottom")}, layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay, coverColor:f.coverColor, turned:f.turned};
     });
     // The region chosen to stay flat; the choice rests while that region is flexible and others are rigid (fixRegion).
     const flat = regs.find((r, i) => list[i].fixed && (!r.flex || regs.every(g => g.flex)));
     if (flat) flat.fixed = true;
-    const regionAt = p => regs.find(r => inBox(p, r.box) && inside(p, r.points)) || null;
+    // Of the regions that hold a point, their edges included, the one with the most copper layers has it, as in Altium
+    // Designer; of equals, the one whose stack comes first. The order the regions are stored in says nothing.
+    const place = r => subs.findIndex(s => s.id === r.stack), ranked = [...regs].sort((a, b) => b.copper.length - a.copper.length || place(a) - place(b) || (a.id < b.id ? -1 : 1));
+    // Every pass over a board asks this of the same holes: the answers are kept, by x and then y.
+    const places = new Map();
+    let asked = 0;
+    const regionAt = p => {
+      let region = places.get(p[0])?.get(p[1]);
+      if (region === undefined) {
+        region = ranked.find(r => inBox(p, r.box, TOUCH) && (inside(p, r.points) || onEdge(p, r.points))) || null;
+        if (++asked > 5e4) {places.clear(); asked = 1;}
+        if (!places.has(p[0])) places.set(p[0], new Map());
+        places.get(p[0]).set(p[1], region);
+      }
+      return region;
+    };
+    const foldAt = p => ranked.find(r => inBox(p, r.box) && inside(p, r.points)) || null; // a bend line along a split line folds the region on one side of it
     const bends = rows("bends"), shapes = rows("stiffeners"), bl = bends.map(raw => {
-      const b = kept.length && list !== kept ? reachEdges(raw, kept, regionAt) : raw;
+      const b = kept.length && list !== kept ? reachEdges(raw, kept, foldAt) : raw;
       const dx = b.b[0] - b.a[0], dy = b.b[1] - b.a[1], len = Math.hypot(dx, dy) || 1, d = [dx / len, dy / len], n = [-d[1], d[0]];
-      const mid = [(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], reg = regionAt(mid);
+      const mid = [(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], reg = foldAt(mid);
       const turn = Math.abs(b.angle || 0) * DEG, half = (reg?.thickness || 0) / 2, arc = turn ? turn * ((b.radius || 0) + half) : 0, width = b.width > 0 ? b.width : arc, hw = width / 2;
       const zone = [[b.a[0] + n[0] * hw, b.a[1] + n[1] * hw], [b.b[0] + n[0] * hw, b.b[1] + n[1] * hw], [b.b[0] - n[0] * hw, b.b[1] - n[1] * hw], [b.a[0] - n[0] * hw, b.a[1] - n[1] * hw]];
       const order = typeof b.order !== "boolean" && Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? +b.order : null;
@@ -744,8 +756,8 @@ globalThis.WaffleRigidFlex = (() => {
   }
   // A bend line that crossed its region from edge to edge still does after the outline moved: an end that no
   // longer lies on an edge runs on to the next one, or back to where the line now leaves the region.
-  function reachEdges(b, kept, regionAt) {
-    const m = mid(b.a, b.b), was = kept.find(r => inside(m, r.points)), now = regionAt(m);
+  function reachEdges(b, kept, foldAt) {
+    const m = mid(b.a, b.b), was = kept.find(r => inside(m, r.points)), now = foldAt(m);
     if (!was || !now) return b;
     const end = (from, p) => {
       const within = inside(p, now.points);
@@ -961,28 +973,6 @@ globalThis.WaffleRigidFlex = (() => {
           }
         }
         absent(last);
-        for (const v of geo.vias) {
-          const rad = (v.item?.diameter > 0 ? v.item.diameter : 0) / 2;
-          for (const g of missing) {
-            if (!inBox(v.at, g.box, rad) || !circleIn(v.at, rad, g.points)) continue;
-            const r = first("flexLayers", v);
-            if (!r) break;
-            const bds = globalThis.Waffle.backdrillsOf(v.item);
-            let a = v.item.fromLayer ? S().copperIndex(v.item.fromLayer) : masterTop;
-            let b = v.item.toLayer ? S().copperIndex(v.item.toLayer) : masterBottom;
-            if (a > b) [a, b] = [b, a];
-            for (const entry of bds) {
-              const stop = entry.toLayer ? S().copperIndex(entry.toLayer) : -1;
-              if (stop >= a && stop <= b) {
-                if (entry.side === "bottom") b = Math.min(b, stop);
-                else a = Math.max(a, stop);
-              }
-            }
-            const ends = [a, b];
-            const gone = ends.filter(i => !g.copperIndex.has(i));
-            if (gone.length) flag(r, {id:v.id, check:"via", also:R.saved([g.id]), place:g.id + "|" + gone, title:v.label + " in " + g.name, detail:"Via ends on " + gone.map(label).join(", ") + ", absent from region " + g.name, at:v.at});
-          }
-        }
         // A pour ends where its layer ends, whatever its outline: its copper is what is in a region. One that was
         // never poured, or whose copper cannot be read, has the outline alone.
         const poured = WaffleCopper.evaluated(doc), copper = WaffleCopper.regions(doc);
@@ -1495,5 +1485,6 @@ globalThis.WaffleRigidFlex = (() => {
   return Object.freeze({regions, misfit, bendLabel, nearestSpot, inPart, misdirected, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
     cutouts:holes, copperPaths, indexed,
-    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
+    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, areaOverlap, segInside, cuts, gap, boxesMeet, meets, circleIn}), has:own});
 })();
+WaffleLayers.regionsFrom(board => WaffleRigidFlex.regionsResolved(board));

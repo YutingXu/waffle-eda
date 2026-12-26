@@ -1,0 +1,280 @@
+"use strict";
+// Holes on a rigid-flex board (WaffleLayers.holeLayers): a pad's or via's hole has lands, and joins copper, only on the
+// layers of the region its centre lies in. Every reader of a board's copper is asked here on one small board, beside
+// the same board of one stack, which must stay as it was.
+//   * the question: rigid part, flex, seam, overlapping regions in both stored orders, equal stacks, no region, a gap in a
+//     stack, no layer left, blind, back-drilled and undrilled holes, pads of turned and bottom parts;
+//   * films, drill files, IPC-2581, ODB++ and the panel: lands, kinds, stated layers, back-drills, masks and warnings;
+//   * rule check, connectivity (also live, after the regions change), routers, analyses, DFM and its cache;
+//   * pours: copper, and which stored pours read stale, by the signatures written before the regions were asked;
+//   * the canvas: painted layers before and after the regions' module loads;
+//   * without that module a board of several stacks is refused, and every caller names the board and the part.
+// Run: node tests/pcb/region-lands.cjs, or scripts/test-jsc.sh region-lands
+const assert = require("node:assert/strict");
+if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "parts", "spatial", "edit-summary", "undo-store", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "component-classes",
+  "altium-rules", "rules", "project-rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "pour-manager", "connectivity", "connectivity-live", "pcb-draw", "drc-pours", "creepage", "mask-openings",
+  "more-rules", "drc", "drc-online", "flex-drc", "region-limits", "timing-vision", "length-tuning", "router", "diffpair", "route-feel", "autorouter", "teardrops", "topology", "via-stubs", "zip", "bom", "variants",
+  "fab-outputs", "fab-presets", "ipc2581", "odb", "dfm", "panel", "geometry-material", "view3d-measure-layers"]) require(appFile(m + ".js"));
+const A = Waffle, W = WaffleLayers, S = WaffleStackup, RF = WaffleRigidFlex, P = WafflePolygonPour, PCB = WafflePCBAppearance, FO = WaffleFabOutputs;
+let passed = 0;
+const test = (name, run) => { run(); passed++; console.log("ok - " + name); };
+const copy = v => JSON.parse(JSON.stringify(v)), rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+const near = (a, b, e, what) => assert.ok(Math.abs(a - b) <= e, `${what}: ${a}, expected ${b}`);
+
+const part = (id, pads) => ({id, name: id, prefix: "U", pins: pads.map((p, i) => ({number: p.number, name: p.number, x: 0, y: i * 2.54, side: "left"})), shapes: [], footprint: {name: id, pads, shapes: []}});
+const LIBRARY = [part("PTH", [{number: "1", x: 0, y: 0, w: 1.2, h: 1.2, drill: .6, shape: "circle"}]), part("SIDE", [{number: "1", x: 4, y: 0, w: 1.2, h: 1.2, drill: .6, shape: "circle"}]),
+  part("CHIP", [{number: "1", x: 0, y: 0, w: .8, h: .8, shape: "rect"}])];
+const via = (id, x, y, more = {}, net = id) => ({id, kind: "via", layer: "Multi", x, y, net, diameter: .6, drill: .3, ...more});
+const pad = (id, x, y, more = {}, net = id) => ({id, kind: "pad", layer: "Multi", x, y, net, number: "1", w: 1.2, h: 1.2, drill: .6, shape: "circle", ...more});
+const comp = (id, def, x, y, more = {}, net = id) => ({id, kind: "part", def, ref: id, value: "", x, y, angle: 0, layer: "Top", pinNets: {1: net}, ...more});
+const track = (id, layer, net, points, width = .2) => ({id, kind: "track", layer, net, width, points});
+const pour = (id, layer, net, points = rect(1, 1, 59, 29), more = {}) => ({id, kind: "polygon", layer, net, points, closed: true, clearance: .2, removeDeadCopper: false, ...more});
+// 60 x 30 mm, four copper layers; right of `seam` the board has the layers of `flex` alone. one: a board of one stack.
+const INNER = ["Inner 1", "Inner 2"];
+function board(items = [], {seam = 30, flex = INNER, stacks = {flex}, one = false, regions = null} = {}) {
+  const p = A.project("Lands", copy(LIBRARY)), d = p.documents.find(x => x.kind === "pcb"), s = S.preset(4);
+  Object.assign(d, {id: "board", name: "lands", outline: rect(0, 0, 60, 30), items: copy(items)});
+  delete s.derived; for (const l of s.layers) if (l.type === "Plane") l.type = "Signal";
+  if (!one) {
+    s.substacks = Object.entries(stacks).map(([id, keys]) => ({id, name: id, flex: true, layers: S.flexLayers(keys, s.layers.filter(S.isCopper))}));
+    s.regions = (regions || [["main", rect(0, 0, seam, 30)], [Object.keys(stacks)[0], rect(seam, 0, 60, 30)]]).map(([stack, points], k) => ({id: "r" + k, name: "Region " + k, stack, points}));
+  }
+  d.stackup = copy(s); S.touch(d);
+  return {p, d, defs: new Map(p.library.map(x => [x.id, x]))};
+}
+const here = (b, item, parent = null) => W.holeLayers(item, parent, b.d);
+const nets = b => Object.fromEntries(WaffleConnectivity.inspect(b.d, b.defs, undefined, {project: b.p}).nets.map(n => [n.name, n.islands]));
+const rules = b => WaffleRules.stored(b.d, b.p) || WaffleRules.defaults();
+const check = b => WaffleDRC.batch(b.d, b.defs, rules(b), {limit: Infinity, project: b.p, checkMode: "all", connections: () => WaffleConnectivity.inspect(b.d, b.defs, undefined, {project: b.p})}).violations;
+const moveSeam = (b, from, to) => { for (const r of b.d.stackup.regions) r.points = r.points.map(([x, y]) => [x === from ? to : x, y]); S.touch(b.d); };
+
+test("the region of the drill's centre decides, and the answer is a list of layers", () => {
+  const b = board();
+  assert.equal(here(b, via("v", 10, 5)), null, "all layers in the rigid part");
+  assert.deepEqual(here(b, via("v", 45, 5)), INNER);
+  assert.deepEqual(here(b, pad("p", 45, 5)), INNER);
+  assert.equal(here(b, pad("s", 45, 5, {drill: 0, layer: "Top"})), null, "a pad without a drill has its own layer");
+  assert.deepEqual(here(b, via("v", 45, 5, {drill: 0})), INNER, "a via without a drill is trimmed as any via");
+  assert.equal(here(b, via("v", 30, 5)), null, "on the seam the stack with more layers holds");
+  assert.deepEqual(here(b, via("v", 30.01, 5)), INNER);
+  assert.equal(here(b, via("v", 61, 5)), null, "in no region the main stack holds");
+  assert.deepEqual(here(b, via("v", 45, 5, {fromLayer: "Top", toLayer: "Inner 1"})), ["Inner 1"]);
+  assert.equal(here(b, via("v", 45, 5, {fromLayer: "Inner 1", toLayer: "Inner 2"})), null, "all of a span the region has");
+  // The pad of a part lies where the part puts it.
+  for (const [more, flex] of [[{}, true], [{angle: 180}, false], [{layer: "Bottom", angle: 180}, false], [{angle: 90}, false]])
+    assert.deepEqual(here(b, LIBRARY[1].footprint.pads[0], comp("U", "SIDE", 28, 15, more)), flex ? INNER : null, JSON.stringify(more));
+  // Regions that overlap: the stack with more layers; of two with as many the first the board lists, whatever the regions' order.
+  const over = [["main", rect(0, 0, 32, 30)], ["flex", rect(30, 0, 60, 30)]], equal = [["one", rect(0, 0, 32, 30)], ["two", rect(30, 0, 60, 30)]];
+  for (const way of [r => r, r => r.slice().reverse()]) {
+    assert.equal(here(board([], {regions: way(over)}), via("v", 31, 5)), null);
+    assert.deepEqual(here(board([], {regions: way(equal), stacks: {one: INNER, two: ["Top", "Inner 1"]}}), via("v", 31, 5)), INNER);
+  }
+  assert.deepEqual(here(board([], {flex: ["Top", "Inner 2"]}), via("v", 45, 5)), ["Top", "Inner 2"], "a gap in the stack");
+  assert.deepEqual(here(board([], {flex: ["Bottom"]}), via("v", 45, 5, {fromLayer: "Top", toLayer: "Inner 1"})), [], "no layer left");
+  const one = board([], {one: true});
+  assert.equal(here(one, via("v", 45, 5)), null); assert.equal(W.regionsOf(one.d), null);
+  const v = via("v", 45, 5);
+  assert.deepEqual(["Top", ...INNER, "Bottom"].map(l => W.holeOn(v, null, l, b.d)), [false, true, true, false]);
+  assert.deepEqual(W.holeBeyond(v, null, ["Top", ...INNER, "Bottom"], here(b, v)), ["Top", "Bottom"], "the bore still passes the others");
+});
+
+// ---------------------------------------------------------------- outputs
+const HOLES = [via("rigid", 10, 5), via("seam", 30, 9), via("flex", 45, 5), pad("pin", 45, 12), comp("J", "PTH", 45, 18), via("blind", 45, 24, {fromLayer: "Top", toLayer: "Inner 1"}), via("own", 52, 5, {fromLayer: "Inner 1", toLayer: "Inner 2"}),
+  pad("npth", 52, 12, {plated: false, number: "", w: 1.6, h: 1.6, drill: 1}, ""), via("back", 52, 18, {backdrill: {from: "bottom", toLayer: "Inner 2"}}), via("backIn", 10, 18, {backdrill: {from: "bottom", toLayer: "Inner 2"}})];
+const date = new Date("2025-01-01T00:00:00Z"), build = b => FO.build(b.p, b.d, {date});
+// The flashes of a film: ids of the holes they are at.
+function flashes(files, end) {
+  const f = files.find(x => x.name.endsWith(end)); if (!f) return null;
+  const out = new Set(); let x = 0, y = 0;
+  for (const m of f.content.matchAll(/(?:X(-?\d+))?(?:Y(-?\d+))?D03\*/g)) { if (m[1]) x = m[1] / 1e6; if (m[2]) y = m[2] / 1e6; for (const h of HOLES) if (Math.hypot(h.x - x, 30 - h.y - y) < .05) out.add(h.id); }
+  return [...out].sort();
+}
+test("films, drill files, IPC-2581 and ODB++ hold the lands and layers of the region", () => {
+  const b = board(HOLES), {files, warnings} = build(b), every = HOLES.map(h => h.id).sort(), rigid = ["backIn", "rigid", "seam"];
+  assert.deepEqual(flashes(files, ".GTL"), rigid);
+  assert.deepEqual(flashes(files, ".GBL"), ["rigid", "seam"]);
+  assert.deepEqual(flashes(files, ".G1"), every); assert.deepEqual(flashes(files, ".G2"), every.filter(id => id !== "blind"));
+  const drills = files.filter(f => /TF\.FileFunction,(Plated|NonPlated|Other)/.test(f.content || "") && /\.TXT$/.test(f.name))
+    .map(f => [/TF\.FileFunction,([^\r\n]*)/.exec(f.content)[1], f.content.split("\n").filter(l => /^X/.test(l)).length]).sort();
+  assert.deepEqual(drills.filter(([kind]) => !/Drill$/.test(kind)), [["NonPlated,2,3,NPTH", 1], ["Plated,1,4,PTH", 3], ["Plated,2,2,Blind", 1], ["Plated,2,3,Buried", 1], ["Plated,2,3,PTH", 4]],
+    "the kind of the authored span, the first and last layer of the region");
+  assert.ok(warnings.some(w => /join fewer than two copper layers of their board region/.test(w)), "a via left with one layer is said");
+  // One back-drill is left: the flex has no layer below Inner 2 to drill away.
+  assert.equal(files.filter(f => /backdrill/i.test(f.name) && /^X/m.test(f.content)).reduce((n, f) => n + f.content.split("\n").filter(l => /^X/.test(l)).length, 0), 1);
+  const xml = WaffleIPC2581.build(b.p, b.d, {date}).content;
+  for (const [from, to] of [["TOP", "BOTTOM"], ["INNER_1", "INNER_2"], ["INNER_1", "INNER_1"]]) assert.ok(xml.includes(`<Span fromLayer="${from}" toLayer="${to}"/>`), from + " to " + to);
+  const model = FO.analyse(b.p, b.d, {});
+  assert.ok(model, "the fabrication model is made");
+});
+test("a board of one stack, and one whose holes lie in the rigid part, plot as if the regions had not been asked", () => {
+  const texts = b => build(b).files.map(f => [f.name, f.content]), one = board(HOLES, {one: true}), before = texts(one), ask = W.holeLayers;
+  assert.deepEqual(flashes(build(one).files, ".GTL"), HOLES.map(h => h.id).filter(id => id !== "own" ).sort());
+  assert.equal(ask(HOLES[2], null, one.d), null); assert.deepEqual(texts(one), before);
+  const left = HOLES.filter(h => h.x < 30), split = build(board(left)).files.filter(f => /\.(GTL|G1|G2|GBL|TXT)$/.test(f.name)).map(f => [f.name, f.content]);
+  assert.deepEqual(split, texts(board(left, {one: true})).filter(([name]) => split.some(([n]) => n === name)));
+});
+test("a panel drills a flexible board through the layers it is made with, mirrored too", () => {
+  const b = board([via("v", 45, 5), via("w", 10, 5)], {regions: [["flex", rect(0, 0, 30, 30)], ["flex", rect(30, 0, 60, 30)]]});
+  const d = WafflePanel.create(b.p, {board: b.d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}}); b.p.documents.push(d);
+  const drill = WafflePanel.build(b.p, d, {date}).files.filter(f => /TF\.FileFunction,Plated/.test(f.content || "") && /\.TXT$/.test(f.name));
+  assert.equal(drill.length, 1); assert.match(drill[0].content, /Plated,1,2,PTH[^]*LAYER_PAIR=Inner 1 - Inner 2/); assert.equal(drill[0].content.split("\n").filter(l => /^X/.test(l)).length, 4);
+});
+test("solder mask opens only where the region has a mask on that face", () => {
+  const pads = [pad("in", 10, 5), pad("out", 45, 5), {...pad("smd", 45, 12, {drill: 0, layer: "Top"}), shape: "rect"}], at = (files, end) => {
+    const f = files.find(x => x.name.endsWith(end)); return pads.filter(p => new RegExp(`X${Math.round(p.x * 1e6)}Y${Math.round((30 - p.y) * 1e6)}D03`).test(f.content)).map(p => p.id); };
+  const files = build(board(pads)).files;
+  assert.deepEqual([at(files, ".GTS"), at(files, ".GBS")], [["in"], ["in"]]);
+  // A flex with a mask of its own on its outer face, an inner layer of the board: it opens on that side's film.
+  const b = board(pads), layers = b.d.stackup.substacks[0].layers, mask = copy(b.d.stackup.layers.find(l => l.type === "Solder Mask"));
+  b.d.stackup.substacks[0].layers = [mask, ...layers.filter(l => l.type !== "Coverlay" || layers.indexOf(l) > 0)]; S.touch(b.d);
+  const own = build(b).files;
+  assert.ok(at(own, ".GTS").includes("out") && !at(own, ".GTS").includes("smd"), "its through pad, and not the pad on a layer it lacks");
+  assert.deepEqual(at(own, ".GBS"), ["in"]);
+  const one = build(board(pads, {one: true})).files;
+  assert.deepEqual([at(one, ".GTS"), at(one, ".GBS")], [["in", "out", "smd"], ["in", "out"]]);
+});
+
+// ---------------------------------------------------------------- rule check and connectivity
+const found = (b, type) => check(b).filter(v => v.type === type);
+test("the rule check measures no land that is not there, and the bore of a hole over the seam", () => {
+  const beside = (layer, more) => found(board([track("t", layer, "X", [[29.8, 12], [29.8, 18]], .1), via("v", 30.2, 15)], more), "clearance").length;
+  assert.deepEqual([beside("Top"), beside("Inner 1"), beside("Top", {one: true})], [0, 1, 1]);
+  // Bore from 29.9: it takes the rigid part's Top copper although the hole has no land there.
+  assert.equal(found(board([track("t", "Top", "X", [[29.8, 6], [29.8, 24]]), via("v", 30.05, 15)]), "clearance").length, 1, "the wall of the bore");
+  assert.equal(found(board([track("t", "Top", "X", [[29.8, 6], [29.8, 24]]), via("v", 30.4, 15)]), "clearance").length, 0);
+  // The ring of a small land on a layer the region lacks is nobody's.
+  const ring = via("v", 45, 5, {stackMode: "full", padStack: {Top: {diameter: .32}, "Inner 1": {diameter: .6}, "Inner 2": {diameter: .6}, Bottom: {diameter: .32}}});
+  assert.deepEqual([found(board([ring]), "annularRing").length, found(board([ring], {one: true}), "annularRing").length], [0, 1]);
+  const keepout = {id: "k", kind: "graphic", keepout: true, layer: "Top", points: rect(44, 14, 46, 16), closed: true, fill: true, width: 0};
+  for (const item of [via("v", 45, 15), pad("p", 45, 15)]) assert.deepEqual([board([keepout, item]), board([keepout, item], {one: true})].map(b => check(b).filter(v => /keep-out/i.test(v.title)).length > 0), [false, true], item.kind);
+});
+test("a test point has the faces its hole has a land on", () => {
+  const rule = {id: "fp", type: "fabricationTestpoint", name: "Fab", comment: "", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), minSize: .5, preferredSize: 1, maxSize: 3, minHole: 0, preferredHole: 0, maxHole: 9, allowTop: false, allowBottom: true};
+  const told = more => { const b = board([{...pad("tp", 45, 5), fabTestpoint: "Top"}], more); return WaffleRules.drc(b.d, b.defs, {...WaffleRules.create(), list: [rule]}, {types: ["fabricationTestpoint"]}).violations.length; };
+  assert.deepEqual([told(), told({one: true})], [0, 1]);
+});
+test("a hole is reported when its region leaves it nothing to join, and not when it is joined there", () => {
+  const says = (items, more) => found(board(items, more), "flexLayers").map(v => v.id).sort();
+  assert.deepEqual(says([via("through", 45, 5), pad("pin", 45, 12), via("blind", 45, 18, {fromLayer: "Top", toLayer: "Inner 1"})]), ["blind"]);
+  assert.deepEqual(says([via("through", 45, 5), pad("pin", 45, 12)], {flex: ["Inner 1"]}), ["through"], "a pad on a one-layer flex is a pad on one layer");
+  assert.deepEqual(says([via("bare", 45, 5, {fromLayer: "Top", toLayer: "Inner 1"})], {flex: ["Bottom"]}), ["bare"]);
+});
+test("connectivity joins the layers the region has", () => {
+  const b = board([track("a", "Top", "N", [[10, 15], [29.95, 15]]), track("b", "Bottom", "N", [[10, 15], [29.95, 15]]), track("c", "Inner 1", "N", [[10, 15], [29.95, 15]]), via("v", 30.2, 15, {}, "N")]);
+  assert.equal(nets(b).N, 3, "Top and Bottom are not joined by a hole in the flex");
+  assert.equal(nets(board(b.d.items, {one: true})).N, 1);
+  const shorted = layer => WaffleConnectivity.inspect(...(x => [x.d, x.defs, undefined, {project: x.p}])(board([track("t", layer, "X", [[10, 15], [29.95, 15]]), via("v", 30.2, 15)]))).nets.some(n => n.shorted);
+  assert.deepEqual([shorted("Top"), shorted("Inner 1")], [false, true]);
+});
+test("live connectivity and the online rule check follow a seam that moves", () => {
+  const b = board([track("a", "Top", "N", [[10, 15], [45, 15]]), track("b", "Bottom", "N", [[45, 15], [20, 15]]), via("v", 45, 15, {}, "N"), track("x", "Top", "X", [[45.45, 12], [45.45, 18]])]);
+  const live = () => WaffleConnectivityLive.inspect(b.d, b.defs, undefined, {project: b.p}).nets.find(n => n.name === "N").islands, online = WaffleDRCOnline.create();
+  const both = () => { const r = online.update(b.d, b.defs, rules(b), {project: b.p, to: undefined}); return r.violations.filter(v => v.type === "clearance").length; };
+  const full = () => [nets(b).N, found(b, "clearance").length];
+  for (const [from, to] of [[30, 30], [30, 50], [50, 30]]) { moveSeam(b, from, to); assert.deepEqual([live(), both()], full(), `seam at ${to}`); }
+  assert.notEqual(nets(b).N, 1); moveSeam(b, 30, 50); assert.equal(live(), 1);
+});
+
+// ---------------------------------------------------------------- pours
+const flat = q => { let s = 0; for (let i = 0, n = q.length, j = n - 2; i < n; j = i, i += 2) s += q[j] * q[i + 1] - q[i] * q[j + 1]; return Math.abs(s / 2); };
+const fill = b => { P.apply(b.d, b.defs, {project: b.p, reuse: false}); return (b.d.pcbDrawing?.pours || []).reduce((s, r) => s + P.rings(r).reduce((a, q, k) => a + (k ? -1 : 1) * flat(q), 0), 0); };
+test("a pour keeps clear of a bore over the seam and not of a land that is not there", () => {
+  const over = (layer, x, net = "X", ring = rect(1, 1, 59, 29)) => { const items = [pour("p", layer, net, ring)], none = fill(board(items)); return none - fill(board([...items, via("G", x, 15)])); };
+  assert.equal(over("Top", 30.4), 0, "the land over the seam takes nothing: the bore is .25 mm away");
+  assert.ok(over("Top", 30.05) > .05, "the bore keeps its clearance in the rigid part");
+  near(over("Top", 45), 0, 1e-9, "deep in the flex there is no Top");
+  assert.ok(over("Inner 1", 30.2) > .5);
+  assert.ok(over("Top", 30.05, "G") > 0, "its own net's pour does not run into the bore either");
+  near(over("Top", 30.4, "X", rect(1, 1, 30, 29)), 0, 1e-9, "a pour drawn to the seam");
+});
+// polygonSignatures of the version before the regions were asked, for one pour and one hole: the copper it stored
+// reads stale once where a land is gone that reached it, and nowhere else.
+const SIGNED = {
+  "Top X to over": ["5:3bb9f6dd3ddb98e9", "5:3bb9f6dd3ddb98e9"], "Top X to bore": ["5:0967d4fd463b78e9", "5:0967d4fd463b78e9"], "Top X to undrilled": ["5:431438dce15cc2b0", "5:431438dce15cc2b0"],
+  "Top X to deep": ["5:3c5dadb0aec378d6", "5:3c5dadb0aec378d6"], "Top X to left": ["5:b4749ee0b08a5c5c", "5:b4749ee0b08a5c5c"], "Top X short over": ["5:39765a9d3d255969", "5:39765a9d3d255969"],
+  "Top X short bore": ["5:1ce988bdb02d1c69", "5:1ce988bdb02d1c69"], "Top X short undrilled": ["5:7f4f851c9fd03f30", "5:7f4f851c9fd03f30"], "Top X short deep": ["5:88d9cd7003103d56", "5:88d9cd7003103d56"],
+  "Top X short left": ["5:a501b6a010b488dc", "5:a501b6a010b488dc"], "Top X all over": ["5:2f3ee3e9788486db", "5:51f6f6dd403298e9"], "Top X all bore": ["5:06289dc90e8ee6db", "5:bec6d4fdccb078e9"],
+  "Top X all undrilled": ["5:da7c78e255f348e2", "5:b8d338dc6691c2b0"], "Top X all deep": ["5:1dc123fdc69ecd67", "5:8604bad9a4870a95"], "Top X all left": ["5:d741ce8e0155fc0e", "5:abe39ee0e60f5c5c"],
+  "Top G to over": ["5:b36e8620605f2976", "5:b36e8620605f2976"], "Top G to bore": ["5:7bec0530ce227876", "5:7bec0530ce227876"], "Top G to undrilled": ["5:f96654a13c993faf", "5:f96654a13c993faf"],
+  "Top G to deep": ["5:585b4b7188ba2509", "5:585b4b7188ba2509"], "Top G to left": ["5:0c165cad74a80983", "5:0c165cad74a80983"], "Top G short over": ["5:b6805cb079f33976", "5:b6805cb079f33976"],
+  "Top G short bore": ["5:5b214cc0e1cfe876", "5:5b214cc0e1cfe876"], "Top G short undrilled": ["5:9fe609d15a910faf", "5:9fe609d15a910faf"], "Top G short deep": ["5:22f5a0613b3e3509", "5:22f5a0613b3e3509"],
+  "Top G short left": ["5:d42b905d031c3983", "5:d42b905d031c3983"], "Top G all over": ["5:43d6b9ce047196e4", "5:5381862048262976"], "Top G all bore": ["5:c9abb99e2e83a5e4", "5:39590530bf6f7876"],
+  "Top G all undrilled": ["5:f0b4b3d519c084dd", "5:60f754a181e23faf"], "Top G all deep": ["5:5427d87a5ffec858", "5:f3d11d44fa2d4eca"], "Top G all left": ["5:74b869b977556d31", "5:f8d75cadef990983"],
+  "Inner_1 X all over": ["5:01ff1369a9dc0a29", "5:01ff1369a9dc0a29"], "Inner_1 X all bore": ["5:bdd30ac907209a29", "5:bdd30ac907209a29"], "Inner_1 X all undrilled": ["5:300fc9c8b2a0d470", "5:300fc9c8b2a0d470"],
+  "Inner_1 X all deep": ["5:5a33cf4d91ecd855", "5:5a33cf4d91ecd855"], "Inner_1 X all left": ["5:ec31089410503c9c", "5:ec31089410503c9c"], "Inner_1 G all over": ["5:c344a9640d25f5b6", "5:c344a9640d25f5b6"],
+  "Inner_1 G all bore": ["5:10ad0f34e4e584b6", "5:10ad0f34e4e584b6"], "Inner_1 G all undrilled": ["5:c0116c25ee24136f", "5:c0116c25ee24136f"], "Inner_1 G all deep": ["5:14f385c008bdff8a", "5:14f385c008bdff8a"],
+  "Inner_1 G all left": ["5:a9a4f5e95d28cdc3", "5:a9a4f5e95d28cdc3"]};
+const CASES = {to: rect(1, 1, 30, 29), short: rect(1, 1, 29.9, 29), all: rect(1, 1, 59, 29)}, HOLE = {over: via("G", 30.2, 15), bore: via("G", 30.05, 15), undrilled: via("G", 30.2, 15, {drill: 0}), deep: via("G", 45, 15), left: via("G", 20, 15)};
+const signs = (key, one = false) => { const [layer, net, shape, hole] = key.split(" "), b = board([pour("p", layer.replace("_", " "), net, CASES[shape]), HOLE[hole]], {one}); return P.polygonSignatures(b.d, b.defs, {project: b.p}).p; };
+test("stored copper reads stale once, where a land that is gone reached it", () => {
+  for (const [key, [split, one]] of Object.entries(SIGNED)) {
+    const [layer, , , hole] = key.split(" "), changed = layer === "Top" && !["deep", "left"].includes(hole);
+    assert.equal(signs(key) !== split, changed, key); assert.equal(signs(key, true), one, key + " on a board of one stack");
+  }
+  const b = board([pour("p", "Top", "X"), via("G", 30.2, 15)]), stale = () => P.stale(b.d, b.defs, {project: b.p});
+  fill(b); assert.deepEqual(stale(), []);
+  b.d.pcbDrawing.pourSignatures.p = SIGNED["Top X all over"][0]; delete b.d.items[0].copperBasis; assert.deepEqual(stale(), ["p"]);
+  const kept = fill(b); assert.deepEqual(stale(), []);
+  moveSeam(b, 30, 50); assert.deepEqual(stale(), ["p"], "the seam moves"); P.apply(b.d, b.defs, {project: b.p}); assert.notEqual(fill(b), kept);
+  moveSeam(b, 50, 30); P.apply(b.d, b.defs, {project: b.p}); const again = copy(b.d.pcbDrawing.pours); near(fill(b), kept, 1e-9, "and back"); assert.deepEqual(copy(b.d.pcbDrawing.pours), again, "a fill that reuses equals a whole one");
+});
+
+// ---------------------------------------------------------------- routing, analyses, DFM
+test("routers, teardrops, delay, stubs and 3D barrels go by the layers and heights of the region", () => {
+  const ends = [comp("A", "CHIP", 29.5, 6, {}, "X"), comp("Z", "CHIP", 29.5, 24, {}, "X")], hung = via("G", 30.1, 15, {diameter: 1.2});
+  const way = b => JSON.stringify(WaffleRouter.route(b.d, b.defs, {net: "X", from: [29.5, 6], to: [29.5, 24], layer: "Top", width: .2}).points);
+  assert.equal(way(board([...ends, hung])), way(board(ends))); assert.notEqual(way(board([...ends, hung], {one: true})), way(board(ends, {one: true})));
+  const drops = one => { const b = board([track("t", "Top", "G", [[10, 15], [30.1, 15]]), via("G", 30.2, 15)], {one}); return WaffleTeardrops.plan(b.d, {}, b.defs, b.p).add.length; };
+  assert.equal(drops(false), 0); assert.ok(drops(true) > 0);
+  const net = (more, one) => { const b = board([comp("J1", "PTH", 40, 20, {}, "N"), comp("J2", "PTH", 55, 20, {}, "N"), via("v", 47, 20, more, "N"), track("a", "Inner 1", "N", [[40, 20], [47, 20]]), track("b", "Inner 2", "N", [[47, 20], [55, 20]])], {one}); return WaffleTiming.netTiming(b.d, b.defs, "N", {project: b.p}); };
+  assert.equal(net({}).delay, net({fromLayer: "Inner 1", toLayer: "Inner 2"}).delay, "a through hole in the flex is as long as the flex");
+  assert.ok(net({}, true).delay > net({}).delay);
+  const c = WaffleView3DMeasureLayers.collectPlatedFeatures(board(HOLES).p, board(HOLES).d, {}).barrels.find(x => (x.id || x.item?.id) === "flex");
+  assert.deepEqual(c.connectedLayers.map(l => l.key || l.layer || l), INNER);
+  // A via may end on a layer the flex lacks when two are left to join; with one left it may not be placed.
+  const refused = flex => { const b = board([], {flex}), r = WaffleRegionLimits.of(b.d, b.defs); return r.viaDenial(r.vias(() => null, "N", 0, 127), [45, 15], .3, .15); };
+  assert.equal(refused(INNER), ""); assert.match(refused(["Inner 1"]), /fewer than two layers/);
+});
+test("the DFM check asks again when the regions change", () => {
+  const b = board([via("G", 45, 15, {fromLayer: "Top", toLayer: "Inner 1"})], {flex: ["Bottom"]}), limits = {viaRing: .5};
+  const cache = WaffleDFM.createCache(), run = c => copy(WaffleDFM.run(b.d, b.defs, limits, {project: b.p, checks: ["ring"], ...(c && {cache: c})}).issues.map(f => [f.check, f.text]));
+  const flex = run(cache); assert.deepEqual(flex, run()); moveSeam(b, 30, 50); const rigid = run(cache); assert.deepEqual(rigid, run()); assert.notDeepEqual(rigid, flex);
+});
+
+// ---------------------------------------------------------------- the canvas
+test("a hole is painted on the layers it has, and as drawn until the regions can be read", () => {
+  const b = board(), v = via("v", 45, 5), regions = PCB.paintRegions(b.d), single = {layerMode: "single", layer: "Top"};
+  assert.deepEqual([PCB.shown(v, null, regions).fromLayer, PCB.shown(v, null, regions).toLayer], INNER);
+  assert.deepEqual([PCB.visible("Multi", v, single), PCB.visible("Multi", PCB.shown(v, null, regions), single)], [true, false]);
+  assert.equal(PCB.shown(via("w", 10, 5), null, regions).fromLayer, undefined);
+  const none = PCB.shown(via("n", 45, 5, {fromLayer: "Top", toLayer: "Inner 1"}), null, PCB.paintRegions(board([], {flex: ["Bottom"]}).d)); assert.equal(none.diameter, none.drill, "no land, the hole alone");
+  assert.equal(PCB.paintRegions(board([], {one: true}).d), null);
+  const kept = globalThis.WaffleRigidFlex; try { globalThis.WaffleRigidFlex = undefined; assert.equal(PCB.paintRegions(b.d), null); } finally { globalThis.WaffleRigidFlex = kept; }
+});
+
+// ---------------------------------------------------------------- the module and the callers
+test("without the regions' reader a board of several stacks is refused by name", () => {
+  const b = board(), one = board([], {one: true}), read = d => RF.regionsResolved(d);
+  try { W.regionsFrom(null); assert.throws(() => here(b, via("v", 45, 5)), /rigid-flex\.js.*not loaded/); assert.equal(here(one, via("v", 45, 5)), null); } finally { W.regionsFrom(read); }
+  assert.deepEqual(here(b, via("v", 45, 5)), INNER);
+  assert.throws(() => PCB.padPlanes(pad("p", 45, 5), "Multi", () => ["Top", "Bottom"], null), /here/, "a layer list that cannot answer for a hole");
+});
+test("every reader names the board or gives the shared layer list", () => {
+  const fs = require("node:fs"), {inventoryFrom} = require("../support/app-source-paths.cjs"), wrong = []; let asked = 0;
+  // How many arguments each question takes: the part and the board are the last of them.
+  const need = {holeOn: 4, viaOn: 3, bareLayers: 4, padPlanes: 4, placedCopper: 3, holeLayers: 3, holeBeyond: 4};
+  for (const [name] of inventoryFrom()) {
+    if (!/\.js$/.test(name) || /worker-source|modules\.js$/.test(name)) continue;
+    const text = String(fs.readFileSync(appFile(name), "utf8"));
+    for (const m of text.matchAll(/(function )?\b(holeOn|viaOn|bareLayers|padPlanes|placedCopper|holeLayers|holeBeyond)\(/g)) {
+      if (m[1]) continue;
+      asked++;
+      let depth = 1, commas = 0, i = m.index + m[0].length; for (; depth && i < text.length; i++) { const c = text[i]; if ("([{".includes(c)) depth++; else if (")]}".includes(c)) depth--; else if (c === "," && depth === 1) commas++; }
+      if (commas + 1 < need[m[2]] && !/^\s*(\/\/|\*)/.test(text.slice(text.lastIndexOf("\n", m.index) + 1, m.index))) wrong.push(name + ": " + text.slice(m.index, i));
+    }
+  }
+  assert.deepEqual(wrong, []); assert.ok(asked > 30, "the callers were read");
+});
+console.log(`region-lands: ${passed} checks passed`);

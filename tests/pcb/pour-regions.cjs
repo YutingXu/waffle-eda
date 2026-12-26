@@ -126,10 +126,12 @@ for (const [name, core] of cores) withCore(core, () => {
     if (!Object.keys(fields).length) near(area(rs), within(of(b, "wide"), rect(5, 5, 20, 35).flat()), .002, what + ": the copper of a pour whose box holds the cutout");
     assert.ok(covers(rs, 19.35, 16) && covers(rs, 19.95, 10.5) && covers(rs, 19.95, 21.5), what + ": and the copper goes up to it");
   }
-  // ---- thermals and vias at a border: the rigid part's copper and links are those of a board that ends there
+  // ---- thermals and vias at a border: the rigid part's copper and links are those of a board that ends there. A via
+  //      centred beyond it has no land on Top: what the copper meets of it is its bore, as an unplated hole
   {
     const at = (x, fields, ends, others = [via("w", 5, 9)]) => {
-      const b = board([pour("top", "Top", {viaConnectStyle: "relief", removeDeadCopper: true, ...fields}), via("v", x, 20), ...others]);
+      const hole = ends && x > 15 ? {id: "v", kind: "pad", layer: "Multi", x, y: 20, net: "", number: "", w: .3, h: .3, drill: .3, shape: "circle", plated: false} : via("v", x, 20);
+      const b = board([pour("top", "Top", {viaConnectStyle: "relief", removeDeadCopper: true, ...fields}), hole, ...others]);
       if (ends) { delete b.d.stackup; b.d.outline = rect(0, 0, 15, 40); }
       fill(b); return b;
     };

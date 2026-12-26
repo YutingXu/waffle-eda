@@ -46,13 +46,14 @@ globalThis.WaffleViaStubs = (() => {
     };
     // The via land touches the pad's real land on that layer (shape, size, rotation and mirror).
     const pad = (net, layers, p, parent) => {
-      const L = globalThis.WaffleResolvedLand, {at, angle, mirror} = L.place(p, parent);
+      const L = globalThis.WaffleResolvedLand, {at, angle, mirror} = L.place(p, parent), here = WaffleLayers.holeLayers(p, parent, doc, regions);
       for (const l of layers) {
+        if (here && !here.includes(l)) continue;
         const g = L.geometry(p, l, keys);
         if (g) add(net, l, (q, r) => L.distance(g, q, at, angle, mirror) <= r + EPS);
       }
     };
-    const keys = layerKeys(doc, defs);
+    const keys = layerKeys(doc, defs), regions = WaffleLayers.regionsOf(doc);
     for (const i of doc.items || []) {
       if (i.kind === "track" || i.kind === "graphic" && i.net) path(i.net, i.layer, i.points, i.width, i.fill, i.closed ?? !!i.fill);
       else if (i.kind === "polygon" && i.net && !i.cutout && !i.shelved && Array.isArray(i.points)) path(i.net, i.layer, i.points, 0, true, true);
@@ -99,12 +100,13 @@ globalThis.WaffleViaStubs = (() => {
     return {...(subject || via), layer: "Multi", span: span.map(index), at};
   }
 
-  function measureVia(v, P, keys, nets, maxFor, defaultMax) {
-    const span = spanOf(v), [a, b] = span, inSpan = keys.filter(k => index(k) >= index(a) && index(k) <= index(b));
+  // P: the layer positions of the stack the via is drilled in; here: WaffleLayers.holeLayers of it.
+  function measureVia(v, P, here, keys, nets, maxFor, defaultMax) {
+    const ends = spanOf(v), span = here?.length ? [here[0], here.at(-1)] : ends, [a, b] = span, inSpan = here ?? keys.filter(k => index(k) >= index(a) && index(k) <= index(b));
     const at = [v.x, v.y], r = Math.max(0, +v.diameter || 0) / 2;
     const used = inSpan.filter(k => (nets.get(v.net) || []).some(c => c.layer === k && c.test(at, r)));
     const top = P.copper.get(a), bottom = P.copper.get(b);
-    const z0 = top ? top.z : 0, z1 = bottom ? bottom.z + bottom.t : P.total;
+    const z0 = top ? top.z : 0, z1 = bottom ? bottom.z + bottom.t : here ? z0 : P.total;
     const row = {id: v.id, net: v.net || "", at, span, used, drill: v.drill || 0, depth: round(z1 - z0), stubTop: 0, stubBottom: 0, stub: 0,
       backdrill: null, backdrills: [], residual: 0, status: "ok", recommend: null, max: maxFor?.(v, span) ?? null};
     if (!used.length) { row.status = "unused"; row.stub = row.residual = row.depth; return row; }
@@ -114,6 +116,7 @@ globalThis.WaffleViaStubs = (() => {
     row.stub = Math.max(row.stubTop, row.stubBottom);
     let top2 = row.stubTop, bottom2 = row.stubBottom;
     for (const bd of A().backdrillsOf(v)) {
+      if (here && !here.some(k => bd.side === "bottom" ? index(k) > index(bd.toLayer) : index(k) < index(bd.toLayer))) continue; // nothing to drill away there
       const stop = P.copper.get(bd.toLayer), stubMax = finite(bd.stubMax) ? bd.stubMax : .2;
       row.backdrills.push({side: bd.side, stopLayer: bd.toLayer, stubMax});
       if (stop) {
@@ -130,8 +133,8 @@ globalThis.WaffleViaStubs = (() => {
     if (row.status !== "severed") {
       if (row.residual > max + EPS) {
         row.status = "over";
-        const needTop = top2 > max + EPS && a === keys[0] && index(used[0]) > index(a);
-        const needBot = bottom2 > max + EPS && b === keys.at(-1) && index(used.at(-1)) < index(b);
+        const needTop = top2 > max + EPS && ends[0] === keys[0] && index(used[0]) > index(a);
+        const needBot = bottom2 > max + EPS && ends[1] === keys.at(-1) && index(used.at(-1)) < index(b);
         if (needTop && needBot) {
           row.recommend = {from: "both", top: {toLayer: used[0]}, bottom: {toLayer: used.at(-1)}};
         } else if (needBot) {
@@ -146,8 +149,12 @@ globalThis.WaffleViaStubs = (() => {
   function measureBoard(doc, defs, maxFor, defaultMax, visit) {
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout for the via stub report.");
     const P = physical(doc, defs), keys = P.keys?.length ? P.keys.filter(k => COPPER.test(k)) : layerKeys(doc, defs);
-    const nets = copperIndex(doc, defs);
-    for (const v of doc.items || []) if (v.kind === "via" && v.net) visit(v, measureVia(v, P, keys, nets, maxFor, defaultMax));
+    const nets = copperIndex(doc, defs), regions = WaffleLayers.regionsOf(doc), stacks = new Map();
+    const at = rows => {if (!stacks.has(rows)) stacks.set(rows, globalThis.WaffleViaStack.physical({layers: rows})); return stacks.get(rows);};
+    for (const v of doc.items || []) if (v.kind === "via" && v.net) {
+      const rows = globalThis.WaffleViaStack ? WaffleLayers.stackHere(v, null, doc, regions) : null;
+      visit(v, measureVia(v, rows ? at(rows) : P, WaffleLayers.holeLayers(v, null, doc, regions), keys, nets, maxFor, defaultMax));
+    }
     return {P, keys};
   }
 
