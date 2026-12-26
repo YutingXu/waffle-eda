@@ -108,10 +108,12 @@ globalThis.WaffleAltiumExport = (() => {
     if (layout) report(layout.note);
     const P = p => [p[0] + ox, oy - p[1]];
     const at = (stem, p) => { const q = P(p); return [...dxp(stem + ".X", q[0]), ...dxp(stem + ".Y", q[1])]; };
-    const pts = list => [["LOCATIONCOUNT", list.length], ...list.flatMap((p, i) => { const q = P(p); return [...dxp("X" + (i + 1), q[0]), ...dxp("Y" + (i + 1), q[1])]; })];
+    const xys = (list, e = "", from = 1) => list.flatMap((p, i) => { const q = P(p); return [...dxp(e + "X" + (i + from), q[0]), ...dxp(e + "Y" + (i + from), q[1])]; });
+    const pts = list => [["LOCATIONCOUNT", list.length], ...xys(list)];
     // push returns the record's OWNERINDEX: its position among the records after the header line.
     const lines = [], push = fields => { lines.push(record(fields, report)); return lines.length - 1; };
-    const text = s => clean(s), linkId = linkIds(project);
+    const linkId = linkIds(project), {strokeFields: stroke, fillFields: fill} = AR, fonts = AR.fontTable();
+    const text = s => String(s ?? ""); // record cleans it, and says so
     // Altium lists a part's Links from ComponentLink<N>URL / ComponentLink<N>Description and HelpURL in
     // this spelling. An import may have changed their case; any other name is written as it is.
     const linkName = k => String(k).replace(/^componentlink(\d+)(url|description)$/i, (_, n, f) => "ComponentLink" + n + (f.length === 3 ? "URL" : "Description"))
@@ -122,21 +124,23 @@ globalThis.WaffleAltiumExport = (() => {
     const snapGrid = doc.grid > 0 ? doc.grid : 2.54, paper = doc.schDrawing || doc.schRestored?.sheet, flag = (key, on) => on ? [[key, "T"]] : [];
     // Header, then the sheet record (index 0). Child records name their owner by OWNERINDEX,
     // the owner's position among the records after the header.
-    push([["RECORD", 31], ["FONTIDCOUNT", 1], ["SIZE1", 10], ["FONTNAME1", "Times New Roman"], ["USEMBCS", "T"], ["ISBOC", "T"], ...flag("HOTSPOTGRIDON", doc.electricalGridOn !== false), ...dxp("HOTSPOTGRIDSIZE", doc.electricalGrid > 0 ? doc.electricalGrid : 4 * DXP),
+    // It is written last, when the fonts of the sheet's texts are known.
+    push([]);
+    const sheetRecord = () => record([["RECORD", 31], ...fonts.fields(), ["USEMBCS", "T"], ["ISBOC", "T"], ...flag("HOTSPOTGRIDON", doc.electricalGridOn !== false), ...dxp("HOTSPOTGRIDSIZE", doc.electricalGrid > 0 ? doc.electricalGrid : 4 * DXP),
       ["SHEETSTYLE", sheet ? sheet[2] : 0], ["SYSTEMFONT", 1], ["BORDERON", "T"], ["SHEETNUMBERSPACESIZE", 4], ["AREACOLOR", 16317695], ...flag("SNAPGRIDON", Atr.snapStep(doc) > 0), ...dxp("SNAPGRIDSIZE", snapGrid),
       ...flag("VISIBLEGRIDON", paper?.showGrid !== false), ...dxp("VISIBLEGRIDSIZE", WaffleSchAppearance.visibleGrid(doc)), ...(sheet ? [] : [["USECUSTOMSHEET", "T"], ...dxp("CUSTOMX", layout?.width ?? Math.ceil((width + 50.8)/DXP)*DXP), ...dxp("CUSTOMY", layout?.height ?? Math.ceil(sheetH/DXP)*DXP), ["CUSTOMXZONES", 6], ["CUSTOMYZONES", 4], ["CUSTOMMARGINWIDTH", 20]]),
-      ["DISPLAY_UNIT", 4]]);
+      ["DISPLAY_UNIT", 4]], report);
     const owned = (owner, part, fields, mode = 0) => push(owner < 0 ? [...fields.slice(0, 1), ["OWNERPARTID", -1], ...fields.slice(1)] : [...fields.slice(0, 1), ["OWNERINDEX", owner], ["ISNOTACCESIBLE", "T"], ["OWNERPARTID", part], ...(mode ? [["OWNERPARTDISPLAYMODE", mode]] : []), ...fields.slice(1)]);
     // Exact curves (model.js pathArc, sch-curves.js) as Altium arcs, ellipses, elliptical arcs and
     // Bézier curves.
     // Altium's angles turn counterclockwise on its Y-up sheet from STARTANGLE to ENDANGLE.
     // A curve that is not axis-aligned after placement stays a polyline.
     const deg = v => Math.round(((v % 360) + 360) % 360 * 1000) / 1000;
-    function curveRecords(owner, partId, s, world, ink, mode = 0) {
+    function curveRecords(owner, partId, s, world, mode = 0) {
       const vec = (c, d) => { const p = world([c[0] + d[0], c[1] + d[1]]), q = world(c); return [p[0] - q[0], p[1] - q[1]]; };
       let c, a, b, sweep;
       const C = globalThis.WaffleSchCurves, arc = Atr.pathArc(s), bezier = !arc && C?.bezier(s);
-      if (bezier) return owned(owner, partId, [["RECORD", 5], ["LINEWIDTH", 1], ["COLOR", ink], ...pts(bezier.map(world))], mode);
+      if (bezier) return owned(owner, partId, [["RECORD", 5], ...stroke(s.schPaint), ...pts(bezier.map(world))], mode);
       const sym = !arc && C?.arc(s), el = !arc && !sym && C?.ellipse(s);
       // Every curve as c + a·cos t + b·sin t over sweep degrees, in sheet coordinates.
       if (arc) { const t = Atr.rad(arc.start); c = arc.c; a = [arc.r * Math.cos(t), -arc.r * Math.sin(t)]; b = [-arc.r * Math.sin(t), -arc.r * Math.cos(t)]; sweep = Atr.arcSweep(arc); }
@@ -153,12 +157,13 @@ globalThis.WaffleAltiumExport = (() => {
       const [from, to] = full ? [0, 360] : ccw ? [deg(angle(0)), deg(angle(sweep))] : [deg(angle(sweep)), deg(angle(0))];
       const round = Math.abs(rx - ry) <= 1e-6 * scale + 2e-6, centre = P(c);
       if (full && (s.closed || s.fill)) return owned(owner, partId, [["RECORD", 8], ...dxp("LOCATION.X", centre[0]), ...dxp("LOCATION.Y", centre[1]), ...dxp("RADIUS", rx), ...dxp("SECONDARYRADIUS", ry),
-        ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]], mode);
+        ...stroke(s.schPaint), ...fill(s)], mode);
       return owned(owner, partId, [["RECORD", round ? 12 : 11], ...dxp("LOCATION.X", centre[0]), ...dxp("LOCATION.Y", centre[1]), ...dxp("RADIUS", rx),
-        ...(round ? [] : dxp("SECONDARYRADIUS", ry)), ["LINEWIDTH", 1], ["STARTANGLE", from], ["ENDANGLE", to], ["COLOR", ink]], mode);
+        ...(round ? [] : dxp("SECONDARYRADIUS", ry)), ...stroke(s.schPaint), ["STARTANGLE", from], ["ENDANGLE", to]], mode);
     }
-    function shapeRecords(owner, partId, s, world, ink = 128, mode = 0) {
-      const exact = s.kind === "path" ? curveRecords(owner, partId, s, world, ink, mode) : -1;
+    // placed: the part that a symbol's shape belongs to.
+    function shapeRecords(owner, partId, s, world, mode = 0, placed = {}) {
+      const exact = s.kind === "path" ? curveRecords(owner, partId, s, world, mode) : -1;
       if (exact >= 0) return exact;
       if (s.kind === "path" && s.points?.length >= 2) {
         let ps = s.points.map(world);
@@ -166,21 +171,31 @@ globalThis.WaffleAltiumExport = (() => {
         if (closed && ps.length >= 3) {
           if (Atr.same(ps[0], ps.at(-1))) ps = ps.slice(0, -1);
           // A filled axis-aligned rectangle stays a rectangle record; anything else is a polygon.
-          return owned(owner, partId, [["RECORD", 7], ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)], ...pts(ps)], mode);
+          return owned(owner, partId, [["RECORD", 7], ...stroke(s.schPaint), ...fill(s), ...pts(ps)], mode);
         }
-        return owned(owner, partId, [["RECORD", 6], ["LINEWIDTH", 1], ["COLOR", ink], ...pts(ps)], mode);
+        return owned(owner, partId, [["RECORD", 6], ...stroke(s.schPaint), ...pts(ps)], mode);
       }
       if (s.kind === "circle") {
         const c = world([s.x, s.y]), q = P(c);
-        return owned(owner, partId, [["RECORD", 8], ...dxp("LOCATION.X", q[0]), ...dxp("LOCATION.Y", q[1]), ...dxp("RADIUS", s.r), ...dxp("SECONDARYRADIUS", s.r), ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]], mode);
+        return owned(owner, partId, [["RECORD", 8], ...dxp("LOCATION.X", q[0]), ...dxp("LOCATION.Y", q[1]), ...dxp("RADIUS", s.r), ...dxp("SECONDARYRADIUS", s.r), ...stroke(s.schPaint), ...fill(s)], mode);
       }
       if (s.kind === "text" && s.text) {
         if (Atr.isPinText(s)) return -1;
-        return owned(owner, partId, [["RECORD", 4], ...at("LOCATION", world([s.x, s.y])), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(s.text)]], mode);
+        return owned(owner, partId, [["RECORD", 4], ...at("LOCATION", world([s.x, s.y])), ...fonts.text(s.schPaint, 8388608, placed.angle, !!placed.mirror), ["TEXT", text(s.text)]], mode);
       }
       report("Unsupported symbol shapes (" + (s.kind || "unknown") + ") omitted.");
       return -1;
     }
+    const sideCode = side => Math.max(0, ["left", "right", "top", "bottom"].indexOf(side));
+    // Imports before sourceSheetVersion read the fraction ten times too long. What they read is written back the same way.
+    // Items drawn in Waffle on a sheet from a binary file are known by having no schSource.
+    const older = /\.schdoc$/i.test(doc.sourceName || "") && doc.sourceSheetVersion !== 1, linked = older && doc.items.some(i => i.schSource);
+    const entryFields = (i, e) => {
+      const entryUnit = older && (i.schSource || !linked) ? 100000 : 1000000;
+      const total = Math.round((e.offset || 0) / 2.54 * entryUnit), whole = Math.trunc(total / entryUnit), frac = total - whole * entryUnit;
+      return [["SIDE", sideCode(e.side)], ["DISTANCEFROMTOP", whole], ...(frac ? [["DISTANCEFROMTOP_FRAC1", frac]] : [])];
+    };
+    const harnessNote = "Signal harnesses are written as harness records in the text form of a sheet. Check them in Altium: its own files keep them in a separate stream.";
     const imageCompanions=[];
     for (const i of observer ? observer.items(doc,doc.items,() => lines.length) : doc.items) {
       const art=observer?.notebook?.(doc,i);
@@ -252,59 +267,66 @@ globalThis.WaffleAltiumExport = (() => {
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
           const flags = rot | (pin.hidden ? 4 : 0) | (pinText.get(pin).name ? 8 : 0) | (pinText.get(pin).number ? 16 : 0);
           const swap = pin.swapGroup ?? pin.pinGroup;
-          const swapId = swap == null ? "" : text(swap).trim();
+          const swapId = swap == null ? "" : clean(swap).trim();
           const swapPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);
           owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", activeMode], ["ELECTRICAL", AR.pinElectricalCode(pin.electrical)], ["PINCONGLOMERATE", flags],
             ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")],
             ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : []), ...(swapPart ? [["SWAPIDPART", swapPart]] : [])]);
           counts.pins++;
         }
-        view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world, 128, activeMode); });
+        view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world, activeMode, placed); });
         const textAt = (off, dy) => off ? Atr.world(off, placed) : [i.x, i.y + dy];
-        owned(owner, -1, [["RECORD", 34], ...at("LOCATION", textAt(i.refAt, -5)), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.ref || "")], ["NAME", "Designator"], ["READONLYSTATE", 1],
+        owned(owner, -1, [["RECORD", 34], ...at("LOCATION", textAt(i.refAt, -5)), ...fonts.text(i.schPaint?.ref, 8388608, i.schPaint?.ref && placed.angle), ["TEXT", text(i.ref || "")], ["NAME", "Designator"], ["READONLYSTATE", 1],
           ...(i.showRef === false ? [["ISHIDDEN", "T"]] : [])]);
         for (const f of AR.componentParameters(def, i, i.value ?? "")) {
-          const paint = i.schPaint?.parameters?.[f.name], hidden = f.shown ? i.showValue === false : !i.paramShow?.[f.name];
-          owned(owner, -1, [["RECORD", 41], ...at("LOCATION", f.shown ? textAt(i.valueAt, 5) : paint?.at ? Atr.world(paint.at, placed) : [i.x, i.y]), ["COLOR", 8388608], ["FONTID", 1],
+          const paint = f.shown ? i.schPaint?.value : i.schPaint?.parameters?.[f.name], hidden = f.shown ? i.showValue === false : !i.paramShow?.[f.name];
+          owned(owner, -1, [["RECORD", 41], ...at("LOCATION", f.shown ? textAt(i.valueAt, 5) : paint?.at ? Atr.world(paint.at, placed) : [i.x, i.y]), ...fonts.text(paint, 8388608, paint && placed.angle),
             ...(hidden ? [["ISHIDDEN", "T"]] : []), ...(!f.shown && paint?.caption ? [["SHOWNAME", "T"]] : []), ["TEXT", text(f.text)], ["NAME", text(linkName(f.name))]]);
         }
         AR.modelRecords((list, fields) => owned(list, -1, fields), owner, def, [{name: fpName}, def.footprint, {name: def.footprintName}, ...(def.footprints || []), ...(def.footprintModels || [])]);
       } else if (i.kind === "wire" || i.kind === "bus") {
         if (i.points?.length < 2) continue;
-        push([["RECORD", i.kind === "wire" ? 27 : 26], ["INDEXINSHEET", lines.length + 1], ["LINEWIDTH", 1], ["COLOR", i.kind === "wire" ? 8388608 : 8388608], ...pts(i.points)]);
+        const fields = [["RECORD", i.kind === "wire" ? 27 : 26], ["INDEXINSHEET", lines.length + 1], ...stroke(i.schPaint, 8388608)], more = i.kind === "wire" ? i.points.slice(50) : [];
+        // Altium keeps a wire's points past the fiftieth apart, and repeats them for its versions that do not read those.
+        if (!more.length) push([...fields, ...pts(i.points)]);
+        else {
+          fields.push(["UNIQUEID", uniqueId(i.id)]);
+          push([...fields, ...pts(i.points.slice(0, 50)), ["EXTRALOCATIONCOUNT", more.length], ...xys(more, "E", 51)]);
+          push([...fields, ["IGNOREONLOAD", "T"], ...pts(i.points.slice(49))]);
+        }
         counts.wires++;
         if (i.kind === "wire" && i.net) { push([["RECORD", 25], ...at("LOCATION", i.points[0]), ["COLOR", 128], ["FONTID", 1], ["TEXT", text(i.net)]]); counts.labels++; }
       } else if (i.kind === "junction") {
-        push([["RECORD", 29], ...at("LOCATION", [i.x, i.y]), ["COLOR", 128], ["LOCKED", "F"]]); counts.junctions++;
+        push([["RECORD", 29], ...at("LOCATION", [i.x, i.y]), ["COLOR", AR.colorRef(i.schPaint?.ink, 128)], ["LOCKED", "F"]]); counts.junctions++;
       } else if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
         if (i.kind === "netlabel" && i.autoName) report("Pin-based automatic net names export as literal net labels. Review the net names in repeated channels.");
         const paint = i.schPaint || {}, name = text(i.text || "");
         if (Atr.isOffsheet(i)) {
           const angle = mod(-Atr.offsheetAngle(i), 360);
-          push([["RECORD", 17], ["ISCROSSSHEETCONNECTOR", "T"], ["STYLE", paint.style ?? 1], ["SHOWNETNAME", T(paint.showName !== false)], ...at("LOCATION", [i.x, i.y]), ["ORIENTATION", Math.round(angle / 90) % 4], ["COLOR", 128], ["TEXT", name]]);
+          push([["RECORD", 17], ["ISCROSSSHEETCONNECTOR", "T"], ["STYLE", paint.style ?? 1], ["SHOWNETNAME", T(paint.showName !== false)], ...at("LOCATION", [i.x, i.y]), ["ORIENTATION", Math.round(angle / 90) % 4], ["COLOR", AR.colorRef(paint.ink, 128)], ["TEXT", name]]);
           if (i.io != null && i.io !== "unspecified") report("Off-sheet connector direction " + i.io + " was dropped. Altium off-sheet connectors have no I/O type.");
           if (angle % 90) report("Off-sheet connector rotation was rounded to the nearest 90°.");
         } else if (i.kind === "power" || paint.type === "power") {
-          const style = i.kind === "power" ? POWER_STYLE[i.style] ?? 2 : paint.style ?? 2, dir = i.kind === "power" ? i.direction ?? 1 : paint.direction ?? 1;
-          push([["RECORD", 17], ["STYLE", style], ["SHOWNETNAME", T((i.kind === "power" ? i.showName : paint.showName) !== false)], ...at("LOCATION", [i.x, i.y]), ["ORIENTATION", dir], ["COLOR", 128], ["TEXT", name]]);
+          const style = i.kind === "power" ? POWER_STYLE[i.style] ?? 2 : paint.style ?? 2, dir = i.kind === "power" ? i.direction ?? 1 : mod((paint.direction ?? 1) - Math.round((i.angle || 0) / 90), 4);
+          push([["RECORD", 17], ["STYLE", style], ["SHOWNETNAME", T((i.kind === "power" ? i.showName : paint.showName) !== false)], ...at("LOCATION", [i.x, i.y]), ["ORIENTATION", dir], ["COLOR", AR.colorRef(paint.ink, 128)], ...(paint.family ? [["FONTID", fonts.id(paint)]] : []), ["TEXT", name]]);
         } else if (i.kind === "port" || paint.type === "port") {
           // Imported ports can connect at the far end. The paint offset is the
           // source origin relative to the connected terminal.
-          const w = i.width || paint.width || 10.16, horizontal = (paint.style ?? 0) < 4;
+          const w = i.width || paint.width || 10.16;
           const origin = paint.offset ? [i.x + paint.offset[0], i.y + paint.offset[1]] : [i.x, i.y];
-          push([["RECORD", 18], ["STYLE", horizontal ? 3 : 7], ["IOTYPE", IO[i.io] ?? 0], ["ALIGNMENT", 0], ...dxp("WIDTH", w), ...dxp("HEIGHT", paint.height || 2.54), ...at("LOCATION", origin),
-            ["COLOR", 128], ["AREACOLOR", 8454143], ["TEXTCOLOR", 128], ["NAME", name], ...harness(i), ["UNIQUEID", uniqueId(i.id)]]);
+          if (paint.offset && mod(i.angle || 0, 360)) report("Ports turned in Waffle are written as they were in Altium. Check their connections.");
+          push([["RECORD", 18], ["STYLE", paint.style ?? 3], ["IOTYPE", IO[i.io] ?? 0], ["ALIGNMENT", {right: 1, left: 2}[paint.type === "port" && paint.align] ?? 0], ...dxp("WIDTH", w), ...dxp("HEIGHT", paint.height || 2.54), ...at("LOCATION", origin),
+            ["COLOR", AR.colorRef(paint.ink, 128)], ["AREACOLOR", AR.colorRef(paint.paper, 8454143)], ["TEXTCOLOR", AR.colorRef(paint.textInk, 128)], ...(paint.family ? [["FONTID", fonts.id(paint)]] : []), ["NAME", name], ...harness(i), ["UNIQUEID", uniqueId(i.id)]]);
         } else {
-          const a = mod(-(i.angle || 0), 360);
-          push([["RECORD", 25], ...at("LOCATION", [i.x, i.y]), ["ORIENTATION", Math.round(a / 90) % 4], ["COLOR", 128], ["FONTID", 1], ["TEXT", name]]);
+          push([["RECORD", 25], ...at("LOCATION", [i.x, i.y]), ...fonts.text(i.schPaint, 128, i.angle), ["TEXT", name]]);
         }
         counts.labels++;
       } else if (i.kind === "label") {
-        push([["RECORD", 4], ...at("LOCATION", [i.x, i.y]), ["ORIENTATION", Math.round(mod(-(i.angle || 0), 360) / 90) % 4], ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.text || "")],
+        push([["RECORD", 4], ...at("LOCATION", [i.x, i.y]), ...fonts.text(i.schPaint, 8388608, i.angle), ["TEXT", text(i.text || "")],
           ...(i.url ? [["URL", text(i.url)]] : [])]);
         counts.graphics++;
       } else if (i.kind === "graphic") {
-        if (shapeRecords(-1, -1, {...i, kind: "path"}, p => p, 128) >= 0) counts.graphics++;
+        if (shapeRecords(-1, -1, {...i, kind: "path"}, p => p) >= 0) counts.graphics++;
       } else if (i.kind === "busentry") {
         const end = WaffleSchObjects.busEntryEnd(i);
         push([["RECORD", 37], ...at("LOCATION", [i.x, i.y]), ...at("CORNER", end), ["LINEWIDTH", 1], ["COLOR", 8388608]]); counts.graphics++;
@@ -317,15 +339,23 @@ globalThis.WaffleAltiumExport = (() => {
         const child = Atr.childSheet(project, doc, i), file = child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc");
         const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", uniqueId(i.id)]]);
         for (const e of i.entries || []) {
-          const total = Math.round(((e.offset || 0) / 2.54) * 100000), whole = Math.trunc(total / 100000), frac = total - whole * 100000;
-          owned(owner, -1, [["RECORD", 16], ["SIDE", ["left", "right", "top", "bottom"].indexOf(e.side) < 0 ? 0 : ["left", "right", "top", "bottom"].indexOf(e.side)],
-            ["DISTANCEFROMTOP", whole], ...(frac ? [["DISTANCEFROMTOP_FRAC1", frac]] : []), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
+          owned(owner, -1, [["RECORD", 16], ...entryFields(i, e), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
             ["NAME", text(e.name || "")], ...harness(e), ["COLOR", 128], ["AREACOLOR", 8454143], ["TEXTCOLOR", 128]]);
         }
         owned(owner, -1, [["RECORD", 32], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.name || "Sheet")]]);
         owned(owner, -1, [["RECORD", 33], ...at("LOCATION", [i.x, i.y + i.h + 2]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(file)]]);
         if (/^\s*repeat\s*\(/i.test(i.name || "") || i.repeat) report("Repeated (multi-channel) sheet symbols keep their Repeat() name; check the channel setup in Altium.");
         counts.sheetSymbols++;
+      } else if (i.kind === "signalharness") {
+        if (!(i.points?.length > 1)) continue;
+        push([["RECORD", 218], ["INDEXINSHEET", lines.length + 1], ["OWNERPARTID", -1], ["LINEWIDTH", 2], ["COLOR", 15187117], ...pts(i.points), ["UNIQUEID", uniqueId(i.id)]]);
+        counts.wires++; report(harnessNote);
+      } else if (i.kind === "harnessconnector") {
+        const owner = push([["RECORD", 215], ["INDEXINSHEET", lines.length + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["LINEWIDTH", 1], ["COLOR", 13213327], ["AREACOLOR", 16511725],
+          ...dxp("PRIMARYCONNECTIONPOSITION", i.offset ?? (i.side === "top" || i.side === "bottom" ? i.w : i.h) / 2), ["HARNESSCONNECTORSIDE", sideCode(i.side || "right")], ["UNIQUEID", uniqueId(i.id)]]);
+        for (const e of i.entries || []) owned(owner, -1, [["RECORD", 216], ...entryFields(i, e), ["NAME", text(e.name || "")], ...harness(e), ["COLOR", 7354880], ["AREACOLOR", 8454143], ["TEXTCOLOR", 7354880], ["TEXTFONTID", 1]]);
+        owned(owner, -1, [["RECORD", 217], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.harnessType || "HARNESS")]]);
+        counts.graphics++; report(harnessNote);
       } else if (i.kind === "textframe" && i.role === "frame") {
         push([["RECORD",14], ...at("LOCATION",[i.x,i.y+i.h]), ...at("CORNER",[i.x+i.w,i.y]), ["COLOR",128], ["ISSOLID","F"]]);
         push([["RECORD",4], ...at("LOCATION",[i.x+1.27,i.y+2.54]), ["COLOR",128], ["FONTID",1], ["TEXT",text(i.text)]]);
@@ -366,6 +396,7 @@ globalThis.WaffleAltiumExport = (() => {
     directiveRecords(doc, push, at, text, report);
     if (doc.items.some(i => i.kind === "part" && (defs.get(i.def)?.symbol?.alternate || defs.get(i.def)?.symbol?.displayModes?.length > 1))) report("De Morgan (alternate) symbol views export the view placed on the sheet only.");
     // WEIGHT counts the numbered design records, including the sheet itself and all component children.
+    lines[0] = sheetRecord();
     const header = record([["HEADER", "Protel for Windows - Schematic Capture Ascii File Version 5.0"], ["WEIGHT", lines.length]]);
     const content = header + "\r\n" + lines.join("\r\n") + "\r\n";
     return {name: fileName(doc.name, ".SchDoc"), content, bytes: encode(content), diagnostics: notes.list(), counts, offset: [ox, oy],imageCompanions, ...(layout ? {page:layout} : {}), ...(fidelity.length ? {fidelity} : {})};

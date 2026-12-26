@@ -156,6 +156,7 @@ globalThis.WaffleAltiumRecords = (() => {
     for (const [k, raw] of fields) {
       if (raw === undefined || raw === null) continue;
       const v = typeof raw === "string" ? cleanField(raw) : String(raw);
+      if (v !== String(raw)) report?.("Text with a line break, a tab or a | was changed, as an Altium record cannot hold them: a space or a \u00a6 is written instead.");
       if (typeof raw !== "string" || Array.from(v).every(ch => isCp1252Char(ch.codePointAt(0)))) { out.push(k + "=" + v); continue; }
       out.push(k + "=" + Array.from(v, ch => isCp1252Char(ch.codePointAt(0)) ? ch : "?").join(""));
       out.push("%UTF8%" + k + "=" + Array.from(utf8Enc.encode(v), b => b < 0x80 || b >= 0xa0 ? String.fromCharCode(b) : BYTE_CHAR.get(b) ?? String.fromCharCode(b)).join(""));
@@ -394,6 +395,39 @@ globalThis.WaffleAltiumRecords = (() => {
   function colorRef(hex, fallback) {
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
     return m ? parseInt(m[1], 16) | parseInt(m[2], 16) << 8 | parseInt(m[3], 16) << 16 : fallback;
+  }
+  // How a schematic object is drawn (schPaint) as record fields; without a paint, Altium's own defaults.
+  function lineWidthCode(w) {
+    if (!Number.isFinite(w) || w <= 0) return 1;
+    const pens = [0.10, 0.254, 0.508, 0.762];
+    return pens.reduce((best, p, i) => Math.abs(p - w) < Math.abs(pens[best] - w) ? i : best, 1);
+  }
+  function justCode(paint, mirror = false) {
+    const align = paint?.align || "left", col = align === "center" ? 1 : (align === "right") !== mirror ? 2 : 0;
+    return (paint?.baseline === "middle" ? 3 : paint?.baseline === "top" ? 6 : 0) + col;
+  }
+  const textOrient = (paint, angle) => (4 - Math.round(mod((paint?.angle || 0) + (angle || 0), 360) / 90) % 4) % 4;
+  const strokeFields = (paint, ink = 128) => [["LINEWIDTH", lineWidthCode(paint?.width)], ["COLOR", colorRef(paint?.ink, ink)]];
+  const fillFields = s => [["AREACOLOR", colorRef(s.schPaint?.fill, 11599871)], ["ISSOLID", T(!!s.fill)]];
+  // The fonts a sheet uses, numbered as its texts ask for them. The first is Altium's default.
+  function fontTable() {
+    const fonts = [{family: "Times New Roman", size: 2.032}], ids = new Map();
+    const key = f => JSON.stringify([f.family, Math.round(f.size / 0.2032), !!f.bold, !!f.italic, !!f.underline]);
+    ids.set(key(fonts[0]), 1);
+    const id = paint => {
+      if (!paint?.family || !(paint.size > 0)) return 1;
+      const k = key(paint);
+      if (!ids.has(k)) ids.set(k, fonts.push(paint));
+      return ids.get(k);
+    };
+    // angle: that of the object the text belongs to, beside the paint's own.
+    const text = (paint, ink = 8388608, angle = 0, mirror = false) => {
+      const just = paint ? justCode(paint, mirror) : 0, turn = textOrient(paint, angle);
+      return [["COLOR", colorRef(paint?.ink, ink)], ["FONTID", id(paint)], ...(just ? [["JUSTIFICATION", just]] : []), ...(turn ? [["ORIENTATION", turn]] : [])];
+    };
+    const fields = () => [["FONTIDCOUNT", fonts.length], ...fonts.flatMap((f, n) => [["SIZE" + (n + 1), Math.max(1, Math.round(f.size / 0.2032))], ["FONTNAME" + (n + 1), f.family],
+      ...["bold", "italic", "underline"].filter(k => f[k]).map(k => [k.toUpperCase() + (n + 1), "T"])])];
+    return {id, text, fields};
   }
   // SchLib SectionKeys: text property record |KEYCOUNT=n|LIBREF0=...|SECTIONKEY0=...|.
   function schLibSectionKeys(pairs, report) {
@@ -880,7 +914,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
