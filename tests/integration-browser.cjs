@@ -800,6 +800,7 @@ const groups={
     "./analysis/browser-calculators.js",
     "./formats/browser-import-demand.js",
     "./formats/browser-import-report-only.js",
+    "./formats/browser-damaged-json.cjs",
     "./pcb/browser-pour-open-connectivity.js",
     "./pcb/browser-near-rule-open.js",
     "./formats/browser-translator-surfaces.js",

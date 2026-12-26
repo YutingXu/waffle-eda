@@ -209,7 +209,7 @@ globalThis.WaffleFabProfiles = (() => {
   function exportText(profiles) {return JSON.stringify({format:"atrium-fab", version:1, note:APPROX, profiles:(profiles || userProfiles()).map(p => cleanProfile({...p, builtin:undefined}))}, null, 2);}
   // Parses a .waffle-fab file. Returns the cleaned profiles (not yet saved).
   function importText(text) {
-    const raw = typeof text === "string" ? JSON.parse(text) : text;
+    const raw = typeof text === "string" ? globalThis.Waffle.readJSON(text, "fab profile file") : text;
     if (!plain(raw) || raw.format !== "atrium-fab" || raw.version !== 1 || !Array.isArray(raw.profiles)) throw Error("Choose a .waffle-fab file (format atrium-fab, version 1).");
     if (raw.profiles.length > 200) throw Error("The file holds too many profiles.");
     return raw.profiles.map(p => {const c = cleanProfile(p); if (BUILTIN.some(b => b.id === c.id)) c.id = "user-" + c.id; return c;});

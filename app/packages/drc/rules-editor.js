@@ -1079,7 +1079,7 @@ globalThis.WaffleRulesEditor = (() => {
         status.textContent=imported.length+" source rules loaded. Use a minimum or add rules, then Apply to keep the source rules for this board.";return;
       }
       const content=f.text?await f.text():typeof f.arrayBuffer==="function"?new TextDecoder().decode(await f.arrayBuffer()):new TextDecoder().decode(f.bytes||[]);
-      const data=validate(JSON.parse(content));working=fromFile(data);select({kind:"root"});
+      const data=validate(Waffle.readJSON(content,"rules file"));working=fromFile(data);select({kind:"root"});
       status.textContent="Imported "+f.name+(data.version===1?" (version 1, converted to rule records)":"")+". Apply to store these rules in the project.";
     }
     // The footer, as a document tab's: Import rules… and Export rules… and the status line, then Save and run DRC,
