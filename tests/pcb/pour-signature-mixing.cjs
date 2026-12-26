@@ -68,10 +68,15 @@ test("an even number of signs that change together changes every signature it re
   }
 });
 
-test("the signatures of versions 4 and 5 are read as they were written", () => {
-  const p = E.crowded(), words = version => P.polygonSignatures(boardOf(p), defsOf(p), {project: p, signatureVersion: version});
-  assert.deepEqual(words(5), {first: "5:28ff8ab2410ea458", top: "5:a222b4b8d74c91e4", bottom: "5:1e0bf6579cc5de1d"});
-  assert.deepEqual(words(4), {first: "4:1ba0105ef2caa198", top: "4:4caaf03517cebecd", bottom: "4:ce01dabefb149766"});
+test("the signatures of each version are read as they were written", () => {
+  const words = (p, version) => P.polygonSignatures(boardOf(p), defsOf(p), {project: p, signatureVersion: version}), crowded = E.crowded(), flexible = E.flexible();
+  assert.ok(!covers(boardOf(flexible), "Top", 0, 14) && !covers(boardOf(flexible), "Top", 25, 15) && covers(boardOf(flexible), "Bottom", 25, 15));
+  assert.deepEqual(words(crowded, 6), {first: "6:9876df1ee2dabc72", top: "6:4b04661566a9b2a8", bottom: "6:3627646f9e78c96d"});
+  assert.deepEqual(words(crowded, 5), {first: "5:28ff8ab2410ea458", top: "5:a222b4b8d74c91e4", bottom: "5:1e0bf6579cc5de1d"});
+  assert.deepEqual(words(crowded, 4), {first: "4:1ba0105ef2caa198", top: "4:4caaf03517cebecd", bottom: "4:ce01dabefb149766"});
+  assert.deepEqual(words(flexible, 6), {first: "6:9876df1ee2dabc72", top: "6:a78041398bb39690", bottom: "6:15241b2fb6490e32"});
+  assert.deepEqual(words(flexible, 5), {first: "5:28ff8ab2410ea458", top: "5:cb54c5adf34fffa1", bottom: "5:9f6a010c7acb5f3c"});
+  assert.deepEqual(words(flexible, 4), {first: "4:1ba0105ef2caa198", top: "4:d91d4ee7bbb5f98b", bottom: "4:56c2b65ae807de34"});
 });
 
 test("copper of an earlier build is current as read, and stays so by the signature of that moment", () => {
@@ -189,6 +194,61 @@ test("nothing is decided inside an edit, on a view, or before the library is rea
   }
 });
 
+test("nothing is decided before the modules that a signature reads are loaded", () => {
+  for (const [name, make] of [["WaffleRules", E.project], ["WaffleProjectRules", E.project], ["WaffleRigidFlex", E.flexible]]) {
+    const p = make(), d = boardOf(p), module = globalThis[name];
+    E.sign(p); WaffleCopper.reads(d); U.reset(); U.mark(p);
+    assert.equal(p.rules, undefined, "the board has the default rules");
+    globalThis[name] = undefined;
+    try {
+      const {state, reason} = P.inspectCopper(d, defsOf(p), {project: p});
+      assert.deepEqual([state, reason], ["unknown", name === "WaffleRigidFlex" ? name : "WaffleRules"]);
+      assert.ok(WaffleCopper.isRead(d));
+    } finally { globalThis[name] = module; }
+    assert.deepEqual(stale(p), [], name + " came later");
+  }
+});
+
+test("nothing is decided while a track is in the hand", () => {
+  for (const back of [true, false]) {
+    const p = opened(5), d = boardOf(p), t = find(p, "track"), was = t.points;
+    let hand = null;
+    const {host, close} = editor(p, {drag: () => hand});
+    try {
+      hand = {kind: "move", before: U.mark(p), items: [t], lastDelta: [1, 0]};
+      t.points = mirror(was);
+      P.inspectCopper(d, defsOf(p), {project: p});
+      assert.equal(d.pcbDrawing.pourSignatures, undefined);
+      t.points = was; hand = null;
+      if (!back) host.edit(() => { WaffleCopper.edited(d); t.points = mirror(was); });
+      assert.equal(covers(d, "Top", 0, t.points[0][1]), !back);
+      assert.deepEqual(stale(p), back ? [] : ["top", "bottom"], back ? "dropped where it was" : "dropped over the copper");
+    } finally { close(); }
+  }
+});
+
+test("a revision taken into the project inside an edit is judged as its own files have it", () => {
+  const p = opened(5), q = opened(5), d = boardOf(q);
+  U.reset(); U.mark(p);
+  U.duringEdit(() => {
+    WaffleCopper.lastLook(q, P);
+    assert.deepEqual(Object.keys(d.pcbDrawing.pourSignatures), ["top", "bottom"]);
+    WaffleCopper.lastLook(p, P);
+    assert.equal(boardOf(p).pcbDrawing.pourSignatures, undefined, "the board being edited is not");
+  });
+  assert.ok(!WaffleCopper.isRead(d) && !WaffleCopper.isRead(boardOf(p)));
+});
+
+test("an import whose own fill stands is not signed for the evidence on its polygons", () => {
+  const p = E.sign(E.project()), d = boardOf(p), defs = defsOf(p);
+  d.pcbDrawing.sourceFill = true;
+  WafflePCBPours.storeSignature(d, defs, p);
+  WaffleCopper.reads(d); U.reset(); U.mark(p);
+  assert.equal(P.inspectCopper(d, defs, {project: p}).reason, "source-adoption");
+  assert.equal(d.pcbDrawing.pourSignatures, undefined);
+  assert.equal(P.outputCopper(d, defs, {project: p}).state, "current");
+});
+
 test("evidence of other copper than the board has does not count", () => {
   const p = E.sign(E.project()), d = boardOf(p), full = WafflePCBPours.region([E.rect(-28, -18, 28, 18)], "Top", "GND");
   d.pcbDrawing.pours = d.pcbDrawing.pours.map(region => region.polygon === "top" ? {...full, polygon: "top"} : region);
@@ -211,6 +271,25 @@ test("the first look in the editor signs the board once in each version, and lat
       assert.equal(count(), 3);
     });
   } finally { close(); }
+});
+
+test("the look after the first edit signs only what the edit reached, also on a board that names its layers", () => {
+  for (const named of [false, true]) {
+    const p = E.project(), d = boardOf(p), defs = defsOf(p);
+    if (named) { d.items.push({id: "note", kind: "label", layer: "Silk", x: 100, y: 100, text: "Note", size: 1, angle: 0}); d.layerSpellings = {"Top Overlay": ["note"]}; }
+    E.sign(p); WaffleCopper.reads(d); U.reset(); U.mark(p);
+    const {host, close} = editor(p, {defs: () => defs}), look = () => P.inspectCopper(d, defs, {project: p}).stale;
+    try {
+      assert.deepEqual(look(), []);
+      host.edit(() => { const t = find(p, "track"); t.points = mirror(t.points); });
+      if (named) signings(count => { P.polygonSignatures(d, defs, {project: p}); assert.equal(count(), 1, "the layers' other names are not asked again"); });
+      else {
+        const {passes, narrowed} = P._internal.signedKept(d, defs, p).stats;
+        assert.deepEqual([passes, narrowed], [2, 1], "the first look kept what it signed");
+      }
+      assert.deepEqual(look(), ["top"]);
+    } finally { close(); }
+  }
 });
 
 test("an import's stamp is verified again without hashing every row", () => {

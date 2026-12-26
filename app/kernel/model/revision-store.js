@@ -510,7 +510,9 @@ globalThis.WaffleRevisionStore = (() => {
   const KEEP = new Set([...META, "id", "name", "format", "version", "formatVersion", "revision", "blobs", "source", "sourceDrillPlots"]);
   // Put a revision's design in place of the working one. Objects that did not change stay the same objects (documents,
   // library definitions and items by id), so the undo journal records what differs, not a second copy of the design.
+  // Copper that an earlier build signed is verified on the revision's own boards, as its files have them.
   function adopt(p, design) {
+    model().lastLook(design);
     for (const k of Object.keys(p)) if (!KEEP.has(k) && !(k in design)) delete p[k];
     for (const k of Object.keys(design)) if (!KEEP.has(k)) p[k] = k === "documents" || k === "library" || k === "layoutBlocks" ? owners(p[k], design[k]) : same(p[k], design[k]) ? p[k] : design[k];
     if (p.activeVariant != null && !(p.variants || []).some(v => v?.id === p.activeVariant)) delete p.activeVariant;

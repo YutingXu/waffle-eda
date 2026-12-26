@@ -498,7 +498,7 @@ globalThis.WaffleRevisionsUI = (() => {
   // What writing a snapshot needs: the copper verifier for a board with certified pours (the folder writer certifies
   // them, format-2-model.js), and the saved bytes of the documents with no unsaved edit (reused, not written again).
   async function snapshotReady(p, check) {
-    if ((p?.documents || []).some(WaffleCopper.savedByEngine)) await G.WaffleLazy.need("WafflePolygonPour");
+    if ((p?.documents || []).some(d => WaffleCopper.savedByEngine(d) || WaffleCopper.signedBefore(d).length)) await G.WaffleLazy.need("WafflePolygonPour");
     check();
     const files = await host?.designFiles?.();
     if (files) return {files}; // A complete file plan already contains the saved owners.
@@ -533,6 +533,9 @@ globalThis.WaffleRevisionsUI = (() => {
     }
     throw Object.assign(Error(T("revisions.busy")), {quiet: true});
   }
+  // The copper of a revision that is opened is verified inside the edit (revision-store.js adopt), where nothing can be
+  // waited for: what its signatures can need is loaded before. (Without it those pours are filled again.)
+  const copperReady = () => Promise.allSettled(["WaffleRules", "WaffleRigidFlex", "WaffleDesignQuery"].map(name => G.WaffleLazy.need(name)));
   // A new draft from the working design or from a revision (ref). An open draft is parked, with its edits.
   async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
@@ -541,6 +544,7 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       await c.whole();
       const src = ref ? R.find(c.live(), ref) : null;
+      if (src) await copperReady();
       const r = await parkingEdit(c, parks, opts => c.edit(q => R.newFrom(q, src || ref, opts), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION));
       if (!r) throw Error(T("revisions.edit_refused"));
       const source = R.fromLabel(c.live(), r), from = source ? " from " + source : "";
@@ -555,6 +559,7 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       await c.whole();
       const target = R.find(c.live(), ref);
+      await copperReady();
       const r = await parkingEdit(c, R.isDraft(w), opts => c.edit(q => R.switchTo(q, target || ref, opts), "Open revision " + (target?.letter || ref), DESIGN()));
       if (!r) throw Error(T("revisions.edit_refused"));
       c.info(R.isDraft(w) ? T("revisions.opened", {letter: r.letter, parked: w.letter}) : T("revisions.opened_only", {letter: r.letter}));

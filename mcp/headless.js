@@ -218,10 +218,7 @@ globalThis.WaffleHeadless = (() => {
   // Copper that an earlier build of Waffle signed counts on the boards as their files have them (WaffleCopper.isRead):
   // it is looked at before the first edit, which works on a copy. The host loads the pour engine with such a board.
   function lookFirst() {
-    if (!S.work) for (const d of S.base.documents) {
-      if (WaffleCopper.isRead(d) && WaffleCopper.signedBefore(d).length) globalThis.WafflePolygonPour?.inspectCopper(d, defsOf(S.base), {project: S.base});
-      WaffleCopper.edited(d);
-    }
+    if (!S.work) WaffleCopper.lastLook(S.base, globalThis.WafflePolygonPour);
   }
   // What is saved or proposed keeps no such signature on copper that is not current now, as a save in the editor
   // (WaffleCopper.lapsed). The working copy can share what an edit left alone with the saved project.

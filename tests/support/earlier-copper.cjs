@@ -30,6 +30,19 @@ function crowded() {
   WafflePolygonPour.apply(doc, defsOf(p), {project: p, reuse: false});
   return p;
 }
+// The crowded board with a hole whose land is on the other face, a via of ground that is all hole, and a region at its
+// right end that has no top layer.
+function flexible() {
+  const p = crowded(), doc = boardOf(p), S = WaffleStackup, stackup = S.preset(2);
+  doc.items.push({id: "hole", kind: "pad", layer: "Bottom", net: "S", x: 0, y: 14, w: 2, h: 2, shape: "rect", drill: 1},
+    {id: "barrel", kind: "via", layer: "Multi", net: "GND", x: 6, y: -4, diameter: .5, drill: .5});
+  stackup.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Bottom"], stackup.layers.filter(S.isCopper))}];
+  stackup.regions = [{id: "rigid", name: "Rigid", stack: "main", points: rect(-30, -20, 20, 21)}, {id: "tail", name: "Tail", stack: "flex", points: rect(20, -20, 30, 21)}];
+  doc.stackup = JSON.parse(JSON.stringify(stackup));
+  S.touch(doc);
+  WafflePolygonPour.apply(doc, defsOf(p), {project: p, reuse: false});
+  return p;
+}
 // The evidence as that build wrote it. A file holds nothing else of it.
 function sign(p, signatureVersion = 5) {
   const doc = boardOf(p), words = WafflePolygonPour.polygonSignatures(doc, defsOf(p), {project: p, signatureVersion});
@@ -47,4 +60,4 @@ function covers(doc, layer, x, y) {
       if ((g[i + 1] > y) !== (g[j + 1] > y) && x < g[i] + (y - g[i + 1]) * (g[j] - g[i]) / (g[j + 1] - g[i + 1])) inside = !inside;
   return inside;
 }
-module.exports = {rect, boardOf, defsOf, project, crowded, sign, inputs, covers};
+module.exports = {rect, boardOf, defsOf, project, crowded, flexible, sign, inputs, covers};

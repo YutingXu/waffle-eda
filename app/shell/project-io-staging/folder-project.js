@@ -1311,9 +1311,11 @@ globalThis.WaffleFolderProject = (() => {
     function withLapsed(rows, shared = writesShared(rows)) {
       if (!shared) return rows;
       const here = new Set(rows.map(row => row.id)), defs = definitionIndex();
-      const lapsed = d => d.kind === "pcb" && !here.has(d.id) && member(d.id) && api.canEdit(d.id) && !globalThis.WaffleCollabLock?.manager()?.blocked(d.id) &&
-        WaffleCopper.lapsed(d,defs,project,globalThis.WafflePolygonPour).join();
-      return [...rows,...project.documents.filter(d => { const ids = lapsed(d); return ids && savedCopper.get(d)?.at(-1) !== ids; })
+      const signed = d => d.kind === "pcb" && !here.has(d.id) && member(d.id) && api.canEdit(d.id) && !globalThis.WaffleCollabLock?.manager()?.blocked(d.id) &&
+        WaffleCopper.signedBefore(d).length > 0;
+      // (Evidence that holds again goes back in. A board with edits of its own takes it with those.)
+      const moved = (d,ids) => ids !== (savedCopper.get(d)?.at(-1) ?? "") && (!!ids || !dirty.has(d.id));
+      return [...rows,...project.documents.filter(d => signed(d) && moved(d,WaffleCopper.lapsed(d,defs,project,globalThis.WafflePolygonPour).join()))
         .map(d => ({id:d.id,kind:d.kind,put:new Map(),remove:new Set(),seq:dirty.seq+0.5}))];
     }
     // name: the copy's project name when it differs from this project's (an untitled project saved to a named folder).

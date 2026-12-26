@@ -1855,6 +1855,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (!G.WafflePolygonPour && needed) fail("Load the copper geometry verifier before saving a filled polygon.");
     return G.WafflePolygonPour;
   }
+  const lastLook = project => G.WaffleCopper.lastLook(project, copperEngine(false));
   // The owner of the board stamp (pcb-pours.js), which the engine loads. A page that shows stored copper has it.
   function boardStamp() {
     if (!G.WafflePCBPours) copperEngine();
@@ -2070,6 +2071,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, heldBytes, stageHeld, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, lastLook, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();

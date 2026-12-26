@@ -2971,8 +2971,9 @@ globalThis.WaffleUndoStore = (() => {
       return h;
     },
     dragging, unrecorded: () => dirty || !!scope && !later,
-    // Whether no edit is open or waits to be recorded, and nothing of the document is in the hand.
-    atRest: (doc, host) => !editing && !dirty && !scope && !dragging(doc, host), outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
+    // Whether no edit is open or waits to be recorded, and nothing of the document is in the hand. (A document of another
+    // project, as of a revision being opened, is not what the edit changes.)
+    atRest: (doc, host) => (root?.ref ?? pending)?.documents?.includes(doc) === false || !editing && !dirty && !scope && !dragging(doc, host), outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion,
     // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing

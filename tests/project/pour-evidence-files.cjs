@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path"), root = path.join(__dirname, "../.."), paths = require("../support/app-source-paths.cjs");
 require("../e2e/modules.cjs").load(root);
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "collab-crdt", "pour-manager", "command-broker",
-  "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui"])
+  "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author"])
   require(paths.appFile(name + ".js"));
 require("../../mcp/folder-save.js");
 const {shelf, captureRestore} = require("./folder-drafts.cjs");
@@ -21,6 +21,15 @@ function written(entry = "pcb", p = E.project()) {
   const bytes = files.map(({path: name, file}) => [name, F.serialize(file.header.kind !== "pcb" ? file :
     F.applyDelta(file, {put: rows.map(row => ({...file.get(row.id), copperBasis: row.copperBasis}))}).file)]);
   return {manifestPath, files: new Map(bytes)};
+}
+// The project of these files with a parked Rev A, written while an earlier build had signed its copper, and an open Rev B.
+function revised(change = () => {}, given = E.project()) {
+  const {manifestPath, files} = written("pcb", given), p = open(files, manifestPath);
+  P.stale(boardOf(p), defsOf(p), {project: p});
+  WaffleRevisions.start(p, {letter: "A"});
+  WaffleRevisions.newFrom(p, "", {letter: "B"});
+  change(p);
+  return p;
 }
 // The files of this project as this build writes them.
 const signedNow = p => new Map(M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === "schematic").id}).files.map(m => [m.path, F.serialize(m.file)]));
@@ -128,6 +137,61 @@ const cases = {
       assert.ok(covers(again.doc, "Top", 5, 5), "the stored copper runs over the pad");
       assert.ok(again.stale().includes("top"));
       assert.notEqual(again.films(), "current");
+    }
+  },
+  async "a library edit taken back after a save"() {
+    for (const more of [false, true]) {
+      const S = await (await folder(written())).load(), nudge = by => S.define(owner => { owner.footprint.pads[0].x += by; });
+      assert.deepEqual(S.stale(), []);
+      nudge(1);
+      assert.deepEqual(evidence(await S.save()), [null, null]);
+      nudge(-1);
+      if (more) {
+        // The board has an edit of its own: the library can still be saved alone, and the board takes its evidence later.
+        S.grid(.5);
+        assert.ok((await S.session.save({only: ["land"]})).saved);
+        assert.deepEqual(evidence(await S.files()), [null, null]);
+      }
+      assert.deepEqual(S.stale(), []);
+      assert.deepEqual(evidence(await S.save()), ["5:", "5:"]);
+      assert.deepEqual((await S.reopen()).stale(), []);
+    }
+  },
+  async "a draft from a revision, and a parked draft that is opened"() {
+    // (Loading every module leaves the inert undo store of the workers.)
+    const inert = globalThis.WaffleUndoStore, store = paths.appFile("undo-store.js");
+    delete globalThis.WaffleUndoStore; delete require.cache[store]; require(store);
+    const U = globalThis.WaffleUndoStore;
+    for (const take of [p => WaffleRevisions.newFrom(p, "A"), p => WaffleRevisions.switchTo(p, "A")]) {
+      // The board that both drafts hold, looked at in this one, then one that only Rev A holds. An edit is open, as in the editor.
+      for (const change of [undefined, p => { p.documents = p.documents.filter(d => d.kind !== "pcb"); }]) {
+        const p = revised(change);
+        if (!change) assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
+        U.reset(); U.mark(p);
+        U.duringEdit(() => take(p));
+        U.record(p);
+        assert.ok(!WaffleCopper.isRead(boardOf(p)));
+        assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
+        assert.deepEqual(evidence(signedNow(p)), ["5:", "5:"]);
+        U.reset();
+      }
+    }
+    globalThis.WaffleUndoStore = inert;
+  },
+  async "the command that opens a draft loads first what its signatures read"() {
+    const {WaffleRules: rules, WaffleLazy: lazy, WaffleNavCommon: nav} = globalThis, said = [];
+    let p = null;
+    // The part of a page that this module installs itself with.
+    globalThis.document = {createElement: () => ({}), querySelector: () => null, getElementById: () => null};
+    globalThis.WaffleNavCommon = {...nav, ready: install => install({project: () => p, edit: run => { run(); }, info: text => said.push(text)})};
+    try { require(paths.appFile("revisions-ui.js")); } finally { delete globalThis.document; globalThis.WaffleNavCommon = nav; }
+    for (const take of [() => WaffleRevisionsUI.newFrom({}, "A"), () => WaffleRevisionsUI.switchDraft({}, "A")]) {
+      p = revised(p => { p.documents = p.documents.filter(d => d.kind !== "pcb"); });
+      globalThis.WaffleRules = undefined;
+      globalThis.WaffleLazy = {...lazy, need: async names => { if ([names].flat().includes("WaffleRules")) globalThis.WaffleRules = rules; }};
+      try { assert.ok(await take(), said.at(-1)); } finally { Object.assign(globalThis, {WaffleRules: rules, WaffleLazy: lazy}); }
+      assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
+      assert.deepEqual(evidence(signedNow(p)), ["5:", "5:"]);
     }
   },
   async "a library edit reaches a board that is not read yet"() {
@@ -249,6 +313,21 @@ const cases = {
     await S.documents();
     const {files} = await S.session.designFiles();
     assert.deepEqual(evidence(new Map(files.map(f => [f.path, f.bytes]))), [null, "5:"]);
+  },
+  async "MCP: a part moved in the same pipeline that opens its board's draft"() {
+    const call = (op, args = {}, body) => { const answer = WaffleHeadless(JSON.stringify({op, args}), body); return JSON.parse(answer.split("\n")[0]); };
+    const given = E.project(), part = boardOf(given).items.find(i => i.id === "part");
+    Object.assign(part, {x: 3, y: 3});
+    P.apply(boardOf(given), defsOf(given), {project: given, reuse: false});
+    const p = revised(p => { p.documents = p.documents.filter(d => d.kind !== "pcb"); }, given);
+    try {
+      call("load", {digest: "a"}, JSON.stringify(p));
+      call("command", {command: "switch_revision", args: {revision: "A"}});
+      call("move_component", {component: "U1", x: -3, y: -3});
+      const {pours} = call("pour", {action: "list"});
+      assert.deepEqual(pours.map(row => row.state), ["stale", "stale"]);
+      assert.deepEqual(evidence(signedNow(JSON.parse(WaffleHeadless(JSON.stringify({op: "export", args: {}})).split("\n")[1]))), [null, null]);
+    } finally { call("release"); }
   },
   async "MCP: a proposal, a folder save and what is read again after it"() {
     const given = written(), call = (op, args = {}, body) => {

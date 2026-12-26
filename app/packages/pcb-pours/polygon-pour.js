@@ -7898,17 +7898,18 @@ globalThis.WafflePolygonPour=(()=>{
   const readableVersion=d=>!d?.pourSignatures||d.pourSignatureVersion>3;
   // Returns the signatures of now where it gave an answer, which is final. It gives none, and is asked again, while an
   // edit is open, a member or a module that the rules read is missing, or a rule cannot be asked. chunk: as a background
-  // pass (it records what waits to be recorded first; a read does not).
-  function* settleSteps(doc,defs,options,chunk=Infinity){
+  // pass (it records what waits to be recorded first; a read does not). keep(): what the page keeps of its signing (keptSigning).
+  function* settleSteps(doc,defs,options,chunk=Infinity,keep){
     if(!WaffleCopper.isRead(doc))return null;
     const J=journalOf(),H=pageHost(),project=copperProject(doc,options),d=doc.pcbDrawing;
     if(chunk!==Infinity&&J?.unrecorded?.())J.sync?.();
     const still=()=>J?.atRest?.(doc,live.host)!==false&&WaffleCopper.isRead(doc);
     if(!still())return null;
     const list=polygons(doc),map=d?.pourSignatures,before=new Map(list.map(p=>[p.id,map?map[p.id]:p.copperBasis?.inputs]).filter(([,signature])=>/^[45]:/.test(signature)));
-    if(!d||!before.size||d.sourceFill||map&&d.pourSignatureVersion===SIGNATURE_VERSION){WaffleCopper.edited(doc);return null;}
+    if(!d||!before.size||d.sourceFill){WaffleCopper.edited(doc);return null;}
     if(options.rules!==undefined&&options.rules!==pourRules(doc,{project})||ruleDependency(doc,options)||awaitsMembers(doc,project))return null;
-    const plain={project},now=yield* polygonSignatureSteps(doc,defs,plain,chunk),held={},bases=map?null:copperBases(doc,Object.fromEntries(before),[...before.keys()]);
+    const plain={project},kept=keep?.(),now=yield* polygonSignatureSteps(doc,defs,kept?{...plain,area:kept.area,keepItemHashes:kept.keepItemHashes}:plain,chunk),held={},bases=map?null:copperBases(doc,Object.fromEntries(before),[...before.keys()]);
+    kept?.done();
     if(list.some(p=>now[p.id]===null))return null;
     const open=()=>[...before.keys()].filter(id=>!held[id]&&(!bases||bases.get(id)?.contours===list.find(p=>p.id===id).copperBasis.contours));
     const take=old=>{for(const id of open())if(old?.[id]===before.get(id))held[id]=now[id];};
@@ -7921,7 +7922,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!still())return null; // (edited between two steps)
     WaffleCopper.edited(doc);
     if(!Object.keys(held).length)return now;
-    d.pourSignatures=held;d.pourSignatureVersion=SIGNATURE_VERSION;
+    d.pourSignatures=held;d.pourSignatureVersion=SIGNATURE_VERSION;WaffleLayers.signed.made(Object.values(held),doc,defs,project);
     // (Derived: an open project stays saved. Before the undo store has its baseline there is nothing to tell it.)
     if(J?.root?.()?.documents?.includes(doc))noteAdoption(doc,hintFor(doc),H?.project?.()===J.root()?H:undefined);
     return now;
@@ -10229,7 +10230,9 @@ globalThis.WafflePolygonPour=(()=>{
   function ruleDependency(doc,options){
     const G=globalThis,project=copperProject(doc,options);
     if(!G.WaffleRigidFlex&&splitBoard(doc))return "WaffleRigidFlex";
-    if((!G.WaffleRules?.stored||!G.WaffleProjectRules)&&(project?.rules!=null||options?.rules?.list||doc.rules?.list))
+    // (Without them a pour signs other gaps: what an earlier build signed must not be judged by those.)
+    if((!G.WaffleRules?.stored||!G.WaffleProjectRules)&&(project?.rules!=null||options?.rules?.list||doc.rules?.list||
+        WaffleCopper.isRead(doc)&&WaffleCopper.signedBefore(doc).length))
       return "WaffleRules";
     if(G.WaffleDesignQuery)return null;
     const book=pourRules(doc,{...options,project}),lazy=G.WaffleLazy?.needsRuleQuery;
@@ -10407,7 +10410,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(cachedOnly===true)return null;
     const context=project===options.project?options:{...options,project};
     if(WaffleCopper.isRead(doc)){
-      const now=runSync(settleSteps(doc,defs,context));
+      const now=runSync(settleSteps(doc,defs,context,Infinity,()=>environment&&version?keptSigning(doc,defs,project,rules,environment):null));
       if(now)return inspectCopper(doc,defs,options,cachedOnly,now);
     }
     const source=sourceMode(doc),evaluated=WaffleCopper.evaluated(doc);
@@ -10450,7 +10453,7 @@ globalThis.WafflePolygonPour=(()=>{
         let all;
         if(fromLive)all=c.all;
         else{
-          const keep=environment&&version?keptSigning(doc,defs,project,rules,environment):null;
+          const keep=!signed&&environment&&version?keptSigning(doc,defs,project,rules,environment):null;
           const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null)};
           all=staleFromSignatures(doc,signed||polygonSignatures(doc,defs,signing));
           keep?.done();
