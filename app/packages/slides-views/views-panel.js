@@ -293,6 +293,7 @@ globalThis.WaffleViewsPanel = (() => {
         step: async to => { try { render(await write("butter.savedViews.step", {index: to})); } catch (error) { toast(error.message, "error"); } },
         resume: async () => { if (views.current) { await write("butter.savedViews.apply", {id: views.current}); deck.unmoved(); } },
         end: () => schedule()});
+      if (!deck) return;
       render(await write("butter.savedViews.present", {...(ids ? {ids} : {}), index}));
     } catch (error) { deck?.end("error"); showNotice(views, {tone: "danger", text: error.message}); }
   }
@@ -531,7 +532,8 @@ globalThis.WaffleViewsPanel = (() => {
   }
   async function presentSlides(fromId) {
     const index = Math.max(0, fromId ? slides.rows.findIndex(s => s.id === fromId) : 0);
-    let deck, startedAt = Date.now(), at = index;
+    // started: the command that shows the first slide, once sent. over: this presentation has ended, and says nothing more.
+    let deck, started = null, over = false, startedAt = Date.now(), at = index;
     const render = r => {
       if (!r || r.status === "empty" || r.status === "inactive") return;
       slides.current = r.current?.id || slides.current; at = r.index ?? at;
@@ -548,23 +550,33 @@ globalThis.WaffleViewsPanel = (() => {
           try {
             const r = await write("butter.slides.start", {index: at, presenter: true});
             const w = r.presenterWindow;
+            if (over) return;
             if (w?.status === "open") toast("Presenter window is open."); else toast("The second window isn't available. Notes stay in this window.", "warn");
-          } catch (error) { toast(error.message, "error"); }
+          } catch (error) { if (!over) toast(error.message, "error"); }
         },
         end: async reason => {
-          if (reason === "replaced") return;
+          over = true;
+          if (reason === "replaced" || !started) return;
+          const held = G.WaffleProjectSession.hold(host), id = host.activeProjectId();
           try {
+            await started.catch(() => {}); // silent: cancelled: nothing was started, and stop finds nothing
+            if (F().active()) return; // the next one has the deck now
             const r = await write("butter.slides.stop", {});
             if (r.status === "partial") toast("Ended. The previous view couldn't be fully restored.", "warn");
-          } catch (error) { toast(error.message, "error"); }
+          } catch (error) { if (held() && host.activeProjectId() === id) toast(error.message, "error"); } // else slide-commands.js has ended it
           schedule();
         }});
-      const r = await write("butter.slides.start", {index});
+      if (!deck) return;
+      const r = await (started = write("butter.slides.start", {index}));
+      if (over) return;
       // The Present button is off for an empty deck; the command can still be run from Quick Search.
       if (r?.status === "empty") { deck.end("error"); toast("Add a slide before presenting.", "warn"); return; }
       startedAt = Date.now() - (r.elapsedMs || 0);
       render(r);
-    } catch (error) { deck?.end("error"); showNotice(slides, {tone: "danger", text: error.message}); }
+    } catch (error) {
+      if (over) return;
+      deck?.end("error"); showNotice(slides, {tone: "danger", text: error.message});
+    }
   }
   function pptxState(X) {
     if (!X || X.safeMode) return false;

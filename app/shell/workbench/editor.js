@@ -262,6 +262,7 @@
       }
     }
     const replaced=prevProject===project?{sameProject:true}:{switched:true};
+    if(replaced.switched)endModes();
     navEmit("replace",replaced);
     globalThis.WaffleMessages?.clear?.(null,{replacement:true});
     highlight="";schematicNetHighlight=null;layerCache=null;resetTools(current===prevCurrent?replaced:undefined);
@@ -554,6 +555,7 @@
   let folderAdoption=null;
   function beginFolderAdoption(leave){
     const field=document.activeElement;
+    globalThis.WaffleCanvasInput?.cancelSketch?.(canvas); // the user agreed to lose the stroke (review-notes.js)
     if(folderAdoption||folderPending||folderSaving||folder()?.pendingSync||navHost.editInProgress()||liveTool()||
        field?.waffleNumericWaiting||globalThis.WaffleNumericFields?.draft?.(field))return null;
     folderAdoption=leave;
@@ -723,11 +725,10 @@
   // n<0 undoes and n>0 redoes |n| steps in one restore (History panel jumps); tree switches to an alternate branch's state.
   function undo(redo=false,n=redo?1:-1,tree=null){
     if(adopting())return false;
-    const live=liveTool();
+    const live=liveTool()||heldDrag();
     if(live){if(redo||tree||n<-1)info("Finish or cancel the "+live.name+" first.");else if(live.back)live.back();else live.cancel();return;}
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
     if(drag)endDrag(true);
-    globalThis.WaffleCanvasInput?.cancelSketch?.(canvas);
     if(globalThis.WaffleCollabLock?.guard(current))return;
     if(!tree&&globalThis.WaffleCollabLive?.undo(redo))return;
     const source=n>0?future:history,target=n>0?history:future;
@@ -754,7 +755,7 @@
     reports?.restore(fileSession,saved.imports);
     if(imports!==saved.imports)folder()?.markSidecarsDirty();
     project=restored;current=saved.current;folder()?.focus(current);
-    if(saved.projectEpoch!==activeEntry.projectEpoch){activeEntry.projectEpoch=saved.projectEpoch;navEmit("replace");}
+    if(saved.projectEpoch!==activeEntry.projectEpoch){activeEntry.projectEpoch=saved.projectEpoch;endModes();navEmit("replace");}
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools(switching?undefined:branch);
     const needsFit=switching && !restoreDocumentView(false);
     change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
@@ -924,21 +925,26 @@
   //   enter(p)         takes a typed point, or the pointer's by key; false when it cannot. For the module's tool, or
   //                    while it is live where the editor has no tool of that name.
   //   press(p,e)       a press at board point p with Select or its own tool and nothing in the hand, before the design's
-  //                    own objects get it: true when it is this one's. One with a grip there is asked first,
-  //                    then what is drawn last;
-  //   double(p,e)      a double click, whatever the tool: true when it took it;
+  //                    own objects get it: true when it is this one's. A live mode is asked first, and alone (its
+  //                    move(p,e) then also follows the pointer with no button down); then one with a grip there, then
+  //                    what is drawn last;
+  //   double(p,e)      a double click, whatever the tool: true when it took it. A live mode that takes presses is asked
+  //                    alone;
   //   at(p,scale,e)    what of its own lies at p, or is selected where there is no p, for the menu, touch and Zoom:
   //                    {item, box, label, pick, remove, tool}, each as it applies. grip: a press, or the press e with its
   //                    keys, takes hold of it at once, also under a marker or a label. "press": not by a finger while it
-  //                    is not selected. It is asked often and changes nothing;
+  //                    is not selected. A live mode that takes presses has a grip everywhere, unless its own at says
+  //                    otherwise for a press. It is asked often and changes nothing;
   //   drag             true while the pointer holds it. It can only be put back, so cancel() stands for back, finish and
   //                    Delete. The shell follows the pointer of its press: move(p,e) once it has gone far enough to mean
-  //                    it, on a design that takes edits, then drop(p,e), or cancel() for a pointer that was lost;
+  //                    it, on a design that takes edits (a mode: on any), then drop(p,e), or cancel() for a pointer that
+  //                    was lost. In a mode it is true during a drag only, and cancel() then ends just that drag;
   //   holds()          for one that writes back a copy it took up, while it has one: the original, as the design has it
   //                    now. It is taken up when a press of its own begins it, or when its module adds it again
   //                    (addLiveTool), and a change to the original ends it (followLive);
   //   mode             true for a mode of the module's own over Select (Lasso, Annotate); one is live at a time. Only
-  //                    Escape goes to it: cancel() takes one step back, and ends the mode with the last.
+  //                    Escape goes to it, and a right click where it takes presses: cancel() takes one step back, and
+  //                    ends the mode with the last. It outlives a change of document, and ends with the project;
   //                    edits: what it is for changes the design, so a read-only document refuses it;
   //                    viewOnly: it shows the design (presenting). While it is live a press on a canvas pans, only the
   //                    camera's commands run, and nothing that the user does there selects or edits;
@@ -963,6 +969,9 @@
     live:()=>!!drag&&drag.kind!=="box"||!!movingObject||tool==="place"&&!repeatsPlacing()||!!paste&&!paste.again||!!blockOverlay(),
     cancel(){const moving=drag||movingObject;if(drag)dropDrag();if(!moving||tool==="move-object")setTool("select");return moving?info("Move cancelled."):info("Placement cancelled.");}
   };
+  const pressMode=()=>liveTools.find(t=>t.mode&&t.press&&t.live());
+  // A right click, or a finger's long press, in such a mode: true when it took it, and no menu opens.
+  function modeBack(){const mode=pressMode();mode?.cancel();return !!mode;}
   const laid=()=>liveTools.find(t=>!t.mode&&t.live()),showing=()=>liveTools.some(t=>t.viewOnly&&t.live());
   // What the newest tool or mode that offers it does for a command, if any does. No other command can be offered.
   const TOOL_COMMANDS=new Set(["rotate-ccw","rotate-cw","mirror-x","mirror-y","route-bend","route-mode","route-back","delete","tool-properties","place-at-pointer","nudge","select-all","select-at-pointer"]);
@@ -2416,6 +2425,7 @@
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
     // (Before the modules let go of the old project, so that what ends is named.)
     if(oldProject&&(!replaced||id!==oldCurrent||holdsObjects()))dropLive(replaced?undefined:"another project was opened");
+    if(oldProject&&!replaced)endModes();
     project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same){activeEntry.tabState={split:null};activeEntry.newProjectEpoch();}}}
     if(replacement){
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
@@ -3026,13 +3036,13 @@
   let hold=null;
   function pressHeld(){if(hold&&!hold.live())hold.stop();return hold;}
   function holdPress(t,down){
-    const from=screen(down),live=()=>t.live();let moved=false;
+    const from=screen(down),live=()=>t.live()&&t.drag;let moved=false;
     takeUp(t);
     hold={canvas,live,stop:WafflePointerDrag.follow(canvas,down,{
       move(e){
         const s=screen(e);
         if(!live()||!moved&&Math.hypot(s[0]-from[0],s[1]-from[1])<=3)return;
-        if(!moved&&readOnly()){t.cancel();return;}
+        if(!moved&&!t.mode&&readOnly()){t.cancel();return;}
         moved=true;pointer=view.screenToWorld(s);keyboardPoint=false;showCoords(pointer);t.move(pointer,e);pcbEdit?.pointerMove(pointer);draw();
       },
       end(e){hold=null;if(live())e?.type==="pointerup"?t.drop(view.screenToWorld(screen(e)),e):t.cancel();}
@@ -3047,7 +3057,7 @@
     const s=screen(e),p=view.screenToWorld(s);pointer=p;
     if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
     // Which module loaded first decides what is drawn last, so a grip is asked for before the presses.
-    const asked=own&&e.button===0&&!drag&&!held.live()&&!panHeld()?liveTools.filter(t=>t.press&&(tool==="select"||t.tool===tool)):[];
+    const mode=pressMode(),asked=own&&e.button===0&&!drag&&!held.live()&&!panHeld()?mode?[mode]:liveTools.filter(t=>t.press&&!t.mode&&(tool==="select"||t.tool===tool)):[];
     const taker=asked.find(t=>t.at?.(p,view.scale(),e)?.grip&&t.press(p,e))||asked.find(t=>t.press(p,e));
     if(taker){e.stopPropagation();if(taker.live()&&taker.drag)holdPress(taker,e);return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||panHeld()){beginPan(e,false);return;}
@@ -3208,6 +3218,7 @@
     if(pan){movePan(e);return;}
     const s=screen(e),p=view.screenToWorld(s);pointer=p;keyboardPoint=false;
     showCoords(p);
+    if(!drag)pressMode()?.move?.(p,e);
     if(drag?.kind==="box" && Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)drag.moved=true;
     if(drag?.kind==="copy"&&(drag.copy.plan||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3))drag.copy.move(p);
     if(drag?.kind==="meander-resize"&&(drag.moved||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
@@ -3508,7 +3519,7 @@
   }
   // Preserve first-contact ordering and its document while the idle camera module loads.
   const inputOps={find:c=>panes.find(q=>q.canvas===c),host:()=>navHost,docId:p=>p===activePane?current:p.docId,active:p=>p===activePane,
-    activate:activatePane,frame:cameraFrame,finish:cameraEnd,busy:()=>!!pan||!!pressHeld()||!!drag&&!drag.sticky};
+    activate:activatePane,frame:cameraFrame,finish:cameraEnd,busy:()=>!!pan||!!pressHeld()||!!drag&&!drag.sticky,back:modeBack};
   let precisionLoad=null;
   // One contact recogniser for every profile. Taps select and cycle, drags pan or move the selection, and
   // a hold picks up the object or opens the context menu on release. Two fingers pan and pinch.
@@ -3603,6 +3614,8 @@
       if(!mine()){activatePane(pane());return;}
       if(drag?.sticky){endDrag(true);info("Move cancelled.");return;}
       if(routeSession&&e.ctrlKey&&!e.metaKey&&e.button===0)return;
+      // (On a Mac Ctrl+click asks for the menu too: the mode has had it as a press.)
+      if(e.ctrlKey&&e.button===0?pressMode():modeBack()){e.stopPropagation();return;}
       // (A shape that this finishes may leave Select in hand: the menu is not for this click.)
       const place=toolCommand("place-at-pointer");if(place){e.stopPropagation();place();return;}
       if(finishStage())return;
@@ -3616,7 +3629,8 @@
       }
     });
     c.addEventListener("dblclick",e=>{if(!mine())return;const p=view.screenToWorld(screen(e));
-      if(liveTools.some(t=>t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
+      const mode=pressMode();
+      if(mode?(mode.double?.(p,e),true):liveTools.some(t=>!t.mode&&t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
       if(tool!=="select")return;
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;
@@ -4105,7 +4119,7 @@
       liveTools.unshift(t);takeUp(t);
       if(t.mode){toolNewest=false;focusCanvas();}
     },
-    toolAt(p,scale,e){for(const t of liveTools){const hit=t.at?.(p,scale,e);if(hit)return hit;}return null;},
+    toolAt(p,scale,e){const mode=e&&pressMode();if(mode)return mode.at?mode.at(p,scale,e):{grip:true};for(const t of liveTools){const hit=!t.mode&&t.at?.(p,scale,e);if(hit)return hit;}return null;},
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
     focusMoved,watchFocus,afterWait,

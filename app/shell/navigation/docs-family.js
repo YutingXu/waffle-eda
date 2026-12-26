@@ -108,6 +108,7 @@ globalThis.WaffleDocsFamily = (() => {
   // the floating bar steps, shows notes and ends. Keys: → Space Page Down N next; ← Page Up P back;
   // Home/End; a number then Return jumps; Esc ends. Touch: swipe the bar, or tap its arrows.
   // It is a mode of the editor (editor.js liveTools): the camera moves, and no key or press selects or edits.
+  // present(spec) gives its controller, or null when it was ended before the canvas was ready: then nothing is shown.
   let active = null;
   const mode = {name: "presentation", mode: true, viewOnly: true, live: () => !!active, cancel() { active?.end("user"); }};
   async function present(spec) {
@@ -233,7 +234,7 @@ globalThis.WaffleDocsFamily = (() => {
     host?.canvas?.()?.focus?.({preventScroll: true});
     // Let the canvas take the whole window before the first slide fits its camera.
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    return controller;
+    return done ? null : controller;
   }
 
   return Object.freeze({strip, drawRegion, cameraBounds, present, active: () => active});

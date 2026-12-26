@@ -218,7 +218,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       const stacked = () => run(() => !!WaffleNavHost.doc().channelGroups[0].collapsed);
       let dx = 320; for (; dx > 0 && !await stacked(); dx -= 10) { await page.mouse.click(...await label(dx)); await wait(20); }
       assert.ok(dx > 0, "the control is found"); await run(() => { WaffleSchChannels.toggleGroupCollapse(WaffleNavHost.doc().channelGroups[0].id); }); await wait(700); assert.equal(await stacked(), false);
-      return {press: async dx => { await page.mouse.click(...await label(dx)); await wait(300); }, places: [10, dx + 10], state: () => run(() => [!!WaffleNavHost.doc().channelGroups[0].collapsed, document.querySelectorAll(".sch-channels-card").length, WaffleNavHost.undoSteps().history.length])};
+      return {label, press: async dx => { await page.mouse.click(...await label(dx)); await wait(300); }, places: [10, dx + 10], state: () => run(() => [!!WaffleNavHost.doc().channelGroups[0].collapsed, document.querySelectorAll(".sch-channels-card").length, WaffleNavHost.undoSteps().history.length])};
     };
     const present = () => run(async () => { await WaffleLazy.need("WaffleDocsFamily"); await WaffleDocsFamily.present({kind: "views", unit: "view", step() {}, end() {}}); });
     await check("the labels of channels, presenting and with Pan held", async () => {
@@ -226,6 +226,38 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       for (const dx of places) { await present(); await wait(300); await press(dx); assert.deepEqual(await state(), before, "presenting"); await key("Escape"); await wait(300); }
       await run(() => WaffleNavHost.canvas().focus()); await page.keyboard.down("Space"); for (const dx of places) { await press(dx); assert.deepEqual(await state(), before, "Pan held"); } await page.keyboard.up("Space");
       await press(places[0]); assert.equal((await state())[1], 1, "a click opens the card");
+    });
+    await check("the labels of channels, with another tool in hand", async () => {
+      await keys("altium"); const {press, places, state} = await channels(), corner = () => run(() => { const r = WaffleNavHost.canvas().getBoundingClientRect(); return [r.right - 90, r.bottom - 90]; });
+      for (const tool of ["route", "netlabel", "measure"]) {
+        await run(tool => { WaffleNavHost.setTool(tool); }, tool); await press(places[0]); assert.deepEqual((await state()).slice(0, 2), [false, 1], tool + " opens the card"); assert.equal(await run(() => WaffleNavHost.tool()), tool);
+        assert.equal(await run(() => !!WaffleNavHost.liveTool()), false, "nothing was begun"); await page.mouse.click(...await corner()); await wait(300); assert.equal((await state())[1], 0, "a press elsewhere closes it"); await key("Escape"); await key("Escape");
+        await run(tool => { WaffleNavHost.setTool(tool); }, tool); await press(places[1]); assert.equal((await state())[0], true, tool + " stacks them"); await run(() => { WaffleSchChannels.toggleGroupCollapse(WaffleNavHost.doc().channelGroups[0].id); }); await wait(700); await key("Escape"); await key("Escape");
+      }
+      await run(async () => { await WaffleLazy.need("WaffleLasso"); WaffleNavHost.act("lasso-select"); }); await press(places[0]); assert.deepEqual((await state()).slice(0, 2), [false, 0], "a lasso keeps the press"); assert.ok(await run(() => WaffleLasso.active())); await key("Escape"); await key("Escape");
+      const parts = () => run(() => WaffleNavHost.doc().items.length); await run(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.kind === "part"); h.setTool("select"); h.select([i.id], i.id); }); await key("ControlOrMeta+c"); await key("ControlOrMeta+v"); await wait(300);
+      const count = await parts(); await press(places[0]); assert.deepEqual([await parts(), (await state())[1]], [count + 1, 0], "what is being placed goes down on the label"); await key("Escape");
+    });
+    await check("the labels of channels, by a finger", async () => {
+      await keys("altium"); const {label, places, state} = await channels(), cdp = await page.context().newCDPSession(page);
+      const tap = async dx => { const [x, y] = await label(dx); await cdp.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x, y}]}); await wait(60); await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); await wait(700); };
+      for (const tool of ["select", "netlabel"]) {
+        await run(tool => { WaffleNavHost.setTool(tool); }, tool); await tap(places[0]); assert.deepEqual((await state()).slice(0, 2), [false, 1], tool + " opens the card"); await key("Escape"); await wait(300);
+        await run(tool => { WaffleNavHost.setTool(tool); }, tool); await tap(places[1]); assert.equal((await state())[0], true, tool + " stacks them"); await run(() => { WaffleSchChannels.toggleGroupCollapse(WaffleNavHost.doc().channelGroups[0].id); }); await wait(700);
+      }
+      await cdp.detach();
+    });
+    await check("the region picker of channels ends in steps, and starts on no read-only sheet", async () => {
+      await keys("altium"); await setup("schematic"); const on = () => run(() => WaffleSchChannels.active()), start = async () => { await run(async () => { await WaffleLazy.need(["WaffleSchChannels", "WaffleContextMenu", "WaffleCrossProbe"]); WaffleSchChannels.startPicker(); }); assert.ok(await on()); };
+      const lose = () => run(() => { WaffleNavHost.canvas().dispatchEvent(new PointerEvent("lostpointercapture", {bubbles: true, pointerId: 1, pointerType: "mouse"})); });
+      for (const back of [() => key("Escape"), () => key("ControlOrMeta+z"), lose]) {
+        await start(); const before = await design(); await page.mouse.move(...await at([5, 5])); await page.mouse.down(); await page.mouse.move(...await at([25, 22]), {steps: 4}); await back(); await page.mouse.up(); await wait();
+        assert.ok(await on(), "the drag alone ended"); assert.deepEqual(await design(), before); await key("Escape"); assert.equal(await on(), false);
+      }
+      await start(); await page.mouse.click(...await at([5, 5]), {button: "right"}); await wait(300); assert.equal(await on(), false); assert.equal(await run(() => document.querySelectorAll(".nav-menu").length), 0, "no menu");
+      await run(() => { globalThis.lockWas = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard: () => "Someone else edits this."}; WaffleSchChannels.startPicker(); });
+      try { assert.equal(await on(), false); assert.match(await status(), /Someone else/); } finally { await run(() => { globalThis.WaffleCollabLock = lockWas; }); }
+      await start(); await drag([5, 5], [30, 28]); assert.equal((await design())[2], 1, "a drag picks the region: " + await status()); assert.equal(await run(() => document.querySelectorAll(".sch-channels-card").length), 1); await key("Escape");
     });
     await check("the region picker of channels leaves Pan alone", async () => {
       await keys("altium"); await setup("schematic"); await run(async () => { await WaffleLazy.need("WaffleSchChannels"); WaffleSchChannels.startPicker(); WaffleNavHost.canvas().focus(); }); await pans("Space", "the picker"); assert.ok(await run(() => WaffleSchChannels.active()));
