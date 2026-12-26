@@ -611,6 +611,7 @@ declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; /
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleAssembly: WaffleGen<"WaffleAssembly">; // app/packages/assemblies/assembly.js
+declare var WaffleAssemblyRelease: WaffleGen<"WaffleAssemblyRelease">; // app/packages/assemblies/assembly-release.js
 declare var WaffleAutoWire: WaffleGen<"WaffleAutoWire">; // app/packages/schematic-authoring/auto-wire.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
 declare var WaffleBoardEdit: WaffleGen<"WaffleBoardEdit">; // app/kernel/model/board-edit.js

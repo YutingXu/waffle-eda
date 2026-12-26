@@ -38,22 +38,6 @@ const demo = D.build(), base = S.report(demo.product, demo.children);
   assert.equal(design(demo.children), design(demo.children));
   assert.notEqual(design(demo.children), design(pinned));
 
-  // Build of five: quantities and boards to order. (assembly-release.js will own these; the owners below are the ones it asks.)
-  const quantities = p => {
-    const {selected, missing} = S.select(p, demo.children, {release: true});
-    assert.deepEqual(missing, []);
-    const placed = selected.map(s => ({id: s.path[0], project: s.owner, revision: ref(s.revision), variant: s.variant?.id ?? null, board: s.board}));
-    const lines = R.bom(p, {release: true, children: s => s.path.length ? [] : placed}).lines.map(l => [l.comment, l.quantity * 5]);
-    for (const {harness} of S.read(p).mates.values()) for (const part of harness.parts) lines.push([part.comment, part.quantity * 5]);
-    const total = {}, plan = {};
-    for (const [name, n] of lines) total[name] = (total[name] || 0) + n;
-    for (const s of selected) { const job = [s.owner.name, s.revision.root, s.board, WaffleRelease.fabricationVariant(s.source, s.variant?.id ?? null)].join("|"); plan[job] = (plan[job] || 0) + 5; }
-    return {total, plan};
-  };
-  const five = quantities(demo.product);
-  assert.deepEqual(five.total, {Spring: 60, "1k": 20});
-  assert.deepEqual(Object.entries(five.plan).map(([job, n]) => [job.split("|")[0], n]), [["Host", 5], ["Card", 20]], "two PCB jobs");
-
   // The rows have no order.
   const keys = Object.keys(demo.product), rows = keys.filter(k => k.startsWith("assembly."));
   for (let turn = 0; turn < rows.length; turn++) {
@@ -61,7 +45,6 @@ const demo = D.build(), base = S.report(demo.product, demo.children);
     if (turn % 2) order.reverse();
     for (const k of [...order, ...keys.filter(k => !rows.includes(k))]) p[k] = demo.product[k];
     assert.deepEqual(S.report(p, demo.children), base, "the same report in every order of the rows");
-    assert.deepEqual(quantities(p), five, "the same quantities and boards in every order of the rows");
   }
 
   // The population without the ID spring of bay 3 opens exactly that contact.
@@ -70,8 +53,6 @@ const demo = D.build(), base = S.report(demo.product, demo.children);
   assert.deepEqual([open.severity, open.reason, open.overridable, open.text], ["Error", "unfitted", true, "Bay 3: Host Bay 3 P3 to Centre right P3 is open. Host Bay 3 P3 is not fitted."]);
   assert.deepEqual(open.ends.map(e => e.instance), [demo.instances.host, demo.instances.cards[2]]);
   assert.deepEqual(S.changes(base, missing).map(c => [c.mate, c.before.state, c.after.state]), [[demo.mates[2], "through", "open"]]);
-  const bare = quantities(edited(demo, {op: "set", id: demo.instances.host, values: {variant: demo.noId}}));
-  assert.deepEqual([bare.total.Spring, bare.plan], [55, five.plan], "one spring less, and the same two PCB jobs");
 
   // Two wires of one lead changed over.
   const wires = row(demo.product, demo.mates[1]).pins, over = [{...wires[0], to: wires[1].to}, {...wires[1], to: wires[0].to}, wires[2]];

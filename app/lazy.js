@@ -474,6 +474,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"], deps: ["WaffleProjectSelection"]});
   // Product assemblies: the boards of other projects a product is made of, and how their contacts meet (assembly.js).
   register("WaffleAssembly", {scripts: ["packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings"]});
+  register("WaffleAssemblyRelease", {scripts: ["shell/project-io-staging/release.js", "packages/assemblies/assembly-release.js"], deps: ["WaffleAssembly", "WaffleRevisions", "WaffleOutputJobs", "WaffleDFM", "WaffleStackup"]});
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");
   on(["WaffleBlocks"], "blocks");
