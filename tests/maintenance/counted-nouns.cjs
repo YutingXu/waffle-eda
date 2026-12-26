@@ -1,14 +1,16 @@
 "use strict";
-// Counted nouns: a number joined to a fixed plural ("1 pins"). Counted here, in app/ and mcp/ scripts:
+// Counted nouns: a number joined to a fixed plural ("1 pins"). Counted here, in app/, extensions/ and mcp/ scripts:
 //   n + " pins", `${n} pins`, n + (a ? " pins" : " pads") and a message "{count} pins", with n a count by its name,
 //   its .length or .size, a member named like a result (r.placed, s.records), or a number assigned to it in the file
 //   (= 0, = x || 0).
-// Not counted: a statement (or the if around it) that compares the same n with 1, a message with a _one or .one
-// partner, a constant (MAX_SETS, 12), a name with no such sign of a number, and NEVER_ONE below.
+// Not counted: a statement (or the if around it) that compares the same n with 1 or says it is over a limit,
+// a message with a _one or .one partner, a constant (MAX_SETS, 12), a name with no such sign of a number, and
+// NEVER_ONE below.
 // Way out: WaffleI18n.plural(n, "pin"), guarded with English beside it where MCP or a worker runs the script without
 // the shim, or a _one and _other pair of messages.
-// Known cases are in counted-nouns-baseline.json, which may only shrink (tests/support/ratchet.cjs). Node only: the
-// JavaScriptCore shim cannot list mcp/.
+// An extension runs in the sandbox, where WaffleI18n is not promised: there, compare n with 1.
+// Known cases are in counted-nouns-baseline.json, which may only shrink (tests/support/ratchet.cjs): counts that
+// cannot be 1 (a group of two or more), logs and MCP texts. Node only: the JavaScriptCore shim cannot list folders.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,14 +69,15 @@ function joins(src) {
     if (!I(b) || /^(?:name|letter)$/.test(v) || tok.slice(a, b + 1).some(t => LIMIT.test(t.v))) return null;
     return COUNT.test(v) || b > a && RESULT.test(v) || numbers.has(v) || noun.split(/[ (]/).some(w => w.replace(/s$/, "") === v.replace(/s$/, "")) ? [a, b] : null;
   };
-  // Whether the statement up to token k, or one around it in the same function, compares the count with 1.
+  // Whether the statement up to token k, or one around it in the same function, compares the count with 1
+  // or says it is over a limit: (r.pins || 0) also as r.pins, and (a - b) as a - b.
   const singular = (k, [a, b]) => {
-    const n = " " + text(a, b) + " ";
+    const n = " " + (P(a, "(") && match[a] === b ? text(a + 1, b - 1).replace(/ (?:\|\||\?\?) 0$/, "") : text(a, b)) + " ";
     for (let j = k - 1, end = j; j >= 0; end = --j) {
       for (; j >= 0 && !bodies.has(j) && (I(j + 1, "else") || !P(j, ";") && !(P(j, "}") && I(j + 1))); j--) if (match[j] >= 0 && match[j] < j) j = match[j];
       const said = " " + text(j + 1, end) + " ";
       for (let i = said.indexOf(n); i >= 0; i = said.indexOf(n, i + 1))
-        if (/^(?:[!=]==? 1|<= 1|< 2|> [1-9]\d*|>= (?:[2-9]|\d\d+)) /.test(said.slice(i + n.length))) return true;
+        if (/^(?:[!=]==? 1|<= 1|< 2|> (?:[1-9]\d*|[A-Z][A-Z\d_]+|L|\w*[lL]imits?)|>= (?:[2-9]|\d\d+)) /.test(said.slice(i + n.length))) return true;
       if (j >= 0 && !bodies.has(j)) j = up[j];
       if (bodies.has(j)) return false;
     }
@@ -111,11 +114,13 @@ assert.deepEqual(of('say("Place " + s.placed + " vias"); say(stats.records + " t
 assert.deepEqual(of('define({"a.row": "{count} rows", "a.net_one": "{count} net", "a.net_other": "{count} nets", "a.name": "{name} has pins"});'), ["{count} rows"]);
 assert.deepEqual(of('say(n === 1 ? "1 pin" : n + " pins"); if (v.length > 1) { const k = 0; say(v.length + " nets"); } if (n === 1) one(); else say(n + " pins");'), []);
 assert.deepEqual(of('say(v.length + " net" + (v.length === 1 ? "" : "s") + ", " + r.length + " rules"); if (n > 1) on(() => { say(n + " pins"); });'), ["r.length rules", "n pins"]);
+assert.deepEqual(of('say((r.pins || 0) + (r.pins === 1 ? " pin" : " pins")); say((a.length - b) + (a.length - b === 1 ? " more" : " more pins")); say((a.nets || 0) + " nets"); if (n > MAX) fail(n + " pins"); if (n > LIMITS.pins) fail(n + " pins"); if (n > min) say(n + " pins");'), ["(a.nets||0) nets", "n pins"]);
 assert.deepEqual(of('say(name + " pins"); say(MAX_SETS + " sets"); say(C.LIMITS.authors + " editors"); say(part.ref + " pins"); say(12 + " pins"); say(n + " of the pins"); say(n + " ms"); say(plural(n, "pin")); say((k + 1) + " pins");'), []);
 
-const {files, source} = appScripts(), mcp = path.join(__dirname, "../../mcp"), found = new Map();
+const {files, source} = appScripts(), repo = path.join(__dirname, "../.."), found = new Map();
+const listed = dir => fs.readdirSync(path.join(repo, dir), {recursive: true}).map(f => dir + "/" + f.split(path.sep).join("/")).filter(f => /\.c?js$/.test(f)).sort();
 const scripts = [...files.map(f => ["app/" + f, source(f)]),
-  ...fs.readdirSync(mcp).filter(f => /\.c?js$/.test(f)).sort().map(f => ["mcp/" + f, fs.readFileSync(path.join(mcp, f), "utf8")])]
+  ...[...listed("extensions"), ...listed("mcp")].map(f => [f, fs.readFileSync(path.join(repo, f), "utf8")])]
   .filter(([, src]) => !/^(?:"use strict";\s*)?\/\/ Generated by /.test(src)); // a bundle repeats its sources
 for (const [f, src] of scripts) { const cases = joins(src); if (cases.length) found.set(f, cases); }
 
