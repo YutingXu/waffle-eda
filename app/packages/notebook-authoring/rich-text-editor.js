@@ -189,7 +189,11 @@ globalThis.WaffleRichTextEditor = (() => {
   }
   function position(s,keep=true) {
     if(session!==s)return;
-    if(!here(s)){close(false);return;}
+    if(!here(s)) {
+      const lost=s.held() && JSON.stringify(readBody(s))!==s.initial;
+      close(false);if(lost)s.host.info("The note changed in another window. What you typed was not saved.");
+      return;
+    }
     const canvas=s.host.canvas(),r=canvas.getBoundingClientRect(),view=s.host.view(),scale=view.camera().scale;
     const i=s.item,[x,y]=view.worldToScreen([Math.min(i.x,i.x+i.w),Math.min(i.y,i.y+i.h)]),vv=globalThis.visualViewport;
     const left=vv?.offsetLeft||0,top=vv?.offsetTop||0,right=left+(vv?.width||innerWidth),bottom=top+(vv?.height||innerHeight);

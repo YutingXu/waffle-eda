@@ -298,10 +298,10 @@ globalThis.WaffleTestpointManager = (() => {
     const clearAll = {label: "Clear all", role: "utility", run: async () => {
       const {kind, selected} = state, nets = selected.size ? [...selected] : undefined;
       if (!nets) {
-        const target = board();
+        const unchanged = G.WaffleProjectSession.holdValue(board);
         if (!await G.WaffleShell.confirm("This clears assignments on every net, including filtered-out nets. Locked items keep their assignments.",
           {title: "Clear all " + (kind === "fab" ? "fabrication" : "assembly") + " testpoints?", confirmLabel: "Clear all", danger: true}) || !d.open) return false;
-        if (board() !== target) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
+        if (!unchanged()) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
       }
       runEdit("Clear testpoints", doc => {
         const res = clear(doc, {kind, nets});

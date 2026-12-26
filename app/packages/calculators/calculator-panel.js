@@ -362,7 +362,7 @@ globalThis.WaffleCalculatorPanel = (() => {
         return;
       }
       const now = reader.read({fresh:true,preferNet:host.highlightSelected()});
-      if (!sameTarget(now,shown) || JSON.stringify(now.facts) !== JSON.stringify(shown.facts)) throw Error("The selection or design changed. Review the updated result.");
+      if (!owner() || !sameTarget(now,shown) || JSON.stringify(now.facts) !== JSON.stringify(shown.facts)) throw Error("The selection or design changed. Review the updated result.");
       const next = Context.plan(now,current,evaluate(now));
       if (!next || !G.WaffleProposal.equal(next,offered)) throw Error("The design changed. Review the updated result.");
       const count = G.WaffleProposal.applyChecked(now.project,offered.proposal,{validate:G.Waffle.validate,

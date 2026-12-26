@@ -671,7 +671,12 @@ globalThis.WaffleFanout = (() => {
     };
     const fanout = () => {
       try {
-        const result = last && last.revision === ctx.revision?.() ? last.result : compute();
+        const held = last && last.revision !== ctx.revision?.() ? last.result : null, result = held || !last ? compute() : last.result;
+        const placed = r => JSON.stringify(r.add.map(({id, ...item}) => item));
+        if (held && placed(held) !== placed(result)) {
+          preview(); out.prepend(el("p", "The board changed. Review the preview again.", "ar-warn"));
+          return false;
+        }
         last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing");
         out.replaceChildren();
         const r = result.report;

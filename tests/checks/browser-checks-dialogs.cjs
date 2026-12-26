@@ -76,18 +76,23 @@ async function confirmBulk(page, owner, label, title, read, reopen) {
   assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");
   assert.equal(await steps(), initial);
 
-  // Another window refreshes the same board during confirmation. Neither board may be edited.
-  await action.click();
-  await ask.waitFor();
-  assert.ok(await page.evaluate(() => {
-    const h = WaffleNavHost;
-    return h.replaceProject(structuredClone(h.project()), {force: true, dirty: false, workspaceMirror: true, document: h.currentId()});
-  }));
-  await accept();
-  assert.deepEqual(await read(), before, label + " leaves the refreshed board alone");
-  assert.equal(await steps(), initial, label + " does not record an edit to the old board");
-  if (reopen) { await owner.waitFor({state: "detached"}); await reopen(); }
-  else assert.ok(await owner.isVisible(), "the manager follows the refresh");
+  // Another window's refresh brings the same board as new objects during confirmation: the edit lands on them. A board
+  // that is no longer the one that was reviewed is left alone.
+  for (const changed of [false, true]) {
+    await action.click();
+    await ask.waitFor();
+    assert.ok(await page.evaluate(changed => {
+      const h = WaffleNavHost, next = structuredClone(h.project());
+      if (changed) next.documents.find(d => d.id === h.currentId()).name += " 2";
+      return h.replaceProject(next, {force: true, dirty: false, workspaceMirror: true, document: h.currentId()});
+    }, changed));
+    await accept();
+    assert.equal(await steps(), changed ? initial : initial + 1, label + (changed ? " leaves a changed board alone" : " edits the refreshed board"));
+    if (!changed) { assert.notDeepEqual(await read(), before); await page.evaluate(() => WaffleNavHost.act("undo")); }
+    assert.deepEqual(await read(), before);
+    if (reopen) { await owner.waitFor({state: "detached"}); await reopen(); }
+    else assert.ok(await owner.isVisible(), "the manager follows the refresh");
+  }
 
   await action.click();
   await accept();
