@@ -764,7 +764,7 @@
   "shell/workbench/editor.js|.catch": 11,
   "shell/workbench/editor.js|catch": 11,
   "shell/workbench/editor.js|dependency": 80,
-  "shell/workbench/inspector-host.js|.catch": 3,
+  "shell/workbench/inspector-host.js|.catch": 2,
   "shell/workbench/inspector-host.js|catch": 1,
   "shell/workbench/inspector-host.js|dependency": 16,
   "shell/workbench/nav-common.js|.catch": 3,

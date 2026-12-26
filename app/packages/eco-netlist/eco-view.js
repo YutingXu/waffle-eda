@@ -632,7 +632,8 @@ globalThis.WaffleECOView = (() => {
       });
     }
     matchBox.ontoggle=renderMatches;
-    function render(){
+    const render=()=>K.keepFocus(body.parentElement||body,draw);
+    function draw(){
       const b=boards.find(x=>x.id===boardId);
       const nextTitle=settings?"Sync settings":direction==="sch"?"Update schematics from PCB":"Update PCB from schematics";
       if(sctx){
@@ -670,7 +671,7 @@ globalThis.WaffleECOView = (() => {
         const every=changes.filter(c=>kindOf(c)===g),list=every.filter(c=>visible(c,st));
         if(!list.length)continue;
         visibleN+=list.length;
-        const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input",null,"ui-checkbox");gb.type="checkbox";gb.disabled=executed;
+        const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input",null,"ui-checkbox");gb.type="checkbox";gb.disabled=executed;gr.dataset.key=g;
         gb.setAttribute("aria-label","Include all: "+kindName(g));gb.onchange=()=>setMany(list.filter(c=>!c.ignored||filter==="ignored"),gb.checked);gc.append(gb);
         const name=node("td",null,"eco-group-name");name.colSpan=6;
         const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty ui-disclosure-marker","quiet");tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
@@ -681,7 +682,7 @@ globalThis.WaffleECOView = (() => {
         const limit=shown.get(g)||PAGE;
         for(const c of list.slice(0,limit)){
           const tr=node("tr",null,"eco-row"+(c.selected?"":" is-off")+(focus===c.id?" is-focus":"")+(c.conflict?" is-conflict":"")),cb=node("input"),c0=node("td",null,"eco-enable");
-          cb.type="checkbox";cb.checked=!!c.selected;cb.setAttribute("aria-label","Include: "+sentence(c));cb.disabled=executed||(c.conflict&&c.use!=="forward"&&c.use!=="reverse");
+          tr.dataset.key=c.id;cb.type="checkbox";cb.checked=!!c.selected;cb.setAttribute("aria-label","Include: "+sentence(c));cb.disabled=executed||(c.conflict&&c.use!=="forward"&&c.use!=="reverse");
           cb.onchange=()=>setMany([c],cb.checked);cb.onclick=e=>e.stopPropagation();c0.append(cb);
           const r=st.get(c.id),what=node("td",null,"eco-what");
           what.append(node("span",sentence(c),"eco-text"));

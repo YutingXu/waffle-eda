@@ -872,7 +872,7 @@
   globalThis.WafflePower?.onChange?.(({visible})=>{
     if(visible===viewportVisible)return;
     viewportVisible=visible;
-    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorHost.isDirty())inspectInBackground();}
+    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorHost.isDirty())inspect();}
     else {takeBack("view-3d");editPipeline?.suspend();if(frame){cancelAnimationFrame(frame);frame=0;}}
   });
   function updateTuning(p){
@@ -1328,7 +1328,7 @@
     setRouteNet:v=>{routeNet=v;},
     placeLinkedFromInspector:(item,def)=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}
   });
-  const {inspect,inspectInBackground,revealInspector,dropForms,field}=inspectorHost;
+  const {inspect,revealInspector,dropForms,field}=inspectorHost;
   const dockObserver=new ResizeObserver(entries=>{
     for(const {target,contentRect:r} of entries){
       const visible=r.width>0&&r.height>0;
@@ -1600,9 +1600,10 @@
   // An input event the browser sends leaves the views it asks for to the frame, like an action a script calls
   // (the host's edit, act and select): a person meets the page only after it. Code that reads a view to act (a
   // menu built from what a panel shows) draws the views first (flushChrome). An event a script sends (a
-  // control's click()) ends with them current, as its caller reads them next.
+  // control's click()) ends with them current, as its caller reads them next. A number field's change is a person's:
+  // it can come while the browser moves the keyboard on, and views drawn then would take the next field away.
   if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])
-    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
+    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed&&!globalThis.WaffleNumericFields?.isReplay(e))flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
@@ -1916,7 +1917,7 @@
     setLayerMode:m=>{layerMode=m;pruneSelection();inspect();syncTools();draw();},
     redraw:()=>{pruneSelection();syncTools();inspect();draw();}
   };
-  globalThis.addEventListener?.("atrium-pcb-appearance",()=>{const bar=$("layer-tabs");if(bar)bar.dataset.layers="";syncTools();inspectInBackground();for(const p of panes)p.version++;draw();});
+  globalThis.addEventListener?.("atrium-pcb-appearance",()=>{const bar=$("layer-tabs");if(bar)bar.dataset.layers="";syncTools();inspect();for(const p of panes)p.version++;draw();});
   // Theme and appearance changes repaint every pane, not just the active one.
   globalThis.addEventListener?.("atrium-theme",()=>{for(const p of panes)p.version++;draw();});
   let shortcutTitlesPending=false;
@@ -1925,7 +1926,7 @@
     shortcutTitlesPending=true;
     queueMicrotask(()=>{
       shortcutTitlesPending=false;
-      syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();inspectInBackground();
+      syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();inspect();
     });
   });
   const isCopperLayer=k=>WaffleLayers.index(k)>=0;
@@ -2429,7 +2430,9 @@
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
     if(clean||quiet)dirtyState(false,starter);
     globalThis.WaffleBoardEdit?.followDimensions(p);
-    navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
+    navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});
+    // (The same document again keeps what is selected in it, and so what is being typed for it.)
+    const kept=replaced&&id===oldCurrent?selectedIds:null;assignSelection(kept?.size?doc().items.filter(i=>kept.has(i.id)).map(i=>i.id):[],selected);
     if(replacement&&!same)tellLayers();
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools(id===oldCurrent?replaced:undefined);
     if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
@@ -3996,7 +3999,7 @@
     if(pcbEdit || !globalThis.WafflePCBEdit)return;
     pcbEdit=WafflePCBEdit.install(pcbEditContext);
     syncChecks();
-    inspectInBackground();
+    inspect();
   }
   // Navigation host for palette.js, crossprobe.js, drc-view.js, nets-panel.js and pcb-list.js.
   function paneInfo(p){
@@ -4025,7 +4028,7 @@
   }
   // Without a Home fit waiting for layout, the workbench loads at once.
   function startWorkbench(){
-    if(!homeFit&&!globalThis.__waffleOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
+    if(!homeFit&&!globalThis.__waffleOpeningProject)prepareWorkbench().then(()=>{inspect();syncTools();},e=>info(e.message));
   }
   function prepareWorkbench(p=project,{starterView=starter}={}){
     const modules=["WafflePCBEdit","WaffleDock","WaffleWireEdit","WaffleAutoWire","WaffleTabDrop","WaffleTooltip","WaffleSurfaceMotion","WaffleExtensions"];
@@ -4252,7 +4255,7 @@
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
     isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);viewsLater();},openFiles:importFiles,openFilePicker,finishedOpening,saveProject:save,
-    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);inspectorHost.withBackground(lazy,()=>refresh(lazy,!lazy||name==="WaffleMultichannel"));},
+    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);refresh(lazy,!lazy||name==="WaffleMultichannel");},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});
       const t=o.leave||leave({reason:"activate",settled:true});

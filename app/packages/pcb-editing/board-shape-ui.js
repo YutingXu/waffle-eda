@@ -165,14 +165,14 @@ globalThis.WaffleBoardShapeUI = (() => {
   }
 
   // Width, height, lower-left position, corners and origin. Applies on change.
-  // Used by the inspector (compact) and by the dialog's Dimensions tab.
+  // Used by the inspector (compact) and by the dialog's Dimensions tab, whose draft holds what is typed for a button.
   function properties(host, ctx, opt = {}) {
     const d = host?.ownerDocument || document;
     const doc = ctx.doc, u = unitsOf(ctx), say = opt.say || (m => ctx.info?.(m));
     host.replaceChildren();
     const shape = current(doc, {fitArcs: true});
     if (!shape) { host.append(elIn(d, "p", "The board has no outline yet. Use the board wizard or define it from selected objects.", "bsh-note")); return; }
-    const b = bounds(shape), params = editing().analyze(shape), ll = toUser(doc, [b[0], b[3]]);
+    const b = bounds(shape), params = editing().analyze(shape), ll = () => toUser(doc, [b[0], b[3]]);
     // One block in the rail: rows and sections keep their own rhythm, not the rail's gap between them.
     const block = elIn(d, "div");
     host.append(block);
@@ -183,8 +183,8 @@ globalThis.WaffleBoardShapeUI = (() => {
     block.append(WaffleUIKit.section("Dimensions", {},
       lengthField(u, b[2] - b[0], "Width", v => commit({width: v}), {positive: true, error: say, doc: d}).wrap,
       lengthField(u, b[3] - b[1], "Height", v => commit({height: v}), {positive: true, error: say, doc: d}).wrap,
-      lengthField(u, ll[0], "X", v => { const p = fromUser(doc, [v, ll[1]]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left X", error: say, doc: d}).wrap,
-      lengthField(u, ll[1], "Y", v => { const p = fromUser(doc, [ll[0], v]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left Y", error: say, doc: d}).wrap,
+      lengthField(u, ll()[0], "X", v => { const p = fromUser(doc, [v, ll()[1]]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left X", error: say, doc: d}).wrap,
+      lengthField(u, ll()[1], "Y", v => { const p = fromUser(doc, [ll()[0], v]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left Y", error: say, doc: d}).wrap,
       ...(opt.compact ? [] : [elIn(d, "p", "X and Y place the lower-left corner" + (doc.origin ? ", relative to the board origin with Y up." : "."), "bsh-note")])));
     // Corners: one row each, its style and its size side by side in the value column.
     const names = {tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right"};
@@ -213,12 +213,12 @@ globalThis.WaffleBoardShapeUI = (() => {
     }).flat();
     const cornerActions = [];
     if (params && !opt.compact) {
-      let style = "radius", size = cur.tl.size || 3;
-      cornerRows.push(...pairRow("All corners", choice("All corners", [["radius", "Radius"], ["chamfer", "Chamfer"], ["sharp", "Sharp"]], style, v => { style = v; }, null, d),
-        lengthField(u, size, "Size", v => { size = v; }, {positive: true, error: say, aria: "All corners size", doc: d})));
-      const all = buttonIn(d, "Apply to all", () => setCorner(["tl", "tr", "bl", "br"], style, size));
-      all.dataset.variant = "quiet"; all.dataset.size = "sm";
-      cornerActions.push(all);
+      const all = opt.draft.corners ||= {style: "radius", size: cur.tl.size || 3};
+      cornerRows.push(...pairRow("All corners", choice("All corners", [["radius", "Radius"], ["chamfer", "Chamfer"], ["sharp", "Sharp"]], all.style, v => { all.style = v; }, null, d),
+        lengthField(u, all.size, "Size", v => { all.size = v; }, {positive: true, error: say, aria: "All corners size", doc: d})));
+      const apply = buttonIn(d, "Apply to all", () => setCorner(["tl", "tr", "bl", "br"], all.style, all.size));
+      apply.dataset.variant = "quiet"; apply.dataset.size = "sm";
+      cornerActions.push(apply);
     }
     block.append(WaffleUIKit.section("Corners", {actions: cornerActions}, ...cornerRows));
     if (!params) block.append(elIn(d, "p", "Corner styles apply to rectangular boards. Width and height scale this shape about its lower-left corner.", "bsh-note"));
@@ -250,11 +250,11 @@ globalThis.WaffleBoardShapeUI = (() => {
     if (doc.origin) row.append(buttonIn(d, "Clear", () => setO(null)));
     const origin = [elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"), row];
     if (!opt.compact) {
-      let px = 0, py = 0;
-      const y = lengthField(u, 0, "Y", v => { py = v; }, {aria: "Origin Y in design coordinates", error: say, doc: d}).wrap;
+      const at = opt.draft.origin ||= [0, 0];
+      const y = lengthField(u, at[1], "Y", v => { at[1] = v; }, {aria: "Origin Y in design coordinates", error: say, doc: d}).wrap;
       // The typed point's command ends its last field (a field with its button).
-      y.append(WaffleUIKit.fieldWith(y.querySelector(".ui-field-measure"), buttonIn(d, "Set at X, Y", () => setO([px, py]))));
-      origin.push(lengthField(u, 0, "X", v => { px = v; }, {aria: "Origin X in design coordinates", error: say, doc: d}).wrap, y);
+      y.append(WaffleUIKit.fieldWith(y.querySelector(".ui-field-measure"), buttonIn(d, "Set at X, Y", () => setO([...at]))));
+      origin.push(lengthField(u, at[0], "X", v => { at[0] = v; }, {aria: "Origin X in design coordinates", error: say, doc: d}).wrap, y);
     }
     block.append(WaffleUIKit.section("Board origin", {}, ...origin));
     if (!opt.compact) block.append(elIn(d, "p", summaryText(shape, u), "bsh-summary-line"));
@@ -375,12 +375,14 @@ globalThis.WaffleBoardShapeUI = (() => {
           const s = bel("div", null, "ui-split-workspace"), rail = bel("div", null, "ui-workspace-controls"), form = bel("div"), view = bel("div", null, "ui-workspace-stage bsh-preview");
           rail.append(form); s.append(rail, view); panel.append(s); return {form, view};
         };
+        // Draws a tab's form for the board as it is now; what tells which cutout or source its fields are for.
+        const redraw = (form, draw, what = () => "") => WaffleUIKit.redraw(form, draw, () => { const d = live(); return [what(), d, d.outline, d.boardShape]; });
         const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
 
         // -- Define from selection -------------------------------------------------
         def("define", "Define from selection", "Define board shape", panel => {
           const {form, view} = split(panel);
-          const st = {source: "primitives", from: "auto", tol: CHAIN_TOL, fit: true, closeGaps: 0, result: null};
+          const st = {source: "primitives", from: "auto", tol: CHAIN_TOL, fit: true, closeGaps: 0, limit: null, result: null};
           const intro = bel("p", "Select lines, arcs, or a closed region on the canvas. The largest closed loop defines the outline; inner loops become cutouts.", "bsh-note");
           const rows = bel("div");
           const fromSel = bChoice("Use", [["auto", "Courtyard, else body"], ["courtyard", "Courtyard"], ["body", "Body / assembly"]], st.from, v => { st.from = v; analyse(); });
@@ -407,7 +409,9 @@ globalThis.WaffleBoardShapeUI = (() => {
             }
             preview(view, {shape: cur, badge: cur ? "Current outline" : null, empty: "No board outline yet. Select primitives on the canvas."});
           }
-          function analyse() {
+          // (Each analysis is new: it is shown at once, with the limit that is being typed.)
+          const analyse = () => WaffleUIKit.redraw(result, showAnalysis, () => [[st.source, ...(ctx.selection?.() || [])].join(), {}]);
+          function showAnalysis() {
             const ids = ctx.selection?.() || [];
             st.result = null; result.replaceChildren();
             try {
@@ -441,11 +445,10 @@ globalThis.WaffleBoardShapeUI = (() => {
               }
               result.append(list);
               if (gaps.length) {
-                const max = Math.max(...gaps.map(g => g.distance));
-                let limit = Math.ceil(max * 1000) / 1000;
+                const limit = () => st.limit ?? Math.ceil(Math.max(...gaps.map(g => g.distance)) * 1000) / 1000;
                 // The limit and the command that uses it: a field with its button.
-                const row = bLength(u, limit, "Close gaps up to", v => { limit = v; }, {positive: true, error: say}).wrap;
-                row.append(WaffleUIKit.fieldWith(row.querySelector(".ui-field-measure"), bbtn("Close gaps", () => { st.closeGaps = limit; analyse(); say(st.result?.bridged ? "Closed " + st.result.bridged + " gap" + (st.result.bridged === 1 ? "" : "s") + " with straight edges." : "No gaps within that distance."); }, null, "Bridge open ends with straight edges in the board shape")));
+                const row = bLength(u, limit(), "Close gaps up to", v => { st.limit = v; }, {positive: true, error: say}).wrap;
+                row.append(WaffleUIKit.fieldWith(row.querySelector(".ui-field-measure"), bbtn("Close gaps", () => { st.closeGaps = limit(); analyse(); say(st.result?.bridged ? "Closed " + st.result.bridged + " gap" + (st.result.bridged === 1 ? "" : "s") + " with straight edges." : "No gaps within that distance."); }, null, "Bridge open ends with straight edges in the board shape")));
                 result.append(row);
               }
               function locateGap(n) {
@@ -482,11 +485,11 @@ globalThis.WaffleBoardShapeUI = (() => {
 
         // -- Dimensions and corners -------------------------------------------------
         def("dims", "Dimensions and corners", null, panel => {
-          const {form, view} = split(panel);
-          const paint = () => {
-            properties(form, {...ctx, doc: live()}, {say: m => say(m, /enter|must|apply|only/i.test(m) ? "error" : ""), after: () => { refreshHead(); paint(); }, beforePick: () => sctx.close(), openCutouts: () => select("cutouts")});
+          const {form, view} = split(panel), draft = {};
+          const paint = () => redraw(form, () => {
+            properties(form, {...ctx, doc: live()}, {draft, say: m => say(m, /enter|must|apply|only/i.test(m) ? "error" : ""), after: () => { refreshHead(); paint(); }, beforePick: () => sctx.close(), openCutouts: () => select("cutouts")});
             preview(view, {shape: current(live()), empty: "The board has no outline.", caption: live().origin ? "Origin marked in the editor at the board origin." : ""});
-          };
+          });
           paint();
           return {show: paint};
         });
@@ -561,7 +564,8 @@ globalThis.WaffleBoardShapeUI = (() => {
             if (!closed && ctx.isCurrent?.() !== false && h.currentId() === first.id) h.act(action);
           };
 
-          function paint() {
+          const paint = () => redraw(form, showCutouts, () => [st.mode, st.selected, st.addType].join());
+          function showCutouts() {
             form.replaceChildren();
             planned = null;
             const doc = live(), shape = current(doc, {fitArcs: true});

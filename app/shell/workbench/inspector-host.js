@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let backgroundInspect = false, held = false, heldPanel = null;
+    let watched = null, given = null, moved = false;
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -119,31 +119,22 @@ globalThis.WaffleInspectorHost = (() => {
       return inp;
     }
 
-    function typingInInspector(panel) {
-      const a = document.activeElement;
-      return !!a && panel.contains(a) && a.matches("textarea,[contenteditable=true],input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=color])");
+    function watch(panel) {
+      if (watched === panel) return;
+      watched = panel;
+      // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
+      panel.addEventListener("focusin", () => G.WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
+      // Until something is typed in a field the keyboard was brought back to, Undo there is the design's (editor-keys.js).
+      panel.addEventListener("focusin", e => { given = null; if (moved) e.target.dataset.editorHistory = "field"; moved = false; });
+      panel.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
+      panel.addEventListener("change", e => { given = e.target; }, true);
     }
-    function draftInInspector(panel) {
-      const N = G.WaffleNumericFields;
-      return typingInInspector(panel) || !!N?.draft && [...panel.querySelectorAll("input")].some(i => N.draft(i));
-    }
-    function holdInspector(panel) {
-      held = true; dirty = true;
-      if (heldPanel === panel) return;
-      heldPanel = panel;
-      panel.addEventListener("focusout", e => {
-        if (!held || panel.contains(e.relatedTarget)) return;
-        setTimeout(() => Promise.resolve(G.WaffleLazy?.finishNumericEdits?.(h.navHost())).catch(() => true)
-          .then(ok => { if (ok !== false && held && !draftInInspector(panel)) inspect(); }), 0);
-      });
-    }
+    // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
+    // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
+    const keepsKeyboard = (from, alike) => (moved = alike && from !== given) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
 
     function revealInspector(launch = false) {
-      if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspectInBackground(false, launch); }
-    }
-    function inspectInBackground(reuseOverview = false, launch = false) {
-      const was = backgroundInspect; backgroundInspect = true;
-      try { inspect(reuseOverview, launch); } finally { backgroundInspect = was; }
+      if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspect(false, launch); }
     }
 
     const own = n => !n.classList?.contains("intel-links") && !n.classList?.contains("blame-line");
@@ -330,8 +321,18 @@ globalThis.WaffleInspectorHost = (() => {
       if (dirty) return;
       const panel = $("inspector");
       if (!panel) return;
-      if (backgroundInspect && draftInInspector(panel)) { holdInspector(panel); return; }
-      held = false;
+      watch(panel);
+      // (Its sections get their headings before a field is typed in again: a field that moves gives its value.)
+      const K = G.WaffleUIKit, draw = () => { const owed = dirty; dirty = false; drawInspector(panel, !owed && reuseOverview); G.WaffleShell?.decorateInspector?.(); };
+      const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(); return [[project.id, d.id, h.tool(), ...ids].join(), project, d, ids.size ? h.active() : d.outline]; };
+      if (K) dirty = !K.redraw(panel, draw, subject, {late: true, keep: keepsKeyboard});
+      // (A field with the keyboard waits for the kit, which holds this for it.)
+      else if (panel.querySelector("input:not([type=checkbox],[type=radio]):focus,textarea:focus")) {
+        dirty = true; G.WaffleLazy.need("WaffleUIKit").then(() => { if (dirty) inspect(); }, draw);
+      } else draw();
+    }
+
+    function drawInspector(panel, reuseOverview) {
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
       const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
@@ -345,13 +346,12 @@ globalThis.WaffleInspectorHost = (() => {
       }
       if (!overview && reuseOverview === true && selectionStands(panel, d)) return;
       if (!overview && showForm(panel, d, reuseOverview === "selection", shown)) return;
-      const focused = document.activeElement, mine = panel.contains(focused);
-      const kept = mine && ["data-selection-kind", "data-keepout-restriction", "data-planned"].find(a => focused.hasAttribute(a)), key = kept && focused.getAttribute(kept);
       if (formShown && !overview && selectedIds.size === 1 && formShown.built.items[0] === h.selectedItems()[0]) forget(formShown);
       setAside(panel, shown);
       if (overview) overviewAside = null;
-      const form = formBuilding = overview ? null : {binders: [], folds: [], ok: true};
+      const form = formBuilding = overview ? null : {binders: [], folds: [], moves: [], ok: true};
       try { inspectBody(panel); } finally { formBuilding = null; }
+      for (const move of form?.moves || []) move();
       selectionBuilt = overview ? null : selectionStamp(d);
       if (form?.ok && form.binders.length && selectionBuilt && selectionBuilt.items.length === 1) {
         form.built = selectionBuilt; form.kind = selectionBuilt.items[0].kind;
@@ -363,7 +363,6 @@ globalThis.WaffleInspectorHost = (() => {
       }
       gitBlameLine();
       if (h.selected() && selectedIds.size === 1 && !h.pcb()) { G.WaffleConnectionPreview?.properties(panel, d, h.active()); G.WaffleSchChannels?.inspectItem?.(panel, d, h.active(), h.navHost()); }
-      if (kept && document.activeElement === document.body) panel.querySelector(`[${kept}="${key}"]`)?.focus({preventScroll: true});
     }
 
     function retire(panel) {
@@ -543,7 +542,7 @@ globalThis.WaffleInspectorHost = (() => {
           disclosure(panel, "Vertices", vs => {
             item.points.forEach((pt, j) => {
               const g = el("div", null, "vertex-row"); vs.append(g);
-              for (const [axis, k] of ["X", "Y"].map((a, k) => [a, k])) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [j, k ? [pt[0], v] : [v, pt[1]]]) : editItem(() => pt[k] = v), {length: true});
+              for (const [k, axis] of ["X", "Y"].entries()) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [j, item.points[j].with(k, v)]) : editItem(() => item.points[j][k] = v), {length: true});
             });
           });
         }
@@ -594,21 +593,16 @@ globalThis.WaffleInspectorHost = (() => {
       last?.();
     }
 
-    function withBackground(flag, fn) {
-      const was = backgroundInspect;
-      backgroundInspect = !!flag;
-      try { return fn(); } finally { backgroundInspect = was; }
-    }
     return {
       inspect,
-      inspectInBackground,
-      withBackground,
       revealInspector,
       dropForms,
       field,
-      setVisible(v) { visible = !!v; if (visible && dirty) inspectInBackground(); },
+      setVisible(v) { visible = !!v; if (visible && dirty) inspect(); },
       isDirty: () => dirty,
-      ui: {section, row, field, disclosure, button: inspectorButton, rebinds: binder => { formBuilding?.binders.push(binder); }}
+      ui: {section, row, field, disclosure, button: inspectorButton, rebinds: binder => { formBuilding?.binders.push(binder); },
+        // Rows that belong after what is not built yet move when everything is; those that arrive late, once they are in.
+        arrange: move => { if (formBuilding) formBuilding.moves.push(move); else queueMicrotask(move); }}
     };
   }
 

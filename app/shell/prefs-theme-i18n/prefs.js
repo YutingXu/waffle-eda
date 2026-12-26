@@ -771,15 +771,17 @@ globalThis.WafflePrefs = (() => {
     const request = ++opening; pendingPage = page;
     if (page) { ui.search.value = ""; selectPage(page); }
     render(); status("");
+    const stay = host()?.focusMoved?.(); // the keyboard is elsewhere since this was asked for
     if (!dialog.open) {
       const from = doc.activeElement;
       ui.opener = from?.closest(".work-menu")?.querySelector("summary") || from;
-      dialog.show();
+      if (stay) dialog.setAttribute("open", ""); else dialog.show();
     }
     const pagePicker = ui.jump.getClientRects?.()?.length ? ui.jump : ui.list.querySelector('[aria-current="page"]');
-    const focusedSection = focusSection(page);
-    if (!focusedSection) (page ? pagePicker : ui.search)?.focus();
-    const waitingForSection = !focusedSection && Object.hasOwn(parents,page);
+    const focusedSection = !stay && focusSection(page);
+    const unplaced = !focusedSection && !stay;
+    if (unplaced) (page ? pagePicker : ui.search)?.focus();
+    const waitingForSection = unplaced && Object.hasOwn(parents,page);
     const initialFocus = doc.activeElement;
     const L = globalThis.WaffleLazy;
     const modules = ["WaffleCanvasGPUPref", "WaffleExtensionDev", "WaffleCollabPresence", "WaffleCamera",

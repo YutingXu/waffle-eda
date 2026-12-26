@@ -1761,8 +1761,8 @@ globalThis.WafflePanel = (() => {
   }
   function open(host, options = {}) {
     if (panelUI()) return panelUI().open(host, options);
-    const current = WaffleProjectSession.capture(host, {document:true});
-    return ui().then(U => current() ? U.open(host, options) : null, e => current() && host.info?.(e.message));
+    const focusMoved = host.watchFocus(), current = WaffleProjectSession.capture(host, {document:true});
+    return ui().then(U => current() ? host.afterWait(focusMoved, () => U.open(host, options)) : null, e => current() && host.info?.(e.message));
   }
   // Properties panel while a panel is the active document (editor.js calls this synchronously).
   function inspect(node, host) {

@@ -604,7 +604,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     S.placed.fill(NaN);
     place(true);
     globalThis.WaffleSurfaceMotion?.popover(c.root, true);
-    c.text.focus({preventScroll: true});
+    if (!host.focusMoved()) c.text.focus({preventScroll: true});
   }
   function closeComposer() {
     if (!composer || composer.root.hidden) return;

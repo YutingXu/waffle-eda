@@ -11,7 +11,7 @@
 // between two states, which parses only the objects the step changed. diff() reads trees of the
 // earlier store. diff(), summarize() and label() need no DOM (tests).
 globalThis.WaffleHistoryPanel = (() => {
-  const G = globalThis, U = () => G.WaffleUndoStore;
+  const G = globalThis, U = () => G.WaffleUndoStore, kit = () => G.WaffleUIKit;
   const KIND = {part: "component", track: "track", arc: "arc", via: "via", pad: "pad", wire: "wire", polygon: "pour", label: "text",
     text: "text", junction: "junction", region: "region", fill: "fill", bus: "bus", noconnect: "no-connect", keepout: "keepout"};
   // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
@@ -304,7 +304,7 @@ globalThis.WaffleHistoryPanel = (() => {
         visual.show(visible());
         paint();
       }).catch(error => {
-        const K = G.WaffleUIKit;
+        const K = kit();
         if (!K) { say(error.message); return; }
         focusList();
         ui.list.replaceChildren(K.notice({tone:"danger", title:"Undo history could not load.", text:error.message, live:true,
@@ -350,9 +350,9 @@ globalThis.WaffleHistoryPanel = (() => {
     const key=[!!visual,!!G.WaffleCollabLive?.active(),...list.map(b=>b.id)].join("|");
     if(ui.branchList.dataset.version===key)return;
     ui.branchList.dataset.version=key;
-    ui.branchList.replaceChildren(...list.slice().reverse().map(b => {
+    kit().keepFocus(ui.branchList, () => ui.branchList.replaceChildren(...list.slice().reverse().map(b => {
       const tip = b.trees.at(-1), info = label(b.trees.at(-2) || b.fork, tip);
-      const r = el("div", "hist-row hist-branch"); r.title = info.label + " · " + plural(b.trees.length, "step");
+      const r = el("div", "hist-row hist-branch"); r.dataset.key = b.id; r.title = info.label + " · " + plural(b.trees.length, "step");
       const text = el("span", "ui-dock-text");
       text.append(el("span", "hist-label", info.label), el("span", "hist-meta", plural(b.trees.length, "step") + " · " + ago(b.time)));
       r.append(el("span", "hist-dot"), text,
@@ -361,7 +361,7 @@ globalThis.WaffleHistoryPanel = (() => {
         ...(G.WaffleCollabLive?.active() ? [btn("Open privately…", "hist-btn", () => openPrivately(tip, info.label))]
           : [btn("Switch", "hist-btn", () => host.historyGo(0, tip), "Make the branch current")]));
       return r;
-    }));
+    })));
   }
   function schedule() {
     if (!panel || panel.hidden || paintTimer) return;
@@ -488,7 +488,7 @@ globalThis.WaffleHistoryPanel = (() => {
       gitProject = project; gitSession = session;
     } catch (e) {
       if (!current()) return;
-      const K = G.WaffleUIKit;
+      const K = kit();
       if (!K) { say(e.message); return; }
       ui.gitBox.replaceChildren(K.notice({tone:"danger", title:"Git history could not load.", text:e.message, live:true,
         actions:[K.button("Try again", {size:"sm", run:loadGit})]}));
@@ -498,10 +498,11 @@ globalThis.WaffleHistoryPanel = (() => {
   async function loadTimeline() {
     const box = ui.times, A = G.WaffleAutosave, H = G.WaffleHost;
     const project = host.project(), path = H?.folderGitGrant, session = G.WaffleCollabLive?.session(), request = ++timelineRequest;
+    // (The list of this project stays until the new one is read.)
+    if (timelineProject !== project || !timeline) box.replaceChildren(el("p", "empty-state ui-dock-empty", "Reading the local history…"));
     timelineProject = project;
     const sameProject = () => project === host.project() && path === G.WaffleHost?.folderGitGrant && session === G.WaffleCollabLive?.session();
     const current = () => request === timelineRequest && sameProject();
-    box.replaceChildren(el("p", "empty-state ui-dock-empty", "Reading the local history…"));
     const entries = [];
     try {
       for (const m of await (A?.recoverySnapshots?.(A) || [])) entries.push({id: m.id, ts: m.ts, snapshot: m.snapshot, title: m.title, meta: m.meta, saved: m.saved});
@@ -518,6 +519,7 @@ globalThis.WaffleHistoryPanel = (() => {
     const nodes = entries.map(e => {
       if (e.error) return el("p", "hist-note", e.error);
       const r = el("div", "hist-row hist-time" + (e.git ? " is-git" : e.saved ? " is-saved" : ""));
+      r.dataset.key = e.id || e.rev;
       const text = el("span", "ui-dock-text");
       text.append(el("span", "hist-label", e.title), el("span", "hist-meta", (e.ts ? ago(e.ts) : "") + (e.meta ? " · " + e.meta.replace(/^[^·]*· /, "") : "")));
       const run = (fn, what) => async () => { try { if (!current()) throw Error("The project changed. Reopen Timeline."); await fn(); } catch (err) { say(what + ": " + err.message); } };
@@ -540,7 +542,7 @@ globalThis.WaffleHistoryPanel = (() => {
       nodes.unshift(controls);
     }
     if (gitNote) nodes.push(el("p", "hist-note", gitNote));
-    box.replaceChildren(...nodes);
+    kit().keepFocus(box, () => box.replaceChildren(...nodes));
     ui.foot.textContent = plural(entries.filter(e => !e.git && !e.error).length, "snapshot") + (entries.some(e => e.git) ? " · " + plural(entries.filter(e => e.git).length, "commit") : "");
   }
 

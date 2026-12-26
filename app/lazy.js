@@ -329,7 +329,7 @@ globalThis.WaffleLazy = (() => {
     WaffleZClearance: {scripts: ["packages/drc/z-clearance.js"], deps: ["WaffleRules", "WaffleStackup"]},
     WaffleSameNetClearance: {scripts: ["packages/drc/same-net-clearance.js"], deps: ["WaffleRules"]},
     WaffleMoreRules: {scripts: ["packages/drc/more-rules.js"], deps: ["WaffleRules", "WaffleMaskOpenings"]},
-    WaffleTestpointManager: {scripts: ["packages/drc/testpoint-manager.js"], deps: ["WaffleRules", "WaffleMoreRules"]},
+    WaffleTestpointManager: {scripts: ["packages/drc/testpoint-manager.js"], deps: ["WaffleRules", "WaffleMoreRules", "WaffleUIKit"]},
     WaffleDRC: {scripts: ["packages/drc/drc.js"], deps: ["WaffleConnectivity", "WaffleImpedance", "WaffleRules", "WafflePCBDraw", "WaffleZClearance", "WaffleSameNetClearance", "WaffleMoreRules", "WaffleFlexDRC", "WafflePCBTextRich", "WaffleMaskOpenings"]},
     // DFA spacing matrix (dfa.js): the dfaSpacing DRC rule and the live placement overlay.
     WaffleDFA: {scripts: ["packages/dfm-dfa/dfa.js"], deps: ["WaffleDesignQueryRecord"]},
@@ -496,7 +496,7 @@ globalThis.WaffleLazy = (() => {
   // High-speed suite (docs/high-speed.md); DRC loads the checks.
   register("WaffleXSignals", {scripts: ["packages/pcb-routing/xsignals.js"], css: ["packages/pcb-routing/xsignals.css"], deps: ["WaffleRules"]}, ["xsignal-wizard"]);
   register("WaffleSignalsPanel", {scripts: ["packages/editor-tools/signals-panel.js"], deps: ["WaffleRules"]});
-  register("WaffleSignalsPanelUI", {scripts: ["packages/editor-tools/signals-panel-ui.js"], css: ["packages/editor-tools/signals-panel.css"], deps: ["WaffleSignalsPanel", "WaffleCrossProbe"]}, ["signals-panel"]);
+  register("WaffleSignalsPanelUI", {scripts: ["packages/editor-tools/signals-panel-ui.js"], css: ["packages/editor-tools/signals-panel.css"], deps: ["WaffleSignalsPanel", "WaffleCrossProbe", "WaffleUIKit"]}, ["signals-panel"]);
   register("WaffleTopology", {scripts: ["packages/pcb-routing/topology.js"], deps: ["WaffleRules"]});
   register("WaffleParallelSegment", {scripts: ["packages/drc/parallel-segment.js"], deps: ["WaffleRules"]});
   register("WaffleReturnPath", {scripts: ["packages/si/return-path.js"], deps: ["WaffleSI", "WaffleRegionLimits"]}, ["return-path-live", "return-path-stitch"]);
@@ -570,7 +570,7 @@ globalThis.WaffleLazy = (() => {
   // (each names it as a module it needs, and hands it the journal it reads).
   register("WaffleEditSummary", {scripts: ["kernel/transactions/edit-summary.js"]});
   register("WaffleConnectivityLive", {scripts: ["packages/connectivity/connectivity-live.js"], deps: ["WaffleConnectivity"]});
-  register("WaffleHistoryPanel", {scripts:["packages/history-diff-merge/history-panel.js"], css:["shell/ui/history-panels.css", "packages/history-diff-merge/history-panel.css"], deps:["WaffleUndoStore"]}, ["history-panel"]);
+  register("WaffleHistoryPanel", {scripts:["packages/history-diff-merge/history-panel.js"], css:["shell/ui/history-panels.css", "packages/history-diff-merge/history-panel.css"], deps:["WaffleUndoStore", "WaffleUIKit"]}, ["history-panel"]);
   register("WaffleVisualHistory", {scripts:["packages/history-diff-merge/history-edits.js","packages/history-diff-merge/visual-history.js"], deps:["WaffleHistoryArtwork"]});
   register("WaffleHistorySession", {scripts:["packages/history-diff-merge/history-session.js"], deps:["WaffleHistoryPanel","WaffleVisualHistory","WaffleClipHistory","WafflePastePlan","WaffleProposal"]});
   // Git for designs: the revision picker and WaffleGit (git-picker.js), file history,

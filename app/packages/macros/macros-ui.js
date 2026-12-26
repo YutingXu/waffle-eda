@@ -371,9 +371,9 @@ globalThis.WaffleMacrosUI = (() => {
   async function render() {
     if (!panel?.open) return;
     const version = ++render.version;
-    const nodes = editing ? renderEditor() : await renderCatalogue();
+    const catalogue = editing ? null : await renderCatalogue();
     if (!panel?.open || version !== render.version) return;
-    panel.body.replaceChildren(...nodes);
+    if (editing || catalogue) K.redraw(panel.body, () => panel.body.replaceChildren(...(editing ? renderEditor() : catalogue)), () => [editing?.macro.id, editing?.macro]);
   }
   render.version = 0;
   function build() {
@@ -382,7 +382,11 @@ globalThis.WaffleMacrosUI = (() => {
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     recordButton = K.button(recording.status === "recording" ? "Stop" : "Record", {variant:"quiet", size:"sm", run:toggleRecording, pressed:recording.status === "recording"});
     panel.actions.append(recordButton);
-    host().on?.("replace", detail => { if (detail?.sameProject) return; editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
+    host().on?.("replace", kept => {
+      // (The same project again, as after an edit in another window, leaves the macro being edited.)
+      if (!kept?.sameProject) { editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); }
+      workspaceName = host().project().name; render();
+    });
   }
   async function open() {
     if (!panel) build();

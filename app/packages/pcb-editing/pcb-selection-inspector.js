@@ -126,7 +126,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       if(!smd)plated=WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>set("plated",on));
       // After the pad's size and hole (the board drawing adds those when the fields land in the section).
       const rows=[];for(let n=first?first.nextSibling:s.firstChild;n;n=n.nextSibling)rows.push(n);
-      queueMicrotask(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
+      globalThis.WaffleNavHost.ui.arrange(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
       // (Pads of the same rows have the same paste: the switch stands.)
       return {
         serves:next=>!(next.drill>0)===smd&&(next.layer==="Top"||next.layer==="Bottom")===outer&&(smd&&outer&&!next.noPaste)===paste,
@@ -141,7 +141,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const d=ctx.doc(),defs=ctx.defs(),project=ctx.project(),keys=VS.keysOf(d,item,defs),mode=VS.modeOf(item);
       // Its own section after the via's: the fields may be built in a fragment that lands in the via's section.
       const s=section(itemSection,"Via Stack");s.classList.add("pcb-via-stack");
-      queueMicrotask(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
+      globalThis.WaffleNavHost.ui.arrange(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
       const unitLabel=name=>name+" ("+ctx.unit()+")";
       const change=fn=>ctx.edit(()=>{delete item.template;fn();if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
       const check=(label,on,set)=>WaffleNavCommon.appendSwitchRow(s,label,!!on,set);

@@ -26,7 +26,7 @@ globalThis.WaffleViaFenceUI = (() => {
     let doc = ctx.doc, defs = ctx.defs;
     if (!doc || doc.kind !== "pcb") { ctx.info?.("Open a board layout first."); return null; }
     ensureCss();
-    const K = await WaffleLazy.need("WaffleUIKit");
+    const focusMoved = WaffleNavHost.watchFocus(), K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
 
     let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
@@ -47,6 +47,7 @@ globalThis.WaffleViaFenceUI = (() => {
     return globalThis.WaffleShell.openTool({
       id: "via-fence",
       isCurrent: ctx.isCurrent,
+      focusMoved,
       title: "Via fencing",
       labelWidth: 120,
       scope: "pcb",

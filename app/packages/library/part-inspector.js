@@ -232,8 +232,8 @@ globalThis.WafflePartInspector = (() => {
     }
     if (!pcb && def) {
       const S = globalThis.WaffleLibraryStore;
-      function captureEditor() {
-        const current = host?.project && globalThis.WaffleProjectSession.capture(host, {document: true, revision: true});
+      function captureEditor(revision = true) {
+        const current = host?.project && globalThis.WaffleProjectSession.capture(host, {document: true, revision});
         return () => !current || current() && host.project() === proj;
       }
       const sp = S?.readSpiceModel ? S.readSpiceModel(def) : def.spiceModel;
@@ -276,7 +276,7 @@ globalThis.WafflePartInspector = (() => {
           if (!globalThis.WafflePartChoices && globalThis.WaffleLazy) await WaffleLazy.need("WaffleBOM");
           const PC = globalThis.WafflePartChoices;
           if (!PC || !current()) return;
-          const choices = PC.resolve(part, def);
+          const choices = PC.resolve(part, def), drawn = JSON.stringify(choices), same = captureEditor(false);
           const sum = pcSlot.querySelector("summary");
           if (sum) sum.textContent = "Part choices (" + choices.length + ")";
           const hasPartOverride = !!(part.partChoices?.length);
@@ -284,7 +284,8 @@ globalThis.WafflePartInspector = (() => {
             choices, relatedAlternates: def.related || [], compact: true,
             onSave: (next, what) => {
               try {
-                if (!current()) throw Error("The component changed. Reopen Part choices.");
+                // (Another edit is none of these fields' business unless it changed the choices they add to.)
+                if (!same() || JSON.stringify(PC.resolve(part, def)) !== drawn) throw Error("The component changed. Reopen Part choices.");
                 const target = hasPartOverride ? part : primary;
                 ctx.edit(() => PC.set(target, next, {syncPrimary: true}), "Update part choices: " + what, hasPartOverride ? [part] : [{library: true}]);
                 ctx.info?.("Updated part choices (" + what + ")");

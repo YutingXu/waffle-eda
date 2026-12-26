@@ -1785,25 +1785,10 @@ globalThis.WaffleStackupUI = (() => {
         flex = flexOf(board.stackup);
       } catch (error) {say(error.message, "error"); return false;}
       changed(); say(said ? said(done) : "", "");
-      // Painted once the focus has moved on from the edited field, so Tab goes to the next one, and
-      // after a click under way has landed: the press that ends an edit may be on a control in here.
-      repaint = true; setTimeout(repaintRegions);
+      paintRegions();
     }
-    let repaint = false, pressed = false, typing = null;
-    function repaintRegions() {
-      // What is already typed in the next field stays: applying it, or leaving the field, paints.
-      if (!repaint || pressed || typing && typing === document.activeElement || [...regionsBody.querySelectorAll("input")].some(x => globalThis.WaffleNumericFields?.draft(x))) return;
-      repaint = false;
-      K.keepFocus(regionsBody, paintRegions);
-    }
-    regionsBody.addEventListener("input", e => {typing = e.target;}, true);
-    regionsBody.addEventListener("change", () => {typing = null;}, true);
-    regionsBody.addEventListener("focusout", () => {setTimeout(repaintRegions);});
-    regionsBody.addEventListener("pointerdown", () => {
-      pressed = true;
-      const over = new AbortController(), end = () => {over.abort(); setTimeout(() => {pressed = false; repaintRegions();});};
-      for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, end, {signal:over.signal, capture:true});
-    });
+    // (Its fields write to the draft, found again by id.)
+    const paintRegions = () => K.redraw(regionsBody, drawRegions, () => [doc.id]);
     // Whether a region can be made flexible by choosing another substack.
     const flexible = () => mainInfo.flex || subs.some(s => s.flex);
     function splitAt(axis, value) {
@@ -1830,7 +1815,7 @@ globalThis.WaffleStackupUI = (() => {
       return items.length ? items : [{label:"No region touches this one", disabled:true}];
     }
     const addRows = {};
-    function paintRegions() {
+    function drawRegions() {
       regionsBody.replaceChildren();
       let res, st;
       try {st = draft(); res = RF.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}

@@ -361,10 +361,10 @@ globalThis.WafflePanelUI = (() => {
   function open(host, options = {}) {
     H ||= host;
     // The rail is built from the UI kit (lazy): the tool opens once it is there.
-    const current = WaffleProjectSession.capture(host, {document:true});
-    return WaffleLazy.need("WaffleUIKit").then(() => current() ? openPanel(host, options) : null, e => current() && host.info?.(e.message));
+    const current = WaffleProjectSession.capture(host, {document:true}), focusMoved = host.watchFocus();
+    return WaffleLazy.need("WaffleUIKit").then(() => current() ? openPanel(host, options, focusMoved) : null, e => current() && host.info?.(e.message));
   }
-  function openPanel(host, options) {
+  function openPanel(host, options, focusMoved) {
     ensureCss();
     const project = host.project();
     const from = host.doc();
@@ -393,6 +393,7 @@ globalThis.WafflePanelUI = (() => {
     return globalThis.WaffleShell.openTool({
       id: "panelize",
       isCurrent: current,
+      focusMoved,
       title: "Panelize",
       scope: ["pcb", "panel"],
       defaultHost: "float",
@@ -561,8 +562,8 @@ globalThis.WafflePanelUI = (() => {
         footFrag.append(footStart, actions);
 
         function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }
-        function refresh() {
-          if (closed) return;
+        const refresh = () => { if (!closed) K.keepFocus(body, draw); };
+        function draw() {
           const dd = cur();
           if (dd.kind !== "panel") return;
           const q = P();

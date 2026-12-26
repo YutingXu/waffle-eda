@@ -477,8 +477,9 @@ globalThis.WaffleBars = (() => {
     } catch (e) { host?.info?.(e.message); }
   }
   function customise() {
+    const H = G.WaffleNavHost, focusMoved = H.watchFocus();
     G.WaffleToolbarsPage?.selectTab?.("active");
-    return G.WaffleLazy.need("WafflePrefs").then(P => { P.open("toolbars"); G.WaffleToolbarsPage?.selectTab?.("active"); }, e => G.WaffleNavHost?.info?.(e.message));
+    return G.WaffleLazy.need("WafflePrefs").then(P => { H.afterWait(focusMoved, () => P.open("toolbars")); G.WaffleToolbarsPage?.selectTab?.("active"); }, e => G.WaffleNavHost?.info?.(e.message));
   }
   // The bar's context menu on empty space.
   function menu() {

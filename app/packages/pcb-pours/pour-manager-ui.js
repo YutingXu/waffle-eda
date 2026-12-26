@@ -259,10 +259,11 @@ globalThis.WafflePourManagerUI = (() => {
   }
   // The selected pour's settings (one pour selected), each change one undo step.
   function paintDetail() {
-    if (!ui) return;
+    if (ui) G.WaffleUIKit.redraw(ui.detail, showDetail, () => [[boardDoc()?.id, ...selected].join(), host.project(), boardDoc()]);
+  }
+  function showDetail() {
     const doc = boardDoc(), r = selected.size === 1 && rowsNow.find(x => x.id === [...selected][0]);
     if (!doc || !r) { ui.detail.replaceChildren(el("p", t("pours.none_selected"), "pm-hint")); return; }
-    const focusKey = document.activeElement?.closest?.(".pm-detail") ? document.activeElement.getAttribute("data-key") : null;
     const form = el("div", null, "pm-form");
     const set = (key, label) => v => change(t("pours.said.changed", {name: nameOf(r), field: label}), (d, touched) => setField(d, r.id, key, v, touched, host.defs()));
     const field = (label, control) => { const l = el("label", null, "pm-field"); l.append(el("span", label, "pm-label"), control); form.append(l); return control; };
@@ -323,7 +324,6 @@ globalThis.WafflePourManagerUI = (() => {
     }
     const headRow = el("div", null, "pm-detail-head"); headRow.append(el("h3", t("pours.selected") + ": " + nameOf(r)));
     ui.detail.replaceChildren(...(actions.childElementCount ? [headRow, actions, form] : [headRow, form]));
-    if (focusKey) ui.detail.querySelector('[data-key="' + focusKey + '"]')?.focus({preventScroll: true});
   }
   function keys(e) {
     if (e.target !== ui.list) return;

@@ -749,7 +749,7 @@ globalThis.WaffleTutorial = (() => {
       mount(host, c);
     } else ui.c.reopen();
     render(true);
-    focusLater('[data-tut="start"], [data-tut="skip"], [data-tut="return"], [data-tut="back"], [data-tut="close-done"]');
+    if (!host.focusMoved?.()) focusLater('[data-tut="start"], [data-tut="skip"], [data-tut="return"], [data-tut="back"], [data-tut="close-done"]');
     if (ui.c.status === "running" && ui.c.step()) announce(stepText(ui.c));
     return ui.card;
   }

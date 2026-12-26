@@ -326,11 +326,11 @@ globalThis.WaffleContextMenu = (() => {
   }
   // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
   async function addComment(ctx) {
-    const L = globalThis.WaffleLazy;
+    const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     if (!globalThis.WaffleReviewAnnotate && L?.modules?.().includes("WaffleReviewAnnotate")) await L.need("WaffleReviewAnnotate");
     if (!ctx.isCurrent()) return;
     const M = globalThis.WaffleReviewAnnotate;
-    if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add");
+    ctx.host.afterWait(focusMoved, () => { if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add"); });
   }
   function fixes() {return globalThis.WaffleDRCFixesUI || null;}
   // A violation can be waived when it names an object (drc-waivers.js keeps rule + object IDs).
