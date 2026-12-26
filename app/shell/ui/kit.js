@@ -667,7 +667,8 @@ globalThis.WaffleUIKit = (() => {
         if (event.key === "Enter") commit(true); else close(null);
       });
       for (const type of ["click", "pointerdown", "dblclick"]) input.addEventListener(type, event => event.stopPropagation());
-      input.addEventListener("blur", () => commit(false));
+      // A list drawn again takes the field away: that is no answer, so it cancels. (Its blur comes before it is gone.)
+      input.addEventListener("blur", () => queueMicrotask(() => { if (input.isConnected) commit(false); else close(null); }));
     });
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
@@ -1070,30 +1071,119 @@ globalThis.WaffleUIKit = (() => {
   /** Runs rebuild(), which draws what is in `container` again, and leaves the keyboard there: on the same control, else on
    *  the one now in its place, else on the container. The same control has the same name (its data-key, label or text) in the
    *  same row (the nearest [data-key] or [data-command] around it). A focus that rebuild() sets itself stays. Returns what
-   *  rebuild() returns. */
-  function keepFocus(container, rebuild) {
+   *  rebuild() returns. A surface with text fields in it draws through redraw(). */
+  const keepFocus = (container, rebuild) => refocus(container, rebuild);
+  // text: what was typed in the focused field and is typed again in the one that takes its place. late: a control that is
+  // not there at once may still come (a section that loads); until then the keyboard waits on the container.
+  function refocus(container, rebuild, {text, late} = {}) {
     const d = container.ownerDocument, from = d?.activeElement;
     if (!from || from === container || !container.contains(from)) return rebuild();
     const ROW = "[data-key],[data-command]", keyOf = n => n.localName + "\n" + (n.dataset.key ?? n.dataset.command);
     const rowOf = n => { const r = n.parentElement.closest(ROW); return r !== container && container.contains(r) ? r : null; };
-    const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
+    const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type === "number" ? "text" : n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
     const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && n.getClientRects().length);
     const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
+    // (Controls with one name and no row to tell them apart are told by their order, as long as none came or went.)
+    const alike = (list, row) => list.filter(n => nameOf(n) === name && (row || !rowOf(n))), twins = alike(controls(row || container), row), nth = twins.indexOf(from);
     const {selectionStart, selectionEnd} = from, out = rebuild();
     if (d.activeElement && d.activeElement !== d.body) return out;
-    const rowNow = row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey), here = controls(rowNow || container);
-    const same = here.find(n => nameOf(n) === name && (rowNow || !rowOf(n)));
-    if (same) {
-      same.focus({preventScroll: true});
+    let rowNow, here;
+    const again = () => {
+      rowNow = row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey); here = controls(rowNow || container);
+      const now = alike(here, rowNow), same = twins.length < 2 || now.length === twins.length ? now[Math.max(nth, 0)] : null;
+      same?.focus({preventScroll: true});
+      if (!same || d.activeElement !== same) return false;
+      // (Typed, not set: the field then gives it on Enter or when it is left, as it would have.)
+      if (text != null && same.value !== text) { same.select(); d.execCommand(text ? "insertText" : "delete", false, text); }
       if (selectionStart != null) same.setSelectionRange?.(selectionStart, selectionEnd);
-      if (d.activeElement === same) return out;
-    }
+      return true;
+    };
+    if (again()) return out;
     // The place of a control: the tab stop now there or after it, else the last one.
     const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
-    const next = rowNow && near(here, inRow) || near(controls(container), inAll) || container;
+    const next = !late && (rowNow && near(here, inRow) || near(controls(container), inAll)) || container;
     if (next === container && !container.hasAttribute("tabindex")) container.tabIndex = -1;
-    next.focus();
+    next.focus(late ? {preventScroll: true} : undefined);
+    if (late) {
+      const added = new MutationObserver(() => { if (d.activeElement !== container || again()) added.disconnect(); });
+      added.observe(container, {childList: true, subtree: true}); setTimeout(() => added.disconnect(), 3000);
+    }
     return out;
+  }
+
+  // The hold of redraw() on a container: the field with text not given yet, a press or a composition in progress, what was
+  // drawn last (shown), where it is scrolled, and the draw that is owed.
+  const holds = new WeakMap(), TYPED = "textarea,input:not([type=checkbox],[type=radio],[type=button])";
+  // (A closed project is not kept for what was drawn of it.)
+  const note = x => x && typeof x === "object" ? {ref: new WeakRef(x)} : {value: x}, is = (was, x) => was.ref ? was.ref.deref() === x : was.value === x;
+  function holdOf(container) {
+    if (holds.has(container)) return holds.get(container);
+    const active = container.ownerDocument.activeElement, on = (type, run, capture = true) => container.addEventListener(type, run, capture);
+    // (A field that already has the keyboard may have been typed in before this listens.)
+    const s = {typed: container.contains(active) && active.matches(TYPED) ? active : null, shown: null, busy: false, press: null, composing: false, scrolled: new Set(), owed: null, pay};
+    function pay() {
+      setTimeout(async () => {
+        s.busy = !!s.press;
+        if (!s.owed || s.busy) return;
+        // (A number that is refused stays, with its reason, to be put right.)
+        const given = await G.WaffleLazy.finishNumericEdits(), [draw, subject, options] = s.owed || [];
+        if (draw && given !== false && container.isConnected) redraw(container, draw, subject, {...options, read: true});
+      });
+    }
+    on("input", e => { s.typed = e.target; });
+    on("compositionstart", () => { s.composing = true; }); on("compositionend", () => { s.composing = false; });
+    // (A value given as the browser moves the keyboard on is drawn once it has moved.)
+    on("change", e => { s.typed = null; s.busy ||= e.isTrusted; pay(); });
+    on("keydown", e => { if ((e.key === "Enter" || e.key === "Escape") && !e.isComposing) { s.typed = null; pay(); } });
+    on("focusout", pay);
+    on("scroll", e => { s.scrolled.add(e.target); });
+    // A press that leaves a field is for the control under it, which stays until its click.
+    on("pointerdown", () => {
+      s.press?.abort(); s.press = new AbortController(); s.busy = true;
+      const w = winOf(container), at = {capture: true, signal: s.press.signal}, end = () => { s.press?.abort(); s.press = null; };
+      w.addEventListener("click", () => { end(); s.busy = false; }, at);
+      for (const type of ["pointerup", "pointercancel", "keydown", "blur"]) w.addEventListener(type, e => { if (type !== "blur" || e.target === w) setTimeout(() => { end(); pay(); }); }, at);
+    }, false);
+    holds.set(container, s);
+    return s;
+  }
+  /** The one way a surface with fields in it is drawn again: draw() builds what is in `container`, and nobody who is typing
+   *  there loses a letter. subject() returns what the fields are for, named by its IDs, then each object their handlers
+   *  write to or read: [doc.id + item.id, project, doc].
+   *  - The same objects, and a field with text that was not given yet (or a press or a composition in progress): the draw is
+   *    owed. It runs once, when the value is given, cancelled or left. Returns false.
+   *  - Other objects under the same name (a refresh from another window): it runs now, and what was typed is typed again in
+   *    the new field, whose handlers know the live project. Another name: the text goes with its field.
+   *  The old field gives nothing as it goes. Focus, caret and scroll stay (keepFocus). Returns true.
+   *  A search field acts on each key, so it holds nothing: draw it with its text. An open K.nameRow holds for as long as the
+   *  name stays: what follows it reads the live project. late: controls may come after draw() returns. keep(control, alike):
+   *  whether the focused control gets the keyboard back (always, without it). */
+  function redraw(container, draw, subject, options = {}) {
+    const s = holdOf(container), d = container.ownerDocument, from = container.contains(d.activeElement) ? d.activeElement : null, N = G.WaffleNumericFields;
+    const {late, keep, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of;
+    const same = alike && (!s.shown || s.shown.length === reads.length + 1 && reads.every((x, i) => is(s.shown[i + 1], x))), entering = i => !!(N ? N.entering(i) : i?.waffleNumericEdited);
+    const typed = !!from && (s.typed === from || entering(from));
+    // (A number that was just left is read before it is given.)
+    const unread = same && !read && [...container.querySelectorAll("input")].some(i => i !== from && entering(i) && !i.dataset.numericError);
+    if (alike && from?.closest("[data-editing]") || same && (s.busy || unread || typed && (s.composing || from.type !== "search"))) {
+      s.owed = [draw, subject, options];
+      if (unread) s.pay();
+      return false;
+    }
+    s.owed = s.typed = null;
+    const inner = alike ? [...s.scrolled].filter(n => n !== container && container.contains(n)).map(n => [n.getAttribute("class"), [...container.getElementsByClassName(n.getAttribute("class"))].indexOf(n), n.scrollTop, n.scrollLeft]) : [];
+    const outer = []; for (let n = alike && from && container; n; n = n.parentElement) if (n.scrollTop) outer.push([n, n.scrollTop]);
+    const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
+    for (const type of types) w.addEventListener(type, quiet, true);
+    try {
+      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && typed ? from.value : undefined}); else draw();
+    } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
+    // (Asked again: drawing may choose what is shown.)
+    const [name, ...now] = subject(); s.shown = [name, ...now.map(note)];
+    s.scrolled.clear();
+    for (const [cls, at, top, left] of inner) { const n = container.getElementsByClassName(cls)[at]; if (n) { n.scrollTop = top; n.scrollLeft = left; s.scrolled.add(n); } }
+    for (const [n, top] of outer) if (n.scrollTop !== top) n.scrollTop = top;
+    return true;
   }
   /** Make a list's rows reorderable (approved 2026-11-27): Alt+↑/↓ moves the focused row, ↑/↓ move
    *  focus, and a row's .ui-drag-handle drags it with a mouse, pen or finger (lifted row, insertion
@@ -1294,5 +1384,5 @@ globalThis.WaffleUIKit = (() => {
   return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, jobProgress, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
-    splitter, dragHandle, dropState, keepFocus, reorderable, nameRow, turn, cite, recording, popover, panel};
+    splitter, dragHandle, dropState, keepFocus, redraw, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();
