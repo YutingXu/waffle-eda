@@ -246,7 +246,7 @@ globalThis.WaffleQueryExchange = (() => {
   };
   const sourceKinds = new Set(["IsTrack","IsArc","IsVia","IsPad","IsComponent","IsPolygon","IsRegion","IsFill","IsText","IsKeepout"]);
   const sourceRelations = new Set(["InNetClass","InComponentClass","OnLayer","InDifferentialPair","InDifferentialPairClass","InxSignal","InxSignalClass","InRoom"]);
-  const sourceBools = {IsTeardrop:"IsTeardrop", InPolygon:"InPolygon", IsLocked:"IsLocked", IsThruHole:"IsThruHole", IsSMD:"IsSMDPad", IsSMDPad:"IsSMDPad", OnSignal:"OnSignal", OnMid:"OnMid", OnOutside:"OnOutside", OnMultiLayer:"OnMultiLayer"};
+  const sourceBools = {IsTeardrop:"IsTeardrop", InPolygon:"InPolygon", IsLocked:"IsLocked", IsThruHole:"IsThruHole", IsSMD:"IsSMDPad", IsSMDPad:"IsSMDPad", OnSignal:"OnSignal", OnMid:"OnMid", OnOutside:"OnOutside", OnMultiLayer:"OnMultiLayer", IsDiffPair:"InAnyDifferentialPair"};
   const sourceFields = {Width:"Width", HoleSize:"HoleDiameter", PadIsPlated:"PadIsPlated", CompPinCount:"CompPinCount",
     Diameter:"ViaDiameter", Designator:"Designator", Comment:"Comment", Name:"Name", Text:"Text", Rotation:"Rotation", Length:"Length"};
   // The layer a query names: a key, a display name or another program's name (WaffleLayers.key), and Altium's Internal
@@ -338,7 +338,9 @@ globalThis.WaffleQueryExchange = (() => {
         if (kinds[n.name] && (!foreign || sourceKinds.has(n.name))) {
           const a = kinds[n.name].map(k=>"kind = "+text(k)); add(a.length === 1 ? a[0] : "("+a.join(" or ")+")",n); return;
         }
-        if (bools[n.name] && (!foreign || sourceBools[n.name])) {add(bools[n.name],n); return;}
+        // Altium: InAnyDifferentialPair is a pair's objects, IsDifferentialPair the pair itself, which is no object here.
+        const ofPair = n.name !== "IsDiffPair" || /^InAny/i.test(input.slice(n.at));
+        if (bools[n.name] && (!foreign || sourceBools[n.name] && ofPair)) {add(bools[n.name],n); return;}
         if (n.name === "IsTHPad") {add('(kind = "pad" and throughHole)',n); return;}
         if (n.name === "OnTop" || n.name === "OnBottom") {add("on layer "+text(n.name === "OnTop" ? "Top" : "Bottom"),n); return;}
         if (["IsSOIC","IsLCC","IsBGA"].includes(n.name)) unsupported(n,n.name+" classifies a component by its Altium pad arrangement. The verified package classifier is unavailable.");

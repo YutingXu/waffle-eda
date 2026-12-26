@@ -322,7 +322,7 @@ for(const side of [1,2]){
   assert.deepEqual(plain.b.ruleCheckSelection.batch,["annularRing","diffPairsRouting","holeToHole","silkToMask","silkToSilk","viaStyle","width"].map(t=>t+"Defaults"));
   assert.deepEqual(plain.b.ruleCheckSelection.online,plain.b.ruleCheckSelection.batch);
   assert.deepEqual(types(plain),[]);assert.deepEqual(types(plain,{checkMode:"all"}),["annularRing","width"]);
-  assert.match(plain.r.unchecked,/^Not checked.*Width \(“Odd width” was not converted\).*Minimum Annular Ring \(no such source rule\).*Checked at Waffle's default: Clearance[^,]* \(“Odd gap” was not converted\)\.$/);
+  assert.match(plain.r.unchecked,/^Not checked.*Width \(“Odd width” was not converted\).*Minimum Annular Ring \(no such source rule\).* Clearance: “Odd gap” was not converted\. What it governs is held to 0\.1016 mm, the least gap these rules and those below them state\.$/);
   const changed=board(p=>WaffleProjectRules.edit(p,book=>{book.list.find(r=>r.type==="annularRing").min=.08;}));
   assert.ok(!changed.b.ruleCheckSelection.batch.includes("annularRingDefaults"));assert.deepEqual(types(changed),["annularRing"]);
   const none=board((p,b)=>{b.sourceRules.shift();});
@@ -490,6 +490,60 @@ assert.equal(loadedLib.library[0].footprint.height,1);
 assert.ok(loadedLib.importNotes.some(n=>n.includes(libLine)));
 assert.ok(!loadedLib.documents.some(d=>d.sourceRules?.length));
 assert.ok(!loadedLib.rules?.list?.some(r=>r.origin?.kind==="import"));
+
+// Two tracks of a board always have a Clearance rule, or the user is told that they have none. A source rule Waffle cannot
+// place holds up no rule below it: those hold what it may govern too, at the least gap of them.
+{
+  const T=(id,net,y)=>({id,kind:"track",layer:"Top",net,width:.2,points:[[0,y],[5,y]]}),gap=(name,mm,first,priority,more="",second="All")=>src("Clearance",name,"NETSCOPE=DifferentNets|GAP="+mm+"mm|GENERICCLEARANCE="+mm+"mm"+more,first,second,priority);
+  const odd="TouchesRoom('R')",open=records=>{
+    const p=Waffle.project("Plain tracks",[]),b=p.documents.find(d=>d.kind==="pcb");
+    b.outline=[[-5,-5],[10,-5],[10,30],[-5,30]];b.sourceRules=records;
+    // Apart by 0.08 mm, 0.12 mm and 0.18 mm, and a net with a rule of its own 0.25 mm from another.
+    b.items=[T("a","A",0),T("b","B",.28),T("c","C",5),T("d","D",5.32),T("e","E",10),T("f","F",10.38),T("g","OWN",15),T("h","H",15.45)];
+    const done=I.apply(b,p,new Map()),run=o=>WaffleDRC.batch(b,new Map(),R.stored(b,p),{project:p,types:["clearance"],...o});
+    return {p,b,done,run,found:o=>run(o).violations.map(v=>[v.id+v.otherId,v.required]),rules:()=>R.stored(b,p).list.filter(r=>r.type==="clearance").map(r=>[r.name,r.gap,r.enabled])};
+  };
+  const own=gap("Own",.3,"InNet('OWN')",1),told=/^(?:Not checked.*whole check on\. )?Clearance: “Odd”( and “Odder”)? (?:was|were) not converted\. What (?:it governs|they govern) is held to ([\d.]+) mm, the least gap these rules and those below them state\.$/;
+  const both=(x,want,why)=>{for(const o of [{},{checkMode:"online"},{checkMode:"all"}])assert.deepEqual(x.found(o),want,why+" "+JSON.stringify(o));};
+  // The rule for all is below one that is not converted, which asks for more, or for less.
+  for(const [mm,least,want] of [[.4,.15,[["ab",.15],["cd",.15],["gh",.3]]],[.1,.1,[["ab",.1],["gh",.3]]]]){
+    const x=open([own,gap("Odd",mm,odd,2),gap("General",.15,"All",3)]);
+    assert.deepEqual(x.rules(),[["Own",.3,true],["General",least,true]]);both(x,want,"below "+mm);
+    assert.equal(told.exec(x.done.unchecked)?.[2],String(least));assert.match(x.done.report[2].reason,/It also holds what “Odd” can apply to, at the least gap of these rules/);
+    assert.deepEqual(x.done.report.map(r=>r.status),["supported","source-only","partial"]);
+  }
+  // Cells of the matrix, and a gap of nothing, which is no limit to hold others to.
+  {
+    const x=open([gap("Odd",.4,odd,1,"|OBJECTCLEARANCES=ClearanceObj_Track-ClearanceObj_Track:39370;ClearanceObj_Track-ClearanceObj_Via:39370"),gap("Odder",0,odd,2),gap("General",.15,"All",3,"|OBJECTCLEARANCES=ClearanceObj_Track-ClearanceObj_Via:118110.236;ClearanceObj_Via-ClearanceObj_Hole:118110.236")]);
+    const {gap:g,objects}=R.stored(x.b,x.p).list.find(r=>r.name==="General");
+    assert.deepEqual([g,objects],[.15,{"track-track":.1,"track-via":.1,"via-hole":.3}]);
+  }
+  // No rule for all is enabled: Waffle's default holds what the others may govern, at the least gap they state.
+  {
+    const records=[own,gap("Odd",.1,odd,2,"|IGNOREPADTOPADCLEARANCEINFOOTPRINT=TRUE"),gap("Odder",.16,"Not "+odd,3,"|IGNOREPADTOPADCLEARANCEINFOOTPRINT=TRUE"),gap("Off",.01,"All",4).replace("ENABLED=TRUE","ENABLED=FALSE")],x=open(records);
+    assert.deepEqual(x.rules(),[["Own",.3,true],["Off",.01,false],["Clearance",.1,true]]);both(x,[["ab",.1],["gh",.3]],"fallback");
+    assert.equal(told.exec(x.done.unchecked)?.[2],"0.1");assert.equal(R.stored(x.b,x.p).list.find(r=>r.name==="Clearance").ignoreFootprintPadPairs,true);
+    // A second board of the project keeps its default.
+    const p=Waffle.project("Two boards",[]),b=p.documents.find(d=>d.kind==="pcb"),other=Waffle.sheet("pcb","Other");p.documents.push(other);b.sourceRules=records;
+    assert.equal(I.apply(b,p,new Map()).converted,2);const {clearance}=R.defaults().defaults;
+    assert.deepEqual([b,other].map(d=>R.query(d,"clearance",{net:"A",net2:"B"},{project:p}).gap),[.1,clearance]);
+  }
+  // The source has a rule for some objects only: the note and every report say so.
+  for(const records of [[own],[own,gap("Off",.15,"All",2).replace("ENABLED=TRUE","ENABLED=FALSE")]]){
+    const x=open(records);both(x,[["gh",.3]],"no general rule");
+    assert.match(x.done.unchecked,/No Clearance rule of this board holds all tracks: the spacing of those that none governs is not checked\./);
+    const loose=o=>x.run(o).notes.filter(n=>/^No Clearance rule holds some tracks apart, for example .* and .*\. Their spacing is not checked\./.test(n)).length;
+    assert.deepEqual([{},{checkMode:"all"},{types:["width"]}].map(loose),[1,1,0]);
+    WaffleProjectRules.edit(x.p,b=>{b.list.push({...R.make("clearance","All"),id:Waffle.id(),name:"All",priority:9});});assert.equal(loose({}),0);
+  }
+  assert.ok(!open([gap("General",.15,"All",1)]).run().notes.some(n=>/No Clearance rule/.test(n)));
+  // Altium's InAnyDifferentialPair is a pair's objects, and a rule for objects of any net holds those of different nets.
+  {
+    const x=open([gap("Pairs",.1,"InAnyDifferentialPair",1,"","InAnyDifferentialPair"),gap("Any",.4,"InNet('G')",2).replace("DifferentNets","AnyNet"),gap("General",.15,"All",3)]);
+    assert.deepEqual(x.rules().map(r=>r.slice(0,2)),[["Pairs",.1],["Any",.4],["General",.15]]);
+    assert.deepEqual(x.done.report.map(r=>r.status),["supported","partial","supported"]);
+  }
+}
 
 console.log("PASS imported board rules: PiDP-11 fixture " + before.total + " violations under Waffle defaults -> " + after.total + " under its own " +
   out.converted + " of " + out.total + " Altium rules");

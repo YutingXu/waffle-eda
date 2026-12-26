@@ -1219,6 +1219,22 @@ globalThis.WaffleRules = (() => {
       return limit;
     };
   }
+  // Two tracks of different nets on a layer that no Clearance rule holds apart, or null. Tracks the rules' scopes treat
+  // alike are asked for once.
+  function looseTracks(R,tracks){
+    const CR=R.byType.clearance,layers=new Map();
+    if(CR.some(r=>allScope(r.scope)&&allScope(r.scope2)))return null;
+    for(const t of tracks){
+      const key=CR.map(r=>(r.m1(t)?1:0)+(r.m2(t)?2:0)).join("");
+      let alike=layers.get(t.layer);if(!alike)layers.set(t.layer,alike=new Map());
+      const l=alike.get(key);if(!l)alike.set(key,[t]);else if(l.length<2&&l[0].net!==t.net)l.push(t);
+    }
+    for(const alike of layers.values()){
+      const some=[...alike.values()].flat();
+      for(const [i,a] of some.entries())for(const b of some.slice(i+1))if(a.net!==b.net&&!R.clearanceRule(a,b))return [a,b];
+    }
+    return null;
+  }
   function constraint(r,layer,kind,board,cache,stack){
     if(!r)return null;
     const out={type:r.type,ruleId:r.id,ruleName:r.name,priority:r.priority};
@@ -2783,6 +2799,9 @@ globalThis.WaffleRules = (() => {
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
+    // Said outright: a board whose tracks have no Clearance rule looks clean.
+    const loose=!options.legacyLabels&&!netSet&&(!only||only.has("clearance"))?looseTracks(R,geo.tracks):null;
+    if(loose)notes.push("No Clearance rule holds some tracks apart, for example "+loose.map(t=>t.label).join(" and ")+". Their spacing is not checked. Add a Clearance rule for all objects to check it.");
     // The two tracks of a pair that no Clearance rule governs, unless the pair check holds them to the gap.
     const pairNeed=!options.legacyLabels&&(!only||only.has("clearance"))?pairClearance(R,scopeDoc,options.project):null;
     if(pairNeed){

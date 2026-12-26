@@ -436,6 +436,7 @@ globalThis.WaffleAltiumExport = (() => {
       if (set) report?.("The retained Altium rules were written because the editable rule book was unavailable.");
       return;
     }
+    let fallback = null; // the Clearance rule an import adds for what the converted rules do not hold: no authored rule
     const originals = new Map(), stock = new Map(), controlled = new Set(set ? doc.appliedSourceRuleRecords : []);
     const origins = new Map(), byName = new Map(), sourcePriorities = new Map();
     const projectRules = globalThis.WaffleProjectRules;
@@ -462,6 +463,7 @@ globalThis.WaffleAltiumExport = (() => {
           return layer ? "'" + layerName(layer).replace(/'/g,"''") + "'" : text;
         })));
       const baseline = conversion.replaceWithSource(defaults, sources, board, doc.appliedSourceRuleRecords?.length ? new Set(doc.appliedSourceRuleRecords) : undefined);
+      fallback = baseline.fallback && encode(baseline.fallback);
       for (const rule of baseline.set.list) {
         const n = baseline.origins.get(rule.id);
         if (n) {
@@ -537,7 +539,10 @@ globalThis.WaffleAltiumExport = (() => {
         if (!fields) report("The original Altium constraint options were kept for “" + r.name + "”. Its current Waffle options have no Altium encoding.");
       } else if (!fields) {
         if (!inherited) { skipped(r); observer?.observed(doc,r,"Design rule","dropped",scopeProblems?.get(r.id) || "No Altium rule encoding."); }
-      } else if (inherited) {
+      } else if (fallback && r.type === "clearance" && [fallback,inherited && encode(inherited)].some(f => f &&
+          ![...f.keys(),...fields.keys()].some(k => k !== "UNIQUEID" && k !== "PRIORITY" && f.get(k) !== fields.get(k)))) {
+        continue;
+      } else if (inherited && !(fallback && r.type === "clearance")) {
         const defaultFields = encode(inherited);
         if (!defaultFields) continue;
         const changed = [...new Set([...defaultFields.keys(),...fields.keys()])].some(k => k !== "UNIQUEID" && defaultFields.get(k) !== fields.get(k));
@@ -547,7 +552,9 @@ globalThis.WaffleAltiumExport = (() => {
         if (source && !controlled.has(source)) mergeChanges(records[source-1],defaultFields,fields);
         else appended.push(fields);
       } else {
-        if (origins.size) fields.set("PRIORITY",sourcePriority(r));
+        // The import's own Clearance rule comes after every one of the file's, also those not converted.
+        if (fallback && inherited) fields.set("PRIORITY",1 + Math.max(...records.filter(f => f.get("RULEKIND") === fields.get("RULEKIND")).map(f => Number(f.get("PRIORITY")) || 0)));
+        else if (origins.size) fields.set("PRIORITY",sourcePriority(r));
         appended.push(fields);
         observer?.observed(doc,r,"Design rule",r.type === "fanoutControl" ? "approximated" : "kept",r.type === "fanoutControl" ? "Only the rule scope is encoded." : undefined);
         if (r.type === "fanoutControl") report("Fanout Control rules are written with their scope only. Set their options in Altium.");

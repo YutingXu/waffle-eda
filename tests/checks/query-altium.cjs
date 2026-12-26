@@ -72,6 +72,10 @@ for(const literal of ["Test","Test's","ß🧵"]){
   for(const [source,back] of [["InNet('GND*')","InNet('GND*')"],["InComponent('U*')","InComponent('U*')"],["InNet('A','B')","(InNet('A') Or InNet('B'))"]])
     assert.equal(X.toAltium(X.fromAltium(source).scope,ctx).source,back);
 }
+// Altium's InAnyDifferentialPair finds the objects of pairs, IsDifferentialPair the pair itself, which no object of a board is.
+assert.equal(X.fromAltium("Not InAnyDifferentialPair").scope?.source,"object where not (paired)");
+assert.equal(X.toAltium(X.fromAltium("InAnyDifferentialPair And IsTrack").scope,ctx).source,"(InAnyDifferentialPair And IsTrack)");
+assert.equal(X.fromAltium("IsDifferentialPair").ok,false);
 const mapped=X.fromClassic("Name = '🧵' And Width < 1.23mm"),nativeAt=mapped.scope.source.indexOf("1.23");
 const exactWidth=D.compile("track where width = 0.2 mm",ctx).plan;
 assert.equal(exactWidth.test({kind:"track",width:0.2}),true);

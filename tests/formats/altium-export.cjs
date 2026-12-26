@@ -617,6 +617,29 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(written(),after);
 }
 
+// The Clearance rule an import adds for what its converted rules leave open is Waffle's and not the file's: an export has the
+// records as they were until the user changes it. A rule held to less than its record, for the same reason, keeps its record.
+{
+  const odd="TouchesRoom('R')",gap=(name,priority,scope,mil)=>"RULEKIND=Clearance|NAME="+name+"|ENABLED=TRUE|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|GAP="+mil+"mil|GENERICCLEARANCE="+mil+"mil";
+  const open=records=>{
+    const p=A.project("Clearance left open"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=records;WaffleImportRules.apply(board,p);
+    return {p,board,rule:n=>R.stored(board,p).list.find(r=>r.type==="clearance"&&r.name===n),written:()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.fields.GAP,r.fields.GENERICCLEARANCE])};
+  };
+  const own=["Own","1","10mil","10mil"],narrow=["Odd","2","4mil","4mil"],records=[gap("Own",1,"InNet('A')",10),gap("Odd",2,odd,4)];
+  const left=open(records);assert.equal(left.rule("Clearance").gap,.1016);assert.deepEqual(left.written(),[own,narrow]);
+  WaffleProjectRules.edit(left.p,b=>{b.list.find(r=>r.id===left.rule("Clearance").id).gap=.127;});
+  assert.deepEqual(left.written(),[own,narrow,["Clearance","3","5mil","5mil"]]);
+  const less=open([...records,gap("General",3,"All",8)]);assert.equal(less.rule("General").gap,.1016);
+  assert.deepEqual(less.written(),[own,narrow,["General","3","8mil","8mil"]]);
+  WaffleProjectRules.edit(less.p,b=>{b.list.find(r=>r.id===less.rule("General").id).gap=.127;});
+  assert.deepEqual(less.written(),[own,narrow,["General","3","5mil","5mil"]]);
+  // A board imported before such a rule was added, and one on Waffle's default: neither gets a record from it.
+  const before=open(records);WaffleProjectRules.edit(before.p,b=>{b.list=b.list.filter(r=>r.id!==before.rule("Clearance").id);});
+  assert.deepEqual(before.written(),[own,narrow]);
+  const stock=open(records),id=stock.rule("Clearance").id;WaffleProjectRules.edit(stock.p,b=>{const r=b.list.find(x=>x.id===id),{gap,comment}=R.make("clearance","Clearance");Object.assign(r,{gap,comment});});
+  assert.deepEqual(stock.written(),[own,narrow]);
+}
+
 // An edited rule is written in the fields Altium keeps its values in, and an unedited one as it was. Raw fields are compared:
 // a reader of both spellings hides a value written beside the one Altium uses.
 {
