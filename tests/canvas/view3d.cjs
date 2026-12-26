@@ -852,9 +852,11 @@ async function viewerLifetime(){
       const collide=async rules=>{const set=WaffleRules.create();set.list=rules;WaffleRules.store(b.d,b.p,set);const found=await b.view.collisions(true);return [found.map(f=>f.a.ref+f.b.ref).sort(),b.view.collisions().text.replace(/ · [\d.]+ ms$/,"")];};
       assert.deepEqual(await collide([rule("near",1,.25)]),[["U0U1","U2U3"],"2 clearance issues (closer than 0.25 / 0.25 mm): U0 ↔ U1 0.10 mm, U2 ↔ U3 0.10 mm"]);
       assert.deepEqual(await collide([rule("exempt",1,.05,{mode:"boxes"},"U0"),rule("rest",2,.25)]),[["U2U3"],"1 clearance issue (closer than their rules allow): U2 ↔ U3 0.10 mm"]);
-      assert.deepEqual(await collide([rule("source",1,.25,{mode:"authored"})]),[[],"No collisions (closer than 0.25 / 0.25 mm) · Parts without an exact 3D body, not checked: 4"]);
+      assert.deepEqual(await collide([rule("source",1,.25,{mode:"authored"})]),[[],"No collisions (closer than 0.25 / 0.25 mm) · 4 parts not fully checked"]);
       WaffleRigidFlex.addBend(b.d,{name:"B",a:[70,-1],b:[70,81],angle:90,radius:2});
       assert.deepEqual(await collide([rule("bent",1,.25,{fold:"folded"})]),[[],"Collisions not checked: no Component Clearance rule covers the flat board"]);
+      assert.deepEqual(await collide([]),[[],"No collisions (touching)"]);b.d.items[1].x=11;
+      assert.deepEqual(await collide([]),[["U0U1"],"1 collision (touching): U0 ↔ U1"],"without a rule, what touches");
       b.view.close();run(timers);
     }
   } finally {

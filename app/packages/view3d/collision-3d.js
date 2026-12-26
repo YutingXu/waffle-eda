@@ -1472,7 +1472,7 @@ globalThis.WaffleCollision3D = (() => {
   // opts: {t, gap, vertical, mode, board (bodies vs folded board), enclosure, enclosureGap,
   //        enclosureBoard, rules (compiled, with m1/m2, in priority order), project, variant}.
   // A pair is judged by the first rule that scopes it and holds in this state of the board, flat or folded, and in
-  // that rule's own mode. Each mode has bodies of its own, so there is a run for each. stats.modes: how many were run.
+  // that rule's own mode. Each mode has bodies of its own, so there is a run for each.
   const modeOf = r => r.mode === "boxes" || r.mode === "authored" ? r.mode : "bodies";
   function check(doc, defs, opts = {}) {
     if (!opts.rules?.length) return checkMode(doc, defs, opts);
@@ -1480,10 +1480,9 @@ globalThis.WaffleCollision3D = (() => {
     const rules = opts.rules.filter(r => folded ? r.fold !== "flat" : r.fold !== "folded" || !bends);
     const runs = [...new Set(rules.map(modeOf))].map(mode => checkMode(doc, defs, {...opts, rules, mode}));
     /** @type {any} */
-    const all = runs[0] || {findings: [], stats: {bodies: 0, pairs: 0, ms: 0}, folded, t: folded ? Math.min(1, opts.t) : 0};
-    all.stats.modes = runs.length;
-    for (const {findings, stats} of runs.slice(1)) {
-      all.findings.push(...findings);
+    const all = runs[0] || {findings: [], unassessed: [], stats: {bodies: 0, pairs: 0, ms: 0}, folded, t: folded ? Math.min(1, opts.t) : 0};
+    for (const {findings, unassessed, stats} of runs.slice(1)) {
+      all.findings.push(...findings); all.unassessed.push(...unassessed);
       for (const [k, v] of Object.entries(stats)) if (k !== "bodies") all.stats[k] = typeof v === "number" ? (all.stats[k] || 0) + v : v;
     }
     return all;
@@ -1672,7 +1671,7 @@ globalThis.WaffleCollision3D = (() => {
     stats.meshBuilds = meshBuilds - builds;
     if (unassessed.size) stats.unassessedComponents = unassessed.size;
     if (missingEnclosure) stats.missingEnclosure = missingEnclosure;
-    return {findings, stats, folded: B.folded, t: B.t};
+    return {findings, unassessed: Array.from(unassessed, id => ({id})), stats, folded: B.folded, t: B.t};
   }
 
   // ---------------------------------------------------------------- DRC hooks (rules.js)
