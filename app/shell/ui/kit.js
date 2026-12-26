@@ -864,6 +864,52 @@ globalThis.WaffleUIKit = (() => {
     wrap.append(name, out, bar);
     return Object.assign(wrap, {set});
   }
+  /** Shows a running job (a WaffleJobHost handle) at a status line: nothing for a second, then a spinner with what the
+   *  job does, and from three seconds a progress row and Cancel, which is said once. They take the place of all that is
+   *  in the footer the status line is in, a tool's or a dialog's, at its height; whatever is drawn there meanwhile shows
+   *  when the job ends. Outside a footer they take the status line's place. words(progress) names the job; its progress
+   *  is {done, total}, with within, 0 to 1, for how far the step under way is. At the end
+   *  the status line is as it was, for the caller to say what came of it.
+   *  from is the button that started the job, if the keyboard was on it: disabled now, it leaves the keyboard to
+   *  Cancel. The function returned gives the keyboard back to a button, unless the user has moved on.
+   *  A dialog (WaffleShell.dialog) gives its status as a K.statusLine and calls this in the action's run, which awaits
+   *  job.done; the dialog then holds its actions and gives the keyboard back itself. Its own Cancel or Close is covered
+   *  too, so on "close", which Escape still does, it cancels the job. */
+  function jobProgress(status, job, words, from) {
+    const text = status.querySelector(".ui-status-text"), was = text.textContent, busy = spinner({size: "sm"}), row = progress(), cancel = button("Cancel", {variant: "quiet", size: "sm", run: () => job.cancel()});
+    const name = row.querySelector(".ui-progress-label"), bar = row.querySelector(".ui-progress"), said = el("span", "visually-hidden"), box = el("div", "ui-foot-job");
+    const foot = status.closest(".ui-split-foot,.ui-tool-foot,.ui-dialog-actions,.work-actions");
+    said.setAttribute("role", "status"); (foot || status.parentNode).append(said);
+    let last = null, held = !!from;
+    // Is the keyboard where this job left it: on the disabled button, on Cancel or nowhere, with no press elsewhere?
+    const d = status.ownerDocument, press = e => { if (e.target !== cancel) held = false; };
+    const left = () => { const at = d.activeElement; return held && (!at || at === d.body || at === from || at === cancel); };
+    d.addEventListener("pointerdown", press, true);
+    const paint = () => {
+      if (!last) return;
+      const label = words(last), {done, total, within = 0} = last;
+      if (busy.isConnected) text.textContent = label + "…";
+      name.textContent = label; bar.setAttribute("aria-label", label);
+      if (total > 1) row.set((done + within) / total, done + " of " + total); else row.set(null);
+    };
+    const show = () => {
+      const lost = left();
+      box.append(row, cancel);
+      if (foot) { foot.append(box); foot.dataset.job = ""; } else { status.after(box); status.hidden = true; }
+      said.textContent = name.textContent + "…";
+      if (lost) cancel.focus();
+    };
+    const timers = [setTimeout(() => { delete status.dataset.tone; status.prepend(busy); paint(); }, 1000), setTimeout(show, 3000)];
+    job.subscribe(p => { last = p; paint(); });
+    const end = () => {
+      held = left(); d.removeEventListener("pointerdown", press, true); timers.forEach(clearTimeout);
+      for (const n of [busy, box, said]) n.remove();
+      if (foot) delete foot.dataset.job; else status.hidden = false;
+      text.textContent = was;
+    };
+    job.done.then(end, end);
+    return button => { if (held) button.focus(); };   // held: as the job ended, whatever the caller painted since
+  }
   /** A thumbnail tile. state: pending, failed or none; art: an <img>, <canvas> or nothing yet. face "print" is a
    *  printed page, white paper in every theme. */
   function thumb({label, art, current, state, face, run} = {}) {
@@ -1247,7 +1293,7 @@ globalThis.WaffleUIKit = (() => {
   G.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(e => G.WaffleNavHost.info(e.message));
 
   return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
-    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
+    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, jobProgress, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
     splitter, dragHandle, dropState, keepFocus, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();

@@ -12,7 +12,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "project-session", "hierarchy", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance",
   "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom",
   "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "netlist", "dfm", "ipc356",
-  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "netlist-text", "sch-appearance", "canvas",
+  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release", "netlist-text", "sch-appearance", "canvas",
   "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print", "drawing-views", "drawing", "bom-optimiser", "atrium-api",
   "translator-table", "translator-registry", "translator-worker-modules", "translator-provenance", "translator-exports", "translator-manufacturing", "translators"]) require(appFile(m + ".js"));
 require("../../mcp/headless.js");
@@ -176,11 +176,10 @@ async function outputsCoverTheirTarget() {
       const t = contents(J.run(p, {name: "Job", board, outputs: [{kind: "drawing", options: {drawings: name}}]}, {date}).files);
       assert.deepEqual(["MAIN", "CARD"].filter(word => marks(t, word, "\\d+").length), listed, "the parts in " + name);
     }
-    // A release makes the files Run makes, whatever an earlier release of another target left in the cache, and its checks read what it covers.
-    const cache = WaffleRelease.createCache();
+    // A release makes the files Run makes, and its checks read what it covers.
     for (const board of [undefined, main, card]) {
       const set = {name: "Job", board: board?.id, outputs: J.ORDER.filter(kind => kind !== "readme").map(kind => outputOf(kind))};
-      const r = await WaffleRelease.release(p, set, {date, force: true, odbEnabled: true, worker: false, cache});
+      const r = WaffleRelease.releaseSync(p, set, {date, force: true, odbEnabled: true});
       for (const {kind} of set.outputs) {
         const digests = files => files.map(f => [f.name.split("/").pop(), J.sha256(f.data)]);
         const row = r.packages[0].report.outputs.find(o => o.kind === kind);

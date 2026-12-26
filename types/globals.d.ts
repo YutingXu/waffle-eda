@@ -231,6 +231,9 @@ interface WaffleModelAPI {
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };
+  inFootprint(feature: {parent?: any; item?: any; art?: any; of?: any}): string;
+  aboutKey(finding: {id?: string | null; otherId?: string | null; within?: string}): string;
+  about(a: any, b?: any, part?: string): {id: string | null; otherId?: string | null; within?: string};
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
   /** A pin orientation's body-to-tip direction in the symbol's own axes. */
@@ -971,6 +974,8 @@ declare var WaffleInsightsUI: WaffleGen<"WaffleInsightsUI">; // app/insights-ui.
 declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium reader load independently.
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
+declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
+declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
 declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
@@ -1138,8 +1143,8 @@ declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
 declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
 declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
 declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
-declare var WaffleReleaseWorker: WaffleGen<"WaffleReleaseWorker">; // app/release-worker.js
-declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: string])[]; // app/release-worker-modules.js
+declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
+declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js
@@ -1268,6 +1273,7 @@ declare var WaffleToolWindow: WaffleGen<"WaffleToolWindow">; // app/shell/workbe
 declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
 declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
 declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;
+declare var WaffleTrace: WaffleGen<"WaffleTrace">; // app/kernel/trace/trace.js
 declare var WaffleTranslatorAdapters: WaffleGen<"WaffleTranslatorAdapters">; // app/translator-adapters.js
 declare var WaffleTranslatorClient: WaffleGen<"WaffleTranslatorClient">; // app/import-worker-client.js
 declare var WaffleTranslatorExports: WaffleGen<"WaffleTranslatorExports">; // app/translator-exports.js
@@ -1335,7 +1341,6 @@ declare function importScripts(...urls: string[]): void;
 declare function WaffleFieldSolverServe(scope: any, api: any): void;
 declare function WaffleCopperRasterCore(): any;
 declare function WaffleSolverServe(scope: any, core: any): void;
-declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
 declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;
