@@ -39,7 +39,7 @@ def tools(T, edit, page):
     ids = {"type": ["string", "array"], "pattern": "^all$", "maxLength": 3, "items": {"type": "string", "maxLength": 32}, "maxItems": 5000,
            "description": "Proposal IDs (p1, p2, ...) or \"all\"."}
     T.append(("mcad_status", "ECAD-MCAD status of a board (read-only): the IDX baseline and what changed since it, pending MCAD proposals with their "
-              "before/after (changed_here: the object was edited in Waffle since the import), the received files and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
+              "before/after (changed_here: the object was edited in Waffle since the import, or since the export the file answers), the received files and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
               "between every component body and the enclosure (gap mm, default the board's setting or 1); derive also lists the outline and keep-out "
               "proposals a section or face of the enclosure would make." + note,
               dict(document_id=doc, enclosure=path, gap={"type": "number", "minimum": 0, "maximum": 100},

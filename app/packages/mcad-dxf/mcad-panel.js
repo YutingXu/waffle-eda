@@ -336,7 +336,7 @@ globalThis.WaffleMCADPanel = (() => {
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
   function row(x, live, stale) {
-    const current = ui.current, edited = stale?.has(x.id) ? "Changed here since the import" : "";
+    const current = ui.current, edited = stale?.has(x.id) ? "Changed here since the import" : live && x.unsent ? "Changed here since the last export" : "";
     const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
     const text = el("span", "mcad-text");
     text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));

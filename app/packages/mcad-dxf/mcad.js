@@ -305,6 +305,26 @@ globalThis.WaffleMCAD = (() => {
     for (const h of added) { snap.holes.push(h); snap.index.set(h.key, h); }
     return added;
   }
+  // The footprint holes of components where a file has moved them (moves: component id -> its proposal), for a file that
+  // moves them along. A grid, made when it is first asked for.
+  function carriedHoles(project, doc, moves) {
+    let grid = null;
+    return () => {
+      if (grid) return grid;
+      const defs = new Map((project.library || []).map(d => [d.id, d])), datum = G.WaffleGeometryMaterial.datum(doc, defs), out = [];
+      for (const i of doc.items || []) {
+        const move = moves.get(i.id);
+        if (!move) continue;
+        const {before, after} = move, mirror = before.side !== after.side;
+        const {at} = A().boardTransform([i.x, i.y], [after.x, after.y], after.angle + (mirror ? 1 : -1) * (i.angle || 0), mirror);
+        for (const {hole: h} of footprintHoles(i, G.WafflePCBAppearance.readDefinition(defs, i.def, doc, i), datum)) {
+          const [x, y] = at([h.x, h.y]);
+          out.push({key: h.key, x, y, d: h.d, plated: h.plated, slot: h.slot?.map(at), move});
+        }
+      }
+      return grid = G.WaffleSpatial.create(out, h => [h.x, h.y, h.x, h.y], 1);
+    };
+  }
   function exportSnapshot(project, doc, opts) {
     const snap = snapshot(project, doc, opts);
     if (!A().validOutline(snap.board.outline))
@@ -601,7 +621,7 @@ globalThis.WaffleMCAD = (() => {
     const byRef = nearestByRef(snap.parts, seen);
     const matched = matchHoles(project, doc, design, snap, {seen, tol, same, ignorePlating: opts.ignorePlating}), {near, holeGrid, covered} = matched;
     design = matched.design;
-    const heights = [];
+    const heights = [], moves = new Map(); // component key -> its proposed place
     // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied.
     for (const c of design.parts || []) {
       let key = keyOf(doc, c.ident, snap);
@@ -615,6 +635,7 @@ globalThis.WaffleMCAD = (() => {
       const what = [moved && "moved", turned && "rotated", flipped && "flipped to " + c.side].filter(Boolean).join(", ");
       add("place", key, c.ident, cur.ref + " " + what + (cur.locked ? " (locked in Waffle)" : ""),
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"})});
+      moves.set(key, out.at(-1));
     }
     const few = list => list.slice(0, 5).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more" : "");
     if (heights.length) add("info", null, null, "MCAD has another component height: " + few(heights) + " (not applied; edit it in Waffle if intended).", null, null);
@@ -625,9 +646,15 @@ globalThis.WaffleMCAD = (() => {
     }
     compareBoard(design, snap, {seen, add, tol});
     const freeHoles = snap.holes.filter(h => !h.owner && (!h.via || everyVia));
+    const carried = moves.size ? carriedHoles(project, doc, moves) : null;
     for (let h of design.holes || []) {
       const key = matched.keyOf(h);
       const cur = key && snap.index.get(key);
+      if (carried && (!cur || cur.owner)) {
+        const c = carried().query([h.x - tol, h.y - tol, h.x + tol, h.y + tol]).find(c => (key ? c.key === key : !seen.has(c.key)) && Math.hypot(c.x - h.x, c.y - h.y) <= tol &&
+          Math.abs(c.d - h.d) <= tol && !!c.plated === !!h.plated && sameSlot(c.slot, h.slot, tol));
+        if (c) { seen.add(c.key); (c.move.holes ||= []).push([c.key, h.ident?.version]); continue; }
+      }
       if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
       seen.add(key);
       if (opts.ignorePlating || h._fromCutout) h = {...h, plated: cur.plated};
@@ -687,7 +714,9 @@ globalThis.WaffleMCAD = (() => {
     }
     for (const n of design.notes || []) add("info", null, null, String(n), null, null);
     // Every board is "board" in IDX, so only its objects tell whose file this is.
-    const ours = objectsOf(design).filter(i => i.scope === SCOPE && i.number && i.number !== "board"), sent = peek(doc)?.baseline?.objects || {};
+    const ours = objectsOf(design).filter(i => i.scope === SCOPE && i.number && i.number !== "board"), base = peek(doc)?.baseline, sent = base?.objects || {};
+    // MCAD worked on what it was sent: an object that is otherwise here by now was changed on both sides.
+    if (base && design.source === "idx") for (const p of out) if (p.key && p.kind !== "info" && sent[p.key] !== hashOf(snap.index.get(p.key))) p.unsent = true;
     if (ours.length && !ours.some(i => snap.index.has(i.number) || Object.hasOwn(sent, i.number)))
       out.unshift({kind: "info", key: null, ident: null, label: "None of the file's Waffle objects are on this board: it may belong to another board.", before: null, after: null});
     return out;
@@ -987,6 +1016,13 @@ globalThis.WaffleMCAD = (() => {
         if (after) base.objects[key] = hashOf(after);
         else delete base.objects[key];
       }
+      // The component's holes that the file has at its new place too are settled with it.
+      if (base && was) for (const [key, version] of p.holes || []) {
+        const old = was.get(key), after = (now ??= index()).get(key);
+        if (!old || !after || hashOf(old) !== base.objects[key]) continue;
+        base.objects[key] = hashOf(after);
+        if (Number.isSafeInteger(version) && version > ((base.versions ||= {})[key] || 1)) base.versions[key] = version;
+      }
     }
     return {results, accepted: done.map(d => d.p.id)};
   }
@@ -1004,6 +1040,8 @@ globalThis.WaffleMCAD = (() => {
     const want = new Set(ids || pending(doc).map(p => p.id)), errors = [], moves = new Map();
     for (const p of (d.mcad?.inbox || [])) if (want.has(p.id) && p.status === "pending") { try { applyProposal(copy, d, p, moves); p.status = "accepted"; } catch (e) { errors.push(p.id + ": " + e.message); } }
     placeAll(copy, d, moves);
+    // The review shows the board's changes, not those of the exchange record.
+    if (d.mcad) d.mcad = A().clone(doc.mcad);
     return {project: copy, doc: d, errors};
   }
   // Accepting a proposal over a later local edit is allowed (docs/mcad.md), but must not come as a surprise.

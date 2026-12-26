@@ -23,7 +23,7 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
    - What Waffle does not apply is listed as a note too: another board thickness, component height or keep-out layer, and the components, pin holes and vias a complete file no longer has.
    - A complete file (a baseline) replaces the waiting proposals of earlier IDX files. A change file replaces only those for the objects it mentions, and a response replaces none. A new hole without an identifier counts as mentioned when the file repeats it, or has a new hole that overlaps it and is not closer to another hole of the same earlier file. A new keep-out without an identifier counts when the file has the same shape.
    - **Accept** applies it as one undo step. **Reject** leaves the board as it is.
-   - A proposal says "Changed here since the import" when you edited its object after importing the file. Accepting it still applies the file's state over your edit.
+   - A proposal says "Changed here since the import" when you edited its object after importing the file, and "Changed here since the last export" when you had edited it before the import and MCAD has not been sent that edit. Accepting it still applies the file's state over your edit.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
    - **Accept All** and **Reject All** apply or reject everything in one undo step.
@@ -85,7 +85,7 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 
 | Tool | What it does |
 |---|---|
-| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import) and the identity map. With `enclosure` (a STEP inside the project folder): component clearance, and `derive` proposals. |
+| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export) and the identity map. With `enclosure` (a STEP inside the project folder): component clearance, and `derive` proposals. |
 | `import_mcad_changes` | Reads an IDX, IDF or STEP file (`path` inside the project folder, or `text`) and returns the proposals. `accept` / `reject` take ids or `"all"`. Finishes as a proposal file, or a write with `mode: "write"` on an `--allow-write` server. |
 | `export_idx` | `kind`: baseline, changes, response or idf. Writes into `<project>-outputs/mcad/`. `pin_holes` and `vias` add plated footprint holes and vias; later change sets keep to what the baseline had. Recording a baseline or change set is a proposal (or write). |
 

@@ -125,6 +125,12 @@ class MCADTools(unittest.TestCase):
         idf = next(Path(f["path"]) for f in self.call("export_idx", {"kind": "idf", "date": DATE})["files"] if f["path"].endswith(".emn")).read_text()
         self.call("import_mcad_changes", {"text": re.sub(r"(?m)^10 (-10 0 0 TOP)", r"11 \1", idf), "format": "idf", "accept": "all", "mode": "write"})
         self.assertEqual([(p["key"], p["after"]["x"], p.get("changed_here")) for p in waiting()], [("pR1", 13, True)])
+        # An edit made after the export the file answers, before the import, is marked too.
+        self.call("export_idx", {"kind": "baseline", "date": DATE, "mode": "write"})
+        sent = next((self.dir / "Board-outputs" / "mcad").glob("*-baseline.idx")).read_text()
+        self.call("import_mcad_changes", {"text": re.sub(r"(?m)^10 (-10 0 0 TOP)", r"12 \1", idf), "format": "idf", "accept": "all", "mode": "write"})
+        r = self.call("import_mcad_changes", {"text": sent, "format": "idx"})
+        self.assertEqual([(p["key"], p.get("changed_here")) for p in r["proposals"] if p["key"] == "pR1"], [("pR1", True)])
 
     def test_refusals(self):
         (self.dir / "bad.idx").write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')

@@ -11,7 +11,7 @@ globalThis.WaffleMCADHeadless = (() => {
   const brief = (p, stale) => ({id: p.id, kind: p.kind, status: p.status, key: p.key || null, source: p.source, ident: p.ident ? {scope: p.ident.scope, number: p.ident.number} : null,
     before: p.before && p.kind !== "outline" ? p.before : p.before ? {points: p.before.outline.length, cutouts: (p.before.cutouts || []).length} : null,
     after: p.after && p.kind !== "outline" ? p.after : p.after ? {points: p.after.outline.length, cutouts: (p.after.cutouts || []).length} : null, comment: p.comment || null,
-    ...(stale?.has(p.id) && {changed_here: true})});
+    ...((stale?.has(p.id) || p.unsent) && {changed_here: true})});
   function status(a, ctx, body) {
     const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), p = ctx.project(), d = ctx.board(p, a.document_id), out = MC.status(p, d), stale = MC.changedHere(p, d);
     if (a.list !== false) out.untrusted_design_text = {proposals: (MC.peek(d)?.inbox || []).filter(x => x.status === "pending").slice(0, 500).map(x => ({...brief(x, stale), label: x.label})),

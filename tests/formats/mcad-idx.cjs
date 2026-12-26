@@ -648,6 +648,39 @@ let saved;
   const board = {...I.read(I.baseline(p, d, {date: DATE, record: false}).text).board, ident: null}, offered = b => { send({parts: [], holes: [], keepouts: [], board: b}); return waiting().includes("outline"); };
   assert.deepEqual([offered({...board, outline: board.outline.map(([x, y]) => [x, y > 39 ? 42 : y]), contour: null}), offered(board)], [true, false]);
 }
+// ---- a component that MCAD moves takes its own holes along ---------------------------------------------
+{
+  for (const [to, mode, ids] of [[{x: 45.5}, "changes", true], [{x: 45.5, angle: 90}, "baseline", true], [{x: 20, y: 33, angle: 30, layer: "Bottom"}, "baseline", false]]) {
+    const p = mcadBoard(), d = p.documents[0], j = d.items.find(i => i.id === "pJ1"), label = JSON.stringify([to, ids]);
+    delete j.locked; I.baseline(p, d, {date: DATE, pinHoles: true});
+    const q = A.clone(p); Object.assign(q.documents[0].items.find(i => i.id === "pJ1"), to);
+    const file = I.read(I[mode](q, q.documents[0], {date: DATE, pinHoles: true, record: false}).text);
+    if (!ids) for (const x of [...file.parts, ...file.holes, ...file.keepouts]) x.ident = null;
+    const got = () => MC.receive(p, d, file).proposals.map(x => x.kind + ":" + x.key), holes = d.items.length;
+    assert.deepEqual(got(), ["place:pJ1"], label);
+    MC.accept(p, d, MC.pending(d)[0].id);
+    assert.deepEqual([d.items.length, MC.status(p, d).changes_since_baseline], [holes, {added: 0, changed: 0, removed: 0}], label + ": nothing is left to send");
+    assert.deepEqual(got(), [], label + ": the same file again");
+  }
+  // MCAD moved the component alone: its holes still go out with the next change set.
+  const p = mcadBoard(), d = p.documents[0];
+  delete d.items.find(i => i.id === "pJ1").locked; I.baseline(p, d, {date: DATE});
+  MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [{ident: {scope: "ATRIUM", number: "pJ1", version: 2}, ref: "J1", x: 45.5, y: 32, angle: 180, side: "Top"}]});
+  MC.accept(p, d, MC.pending(d)[0].id);
+  assert.equal(MC.status(p, d).changes_since_baseline.changed, 1);
+}
+// ---- an object edited here since the export is a conflict to review ------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], item = id => d.items.find(i => i.id === id);
+  const file = I.read(I.baseline(p, d, {date: DATE}).text), part = (number, x) => ({...file.parts.find(o => o.ident.number === number), x});
+  item("pR1").x = 14; d.items.push({...item("h1"), id: "h9", x: 30, y: 5});
+  file.parts = [part("pR1", 10), part("pU1", 41), part("pJ1", 45)];
+  MC.receive(p, d, file);
+  assert.deepEqual(MC.pending(d).map(x => [x.key, !!x.unsent]).sort(), [["h9", true], ["pR1", true], ["pU1", false]]);
+  assert.equal(item("pR1").x, 14, "nothing is applied before the decision");
+  // The review compares the boards, not the exchange record.
+  assert.equal(JSON.stringify(MC.preview(p, d).doc.mcad), JSON.stringify(d.mcad));
+}
 // ---- new holes without identifiers replace waiting ones one to one, the closest first -------------------
 {
   const H = (x, d, o) => ({ident: null, x, y: 5, d, plated: false, ...o}), slot = H(32.5, 2, {slot: [[31, 5], [34, 5]]}), named = (h, number) => ({...h, ident: {scope: "MCAD", number}});

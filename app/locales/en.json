@@ -2285,6 +2285,7 @@
   "mcad.board": "Board",
   "mcad.cancel": "Cancel",
   "mcad.changed_here_since_the_import": "Changed here since the import",
+  "mcad.changed_here_since_the_last_export": "Changed here since the last export",
   "mcad.changes": "Changes",
   "mcad.changes_are_sent_relative_to_an_idx_baseline_and": "Changes are sent relative to an IDX baseline, and this board has none yet. Export the baseline first and send it to MCAD.",
   "mcad.check_clearance": "Check Clearance",

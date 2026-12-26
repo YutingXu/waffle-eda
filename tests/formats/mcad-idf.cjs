@@ -285,6 +285,16 @@ const DATE = "2026-11-19T12:00:00Z";
   const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE}).emn.text;
   for (const v of ["V3.0", "3,0"]) assert.equal(MC.compare(p, d, F.read(w.replace("BOARD_FILE 3.0", "BOARD_FILE " + v))).length, 0);
 }
+// A connector that MCAD moved has its own holes at the new place: they are no new holes of the board.
+{
+  const p = mcadBoard(), d = p.documents[0], q = mcadBoard(), e = q.documents[0], n = d.items.length;
+  delete d.items.find(i => i.id === "pJ1").locked;
+  Object.assign(e.items.find(i => i.id === "pJ1"), {x: 45.5, angle: 90});
+  const offered = () => MC.receive(p, d, F.read(F.write(q, e, {date: DATE}).emn.text)).proposals.map(x => x.kind + ":" + x.key);
+  assert.deepEqual(offered(), ["place:pJ1"]);
+  MC.accept(p, d, MC.pending(d)[0].id);
+  assert.deepEqual([d.items.length, offered()], [n, []]);
+}
 // An accepted outline is the file's shape: lines too coarse for an arc stay lines, and the same file has nothing more to propose.
 {
   const BS = WaffleBoardShape, turn = (n, r, c, from = 0, to = 360) => Array.from({length: n + (to - from < 360)}, (_, i) => (from + (to - from) * i / n) * Math.PI / 180).map(t => [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)].map(MC.r4));
