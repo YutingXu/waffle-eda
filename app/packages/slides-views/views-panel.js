@@ -560,6 +560,7 @@ globalThis.WaffleViewsPanel = (() => {
           const held = G.WaffleProjectSession.hold(host), id = host.activeProjectId();
           try {
             await started.catch(() => {}); // silent: cancelled: nothing was started, and stop finds nothing
+            if (F().active()) return; // the next one has the deck now
             const r = await write("butter.slides.stop", {});
             if (r.status === "partial") toast("Ended. The previous view couldn't be fully restored.", "warn");
           } catch (error) { if (held() && host.activeProjectId() === id) toast(error.message, "error"); } // else slide-commands.js has ended it

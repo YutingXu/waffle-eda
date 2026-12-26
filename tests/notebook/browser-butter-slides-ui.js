@@ -222,6 +222,16 @@ module.exports = async function slidesUI(browser) {
       assert.equal(starts, early ? 0 : 1, command);
       assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), before.doc);
     }
+    // One ended while its first slide is on its way leaves the next one alone.
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, open = h.selectDocument, deck = WaffleDocsFamily.active, wait = ms => new Promise(done => setTimeout(done, ms));
+      h.selectDocument = async id => { h.selectDocument = open; await wait(900); return open(id); };   // only the first is slow
+      void WaffleViewsPanel.presentSlides(); await wait(150); deck().end("user"); void WaffleViewsPanel.presentSlides(); await wait(1800);
+    });
+    assert.equal(await session(), "ready", "the second presentation runs"); await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.querySelector(".docs-stage-bar .ui-pager-position")?.textContent === "2 of 3", null, {timeout:3000});
+    await page.keyboard.press("Escape"); await bar.waitFor({state:"detached"}); await page.waitForTimeout(400);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), before.doc);
     // The same project under a new object (a refresh) does not hide that a presentation could not be ended.
     await present();
     await page.evaluate(() => { __toasts.length = 0; const project = WaffleNavHost.project; globalThis.__B = WaffleButterEditor;
