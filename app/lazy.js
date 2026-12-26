@@ -667,7 +667,7 @@ globalThis.WaffleLazy = (() => {
   const tooltipInteractive = "button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=img], img";
   const tooltipControls = tooltipInteractive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]";
   const TOOLTIP_TARGETS = Object.freeze({interactive: tooltipInteractive, controls: tooltipControls,
-    hosts: tooltipControls + ", .ui-row, #status, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th, .ui-section-title, .ui-stat-cell, .msg-hint, .kcs-row dt",
+    hosts: tooltipControls + ", .ui-row, #status, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th, .ui-section-title, .ui-stat-cell, .msg-hint, .fe-hint, .calc-board, .kcs-row dt",
     quiet: "[data-no-cut-tooltip]", held: "[data-dock-tab], .ui-status-line, .ui-dialog-status, .ui-prop-row, [data-cut-tooltip-hold]"});
   register("WaffleTooltip", {scripts:["shell/ui/tooltip.js"],deps:["WaffleMotionUI","WaffleCanvasHover"]});
   register("WaffleSurfaceMotion", {scripts:["shell/ui/surface-motion.js"], deps:["WaffleMotionUI"]});

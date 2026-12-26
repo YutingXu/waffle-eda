@@ -288,7 +288,6 @@ globalThis.WaffleCalculatorPanel = (() => {
     }
     const detail = parts.join(" · ");
     controls.source.textContent = detail ? "· " + detail : "";
-    controls.source.title = detail || (matched ? "Live selection" : "Manual inputs");
     compute();
   }
   function evaluate(view) {

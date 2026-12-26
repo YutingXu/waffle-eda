@@ -80,6 +80,8 @@
 .lib-facet-trigger > .icon {inline-size:var(--s-12);block-size:var(--s-12)}
 .lib-gate {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-4);font-size:var(--fs-11);color:var(--muted);flex:none}
 .lib-split {flex:1 1 auto;min-height:0;margin-inline:calc(-1 * var(--s-8))}
+/* The library split, whose two 120 px floors give way in a panel lower than both. */
+.lib-split[data-orientation=vertical] {grid-template-rows:minmax(min(120px,45%),1fr) 1px minmax(min(120px,45%),var(--ui-split-detail,42%))}
 .lib-list-pane {overflow:auto;min-height:0;padding:var(--s-2) var(--s-4)}
 .lib-list {outline:none}
 .lib-group-row > .ui-row-text > .ui-row-title {font-weight:var(--fw-semibold)}

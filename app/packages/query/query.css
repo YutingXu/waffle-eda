@@ -8,6 +8,7 @@
 .query-close:focus-visible,.navp-close:focus-visible {outline:1px solid var(--focus);outline-offset:-1px}
 
 /* ---------------------------------------------------------------- Filter */
+.panel-query > .ui-toolbar {flex:none}
 .panel-query > .ui-panel-body {display:flex;flex-direction:column;gap:var(--s-8)}
 .query-input {display:block;width:100%;margin:0;min-height:52px;resize:vertical;font-family:var(--mono)}
 .query-input-wrap {display:grid;gap:var(--s-2)}
