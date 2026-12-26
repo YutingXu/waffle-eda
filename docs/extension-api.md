@@ -1084,7 +1084,7 @@ Set a panel's content: one view element or a list of them.
 - **Limit:** Panel view: 1 MB of data per view.
 - **Limit:** Panel elements: 20,000 rendered nodes per view (long tables are cut with a note), 64 columns, 200 form fields, 200 buttons, nesting depth 16.
 
-Form fields accept an optional `error` as plain text. A form with `retainDraft: true` keeps what is entered in its fields during panel updates, until it is submitted, as long as its declaration is unchanged; the `options` of its fields may change. In another form, a panel update waits for the field that is being typed in until its value is given or left.
+Form fields accept an optional `error` as plain text. A form with `retainDraft: true` keeps what is entered in its fields during panel updates, until it is submitted, as long as its declaration is unchanged; the `options` of its fields and the label of its `submit` button may change. A command that sets or uses those values itself gives the form another `id`, so that it shows the declared values. In another form, a panel update waits for the field that is being typed in until its value is given or left.
 
 ```js
 await api.ui.setPanel("results", [

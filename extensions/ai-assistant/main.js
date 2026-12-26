@@ -46,7 +46,7 @@ exports.activate = async function activate(api, context) {
     maxTurns: Number.isInteger(stored.maxTurns) ? stored.maxTurns : 8
   };
   const keys = {...(await api.storage.get("keys") || {})};
-  const state = {items: [], messages: [], busy: false, ctrl: null, settingsOpen: false, proposals: new Map(), nextProposal: 0,
+  const state = {items: [], messages: [], busy: false, ctrl: null, settingsOpen: false, chosen: 0, proposals: new Map(), nextProposal: 0,
     approved: false, declined: false, notes: [], current: null, retry: null, usage: null, thinking: false, cards: new Map()};
   const saveSettings = () => api.storage.set("settings", settings);
   const spec = () => PROVIDERS[settings.provider];
@@ -113,7 +113,7 @@ exports.activate = async function activate(api, context) {
     fields.push({key: "key", label: s.keyed ? "API key" + (key ? " (saved ••••" + key.slice(-4) + ")" : "") : "API key (optional)", type: "password", value: "", placeholder: key ? "Leave blank to keep the saved key" : s.keyHint || ""});
     fields.push({key: "askBeforeSend", label: "Ask before sending design data", type: "boolean", value: settings.askBeforeSend});
     fields.push({key: "maxTurns", label: "Tool rounds per reply", type: "number", value: settings.maxTurns});
-    v.push({type: "form", retainDraft: true, fields, submit: {label: "Save", command: "ai.saveSettings"}});
+    v.push({type: "form", retainDraft: true, id: state.chosen, fields, submit: {label: "Save", command: "ai.saveSettings"}});
     const notes = [];
     if (s.models.length) notes.push(s.models[0] + " is the default; Sonnet and Haiku answer faster. Any model ID works.");
     if (s.keyed) notes.push("Get a key at " + s.keyUrl + ". It is stored on this computer in Waffle's extension storage, never in a project file or log, and sent only to " + s.host + ".");
@@ -270,7 +270,7 @@ exports.activate = async function activate(api, context) {
   });
   reg("ai.setModel", async id => {
     try { agent.checkModel(id); } catch (e) { await api.ui.showMessage(e.message); return false; }
-    settings.models[settings.provider] = id; await saveSettings(); render(true); return true;
+    settings.models[settings.provider] = id; state.chosen++; await saveSettings(); render(true); return true;
   });
   reg("ai.saveSettings", async values => {
     const errors = [];

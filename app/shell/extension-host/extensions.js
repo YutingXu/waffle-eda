@@ -1639,8 +1639,8 @@ globalThis.WaffleExtensions = (() => {
         }
         case "form": {
           const form = mk("form", null, "ext-form"), inputs = [];
-          // (The choices of a list may change under a draft.)
-          if (v.retainDraft === true) draftForms.set(form, JSON.stringify(v, (key, x) => key === "options" ? undefined : x));
+          // (The choices of a list and the main button's label may change under a draft.)
+          if (v.retainDraft === true) draftForms.set(form, JSON.stringify({...v, submit: {...v.submit, label: ""}}, (key, x) => key === "options" ? undefined : x));
           for (const f of (Array.isArray(v.fields) ? v.fields : []).slice(0, VIEW_LIMITS.fields)) {
             const l = mk("label", null, "ext-field"), name = String(f.key);
             let input;
@@ -1827,10 +1827,12 @@ globalThis.WaffleExtensions = (() => {
         list.replaceChildren(...lists[n].children); list.value = value;
         if (list.selectedIndex < 0) list.value = declared;
       });
+      draft.querySelector("[type=submit]").textContent = form.querySelector("[type=submit]").textContent;
       form.replaceWith(draft);
     }
     b.replaceChildren(next);
-    b.scrollTop = follow && pinned ? b.scrollHeight : top;
+    // (To the bottom once K.redraw, which puts the scroll back, is done.)
+    if (follow && pinned) queueMicrotask(() => { b.scrollTop = b.scrollHeight; }); else b.scrollTop = top;
   }
   // Opening a panel moves focus into it: a chat box when there is one, else the first
   // control, else the heading until the view arrives. Focus the user has moved elsewhere
@@ -1994,7 +1996,10 @@ globalThis.WaffleExtensions = (() => {
         if (opening) { panel.wantFocus = !e.focusMoved?.(); panel.focusFrom = doc.activeElement; }
         if (panel.view) painted = paintPanel(e, panel, true);
         else if (!panel.body.childNodes.length) panel.body.append(el("p", "Loading…", "ext-text is-muted"));
-        if (tool) { if (!panel.tool) openPanelTool(e, panel); } else { root.hidden = false; doc.body.classList.remove("hide-right"); }
+        if (tool) { if (!panel.tool) openPanelTool(e, panel); } else {
+          if (root.hidden) root.hidden = false; else globalThis.WaffleDock?.reveal(root.dataset.dockPanel);
+          doc.body.classList.remove("hide-right");
+        }
         if (panel.wantFocus) focusPanel(panel);
       } else if (tool) closePanelTool(panel); else root.hidden = true;
       panel.menuNode?.setAttribute("aria-pressed", String(!!open));

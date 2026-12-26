@@ -30,8 +30,12 @@ const safeFile = n => String(n).replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80);
 
 exports.activate = function (api, context) {
   const st = {...defaults(), benches: [], project: null, showNetlist: false, design: null, result: null, error: null, errorRefs: [], view: null, wizard: null, input: null};
-  let generation = 0, forms = 0, refreshTimer = null, saving = false, paintQueue = Promise.resolve(), paintRequest = 0;
+  let generation = 0, refreshTimer = null, saving = false, paintQueue = Promise.resolve(), paintRequest = 0;
   const painted = new Map(), paintTimes = [];
+  // What is entered in a form stays while the design changes. A command that uses or sets the values behind a form makes it
+  // another form, which shows them.
+  const forms = {bench: 0, probes: 0, view: 0, wizard: 0};
+  const setProbes = nets => { st.probes = nets.slice(0, 50); forms.probes++; };
 
   const clearResult = (bump = false, dropWizard = false) => {
     if (bump) generation++;
@@ -39,6 +43,7 @@ exports.activate = function (api, context) {
     if (dropWizard) st.wizard = null;
   };
   const applyFields = (values = {}) => {
+    forms.bench++;
     const into = st[st.analysis];
     if (into) for (const k of Object.keys(into)) if (values[k] != null) into[k] = k === "points" ? Number(values[k]) : k === "method" ? byLabel(METHODS, String(values[k]), String(values[k])) : String(values[k]);
     if (values.name != null) st.name = String(values.name).trim().slice(0, 120);
@@ -53,7 +58,7 @@ exports.activate = function (api, context) {
     }
   };
   function selectBench(bench) {
-    Object.assign(st, defaults()); forms++;
+    Object.assign(st, defaults()); forms.bench++; forms.probes++;
     clearResult(true, true);
     if (!bench) return;
     st.bench = bench; st.name = bench.name || "Test bench";
@@ -61,7 +66,7 @@ exports.activate = function (api, context) {
     const a = bench.analyses?.[0] || {}, kind = a.type || a.kind;
     if (ANALYSES.some(([k]) => k === kind)) { st.analysis = kind; applyFields(a); }
     applyFields({temp: bench.temp, stepCard: bench.stepCard, measCards: bench.measCards, mcMode: bench.mcMode, mcRuns: bench.mcRuns, mcSeed: bench.mcSeed});
-    if (Array.isArray(bench.probes)) st.probes = bench.probes.filter(n => typeof n === "string").slice(0, 50);
+    if (Array.isArray(bench.probes)) setProbes(bench.probes.filter(n => typeof n === "string"));
   }
   async function syncBenches() {
     const [info, simulation] = await Promise.all([api.project.info(), api.simulation.get()]);
@@ -206,7 +211,7 @@ exports.activate = function (api, context) {
       const res = await solve(engine, out.text, an, out, mc ? {monteCarlo: mc} : {});
       if (token !== generation) return {error: "The bench changed during the run."};
       st.result = {res, an, engine: res.engine || engine, deck: out.text, nodeMap: out.nodeMap, nodeOf: out.nodeOf};
-      st.view = initialView(res);
+      st.view = initialView(res); forms.view++;
     } catch (e) {
       if (token !== generation) return {error: "The bench changed during the run."};
       st.error = e.message; st.errorRefs = e.refs || []; st.result = null; st.view = null;
@@ -393,7 +398,7 @@ exports.activate = function (api, context) {
     return [...out, ...extraTables(),
       btns([["Zoom in", "in"], ["Zoom out", "out"], ["◀ Pan", "left"], ["Pan ▶", "right"], ["Zoom to cursors", "cursors"], ["Cursors to view", "center"], ["Fit", "fit"]].map(([label, a]) => ({label, command: "spice.view", args: [a]}))),
       txt("Drag across the plot to zoom, Ctrl/⌘+wheel zooms, double-click fits. Click places cursor A, Shift+click cursor B.", {muted: true}),
-      {type: "form", retainDraft: true, fields: [fld("a", "Cursor A (" + xu.label.replace(/^.*\(|\)$/g, "") + ")", f(v.a)), fld("b", "Cursor B", f(v.b)), fld("lo", "View from", f(v.lo)), fld("hi", "View to", f(v.hi))],
+      {type: "form", retainDraft: true, id: forms.view, fields: [fld("a", "Cursor A (" + xu.label.replace(/^.*\(|\)$/g, "") + ")", f(v.a)), fld("b", "Cursor B", f(v.b)), fld("lo", "View from", f(v.lo)), fld("hi", "View to", f(v.hi))],
         submit: {label: "Set cursors and view", primary: false, command: "spice.cursors"}}
     ];
   }
@@ -423,8 +428,7 @@ exports.activate = function (api, context) {
       dc: [[{key: "source", label: "Source", type: "enum", options: srcs, value: st.dc.source}, fld("start", "Start", st.dc.start), fld("stop", "Stop", st.dc.stop), fld("step", "Step", st.dc.step)], "Run DC sweep"]
     };
     const [fields, label] = defs[t] || defs.dc;
-    // (What is entered for a bench stays with it: another one is another form.)
-    return {type: "form", retainDraft: true, bench: forms, fields: [...fields, ...common], submit: {label, command: "spice.run"}};
+    return {type: "form", retainDraft: true, id: forms.bench, fields: [...fields, ...common], submit: {label, command: "spice.run"}};
   }
   async function render() {
     const d = st.design, benches = st.benches.filter(b => typeof b?.id === "string"), view = [hdr("Test benches")];
@@ -438,7 +442,7 @@ exports.activate = function (api, context) {
     view.push(settings, hdr("Probes"));
     if (!st.probes.length) view.push(txt("The first named nets are plotted. Select wires, labels or parts on the sheet to choose probes.", {muted: true}));
     view.push(btns([{label: "Probe selection", command: "spice.probeSelection"}, {label: "Clear probes", command: "spice.clearProbes"}]),
-      {type: "form", retainDraft: true, bench: forms, fields: [fld("nets", "Probe nets (comma-separated)", st.probes.join(", "), {wide: true})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
+      {type: "form", retainDraft: true, id: forms.probes, fields: [fld("nets", "Probe nets (comma-separated)", st.probes.join(", "), {wide: true})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
     if (st.error) view.push(txt(st.error, {level: "error"}));
     if (st.errorRefs.length) view.push({type: "list", items: st.errorRefs.map(ref => ({label: ref, detail: "Show on schematic", command: "spice.locatePart", args: [ref]}))});
     if (st.result) view.push(hdr("Results"), ...resultView());
@@ -479,7 +483,7 @@ exports.activate = function (api, context) {
       else if (i.kind === "part") for (const [k, n] of Object.entries(c.byPin || {})) if (k.startsWith(i.id + "/")) addNet(n);
     }
     if (!nets.length) throw Error("The selection touches no nets. Select wires, net labels or parts.");
-    for (const n of nets) if (st.probes.length < 50 && !st.probes.includes(n)) st.probes.push(n);
+    setProbes([...new Set([...st.probes, ...nets])]);
     return nets;
   }
 
@@ -545,7 +549,7 @@ exports.activate = function (api, context) {
     const row = ref ? covRow(ref) : null, x = row && partContext(row), prior = x && (x.part.sim || x.def.sim), priorId = prior?.template || prior?.model?.id;
     const id = template || priorId || row?.template || (row?.suggest ? row.suggest + "@" + MD.TEMPLATES[row.suggest].v : ({C: "capacitor", L: "inductor", D: "diode", Q: "bjt", M: "mosfet", Y: "crystal", FB: "ferrite", SW: "switch"}[String(row?.ref || "").match(/^[A-Z]+/i)?.[0].toUpperCase()] || "opamp") + "@1");
     const {t} = MD.template(id), params = prior && priorId === id ? prior.params : x ? MD.fromPart(t.id, x.c, x.def, x.params) : {};
-    st.wizard = {ref: row?.ref || null, part: row?.part || null, def: row?.def || null, template: t.id + "@" + t.v, params: JSON.parse(JSON.stringify(params || {})), check: null, plots: [], scope: "part"};
+    st.wizard = {form: ++forms.wizard, ref: row?.ref || null, part: row?.part || null, def: row?.def || null, template: t.id + "@" + t.v, params: JSON.parse(JSON.stringify(params || {})), check: null, plots: [], scope: "part"};
   }
   // The wizard stays with its part while the design changes, and shows its values until some are entered.
   function followPart() {
@@ -602,7 +606,7 @@ exports.activate = function (api, context) {
       btns(Object.values(MD.TEMPLATES).map(m => ({label: (m.id + "@" + m.v === w.template ? "● " : "") + m.title, command: "spice.wizardTemplate", args: [m.id + "@" + m.v]}))),
       txt(t.title + " (" + w.template + ") · rung " + rung + (v.defaults.length ? " · " + v.defaults.length + (v.defaults.length === 1 ? " Waffle default" : " Waffle defaults") : "") + (w.check ? " · bench " + (w.check.passed ? "passed" : "failed") : " · bench not run")),
       tbl(cols(["k", "Field"], ["v", "Value"], ["src", "Source"], ["req", ""]), t.fields.filter(f => v.recs[f.k]).map(f => ({k: f.label, v: v.recs[f.k].v, src: "[" + MD.chip(v.recs[f.k]) + "]", req: f.req ? "required" : ""}))),
-      {type: "form", retainDraft: true, fields, submit: {label: "Preview bench", command: "spice.wizardPreview"}, ...(w.ref ? {secondarySubmit: {label: "Save model for " + w.ref, command: "spice.wizardSave"}} : {})},
+      {type: "form", retainDraft: true, id: w.form, fields, submit: {label: "Preview bench", command: "spice.wizardPreview"}, ...(w.ref ? {secondarySubmit: {label: "Save model for " + w.ref, command: "spice.wizardSave"}} : {})},
       ...(w.check ? [tbl(cols(["m", "Bench"], ["got", "Measured", "right"], ["want", "Entered", "right"], ["ok", ""]),
         w.check.measures.map(m => ({m: m.label, got: m.error || fmtUnit(m.got, m.unit), want: m.want == null ? "" : fmtUnit(m.want, m.unit), ok: m.ok == null ? "" : m.ok ? "pass" : "FAIL"}))), ...w.plots] : []),
       txt("Not modelled: " + t.notModelled.join("; ") + ".", {muted: true}),
@@ -636,11 +640,12 @@ exports.activate = function (api, context) {
     await render();
   });
   regG("probeSelection", async () => { await syncBenches(); const nets = await probeSelection(); await api.ui.showPanel(PANEL); await refresh(); return nets; });
-  regG("setProbes", async values => { st.probes = [...new Set(String(values?.nets ?? "").split(",").map(s => s.trim()).filter(Boolean))].slice(0, 50); await drawProbes(); await render(); return st.probes; });
-  regG("removeProbe", async net => { st.probes = st.probes.filter(p => p !== net); await drawProbes(); await render(); });
-  regG("clearProbes", async () => { st.probes = []; await drawProbes(); await render(); });
+  regG("setProbes", async values => { setProbes([...new Set(String(values?.nets ?? "").split(",").map(s => s.trim()).filter(Boolean))]); await drawProbes(); await render(); return st.probes; });
+  regG("removeProbe", async net => { setProbes(st.probes.filter(p => p !== net)); await drawProbes(); await render(); });
+  regG("clearProbes", async () => { setProbes([]); await drawProbes(); await render(); });
   regG("toggleNetlist", async () => { st.showNetlist = !st.showNetlist; if (st.showNetlist) await refresh(); else await render(); });
-  regG("view", async action => { viewAction(action); await render(); });
+  const renderView = async () => { forms.view++; await render(); return st.view; };
+  regG("view", async action => { viewAction(action); await renderView(); });
   regG("zoom", async o => {
     const r = st.result?.res, v = st.view, full = r && v && initialView(r); if (!full) return null;
     if (o?.fit) { v.lo = full.lo; v.hi = full.hi; }
@@ -648,13 +653,13 @@ exports.activate = function (api, context) {
       const k = xUnit(r, v.lo, v.hi).k, a = Math.max(full.lo, o.x0 / k), b = Math.min(full.hi, o.x1 / k);
       if (b > a && (!isLog(r) || a > 0)) setViewAxis(r, v, full, ax(r, a), ax(r, b));
     }
-    await render(); return v;
+    return renderView();
   });
   regG("cursor", async o => {
     const r = st.result?.res, v = st.view, full = r && v && Number.isFinite(o?.x) && initialView(r); if (!full) return null;
     const x = Math.max(full.lo, Math.min(full.hi, o.x / xUnit(r, v.lo, v.hi).k));
     if (!isLog(r) || x > 0) v[o.cursor === "b" ? "b" : "a"] = x;
-    await render(); return v;
+    return renderView();
   });
   regG("cursors", async values => {
     const r = st.result?.res, v = st.view; if (!r || !v) return;
@@ -663,7 +668,7 @@ exports.activate = function (api, context) {
     const lo = read(values?.lo, v.lo), hi = read(values?.hi, v.hi);
     if (hi > lo && (!isLog(r) || lo > 0)) { v.lo = lo; v.hi = hi; }
     v.a = read(values?.a, v.a); v.b = read(values?.b, v.b);
-    await render();
+    await renderView();
   });
   regG("exportNetlist", async () => { await syncBenches(); const out = await netlist(analysisSpecSafe()); return api.files.export(safeFile(st.title || "design") + ".cir", out.text); });
   regG("exportCsv", async () => {

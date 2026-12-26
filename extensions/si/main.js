@@ -11,7 +11,7 @@ const STYLE = {typ: "", min: "dash", max: "faint"};
 
 exports.activate = function (api, context) {
   const st = {
-    net: "", mateNet: "", driver: "", corners: ["typ", "min", "max"], stimulus: "rise", freq: "100M", loss: true, crosstalk: true, gap: 0.5, eye: false, probe: "all",
+    net: "", mateNet: "", driver: "", corners: ["typ", "min", "max"], stimulus: "rise", freq: "100M", loss: true, crosstalk: true, gap: 0.5, eye: false, probe: "all", runs: 0,
     seriesSweep: null, parallelSweep: null, advice: null, tdr: null, sparam: null, eyeMetrics: null, diffResult: null, preLayout: false,
     result: null, error: null, view: null, running: false, cancelled: false, progress: null, plan: null, diffPlan: null, info: null, notice: null
   };
@@ -267,6 +267,7 @@ exports.activate = function (api, context) {
     if (values && typeof values === "object") applyForm(values);
     if (!st.net) { await pickNet(); if (!st.net) return null; }
     if (st.running) return null;
+    st.runs++; // (the form then shows what runs, not what was entered and not sent)
     await withRunning("extracting", async () => {
       const out = await simulateNet({net: st.net, mateNet: st.mateNet, driver: st.driver, corners: st.corners, stimulus: st.stimulus, freq: st.freq, loss: st.loss, crosstalk: st.crosstalk, gap: st.gap, eye: st.eye});
       st.result = out.r; st.plan = out.p; st.solved = out.solved; st.opts = out.opts; st.preLayout = out.preLayout;
@@ -412,7 +413,7 @@ exports.activate = function (api, context) {
     view.push({type: "text", muted: true, text: "IBIS-based reflection and crosstalk on routed nets. Line impedance and delay come from the 2D field solver per cross-section; vias are lumped (barrel L and C, stubs after back-drill)."});
     if (st.notice) view.push({type: "text", level: st.notice.level === "error" ? "error" : st.notice.level === "warn" ? "warn" : "info", text: st.notice.text});
     const drivers = st.plan && st.plan.net === st.net ? st.plan.endpoints.filter(e => !e.special && e.canDrive).map(e => e.ref + "." + e.pin + " (" + (e.source === "ibis" ? e.model.name : "generic") + ")") : [];
-    view.push({type: "form", retainDraft: true, fields: [
+    view.push({type: "form", retainDraft: true, id: st.runs, fields: [
       {key: "net", label: "Net", type: "string", value: st.net, placeholder: "select a track, or type a net"},
       {key: "mateNet", label: "Diff partner (optional)", type: "string", value: st.mateNet, placeholder: "auto for diff pairs"},
       {key: "driver", label: "Driver", type: drivers.length ? "enum" : "string", options: ["auto", ...drivers], value: drivers.find(d => d.startsWith(st.driver + " ")) || (drivers.length ? "auto" : st.driver)},
