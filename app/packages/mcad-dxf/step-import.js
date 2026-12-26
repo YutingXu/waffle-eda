@@ -354,6 +354,42 @@ globalThis.WaffleSTEPImport = (() => {
     }
     const readImport = (text, limits) => /** @type {Map<number, any>} */ (read(text, limits));
     const readWriter = (text, limits, bodyOnly = false) => read(text, limits, true, bodyOnly);
+    // What a file shows: the shape of every product no assembly uses, as [{product, rep}].
+    // args(entity, type) and ref(value) read either form of entity.
+    function topShapes(E, args, ref) {
+      const used = new Set(), shapes = [], tops = new Map();
+      for (const e of E.values()) {
+        const a = args(e, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"), s = args(e, "SHAPE_DEFINITION_REPRESENTATION");
+        if (a) used.add(ref(a[4])); else if (s) shapes.push(s);
+      }
+      for (const a of shapes) {
+        const product = ref(args(E.get(ref(a[0])), "PRODUCT_DEFINITION_SHAPE")?.[2]), rep = ref(a[1]);
+        if (args(E.get(product), "PRODUCT_DEFINITION") && !used.has(product) && E.has(rep) && !tops.has(rep)) tops.set(rep, {product, rep});
+      }
+      return ownShapes(E, args, ref, [...tops.keys()]).map(rep => tops.get(rep));
+    }
+    // The representations that no other of them draws through a MAPPED_ITEM: a mapped one is part of the one that maps it.
+    function ownShapes(E, args, ref, reps) {
+      if (reps.length < 2) return reps;
+      // A product's shape may be a bare frame, joined to its geometry by a relationship without a transformation.
+      const joined = new Map(), mapped = new Set(), drawn = [...reps];
+      const join = (a, b) => { if (!joined.has(a)) joined.set(a, []); joined.get(a).push(b); };
+      for (const e of E.values()) {
+        if (args(e, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")) continue;
+        const a = args(e, "SHAPE_REPRESENTATION_RELATIONSHIP") || args(e, "REPRESENTATION_RELATIONSHIP");
+        if (a?.length === 4) { join(ref(a[2]), ref(a[3])); join(ref(a[3]), ref(a[2])); }
+      }
+      const spread = (list, visit) => { const seen = new Set(); for (const r of list) if (!seen.has(r)) { seen.add(r); visit?.(r); list.push(...joined.get(r) || []); } return seen; };
+      spread(drawn, r => {
+        const e = E.get(r), a = args(e, e?.t || e?.type);
+        for (const i of Array.isArray(a?.[1]) ? a[1] : []) {
+          const rep = ref(args(E.get(ref(args(E.get(ref(i)), "MAPPED_ITEM")?.[1])), "REPRESENTATION_MAP")?.[1]);
+          if (rep != null) { mapped.add(rep); drawn.push(rep); }
+        }
+      });
+      const inside = spread([...mapped]), out = reps.filter(r => !inside.has(r));
+      return out.length ? out : reps;
+    }
 
     // ------------------------------------------------------------ vectors and placements
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -496,17 +532,10 @@ globalThis.WaffleSTEPImport = (() => {
       const isRep = e => !!e && /REPRESENTATION$/.test(e.t || Object.keys(e.parts || {}).find(k => /REPRESENTATION$/.test(k)) || "") && !/RELATIONSHIP/.test(e.t || "");
       const childSet = new Set();
       for (const l of children.values()) for (const c of l) childSet.add(c.child);
-      // Root: the shape representation of the product definition no assembly uses; else every rep without a parent.
-      const nauoChild = new Set();
-      for (const e of E.values()) { const a = args(e, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"); if (a?.[4]?.r != null) nauoChild.add(a[4].r); }
-      let roots = [];
-      for (const [, e] of E) {
-        const a = args(e, "SHAPE_DEFINITION_REPRESENTATION");
-        if (!a) continue;
-        const pds = args(get(a[0]), "PRODUCT_DEFINITION_SHAPE");
-        if (pds?.[2]?.r != null && isA(E.get(pds[2].r), "PRODUCT_DEFINITION") && !nauoChild.has(pds[2].r) && a[1]?.r != null) roots.push(a[1].r);
-      }
-      if (!roots.length) for (const [id, e] of E) if (isRep(e) && !childSet.has(id)) roots.push(id);
+      // Roots: the shapes the file shows; else every rep without a parent.
+      const idOf = r => r?.r;
+      let roots = topShapes(E, args, idOf).map(t => t.rep);
+      if (!roots.length) roots = ownShapes(E, args, idOf, [...E.keys()].filter(id => isRep(E.get(id)) && !childSet.has(id)));
       const queue = roots.map(r => ({id: r, M: I4, d: 0})), seen = new Set();
       for (let q = 0; q < queue.length; q++) {
         const {id, M, d} = queue[q];
@@ -836,7 +865,7 @@ globalThis.WaffleSTEPImport = (() => {
       stats.ms = Date.now() - t0;
       return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale};
     }
-    return {LIMITS, tessellate, read: readImport, readWriter, Limit, triangulate, TriangulationError};
+    return {LIMITS, tessellate, read: readImport, readWriter, topShapes, Limit, triangulate, TriangulationError};
   }
 
   const core = STEPCore();

@@ -512,20 +512,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const records = reader.readWriter(text, MODEL_LIMITS);
     const list = records.map(({id, body}) => ({id, body}));
     const parsed = new Map(records.map(({id, entity}) => [id, entity]));
-    const nauoChild = new Set();
-    for (const e of parsed.values()) if (e.type === "NEXT_ASSEMBLY_USAGE_OCCURRENCE") nauoChild.add(e.args[4]?.ref);
-    const roots = [...parsed].filter(([id, e]) => e.type === "PRODUCT_DEFINITION" && !nauoChild.has(id)).map(([id]) => id);
-    if (!roots.length) throw Error("The component model has no PRODUCT_DEFINITION.");
-    const root = roots[0];
-    let rep = null;
-    for (const e of parsed.values()) {
-      if (e.type !== "SHAPE_DEFINITION_REPRESENTATION") continue;
-      const pds = parsed.get(e.args[0]?.ref);
-      if (pds?.type === "PRODUCT_DEFINITION_SHAPE" && pds.args[2]?.ref === root) { rep = e.args[1]?.ref; break; }
-    }
-    const r = parsed.get(rep);
-    if (!r || !r.type || !Array.isArray(r.args[1]) || !r.args[2]?.ref) throw Error("The component model's root shape representation was not found.");
-    return {list, parsed, root, rep, context: r.args[2].ref, maxId: list.reduce((max, e) => Math.max(max, e.id), 0)};
+    const args = (e, type) => !e ? null : e.type === type ? e.args : e.complex?.find(p => p.type === type)?.args || null;
+    const tops = reader.topShapes(parsed, args, v => v?.ref);
+    if (!tops.length) throw Error("The component model has no product with a shape.");
+    for (const {rep} of tops) { const r = parsed.get(rep); if (!r.type || !Array.isArray(r.args[1]) || !r.args[2]?.ref) throw Error("The component model's root shape representation was not found."); }
+    return {list, parsed, tops, maxId: list.reduce((max, e) => Math.max(max, e.id), 0)};
   }
   // [x0, y0, z0, x1, y1, z1] of a STEP model in mm, or null when nothing tessellates: the tessellator's, with its
   // units, assembly placements and trimmed curves (a line's base point can lie far outside the solid). On the
@@ -1424,21 +1415,18 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       E("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(" + R(rr) + "," + R(E("PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item'," + R(nauo) + ")")) + ")");
       instances++;
     }
-    // Copy an embedded model with renumbered IDs; returns {pd, rep, origin}.
+    // Copy an embedded model with renumbered IDs; returns {pd, rep, origin} for each product it shows.
     function merge(data) {
       const off = n, ren = s => s.replace(/('(?:[^']|'')*')|#(\d+)/g, (all, q, d) => q ? q : "#" + (+d + off));
-      const origin = data.maxId + off + 1;
+      const origin = data.maxId + off + 1, shown = new Set(data.tops.map(t => t.rep));
       for (const e of data.list) {
         let body = ren(e.body);
-        if (e.id === data.rep) { // add an origin placement to the root representation's items
-          const p = data.parsed.get(e.id);
-          body = p.type + "(" + reprArgs(body, "#" + origin) + ")";
-        }
+        if (shown.has(e.id)) body = data.parsed.get(e.id).type + "(" + reprArgs(body, "#" + origin) + ")"; // an origin placement among the items
         out.push("#" + (e.id + off) + "=" + body + ";");
       }
       n = origin;
       out.push("#" + origin + "=AXIS2_PLACEMENT_3D(''," + R(pt(0, 0, 0)) + "," + R(dir(Z)) + "," + R(dir(X)) + ");");
-      return {pd: data.root + off, rep: data.rep + off, origin};
+      return data.tops.map(({product, rep}) => ({pd: product + off, rep: rep + off, origin}));
     }
 
     const name = m.name;
@@ -1464,12 +1452,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           place(top, owner, p.ref, p.ref, p.ownerPlacement, undefined, "atrium:" + p.id);
         }
         const world = p.model ? matrixPlacement(mulMat(p.matrix, p.model.placement.matrix)) : p.placement;
-        const child = p.model ? mergedModel(p.model.data) : solidProduct(p.bodyName, desc, [p.body], p.color);
-        place(owners.get(p.id), child, p.bodyRecord, p.bodyName, relativePlacement(p.ownerPlacement, world));
+        const children = p.model ? mergedModel(p.model.data) : [solidProduct(p.bodyName, desc, [p.body], p.color)], at = relativePlacement(p.ownerPlacement, world);
+        children.forEach((child, i) => place(owners.get(p.id), child, p.bodyRecord + (i ? "-" + (i + 1) : ""), p.bodyName, at));
       } else if (p.source === "model") {
-        const mm = mergedModel(p.model.data);
+        const shown = mergedModel(p.model.data);
         const wrap = assembly(p.ref, desc);
-        place(wrap, mm, p.ref + "-model", p.name || p.ref, p.model.placement);
+        shown.forEach((mm, i) => place(wrap, mm, p.ref + "-model" + (i ? "-" + (i + 1) : ""), p.name || p.ref, p.model.placement));
         closeAssembly(wrap);
         place(top, wrap, p.ref, p.ref, p.placement, undefined, "atrium:" + p.id); // stable names: MCAD re-links by designator, or by the Waffle id
       } else {

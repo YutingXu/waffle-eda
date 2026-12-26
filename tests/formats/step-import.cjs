@@ -5,12 +5,20 @@
 // Waffle's own STEP export read back.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","step-import"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+const {StepModel}=require("../support/step-model.cjs");
 const S=WaffleSTEP,SI=WaffleSTEPImport,A=Waffle;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 const vol=r=>{let v=0;for(const p of r.parts){const P=p.positions,I=p.indices;for(let i=0;i<I.length;i+=3){const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
   v+=(P[a]*(P[b+1]*P[c+2]-P[b+2]*P[c+1])-P[a+1]*(P[b]*P[c+2]-P[b+2]*P[c])+P[a+2]*(P[b]*P[c+1]-P[b+1]*P[c]))/6;}}return v;};
 const wrap=(data,unit="(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")=>"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n#1="+unit+";\n"+data+"\nENDSEC;\nEND-ISO-10303-21;\n";
+
+// A 10 mm board with one component, whose model is this STEP text.
+function placed(stepText,at={x:0,y:0}){
+  const doc=A.sheet("pcb","B"),{x,y}=at;doc.outline=[[x-5,y-5],[x+5,y-5],[x+5,y+5],[x-5,y+5]];
+  doc.items.push({id:"u",kind:"part",def:"d",ref:"U1",angle:0,layer:"Top",...at});
+  return {doc,project:{name:"B",documents:[doc],library:[{id:"d",name:"D",prefix:"U",pins:[],footprint:{name:"F",pads:[],shapes:[],model3d:{stepText}}}]}};
+}
 
 // 1. Round holes in an unplated substrate, measured independently of the exporter.
 for(const authored of [false,true]){
@@ -144,6 +152,23 @@ function cylinderModel(r=2,h=5){
   const notes=SI.tessellate(wrap(data)).notes.join(" ");
   assert.match(notes,/1 GEOMETRIC_CURVE_SET representation item was not drawn/);
   assert.match(notes,/1 placement uses a transformation other than an axis placement/);
+}
+// A shape an assembly places with MAPPED_ITEM is drawn there only, whether or not it is also a product of its own.
+for(const products of [true,false]){
+  const f=new StepModel(),part=f.shape([f.cube()]),top=f.shape(f.mapped(part,[5,0,0],[8,0,0]));
+  if(products){f.product(top,"assembly");f.product(part,"part");}
+  const r=SI.tessellate(f.text());
+  assert.equal(r.stats.solids,2);near(vol(r),2,1e-6,"two unit cubes");assert.deepEqual(r.bbox,[5,0,0,9,1,1]);
+}
+// A model of several products (a body and its marking, no assembly over them) keeps all of them on its component.
+{
+  const f=new StepModel();f.product(f.shape([f.cube(.5)]),"mark");f.product(f.shape([f.cube(2)]),"body");
+  const {project,doc}=placed(f.text(),{x:50,y:0});
+  const text=S.export(project,doc,{}),E=S.parse(text).entities,r=SI.tessellate(text);
+  const used=new Set([...E.values()].filter(e=>e.type==="NEXT_ASSEMBLY_USAGE_OCCURRENCE").map(e=>e.args[4].ref));
+  assert.equal([...E].filter(([id,e])=>e.type==="PRODUCT_DEFINITION"&&!used.has(id)).length,1,"only the board is a top product");
+  assert.deepEqual(r.bbox.map(v=>+v.toFixed(3)),[45,-5,0,55,5,3.51],"nothing lies at the file's origin");
+  near(vol(r),100*1.51+.125+8,1e-3,"board, body and marking");
 }
 // The byte cap bounds a real file, not the entity cap: a 23.6 MB board model holds 430,000 entities (55 bytes each).
 assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is not refused for its entity count");
