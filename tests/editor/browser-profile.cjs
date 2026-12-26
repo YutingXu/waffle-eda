@@ -43,6 +43,8 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(request.parent, check.id, move.text);
       assert.deepEqual(move.open, []);
       assert.match(move.text, /^move\n/);
+      // Sampling slows the workers down, so nobody samples them unasked.
+      assert.deepEqual([move.workers, (await readTrace(move.file, e => /^Profile/.test(e.name))).length], [[], 0], move.text);
     }
     { // Copper that lands is an edit of its own, and stands under the edit it was solved for, with the check it needs.
       await run("pour", () => {
@@ -163,7 +165,7 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
     const refused = [cli("smaple", "move"), cli(project, "move"), cli("sample", "mvoe")];
     assert.deepEqual(refused.map(r => r.status), [1, 1, 1]);
     assert.match(refused[0].stderr, /^No board "smaple": /); assert.match(refused[1].stderr, /^No board /); assert.match(refused[2].stderr, /^No action "mvoe": open, move, /);
-    const {status, stdout, stderr} = cli(path.join(project, "Project.waffle"), "open", "move", "delete", "undo", "drc", "repour", "save", "release", "--keep", keep);
+    const {status, stdout, stderr} = cli(path.join(project, "Project.waffle"), "open", "move", "delete", "undo", "drc", "repour", "save", "release", "--workers", "--keep", keep);
     assert.equal(status, 0, stdout + stderr);
     assert.deepEqual(stdout.match(/^# .*$/gm), ["open", "move", "delete", "undo", "drc", "repour", "save", "release"].map(name => "# " + name), stdout);
     assert.match(stdout, /\n {2}save \(save\), durable, /); assert.match(stdout, /\n *(build \(manufacturing\)|job release)/); assert.match(stdout, /\nworker of [\w.-]+\.js: /); assert.doesNotMatch(stdout, /still open/);

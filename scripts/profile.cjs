@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 "use strict";
-// What one action in the editor makes happen, what held the page, and what the workers did.
+// What one action in the editor makes happen, what held the page and, when asked, what the workers did.
 //   node scripts/profile.cjs BOARD ACTION... [--over MS] [--keep DIR] [--app DIR]        (--help says more)
 // In a browser test (docs/ci.md has a whole one), on any page with the editor:
 //   const p = await profiler(page), run = await p.run("move a part", fn, arg);     fn runs in the page
 //   await p.play("drag", () => page.mouse.move(9, 9))   the same for an action that Playwright performs
-//   run.text            the trace as a tree, the blocks and the workers: the message of an assertion
+//   run.text            the trace as a tree, the blocks and, from profiler(page, {workers: true}), the workers: the message of an assertion
 //   run.count("drc request")   how many spans of that owner, type and (when given) name; run.spans has them all
 //   run.blocks(100)     page tasks with more than 100 ms of processor time in the app's own code, so a busy machine
 //                       does not fail a test; each has the spans that filled it and its heaviest call path
@@ -19,6 +19,8 @@ ACTION   open, move, delete, undo, drc, repour, release, save, or the id of any 
   --over MS    list page tasks with more than MS of processor time in our code (20)
   --keep DIR   keep each action's Chrome trace with our spans added, for DevTools > Performance or Perfetto.
                Chrome writes the addresses of loaded files into it, and with them folder names: look before you share it.
+  --workers    also say what each worker did, and keep call paths in the Chrome trace. This makes the workers slower, so
+               times of worker requests, and of checks that wait for them, are not the user's: take those without it.
   --app DIR    profile the app folder of another build
 In the tree a line is "what (whose) xN, how it ended, time, held, steps, longest, counts":
   xN           N of the same kind that ended the same way, on one line
@@ -27,7 +29,7 @@ In the tree a line is "what (whose) xN, how it ended, time, held, steps, longest
   steps        how many turns that work took, when more than one each (the sum); longest: the longest single step
   lost, sent   and other counts are sums
 Needs Chrome or Chromium (CHROME=path) and playwright-core (NODE_PATH=scripts/ci/node_modules).`;
-const BUILT = ["sample", "dense"], QUIET = 400, MOST = 60000, SHOWN = 8, wanted = e => isTask(e) && e.dur >= 1000 || ["Profile", "ProfileChunk", "waffle.at"].includes(e.name);
+const BUILT = ["sample", "dense"], QUIET = 400, MOST = 60000, TASKS = ["devtools.timeline", "blink.user_timing", "toplevel"], SHOWN = 8, wanted = e => isTask(e) && e.dur >= 1000 || ["Profile", "ProfileChunk", "waffle.at"].includes(e.name);
 
 // ---- Chrome's trace -----------------------------------------------------------------------------
 // The processor samples of each thread: {pid, tid, nodes, samples: [[ts, µs, node id]]}.
@@ -42,6 +44,12 @@ function threads(events) {
     (data.cpuProfile?.samples || []).forEach((id, i) => { thread.at += data.timeDeltas[i]; thread.samples.push([thread.at, data.timeDeltas[i], id]); });
   }
   return [...streams.values()];
+}
+// The same from the page's own profiler.
+function ofPage({nodes, samples, timeDeltas, startTime: at}, {pid, tid}) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  for (const node of nodes) for (const id of node.children || []) byId.get(id).parent = node.id;
+  return {pid, tid, nodes: byId, samples: samples.map((id, i) => [at += timeDeltas[i], timeDeltas[i], id])};
 }
 // The app's own code: its files and the workers it starts from memory, without the recorder.
 const ours = ({url}) => /^blob:|\/\/127\.0\.0\.1|\/app\//.test(url) && !/\/(trace|performance-diagnostics)\.js$/.test(url);
@@ -105,7 +113,7 @@ async function addSpans(file, mark, spans) {
 // ---- One action ---------------------------------------------------------------------------------
 const label = s => [s.owner, s.type, s.name].filter(Boolean).join(" ");
 const some = (list, what, line) => [...list.slice(0, SHOWN).map(line), ...(list.length > SHOWN ? [`and ${list.length - SHOWN} more ${what}`] : [])];
-async function profiler(page, {keep, quiet = QUIET, most = MOST} = {}) {
+async function profiler(page, {keep, workers: all, quiet = QUIET, most = MOST} = {}) {
   await page.evaluate(() => {
     // Most workers start from memory. Such a worker is known by the file that asked for it.
     const from = globalThis.__profileWorkers = {}, make = URL.createObjectURL;
@@ -119,7 +127,11 @@ async function profiler(page, {keep, quiet = QUIET, most = MOST} = {}) {
   const cdp = await page.context().newCDPSession(page), kept = new Map();
   const run = (name, fn, arg) => play(name, () => page.evaluate(fn, arg));
   async function play(name, act) {
-    const stop = await startTrace(cdp);
+    // Chrome's trace samples the page and every worker or nothing, and a worker that is sampled answers its next requests
+    // much later. So the page is sampled by its own profiler, and the workers only when asked.
+    const stop = await startTrace(cdp, all ? undefined : TASKS);
+    if (!all) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.start"); }
+    const sampled = async () => all ? null : (await cdp.send("Profiler.stop")).profile;
     await page.evaluate(() => {
       globalThis.__profile = {lease: WaffleDiagnostics.startPerformance(), at: performance.now()};
       performance.mark("waffle.at", {startTime: __profile.at});
@@ -131,7 +143,7 @@ async function profiler(page, {keep, quiet = QUIET, most = MOST} = {}) {
     const done = await Promise.race([Promise.resolve().then(act).then(value => ({value}), failed), late]);
     clearTimeout(timer);
     if (done.error) {
-      const ended = Promise.allSettled([page.evaluate(() => __profile.lease.stop()), stop(null, () => false)]);
+      const ended = Promise.allSettled([page.evaluate(() => __profile.lease.stop()), sampled(), stop(null, () => false)]);
       await Promise.race([ended, new Promise(done => setTimeout(done, 5000).unref())]); // a page that crashed does not answer
       throw done.error;
     }
@@ -151,9 +163,9 @@ async function profiler(page, {keep, quiet = QUIET, most = MOST} = {}) {
     const word = name.replace(/\W+/g, "-"), nth = (kept.get(word) || 0) + 1, file = keep && path.join(keep, word + (nth > 1 ? "-" + nth : "") + ".trace.json.gz");
     kept.set(word, nth);
     if (file) { fs.mkdirSync(keep, {recursive: true}); fs.rmSync(file, {force: true}); }
-    const events = await stop(file, wanted) || await readTrace(file, wanted), at = events.find(e => e.name === "waffle.at");
+    const own = await sampled(), events = await stop(file, wanted) || await readTrace(file, wanted), at = events.find(e => e.name === "waffle.at");
     if (!at) throw Error("Chrome's trace has no mark of the action's start.");
-    const mark = {pid: at.pid, tid: at.tid, ts: at.ts, at: got.at}, streams = threads(events), isPage = t => t.pid === mark.pid && t.tid === mark.tid;
+    const mark = {pid: at.pid, tid: at.tid, ts: at.ts, at: got.at}, streams = own ? [ofPage(own, at)] : threads(events), isPage = t => t.pid === mark.pid && t.tid === mark.tid;
     if (file) await addSpans(file, mark, got.spans);
     const from = t => [...t.nodes.values()].map(n => got.from[n.callFrame.url]).find(Boolean) || "";
     const blocks = tasks(events, mark, streams.find(isPage) || {nodes: new Map(), samples: []}, got.spans).sort((a, b) => b.cpu - a.cpu);
@@ -244,13 +256,13 @@ async function editor(board, {app} = {}) {
 }
 async function main(args) {
   const {values, positionals: [board, ...actions]} = require("node:util").parseArgs({args, allowPositionals: true, options: {
-    help: {type: "boolean", short: "h"}, over: {type: "string", default: "20"}, keep: {type: "string"}, app: {type: "string"}}});
+    help: {type: "boolean", short: "h"}, over: {type: "string", default: "20"}, keep: {type: "string"}, app: {type: "string"}, workers: {type: "boolean"}}});
   if (values.help || !actions.length) { console.log(HELP); return values.help ? 0 : 2; }
   const {page, errors, open, close} = await editor(board, values);
   try {
     const wrong = await page.evaluate(ids => ids.filter(id => !WaffleKeymap.command(id) && !WaffleLazy.diagnosticAction(id)), actions.filter(a => a !== "open" && !ACTIONS[a]));
     if (wrong.length) throw Error(`No action "${wrong.join('", "')}": open, ${Object.keys(ACTIONS).join(", ")}, undo, drc, repour, save, or the id of an editor command.`);
-    const p = await profiler(page, {keep: values.keep}), opened = await p.play("open", open);
+    const p = await profiler(page, values), opened = await p.play("open", open);
     for (const action of actions) {
       const run = action === "open" ? opened : await p.run(action, ACTIONS[action] || (id => WaffleNavHost.act(id)), action);
       console.log("# " + run.say(+values.over) + (run !== opened && opened.open.length ? "\nopening was not over before this: some of it can be here" : "") + (run.file ? "\nkept in " + run.file : "") + "\n");

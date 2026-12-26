@@ -359,7 +359,7 @@ The notebook probes check four on-screen formula results after paste and fill. T
 
 ### Profiling one action
 
-`scripts/profile.cjs` runs actions in the real editor in headless Chrome. For each it prints what the action made happen as a tree, the page tasks that took long with the call path that held them, and what each worker did.
+`scripts/profile.cjs` runs actions in the real editor in headless Chrome. For each it prints what the action made happen as a tree, and the page tasks that took long with the call path that held them. With `--workers` it also says what each worker did.
 
 ```sh
 export NODE_PATH="$PWD/scripts/ci/node_modules"
@@ -368,7 +368,9 @@ node scripts/profile.cjs dense move repour --over 50 --keep out/
 node scripts/profile.cjs path/to/Project.waffle release save
 ```
 
-A project folder is copied first. `--keep` also writes Chrome's own trace with our spans added, for DevTools or Perfetto. Chrome puts the addresses of loaded files in it, so look before you share it. Run with `--help` for the other actions and options.
+`--workers` makes the workers slower, often several times, so in such a run the times of worker requests, and of checks that wait for them, are not the user's: take those from a run without it.
+
+A project folder is copied first. `--keep` also writes Chrome's own trace with our spans added, for DevTools or Perfetto; it has call paths only with `--workers`. Chrome puts the addresses of loaded files in it, so look before you share it. Run with `--help` for the other actions and options.
 
 A browser test uses the same profiler and can count instead of timing. This is a whole one, in `tests/editor/`:
 
@@ -407,7 +409,7 @@ A line of the tree says what ran, whose it is, how it ended and how long it took
 
 An action is over when no work is open and no check waits for its delay, and it has stayed so for 0.4 s. After 60 s the text names what is still open, also when that is the action itself. An action that fails throws its error. `blocks(ms)` counts processor time in the app's own code, so waiting for a busy machine does not count.
 
-The tree is `WaffleTrace.tree()` of the recording described below. Work stands under the command, edit or check that asked for it. JavaScript cannot follow that through a promise, so work that starts after one can stand by itself. Inside a worker there are call paths but no spans.
+The tree is `WaffleTrace.tree()` of the recording described below. Work stands under the command, edit or check that asked for it. JavaScript cannot follow that through a promise, so work that starts after one can stand by itself. Inside a worker there are no spans, and call paths only with `--workers`.
 
 ### Recording component performance
 
