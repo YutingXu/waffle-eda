@@ -94,9 +94,9 @@ globalThis.__uiProbes = (() => {
     }
     obs.disconnect();
     log(events.length === 0, "the four animation choices never reapply the window palette", events);
-    const toggle = '.wl-step[data-step="motion"] .wl-preview button', inspector = sp.querySelector(".wl-motion-stage .wl-mock-side");
-    await visit(toggle); const closed = inspector.hidden;
-    await visit(toggle); log(closed && !inspector.hidden, "the preview opens and closes the miniature Properties panel");
+    const toggle = '.wl-step[data-step="motion"] .wl-preview summary', section = sp.querySelector(".wl-motion-stage .wl-mock-section");
+    await visit(toggle); const closed = await until(3000, () => !section.open);
+    await visit(toggle); log(closed && await until(3000, () => section.open), "the preview closes and opens the section of the miniature Properties panel");
     await visit(".wl-finish button");
     log(sp.open && !sp.querySelector(".wl-panel") && host().isStarter(), "finishing setup stays on the home screen");
   }
@@ -376,8 +376,10 @@ globalThis.__uiProbes = (() => {
     const closeBtn = [...d.querySelectorAll(".ui-dialog-actions button")].find(b => b.textContent.trim() === "Close");
     await clickEl(closeBtn);
     await until(1500, () => !d.isConnected || !d.open);
-    // Closed dialogs (those kept in the DOM) take no space and no clicks.
-    const stillShown = [...document.querySelectorAll("dialog:not([open])")].filter(x => getComputedStyle(x).display !== "none").map(x => x.className || x.id);
+    // Closed dialogs (those kept in the DOM) take no space and no clicks, once they have faded out.
+    const shownClosed = () => [...document.querySelectorAll("dialog:not([open])")].filter(x => getComputedStyle(x).display !== "none").map(x => x.className || x.id);
+    await until(1500, () => !shownClosed().length);
+    const stillShown = shownClosed();
     await mouse(...at);
     const pd = lastSeen("pointerdown");
     const target = topAt(...at);
@@ -406,6 +408,7 @@ globalThis.__uiProbes = (() => {
       return {pos: getComputedStyle(f).position, scrolls: d.scrollHeight > d.clientHeight + 10, gap: Math.round((dr.bottom - bs - fr.bottom) * 10) / 10,
         okOnTop: topAt(x, y) === ok || ok.contains(topAt(x, y)), inside: fr.top >= dr.top && fr.bottom <= dr.bottom + 0.5};
     };
+    await until(1500, () => !d.getAnimations({subtree: true}).some(a => a.playState === "running")); // it grows as it opens
     d.scrollTop = 0; await wait(80); const top = check();
     d.scrollTop = d.scrollHeight / 2; await wait(80); const mid = check();
     await shot("sticky-footer-scrolled");
@@ -445,7 +448,16 @@ globalThis.__uiProbes = (() => {
       // The panel's own × (a floating or lone panel), or its dock tab's × when the Filter panel shares a
       // tab group (dock.css hides a heading that holds only the title and the close button there).
       const closeBtn = () => [document.querySelector(".query-close"), document.querySelector('.dock-tab-wrap.is-active > .dock-tab-close[data-dock-close="filter"]')].find(visible);
-      if (!closeBtn()) {act("query-panel"); await until(3000, closeBtn);}
+      // A dock tab shows its × while the pointer is on it.
+      const tab = () => [document.querySelector('[data-dock-tab="filter"]')].find(visible);
+      let nudge = 0;
+      const shown = async () => {
+        if (!closeBtn() && tab()) {const [x, y] = center(tab()); await mouse(x + ++nudge % 3, y, {kind:"move"}); await wait(60);}
+        // While the panel docks, its own × shows for a moment.
+        if (closeBtn()) await wait(200);
+        return closeBtn();
+      };
+      if (!await shown()) {if (!tab()) act("query-panel"); await until(3000, shown);}
       const b = closeBtn();
       if (!b) {out[theme] = {error: "Filter panel close button not shown"}; continue;}
       await until(600, () => +getComputedStyle(b).opacity === 1);
@@ -751,7 +763,8 @@ globalThis.__uiProbes = (() => {
   async function camera() {
     await toKind("pcb"); await cleanup(); await fitView();
     const h = host(), c = h.canvas(), r = rect(c), cam = () => h.view().camera(), out = {};
-    if (!globalThis.WaffleCamera) await globalThis.WaffleLazy.need("WaffleCamera");
+    // The first touch loads touch precision, and waits for it.
+    await globalThis.WaffleLazy.need(["WaffleCamera", "WaffleTouchPrecision"]);
     globalThis.WaffleCamera.setPref("camera.animate", false);
     const x = r.left + r.width * .45, y = r.top + r.height * .5;
     // Right-drag pans; no page or native menu.
@@ -785,12 +798,13 @@ globalThis.__uiProbes = (() => {
     const url = location.href, far = cam().cx;
     await post("other", {x, y, button: 3}); await wait(250); const back = cam().cx;
     await post("other", {x, y, button: 4}); await wait(250);
-    out.thumbButtons = {ok: Math.abs(back - f.cx) < 1e-6 && Math.abs(cam().cx - far) < 1e-6 && location.href === url, back: Math.abs(back - f.cx) < 1e-6, forward: Math.abs(cam().cx - far) < 1e-6, url: location.href === url,
+    const thumbs = {ok: Math.abs(back - f.cx) < 1e-6 && Math.abs(cam().cx - far) < 1e-6 && location.href === url, back: Math.abs(back - f.cx) < 1e-6, forward: Math.abs(cam().cx - far) < 1e-6, url: location.href === url,
       event: lastSeen("pointerdown") && {button: lastSeen("pointerdown").button, trusted: lastSeen("pointerdown").trusted}};
     globalThis.WaffleCamera.setPref("camera.animate", true);
     touchCamera(c,h.view());gridFrames();
     const bad = Object.entries(out).filter(([, v]) => !v.ok);
-    log(!bad.length, "Mouse: right-drag pans, a still right click opens the menu, side wheel pans, Altium wheel preset, thumb buttons step the view history", out);
+    log(!bad.length, "Mouse: right-drag pans, a still right click opens the menu, side wheel pans, Altium wheel preset", out);
+    log(thumbs.ok, "Mouse thumb buttons step the view history", thumbs);
   }
   async function view3DControls() {
     await toKind("pcb"); await cleanup();
@@ -945,7 +959,7 @@ globalThis.__uiProbes = (() => {
     }finally{await h.replaceProject(previous,{force:true,dirty:false});h.selectDocument(previousId);}
   }
   // Right-click on every kind of surface: the Projects panel and tabs open the app's
-  // project or document menu; everything else opens no menu at all. WebKit's own menu (Reload, Back,
+  // project or document menu, the bars their own, and everything else no menu at all. WebKit's own menu (Reload, Back,
   // Inspect…) never shows. Then Close project from the panel: Cancel keeps unsaved edits, Don't Save
   // returns to Home with an empty workspace, and the demo comes back for the next probes.
   async function surfaces() {
@@ -959,8 +973,8 @@ globalThis.__uiProbes = (() => {
       ["empty left pane", app("#navigator"), "project", el => {const r = rect(el); return [r.left + r.width / 2, r.bottom - 12];}],
       ["document row", app("#documents [data-doc]"), "document"], ["document tab", app("#document-tabs [data-tab]"), "tab"],
       ["app icon", app(".appbar .brand"), null], ["search", app(".nav-command-centre"), null], ["quick access", app(".quick-access .command-link"), null],
-      ["status bar", app("#status") || app(".statusbar"), null], ["panel heading", app("#properties .pane-heading"), null],
-      ["Properties panel", app("#inspector"), null], ["active bar", app("#tools"), null, el => {const r = rect(el), y = r.top + r.height / 2; for (let x = r.right - 2; x > r.left; x -= 2) {const t = document.elementFromPoint(x, y); if (t && el.contains(t) && !t.closest(".tool")) return [x, y];} return center(el);}], ["layer tabs", app("#layer-tabs") || app(".layer-bar"), null]
+      ["status bar", app("#status") || app(".statusbar"), "own"], ["panel heading", app("#properties .pane-heading"), null],
+      ["Properties panel", app("#inspector"), null], ["active bar", app("#tools"), "own", el => {const r = rect(el), y = r.top + r.height / 2; for (let x = r.right - 2; x > r.left; x -= 2) {const t = document.elementFromPoint(x, y); if (t && el.contains(t) && !t.closest(".tool")) return [x, y];} return center(el);}], ["layer tabs", app("#layer-tabs") || app(".layer-bar"), "own"]
     ];
     const results = [];
     for (const [name, target, menu, where] of spots) {
@@ -975,7 +989,7 @@ globalThis.__uiProbes = (() => {
       const want = menu === "project" ? ["Validate project", "Add existing to project…", "Save project as…", "Close project", "Project options…"]
         : menu === "document" ? ["Open document", "Rename document…", "Save project"]
         : menu === "tab" ? ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all", "Close saved documents", "Open document", "Rename document…"] : [];
-      const ok = !native.length && (menu ? want.every(w => entries.some(e => e.startsWith(w))) : !m);
+      const ok = !native.length && (menu ? !!m && want.every(w => entries.some(e => e.startsWith(w))) : !m);
       results.push({name, ok, native, entries: entries.length, missing: want.filter(w => !entries.some(e => e.startsWith(w)))});
       if (m) {await key("Escape"); await until(800, () => !document.body.contains(m));}
     }
@@ -1463,15 +1477,23 @@ globalThis.__uiProbes = (() => {
           label:el.tagName === "HR" ? "-" : el.textContent.trim(), checked:el.getAttribute("aria-checked"), role:el.getAttribute("role"),
           x:el.firstElementChild ? rect(el.firstElementChild).left - rect(el).left : null
         }));
-        const overflow = entries.slice(0,hidden.length + 1).map(r => r.label);
         const labels = entries.filter(r => r.role);
         const checked = labels.filter(r => r.checked === "true").map(r => r.label);
-        log(JSON.stringify(overflow) === JSON.stringify([...hidden,"-"]) && checked.includes("Nets") &&
+        const listedAll = tabs().every(t => labels.some(r => r.label === t.textContent.trim()));
+        log(listedAll && checked.includes("Nets") &&
           labels.some(r => r.checked === "false") && new Set(labels.map(r => r.x)).size === 1 && Number.isInteger(rect(menu).left) && Number.isInteger(rect(menu).width),
-          "the dock menu starts with the hidden tabs and aligns checked and unchecked labels (" + tag + ")", entries);
+          "the dock menu lists every panel and aligns checked and unchecked labels (" + tag + ")", entries);
         await shot("dock-menu-" + tag);
         await key("Escape");
         await until(800, () => !visible(menu));
+        const counted = strip().querySelector(".dock-tab-hidden-button");
+        await clickEl(counted);
+        const list = await until(2000, () => visible(ctxMenu()) && ctxMenu());
+        const listed = list ? [...list.querySelectorAll(":scope > [role^=menuitem]")].map(el => el.textContent.trim()) : [];
+        log(JSON.stringify(listed) === JSON.stringify(hidden) && counted.textContent.trim() === String(hidden.length),
+          "the counted button lists the tabs with no room (" + tag + ")", {listed,hidden,count:counted.textContent});
+        await key("Escape");
+        await until(800, () => !visible(list));
       }
     } finally {
       await cleanup();
