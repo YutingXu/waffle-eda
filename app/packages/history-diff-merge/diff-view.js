@@ -1800,6 +1800,7 @@ globalThis.WaffleDiffView = (() => {
       const when = base.ts ? new Date(base.ts).toTimeString().slice(0, 5) : "";
       const label = (base.reason === "saved" ? tx("Last save") : tx("As opened")) + (when ? " · " + when : "");
       const snapshot = await readSpec({type:"snapshot", id:base.id, slot:base.slot, label}, null, null, active);
+      host.putMoveBack?.();
       return await start(snapshot, working, {active});
     } catch (e) { if (active()) say(T("diff.view.read_failed", {error: e.message})); return null; }
   }

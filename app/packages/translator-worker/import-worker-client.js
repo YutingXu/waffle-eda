@@ -164,6 +164,8 @@ globalThis.WaffleImport = (() => {
   }
   const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
+  // The editor, when the model is the project open in it.
+  const editorOf = model => { const host = globalThis.WaffleNavHost; return host?.project?.() === model ? host : null; };
   // What a writer needs from the open project besides the model: retained source records, notebook drawings. Only the
   // page can read them.
   async function exportOptions(id, model, options) {
@@ -172,8 +174,7 @@ globalThis.WaffleImport = (() => {
         throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
       options = {...options, odbEnabled:true};
     }
-    const host = globalThis.WaffleNavHost;
-    const folder = host?.project?.() === model ? host.folderProject?.() : null;
+    const folder = editorOf(model)?.folderProject?.();
     // The notebook projection and retained source records are both keyed by document ID.
     const ref = options.documentId ?? options.document_id;
     if (ref != null && model.documents) {
@@ -196,10 +197,10 @@ globalThis.WaffleImport = (() => {
     }
     const film = id === "gerber" || id === "fabrication" || id === "odb" || id === "ipc356";
     if (film || ["altium","altium-source-copy","kicad","eagle","easyeda"].includes(id)) {
-      if(folder && host.project()===model){
+      if(folder && editorOf(model)){
         await folder.ensureImportReports?.();
         options.signal?.throwIfAborted();
-        if(folder!==host.folderProject() || host.project()!==model)throw Error("The project changed during export.");
+        if(folder!==editorOf(model)?.folderProject())throw Error("The project changed during export.");
         options={...options,provenance:globalThis.WaffleImportReports?.provenance() || []};
       }
       const source = exportSource(options.provenance);
@@ -219,8 +220,11 @@ globalThis.WaffleImport = (() => {
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
     if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
-    return translatedRequest("export", () => [{operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
-      model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, []], options);
+    return translatedRequest("export", () => {
+      editorOf(model)?.putMoveBack?.();
+      return [{operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
+        model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, []];
+    }, options);
   }
 
   // Source verification and the Altium folder chooser need individual records before a

@@ -524,14 +524,12 @@ globalThis.WafflePinSwap = (() => {
   const el = (t, x, c) => WaffleNavCommon.el(t, x, c);
   function needECO() { return globalThis.WaffleECO ? Promise.resolve() : globalThis.WaffleLazy?.need?.("WaffleECO") || Promise.resolve(); }
   function board() { const d = host.doc(); return d?.kind === "pcb" ? d : null; }
-  // The part pad under a client point of the active pane.
-  function padAt(e) {
+  // The part pad under a board point.
+  function padAt(w) {
     const d = board(); if (!d) return null;
-    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas) return null;
-    const r = pane.canvas.getBoundingClientRect(), w = pane.view.screenToWorld([e.clientX - r.left, e.clientY - r.top]), defs = host.defs();
-    const slack = 4 / (pane.view.scale?.() || 1);
+    const view = host.view(), defs = host.defs(), slack = 4 / (view.scale?.() || 1);
     let best = null, bd = Infinity;
-    const cand = pane.view.query ? pane.view.query(d, defs, [w[0] - 3, w[1] - 3, w[0] + 3, w[1] + 3]) : d.items;
+    const cand = view.query ? view.query(d, defs, [w[0] - 3, w[1] - 3, w[0] + 3, w[1] + 3]) : d.items;
     for (const i of cand) {
       if (i.kind !== "part") continue;
       const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, undefined, i); if (!def?.footprint) continue;
@@ -559,7 +557,7 @@ globalThis.WafflePinSwap = (() => {
     host.info(what + (describe(res) ? " · " + describe(res) : ""));
     return res;
   }
-  const mode = {name: "swap", mode: true, edits: true, live: () => !!tool, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
+  const mode = {name: "swap", mode: true, edits: true, live: () => !!tool, press, move, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
   function startTool(kind) {
     if (!board()) { host.info("Open a PCB layout to swap pins or gates."); return; }
     if (host.addLiveTool?.(mode) === false) return;
@@ -586,12 +584,11 @@ globalThis.WafflePinSwap = (() => {
     if (u) for (const g of info(def).gateGroups) if (g.includes(u)) for (const v of g) if (v !== u) for (const [x, y] of gatePairs(def, u, v)) if (x === a.number) out.add(y);
     return out;
   }
-  function onDown(e) {
-    if (!tool || e.button !== 0) { if (tool && e.button === 2) { e.preventDefault(); e.stopPropagation(); stopTool("Swap ended."); } return; }
-    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas || host.panHeld?.()) return;
-    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-    pane.canvas.focus?.({preventScroll: true}); // Escape comes from there, not from a field used meanwhile
-    const hit = padAt(e);
+  function press(w) {
+    pick(padAt(w));
+    return true;
+  }
+  function pick(hit) {
     if (!hit) { host.info("Click a pad of a component."); return; }
     if (!tool.first) {
       const c = candidates(hit);
@@ -602,9 +599,8 @@ globalThis.WafflePinSwap = (() => {
     if (r.error) { host.info(r.error); return; }
     needECO().then(() => { commit([r.plan], "Swapped " + r.plan.label, cmd); if (tool) { tool.first = null; host.redraw(); } }, err => host.info(err.message));
   }
-  function onMove(e) {
-    if (!tool) return;
-    const h = padAt(e);
+  function move(w) {
+    const h = padAt(w);
     if ((h?.number || "") + (h?.part.id || "") !== (tool.hover?.number || "") + (tool.hover?.part.id || "")) { tool.hover = h; host.redraw(); }
   }
   function ring(ctx, at, r, color, px, dash) {
@@ -753,10 +749,6 @@ globalThis.WafflePinSwap = (() => {
     host.addRenderer(d => (tool || proposal) && d.kind === "pcb" ? {overlay} : null);
     host.on?.("document", () => { stopTool(); });
     host.on?.("tool", t => { if (t !== "select") stopTool(); });
-    if (typeof window === "undefined") return;
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("pointermove", onMove, true);
-    window.addEventListener("contextmenu", e => { if (tool) { e.preventDefault(); e.stopPropagation(); } }, true);
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

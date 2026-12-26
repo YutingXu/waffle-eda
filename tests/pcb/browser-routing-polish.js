@@ -151,7 +151,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
       await page.locator("#doc-name").filter({hasText: "Sensor board"}).waitFor();
       await page.evaluate(async theme => {
-        await WaffleLazy.need(["WaffleLength", "WafflePrefs", "WaffleCamera"]);
+        await WaffleLazy.need(["WaffleLengthUI", "WafflePrefs", "WaffleCamera"]);
         const h = WaffleNavHost, project = h.project();
         h.selectDocument(project.documents.find(d => d.kind === "pcb").id);
         const board = h.doc();

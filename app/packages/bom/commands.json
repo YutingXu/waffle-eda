@@ -1,0 +1,8 @@
+{
+  "commands": [
+    {"command": "bom", "title": "Bill of materials…", "category": "Reports", "order": 3830}
+  ],
+  "keybindings": [
+    {"command": "bom", "key": "R B", "label": "Bill of materials", "order": 2070}
+  ]
+}

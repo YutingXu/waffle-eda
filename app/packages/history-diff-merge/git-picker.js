@@ -149,6 +149,7 @@ globalThis.WaffleGit = (() => {
     const check = () => { if (!current()) throw Error("The active project changed. Open revision review again."); };
     check();
     if (s.type === "working") {
+      host.putMoveBack?.();
       const project = await host.requireProjectClosure({purpose: "comparison"});
       check();
       return {project, label: "Working design", working: true, spec: s};

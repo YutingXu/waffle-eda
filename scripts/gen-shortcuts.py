@@ -46,6 +46,7 @@ function note(source, registration) {
   });
 }
 LOAD(APP + "/shell/prefs-theme-i18n/theme.js");
+LOAD(APP + "/shell/commands-keymap/command-rows.js");
 LOAD(APP + "/shell/commands-keymap/keymap.js");
 K = globalThis.WaffleKeymap;
 note("shell/commands-keymap/keymap.js", "builtin");

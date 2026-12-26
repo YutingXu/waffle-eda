@@ -1,0 +1,9 @@
+{
+  "commands": [
+    {"command": "eco", "title": "Update PCB document (ECO)…", "category": "Project", "short": "Update PCB", "order": 3550},
+    {"command": "eco-reverse", "title": "Update schematics from PCB…", "category": "Project", "short": "Update schematics"}
+  ],
+  "keybindings": [
+    {"command": "eco", "key": "D U", "label": "Update PCB document", "shared": "tools", "order": 690}
+  ]
+}

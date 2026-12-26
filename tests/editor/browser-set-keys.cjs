@@ -105,9 +105,9 @@ const NO_ENTRY = ["rotate"];
 
     // With an object in hand.
     const hold = async (kind, key, id, check) => { await open(kind, "kicad"); await page.keyboard.press("m"); await wait(); const at = on(kind); await click(at); await to(at.map(v => v + 4), 4); await see(); const s = await press(key, id, "a held part on a " + kind, check); await leave(); return s; };
-    const held = tool("move-object");
-    for (const row of [["r", "rotate-ccw", held], ["Shift+R", "rotate-cw", held], ["l", "flip-side", says(/Flipped/)], ["f", "flip-side", says(/Flipped/)], ["e", "move-properties", says(/Place it first/)], ["u", "", held], ["b", "", held], ["+", "layer-next", held], ["End", "escape-done", tool("select")]]) await hold("pcb", ...row);
-    for (const row of [["r", "rotate-ccw", held], ["x", "mirror-x", held], ["e", "move-properties", s => s.field && /Properties of R1/.test(s.status)], ["l", "", held], ["p", "", held], ["End", "escape-done", tool("select")]]) await hold("schematic", ...row);
+    const held = tool("move-object"), properties = s => s.field && /Properties of R1/.test(s.status);
+    for (const row of [["r", "rotate-ccw", held], ["Shift+R", "rotate-cw", held], ["l", "flip-side", says(/flipped to the bottom/)], ["f", "flip-side", says(/flipped to the bottom/)], ["e", "move-properties", properties], ["u", "", held], ["b", "", held], ["+", "layer-next", held], ["End", "escape-done", tool("select")]]) await hold("pcb", ...row);
+    for (const row of [["r", "rotate-ccw", held], ["x", "mirror-x", held], ["e", "move-properties", properties], ["l", "", held], ["p", "", held], ["End", "escape-done", tool("select")]]) await hold("schematic", ...row);
 
     // The arrows with Ctrl take what is held ten grid steps on, and one selected part one step.
     for (const kind of ["schematic", "pcb"]) for (const [arrow, id, axis, sign] of [["Right", "cursor-right-10", 0, 1], ["Up", "cursor-up-10", 1, -1]]) {

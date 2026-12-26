@@ -208,6 +208,11 @@ HTML view type: extension text is always shown as text.
 - `contributes.settings` declares typed settings that the user edits in the manager. Read them with `api.settings.get()`.
 - `api.storage` is per-extension JSON storage of up to 256 KB. Never ask users to put API keys in the project. Keep them in `api.storage`, as the AI Assistant does.
 - `contributes.keybindings` default keys must use Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them. Where the key set already uses the key, its command runs, and the extension's status and **Keyboard shortcuts** name the clash.
+- A command in `contributes.commands` can state what the editor checks before a key, a menu row, a button or the palette starts it. An extension with a value that is not listed is not installed.
+  - `edits`: what the command changes at once, so that a route or a move in the hand ends first. One of `selection`, `turn`, `document` (most commands that edit) and `setting`. Leave it out when the command only reads, or asks something before it edits.
+  - `needs`: what must be selected, for example `some`, `several`, `part`, `parts` or `net`. Otherwise the editor says what to select and does not start the command.
+  - `reach`: where its keys work besides the drawing: `lists` (the default), `tools`, `views`, `fields` or `dialogs`, each with those before it. `drawing` keeps them to the drawing.
+  - `repeatable`: `true` when a held key repeats it.
 
 ## 6. Ship it
 

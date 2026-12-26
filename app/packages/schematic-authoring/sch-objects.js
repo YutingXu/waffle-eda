@@ -1226,6 +1226,10 @@ globalThis.WaffleSchObjects = (() => {
   }
   const click = p => T()?.click(p), preview = p => T()?.preview(p) ?? null, finish = () => T()?.finish() ?? false;
   const cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
+  // The shape being drawn, and a click of its tool (editor.js liveTools).
+  const live = h => ({name:"shape", tool:"sch-place", again:"Click to start another, or Escape to select.", live:() => h.tool() === "sch-place" && !!floating()?.points.length,
+    enter:p => {Promise.resolve(click(p)).catch(e => h.info(e.message));}, back() {floating().points.pop(); h.redraw();}, finish,
+    cancel() {floating().points = []; h.redraw(); return "The unfinished shape was discarded.";}});
   const descend = (symbol, entry, c) => command("sch-hierarchy-down", c, {symbol, entry}).catch(e=>c.info(e.message));
   const toolHost = {el, button, descend, grid:GRID};
   const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry", "directive", "label", "netlabel"].includes(i?.kind);
@@ -1284,7 +1288,7 @@ globalThis.WaffleSchObjects = (() => {
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
-    fitSymbol, syncEntries, handles, command, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
+    fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
@@ -1322,5 +1326,6 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
       ["sch-sheet-template", "Design", "Sheet templates and title block"]
     ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits, needs});
   } catch {}
+  N?.ready(h => h.addLiveTool(WaffleSchObjects.live(h)));
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

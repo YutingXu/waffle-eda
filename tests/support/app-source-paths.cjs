@@ -65,7 +65,7 @@ function walk(root) {
         visit(full);
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (!entry.isFile() || entry.name === "commands.json") continue; // each owner of commands has one: name it by its path
       const relative = path.relative(root, full).split(path.sep).join("/");
       if (found.has(entry.name) || collisions.has(entry.name)) {
         collisions.add(entry.name);
