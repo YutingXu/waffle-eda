@@ -93,11 +93,6 @@ globalThis.WaffleCanvasInput = (() => {
     surfaces.set(pane.canvas,pane);
     return ()=>{globalThis.WaffleCamera?.stopWheel?.(pane.view);pane.input.dispose?.();surfaces.delete(pane.canvas);};
   }
-  function documentHit(doc,point,scale) {
-    const editor=doc?.kind==="drawing"?globalThis.WaffleDrawingUI:doc?.kind==="panel"?globalThis.WafflePanelUI:
-      globalThis.WaffleStackup?.isPlanning?.()?globalThis.WafflePCBDrawUI:null;
-    return editor?.inputAt?.(point,scale);
-  }
   function library(canvas,stage,options={}) {
     const pane={canvas,view:stage.view}, origin=stage.O;
     const palette=()=>canvas.closest("dialog[open]")?.paletteSurface;
@@ -216,8 +211,8 @@ globalThis.WaffleCanvasInput = (() => {
       if (s.grip) return true;
       if (!item || !active(s)) return false;
       if (s.pane.input) return !!s.pane.input.selected?.(item);
-      // A drawing or panel object: selected when it is that document's own current pick.
-      if (s.hit.pick) return !!s.hit.grip || documentHit(s.hit.doc,null,s.pane.view.scale?.())?.item?.id===item.id;
+      // What a tool keeps of its own (a drawing, a panel, Board Planning): selected when it is that tool's current pick.
+      if (s.hit.pick) return s.hit.grip===true || host(s).toolAt?.(null,s.pane.view.scale?.())?.item?.id===item.id;
       const ids=new Set(host(s).selection?.()||[]);
       if (!ids.size) return false;
       if (ids.has(item.id)) return true;
@@ -302,7 +297,7 @@ globalThis.WaffleCanvasInput = (() => {
       s.hit=host(s).hit(s.pane.canvas,e.clientX,e.clientY); s.offset=null; s.grip=false;
       s.startWorld=s.hit?.point || world(s,s.start);
       if(!s.pane.input && active(s)){
-        const local=documentHit(s.hit?.doc,s.startWorld,s.pane.view.scale?.());
+        const local=host(s).toolAt?.(s.startWorld,s.pane.view.scale?.());
         if(local){s.hit={...s.hit,...local};s.tool=local.tool||s.tool;}
       }
       if(e.pointerType==="touch" && active(s)){
@@ -656,6 +651,6 @@ globalThis.WaffleCanvasInput = (() => {
     const traced=(e,pane)=>{const taken=handle(e,pane);globalThis.__waffleInputTrace?.(e,taken,pane);return taken;};
     return {handle:traced,clear,prune,stopMotion,needsTouchPrecision};
   }
-  return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, documentHit, cancelSketch, setSketchActive:(c,on)=>arm(sketches,c,on),setToolActive:(c,on)=>arm(tools,c,on),
+  return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, cancelSketch, setSketchActive:(c,on)=>arm(sketches,c,on),setToolActive:(c,on)=>arm(tools,c,on),
     ignoreSnap:()=>!!touchEvent?.altKey, surface:c=>surfaces.get(c), stopMotion:v=>coasting.get(v)?.(), isReplay:e=>replayed.has(e), isGrip:e=>grips.has(e), setModifiers, modifiers:()=>({...keys})};
 })();
