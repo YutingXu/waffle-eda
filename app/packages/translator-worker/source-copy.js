@@ -1456,7 +1456,7 @@ globalThis.WaffleSourceCopy = (() => {
           if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");
           if(refill.stale.length)diagnostics.push("Altium’s stored pour fill is retained where it could not be written ("+refill.stale.join("; ")+"). Repour in Altium after opening the copy.");
           diagnostics.push("Altium’s connectivity cache and violation records are retained. Rerun DRC in Altium after opening the copy.");
-        }
+        }else diagnostics.push(...WaffleSchPatch.checkCase(activeDoc,[...(project?.library||[]),...base.defs.values(),...activeLib],beforeDoc,project));
       }
       if(activeDoc.kind==="pcb")diagnostics.push("Waffle’s active rule overrides stay in the project. The copy retains the original Altium rule records.");
       const name=fileName.replace(/\.[^.]+$/,"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-")+"-edited."+ext;

@@ -82,8 +82,11 @@ globalThis.WaffleImportLink=(()=>{
         if(i.schSource)i.schSource={...i.schSource,spelling:{...i.schSource.spelling,[name]:next}};
       }
     }
+    // Sheets left alone keep their spelling, so the new ones follow them even where the board has another.
+    const against=[...chosen].filter(([k,n])=>board.has(k)&&!board.get(k).has(n));
     const say=(text,list)=>list.length?[text+" · "+list.sort().slice(0,20).join("; ")+(list.length>20?"; and "+(list.length-20)+" more":"")+"."]:[];
     return [...say("Altium joins net names that differ only in letter case, so each has one spelling here",[...chosen].map(([k,n])=>[...spelled.get(k)].join(", ")+" → "+n)),
+      ...say("Sheets already in the project keep their spelling of these net names, which is not the board's",against.map(([k,n])=>n+" (board: "+[...board.get(k)][0]+")")),
       ...say("Net names that differ only in letter case stay apart, as the board or a sheet already in the project has them as separate nets",apart)];
   }
   const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();

@@ -353,6 +353,9 @@ function recorder() {
   assert.deepEqual(scale({ISNOTACCESIBLE:"T"}), [6.35, 6.35], "an entry from an earlier version of Waffle");
   for (const more of [{}, {TEXTSTYLE:"Full"}, {ISNOTACCESIBLE:"T", TEXTSTYLE:"Full"}]) assert.deepEqual(scale(more), [5.207, 5.207]);
 
+  const written = WaffleSCH.read("W.SchDoc", new Map([["fileheader", stream([{RECORD:31}, {RECORD:15, "LOCATION.X":300, "LOCATION.Y":600, XSIZE:100, YSIZE:100}, {RECORD:16, OWNERINDEX:1, DISTANCEFROMTOP:2, DISTANCEFROMTOP_FRAC1:500000, ISNOTACCESIBLE:"T", NAME:"E"}])]]), null);
+  near(written.documents[0].items[0].entries[0].offset, 6.35, "Waffle never wrote a binary sheet");
+
   // Each count of points is checked by itself.
   for (const [a, b] of [[-2e7, 2e7], [-1e300, 1e300], [2, 9e5], [9e5, 0]])
     assert.throws(() => WaffleSCH.read("C.SchDoc", null, ascii(r => r({RECORD:27, LOCATIONCOUNT:a, EXTRALOCATIONCOUNT:b, X1:1, Y1:1, X2:9, Y2:1}))), /Invalid schematic point count/);
@@ -370,6 +373,11 @@ function recorder() {
   const damaged = WaffleSCH.read("B.SchDoc", new Map([["fileheader", stream(main)], ["additional", Buffer.from([255, 255, 255, 0, 1])]]), null);
   assert.equal(damaged.documents[0].items.length, 1);
   assert.match(damaged.notes.join(" "), /damaged and were left out/);
+  for (const bad of [{LOCATIONCOUNT:2e7}, {LOCATIONCOUNT:2, X1:"NaN"}]) {
+    const one = WaffleSCH.read("B.SchDoc", new Map([["fileheader", stream(main)], ["additional", stream([...extra, {RECORD:218, ...bad}])]]), null);
+    assert.equal(one.documents[0].items.length, 1, "the sheet is read without its harnesses");
+    assert.match(one.notes.join(" "), /damaged and were left out/);
+  }
 
   // A port joins what its far end is on: a sheet entry, a bus or a harness connector.
   const ported = WaffleSCH.read("P.SchDoc", null, ascii(r => {
@@ -410,6 +418,13 @@ function recorder() {
   assert.equal(cased(["Rx", "RX"], [], ["Rx"])[0], "Rx,Rx");
   const [separate, why] = cased(["Rx", "RX"], [], ["Rx", "RX"]);
   assert.equal(separate, "Rx,RX"); assert.match(why, /stay apart, .* · Rx, RX\./);
+  // A sheet that the project has already is left alone, so new ones follow it, and the note gives the board's spelling.
+  const later = A.project("Later"), sheetOf = (file, name) => WaffleSCH.read(file, null, ascii(r => { wire(r, [100, 100], [150, 100]); r({RECORD:25, TEXT:name, "LOCATION.X":150, "LOCATION.Y":100}); })).documents[0];
+  later.documents = [sheetOf("Old.SchDoc", "Rx")]; WaffleImportLink.reconcile(later, later.documents.slice());
+  const arrived = [sheetOf("New.SchDoc", "RX"), {...A.sheet("pcb", "B"), sourceName:"B.PcbDoc", items:[{id:"t", kind:"track", net:"RX", layer:"Top", width:.2, points:[[0, 0], [1, 0]]}]}];
+  later.documents.push(...arrived);
+  assert.match(WaffleImportLink.reconcile(later, arrived).notes.join(" "), /already in the project keep their spelling .* · Rx \(board: RX\)\./);
+  assert.deepEqual(later.documents.slice(0, 2).map(d => d.items.find(i => i.kind === "netlabel").text), ["Rx", "Rx"]);
   assert.equal(cased(["Vcc", "VCC"], ["VCC", "Vcc"])[0], "VCC,VCC,VCC,VCC");
   assert.equal(cased(["Vcc", "Vcc"], ["VCC"], ["Vcc"])[0], "Vcc,Vcc,Vcc", "the board's net keeps its name");
 

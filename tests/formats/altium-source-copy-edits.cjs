@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
   "sch-import", "pcb-pours", "pcb-import", "pcb-edit",
-  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit"
+  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "hierarchy"
 ]) require(appFile(mod));
 
 const clone = structuredClone;
@@ -1356,6 +1356,22 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   WaffleImportLink.reconcile(respelled, respelled.documents);
   shift(respelled, 3, 0, 50);
   assert.deepEqual(names(readSch("Copy.SchDoc", copy(respelled, freed).bytes)).filter(Boolean), ["NRST", "nRST", "P"]);
+
+  // Altium joins names that differ only in letter case: an edit that makes two nets such a pair is refused, on one
+  // sheet and across sheets that share their nets, and a pair that the original has is named.
+  const pair = (a, b) => file([label(a, 150, 100), wire([100, 100], [200, 100]), label(b, 150, 250), wire([100, 250], [200, 250])]);
+  const relabel = (p, from, to) => { p.documents[0].items.find(i => i.text === from).text = to; return p; };
+  const clocks = pair("RST", "CLK"), clock = relabel(readSch("Case.SchDoc", clocks), "CLK", "rst");
+  assert.throws(() => copy(clock, clocks), /RST and rst/);
+  assert.deepEqual(names(readSch("Copy.SchDoc", copy(relabel(readSch("Case.SchDoc", clocks), "CLK", "RST"), clocks).bytes)).filter(Boolean), ["RST", "RST"]);
+  const resets = pair("RST", "rst"), reset = readSch("Case.SchDoc", resets);
+  assert.deepEqual(copy(reset, resets).diagnostics, []);
+  shift(reset, 1, 10, 0);
+  assert.match(copy(reset, resets).diagnostics.join(" "), /in the original as in the copy: RST and rst\./);
+  const far = relabel(readSch("Case.SchDoc", clocks), "CLK", "en");
+  far.documents.push(...readSch("Other.SchDoc", file([label("EN", 150, 100), wire([100, 100], [200, 100])])).documents);
+  assert.throws(() => copy(far, clocks), /EN and en/);
+  far.rules = {version: 4, list: [{id: "scope", type: "ercNetScope", scope: {languageVersion: 1, source: "object"}, netScope: "hierarchical"}]}; assert.equal(copy(far, clocks).diagnostics.join(" ").includes("EN and en"), false);
 
   // A hidden pin that took another spelling, and a symbol linked to its child sheet, are no edits.
   for (const child of ["Child", "Child.SchDoc"]) {

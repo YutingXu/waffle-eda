@@ -63,6 +63,15 @@ globalThis.WaffleECO = (() => {
       }else if(typeof i.net==="string"&&i.net)onCopper(i.net,i);
     }
   }
+  // The schematic nets with several names of which the board has one: compiled name -> the board's. Left out, and so
+  // still in conflict, where the board has two of the names as two nets, or where another net has the name as well.
+  function boardNames(nets,board,defs){
+    const onBoard=new Set(),owners=new Map(),found=new Map(),see=n=>onBoard.add(n),all=n=>[...new Set([n.name,...n.names])];
+    forEachBoardNet(board.items,defs,see,see);
+    for(const n of nets)for(const x of all(n))owners.set(x,(owners.get(x)||0)+1);
+    for(const n of nets)if(n.conflict){const [x,...more]=all(n).filter(x=>onBoard.has(x));if(x&&!more.length&&owners.get(x)===1)found.set(n.name,x);}
+    return found;
+  }
   function preview(project,scope,boardId,opts={}){
     const cx=context(project,scope,boardId,opts),{board,defs,issues}=cx,rows=[];
     const boardRefs=new Map();
@@ -247,7 +256,8 @@ globalThis.WaffleECO = (() => {
     try{hier=globalThis.WaffleHierarchy?.compileCached(project,{defs})||null;}catch{hier=null;}
     const channelLimit=hier?.issues.find(issue=>issue.kind==="channelLimit");
     if(channelLimit)throw Error(channelLimit.text);
-    const conflicted=hier?new Set(hier.nets.filter(n=>n.conflict).map(n=>n.name)):null;
+    const conflicted=hier?new Set(hier.nets.filter(n=>n.conflict).map(n=>n.name)):null,boardName=conflicted?.size?boardNames(hier.nets,board,defs):new Map();
+    for(const name of boardName.keys())conflicted.delete(name);
     for(const inst of hier?.instances||[])if(!globalThis.WaffleMultichannel&&inst.channel&&inst.channel.index===1&&inScope.has(inst.doc.id))
       issues.add(inst.doc.name+" repeats in "+inst.symbol.name+". Only its first channel is synchronised with the board.");
     const graphs=new Map(),schNets=new Set();
@@ -263,6 +273,7 @@ globalThis.WaffleECO = (() => {
     }
     for(const m of hier?.byInstance?.values?.()||[]){for(const v of m.byPin.values())if(v)schNets.add(v);for(const v of m.byWire?.values?.()||[])if(v)schNets.add(v);}
     for(const n of hier?.nets||[])if(n.name)schNets.add(n.name);
+    for(const name of boardName.values())schNets.add(name);
     const comps=new Map(),allLinks=new Set(),allRefs=new Set(),duplicateRefs=new Set();
     for(const sheet of all){
       const scoped=inScope.has(sheet.id);
@@ -302,7 +313,7 @@ globalThis.WaffleECO = (() => {
       c.sheet=(c.gates.find(g=>inScope.has(g.sheet.id))||c.gates[0]).sheet;
       c.links=[...new Set(c.gates.map(g=>g.p.link).filter(Boolean))];
       // A pin's net comes from whichever placed gate owns it (shared pins: the first gate that names one).
-      c.net=n=>{for(const g of c.gates){const v=g.graph.byPin.get(g.p.id+"/"+n)||(g.stored&&g.p.pinNets?.[n]);if(v)return {net:v,bad:!!g.bad?.has(v)};}return {net:"",bad:false};};
+      c.net=n=>{for(const g of c.gates){const v=g.graph.byPin.get(g.p.id+"/"+n)||(g.stored&&g.p.pinNets?.[n]);if(v)return {net:boardName.get(v)??v,bad:!!g.bad?.has(v)};}return {net:"",bad:false};};
     }
     const parts=componentItems(board),byLink=new Map(),byRef=new Map();
     for(const bp of parts){if(bp.link)groupInto(byLink,bp.link,bp);groupInto(byRef,up(bp.ref),bp);}

@@ -646,8 +646,8 @@ globalThis.WaffleSCH = (() => {
         }
         const cornerRect = () => { const end = at(r, "CORNER"); return {x: Math.min(position[0], end[0]), y: Math.min(position[1], end[1]), w: Math.max(.5, Math.abs(end[0] - position[0])), h: Math.max(.5, Math.abs(end[1] - position[1]))}; };
         // DISTANCEFROMTOP counts 100 mil, and its FRAC1 a millionth of that (other fields: 10 mil and a hundred-thousandth).
-        // Waffle once wrote a hundred-thousandth. Those entries have ISNOTACCESIBLE and no TEXTSTYLE, unlike any that Altium writes.
-        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * (legacySheet || isTrue(r.ISNOTACCESIBLE) && r.TEXTSTYLE===undefined ? .0000254 : .00000254), ...(harnessType ? {harnessType} : {})}; };
+        // Waffle once wrote a hundred-thousandth, in text files only. Those entries have ISNOTACCESIBLE and no TEXTSTYLE, unlike any that Altium writes.
+        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * (legacySheet || ascii!=null && isTrue(r.ISNOTACCESIBLE) && r.TEXTSTYLE===undefined ? .0000254 : .00000254), ...(harnessType ? {harnessType} : {})}; };
         if(t===211 && doc && !c){
           addItem({id:A.id(),kind:"compilemask",...cornerRect(),...(r.COLLAPSED==="T"||r.ENABLED==="F"?{enabled:false}:{})},idx);
           recognized++;continue;
@@ -956,7 +956,7 @@ globalThis.WaffleSCH = (() => {
       const records=decodeBinary(header),main=records.length,bytes=!legacySheet&&streams.get("additional");
       // Harnesses and blankets are in a stream of their own. An owner index counts in it when so flagged, else in FileHeader.
       let more=[];
-      if(bytes)try{more=decodeBinary(bytes);}catch{/* silent: probe (the notes say so) */simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
+      if(bytes)try{more=decodeBinary(bytes);for(const r of more)if(r.LOCATIONCOUNT!=null)vertices(r);}catch{more=[];/* silent: probe (the notes say so) */simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
       for(const r of more)if(isTrue(r.OWNERINDEXADDITIONALLIST)){const n=numeric(r.OWNERINDEX);r.OWNERINDEX=String(n>=0?n+main:-1);}
       for(const r of more)records.push(r);
       parse(records,false,"FileHeader",main);
