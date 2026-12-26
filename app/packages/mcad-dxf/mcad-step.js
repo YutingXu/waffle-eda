@@ -335,11 +335,16 @@ globalThis.WaffleMCADStep = (() => {
     if (rz !== enc.rz || enc.offset.some((v, i) => v !== offset[i])) place(enc, {offset, rz});
     return enc;
   }
+  // What a check in a worker needs of the loaded enclosure; one kept with the board as STEP text needs nothing.
+  function sendable(doc) {
+    const enc = doc.mcad?.enclosure?.text ? null : current(doc);
+    return enc?.tris?.length ? {name:enc.name, digest:enc.digest || "", offset:enc.offset || [0, 0, 0], rz:enc.rz || 0, tris:enc.tris, bbox:enc.bbox, gap:doc.mcad?.enclosure?.gap} : null;
+  }
   function sceneParts(doc) {
     const enc = current(doc);
     if (!enc || enc.hidden) return [];
     const M = new Float32Array(enc.matrix);
     return enc.parts.map((g, i) => ({kind: "enclosure", name: enc.name + " " + (i + 1), color: [0.62, 0.66, 0.72], matrix: M, positions: g.positions, normals: g.normals, indices: g.indices}));
   }
-  return Object.freeze({digest, enclosure, place, clearance, insideMesh, levels, faceLoops, section, derive, boardFromStep, sceneParts, attach, current, offsetPoly});
+  return Object.freeze({digest, enclosure, place, clearance, insideMesh, levels, faceLoops, section, derive, boardFromStep, sceneParts, attach, current, sendable, offsetPoly});
 })();

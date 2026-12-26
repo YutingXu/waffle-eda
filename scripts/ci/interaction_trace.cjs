@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const {Readable} = require("node:stream");
 const {pipeline} = require("node:stream/promises");
 const {createGunzip} = require("node:zlib");
@@ -63,12 +63,13 @@ async function watchResult(page, options) {
 
 // Keep the original Chromium stream. In particular, some compositor IDs exceed
 // JavaScript's safe integer range and would change if we re-encoded the events.
-async function startTrace(cdp) {
+const CATEGORIES = ["devtools.timeline", "blink.user_timing", "benchmark", "input", "latencyInfo", "toplevel", "disabled-by-default-v8.cpu_profiler"];
+async function startTrace(cdp, includedCategories = CATEGORIES) {
   await cdp.send("Tracing.start", {transferMode:"ReturnAsStream", streamFormat:"json", streamCompression:"gzip",
-    traceConfig:{recordMode:"recordAsMuchAsPossible", excludedCategories:["*"], includedCategories:[
-      "devtools.timeline", "blink.user_timing", "benchmark", "input", "latencyInfo", "toplevel", "disabled-by-default-v8.cpu_profiler"
-    ]}});
-  return async file => {
+    traceConfig:{recordMode:"recordAsMuchAsPossible", excludedCategories:["*"], includedCategories}});
+  // Ends the trace: written to file, or without one read back as its events (those wanted).
+  return async (file, wanted) => {
+    const folder = file ? "" : fs.mkdtempSync(path.join(os.tmpdir(), "waffle-trace-")), out = file || path.join(folder, "trace.json.gz");
     const done = new Promise(resolve => cdp.once("Tracing.tracingComplete", resolve));
     await cdp.send("Tracing.end");
     const {stream, dataLossOccurred} = await done;
@@ -79,9 +80,12 @@ async function startTrace(cdp) {
         if (block.eof) break;
       }
     }
-    try { await pipeline(Readable.from(read()), fs.createWriteStream(file, {flags:"wx"})); }
-    finally { await cdp.send("IO.close", {handle:stream}); }
-    assert.ok(!dataLossOccurred, "Chromium reported lost trace events in " + file);
+    try {
+      try { await pipeline(Readable.from(read()), fs.createWriteStream(out, {flags:"wx"})); }
+      finally { await cdp.send("IO.close", {handle:stream}); }
+      assert.ok(!dataLossOccurred, "Chromium reported lost trace events" + (file ? " in " + file : ""));
+      return file ? undefined : await readTrace(out, wanted);
+    } finally { if (folder) fs.rmSync(folder, {recursive:true, force:true}); }
   };
 }
 
@@ -224,11 +228,8 @@ function summarize(events) {
 // Chromium's JSON stream puts one compact event on each line. Discard browser
 // bookkeeping as we inflate it, so long manual captures can exceed Node's
 // single-string limit. Drain the metadata tail to verify the gzip checksum.
-async function summarizeFile(file) {
-  const {createInterface} = require("node:readline");
-  const names = new Set(["EventDispatch", "EventTiming", "EventLatency", "FunctionCall", "Layout", "UpdateLayoutTree", "Paint",
-    "FireAnimationFrame", "AnimationFrame::Presentation", "ProfileChunk", "Profile"]);
-  const events = [];
+async function readTrace(file, wanted = () => true) {
+  const {createInterface} = require("node:readline"), events = [];
   await pipeline(fs.createReadStream(file), createGunzip(), async source => {
     let started = false, ended = false;
     for await (let line of createInterface({input:source, crlfDelay:Infinity})) {
@@ -243,12 +244,17 @@ async function summarizeFile(file) {
       line = line.trim().replace(/,$/, "");
       if (!line) continue;
       const e = JSON.parse(line);
-      if (names.has(e.name) || e.name.startsWith("waffle.") ||
-          (e.name === "ThreadControllerImpl::RunTask" || e.name === "RunTask") && e.dur > 50000) events.push(e);
+      if (wanted(e)) events.push(e);
     }
     assert.ok(ended, "incomplete Chromium trace event array");
   });
-  return summarize(events);
+  return events;
+}
+const isTask = e => e.name === "ThreadControllerImpl::RunTask" || e.name === "RunTask";
+async function summarizeFile(file) {
+  const names = new Set(["EventDispatch", "EventTiming", "EventLatency", "FunctionCall", "Layout", "UpdateLayoutTree", "Paint",
+    "FireAnimationFrame", "AnimationFrame::Presentation", "ProfileChunk", "Profile"]);
+  return summarize(await readTrace(file, e => names.has(e.name) || e.name.startsWith("waffle.") || isTask(e) && e.dur > 50000));
 }
 
-module.exports = {observeInput, watchResult, startTrace, summarizeFile, summarize};
+module.exports = {observeInput, watchResult, startTrace, readTrace, isTask, summarizeFile, summarize};

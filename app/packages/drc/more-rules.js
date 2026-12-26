@@ -182,9 +182,9 @@ globalThis.WaffleMoreRules = (() => {
       const key = (a.side === 0 ? "T:" : "B:") + pairKey(a.obj, b.obj);
       const title = a.label + " ↔ " + b.label + " (" + (a.side === 0 ? "Top" : "Bottom") + " mask)";
       if (g.d <= eps) {
-        if (r.flagBridged === true) record(key, {r, id: a.id, otherId: b.id, title, what: "Solder mask bridge", actual: 0, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at, detail: "Solder mask openings overlap (gang relief); minimum web is " + r.min + " mm."});
+        if (r.flagBridged === true) record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask bridge", actual: 0, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at, detail: "Solder mask openings overlap (gang relief); minimum web is " + r.min + " mm."});
       } else if (g.d + eps < least) {
-        record(key, {r, id: a.id, otherId: b.id, title, what: "Solder mask sliver", actual: g.d, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at});
+        record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask sliver", actual: g.d, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at});
       }
     });
     for (const {r, ...v} of found.values()) ctx.flag(r, v);
@@ -315,7 +315,7 @@ globalThis.WaffleMoreRules = (() => {
       const low = r.min != null && exitDist + eps < R.least(r.min), high = !low && r.max != null && exitDist - eps > R.most(r.max);
       if (low || high) {
         flagged.add(fKey);
-        ctx.flag(r, {id: s.track.id, otherId: pad.id, title: pad.label + " → corner on " + s.track.label, what: "SMD to corner", actual: exitDist, required: low ? r.min : r.max, limit: low ? "min" : "max", at: straightEnd, otherAt: pad.at});
+        ctx.flag(r, {...Waffle.about(s.track, pad), title: pad.label + " → corner on " + s.track.label, what: "SMD to corner", actual: exitDist, required: low ? r.min : r.max, limit: low ? "min" : "max", at: straightEnd, otherAt: pad.at});
       }
     }
 
@@ -442,7 +442,7 @@ globalThis.WaffleMoreRules = (() => {
       }
       const actual = Number.isFinite(routedDist) ? routedDist : bestCenterDist, targetVia = reachedVia || bestVia;
       if (actual - eps > R.most(r.max)) {
-        ctx.flag(r, {id: pad.id, otherId: targetVia.id, net: pad.net, title: pad.label + " → plane via", what: "SMD to plane", actual, required: r.max, limit: "max", at: pad.at, otherAt: [targetVia.x, targetVia.y]});
+        ctx.flag(r, {...Waffle.about(pad, targetVia), net: pad.net, title: pad.label + " → plane via", what: "SMD to plane", actual, required: r.max, limit: "max", at: pad.at, otherAt: [targetVia.x, targetVia.y]});
       }
     }
     return count;
@@ -479,7 +479,7 @@ globalThis.WaffleMoreRules = (() => {
         const pct = (s.width / padW) * 100, low = r.minPercent != null && pct + 1e-4 < r.minPercent, high = !low && r.maxPercent != null && pct - 1e-4 > r.maxPercent;
         if (low || high) {
           const req = low ? r.minPercent : r.maxPercent;
-          ctx.flag(r, {id: s.track.id, otherId: pad.id, title: s.track.label + " entering " + pad.label, what: "SMD neck-down", actual: Math.round(pct * 100) / 100, required: req, limit: low ? "min" : "max", unit: "%", at: pad.at,
+          ctx.flag(r, {...Waffle.about(s.track, pad), title: s.track.label + " entering " + pad.label, what: "SMD neck-down", actual: Math.round(pct * 100) / 100, required: req, limit: low ? "min" : "max", unit: "%", at: pad.at,
             detail: "Track width " + s.width.toFixed(4) + " mm is " + pct.toFixed(1) + "% of pad width " + padW.toFixed(4) + " mm (" + (low ? "min " : "max ") + req + "%)."});
         }
       }
@@ -524,7 +524,7 @@ globalThis.WaffleMoreRules = (() => {
         const r = R.first("assemblyTestpoint", tpSubject(c, side));
         if (!r) continue;
         bySide[side].push({c, r});
-        const loc = {id: c.itemId, title: c.label + " · " + side + " assembly testpoint", at: c.at};
+        const loc = {...Waffle.about(tpSubject(c, side)), title: c.label + " · " + side + " assembly testpoint", at: c.at};
         if (!c.sides.includes(side)) ctx.flag(r, {...loc, detail: "Object has no copper land on " + side + " side"});
         if (side === "Top" ? c.tentTop : c.tentBottom) ctx.flag(r, {...loc, detail: "Assembly testpoint is tented or covered on " + side + " side"});
         if (!r[side === "Top" ? "allowTop" : "allowBottom"]) ctx.flag(r, {...loc, detail: "Assembly testpoint side " + side + " is disallowed"});
@@ -542,7 +542,7 @@ globalThis.WaffleMoreRules = (() => {
         const a = list[i], b = list[j], req = Math.max(a.r.clearance || 0, b.r.clearance || 0), d = dist2d(a.c.at, b.c.at);
         if (req > eps && d + eps < R.least(req)) {
           ctx.flag((a.r.clearance || 0) >= (b.r.clearance || 0) ? a.r : b.r, {
-            id: a.c.itemId, otherId: b.c.itemId, title: a.c.label + " ↔ " + b.c.label + " (" + side + " probe spacing)",
+            ...Waffle.about(tpSubject(a.c, side), tpSubject(b.c, side)), title: a.c.label + " ↔ " + b.c.label + " (" + side + " probe spacing)",
             what: "Assembly testpoint spacing", actual: d, required: req, limit: "min", at: a.c.at, otherAt: b.c.at
           });
         }

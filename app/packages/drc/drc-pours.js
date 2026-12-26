@@ -424,7 +424,7 @@ globalThis.WaffleDRCPours = (() => {
     const row = f.row || f.item;
     const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance
       : landless && !plane && WaffleLayers.holeOn(row, f.parent, region.layer) ? K.landlessGap(r, C, row.kind) : K.clearanceGap(r, "poly", f.ck);
-    const report = (g, need, what, hole) => g.d + K.EPS >= C.least(need) ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
+    const report = (g, need, what, hole) => g.d + K.EPS >= C.least(need) ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, ...Waffle.about({id: region.polygon}, f, hole ? "hole" : ""),
       title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
     const v = report(gapTo(plane ? f.planeHole : f, rings, grid, C.least(need)), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
     if (v || hole) return v;

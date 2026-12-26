@@ -13,7 +13,11 @@ for (const m of ["pdn", "variants", "thermal", "rules", "ipc2152"]) require(appF
 globalThis.WaffleDiagnostics = {performance: null}; // as in the page: the recorder is not loaded
 require("../../app/shell/loader-workers/worker-pool.js"); require("../../app/shell/loader-workers/job-host.js");
 const P = WafflePDN, S = WaffleStackup, T = WaffleTrace, H = WaffleJobHost;
+// How often each thing happened to each type of span: {"job started": 3, "request lost": 1}.
+const totals = () => T.rows().reduce((all, {type, counts}) => { for (const name in counts) { const key = type + " " + name; all[key] = (all[key] || 0) + counts[name]; } return all; }, {});
 
+for (const id of ["pdn.rail", "pdn.system", "thermal.currents", "thermal.capacity", "thermal.map"])
+  assert.deepEqual(WaffleJobs.wordsOf(id), {name: "analysis", record: "analysis"}, id);
 // Three rails: 5V and 3V3 share GND; 1V8 returns over AGND, whose source pad has no copper, so that return is a note.
 const rect = (n, x, y, w, h, extra) => ({number: String(n), x, y, w, h, shape: "rect", ...extra});
 const def = (id, pads, parameters) => ({id, name: id, footprint: {pads, shapes: []}, ...(parameters ? {parameters} : {})});
@@ -54,12 +58,12 @@ async function check([kind, input, requests]) {
   const want = same(now(kind, input(board())));
   const started = () => page.started.length;
   { // one Run: one job, one worker, one end
-    const from = started(), before = T.totals(), doc = board(), run = H.run(kind, input(doc), {revision: "r1"}), said = [];
+    const from = started(), before = totals(), doc = board(), run = H.run(kind, input(doc), {revision: "r1"}), said = [];
     run.subscribe(p => said.push(p));
-    const {value, revision} = await run.done, after = T.totals(), gained = name => (after[name] || 0) - (before[name] || 0);
+    const {value, revision} = await run.done, after = totals(), gained = name => (after[name] || 0) - (before[name] || 0);
     assert.equal(same(value), want, kind + ": the page answers what MCP answers");
     assert.equal(revision, "r1");
-    assert.deepEqual([gained("job"), gained("job done"), gained("request"), gained("worker"), started() - from], [1, 1, requests, 1, 1], kind + ": " + T.tree(run.id));
+    assert.deepEqual([gained("job started"), gained("job done"), gained("request started"), gained("job worker"), started() - from], [1, 1, requests, 1, 1], kind + ": " + T.tree(run.id));
     assert.ok(said.some(p => p.label && p.detail?.phase), kind + " says what it does"); quiet(kind);
   }
   for (let k = 1; k <= requests; k++) { // an edit, a cancel and a lost worker at every request

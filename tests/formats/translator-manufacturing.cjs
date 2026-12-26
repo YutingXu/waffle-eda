@@ -485,7 +485,6 @@ assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,Waf
 async function workerBindings() {
   const {Worker} = require("node:worker_threads");
   require("../../app/worker-source.js");
-  require("../../app/shell/project-io-staging/release.js");
   for (const source of [undefined, WaffleImportWorkerSource]) {
     const worker = new Worker(path.join(__dirname, "../workers/import-worker.cjs"), {workerData:{source}});
     let id = 0;
@@ -521,28 +520,8 @@ async function workerBindings() {
       const received = await request({operation:"translate-import", files:[{name:tray.name, buffer:tray.bytes.buffer}], options:{translator:"step"}});
       assert.deepEqual(received.provenance.files[0].bytes, tray.bytes);
       assert.equal(received.provenance.mechanical.mesh.stats.triangles, mesh.stats.triangles);
-      // Exercise the desktop Release page's actual interceptor and cache using the worker above.
-      globalThis.document = {};
-      globalThis.WaffleLazy = {need: async name => { assert.equal(name,"WaffleTranslatorClient"); return client; }};
-      const cache = WaffleRelease.createCache();
-      const release = await WaffleRelease.generate(p, jobs, {date, cache});
-      assert.ok(release.report.ok, JSON.stringify(release.report.outputs.map(r => [r.kind,r.message])));
-      assert.deepEqual(hashes(release), hashes(boardRun.old));
-      assert.equal(release.stats.worker, jobs.outputs.length);
-      assert.ok(release.report.outputs.every(r => r.translationReports.length));
-      const onceMore = await WaffleRelease.generate(p, jobs, {date, cache});
-      assert.equal(onceMore.stats.cached, jobs.outputs.length);
-      // Import records can change in place, even when the project and source object are unchanged.
-      const provenance = [{files:[]}];
-      for (let run = 0; run < 2; run++) {
-        const imported = await WaffleRelease.generate(p, jobs, {date, cache, provenance});
-        assert.equal(imported.stats.cached, 0);
-        assert.equal(imported.stats.worker, jobs.outputs.length);
-        assert.deepEqual(hashes(imported), hashes(boardRun.old));
-      }
-      console.log((source ? "Embedded" : "Static") + " isolated worker matches all 14 fabrication files, mesh and " + jobs.outputs.length + " desktop release rows.");
+      console.log((source ? "Embedded" : "Static") + " isolated worker matches all 14 fabrication files and the mesh.");
     } finally {
-      delete globalThis.document; delete globalThis.WaffleLazy;
       await worker.terminate();
     }
   }

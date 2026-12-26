@@ -231,6 +231,9 @@ interface WaffleModelAPI {
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };
+  inFootprint(feature: {parent?: any; item?: any; art?: any; of?: any}): string;
+  aboutKey(finding: {id?: string | null; otherId?: string | null; within?: string}): string;
+  about(a: any, b?: any, part?: string): {id: string | null; otherId?: string | null; within?: string};
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
   /** A pin orientation's body-to-tip direction in the symbol's own axes. */
@@ -1141,8 +1144,8 @@ declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
 declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
 declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
 declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
-declare var WaffleReleaseWorker: WaffleGen<"WaffleReleaseWorker">; // app/release-worker.js
-declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: string])[]; // app/release-worker-modules.js
+declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
+declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js

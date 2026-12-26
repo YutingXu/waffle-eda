@@ -97,7 +97,7 @@ globalThis.WaffleFlexDRC = (() => {
       if (others.some(o => o.layer === t.span[0] && dist(o.at, at) < 0.01 && o.u[0] * u[0] + o.u[1] * u[1] > 0.99)) continue;
       const n = others.filter(o => o.t === t).length, g = flexAt(land.at), via = land.kind === "via";
       others.push({at, u, t, layer:t.span[0]});
-      flag(first("flexRouting", t), {id:t.id, check:"teardrop", also:[land.id], place:(via ? "" : RF().inPart(land)) + (n ? "#" + n : ""), was:land.at,
+      flag(first("flexRouting", t), {id:t.id, check:"teardrop", also:[land.id], place:(via ? "" : Waffle.inFootprint(land)) + (n ? "#" + n : ""), was:land.at,
         title:t.label + " at " + (via ? "Via" : "Pad " + (land.parent ? (land.parent.ref || land.parent.id) + "-" + land.item.number : land.item.number || land.id)) + " in " + g.name,
         detail:"Warning: no teardrop where the track leaves the " + (via ? "via" : "pad") + " in flex region " + g.name + "; " + remedy(t, land, points), at, severity:"warning", warning:true});
     }
@@ -136,7 +136,7 @@ globalThis.WaffleFlexDRC = (() => {
       // A width change is told once, on the narrower track.
       if (p.goesOn || p.met.some(q => !q.goesOn && q.t.width < p.t.width)) continue;
       const {t:{of:t}, at, end, bend:b, met} = p, r = first("flexRouting", t);
-      if (r?.bendTermination) flag(r, {id:t.id, check:met.length ? "width" : "end", also:[b.id, ...met.map(q => q.t.of.id).sort()], place:end + "|" + RF().inPart(t), title:t.label + " in " + b.name,
+      if (r?.bendTermination) flag(r, {id:t.id, check:met.length ? "width" : "end", also:[b.id, ...met.map(q => q.t.of.id).sort()], place:end + "|" + Waffle.inFootprint(t), title:t.label + " in " + b.name,
         detail:"Warning: track " + (met.length ? "changes width" : "ends") + " inside the bend zone of " + b.name + "; keep tracks continuous and of one width through bends", at, severity:"warning", warning:true});
     }
   }

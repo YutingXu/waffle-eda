@@ -67,7 +67,7 @@ globalThis.WaffleZClearance = (() => {
       const g = ctx.pieceGap(a, b, lateral);
       if (g.d + EPS >= lateral) return;
       const d = Math.hypot(Math.max(0, g.d), dz), key = Math.min(a.obj, b.obj) + ":" + Math.max(a.obj, b.obj);
-      const v = {r, id: a.id, otherId: b.id, title: a.label + " ↔ " + b.label + " (Z: " + name(la) + "–" + name(lb) + ")", actual: d, required: r.gap, limit: "min",
+      const v = {r, ...Waffle.about(a, b), title: a.label + " ↔ " + b.label + " (Z: " + name(la) + "–" + name(lb) + ")", actual: d, required: r.gap, limit: "min",
         at: g.at || a.at, otherAt: g.at || b.at, layers: [la, lb], dielectric: dz, lateral: Math.max(0, g.d),
         detail: "Z-axis clearance " + d.toFixed(4) + " mm (lateral " + Math.max(0, g.d).toFixed(4) + " mm, dielectric " + dz.toFixed(4) + " mm) is below " + r.gap + " mm."};
       const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);
@@ -168,7 +168,7 @@ globalThis.WaffleZClearance = (() => {
         }
         if (g[0] + EPS >= lateral) continue;
         const d = Math.hypot(g[0], dz), key = f.obj + ":pour" + n;
-        const v = {r, id: f.id, otherId: P.reg.polygon || null, title: f.label + " ↔ Pour " + P.net + " (Z: " + name(lf) + "–" + name(P.layer) + ")", actual: d, required: r.gap, limit: "min",
+        const v = {r, ...Waffle.about(f, {id: P.reg.polygon || null}), title: f.label + " ↔ Pour " + P.net + " (Z: " + name(lf) + "–" + name(P.layer) + ")", actual: d, required: r.gap, limit: "min",
           at: [g[1], g[2]], otherAt: [g[1], g[2]], layers: [lf, P.layer], dielectric: dz, lateral: g[0], pour: true,
           detail: "Z-axis clearance to poured " + P.net + " copper " + d.toFixed(4) + " mm (lateral " + g[0].toFixed(4) + " mm, dielectric " + dz.toFixed(4) + " mm) is below " + r.gap + " mm."};
         const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);

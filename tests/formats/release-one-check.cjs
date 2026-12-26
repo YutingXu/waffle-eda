@@ -5,10 +5,10 @@
 require("../support/utc.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const {appFile} = require("../support/app-source-paths.cjs");
+const {appFile} = require("../support/app-source-paths.cjs"), {release: made} = require("../support/release-here.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "zip", "fab-outputs",
-  "variants", "bom", "sch-objects", "hierarchy", "project-session", "waivers", "drc-waivers", "output-jobs", "release-worker-modules", "release", "sch-appearance"]) require(appFile(m));
+  "variants", "bom", "sch-objects", "hierarchy", "project-session", "waivers", "drc-waivers", "output-jobs", "release", "sch-appearance"]) require(appFile(m));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12));
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 const check = WaffleDRC.run;
@@ -39,7 +39,7 @@ const frozen = p => ({...p, revision: {id: "a", letter: "A", status: "released",
 const unshared = async (p, set, opts) => {
   const input = WaffleRules.reportInput;
   globalThis.WaffleRules = {...WaffleRules, reportInput: (doc, o) => input(doc, {...o, keep: 0, kept: undefined})};
-  try { return await R.release(p, set, opts); } finally { globalThis.WaffleRules = {...WaffleRules, reportInput: input}; }
+  try { return await made(p, set, opts); } finally { globalThis.WaffleRules = {...WaffleRules, reportInput: input}; }
 };
 
 require("../support/async-suite.cjs")(async () => {
@@ -62,8 +62,8 @@ require("../support/async-suite.cjs")(async () => {
   // The same bytes as two checks, for one: agent releases, releases of a closed project, and the reviewed result.
   for (const [name, set, expected = 1] of [["html", job()], ["json", job({format: "json"})], ["wide", job({format: "json", limit: 5000})], ["narrow", job({limit: 10})]]) {
     const p = flawed(), before = await unshared(p, set, force);
-    const direct = await counted(() => R.release(p, set, force)), sync = await counted(() => R.releaseSync(p, set, force));
-    const reviewed = await counted(async () => R.release(p, set, {...force, preflight: await R.preflightAsync(p, set, {date})}));
+    const direct = await counted(() => made(p, set, force)), sync = await counted(() => R.releaseSync(p, set, force));
+    const reviewed = await counted(async () => made(p, set, {...force, preflight: await R.preflightAsync(p, set, {date})}));
     for (const x of [direct, sync, reviewed]) { assert.equal(bytes(x.result), bytes(before), name); assert.equal(x.runs, expected, name); }
   }
 
@@ -72,8 +72,8 @@ require("../support/async-suite.cjs")(async () => {
     const p = flawed(), at = open(p), set = job();
     const before = await unshared(frozen(p), set, force);
     const review = () => R.preflightAsync(frozen(p), set, {date});
-    const release = (preflight, extra) => counted(() => R.release(frozen(p), set, {...force, preflight, recheck: true, ...extra}));
-    const one = await counted(async () => R.release(frozen(p), set, {...force, preflight: await review(), recheck: true}));
+    const release = (preflight, extra) => counted(() => made(frozen(p), set, {...force, preflight, recheck: true, ...extra}));
+    const one = await counted(async () => made(frozen(p), set, {...force, preflight: await review(), recheck: true}));
     assert.equal(one.runs, 1, "one check for the checks shown, the gates and the report");
     assert.equal(bytes(one.result), bytes(before));
     // Poured copper that lands is no authored edit, but the check read the old copper.
@@ -83,21 +83,21 @@ require("../support/async-suite.cjs")(async () => {
     const landed = await release(preflight);
     assert.equal(landed.runs, 1, "derived copper landed: checked again");
     assert.notDeepEqual(landed.result.record.gates, one.result.record.gates, "the gates recorded are those of the design released");
-    // It can also land while the outputs are made: File > Release goes on, and its report is of the copper as it is.
+    // It can also land while the worker makes the outputs: File > Release goes on, and all of it is of the copy checked.
     preflight = await review();
-    const late = await release(preflight, {recheck: false, progress: () => { at.view++; }});
-    assert.equal(late.runs, 1, "derived copper landed during the release: the report checks again");
+    const late = await release(preflight, {recheck: false, making: () => { at.view++; }});
+    assert.equal(late.runs, 0, "derived copper landed during the release: the worker's copy still has the copper checked");
     // An edit, another project in the window, another job: checked again, or refused by a caller that does not ask for it.
     for (const change of [() => { at.authored++; at.view++; }, () => { at.epoch++; }]) {
       preflight = await review(); change();
-      await assert.rejects(R.release(frozen(p), set, {...force, preflight}), /changed since pre-flight/);
+      await assert.rejects(made(frozen(p), set, {...force, preflight}), /changed since pre-flight/);
       assert.equal((await release(preflight)).runs, 1);
     }
     preflight = await review();
-    await assert.rejects(R.release(frozen(p), job({format: "json"}), {...force, preflight}), /changed since pre-flight/);
+    await assert.rejects(made(frozen(p), job({format: "json"}), {...force, preflight}), /changed since pre-flight/);
     // A copy that differs in anything but the revision record is not the reviewed design.
-    await assert.rejects(R.release({...frozen(p), name: "Other"}, set, {...force, preflight}), /changed since pre-flight/);
-    await assert.rejects(R.release({...p, revision: {letter: "B"}}, set, {...force, preflight}), /changed since pre-flight/);
+    await assert.rejects(made({...frozen(p), name: "Other"}, set, {...force, preflight}), /The design changed/);
+    await assert.rejects(made({...p, revision: {letter: "B"}}, set, {...force, preflight}), /changed since pre-flight/);
     globalThis.WaffleNavHost = host;
   }
 
@@ -133,28 +133,30 @@ require("../support/async-suite.cjs")(async () => {
       for (const [kind, [change, undo]] of Object.entries(kinds)) {
         found = false; copper = "pending"; pending = /copper is verified/.test(kind);
         const review = () => R.preflightAsync(frozen(p), set, {date});
-        const same = await counted(async () => R.release(frozen(p), set, {...opts, preflight: await review(), recheck: true}));
+        const same = await counted(async () => made(frozen(p), set, {...opts, preflight: await review(), recheck: true}));
         assert.equal(same.runs, pending ? 3 : 1, kind + ": nothing changed yet");
-        const kept = await R.release(frozen(p), set, {...opts, preflight: await review()});
+        const kept = await made(frozen(p), set, {...opts, preflight: await review()});
         assert.ok(kept.ok, kind + ": File > Release goes on while nothing changed, also with copper that stays unverified");
         const preflight = await review();
         assert.equal(preflight.checks.find(c => c.id === "drc").status, "pass");
         if (/during/.test(kind)) {
-          // An output of the same job loads models too (STEP, GLB): a DRC report made after it checks again.
-          const during = await counted(() => R.release(frozen(p), set, {...opts, preflight, recheck: true, progress: change}));
-          assert.equal(during.runs, 1, kind + " while the outputs are made");
-          await assert.rejects(R.release(frozen(p), set, {...opts, preflight}), /changed since pre-flight/);
+          // The window can load one while the worker makes the outputs: all of the release is of the copy checked.
+          const during = await counted(() => made(frozen(p), set, {...opts, preflight, recheck: true, making: change}));
+          assert.equal(during.runs, 0, kind + " while the outputs are made");
+          assert.ok(during.result.ok);
+          await assert.rejects(made(frozen(p), set, {...opts, preflight}), /changed since pre-flight/);
           continue;
         }
         const ungated = job({format: "json"}, {gates: {...set.gates, drc: false}}), free = await R.preflightAsync(frozen(p), ungated, {date});
         change(); found = true;
         try {
           // Without the rule check, the other gates still use modules, and nothing else of what it reads.
-          const other = R.release(frozen(p), ungated, {...opts, preflight: free});
+          const other = made(frozen(p), ungated, {...opts, preflight: free});
           if (/module/.test(kind)) await assert.rejects(other, /Something the checks read has changed since pre-flight/, kind + ": the other gates");
           else assert.ok(await other, kind + ": a job without the rule check is not refused");
-          await assert.rejects(R.release(frozen(p), set, {...opts, preflight, recheck: true}), /Pre-flight failed: Design rules/, kind + ": Board revisions");
-          await assert.rejects(R.release(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind + ": File > Release");
+          for (const overrides of [[], [{check: "drc", reason: "Given before the checks found it"}]]) await assert.rejects(made(frozen(p), set, {...opts, preflight, recheck: true, overrides}),
+            e => /^Not released: other problems now in Design rules \(DRC\)\. Give a reason again\.$/.test(e.message) && e.others.join() === "drc" && e.preflight.checks.find(c => c.id === "drc").status === "fail", kind + ": Board revisions");
+          await assert.rejects(made(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind + ": File > Release");
           assert.throws(() => R.releaseSync(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind);
         } finally { undo?.(); }
       }
@@ -198,7 +200,7 @@ require("../support/async-suite.cjs")(async () => {
   {
     const p = flawed(), lite = WaffleVariants.create(p, {name: "Lite"}), part = p.documents.find(d => d.kind === "schematic").items.find(i => i.ref === "U1");
     WaffleVariants.setParts(p, lite.id, [WaffleVariants.keyOf(part)], {fitted: false});
-    const set = job({}, {variants: "all"}), before = await unshared(p, set, force), out = await counted(() => R.release(p, set, force));
+    const set = job({}, {variants: "all"}), before = await unshared(p, set, force), out = await counted(() => made(p, set, force));
     assert.equal(bytes(out.result), bytes(before));
     assert.equal(out.runs, 2, "the base package uses the gate's check, the variant's makes its own");
   }
@@ -216,6 +218,20 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleSTEPImport = saved;
   }
 
+  { // What tells a check's findings from others, for a release that checks again: every finding by its key and value, not
+    // how many there are, and not only those that the dialog lists.
+    const close = (other, width = .2, order = i => i) => {
+      const p = WaffleParts.example(), board = boardOf(p), track = (id, net, x, y) => board.items.push({id, kind: "track", layer: "Top", net, width, points: [[x, y], [x + 1, y]]});
+      for (let n = 0; n < 60; n++) { const i = order(n); track("a" + i, "A", 200 + 3 * (i % 8), 200 + 3 * i); track(i === 59 ? other : "b" + i, "B", 200 + 3 * (i % 8), 200.25 + 3 * i); }
+      return p;
+    };
+    const drc = p => { const {checks, found} = R.examine(p, job()), row = checks.find(c => c.id === "drc"); return {row, found: found.get("drc")}; };
+    const one = drc(close("b59")), other = drc(close("c59"));
+    assert.ok(one.row.more > 10 && one.row.items.every(i => !("finding" in i))); assert.deepEqual(other.row.summary, one.row.summary);
+    const same = drc(close("b59", .2, i => 59 - i)); assert.notDeepEqual(same.row.items[0].text + same.row.items[0].target.id, one.row.items[0].text + one.row.items[0].target.id); assert.equal(same.found, one.found, "found in another order");
+    assert.notEqual(other.found, one.found, "the same place and number, another object");
+    const nearer = drc(close("b59", .21)); assert.equal(nearer.row.summary, one.row.summary); assert.notEqual(nearer.found, one.found, "the same objects, nearer");
+  }
   // Every lazily loaded module that a script of the check, or of a module it checks with, names is in the list or is here with its reason.
   // (A global that lazy.js does not register is not seen.)
   {

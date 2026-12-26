@@ -40,7 +40,9 @@
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
   // (SHOWN) in one frame reach it as the edit. An edit of the project left for another (navEmit "replace") is not
   // this one's: what the frame owes for it reaches its listeners as SHOWN.
+  let changeCause=(f,...a)=>f(...a); // in the trace the listeners of "change" work for the edit, not for a later command
   function frameEmit(t,detail){
+    if(t==="change"&&(detail!==SHOWN||!framed.has(t)))changeCause=carry(call);
     if(!framed.has(t))framed.set(t,detail);
     else{const was=framed.get(t);if(was!==detail)framed.set(t,was===SHOWN?detail:detail===SHOWN?was:was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
     viewsLater();
@@ -606,10 +608,16 @@
   function persist(){return folder()?.flushDrafts() ?? globalThis.WaffleAutosave?.flush();}
   const mirrorWorkspace=()=>globalThis.WaffleProjectWindowClient?.isMirror() ? globalThis.WaffleProjectWindowClient : null;
   function forwardMirror(kind,data){return mirrorWorkspace().forward(kind,data).catch(e=>{info(e.message);return false;});}
+  // Null unless someone records. carry: what fn asks for later, after a wait, still belongs to the work that runs now.
+  const recorder=()=>globalThis.WaffleDiagnostics?.performance, carry=fn=>recorder()?.carry(fn)??fn;
   function change(options){
-    const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
+    const span=recorder()?.begin("editor","edit",options?.source??"");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
+  // What a frame shows was asked for by the last command or edit that asked for it.
+  const call=(fn,...a)=>fn(...a), byFrame=fn=>(...a)=>frameCause(fn,...a);
+  let frameCause=call;
+  function askFrame(){const cause=carry(call);if(cause!==call||!frame&&!viewFrame)frameCause=cause;}
   function advanceRevision(authored=true){
     revision++;
     if(authored)authoredRevision++;
@@ -830,7 +838,7 @@
   var pointerOnly=false;
   function drawPointer(){const fresh=!activeDirty||pointerOnly;draw();if(fresh)pointerOnly=true;}
   // While the views have asked for a frame, the canvas paints in theirs, after the work they start (viewsFrame).
-  function schedule(){if(frame||!viewportVisible)return;if(viewFrame||inViewsFrame){frame=PAINT_AFTER_VIEWS;return;}frame=requestAnimationFrame(()=>paintFrame());}
+  function schedule(){askFrame();if(frame||!viewportVisible)return;if(viewFrame||inViewsFrame){frame=PAINT_AFTER_VIEWS;return;}frame=requestAnimationFrame(byFrame(()=>paintFrame()));}
   // A layout change made since the last frame (a document switch shows the layer bar, a panel opens) is
   // measured before painting, so the pane draws once, at its new size, rather than once stale and again
   // from paneObserver. The frame measures before the views write (viewsFrame, paintFrame): the page is then
@@ -1535,9 +1543,9 @@
   // for earlier brings the views up to date first: paintFrame.)
   function viewsLater(){
     if(flushing)return;
-    viewsOwed=true;
+    askFrame();viewsOwed=true;
     if(viewFrame||viewTimer)return;
-    if(document.visibilityState==="hidden")viewTimer=setTimeout(flushChrome,0);else viewFrame=requestAnimationFrame(viewsFrame);
+    if(document.visibilityState==="hidden")viewTimer=setTimeout(flushChrome,0);else viewFrame=requestAnimationFrame(byFrame(viewsFrame));
   }
   // The views' frame callback. A paint asked for meanwhile follows the work the views started (Properties'
   // observers, a check request) in the same frame, as a microtask queued after theirs. It does not measure the
@@ -1549,7 +1557,7 @@
     if(paints)apart(measurePanes);
     inViewsFrame=true;
     try{flushChrome();}finally{inViewsFrame=false;}
-    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);});
+    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(carry(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);}));
   }
   function chromeLater(reuseOverview){
     // (An edit and a change of selection in one task: the panel is asked as for the selection.)
@@ -1570,7 +1578,7 @@
       if(chromePanel)apart(inspect,chromeReuse);if(chromeTools)apart(syncTools,true);
       if(framed.size){
         const events=[...framed];framed.clear();
-        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])apart(f,detail);
+        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])t==="change"?changeCause(apart,f,detail):apart(f,detail);
       }
       apart(prepareMark);
     }finally{flushing=false;}
@@ -2569,13 +2577,13 @@
       if(wanted)takeBack(a);
       return runs;
     };
-    (names.then?names:L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names)).then(()=>{
+    (names.then?names:L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names)).then(carry(()=>{
       attachExtensions();
       if(!take())return;
       replaying=wait;wait.live=liveTool();
       try{afterWait(wait.focusMoved,()=>run(a));}finally{replaying=null;}
       syncChecks();
-    },e=>{if(take())info(e.message);});
+    }),e=>{if(take())info(e.message);});
     return true;
   }
   // Withdraws a command that waits for its code: the one named, or every one. True when there was one.
@@ -2725,9 +2733,9 @@
       if(!lazyGate(a,act))navActions.get(a)?.();
       return;
     }
-    const perf=globalThis.WaffleDiagnostics?.performance;
+    const perf=recorder();
     const component=perf&&globalThis.WaffleLazy?.diagnosticAction?.(a,in3D(activePane)?"3d":doc()?.kind);
-    const span=component&&perf.begin(component,"command");
+    const span=component&&perf.begin(component,"command",a);
     // Command spans measure dispatch only. Promises and queued work retain their owners.
     return span?span.run(dispatchAction,a):dispatchAction(a);
   }

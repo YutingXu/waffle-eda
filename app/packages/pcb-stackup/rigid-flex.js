@@ -917,9 +917,7 @@ globalThis.WaffleRigidFlex = (() => {
   // A finding names what it is about, for waivers (drc-findings.js): `check` is the question asked, `also` the objects
   // beside `id` its answer depends on, `place` tells apart the findings one check can make on them, and `measured` is the
   // value behind a finding that is told in words.
-  // The copper of a footprint is known by its place in it.
   const elsewhere = ([, ...more]) => more.length ? "; also in " + more.map(g => g.name).join(", ") : "";
-  const inPart = ({parent, item:i}) => parent ? (i.number ?? "") + "@" + (i.points?.length ? [i.points[0], i.points.at(-1)] : [[i.x || 0, i.y || 0]]).flat().map(v => v.toFixed(3)).join(",") : "";
   // Called by WaffleRules.drc with api = {model (the resolved regions), geo, paths (copperPaths), active(type), first(type, o), flag(rule, v), notes}.
   const CONNECTOR = /^(J|P|CN|CON|X|FPC)\d/i;
   const check = (doc, defs, api) => indexed(() => checkBoard(doc, defs, api));
@@ -957,7 +955,7 @@ globalThis.WaffleRigidFlex = (() => {
             const r = first("flexLayers", f);
             if (!r) break;
             absent(last);
-            last = {obj:f.obj, r, in:[g], place:li + "|" + inPart(f) + "|", v:{id:f.id, check:"copper", title:f.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:f.kind === "pad" ? f.at : hit.core.length === 2 && segInside(...hit.core, g.points) || hit.core[0]}};
+            last = {obj:f.obj, r, in:[g], place:li + "|" + Waffle.inFootprint(f) + "|", v:{id:f.id, check:"copper", title:f.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:f.kind === "pad" ? f.at : hit.core.length === 2 && segInside(...hit.core, g.points) || hit.core[0]}};
           }
         }
         absent(last);
@@ -1026,10 +1024,10 @@ globalThis.WaffleRigidFlex = (() => {
       const holeR = Math.max(h.radius || 0, maxBdDia / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
       const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => boxesMeet(h.box, f.box, rad) && meets(h.core, rad, f.points));
-      if (g?.flex && bansVias(R, r)) {flag(r, {id:h.id, check:"inside", also:R.saved([g.id]), place:g.id + "|" + inPart(h), title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}
+      if (g?.flex && bansVias(R, r)) {flag(r, {id:h.id, check:"inside", also:R.saved([g.id]), place:g.id + "|" + Waffle.inFootprint(h), title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}
       for (const b of R.bends) {
         const d = gap(h.core, b.zone) - holeR;
-        if (d < least(r.bendKeepout, EPS) - EPS) flag(r, {id:h.id, check:"bend", also:[b.id], place:inPart(h), title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at});
+        if (d < least(r.bendKeepout, EPS) - EPS) flag(r, {id:h.id, check:"bend", also:[b.id], place:Waffle.inFootprint(h), title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at});
       }
     }
     // The pads of each component, and each loose pad.
@@ -1064,7 +1062,7 @@ globalThis.WaffleRigidFlex = (() => {
       for (const [k, b] of R.bends.entries()) {
         if (!boxesMeet(t.box, zones[k])) continue;
         const worst = misdirected(t.points, b, r.tolerance);
-        if (worst) flag(r, {id, check:"angle", also:[b.id], place:inPart(t.of), measured:{actual:worst.off, required:r.tolerance, limit:"max", unit:"°"}, title:label + (worst.crosses ? " across " : " along ") + b.name, detail:(worst.crosses ? "Crosses the bend line " : "Runs in the bend zone ") + worst.off.toFixed(1) + "° from perpendicular (limit " + r.tolerance + "°)", at:worst.at});
+        if (worst) flag(r, {id, check:"angle", also:[b.id], place:Waffle.inFootprint(t.of), measured:{actual:worst.off, required:r.tolerance, limit:"max", unit:"°"}, title:label + (worst.crosses ? " across " : " along ") + b.name, detail:(worst.crosses ? "Crosses the bend line " : "Runs in the bend zone ") + worst.off.toFixed(1) + "° from perpendicular (limit " + r.tolerance + "°)", at:worst.at});
       }
       // The sharpest corner of the track in each flex region.
       const sharpest = new Map();
@@ -1077,7 +1075,7 @@ globalThis.WaffleRigidFlex = (() => {
         const g = R.regionAt(m);
         if (g?.flex && !(sharpest.get(g)?.turn >= turn - 1e-6)) sharpest.set(g, {turn, at:m});
       }
-      for (const [g, {turn, at}] of sharpest) flag(r, {id, check:"corner", also:R.saved([g.id]), place:g.id + "|" + inPart(t.of), measured:{actual:turn, required:r.cornerAngle, limit:"max", unit:"°"}, title:label + " corner in " + g.name, detail:"Warning: " + turn.toFixed(0) + "° corner in a flex region; prefer curved (arc) routing", at, severity:"warning", warning:true});
+      for (const [g, {turn, at}] of sharpest) flag(r, {id, check:"corner", also:R.saved([g.id]), place:g.id + "|" + Waffle.inFootprint(t.of), measured:{actual:turn, required:r.cornerAngle, limit:"max", unit:"°"}, title:label + " corner in " + g.name, detail:"Warning: " + turn.toFixed(0) + "° corner in a flex region; prefer curved (arc) routing", at, severity:"warning", warning:true});
     }
     // Minimum bend radius (IPC-2223), in every flex region the bend zone reaches.
     if (active("bendRadius")) for (const b of R.bends) {
@@ -1492,7 +1490,7 @@ globalThis.WaffleRigidFlex = (() => {
     ctx.restore();
   }
 
-  return Object.freeze({regions, misfit, bendLabel, nearestSpot, inPart, misdirected, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
+  return Object.freeze({regions, misfit, bendLabel, nearestSpot, misdirected, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});

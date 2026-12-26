@@ -25,6 +25,8 @@ Promise.prototype.then = () => { throw Error("the kernel waits for nothing"); };
 
 require("../../app/kernel/jobs/jobs.js");
 const J = WaffleJobs, T = WaffleTrace;
+// How often each thing happened to each type of span: {"job started": 3, "request lost": 1}.
+const totals = () => T.rows().reduce((all, {type, counts}) => { for (const name in counts) { const key = type + " " + name; all[key] = (all[key] || 0) + counts[name]; } return all; }, {});
 
 let computed = 0;
 J.work({id: "add", owner: "test", compute: (x, onProgress) => { computed++; onProgress?.({phase: "adding"}); if (x < 0) throw Error("negative"); return x + 1; }});
@@ -117,6 +119,24 @@ for (let at = 0; at < 3; at++) {
   ended();
 }
 
+{ // progress of a request that starts again shows nothing until it is past what was shown
+  const a = J.start("sum", [1, 2]), r = a.request.id, shown = done => J.progress(a.id, r, {done})?.progress.detail.done;
+  assert.deepEqual([shown(1), shown(5), shown(3)], [1, 5, 3], "a solver may count in rounds");
+  assert.equal(shown(5), 5); J.lost(a.id, r, "gone");
+  assert.deepEqual([shown(1), shown(4), shown(5), shown(6)], [undefined, undefined, 5, 6]);
+  assert.deepEqual(J.progress(a.id, r, {phase: "mesh"}).progress.detail, {phase: "mesh"}, "what is not counted is shown");
+  const b = J.answer(a.id, r, {value: 1});
+  J.lost(b.id, b.request.id, "gone");
+  assert.equal(J.progress(b.id, b.request.id, {done: 1}).progress.detail.done, 1, "the next request counts from the start");
+  J.cancel(b.id);
+  ended();
+}
+
+{ // a worker that cannot be told what the job reads ends the job; its body is not asked
+  const a = J.start("sum", [1, 2]), act = J.fail(a.id, Error("No room."));
+  assert.deepEqual([act.do, act.state, act.error.message, J.fail(a.id, Error("again"))], ["end", "failed", "No room.", null]); ended();
+}
+
 // ---- One run per key -------------------------------------------------------------------------
 {
   const a = J.start("sum", [1], {key: "panel"}), other = J.start("sum", [1], {key: "other"}), free = J.start("sum", [1]);
@@ -136,20 +156,20 @@ for (let at = 0; at < 3; at++) {
 
 // ---- The trace -------------------------------------------------------------------------------
 {
-  const before = T.totals(), a = J.start("sum", [1, 2], {cause: "test"});
+  const before = totals(), a = J.start("sum", [1, 2], {cause: "test"});
   T.count(a.id, "worker");
   assert.match(T.tree(a.id), /^job sum \(test, test\), open, worker 1\n {2}request add \(test\), open$/);
   const b = J.answer(a.id, a.request.id, {value: 1});
   J.lost(b.id, b.request.id, "gone"); J.answer(b.id, b.request.id, {error: Error("no")});
   assert.match(T.tree(a.id), /^job sum \(test, test\), failed, \d+ ms, worker 1\n {2}request add \(test\), done, \d+ ms\n {2}request add \(test\), failed, \d+ ms, lost 1$/);
-  const after = T.totals(), gained = name => after[name] - (before[name] || 0);
-  assert.deepEqual(["job", "job failed", "request", "request done", "request failed", "lost", "worker"].map(gained), [1, 1, 2, 1, 1, 1, 1]);
+  const after = totals(), gained = name => after[name] - (before[name] || 0);
+  assert.deepEqual(["job started", "job failed", "request started", "request done", "request failed", "request lost", "job worker"].map(gained), [1, 1, 2, 1, 1, 1, 1]);
 
   J.kind({id: "from a manifest", owner: "acme.secret-board", run: kinds.late});
   const id = J.start("from a manifest").id;
   assert.match(T.tree(id), /^job from a manifest \(extension, user\)/, "a manifest's name is not kept");
   const running = J.start("sum", [1]);
-  for (let i = 0; i < 200; i++) J.runNow("late");
+  for (let i = 0; i < 5000; i++) J.runNow("late");
   assert.equal(T.tree(id), "", "old trees go");
   assert.match(T.tree(running.id), /^job sum/, "a running job's tree stays");
   J.cancel(running.id);

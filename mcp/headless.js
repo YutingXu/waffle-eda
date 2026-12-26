@@ -2443,7 +2443,8 @@ globalThis.WaffleHeadlessDiagnostics = (() => {
       span = undefined;
       return "{}";
     }
-    return JSON.stringify(diagnostics.performanceSnapshot({shareable: projection !== "exact"}));
+    const exact = projection === "exact"; // what each tool call made happen, as text, only in the exact form
+    return JSON.stringify({...diagnostics.performanceSnapshot({shareable: !exact}), ...(exact && {trace: WaffleTrace.tree()})});
   };
 })();
 

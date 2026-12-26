@@ -330,7 +330,7 @@ globalThis.WaffleIPC2152 = (() => {
     return out;
   }
   const J = globalThis.WaffleJobs;
-  J.kind({id: "thermal.currents", owner: "thermal", worker: globalThis.WafflePDN?.worker, run: currentsRun});
+  J.kind({id: "thermal.currents", owner: "thermal", name: "analysis", record: "analysis", worker: globalThis.WafflePDN?.worker, run: currentsRun});
   const pdnCurrents = (doc, defs, opts) => J.runNow("thermal.currents", {doc, defs, opts});
 
   // ---------------------------------------------------------------- evaluation
@@ -485,7 +485,7 @@ globalThis.WaffleIPC2152 = (() => {
     return {rows: ev.rows, violations, notes: [...new Set(notes)], method: base.method,
       summary: {checked: ev.rows.length, failing: ev.failing.length, nets: nets.length, worstRise: ev.rows.reduce((m, r) => Math.max(m, r.rise || 0), 0), pdn: ev.pdnRan, ...(ev.failed.length ? {railsNotSolved: ev.failed} : {}), ...(ev.left.length ? {returnsNotSolved: ev.left} : {}), ms: Math.round(ms)}};
   }
-  J.kind({id: "thermal.capacity", owner: "thermal", worker: globalThis.WafflePDN?.worker, run: capacityRun});
+  J.kind({id: "thermal.capacity", owner: "thermal", name: "analysis", record: "analysis", worker: globalThis.WafflePDN?.worker, run: capacityRun});
   const check = (doc, defs, opts, project) => J.runNow("thermal.capacity", {doc, defs, opts, project});
   // MCP current_capacity_check (read-only).
   function headless(a, host) {
