@@ -1973,11 +1973,12 @@ globalThis.WaffleRules = (() => {
       const size=widths.length?Math.min(...widths):0;
       if(drill>0){
         const axis=PCB.padDrillCore(i,parent,center);
-        // A component's via has the ring of a free via: that of its smallest land, 0 or less where a land is no wider
-        // than the hole. An ordinary pad with such a land has none, nor has a via without a land wider than the hole.
-        const ring=base.plated&&drill<(partVia?Math.max(...widths):size)-EPS
-          ?axis.length===2?slotRing(axis,drill/2,lands,parent):(size-drill)/2
-          :null;
+        // A component's via has a ring when its own size or one of its lands is wider than the hole: that of its smallest
+        // land, 0 or less where a land is no wider than the hole or there is none. An ordinary pad with such a land has none.
+        const wide=partVia?Math.max(Math.min(i.w,i.h),...widths):size;
+        const ring=!base.plated||drill>=wide-EPS?null
+          :!widths.length?0
+          :axis.length===2?slotRing(axis,drill/2,lands,parent):(size-drill)/2;
         geo.holes.push(feature({...base,span:WaffleLayers.holeSpan(i,parent)??sp,ck:"hole",item:i,ring,
           what:"Pad",...(parent?{padIndex:slot,padCount}:null)},axis,drill/2));
       }
