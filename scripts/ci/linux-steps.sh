@@ -136,6 +136,7 @@ case $step in
     cat /work/host.log; echo "::endgroup::"
     if [ $rc -eq 124 ] && ! grep -q Traceback /work/host.log; then echo "PASS  waffle.py stays up under Xvfb"
     else echo "FAIL  waffle.py stays up under Xvfb (exit $rc)"; fail=1; fi
+    run "WebKitGTK restart after a crash" dbus-run-session -- xvfb-run -a -s "-screen 0 1380x860x24" timeout 300 python3 native/tests/linux-harness/restart.py
     # UI probes shared with the macOS harness: menus, context menus (right-click), Ctrl/Alt+click
     # net highlight, dialogs, CSS and tokens, all with real X input events. No window manager, so
     # the window sits at (0, 0) and page coordinates are screen coordinates.

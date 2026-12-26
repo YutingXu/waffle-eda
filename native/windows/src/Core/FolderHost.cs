@@ -81,6 +81,7 @@ namespace Waffle.Windows
         }
         readonly Dictionary<string, FolderGrant> folders = new Dictionary<string, FolderGrant>();
         volatile string adoptedFolder;
+        FolderProject failedProject;   // of a page that ended, perhaps during a save
         readonly HashSet<string> collaborationWriters = new HashSet<string>(StringComparer.Ordinal);
         CancellationTokenSource mediaPage = new CancellationTokenSource();
         readonly SemaphoreSlim mediaWork = new SemaphoreSlim(2);
@@ -184,6 +185,7 @@ namespace Waffle.Windows
                 Map conflict = null;
                 try
                 {
+                    Interlocked.Exchange(ref failedProject, null)?.CloseAfterSave();
                     if (newManifest == null) CheckProjectSelection(selection);
                     else
                     {
