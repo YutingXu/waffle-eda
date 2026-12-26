@@ -148,7 +148,7 @@ Waffle.validate(p);
     query: () => qb.items};
   let renderers = new Set(), edits = 0, infos = [], mode = null;
   const session = {id: "p", projectEpoch: 1, project: q};
-  const host = {activeProjectId: () => session.id, session: () => session, project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
+  const host = {focusMoved: () => false, activeProjectId: () => session.id, session: () => session, project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
     panes: () => [{canvas, view, docId: qb.id, active: true}], selectable: () => true, edit: fn => { edits++; fn(); }, info: t => infos.push(t), redraw() {}, redrawOverlay() {}, invalidate() {},
     hit: (c, x, y) => { const pt = [x / 10, y / 10]; const item = qb.items.find(i => { const b = WaffleNavCommon.itemBox(qb, qdefs, i); return b && pt[0] >= b[0] - .2 && pt[0] <= b[2] + .2 && pt[1] >= b[1] - .2 && pt[1] <= b[3] + .2; }) || null; return {doc: qb, item, point: pt}; },
     addRenderer: f => { renderers.add(f); return () => renderers.delete(f); }, registerAction() {}, on() {}, pointer: () => null, addLiveTool: t => { mode = t; }};

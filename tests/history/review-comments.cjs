@@ -133,6 +133,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
   class Node {
     constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.attributes = {}; this.dataset = {}; this.style = {setProperty() {}, removeProperty() {}}; this._text = "";
       this.classList = {add: c => { this.className = ((this.className || "") + " " + c).trim(); }, remove() {}, toggle() {}, contains: () => false}; created.push(this); }
+    get ownerDocument() { return fakeDocument; } contains() { return false; }
     set innerHTML(v) { violations.push("innerHTML on " + this.tagName); }
     get innerHTML() { return ""; }
     set outerHTML(v) { violations.push("outerHTML"); }

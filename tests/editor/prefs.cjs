@@ -164,5 +164,6 @@ const size=require("node:fs").readFileSync(require("../support/app-source-paths.
 // 61,000 on 2026-12-18: the page api builds rows from the library's settings parts (setting, actionRow, a group's actions
 // and note), which the pages in other modules now use instead of their own row markup.
 // 61,500 on 2026-12-24: the open page follows a change made elsewhere, and keeps the sections that keep themselves current.
-assert.ok(size<61500,"prefs.js "+size+" bytes");
+// 61,700 on 2026-12-26: Preferences that opens late leaves the keyboard where it went.
+assert.ok(size<61700,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");
