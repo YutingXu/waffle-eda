@@ -682,6 +682,19 @@ globalThis.WaffleDock = (() => {
   function promoteFloat(w) {
     if (w) w.style.zIndex = String(++floatZ);
   }
+  // Where a float is drawn: its own size and place, as far as the window holds them. The layout keeps what the user set,
+  // so a float that a smaller window pressed in grows back with it. A move starts from where it is drawn.
+  function floatBox(w, f) {
+    const vw = innerWidth || 1200, vh = innerHeight || 800, y = captionTop();
+    const width = Math.min(Math.max(f.w, parseFloat(w.style.minWidth) || 0), vw - 16), height = Math.min(Math.max(f.h, parseFloat(w.style.minHeight) || 0), vh - 16 - y);
+    return {left: Math.max(0, Math.min(f.x, vw - width)), top: Math.max(y, Math.min(f.y, vh - height)), width, height};
+  }
+  function placeFloats() {
+    for (const w of D.querySelectorAll(".dock-float")) {
+      const {f} = floatOf(w);
+      if (f) for (const [side, px] of Object.entries(floatBox(w, f))) w.style[side] = px + "px";
+    }
+  }
   function renderFloats() {
     const keep = new Set();
     const container = L.floats.length ? ensureFloatsRoot() : null;
@@ -712,13 +725,12 @@ globalThis.WaffleDock = (() => {
       const minW = Math.max(MIN.floatW, ...open.map(p => p.minSize?.w || 0));
       const minH = Math.max(MIN.floatH, ...open.map(p => p.minSize?.h || 0));
       w.style.minWidth = minW + "px"; w.style.minHeight = minH + "px";
-      const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop(), fw = Math.min(Math.max(f.w, minW), vw - 16), fh = Math.min(Math.max(f.h, minH), vh - 16 - top);
-      Object.assign(w.style, {left: Math.max(0, Math.min(f.x, vw - fw)) + "px", top: Math.max(top, Math.min(f.y, vh - fh)) + "px", width: fw + "px", height: fh + "px"});
     });
     for (const w of D.querySelectorAll(".dock-float")) if (!keep.has(w.dataset.dockFloat)) {
       for (const p of [...w.querySelectorAll(":scope > .dock-group > .dock-body > *")]) (areaEl(reg.get(p.dataset.dockPanel)?.area || "left") || D.body).append(p);
       w.remove();
     }
+    placeFloats();
   }
   // Sizes are root CSS variables: index.html sets them before first paint.
   function sizes() {
@@ -1547,7 +1559,7 @@ globalThis.WaffleDock = (() => {
     const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, input, select, a, [data-dock-tab]")) return;
     const {w, f} = floatOf(bar) || {}; if (!f) return;
     e.preventDefault();
-    const sx = e.clientX - f.x, sy = e.clientY - f.y;
+    const {left, top} = floatBox(w, f), sx = e.clientX - left, sy = e.clientY - top;
     const follow = m => {f.x = Math.max(0, Math.min(innerWidth - 60, m.clientX - sx)); f.y = Math.max(captionTop(), Math.min(innerHeight - 30, m.clientY - sy)); w.style.left = f.x + "px"; w.style.top = f.y + "px";};
     const saveFloatMove = () => {
       L.name = null;
@@ -1563,12 +1575,12 @@ globalThis.WaffleDock = (() => {
   }
   function floatKey(e) {
     const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.target !== bar) return;
-    const {f} = floatOf(bar) || {}; if (!f) return;
+    const {w, f} = floatOf(bar) || {}; if (!f) return;
     const v = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (!v) return;
     e.preventDefault(); e.stopPropagation();
     const step = e.shiftKey ? 50 : 10;
     if (e.altKey) {f.w = Math.max(MIN.floatW, f.w + v[0] * step); f.h = Math.max(MIN.floatH, f.h + v[1] * step);}
-    else {f.x = Math.max(0, f.x + v[0] * step); f.y = Math.max(captionTop(), f.y + v[1] * step);}
+    else {const {left, top} = floatBox(w, f); f.x = Math.max(0, left + v[0] * step); f.y = Math.max(captionTop(), top + v[1] * step);}
     L.name = null; renderFloats();
     let nonTransient = false;
     for (const id of f.panels) {
@@ -1581,8 +1593,8 @@ globalThis.WaffleDock = (() => {
     let changed = false, toolChanged = [];
     for (const en of entries) {
       const w = en.target, f = L?.floats[+w.dataset.dockFloat?.split(":")[1]]; if (!f || w.hidden) continue;
-      const r = w.getBoundingClientRect(); if (!r.width || !r.height) continue;
-      if (Math.abs(r.width - f.w) > 2 || Math.abs(r.height - f.h) > 2) {
+      const r = w.getBoundingClientRect(), own = floatBox(w, f); if (!r.width || !r.height) continue;
+      if (Math.abs(r.width - own.width) > 2 || Math.abs(r.height - own.height) > 2) {
         f.w = Math.round(r.width); f.h = Math.round(r.height);
         const p = reg.get(f.active);
         if (p?.transient) toolChanged.push(p.id);
@@ -1716,7 +1728,7 @@ globalThis.WaffleDock = (() => {
     D.addEventListener("focusin", e => {const p = panelAt(e.target); if (p) lastFocused = p.id;});
     // The window's own resize. The resize event the dock sends after each sash step changes only strips the
     // strip observer already fits: measuring every strip again there cost 3 ms per keyboard step.
-    globalThis.addEventListener("resize", e => {if (e.isTrusted) revealActiveTabs();});
+    globalThis.addEventListener("resize", e => {if (e.isTrusted) {placeFloats(); revealActiveTabs();}});
     kindObserver.observe(D.body, {attributes: true, attributeFilter: ["data-kind"]});
     bodyObserver.observe(D.body, {attributes: true, attributeFilter: ["class"]});
     globalThis.WaffleWorkbench?.onOpen?.(() => syncMenus());
