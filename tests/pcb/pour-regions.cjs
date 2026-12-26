@@ -416,16 +416,20 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
     assert.ok(read.parts.length && !read.notes?.length, what + ": " + read.notes);
   }
   // Boards made with a substack alone, such as a one-layer flex: the frame has that stack, and a board turned over stays
-  // in its plane. A rigid board beside one keeps its own stack, whichever comes first.
+  // in its plane. A stiffener in the stack is under the boards and not under the frame. A rigid board beside one keeps its
+  // own stack, whichever comes first.
   for (const [holds, mirrored] of [[["Inner 1"], false], [["Inner 1"], true], [["Inner 1", "Inner 2"], false], [["Inner 1", "Inner 2"], true]]) {
     const b = make("Tail", all, {holds, lines: []}), preset = WafflePanel.PRESETS.find(q => q.id === "flex-frame");
     const panel = WafflePanel.normalize({...WafflePanel.applyPreset(WafflePanel.create(b.p, {board: b.d.id}).panel, preset.id), rows: 1, cols: 2, cells: {"0,1": {mirror: mirrored}}}), doc = {...WafflePanel.create(b.p, {board: b.d.id}), panel};
+    b.d.stackup.substacks[0].layers.push({id: "backing", name: "Backing", type: "Stiffener", material: "FR4", thickness: .2}); S.touch(b.d);
     RF.addStiffener(b.d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)}); b.p.documents.push(doc);
     const input = WafflePanel.stepInput(b.p, doc, {copper: true, components: false}), solids = (p, d) => WaffleSTEP.model(p, d, {copper: true, components: false}), what = holds.join(", ") + (mirrored ? ", mirrored" : "");
     const own = solids(b.p, b.d), flat = solids(input.project, input.doc), heights = (m, kind) => [...new Set((kind ? m.layers.filter(l => l.kind === kind).flatMap(l => l.prisms) : m.board.bodies.filter(q => !q.stiffener).map(q => q.prism)).map(q => q.z0.toFixed(5) + " " + q.z1.toFixed(5)))].sort();
     assert.equal(flat.notes.some(n => /copper on one side only, so a mirrored copy/.test(n)), holds.length === 1 && mirrored, what);
     if (holds.length === 1 && mirrored) continue; // no fab can make that one
-    assert.ok(flat.board.bodies.some(q => /^Panel frame/.test(q.name)), what);
+    const named = word => flat.board.bodies.filter(q => word.test(q.name)).length;
+    assert.ok(named(/^Panel frame/), what);
+    assert.deepEqual([named(/^Board.* stiffener/), named(/^Panel frame.* stiffener/)], [2, 0], what + ": the stiffener of the stack is under the boards alone");
     assert.deepEqual(heights(flat), heights(own), what + ": the boards and the frame are one sheet");
     assert.deepEqual(heights(flat, "copper"), heights(own, "copper"), what + ": with its copper");
     assert.ok(!flat.notes.some(n => /different layer stacks/.test(n)), what + ": " + flat.notes);
@@ -458,6 +462,13 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   const {doc} = WafflePanel.stepInput(b.p, panel, {}), R = RF.regionsResolved(doc), [one, two] = WafflePanel.layout(b.p, panel).instances.map(i => i.T);
   assert.deepEqual(R.bends.map(x => [x.a, x.angle]), [[one([36, 0]), 90], [two([36, 0]), -90]]);
   assert.deepEqual(R.stiffeners.map(x => [x.points[0], x.side]), [[one([20, 5]), "Top"], [two([20, 5]), "Bottom"]]);
+  // Boards of one stack are one solid with their frame, also with a stiffener.
+  {
+    const {p, d} = plain(4), panel = WafflePanel.create(p, {board: d.id, rows: 1, cols: 2}); p.documents.push(panel);
+    RF.addStiffener(d, {side: "Bottom", thickness: .2, points: rect(20, 5, 25, 15)});
+    const {project, doc} = WafflePanel.stepInput(p, panel, {components: false}), {bodies} = WaffleSTEP.model(project, doc, {components: false}).board;
+    assert.deepEqual([doc.stackup.regions.length, bodies.filter(q => !q.stiffener).length, bodies.filter(q => q.stiffener).length], [0, 1, 2]);
+  }
   // Turned over, a flex, its stiffener and a part on it lie as far below the top of the panel as they lay above the bottom
   // of their board, whichever copper layers the flex holds (its dielectric is thinner than that of the rigid parts).
   for (const holds of [["Top"], ["Top", "Inner 1"], ["Inner 1", "Inner 2"], ["Inner 2", "Bottom"], ["Top", "Inner 1", "Inner 2"], ["Top", "Inner 1", "Inner 2", "Bottom"]]) {
