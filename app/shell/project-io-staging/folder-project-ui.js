@@ -236,11 +236,12 @@ globalThis.WaffleFolderProjectUI = (() => {
     const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
     return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
   };
+  // True: a draft was offered.
   async function offerDrafts(session,ctx) {
-    // Listed again after each answer: a draft that a discarded one had taken in is offered then.
+    // Listed again after each answer: a draft that a discarded or damaged one had taken in is offered then.
     for (const asked = new Set();;) {
       const offers = await session.listDrafts(), offer = offers.find(o => !asked.has(o.head.writer));
-      if (!offer || ctx.session() !== session) return;
+      if (!offer || ctx.session() !== session) return asked.size > 0;
       asked.add(offer.head.writer);
       const changed = offer.state === "changed", unsupported = offer.state === "unsupported";
       const names = offer.head.rows?.filter(r => !r.used).map(r => r.name || r.id).join(", ") || "Project settings";
@@ -253,7 +254,8 @@ globalThis.WaffleFolderProjectUI = (() => {
         " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
       const written = offer.head.written && recorded(new Date(offer.head.written));
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
-      if (answer && ctx.session() === session) await session.resolveDraft(offer,answer);
+      // (One that cannot be restored is kept, and the drafts it had taken in are offered.)
+      if (answer && ctx.session() === session) await session.resolveDraft(offer,answer).catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
     }
   }
   // A folder open is one leave-project transaction (shell/project-io-staging/leave-project.js): asked first, asked again before the
@@ -431,18 +433,21 @@ globalThis.WaffleFolderProjectUI = (() => {
         }).catch(error => { if (error.name !== "AbortError" && ctx.session() === session) ctx.info(label(error)); });
       });
       let restoredSplit = false, recoveryChecked = false, explorerQueued = false;
+      let offering, firstOffer;
+      const opened = new Promise(resolve => { firstOffer = resolve; }), offer = () => offering ??= offerDrafts(session,ctx).finally(() => { offering = null; });
       const checkRecovery = () => {
         if (recoveryChecked || ctx.session() !== session) return;
         recoveryChecked = true;
-        offerDrafts(session,ctx).catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
+        firstOffer();
+        offer().catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
           if (ctx.session() !== session) return;
           session.workspaceRecoveryReady = true;
           if (globalThis.WafflePrefs?.get("butter.windows") === true)
             globalThis.dispatchEvent?.(new Event("atrium-window-workspace-ready"));
         });
       };
-      // (File › Recover asks again about a draft kept for later.)
-      session.reviewDrafts = () => offerDrafts(session,ctx);
+      // (File › Recover asks again about a draft kept for later, or joins the offer of a project that is just opening.)
+      session.reviewDrafts = () => opened.then(offer);
       session.onPaint = () => {
         if (explorers.has(session)) ctx.explorer();
         else if (!explorerQueued) {

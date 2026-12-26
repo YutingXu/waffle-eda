@@ -397,7 +397,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (kind === "schematic" && !base.upgrade) schematicEdits = edits;
           result = codec.applyDelta(editing.file, edits);
           if (base.upgrade) {
-            result.splices = null; // The offsets still name the older physical owner.
+            result.splices = result.physicalSplices = null; // The offsets still name the older physical owner.
             upgraded = change.id;
           }
           rowsEncoded += (edits.put?.length || 0) + Number(!!edits.header);
@@ -449,7 +449,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           // The source owner's canonical bytes can be reused verbatim on a pure rename.
           targets.push({path, expected: null, data: dataOf(physical(file))});
         } else {
-          const entry = write(path, base && !renamed ? base.sha256 : null, file, renamed ? null : result?.splices);
+          const entry = write(path, base && !renamed ? base.sha256 : null, file, renamed ? null : message.draft ? result?.physicalSplices : result?.splices);
           if (entry) targets.push(entry);
         }
         // (A snapshot or a draft can rename a document with no saved copy: folder-project.js baseless.)
@@ -883,7 +883,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "sameSettings": { const written = settings => codec.canonical(globalThis.WaffleLayers.projectAsWritten(settings)); return written(m.left) === written(m.right); }
         case "draftOwners": {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
-          const staged = plan({...m,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);
+          const staged = plan({...m,draft:true,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);
           try {
             const bases = new Map(), rows = m.changes.map(change => {
               const before = saved.get(change.id), ref = members.get(change.id);
@@ -897,11 +897,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
               // The draft of a large saved file is that file, sent once, and what changes in it. Any other is the whole of it.
               const edits = change.put && before && next.file !== before.file ? staged.plan.find(row => row.path === next.path)?.splice?.edits : before && [];
               if (edits && before.file.byteLength > SPLICED_ABOVE && model.dependencies && !before.upgrade) {
-                const file = m.bases?.includes(before.sha256) ? null : bases.get(before.sha256) || physical(before.file);
-                if (!file || bases.has(before.sha256) || codec.sha256(file) === before.sha256) {
-                  if (file) bases.set(before.sha256,file);
-                  return {...kept,edits,assetRefs:model.dependencies(next.file)};
-                }
+                if (!m.bases?.includes(before.sha256) && !bases.has(before.sha256)) bases.set(before.sha256,physical(before.file));
+                return {...kept,edits,assetRefs:model.dependencies(next.file)};
               }
               const projectedOwner = projected({id:change.id,kind,name,path:next.path},next);
               const binaries = model.dependencies ? model.dependencies(next.file) : projectedOwner.deps.assets;

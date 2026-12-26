@@ -3762,7 +3762,7 @@
   "prefs.the_project_changed_add_the_starter_library_agai": "The project changed. Add the starter library again.",
   "prefs.this_project": "This project",
   "prefs.this_project_already_has_the_starter_library": "This project already has the starter library.",
-  "prefs.time_between_recovery_drafts_after_the_first_dra": "Time between recovery drafts after the first draft.",
+  "prefs.time_between_recovery_drafts_after_the_first_dra": "Time between recovery drafts after the first draft. By default, large projects can wait longer, at most five minutes.",
   "prefs.title_block_template": "Title block template",
   "prefs.toggle_on_the_board": "Toggle on the board.",
   "prefs.touch_again_to_stop_reduced_motion_also_turns_th": "Touch again to stop. Reduced motion also turns this off.",

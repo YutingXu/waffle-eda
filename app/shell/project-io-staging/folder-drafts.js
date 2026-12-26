@@ -70,11 +70,12 @@ globalThis.WaffleFolderDrafts = (() => {
             const row = rows[i], a = assets[i - rows.length];
             const put = row ? owners.put({scope,writer,id:row.id,value:row}) :
               a && originals.put({scope,writer,key:a.key,value:a.key.startsWith("base/") ? {...a,bytes:a.bytes.slice()} : a});
-            if (put) put.onsuccess = () => next(i + 1);
+            if (put) { put.onsuccess = () => next(i + 1); return; }
+            // (Last: a document given up while the draft was made has its row or parts here, and none in the header.)
+            removeOutside(owners,key,new Set(head?.rows.map(r => r.id)));
+            removeOutside(originals,key,new Set(head?.assets));
           };
           next(0);
-          removeOutside(owners,key,new Set(head?.rows.map(r => r.id)));
-          removeOutside(originals,key,new Set(head?.assets));
           done(true);
         };
       });
@@ -108,9 +109,10 @@ globalThis.WaffleFolderDrafts = (() => {
     return open;
   }
   // The drafts to offer, newest first. A draft that was restored and then lost unsaved is in the later draft, which names
-  // it (restored): it is offered only once that later draft is gone.
+  // it (restored): it is offered only once that later draft is gone, or cannot be read here (refused: its stamp).
   const same = (a,b) => a.writer === b.writer && a.stamp === b.stamp;
-  const offered = heads => heads.filter(h => !heads.some(later => later.restored?.some(r => same(r,h)))).sort((a,b) => b.written - a.written);
+  const offered = (heads,refused) => heads.filter(h => !heads.some(later => reads(later.version) && !refused?.has(later.stamp) &&
+    later.restored?.some(r => same(r,h)))).sort((a,b) => b.written - a.written);
   // For File › Recover: every folder project's draft that no open project is writing, newest first, and the projects open now.
   async function left() {
     const heads = (await storage.list()).filter(h => h.scope !== FOREIGN), open = await writers();
@@ -120,7 +122,7 @@ globalThis.WaffleFolderDrafts = (() => {
   function bind(options) {
     const {scope,projectId,snapshot,cursor,classify,restore,diagnose} = options;
     const store = options.store || storage, writer = uuid();
-    const key = JSON.stringify([scope,projectId]), pins = new Map(), release = hold(writer,key);
+    const key = JSON.stringify([scope,projectId]), pins = new Map(), refused = new Set(), release = hold(writer,key);
     let timer, first = null, queue = Promise.resolve(), own, requested = 0, completed = 0, disposed = false;
     let failure, writes = 0, enabled, lastWrite, took;
     const stop = () => { clearTimeout(timer); timer = undefined; first = null; };
@@ -229,7 +231,7 @@ globalThis.WaffleFolderDrafts = (() => {
       return queue;
     }
     async function list() {
-      const here = inHand(), heads = offered(await store.list(key)).filter(h => h.writer !== writer && !here.some(r => same(r,h))), open = heads.length && await writers();
+      const here = inHand(), heads = offered(await store.list(key),refused).filter(h => h.writer !== writer && !here.some(r => same(r,h))), open = heads.length && await writers();
       const result = [];
       for (const h of heads) {
         const state = reads(h.version) ? await classify(h) : "unsupported";
@@ -256,6 +258,7 @@ globalThis.WaffleFolderDrafts = (() => {
         outcome = "completed";
       } catch (e) {
         if (e?.name === "AbortError") outcome = "cancelled";
+        else if (outcome === "failed") refused.add(offer.head.stamp);
         throw e;
       } finally { timing?.end(outcome); }
     }

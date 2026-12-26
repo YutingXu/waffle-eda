@@ -86,7 +86,7 @@ globalThis.WaffleForeignDrafts = (() => {
     }
   }
   async function checkpoint(record,pending,model,entries,revision,stillCurrent,originalScope,signal) {
-    const timing = G.WaffleDiagnostics?.performance?.begin("autosave","save");
+    const timing = G.WaffleDiagnostics?.performance?.begin("autosave","save"), began = Date.now();
     let outcome = "failed";
     try {
       const next = await encode(model,entries,record,originalScope,signal);
@@ -98,7 +98,7 @@ globalThis.WaffleForeignDrafts = (() => {
       discover(meta.id,true);
       timing?.ready();
       await scopes().write(scope,meta.id,record.head?.stamp,header,next.rows.filter(r => old.get(r.id) !== r.hash));
-      record.head = header; record.revision = revision; record.model = model;
+      record.head = header; record.revision = revision; record.model = model; record.took = Date.now()-began;
       record.bindings=next.indexes; record.originals=next.originals; record.notes=next.notes;
       outcome = "completed";
       return true;
@@ -187,8 +187,7 @@ globalThis.WaffleForeignDrafts = (() => {
         const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports.retained();
         if (record.model===model && record.revision===revision) {record.edited=false;return true;}
         const same=()=>pendingOf(host)?.id===pending.id && host.project()===model && host.revision()===revision;
-        const began=Date.now(), written=await checkpoint(record,pending,model,entries,revision,same);
-        if (written) record.took=Date.now()-began;
+        const written=await checkpoint(record,pending,model,entries,revision,same);
         if (written && same()) {record.edited=false;record.lastEditWrite=Date.now();return true;}
       }
     });

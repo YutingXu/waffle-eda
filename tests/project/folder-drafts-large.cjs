@@ -1,7 +1,8 @@
 "use strict";
 // The private draft of a large file is its saved bytes, kept once, and the edits since: later drafts stay small however
 // large the board is. Such a draft restores the same document as the window had, also as a separate copy once the folder
-// has changed, keeps a new base after a save, and says so when it is damaged. Real folder session and project worker, in-memory folder and shelf.
+// has changed, keeps a new base after a save, and says so when it is damaged. A file with Windows line endings is kept
+// the same way, and a large definition that is only used needs no copy but its saved file. Real folder session and project worker, in-memory folder and shelf.
 // Run: node tests/project/folder-drafts-large.cjs
 const assert = require("node:assert/strict");
 require("../support/native-cad.cjs");
@@ -11,10 +12,13 @@ for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", 
 const {shelf} = require("./folder-drafts.cjs");
 const closeWorkers = require("../support/folder-worker.cjs")();
 
-require("../support/async-suite.cjs")(async () => {
+async function run(newline) {
   const design = Waffle.project("Large"), pcb = design.documents.find(d => d.kind === "pcb");
   for (let i = 0; i < 12000; i++) pcb.items.push({id: "t" + i, kind: "track", points: [[i % 50, i / 300], [i % 50 + .5, i / 300]], width: .2, layer: "Top", net: "N" + i % 9});
-  const {files: members, manifestPath} = WaffleFormat2Model.fromEditor(design, {}), files = new Map(members.map(row => [row.path, WaffleFormat2.serialize(row.file)]));
+  // (A definition of over 64 KB, on the board.)
+  design.library.push({id: "big", name: "Big", prefix: "U", symbol: {width: 10, height: 10, pins: [], shapes: Array.from({length: 2000}, (_, i) => ({kind: "line", points: [[i % 90, 0], [i % 90, 5]]}))}});
+  pcb.items.push({id: "u1", kind: "part", def: "big", ref: "U1", at: [5, 5], rot: 0, layer: "Top"});
+  const {files: members, manifestPath} = WaffleFormat2Model.fromEditor(design, {}), files = new Map(members.map(row => [row.path, Buffer.from(Buffer.from(WaffleFormat2.serialize(row.file)).toString().replaceAll("\n", newline))]));
   const boardPath = [...files.keys()].find(path => path.endsWith(".wpcb")), store = shelf(), written = [];
   const {write} = store;
   store.write = (...args) => { written.push({head: args[3], rows: args[4] || [], assets: args[5] || []}); return write(...args); };
@@ -37,14 +41,16 @@ require("../support/async-suite.cjs")(async () => {
     one.edit("a", 1);
     await one.session.flushDrafts({required: true});
     const first = written.at(-1), base = first.assets[1];
-    assert.ok(first.assets.length > 1 && first.assets.every(a => a.key.startsWith("base/") && a.bytes.length <= 1 << 20));
-    assert.ok(Buffer.concat(first.assets.map(a => a.bytes)).equals(Buffer.from(files.get(boardPath))), "the first draft keeps the saved file, in parts");
+    const [board, used] = [pcb.id, "big"].map(id => first.rows.find(r => r.id === id)), parts = first.assets.filter(a => board.originals.includes(a.key));
+    assert.ok(parts.length > 1 && first.assets.every(a => a.key.startsWith("base/") && a.bytes.length <= 1 << 20));
+    assert.deepEqual([used.used, used.edits, used.owner], [true, [], undefined], "a definition only used is its saved file");
+    assert.ok(Buffer.concat(parts.map(a => a.bytes)).equals(Buffer.from(files.get(boardPath))), "the first draft keeps the saved file, in parts");
     assert.equal(first.head.version, 2, "an older Waffle is told that the draft needs a newer one");
     one.edit("b", 2);
     await one.session.flushDrafts({required: true});
     const second = written.at(-1);
     assert.equal(second.assets.length, 0, "the saved file is kept once");
-    assert.ok(JSON.stringify([second.head, second.rows]).length < 4000, "the next draft is the edits alone");
+    assert.ok(JSON.stringify([second.head, second.rows]).length < 5000, "the next draft is the edits alone");
     const count = written.length;
     await one.session.flushDrafts({required: true});
     assert.equal(written.length, count, "nothing changed: no draft is written");
@@ -59,9 +65,9 @@ require("../support/async-suite.cjs")(async () => {
 
     // The folder has changed since: only a separate copy, from the draft's own saved file.
     const disk = new Map(files);
-    const lines = Buffer.from(files.get(boardPath)).toString().split("\n");
+    const lines = Buffer.from(files.get(boardPath)).toString().split(newline);
     lines.splice(lines.findIndex(line => line.includes('"kind":"track"')), 1);
-    disk.set(boardPath, new TextEncoder().encode(lines.join("\n")));
+    disk.set(boardPath, new TextEncoder().encode(lines.join(newline)));
     const three = await window_(disk), [changed] = await three.session.listDrafts();
     assert.equal(changed.state, "changed");
     await three.session.resolveDraft(changed, "separate");
@@ -83,9 +89,12 @@ require("../support/async-suite.cjs")(async () => {
     const [after] = store.data.values(), keys = [...after.originals.keys()];
     assert.equal(keys.length, first.assets.length);
     assert.notEqual(keys[1], base.key, "the next draft keeps the file as it was saved");
-    console.log("folder-drafts-large: ok");
   } finally {
     for (const session of sessions) await session.close();
-    await closeWorkers();
   }
+}
+require("../support/async-suite.cjs")(async () => {
+  try { for (const newline of ["\n", "\r\n"]) await run(newline); }
+  finally { await closeWorkers(); }
+  console.log("folder-drafts-large: ok");
 });

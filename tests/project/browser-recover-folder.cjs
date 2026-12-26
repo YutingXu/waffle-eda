@@ -87,6 +87,8 @@ require("../support/async-suite.cjs")(async () => {
     const row = d.locator(".ui-row");
     assert.equal(await row.count(), 1, "the crashed window's draft is listed");
     assert.match(await row.textContent(), /Sensor interface.*Sensor board/, "with its project and what changed");
+    assert.match(await d.textContent(), /Waffle keeps a draft of unsaved changes until you save them or discard the draft\./);
+    assert.doesNotMatch(await d.textContent(), /snapshot/i, "with drafts alone, the window says and offers nothing about snapshots");
     if (process.env.SHOT) await third.screenshot({path: process.env.SHOT});
     const press = async label => { await row.hover(); await row.getByRole("button", {name: label, exact: true}).click(); };
     await press("Open project");
@@ -95,14 +97,17 @@ require("../support/async-suite.cjs")(async () => {
     host.refuse = null;
     host.recents.length = 0;
     await press("Open project");
-    await d.getByText(/cannot reach the folder of “Sensor interface” from here\. Open it with File › Open/).waitFor();
+    await d.getByText(/does not know where the folder of “Sensor interface” is\. Open it with File › Open .* put it back from the Trash/).waitFor();
     assert.equal(await row.count(), 1, "a folder that cannot be opened keeps its draft");
     // A copy of the folder has the same project ID and is not the draft's folder.
     const copy = path.join(tmp, "Copy");
     fs.cpSync(dir, copy, {recursive: true});
     host.recents.push(path.join(copy, "Board.waffle"));
+    const grants = host.opened.size;
+    await d.locator(".ui-notice").evaluate(n => n.remove());
     await press("Open project");
-    await d.getByText(/cannot reach the folder/).waitFor();
+    await d.getByText(/does not know where the folder/).waitFor();
+    assert.equal(host.opened.size, grants, "a folder looked at and not opened is let go");
     assert.equal(await third.evaluate(() => !!WaffleNavHost.folderProject()), false, "a copy of the folder is not opened in its place");
     host.recents.push(manifest);
     await press("Open project");
@@ -132,11 +137,29 @@ require("../support/async-suite.cjs")(async () => {
     await answer(third, "Restore draft");
     await third.waitForFunction(() => WaffleNavHost.isDirty());
     assert.equal(await has(third, "lost-1"), true, "the draft's edit is back");
+    d = await recover(third);
+    await press("Open project");
+    await third.locator("#status").filter({hasText: "The changes of this draft are already in the project."}).waitFor();
 
     // Restored, not saved, edited further and lost again: the later draft has it all, and is the one offered.
     const drafts = page => page.evaluate(async () => (await WaffleFolderDrafts.storage.list()).length);
     const settled = page => page.waitForFunction(() => WaffleNavHost.folderProject().workspaceRecoveryReady && !document.querySelector("dialog[open]"));
+    await third.evaluate(() => {
+      const {put} = IDBObjectStore.prototype;
+      let now = 0;
+      globalThis.putsAtOnce = 0;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (!now++) queueMicrotask(() => { now = 0; });
+        globalThis.putsAtOnce = Math.max(globalThis.putsAtOnce, now);
+        return put.apply(this, args);
+      };
+    });
     await edit(third, "lost-2");
+    assert.ok(await third.evaluate(() => globalThis.putsAtOnce) <= 2, "the page puts a draft into the store piece by piece");
+    assert.ok(await third.evaluate(async () => {
+      const heads = await WaffleFolderDrafts.storage.list(), drafts = await Promise.all(heads.map(WaffleFolderDrafts.storage.read));
+      return drafts.every(d => d.originals.every(o => o.bytes.buffer.byteLength <= 1 << 20));
+    }), "a part of the board is stored without the rest of it");
     assert.deepEqual(await third.evaluate(async () => (await WaffleFolderDrafts.storage.list()).map(h => [h.version, h.assets.filter(key => key.startsWith("base/")).length > 1])),
       [[2, true], [2, true]], "the drafts keep the saved board once, in parts, and the edits");
     await crash(third);
@@ -215,6 +238,32 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByRole("button", {name: "Restore", exact: true}).first().waitFor({state: "attached"});
     assert.match(await d.textContent(), /Plain \(open\)/);
     assert.doesNotMatch(await d.textContent(), /project folders|No snapshots yet/);
+    assert.equal(await d.getByRole("button", {name: "Delete all snapshots…", exact: true}).count(), 1);
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+
+    // Many drafts: why a folder did not open is in view.
+    await plain.evaluate(async () => {
+      await WaffleLazy.need("WaffleFolderDrafts");
+      for (let i = 0; i < 30; i++) await WaffleFolderDrafts.storage.write(JSON.stringify(["gone", "p" + i]), "w" + i, undefined,
+        {version: 1, scope: JSON.stringify(["gone", "p" + i]), writer: "w" + i, stamp: "s", name: "Project " + i, rows: [], assets: [], written: Date.now() - i});
+    });
+    d = await recover(plain);
+    const many = d.locator(".ui-row").filter({hasText: "Project 0"});
+    await many.hover();
+    await many.getByRole("button", {name: "Open project", exact: true}).click();
+    await d.locator(".ui-notice").waitFor();
+    assert.equal(await d.locator(".ui-notice").evaluate(n => new Promise(resolve =>
+      new IntersectionObserver(([seen]) => resolve(seen.intersectionRatio === 1)).observe(n))), true);
+
+    // A document given up while its draft was made: the store keeps no row and no part that the header does not list.
+    assert.deepEqual(await plain.evaluate(async () => {
+      const {storage} = WaffleFolderDrafts, head = (stamp, ids) => ({version: 1, scope: "s", writer: "w", stamp, rows: ids.map(id => ({id})), assets: [], written: 1});
+      const parts = [0, 1, 2].map(i => ({key: "base/x/" + i, bytes: new Uint8Array(10)}));
+      await storage.write("s", "w", undefined, head("1", ["sheet"]), [{id: "sheet"}]);
+      await storage.write("s", "w", "1", head("2", ["sheet"]), [{id: "board"}, {id: "part"}], parts);
+      const {rows, originals} = await storage.read(head("2", ["sheet"]));
+      return [rows.map(r => r.id), originals.length];
+    }), [["sheet"], 0]);
     for (const {errors} of all) assert.deepEqual(errors, []);
     console.log("browser-recover-folder: ok");
   } finally {

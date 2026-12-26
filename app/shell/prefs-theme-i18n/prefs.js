@@ -337,7 +337,7 @@ globalThis.WafflePrefs = (() => {
     const e = group(c, "Editing");
     row(e, "general.autoIncrement", "Auto-increment designators and labels when placing repeatedly");
     row(e, "general.autosave", "Autosave recovery snapshots while editing", "Keep a private recovery draft between saves.");
-    row(e, "general.autosaveMinutes", "Autosave interval", "Time between recovery drafts after the first draft.", {unit: "min", step: .5});
+    row(e, "general.autosaveMinutes", "Autosave interval", "Time between recovery drafts after the first draft. By default, large projects can wait longer, at most five minutes.", {unit: "min", step: .5});
     const w = group(c, "Workspace");
     row(w, "general.layoutByKind", "Switch the workspace layout by document kind", "Keep separate panel layouts for sheets and boards.");
     const file = el("input"); file.type = "file"; file.accept = "application/json,.json"; file.hidden = true;

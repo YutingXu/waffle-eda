@@ -10,6 +10,7 @@
 //   const s = await host.session()       a fresh window: {page, errors, close()}; session({context: s.page.context()}) shares its storage
 //   host.recents.push(manifest)          a project the hosts' recent list holds (linkRecentProjects, openRecent)
 //   host.refuse = "text"                 openRecent refuses with it (no permission); null allows it again
+//   host.opened                          the grants given out and not closed
 //   host.changed(before)                 paths that differ from a snapshot() taken before
 //   await host.deliver(s, grant, paths)  the folderChanged event for those paths
 //   const gate = host.hold(file)         the next read of file waits until gate.release(); gate.waiting() says it is
@@ -29,12 +30,13 @@ function snapshot(dir) {
 }
 
 function folderHost(browser, {url, drafts = false, viewport = {width: 1400, height: 900}}) {
-  const grants = new Map(), api = {recents: [], refuse: null};
+  const grants = new Map(), api = {recents: [], refuse: null, opened: new Set()};
   let picked = null, create = null, seq = 0, held = null;
   const staged = new Map();
   const offer = manifest => {
     const grant = "grant-" + grants.size;
     grants.set(grant, manifest);
+    api.opened.add(grant);
     return {grant, manifest: path.basename(manifest), name: path.basename(path.dirname(manifest)),
       ...(drafts && {draftScope: sha(String(fs.statSync(path.dirname(manifest)).ino))})};
   };
@@ -59,6 +61,7 @@ function folderHost(browser, {url, drafts = false, viewport = {width: 1400, heig
         staged.set(assetToken, bytes);
         return {assetToken, ownerId: q.ownerId, assetRef: {sha256: sha(bytes), mediaType: q.mediaType, byteLength: bytes.length}};
       }
+      case "close": return api.opened.delete(q.grant);
       case "drop": staged.delete(q.assetToken); return true;
       case "readAsset": {
         const bytes = q.assetToken ? staged.get(q.assetToken) : fs.readFileSync(member(q.grant, "assets/" + q.assetRef.sha256));
@@ -99,7 +102,7 @@ function folderHost(browser, {url, drafts = false, viewport = {width: 1400, heig
         open: () => call("pick"), chooseProjectFolder: q => call("create", q),
         folderRead: q => call("read", q), folderCommit: q => call("commit", q),
         folderReadLease: async q => ({lease: q.grant + "/lease"}), folderRelease: async () => true,
-        folderAdopt: async () => true, folderClose: async () => true, folderLocalState: async () => ({}),
+        folderAdopt: async () => true, folderClose: q => call("close", q), folderLocalState: async () => ({}),
         folderReadAsset: q => call("readAsset", q), folderDropAsset: q => call("drop", q),
         notebookTransfer: async ({grant, ownerId, file, mediaType}) => {
           const bytes = new Uint8Array(await file.arrayBuffer());

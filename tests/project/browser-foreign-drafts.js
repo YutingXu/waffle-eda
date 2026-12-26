@@ -63,6 +63,21 @@ module.exports=async function run(browser) {
           } finally {
             globalThis.setTimeout=timer;prefs.set("general.autosaveMinutes",.5);prefs.set("general.autosave",true);
           }
+          // By default a draft that took long is followed by a longer rest, this one kept as the project went behind another.
+          const quick=storage.write, clock=Date.now, rests=[], drafts=writes.length;
+          let late=0;
+          try {
+            Date.now=()=>clock()+late;
+            storage.write=(...args)=>{late+=200;return quick(...args);};
+            globalThis.setTimeout=(fn,ms,...rest)=>ms<2000?timer(fn,ms,...rest):(rests.push(ms),0);
+            const next=name=>{model.documents[0].name=name;qaHost.rev++;WaffleForeignDrafts.schedule(qaHost);};
+            next("Edited before crash");WaffleForeignDrafts.park(qaHost);
+            for(const from=performance.now();writes.length===drafts && performance.now()-from<20000;)await new Promise(resolve=>timer(resolve,20));
+            await WaffleForeignDrafts.flush(qaHost);
+            rests.length=0;next("Edited again");
+          } finally {globalThis.setTimeout=timer;Date.now=clock;storage.write=quick;}
+          if(!(rests[0]>190000 && rests[0]<=300000))
+            throw Error("An import whose draft took 0.2 s did not rest for about 200 s: "+rests);
           const earlier=await WaffleForeignDrafts.resolveClose(qaHost,pending,"discard",true);
           if(!earlier || !await WaffleForeignDrafts.finishReview(qaHost,pending.id,false))throw Error("Canceling aggregate Quit failed");
         }
@@ -89,8 +104,8 @@ module.exports=async function run(browser) {
       recording.stop();
       return {writes,scopes,counts,ids:heads.map(h=>h.writer).sort(),safe:heads.every(h=>!("grant" in h.pending) && !("sourceFile" in h.pending))};
     },source);
-    assert.deepEqual(begun.writes,[1,1,0]);
-    assert.equal(begun.counts.completed,3);
+    assert.deepEqual(begun.writes,[1,1,0,0]);
+    assert.equal(begun.counts.completed,4);
     assert.equal(begun.counts.cancelled,1,"aborted foreign capture does not finish as a private write");
     assert.equal(begun.counts.durable,0);
     assert.equal(new Set(begun.scopes).size,2);assert.deepEqual(begun.ids,["draft-alpha","draft-bravo"]);assert.ok(begun.safe);

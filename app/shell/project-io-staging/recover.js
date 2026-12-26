@@ -96,10 +96,14 @@ globalThis.WaffleRecover = (() => {
   // with the draft, which stays until that is answered. False: the user kept the project in front.
   async function openDraft({scope, name}, open, host) {
     const native = globalThis.WaffleHost, [folderId, projectId] = JSON.parse(scope), title = "“" + (name || "this project") + "”";
-    const here = host.sessions().find(s => s.fileSession?.folder?.draftKey?.() === scope);
+    const find = () => host.sessions().find(s => s.fileSession?.folder?.draftKey?.() === scope), here = find();
+    // (No offer: the draft was just restored, or its changes were saved since.)
+    const review = () => find()?.fileSession.folder.reviewDrafts().then(offered => {
+      if (!offered) host.info("The changes of this draft are already in the project.");
+    }).catch(e => host.info(e.message));
     if (here) {
       if (!await host.activateProject(here)) return false;
-      here.fileSession.folder.reviewDrafts().catch(e => host.info(e.message));
+      review();
       return true;
     }
     if (open.has(scope)) throw Error("Close " + title + " in its other window, then open it here. The draft is kept.");
@@ -111,10 +115,13 @@ globalThis.WaffleRecover = (() => {
         if (folder?.draftScope !== folderId) continue;
         // (Nothing to open here: the folder opens in a window of its own.)
         const files = await native.openRecent(recent, {activate: true});
-        return !files.length || await host.openFiles(files);
+        if (files.length && !await host.openFiles(files)) return false;
+        if (files.length) review();
+        return true;
       }
     } catch (e) { throw Error("Waffle could not open the folder of " + title + ". The draft is kept. " + e.message); }
-    throw Error("Waffle cannot reach the folder of " + title + " from here. Open it with File › Open to be offered this draft. The draft is kept.");
+    throw Error("Waffle does not know where the folder of " + title + " is. Open it with File › Open to be offered this draft. " +
+      "If the folder was deleted, first put it back from the Trash or Recycle Bin. The draft is kept.");
   }
 
   // File › Recover…: every snapshot, by project, newest first, with the drafts of project folders and the imported
@@ -123,13 +130,13 @@ globalThis.WaffleRecover = (() => {
     const K = globalThis.WaffleUIKit;
     const intro = el("p", "Autosaved snapshots kept in this " + (globalThis.WaffleHost ? "app" : "browser") +
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
-    const d = WaffleShell.dialog({scope: "app", title: "Recover", frame: "banded", className: "recover-browser", body: [intro], actions: [
-      {label: "Delete all snapshots…", role: "utility", run: async () => {
-        if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
-        await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
-        return false;
-      }},
-      {label: "Close", role: "dismiss"}]});
+    const draftIntro = el("p", "Waffle keeps a draft of unsaved changes until you save them or discard the draft.");
+    const close = {label: "Close", role: "dismiss"}, clear = {label: "Delete all snapshots…", role: "utility", run: async () => {
+      if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
+      await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
+      return false;
+    }};
+    const d = WaffleShell.dialog({scope: "app", title: "Recover", frame: "banded", className: "recover-browser", body: [], actions: [close]});
     const fail = text => d.update({status: K.statusLine(text, {tone: "danger"})});
     // The selected row shows its actions (hover and focus do too): the row the user moves to becomes the selected one.
     // To remove when the library's list keyboard navigation lands (it selects the row in focus; rows then need no tabindex).
@@ -138,7 +145,7 @@ globalThis.WaffleRecover = (() => {
       if (row) for (const r of d.querySelectorAll(".ui-row")) r.setAttribute("aria-selected", String(r === row));
     });
     async function render() {
-      const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map(), nodes = [intro];
+      const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map(), nodes = all.length ? [intro] : [];
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
       const foreign = await A.foreignHeads?.() || [];
       if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
@@ -151,7 +158,9 @@ globalThis.WaffleRecover = (() => {
       // Why a folder did not open is a notice under the rows: the status line would cut off what to do next.
       const folders = K.section("Unsaved changes in project folders", {quiet: true}), refused = text => {
         folders.querySelector(".ui-notice")?.remove();
-        folders.append(K.notice({tone: "warning", text, live: true}));
+        const notice = K.notice({tone: "warning", text, live: true});
+        folders.append(notice);
+        notice.scrollIntoView({block: "nearest"});
       };
       if (drafts.length) nodes.push(folders);
       folders.append(K.list(drafts.map(head => {
@@ -162,6 +171,7 @@ globalThis.WaffleRecover = (() => {
         row.tabIndex = 0;
         return row;
       }), {label: "Unsaved changes in project folders"}));
+      if (!groups.size && (foreign.length || drafts.length)) nodes.unshift(draftIntro);
       if (!groups.size && !foreign.length && !drafts.length) nodes.push(left.open?.size
         ? K.empty({title: "Nothing to recover", text: "Waffle keeps a draft of the unsaved changes in each open project folder."})
         : K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
@@ -184,10 +194,10 @@ globalThis.WaffleRecover = (() => {
       const usage = all.length + " snapshot" + (all.length === 1 ? "" : "s") + " · " + A.fmtSize(all.reduce((n, m) => n + m.size, 0)) +
         (est?.quota ? " · storage " + gb(est.usage || 0) + " of " + gb(est.quota) + " used" : "") + (st.error ? " · " + st.error : "");
       // The storage backend is a developer's detail: it stays in the status line's tooltip.
-      const line = K.statusLine(usage);
-      line.title = usage + " · " + A.backend();
+      const line = all.length || st.error ? K.statusLine(usage) : null;
+      if (line) line.title = usage + " · " + A.backend();
       if (!d.open) return;
-      d.update({body: nodes, status: line});
+      d.update({body: nodes, status: line, actions: all.length ? [clear, close] : [close]});
       d.querySelector(".ui-row")?.setAttribute("aria-selected", "true");
     }
     await render();
