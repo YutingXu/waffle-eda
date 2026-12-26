@@ -52,7 +52,7 @@ globalThis.WaffleReleaseJobs = (() => {
   }
   function take(part) {
     if (part.files) {
-      held = {project: null, whole: false};
+      held = {project: null, whole: false, record: null};
       if (part.language !== "en") { WaffleI18n.add(part.language, part.messages || {}); WaffleI18n.setLocale(part.language); }
     } else if (part.path) place(held, part);
     else {
@@ -67,9 +67,10 @@ globalThis.WaffleReleaseJobs = (() => {
     return held.project;
   }
   // The design with the revision record that this request says: Board revisions releases the open design under a new one.
+  const recordOf = revision => JSON.stringify(revision) || "none", sameRecord = revision => held?.record === recordOf(revision);
   function under(revision) {
-    const p = project(), record = JSON.stringify(revision);
-    if (held.record !== record) { held.record = record; held.drc = null; }
+    const p = project();
+    if (!sameRecord(revision)) { held.record = recordOf(revision); held.drc = null; }
     if (revision) p.revision = revision; else delete p.revision;
     return p;
   }
@@ -139,5 +140,5 @@ globalThis.WaffleReleaseJobs = (() => {
     source: () => (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource});
   const names = {"release.check": "check", "release.preview": "preview"};
   for (const id of Object.keys(works)) J.kind({id, owner: "release", name: names[id] || "release", record: "manufacturing", worker, run: function* (input) { return yield {work: id, input}; }});
-  return Object.freeze({design, cut, place, take, project, compute, same});
+  return Object.freeze({design, cut, place, take, project, sameRecord, compute, same});
 })();

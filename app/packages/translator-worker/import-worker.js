@@ -78,7 +78,7 @@
   // A release's own worker (WaffleJobHost): the open design comes in parts, then each request is a work on it.
   // It loads the scripts that the page has, so that a check here is the page's check.
   // Its design stays as it is between requests, so they share one journal version, but for the revision record.
-  let release = null, record = null;
+  let release = null;
   const report = (id, error) => self.postMessage({type: "error", id, message: String(error?.message || error)});
   function releaseMessage({type, id, part, work, job}) {
     try {
@@ -89,9 +89,7 @@
         return;
       }
       if (work === "release.freeze") modules(["revision-store"]);
-      const before = record;
-      record = JSON.stringify(job.revision) || "none";
-      const value = journalled(release.project(), () => release.compute(work, job, value => self.postMessage({type: "progress", id, value})), before === record);
+      const value = journalled(release.project(), () => release.compute(work, job, value => self.postMessage({type: "progress", id, value})), release.sameRecord(job.revision));
       answer(id, value);
     } catch (error) { report(id, error); }
   }

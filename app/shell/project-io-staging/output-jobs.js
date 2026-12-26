@@ -62,7 +62,6 @@ globalThis.WaffleOutputJobs = (() => {
   const VERSION = 2, MAX_SETS = 100, MAX_OUTPUTS = 64;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
-  const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
   // Plain English, not WaffleI18n.plural: summaries go into the README and reports, and release-preview.js reads their numbers.
   const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
