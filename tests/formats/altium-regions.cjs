@@ -596,6 +596,9 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     // The file's own arc resolution does not let regions that differ be taken for one.
     const coarse=text=>{const s=streams(rect(1,1,2,3.1));s.set("regions6/data",raw(rect(1,1,2,3.1),[],{resolution:text}));s.set("shapebasedregions6/data",raw(pts,[],{shape:true,resolution:text}));return s;};
     for(const text of ["50mm","1e999mil"])assert.equal(drawn(coarse(text)),2,text);
+    // Records that cannot be compared stay two regions, and the import says so.
+    const unread=WafflePCB.read("Free.PcbDoc",coarse("wide"),null).documents[0];
+    assert.equal(unread.items.filter(i=>i.kind==="graphic").length,2);assert.ok(unread.notes.some(n=>/^Region records that could not be compared: .*wide \(1\)\.$/.test(n)),unread.notes.join("\n"));
   }
   // Coverlay outlines have no Waffle counterpart, and are named.
   {

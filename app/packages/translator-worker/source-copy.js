@@ -475,7 +475,7 @@ globalThis.WaffleSourceCopy = (() => {
       rigidFlex:doc.sourceFlexVersion===1,
       highLayers:doc.sourceLayerVersion===1,
       legacySheet:doc.sourceSheetVersion!==1,
-      fullRecords:doc.sourceRecordVersion===1,
+      fullRecords:doc.sourceRecordVersion||0,
       bodyGeometry:!!doc.bodyModelVersion,
       hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")
     };
@@ -1018,8 +1018,8 @@ globalThis.WaffleSourceCopy = (() => {
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
         // Without nets of its own a part takes those of its footprint's pads. The reader names a part without a value by its footprint.
         const fp = Waffle.placedFootprint(defs, i, doc);
-        if (!i.value && fp && [fp.name, readName(fp.name, doc.sourceRecordVersion === 1)].includes(actual?.value)) ignored.add("value");
-        for (const f of ["ref", "value"]) if (i[f] && actual && actual[f] !== i[f] && readText(i[f], doc.sourceRecordVersion === 1) === actual[f]) ignored.add(f);
+        if (!i.value && fp && [fp.name, readName(fp.name, doc.sourceRecordVersion > 0)].includes(actual?.value)) ignored.add("value");
+        for (const f of ["ref", "value"]) if (i[f] && actual && actual[f] !== i[f] && readText(i[f], doc.sourceRecordVersion > 0) === actual[f]) ignored.add(f);
         if (!i.pinNets) expectedItem = {...i, pinNets: Object.fromEntries((fp?.pads || []).filter(p => p.number && p.net).map(p => [p.number, p.net]))};
       }
       let actualItem = actual ? sourceItemProjection(actual, i) : null;
@@ -1089,7 +1089,7 @@ globalThis.WaffleSourceCopy = (() => {
         if (newRecord) {
           const expFp = Waffle.placedFootprint(defs, i, doc);
           const ok = doc.kind === "pcb"
-            ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets, doc.sourceLayerVersion === 1, doc.sourceRecordVersion === 1)
+            ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets, doc.sourceLayerVersion === 1, doc.sourceRecordVersion > 0)
             : equalAddedSchSymbol(expected, observed, i, tol);
           if (!ok) throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written. Undo the last edit of this part or its footprint, or export as KiCad / Save as Waffle project.");
         } else if(!equal(geometry(expected,doc.kind,observed,i.pinNets),geometry(observed,doc.kind,expected,i.pinNets),tol))
@@ -1102,7 +1102,7 @@ globalThis.WaffleSourceCopy = (() => {
   // The texts of the parts added to a board whose import has no exact texts: read again with them, where one has more than
   // printable ASCII or a name is spelled another way.
   function verifyAddedTexts(doc,defs,addedParts,appended,exactDoc) {
-    if(doc.kind!=="pcb"||doc.sourceRecordVersion===1)return;
+    if(doc.kind!=="pcb"||doc.sourceRecordVersion>0)return;
     const parts=doc.items.filter(i=>addedParts.has(i.id)).map(i=>({i,texts:addedTexts(i,Waffle.placedFootprint(defs,i,doc))}))
       .filter(({texts})=>texts.some((s,k)=>/[^\x20-\x7e]/.test(s)||k===2&&readName(s,false)!==s));
     if(!parts.length)return;

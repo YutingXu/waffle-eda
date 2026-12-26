@@ -42,7 +42,7 @@ globalThis.WaffleLandContours=(()=>{
     const w = g.w + 2 * e, h = g.h + 2 * e, min = Math.min(w, h);
     if (!(min > 1e-6)) return null;
     if (g.shape === "custom") {
-      const poly = WafflePCBAppearance.offsetPoly(g.poly, e);
+      const poly = Waffle.offsetPoly(g.poly, e);
       return poly ? {...g, poly, w, h, min} : null;
     }
     const clamp = v => Math.max(0, Math.min(min / 2, v));
@@ -533,5 +533,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly:WafflePCBAppearance.offsetPoly,placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly:Waffle.offsetPoly,placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();
