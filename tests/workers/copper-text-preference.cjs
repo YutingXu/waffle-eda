@@ -30,7 +30,7 @@ for (const file of ["query-exchange", "parts", "undo-store", "finding-table", "l
   "translator-table", "translator-registry", "base64", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "link-record", "format-2-model", "folder-project"]) require(appFile(file + ".js"));
 from("release.js"); from("import-worker-client.js");
 G.WaffleDiagnostics = {performance: null};
-for (const file of ["worker-source.js", ...WaffleTranslatorWorkerModules.release, "shell/loader-workers/job-host.js"]) require(path.join(app, file));
+for (const file of ["worker-source.js", ...WaffleTranslatorWorkerModules.release, "shell/loader-workers/job-host.js", "packages/translator-worker/translator-jobs.js"]) require(path.join(app, file));
 require(path.join(app, "drc-worker-source.js"));
 G.WaffleWorkerPool = {
   script: name => script(name.startsWith("file:") ? fileURLToPath(name) : path.join(app, name)),

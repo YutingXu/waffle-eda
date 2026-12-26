@@ -125,5 +125,5 @@ async function main() {
   console.log("PASS public PiDP legend bytes and half-nanometre track endpoints after native reopen, edit, Undo and Discard");
 }
 require("../support/async-suite.cjs")(async () => {
-  try { await main(); } finally { C.cancel(); cleanup(); }
+  try { await main(); } finally { cleanup(); }
 });

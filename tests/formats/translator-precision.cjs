@@ -206,5 +206,5 @@ async function main() {
   console.log("Exact foreign precision passed for scoped native fields, grids, rotation, edit, Undo and discard.");
 }
 require("../support/async-suite.cjs")(async()=>{
-  try{await main();}finally{C.cancel();cleanup();}
+  try{await main();}finally{cleanup();}
 });

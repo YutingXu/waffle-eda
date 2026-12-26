@@ -218,5 +218,5 @@ async function test() {
   assert.equal((await E.exportImported({session:altered,project:p,choice:'export'})).reason,'[Choose source again]');
 }
 require("../support/async-suite.cjs")(async()=>{
-  try{await test();}finally{C.cancel();cleanup();}
+  try{await test();}finally{cleanup();}
 });

@@ -760,7 +760,7 @@ async function checkFolder(page, {project, manifest, files}) {
   assert.equal(await page.evaluate(async source => {
     await WaffleLazy.need("WaffleResolvedGeometry");
     const direct = Waffle3D.meshFor(source, source.documents[0], 0, false);
-    await Waffle3D.loadBodyMeshes(direct, WaffleSTEPImport);
+    await Waffle3D.loadBodyMeshes(direct, WaffleSTEPJobs);
     globalThis.importedScene = Waffle3D.buildScene(direct.meshed);
     return importedScene.parts.filter(p => p.bodyRecord && !p.boundsOnly).length;
   }, project), 23);

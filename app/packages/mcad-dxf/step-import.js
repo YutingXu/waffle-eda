@@ -1,7 +1,7 @@
 "use strict";
-// STEP (ISO 10303-21) component models for the 3D view: a bounded reader and tessellator,
-// run in a worker. Loaded lazily (WaffleLazy "WaffleSTEPImport") by the 3D view and the
-// footprint editor; the STEP export copies embedded models verbatim (step-export.js).
+// STEP (ISO 10303-21) component models for the 3D view: a bounded reader and tessellator. The 3D
+// view runs it in a worker (step-jobs.js). Loaded lazily (WaffleLazy "WaffleSTEPImport") by the 3D view
+// and the footprint editor; the STEP export copies embedded models verbatim (step-export.js).
 //
 // STEP is untrusted input. The reader caps the text size, the entity count, the nesting depth
 // of entity arguments, reference-chain depth, faces, loop points and triangles, and a worker
@@ -23,7 +23,6 @@
 //
 //   WaffleSTEPImport.LIMITS
 //   WaffleSTEPImport.tessellate(text, opts)  -> result (synchronous, this thread)
-//   WaffleSTEPImport.load(text, opts)        -> Promise<result> (worker when possible, cached)
 //   WaffleSTEPImport.cached(text)            -> result or null
 //   WaffleSTEPImport.ensure(text)            -> result (synchronous, cached; for DRC)
 //   WaffleSTEPImport.summary(result)         -> one line for the UI
@@ -840,9 +839,7 @@ globalThis.WaffleSTEPImport = (() => {
   }
 
   const core = STEPCore();
-  const cache = new Map(), inflight = new Map();
-  let worker = null, workerStarted = false, unavailable = false, seq = 0;
-  const waiters = new Map();
+  const cache = new Map();
   const failure = message => ({parts: [], bbox: null, stats: {}, notes: [message], error: message});
   function remember(text, result) {
     cache.set(text, result);
@@ -854,59 +851,6 @@ globalThis.WaffleSTEPImport = (() => {
     if (text.length > core.LIMITS.bytes) return "The STEP model is larger than " + Math.round(core.LIMITS.bytes / 1048576) + " MB.";
     return null;
   }
-  function stop(w, message) {
-    if (w !== worker) return;
-    worker = null;
-    try { w.terminate(); } catch { /* already stopped */ }
-    for (const finish of waiters.values()) finish({error: message});
-    waiters.clear();
-  }
-  function makeWorker() {
-    if (unavailable || typeof Worker !== "function" || typeof Blob !== "function" || typeof globalThis.URL?.createObjectURL !== "function") return null;
-    try {
-      const src = '"use strict";const C=(' + STEPCore.toString() + ')();\n' +
-        'onmessage=e=>{const {id,text,opts}=e.data;try{const r=C.tessellate(text,opts),tr=[];for(const p of r.parts)tr.push(p.positions.buffer,p.normals.buffer,p.indices.buffer);postMessage({id,result:r},tr);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
-      // The pool keeps the script URL alive while WebKit is still loading it.
-      const w = (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src));
-      if (!w) { unavailable = !workerStarted; return null; }
-      workerStarted = true;
-      w.onmessage = ({data}) => {
-        if (worker !== w) return;
-        const finish = waiters.get(data?.id);
-        if (!finish) return;
-        waiters.delete(data.id);
-        finish(data);
-      };
-      w.onerror = e => { e?.preventDefault?.(); stop(w, "The STEP worker stopped while reading the model."); };
-      w.onmessageerror = () => stop(w, "Could not receive the decoded STEP model.");
-      return w;
-    } catch { unavailable = !workerStarted; return null; }
-  }
-  // Foreground parsing is available on hosts that could never start a worker.
-  function load(text, opts = {}) {
-    const invalid = inputError(text);
-    if (invalid) return Promise.resolve(failure(invalid));
-    if (cache.has(text)) return Promise.resolve(cache.get(text));
-    if (inflight.has(text)) return inflight.get(text);
-    if (!worker) worker = makeWorker();
-    if (!worker) {
-      const result = workerStarted ? remember(text, failure("The STEP worker could not restart.")) : ensure(text, opts);
-      return Promise.resolve(result);
-    }
-    const w = worker, id = ++seq, ms = opts.timeoutMs > 0 ? opts.timeoutMs : 20000;
-    let resolve;
-    const pending = new Promise(done => { resolve = done; });
-    inflight.set(text, pending);
-    const timer = setTimeout(() => stop(w, "Reading the STEP model took longer than " + Math.round(ms / 1000) + " s and was stopped."), ms);
-    waiters.set(id, data => {
-      clearTimeout(timer);
-      inflight.delete(text);
-      resolve(remember(text, data.error ? failure(data.error) : data.result));
-    });
-    try { w.postMessage({id, text, opts: {tolerance: opts.tolerance}}); }
-    catch { stop(w, "Could not send the model to the STEP worker."); }
-    return pending;
-  }
   const cached = text => cache.get(text) || null;
   // Synchronous read on this thread, cached (DRC needs the box now); errors come back as a result.
   function ensure(text, opts = {}) {
@@ -916,7 +860,6 @@ globalThis.WaffleSTEPImport = (() => {
     try { return remember(text, core.tessellate(text, opts)); }
     catch (e) { return remember(text, failure(e.message)); }
   }
-  // Completed geometry is shared across views. Each request can cancel its own pending decoding.
   const assetCache = new Map();
   let assetBytes = 0, assetChanges = 0;
   function rememberAsset(asset, result) {
@@ -956,110 +899,6 @@ globalThis.WaffleSTEPImport = (() => {
     chunks.push(decoder.decode());
     return chunks.join("");
   }
-  // Each visible request owns one worker. It can finish a few small bodies while the
-  // main thread prepares copper. Bound both the source window and unacknowledged geometry.
-  function assetReader(core, decode) {
-    return async ({data}) => {
-      let sent = 0;
-      for (let i = 0; i < data.length; i++) {
-        let result, error;
-        const transfer = [];
-        try {
-          result = core.tessellate(await decode(data[i], core.LIMITS.bytes));
-          for (const p of result.parts) for (const a of [p.positions, p.normals, p.indices]) {
-            transfer.push(a.buffer); sent += a.byteLength;
-          }
-        } catch (e) { error = e.message; }
-        const last = i + 1 === data.length || sent >= 4 * 1048576;
-        postMessage({result, error, last}, {transfer});
-        if (last) break;
-      }
-    };
-  }
-  function assetWorker() {
-    try {
-      if (typeof Worker !== "function" || typeof DecompressionStream !== "function" || !globalThis.URL?.createObjectURL) return null;
-      const src = '"use strict";onmessage=(' + assetReader.toString() + ')((' + STEPCore.toString() + ')(),' + decodeAsset.toString() + ');';
-      return (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src)) || null;
-    } catch { return null; }
-  }
-  /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>}} options @param {(asset:any, result:any) => void} receive */
-  async function readAssets(assets, {signal, readModel}, receive) {
-    const abort = () => Object.assign(Error("STEP loading cancelled."), {name:"AbortError"});
-    const key = a => a.zlib || a.stepText || "";
-    let w, at = 0;
-    try {
-      while (at < assets.length) {
-        if (signal?.aborted) throw abort();
-        const a = assets[at], hit = cachedAsset(a);
-        if (hit) { at++; receive(a, hit); continue; }
-        let bytes;
-        if (!key(a) && a.model) {
-          try {
-            if (!readModel) throw Error("The project STEP model reader is unavailable.");
-            bytes = await readModel(a);
-          } catch (e) {
-            if (signal?.aborted) throw abort();
-            at++; receive(a, failure(e.message)); continue;
-          }
-          if (signal?.aborted) throw abort();
-        }
-        if (w === undefined) w = assetWorker();
-        if (!w) {
-          // A host without workers yields between assets, with the same parser limits.
-          await new Promise(done => setTimeout(done, 0));
-          if (signal?.aborted) throw abort();
-          let result;
-          try { result = core.tessellate(bytes ? await decodeAsset({bytes}, core.LIMITS.bytes)
-            : a.stepText || globalThis.WaffleImportFormats.stepText(a)); }
-          catch (e) { result = failure(e.message); }
-          at++; receive(a, rememberAsset(a, result)); continue;
-        }
-        const batch = [bytes ? {bytes} : a], keys = new Set([key(a)]);
-        let inputBytes = key(a).length * 2;
-        for (let i = at + 1; !bytes && i < assets.length && batch.length < 8; i++) {
-          const k = key(assets[i]); inputBytes += k.length * 2;
-          if (!k || inputBytes > 4 * 1048576 || keys.has(k) || cachedAsset(assets[i])) break;
-          batch.push(assets[i]); keys.add(k);
-        }
-        await new Promise((resolve, reject) => {
-          let timer;
-          const done = error => {
-            clearTimeout(timer); signal?.removeEventListener("abort", cancel);
-            w.onmessage = w.onerror = w.onmessageerror = null;
-            if (error) reject(error); else resolve();
-          };
-          const cancel = () => done(abort());
-          const fail = message => {
-            const failed = assets[at++];
-            let error;
-            try { receive(failed, rememberAsset(failed, failure(message))); } catch (e) { error = e; }
-            done(error); w.terminate(); w = undefined;
-          };
-          const watch = () => { clearTimeout(timer); timer = setTimeout(() => fail("Reading the STEP body exceeded 20 seconds."), 20000); };
-          w.onmessage = ({data}) => {
-            if (signal?.aborted) { cancel(); return; }
-            const asset = assets[at++];
-            try { receive(asset, rememberAsset(asset, data.result || failure(data.error))); }
-            catch (e) { done(e); return; }
-            if (signal?.aborted) return;
-            if (data.last) done(); else watch();
-          };
-          w.onerror = e => { e.preventDefault?.(); fail("The STEP body worker stopped."); };
-          w.onmessageerror = () => fail("The STEP body worker returned an unreadable result.");
-          signal?.addEventListener("abort", cancel, {once:true});
-          watch();
-          try { w.postMessage(batch, bytes ? [bytes.buffer] : []); } catch { fail("Could not send the STEP body to its worker."); }
-        });
-      }
-    } finally { w?.terminate(); }
-  }
-  /** @param {{zlib?: string, stepText?: string}} asset @param {{signal?: AbortSignal}} [options] */
-  async function loadAsset(asset, options = {}) {
-    let result;
-    await readAssets([asset], options, (_, r) => { result = r; });
-    return result;
-  }
   function summary(r) {
     if (!r) return "";
     if (r.error) return "Not shown in 3D: " + r.error;
@@ -1069,5 +908,5 @@ globalThis.WaffleSTEPImport = (() => {
     return s.faces + " faces (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
-  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, load, cached, remember, ensure, loadAsset, readAssets, cachedAsset, assetsLoaded, decodeAsset, summary, core: STEPCore});
+  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, cached, remember, failure, inputError, ensure, cachedAsset, rememberAsset, assetsLoaded, decodeAsset, summary, core: STEPCore});
 })();

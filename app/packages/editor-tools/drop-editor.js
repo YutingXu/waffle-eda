@@ -138,7 +138,7 @@ globalThis.WaffleDropEditor = (() => {
   async function prepareModel(host, hit, input, signal) {
     const def = host.defs().get(hit.item.def);
     const client = await L.need("WaffleTranslatorClient");
-    const result = await client.import([input],{translator:"step",transferInput:true,signal});
+    const result = await client.import([input],{translator:"step",signal});
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
     const data = G.WaffleDropData || await L.need("WaffleDropData");

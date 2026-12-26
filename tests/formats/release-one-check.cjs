@@ -212,7 +212,7 @@ require("../support/async-suite.cjs")(async () => {
     const I = globalThis.WaffleSTEPImport, board = boardOf(flawed()), before = WaffleRules.surroundings(board);
     const asset = {id: "m", stepText: fs.readFileSync(require("node:path").join(__dirname, "../fixtures/mcad/tray.step"), "utf8")};
     assert.equal(I.cachedAsset(asset), null);
-    await I.loadAsset(asset);
+    I.rememberAsset(asset, I.tessellate(asset.stepText));
     assert.ok(I.cachedAsset(asset));
     assert.notEqual(WaffleRules.surroundings(board), before);
     globalThis.WaffleSTEPImport = saved;

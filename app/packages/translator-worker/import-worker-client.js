@@ -1,141 +1,27 @@
 "use strict";
 
 globalThis.WaffleImport = (() => {
-  const pageURL = globalThis.document?.baseURI || globalThis.location?.href;
-  let scriptURL = globalThis.document?.currentScript?.src;
-  if (!scriptURL && pageURL) {
-    try { scriptURL = new URL("packages/translator-worker/import-worker-client.js", pageURL).href; }
-    catch { scriptURL = pageURL; } // Blob workers have opaque URLs and no relative base.
-  }
-  let connection = null, opening = null, unavailable = false, nextID = 0, jobsInFlight = 0, cancelEpoch = 0;
-  class WorkerUnavailable extends Error {}
-
-  function start(url) {
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(url), jobs = new Map();
-      let ready = false, stopped = false;
-      const startup = setTimeout(() => stop("Import worker did not start."), 5000);
-
-      function stop(message) {
-        if (stopped) return;
-        stopped = true;
-        clearTimeout(startup);
-        worker.terminate();
-        const error = new WorkerUnavailable(message);
-        if (!ready) reject(error);
-        if (connection === session) connection = null;
-        for (const task of jobs.values()) task.reject(error);
-        jobs.clear();
-      }
-      const session = {
-        cancel() { stop("The import was cancelled."); },
-        send(payload, transfers, options) {
-          if (stopped) return Promise.reject(new WorkerUnavailable("Import worker stopped."));
-          return new Promise((resolveJob, rejectJob) => {
-            const id = ++nextID, timeout = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 120000;
-            const timer = setTimeout(() => stop("Translation took longer than " + Math.round(timeout / 1000) + " s and was stopped."), timeout);
-            jobs.set(id, {resolve(value) {clearTimeout(timer); resolveJob(value);}, reject(error) {clearTimeout(timer); rejectJob(error);},
-              progress: typeof options.onProgress === "function" ? options.onProgress : null});
-            // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
-            try { worker.postMessage({id, negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}, transfers); }
-            catch (error) { stop(error?.message || "Could not send the translation to the worker."); }
-          });
-        }
-      };
-      worker.onmessage = ({data}) => {
-        if (stopped) return;
-        if (data?.type === "ready" && !ready) { ready = true; clearTimeout(startup); resolve(session); return; }
-        if (data?.type === "unavailable") { stop(data.message || "Import worker unavailable."); return; }
-        const task = jobs.get(data?.id);
-        if (!task) return;
-        if (data.type === "progress") { try { task.progress?.(data); } catch { /* display only */ } return; }
-        if (data.type === "result") { jobs.delete(data.id); task.resolve(data.value); }
-        else if (data.type === "parse-error") { jobs.delete(data.id); task.reject(Object.assign(Error(data.message),{code:data.code})); }
-        else stop("Unexpected import worker response.");
-      };
-      worker.onerror = event => { event.preventDefault?.(); stop(event.message || "Import worker could not run."); };
-      worker.onmessageerror = () => stop("Could not receive the translated files.");
-    });
-  }
-
-  async function findWorker() {
-    if (typeof Worker !== "function") return null;
-    const baseURL = scriptURL || globalThis.location?.href;
-    async function external() {
-      if (baseURL) try { return await start(new URL("import-worker.js", baseURL).href); } catch { /* try the other packaged entry */ }
-      return null;
-    }
-    const served = /^https?:/i.test(baseURL || "");
-    if (served) {
-      const worker = await external();
-      if (worker) return worker;
-    }
-    // The embedded worker also works on opaque desktop file origins. Load its source only
-    // when a translator actually runs; listing formats and opening the picker stay cheap.
-    if (typeof globalThis.WaffleImportWorkerSource !== "string" && globalThis.WaffleLazy) {
-      try { await WaffleLazy.need("WaffleImportWorkerSource"); } catch { /* static worker below */ }
-    }
-    if (typeof globalThis.WaffleImportWorkerSource === "string" && typeof globalThis.URL?.createObjectURL === "function") {
-      let url;
-      try {
-        url = URL.createObjectURL(new Blob([globalThis.WaffleImportWorkerSource], {type: "text/javascript"}));
-        return await start(url);
-      } catch { /* an origin may permit only a static worker */ }
-      finally { if (url) URL.revokeObjectURL(url); }
-    }
-    return served ? null : external();
-  }
-  async function acquire() {
-    if (connection) return connection;
-    if (!opening) opening = findWorker().then(result => {
-      connection = result;
-      unavailable = !result;
-      return result;
-    }).finally(() => { opening = null; });
-    const worker = await opening;
-    if (!worker) throw new WorkerUnavailable("An isolated translation worker could not start. Reopen the editor to retry.");
-    return worker;
-  }
+  // Does a request in the background: translator-jobs.js gives it (use). MCP reads old designs with assemble() alone.
+  let ask = null;
   function byteView(input) {
     if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     if (input instanceof ArrayBuffer) return new Uint8Array(input);
     throw Error("A translator input file must contain bytes.");
   }
-  function payloadBuffer(input, owned = false) {
+  // Exactly these bytes: a message copies the whole buffer of a view.
+  function payloadBuffer(input) {
     const view = byteView(input);
-    if (owned && view.buffer instanceof ArrayBuffer && !view.byteOffset && view.byteLength === view.buffer.byteLength) return view.buffer;
+    if (view.buffer instanceof ArrayBuffer && !view.byteOffset && view.byteLength === view.buffer.byteLength) return view.buffer;
     return new Uint8Array(view).buffer;
   }
   function workerOptions(options) {
-    const {onProgress, timeoutMs, signal, transferInput, preparedAssets, resolveAsset, ...data} = options;
+    const {onProgress, signal, preparedAssets, resolveAsset, ...data} = options;
     return data;
   }
-  async function run(makePayload, options = {}) {
-    const epoch = cancelEpoch;
-    if (options.signal?.aborted) throw Error("The import was cancelled.");
-    const worker = await acquire();
-    if (cancelEpoch !== epoch || options.signal?.aborted) throw Error("The import was cancelled.");
-    jobsInFlight++;
-    const abort = () => worker.cancel();
-    options.signal?.addEventListener("abort", abort, {once: true});
-    try {
-      const [payload, transfers] = makePayload(worker);
-      return await worker.send(payload, transfers, options);
-    } finally { jobsInFlight--; options.signal?.removeEventListener("abort", abort); }
-  }
-  function translatedRequest(component, makePayload, options) {
-    const timing = globalThis.WaffleDiagnostics?.performance?.begin(component, "request");
-    if (!timing) return run(makePayload, options);
-    const epoch = cancelEpoch;
-    return run(makePayload, options).then(result => {
-      timing.end("completed");
-      return result;
-    }, error => {
-      timing.end(epoch !== cancelEpoch || options.signal?.aborted || error?.name === "AbortError" ? "cancelled" : "failed");
-      throw error;
-    });
-  }
-  function filePayload(files, options) {
+  // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
+  /** @param {string} kind @param {any} payload @param {{signal?: AbortSignal, onProgress?: (detail:any) => void}} [options] */
+  const run = (kind, payload, {signal, onProgress} = {}) => ask(kind, {negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}, {signal, progress: onProgress});
+  function filePayload(files) {
     const limits = globalThis.WaffleTranslatorRegistry?.limits || {files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576};
     if (!Array.isArray(files) || !files.length || files.length > limits.files) throw Error("Choose between one and " + limits.files + " files to translate.");
     let total = 0;
@@ -144,23 +30,16 @@ globalThis.WaffleImport = (() => {
       total += size;
       if (size > limits.fileBytes || total > limits.totalBytes) throw Error("The selected files exceed the translator size limit.");
     }
-    const members = files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), buffer: payloadBuffer(file.bytes, !!options.transferInput)}));
-    return {members, buffers: [...new Set(members.map(file => file.buffer))]};
+    return files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), buffer: payloadBuffer(file.bytes)}));
   }
 
   // Specialized choosers sometimes need the translator ID before requesting import options.
   // Copy only the same bounded header inspected by the real worker detector.
-  function detect(name, input, options = {}) {
-    return run(() => {
-      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.WaffleTranslatorRegistry.limits.sniffBytes));
-      return [{operation: "detect", name, buffer: sample.buffer}, [sample.buffer]];
-    }, options);
+  async function detect(name, input, options) {
+    return run("import", {operation: "detect", name, buffer: payloadBuffer(byteView(input).subarray(0, WaffleTranslatorRegistry.limits.sniffBytes))}, options);
   }
-  function translateImport(files, options = {}) {
-    return translatedRequest("import", () => {
-      const {members, buffers} = filePayload(files, options);
-      return [{operation: "translate-import", files: members, options: workerOptions(options)}, buffers];
-    }, options);
+  async function translateImport(files, options = {}) {
+    return run("import", {operation: "translate-import", files: filePayload(files), options: workerOptions(options)}, options);
   }
   const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
@@ -219,33 +98,22 @@ globalThis.WaffleImport = (() => {
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
     if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
-    return translatedRequest("export", () => [{operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
-      model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, []], options);
+    return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
+      model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, options);
   }
 
   // Source verification and the Altium folder chooser need individual records before a
   // project can be assembled. These compatibility projections also stay inside the worker.
-  function read(name, bytes) {
-    return run(() => {
-      const [member] = filePayload([{name, bytes}], {}).members;
-      return [{name, buffer: member.buffer}, [member.buffer]];
-    });
+  async function read(name, bytes) {
+    const [{buffer}] = filePayload([{name, bytes}]);
+    return run("import", {operation: "read", name, buffer});
   }
-  function readSet(files, options = {}) {
-    return run(() => {
-      const {members, buffers} = filePayload(files, options);
-      return [{operation: "foreign-set", files: members}, buffers];
-    }, options);
+  async function readSet(files, options) { return run("import", {operation: "foreign-set", files: filePayload(files)}, options); }
+  async function prepareSource(doc, library, bytes, options = {}) {
+    const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def)), [{buffer}] = filePayload([{name: doc.sourceName, bytes}]);
+    return run("export", {operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
+      ...(options.project ? {project: options.project} : {}), buffer});
   }
-  function prepareSource(doc, library, bytes, options = {}) {
-    return run(() => {
-      const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def));
-      const [member] = filePayload([{name: doc.sourceName, bytes}], {}).members;
-      return [{operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
-        ...(options.project ? {project: options.project} : {}), buffer: member.buffer}, [member.buffer]];
-    });
-  }
-  function cancel() { cancelEpoch++; if (jobsInFlight) connection?.cancel(); }
   const folderPaths = new WeakMap();
   const pathOf = file => file.altiumPath || folderPaths.get(file) || file.webkitRelativePath?.split("/").slice(1).join("/") || file.name;
   const stepFile = f => /\.(?:step|stp)$/i.test(f?.name || "");
@@ -334,10 +202,7 @@ globalThis.WaffleImport = (() => {
     if (file.size > max) throw Error("The project manifest exceeds the translator size limit.");
     const bytes = byteView(await file.arrayBuffer());
     if (bytes.byteLength > max) throw Error("The project manifest exceeds the translator size limit.");
-    return run(() => {
-      const buffer = payloadBuffer(bytes, true);
-      return [{operation, name: file.name, buffer}, [buffer]];
-    });
+    return run("import", {operation, name: file.name, buffer: payloadBuffer(bytes)});
   }
 
   async function projectFiles(selection, pick = pickProjectFolder) {
@@ -397,8 +262,8 @@ globalThis.WaffleImport = (() => {
     if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
-  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
-    get mode() {return connection ? "worker" : unavailable ? "unavailable" : "idle";}});
+  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
+    use(way) { ask = way; }});
 })();
 
 globalThis.WaffleTranslatorClient = globalThis.WaffleImport;

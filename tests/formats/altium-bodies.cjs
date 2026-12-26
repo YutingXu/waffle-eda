@@ -4,11 +4,12 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
-  "step-import", "step-export", "undo-store", "view3d", "altium-export", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "undo-store", "view3d", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
-const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, V = Waffle3D, U = WaffleUndoStore;
+const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, J = WaffleSTEPJobs, V = Waffle3D, U = WaffleUndoStore;
+const background = require("../support/inline-worker.cjs")();
 const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const name = "PiDP11IOExpander.PcbDoc", original = new Uint8Array(fs.readFileSync(path.join(dir, name)));
 const enc = new TextEncoder(), fmt = WaffleImportFormats;
@@ -39,42 +40,20 @@ function nativeBodySignature(content) {
 }
 
 async function checkBodyWorker() {
-  const globals = ["Worker","Blob","URL","DecompressionStream","WaffleWorkerPool"], saved = globals.map(k => globalThis[k]);
-  const counts = {start:0, stop:0, sent:[]};
-  globalThis.Blob = class {constructor(parts) {this.source = parts.join("");}};
-  globalThis.URL = {createObjectURL:blob => blob.source, revokeObjectURL() {}};
-  // The asset reader starts its worker through WaffleWorkerPool.blobWorker. This stand-in launches
-  // the same Blob worker without the pool's 30 s URL timer, which would outlive the stubbed URL.
-  globalThis.WaffleWorkerPool = {blobWorker: source => new Worker(URL.createObjectURL(new Blob([source])))};
-  globalThis.DecompressionStream ||= class {};
-  globalThis.Worker = class {
-    constructor(source) {
-      counts.start++;
-      this.read = new Function("postMessage", "let onmessage;" + source + ";return onmessage;")(data => {
-        Promise.resolve().then(() => { if (!this.stopped) this.onmessage?.({data}); });
-      });
-    }
-    postMessage(batch) {counts.sent.push(batch.length); Promise.resolve().then(() => this.read({data:batch}));}
-    terminate() {counts.stop++; this.stopped = true;}
-  };
-  try {
-    const text = fs.readFileSync(path.join(__dirname,"../fixtures/mcad/tray.step"),"utf8");
-    const asset = n => ({stepText:text + "\n/* " + n + " */"});
-    const inputs = Array.from({length:10}, (_, i) => asset(i)), results = [];
-    await I.readAssets(inputs, {}, (input, result) => {assert.equal(input, inputs[results.length]); results.push(result);});
-    assert.deepEqual(counts, {start:1,stop:1,sent:[8,2]});
-    const expected = I.tessellate(text);
-    for (const result of results) assert.deepEqual(result.parts, expected.parts);
-    await I.readAssets(inputs, {}, (input, result) => assert.equal(result, I.cachedAsset(input)));
-    assert.equal(counts.start, 1, "reopening the identical assets needs no worker");
-    const abort = new AbortController(), cancelled = [asset("first"),asset("second")], received = [];
-    await assert.rejects(() => I.readAssets(cancelled, {signal:abort.signal}, input => {received.push(input);abort.abort();}), /cancelled/);
-    assert.deepEqual(received, [cancelled[0]]);
-    assert.equal(I.cachedAsset(cancelled[1]), null);
-    assert.equal(counts.stop, 2, "the unfinished request terminates only its own worker");
-  } finally {
-    globals.forEach((k, i) => { if (saved[i] === undefined) delete globalThis[k]; else globalThis[k] = saved[i]; });
-  }
+  const text = fs.readFileSync(path.join(__dirname,"../fixtures/mcad/tray.step"),"utf8");
+  const asset = n => ({stepText:text + "\n/* " + n + " */"}), sent = () => background.started.flatMap(w => w.asked.filter(m => m.work === "step.read").map(m => m.job.length));
+  const inputs = Array.from({length:10}, (_, i) => asset(i)), results = [];
+  await J.readAssets(inputs, {}, (input, result) => {assert.equal(input, inputs[results.length]); results.push(result);});
+  assert.deepEqual(sent().slice(-2), [8,2], "small bodies go to the worker together");
+  const expected = I.tessellate(text), asked = sent().length;
+  for (const result of results) assert.deepEqual(result.parts, expected.parts);
+  await J.readAssets(inputs, {}, (input, result) => assert.equal(result, I.cachedAsset(input)));
+  assert.equal(sent().length, asked, "reopening the identical assets needs no worker");
+  const abort = new AbortController(), cancelled = [asset("first"),asset("second")], received = [];
+  await assert.rejects(() => J.readAssets(cancelled, {signal:abort.signal}, input => {received.push(input);abort.abort();}), /cancelled/);
+  assert.deepEqual(received, [cancelled[0]]);
+  assert.equal(I.cachedAsset(cancelled[1]), null);
+  assert.ok(background.started.at(-1).stopped, "the unfinished request ends its worker");
 }
 
 // A damaged body costs that body, and the notes name it. The board and its other bodies stay.
@@ -173,7 +152,7 @@ async function run() {
   assert.equal(records(copyBoard).length, 23); assert.equal(inflations, 0);
   const legacy = {...doc, bodyModels: assets.map(({checksum,...a}) => a)};
   assert.deepEqual(WaffleSourceCopy.prepare(legacy, project.library, original).bytes, copy.bytes, "earlier imports keep the source checksums");
-  await V.loadBodyMeshes(cache, I);
+  await V.loadBodyMeshes(cache, J);
   assert.equal(cache.pendingBodies.size, 0); assert.ok(cache.bodyBytes > 0);
   assert.equal(new Set(cache.meshed.parts.filter(p => p.bodyRecord).map(p => p.bodyRecord)).size, 23);
   const scene = V.buildScene(cache.meshed);
@@ -194,7 +173,7 @@ async function run() {
     assert.equal(WaffleSourceFile.sha256(enc.encode(recovered.stepText)),recovered.model.sha256);
   }
   const prior = inflations;
-  for (const asset of reopened.documents[0].bodyModels) assert.equal(await I.loadAsset(asset), I.cachedAsset(asset));
+  for (const asset of reopened.documents[0].bodyModels) assert.equal(await J.loadAsset(asset), I.cachedAsset(asset));
   assert.equal(inflations, prior, "native reopen reuses geometry from identical source bytes");
   const opts = {deterministic: true, generated: false};
   const out = S.build(project, doc, opts), repeated = inflations;
@@ -229,10 +208,9 @@ async function run() {
   assert.equal(sidecars.length, 8); assert.equal(records(ascii.documents[0]).length, 23);
   const indices = d => records(d).map(b => [b.sourceRecord, b.shapeRecord, b.modelId].join(" ")).sort();
   assert.deepEqual(indices(ascii.documents[0]), indices(doc));
-  const restoreWorker = require("../support/import-worker.cjs")();
+  require("../support/import-worker.cjs")();
   const opened = {n: 0};
   await WaffleImport.attachBodyModels([ascii], [{name: board.name}], sidecars.map(f => file(f, opened)), {check() {}});
-  restoreWorker();
   assert.equal(opened.n, 8); assert.ok(ascii.documents[0].bodyModels.every(a => a.stepText));
   const refs = new Map(ascii.documents[0].bodyModels.map(a => [a.id, a]));
   for (const a of assets) assert.deepEqual(sidecars.find(f => f.name === refs.get(a.id).file).bytes, fmt.stepBytes(a));
@@ -298,7 +276,7 @@ async function run() {
   const duplicates = S.model(ep, ed, opts).parts.filter(p => p.model);
   assert.equal(duplicates[0].model.asset, duplicates[1].model.asset);
   assert.equal(duplicates[0].model.data, duplicates[1].model.data);
-  assert.equal((await S.buildAsync(ep, ed, opts)).data, S.build(ep, ed, opts).data);
+  assert.equal((await J.build(ep, ed, opts)).data, S.build(ep, ed, opts).data);
   assert.equal(WaffleAltiumExport.exportProject(ep).files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const collision = JSON.parse(JSON.stringify(ep)), collisionDoc = collision.documents[0];
   const other = {...collisionDoc.bodyModels[0], id: "different-payload", file: "another/TRAY.STEP"};
@@ -333,18 +311,18 @@ async function run() {
   assert.equal(libModels[0].model.asset, libModels[1].model.asset);
   assert.deepEqual(new Set(libModels.map(p => p.side)), new Set(["Top", "Bottom"]));
   const libCache = V.meshFor(restored, restored.documents[0], 0, false);
-  assert.equal(libCache.pendingBodies.size, 1); await V.loadBodyMeshes(libCache, I);
+  assert.equal(libCache.pendingBodies.size, 1); await V.loadBodyMeshes(libCache, J);
   assert.equal(V.buildScene(libCache.meshed).parts.length, 4);
   const exportLibrary = WaffleAltiumExport.exportProject(restored);
   assert.equal(exportLibrary.files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const boardFile = exportLibrary.files.find(f => /\.PcbDoc$/i.test(f.name));
   assert.equal(records(WaffleIO.read(boardFile.name, boardFile.bytes).documents[0]).length, 4);
-  assert.equal((await S.buildAsync(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
+  assert.equal((await J.build(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
   const broken = {...assets[0], zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA"};
   assert.throws(() => fmt.stepBytes(broken), /checksum|compressed/i);
   const cancelled = {aborted: true};
-  await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
-  await assert.rejects(() => S.buildAsync(project, doc, opts, cancelled), /cancelled/);
+  await assert.rejects(() => J.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
+  await assert.rejects(() => J.build(project, doc, opts, cancelled), /cancelled/);
   await checkBodyWorker();
   console.log("PASS Altium 3D bodies: binary and ASCII, native reopen, lazy edit/Undo, supplied assets, bottom-side geometry, holes, STEP assembly.");
 }

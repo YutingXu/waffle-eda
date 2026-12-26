@@ -546,16 +546,22 @@ globalThis.WaffleFolderProject = (() => {
     }
     // What a project worker starts from when it replaces a lost one (lastingWorker): the project file as this window goes by
     // it, and each member whose file is still the one this window read or wrote. Returns the others. (What the window takes
-    // in meanwhile ends in word to the worker of what it never had, and it starts from the window again.)
+    // in meanwhile ends in word to the worker of what it never had, and it starts from the window again.) If this worker is
+    // lost too, the files are compared all the same, and the error names the documents that are out of date here.
     async function restoreWorker(io, held) {
       if (!manifestFile.length) return new Set();   // (Lost while the folder opened: nothing was read yet.)
       while (landing) await landing;
+      let lost = null;
+      const next = {run: async (op, value) => {
+        if (!lost) try { await io.run(op,value); } catch (error) { if (closed || error.code !== "worker-lost") throw error; lost = error; }
+      }};
       await withLease({purpose:"worker restart",duringWrite:true}, async reader => {
-        await io.run("restore",{...held,manifest:manifestFile,sha256:manifestHash});
-        baseless = await restoreMembers(io,reader,[...new Set([...saved.keys(),...acknowledgedHashes.keys()])].filter(member).map(asHeld));
+        await next.run("restore",{...held,manifest:manifestFile,sha256:manifestHash});
+        baseless = await restoreMembers(next,reader,[...new Set([...saved.keys(),...acknowledgedHashes.keys()])].filter(member).map(asHeld));
         for (const {id,path,disk,record} of [...conflicts.values()]) if (disk && member(id))
-          await io.run("restore",{record,ref:{...member(id),path},install:false});
+          await next.run("restore",{record,ref:{...member(id),path},install:false});
       });
+      if (lost) throw baseless.size ? Object.assign(Error(unread([...baseless].map(id => ({name:member(id).name ?? id,reason:lost.message}))),{cause:lost}),{code:lost.code}) : lost;
       if (baseless.size) oweRead();
       return baseless;
     }
@@ -2161,8 +2167,7 @@ globalThis.WaffleFolderProject = (() => {
       if (closed || review?.owed && wholeRead !== "owed") return;
       const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[], unread:[]}, wanted = new Set(paths);
       if (!review) if (uncertain) unreadable.clear(); else for (const path of paths) unreadable.delete(byPath(path)?.id);
-      uncertain ||= baseless.size > 0;
-      if (uncertain) wholeRead = "spent";
+      if (uncertain) wholeRead = "spent"; else for (const id of baseless) if (member(id)) wanted.add(member(id).path);
       synchronizing = true;
       try {
         // A lazy read commits its saved cursor when it releases the lease.

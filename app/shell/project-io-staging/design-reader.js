@@ -16,7 +16,7 @@ globalThis.WaffleDesignReader = (() => {
       button.textContent = "Cancel import";
       button.className = "import-cancel";
       globalThis.WaffleUI?.button(button, "secondary");
-      button.onclick = () => {abort();globalThis.WaffleImport?.cancel?.();};
+      button.onclick = abort;
       document.body.append(button);
     }
     return {
@@ -93,7 +93,7 @@ globalThis.WaffleDesignReader = (() => {
     const alternate = !hasDbLib && (!hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name));
     const primary = alternate ? (await client.detect(first.name, first.bytes, {signal:work.signal}))?.id : hint.id;
     if (!hasDbLib && (primary === "waffle-library" || primary?.startsWith("netlist-"))) return {files, input, specialized: primary};
-    const result = await client.import(input, {...options, transferInput: true, signal: work.signal, onProgress(p) {
+    const result = await client.import(input, {...options, signal: work.signal, onProgress(p) {
       if (work.cancelled) return;
       if (work.bar) work.bar.update(p);
       else info(p.total > 1 ? "Opening files… " + Math.min(p.done + 1, p.total) + " of " + p.total : "Opening " + (p.name || "files") + "…");
@@ -119,7 +119,7 @@ globalThis.WaffleDesignReader = (() => {
       return (await library.readPortable({name:file.name,bytes},{signal})).read;
     }
     const result = await globalThis.WaffleTranslatorClient.import([{name:file.name,bytes}],
-      {translator:translator.id,transferInput:true,signal});
+      {translator:translator.id,signal});
     return {id:"import-"+result.provenance.files[0].sha256, name:file.name,defs:result.model.library};
   }
 

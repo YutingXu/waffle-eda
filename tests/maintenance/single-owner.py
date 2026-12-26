@@ -271,8 +271,7 @@ ADAPTERS.update({
 
 ADAPTERS.update({
     "BR02": adapter_sites("WaffleWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
-        "app/packages/impedance/field-solver.js app/shell/loader-workers/job-host.js"
-        " app/packages/mcad-dxf/step-import.js app/packages/mcad-dxf/step-export.js"),
+        "app/packages/impedance/field-solver.js app/shell/loader-workers/job-host.js"),
     "LA04": {
         **adapter_sites("V.projectedCell(", r'\bT\.merged\(\s*state\s*,\s*row\.id\s*,\s*col\.id',
             "app/packages/tables/table-editor.js"),

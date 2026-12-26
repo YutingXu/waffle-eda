@@ -748,7 +748,7 @@ async function viewerLifetime(){
 
     gl=mockGL(2).gl;
     const loads=[], ready=new Map(), flush=()=>new Promise(resolve=>nextTask(resolve,0));
-    install("WaffleSTEPImport",{cached:text=>ready.get(text),load(text){
+    install("WaffleSTEPImport",{cached:text=>ready.get(text)});install("WaffleSTEPJobs",{load(text){
       return new Promise(resolve=>loads.push({text,finish(){const result={parts:[]};ready.set(text,result);resolve(result);}}));
     }});
     const texts=doc.items.filter(i=>i.kind==="part").slice(0,3).map((part,i)=>{
@@ -773,7 +773,7 @@ async function viewerLifetime(){
     const fallbackPart=fallbackBoard.items.find(i=>i.kind==="part");
     fallbackPart.model3d={stepText:texts[0]};
     let resolveModel;
-    install("WaffleSTEPImport",{cached:()=>null,load:()=>new Promise(resolve=>{resolveModel=resolve;})});
+    install("WaffleSTEPImport",{cached:()=>null});install("WaffleSTEPJobs",{load:()=>new Promise(resolve=>{resolveModel=resolve;})});
     const beforeFallback=measured("load");
     v=V.open({doc:fallbackBoard,stage:elt(),project:fallbackProject});await flush();run(timers);run(frames);
     const boxScene=v.scene();

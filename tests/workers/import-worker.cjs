@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const {pathToFileURL, fileURLToPath} = require("node:url");
 const {performance} = require("node:perf_hooks");
 const {resolveObjectURL, Blob} = require("node:buffer");
 const {isMainThread, Worker, parentPort, workerData, moveMessagePortToContext} = require("node:worker_threads");
@@ -13,7 +14,7 @@ const fileText = name => fs.readFileSync(appFile(name), "utf8");
 
 if (!isMainThread) {
   // Run the browser worker entry on a real OS worker without exposing CommonJS globals.
-  const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, crypto:require("node:crypto").webcrypto});
+  const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, URL, crypto:require("node:crypto").webcrypto});
   // A browser deserializes each message in the receiving worker, including plain records and binary transfers.
   const port = moveMessagePortToContext(parentPort, w);
   w.self = w;
@@ -21,7 +22,7 @@ if (!isMainThread) {
   // A browser resolves importScripts() against the folder of the worker entry; the import worker's unless told.
   const folder = workerData.folder ?? path.dirname(worker);
   w.importScripts = (...files) => files.forEach(f => {
-    const file = path.resolve(folder, f);
+    const file = f.startsWith("file:") ? fileURLToPath(f) : path.resolve(folder, f);
     vm.runInContext(fs.readFileSync(file, "utf8"), w, {filename: file});
   });
   port.onmessage = event => w.onmessage(event);
@@ -49,7 +50,7 @@ if (!isMainThread) {
     arrays.filter = function (...a) { const kept = filter.apply(this, a); if (this.length === 12 && this[0]?.number === "3" && this[11]?.number === "14" && kept.length === 3) built++; return kept; };
     for (const id of [1, 2]) {
       built = 0;
-      w.onmessage({data:{id, operation:"translate-export", translator:"kicad", model:q, options:{}}});
+      w.onmessage({data:{type:"solve", id, work:"translate", job:{operation:"translate-export", translator:"kicad", model:q, options:{}}}});
       assert.equal(out.at(-1).type, "result");
       assert.equal(built, 4, "export " + id + " builds the four gate views once");
     }
@@ -62,42 +63,37 @@ if (!isMainThread) {
     class BrowserWorker {
       constructor(url) {
         if (broken) throw Error("This origin cannot start a worker");
-        stats.opened.push(url.startsWith("blob:")?"embedded":"static");
-        const blob = url.startsWith("blob:") ? resolveObjectURL(url) : null;
-        Promise.resolve(blob?.text()).then(source=>{
+        resolveObjectURL(url).text().then(source=>{
+          stats.opened.push(source.includes("WaffleEmbeddedTranslatorScripts")?"embedded":"static");
           this.thread=new Worker(__filename,{workerData:{source}});
           workers.push(this.thread);
           this.thread.on("message",data=>this.onmessage?.({data}));
           this.thread.on("error",e=>this.onerror?.(e));
         });
       }
-      postMessage(msg,transfers) {
-        if (msg.operation === "detect") stats.probes.push(msg.buffer.byteLength);
-        if (msg.model && ["fabrication","ipc2581","odb"].includes(msg.translator))
+      postMessage(msg) {
+        const {job} = msg;
+        if (job.operation === "detect") stats.probes.push(job.buffer.byteLength);
+        if (job.model && ["fabrication","ipc2581","odb"].includes(job.translator))
           for (const field of WaffleRevisionRecord.snapshotData)
-            assert(!(field in msg.model),field + " was sent to the worker");
+            assert(!(field in job.model),field + " was sent to the worker");
+        this.thread.postMessage(msg);
         if(crash){
           this.thread.removeAllListeners("message");
-          this.thread.postMessage(msg,transfers);
-          for (const transfer of transfers) assert.equal(transfer.byteLength,0,"the worker already owns its transferred input");
-          this.thread.terminate();setImmediate(()=>this.onerror({message:"Worker process lost"}));return;
+          this.thread.terminate();setImmediate(()=>this.onerror({message:"Worker process lost"}));
         }
-        this.thread.postMessage(msg,transfers);
       }
       terminate(){this.thread?.terminate();}
     }
     const page = vm.createContext({Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
-      TextDecoder, location:{href:"file:///application/index.html"}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
+      TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
-    vm.runInContext(fileText("import-worker-client.js"),page);
-    if (recording) {
-      page.performance = performance;
-      for (const file of ["trace.js", "performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
-    }
+    for (const file of ["trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
+      "import-worker-client.js", "translator-jobs.js"]) vm.runInContext(fileText(file),page);
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
   function sourceBoard() {
@@ -122,25 +118,24 @@ if (!isMainThread) {
     for(const opts of [{},{crash:true},{noWorker:true}]){
       const {api,stats}=host(opts);
       if (opts.crash) {
-        await assert.rejects(api.prepareSource(doc,imported.library,bytes), /Worker process lost/);
+        await assert.rejects(api.prepareSource(doc,imported.library,bytes), /^Error: The export stopped: its background worker stopped twice\. Nothing was changed\. Try again\.$/);
         assert.equal(stats.sourceFallback, 0);
         assert.deepEqual(bytes,input);
         continue;
       }
       if (opts.noWorker) {
-        await assert.rejects(api.prepareSource(doc,imported.library,bytes), /isolated translation worker/);
+        await assert.rejects(api.prepareSource(doc,imported.library,bytes), /^Error: The export could not start its background worker\. Reopen Waffle and try again\.$/);
         assert.equal(stats.sourceFallback, 0);
         continue;
       }
       const result=await api.prepareSource(doc,imported.library,bytes);
-      const fallback=false;
-      assert.equal(api.mode,fallback?"fallback":"worker");assert.equal(stats.sourceFallback,Number(fallback));
-      assert.deepEqual(stats.opened,opts.noWorker?[]:["embedded"]);
+      assert.equal(stats.sourceFallback,0);
+      assert.deepEqual(stats.opened,["embedded"]);
       assert.deepEqual(Buffer.from(result.bytes),Buffer.from(expected.bytes));
       assert.deepEqual(result.changes,expected.changes);assert.equal(result.sourceSha256,doc.sourceSha256);
       const corrupt=Buffer.from(bytes);corrupt[corrupt.length-1]^=1;
       await assert.rejects(api.prepareSource(doc,imported.library,corrupt),/SHA-256 mismatch/);
-      assert.equal(stats.sourceFallback,fallback?2:0,"source errors from a working worker must reach the caller");
+      assert.equal(stats.sourceFallback,0,"source errors from a working worker must reach the caller");
       assert.equal(JSON.stringify(imported),before);assert.deepEqual(bytes,input);
     }
   }
@@ -295,7 +290,7 @@ if (!isMainThread) {
         await assert.rejects(api.import([{name:"synthetic.PcbDoc",bytes:view}],{signal:cancel.signal}),/cancelled/);
         const rows = JSON.parse(JSON.stringify(diagnostics.performanceSnapshot().rows));
         assert.deepEqual(rows.map(({component,operation,counts})=>[component,operation,counts.completed,counts.cancelled,counts.failed]),
-          [["import","request",1,1,0],["export","request",1,0,1]]);
+          [["import","compute",1,0,0],["export","compute",1,0,1]]);
       } finally {lease.stop();}
     }
     const kiCadFiles = ["demo.kicad_pro", "demo.kicad_pcb"].map(name => ({name, bytes: fs.readFileSync(path.join(__dirname, "../fixtures/import", name))}));
@@ -307,7 +302,7 @@ if (!isMainThread) {
       const {api,stats}=host({bundle});
       const result=await Promise.all([api.read("one.PcbDoc",view),api.read("two.PcbDoc",view)]);
       for(const r of result){assert.equal(r.documents[0].items[0].net,"CLK");assert.deepEqual(r.documents[0].items[0].points[1],[2.54,-2.54]);}
-      assert.equal(api.mode,"worker");assert.deepEqual(stats.opened,[bundle?"embedded":"static"]);
+      assert.deepEqual(stats.opened,[bundle?"embedded":"static"]);
       await assert.rejects(api.read("bad.PcbDoc",new Uint8Array([0])),/header/);
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
       const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
@@ -443,14 +438,13 @@ if (!isMainThread) {
     for(const opts of [{broken:true},{crash:true}]){
       const {api,stats}=host(opts);
       if (opts.crash) {
-        await assert.rejects(api.read("recover.PcbDoc",view), /Worker process lost/);
-        await assert.rejects(api.read("new-file.PcbDoc",view), /Worker process lost/);
-        assert.equal(stats.fallback, 0); assert.deepEqual(stats.opened, ["embedded", "embedded"]);
+        await assert.rejects(api.read("recover.PcbDoc",view), /The import stopped: its background worker stopped twice/);
+        await assert.rejects(api.read("new-file.PcbDoc",view), /The import stopped: its background worker stopped twice/);
+        assert.equal(stats.fallback, 0); assert.deepEqual(stats.opened, ["embedded", "embedded", "embedded", "embedded"], "each is asked twice");
         assert.deepEqual(view,example);
         continue;
       }
-      await assert.rejects(api.read("recover.PcbDoc",view), /isolated translation worker/);
-      assert.equal(api.mode,"unavailable");
+      await assert.rejects(api.read("recover.PcbDoc",view), /The import could not start its background worker/);
       assert.equal(stats.fallback,0);assert.deepEqual(view,example);
     }
     console.log("PASS concurrent reads, embedded/static boot, error isolation and unavailable workers.");

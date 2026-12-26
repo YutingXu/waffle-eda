@@ -41,7 +41,7 @@ for test_path in $test_paths; do
   case $n in
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
-    import-worker|job-host|analysis-jobs|release-jobs|live-pour-worker|live-pour-solvers|live-pour-messages|live-pour-packed|drc-worker-packed|copper-text-preference|pour-scoped-random) reason="requires Node worker threads" ;;
+    import-worker|job-host|worker-clients|analysis-jobs|release-jobs|live-pour-worker|live-pour-solvers|live-pour-messages|live-pour-packed|drc-worker-packed|copper-text-preference|pour-scoped-random) reason="requires Node worker threads" ;;
     altium-flex-boards) reason="reads downloaded boards from the home directory (the Node inventory runs it where they are present)" ;;
     counted-nouns) reason="lists mcp/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;

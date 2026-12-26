@@ -29,6 +29,12 @@ const SOURCES = {
       if (job.x === 0 && given[0] === "first") { self.stopThread(); return; }
       if (job.x < 0) { self.postMessage({type: "error", id, message: "negative"}); return; }
       self.postMessage({type: "result", id, value: {x: given.join() + ":" + job.x}}); };` + UP,
+  line: `const pause = ms => { const t = Date.now(); while (Date.now() - t < ms); };
+    self.onmessage = ({data: {id, job: {x}}}) => {
+      if (x === "hang") return;
+      if (x === "slow") pause(150);
+      if (x === "tells") for (let done = 1; done <= 6; done++) { pause(100); self.postMessage({type: "progress", id, value: {done}}); }
+      self.postMessage(x < 0 ? {type: "error", id, message: "negative", code: "bad-number"} : {type: "result", id, value: typeof x === "string" ? x : x && {x: x + 1}}); };` + UP,
   silent: "0;", throws: "throw Error('no');",
   dies: at(2, "self.stopThread()") + UP, rubbish: at(2, "self.postMessage('?')") + UP, empty: at(2, `self.postMessage({type: "result", id})`) + UP, stranger: at(2, `self.postMessage({type: "result", id: 999, value: {x: 1}})`) + UP
 };
@@ -87,7 +93,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   for (const fault of ["dies", "rubbish"]) {
     const from = page.started.length;
-    assert.deepEqual(await settled(H.run(fault + " twice", [1, 2, 3])), {error: "The background worker for this analysis stopped twice.", cancelled: false}, "a tolerant body cannot finish without the lost part");
+    assert.deepEqual(await settled(H.run(fault + " twice", [1, 2, 3])), {error: "The analysis stopped: its background worker stopped twice. Nothing was changed. Try again.", cancelled: false}, "a tolerant body cannot finish without the lost part");
     assert.equal(page.started.length - from, 2); quiet(fault + " twice");
   }
   {
@@ -108,7 +114,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   for (const [name, starts] of [["nothing starts", 4], ["silent both ways", 4]]) {
     const from = page.started.length;
-    assert.deepEqual(await settled(H.run(name, [1])), {error: "The background worker for this analysis did not start.", cancelled: false});
+    assert.deepEqual(await settled(H.run(name, [1])), {error: "The analysis could not start its background worker. Reopen Waffle and try again.", cancelled: false});
     assert.equal(page.started.length - from, starts, name + ": both ways, twice"); quiet(name);
   }
   {
@@ -123,13 +129,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual((await settled(s.run("told", [1, 2], {revision: 4}))), {value: ["a,b,c:1", "a,b,c:2"], revision: 4});
     assert.ok(took.length === 3 && took.every(ms => ms >= 0), "it hears how long each part took");
     assert.deepEqual((await settled(s.run("told", [-1, 3]))).value, ["negative", "a,b,c:3"], "a solver's own error does not end the worker");
-    assert.deepEqual([workers().length, inits(workers()[0]), page.alive()], [1, ["a", "b", "c"], 1]);
+    assert.deepEqual([workers().length, inits(workers()[0]), page.alive()], [1, ["a", "b", "c"], 0], "but it is not kept for the next run");
+    assert.deepEqual((await settled(s.run("told", [4]))).value, ["a,b,c:4"]); assert.equal(page.alive(), 1);
     assert.deepEqual(T.openSpans(), [], "a kept worker is no open job");
     name = "z"; s.fresh(); assert.equal(page.alive(), 0);
     assert.deepEqual((await settled(s.run("told", [1]))).value, ["z,b,c:1"], "a fresh worker is told again");
     const one = s.run("told", [1, 2, 3]), two = s.run("told", [4]);
     assert.deepEqual([(await settled(one)).cancelled, (await settled(two)).value], [true, ["z,b,c:4"]], "a run ends the one before it, and its worker");
-    assert.deepEqual([workers().length, page.alive()], [3, 1]);
+    assert.deepEqual([workers().length, page.alive()], [4, 1]);
     const c = s.run("told", [5]); c.cancel(); assert.equal(page.alive(), 0, "a cancelled run's worker is not kept"); await settled(c);
     // Lost with a request on its way: the new worker is told everything again, and progress does not go back.
     name = "first"; const seen = [], lost = s.run("told", [1, 0]);
@@ -145,6 +152,33 @@ require("../support/async-suite.cjs")(async () => {
     assert.throws(() => s.run("told", [1]), /session is closed/); quiet("a session");
     const idle = H.open(); await settled(idle.run("good", [1])); assert.equal(page.alive(), 1); page.started.at(-1).onerror({}); assert.equal(page.alive(), 0, "a kept worker that dies is let go");
     assert.deepEqual((await settled(idle.run("good", [1]))).value, [2]); idle.close(); quiet("a kept worker's end");
+  }
+  { // a worker that says how many run at once, how long an idle one is kept, and how long it may be silent
+    const line = [], asks = (x, options) => H.ask("line", x, options).then(value => value?.x ?? value, error => line.push(error) && error.message);
+    const from = page.started.length, workers = () => page.started.slice(from), pause = ms => new Promise(give => wait(give, ms));
+    J.kind({id: "line", owner: "test", name: "import", record: "import", run: function* (x) { return yield {work: "add", input: {x}}; }, worker: {source: () => SOURCES.line, most: 2, idleMs: 8000, silenceMs: 12000}});
+    assert.deepEqual(await Promise.all([1, 2, 3, 4, 5].map(x => asks(x))), [2, 3, 4, 5, 6]);
+    assert.deepEqual([workers().length, page.alive()], [2, 2], "two at once, and the next jobs in the same workers");
+    assert.equal(await asks(null), null, "no value is an answer too");
+    await pause(500); assert.equal(page.alive(), 0, "an idle worker ends after its time");
+    // An error answer has its code, and its worker takes no other job.
+    assert.equal(await asks(-1), "negative"); assert.equal(line.pop().code, "bad-number"); assert.equal(page.alive(), 0); assert.equal(await asks(1), 2);
+    // A cancel ends its own job, whether it runs or waits.
+    const at = workers().length, stop = [0, 1, 2].map(() => new AbortController());
+    const four = [asks("hang", {signal: stop[0].signal}), asks("slow", {signal: stop[1].signal}), asks("slow", {signal: stop[2].signal}), asks(7)];
+    stop[2].abort(); await pause(20); stop[0].abort();
+    assert.deepEqual(await Promise.all(four), ["The import was cancelled.", "slow", "The import was cancelled.", 8]);
+    assert.ok(line.splice(0).every(error => error.name === "AbortError" && error.cancelled)); assert.equal(workers().length - at, 2, "the kept worker, and one for each place taken again");
+    assert.equal(await asks(1, {signal: stop[0].signal}), "The import was cancelled."); line.pop();
+    // Silence fails a job at once, with no second try, and progress is no silence.
+    const hangs = workers().length, seen = [];
+    assert.equal(await asks("hang"), "The import stopped: its background worker gave no answer for 12 seconds. Nothing was changed. Try again.");
+    assert.ok(workers().length - hangs <= 1); line.pop();
+    assert.equal(await asks("tells", {progress: ({done}) => seen.push(done)}), "tells"); assert.deepEqual(seen, [1, 2, 3, 4, 5, 6]);
+    assert.equal(await asks("tells", {progress() { throw Error("No room for it."); }}), "No room for it.", "what the listener throws ends the run"); line.pop();
+    // No worker at all: the error says which it is, for one that has more to ask.
+    refuse = () => true; await pause(500); assert.equal(await asks(1), "The import could not start its background worker. Reopen Waffle and try again."); assert.equal(line.pop().code, "worker-not-started");
+    refuse = () => false; assert.equal(await asks(1), 2); await pause(500); quiet("a line");
   }
   { // a task: the page's own work and its jobs under one handle
     const ends = h => h.done.then(value => ({value}), error => ({error: error.message, cancelled: !!error.cancelled}));
@@ -174,7 +208,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(Object.keys(refs).filter(name => refs[name].deref()), [], "kept after the end"); assert.equal(held.length, 2); quiet("memory");
   }
   refuse = () => true;
-  assert.equal((await settled(H.run("good", [1]))).error, "The background worker for this analysis did not start."); quiet("blocked");
+  assert.equal((await settled(H.run("good", [1]))).error, "The analysis could not start its background worker. Reopen Waffle and try again."); quiet("blocked");
   refuse = () => false;
   assert.deepEqual((await settled(H.run("good", [1]))).value, [2], "nothing is remembered as broken"); quiet("the end");
   await Promise.all(page.started.map(w => w.ended));
