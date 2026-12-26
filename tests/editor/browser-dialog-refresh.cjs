@@ -1,7 +1,7 @@
 "use strict";
 // A dialog or tool belongs to its project, draft and document, not to the objects that hold them. A second window
 // gets the project as new objects after every edit made in any window (replaceProject(..., {workspaceMirror: true}),
-// project-window-client.js). Every command of the key map is run on a board and on a sheet. Where it opens a dialog, a
+// project-window-client.js). Every command of the key map and of the modules is run on a board and on a sheet. Where it opens a dialog, a
 // tool or a panel, each button that edits the design is pressed again after such a refresh, which brings an edit of
 // another sheet. The surface is still there, with what was typed in it, and the button makes the same edit as without
 // the refresh, on the design shown now: the objects the refresh replaced are emptied and frozen, so a write to them fails
@@ -10,11 +10,17 @@
 // Run: node tests/editor/browser-dialog-refresh.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the commands
 // whose name contains it; ONLY= runs all. With either, it prints what each did.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 // These leave the project or the page.
 const LEAVES = /^(?:new|open|save|close|exit|quit|next-project|prev-project|reopen|add-existing|reload|reveal|recover|start-page|tutorial|share|undo|redo|mcp|preferences|ui-gallery|crash|update)(?:-|$)/;
+
+const APP = path.join(__dirname, "../../app");
+// The commands that modules register (host.registerAction), some of which the key map does not have.
+const registered = () => ["packages", "shell"].flatMap(dir => fs.readdirSync(path.join(APP, dir), {recursive: true}).filter(f => f.endsWith(".js"))
+  .flatMap(f => [...fs.readFileSync(path.join(APP, dir, f), "utf8").matchAll(/registerAction\("([a-z0-9-]+)",/g)].map(m => m[1])));
 
 // The editors that write back a whole value, and the button that does.
 const WHOLE = {stackup: "Save stackup", rules: "Save"};
@@ -45,7 +51,7 @@ async function open(browser) {
   page.on("popup", p => p.close().catch(() => {}));
   page.on("dialog", d => d.dismiss().catch(() => {}));
   await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never", "routing.livePours": false}})));
-  await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+  await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async ([DEFS, ITEMS]) => {
     const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
@@ -136,7 +142,7 @@ async function open(browser) {
 module.exports = async function dialogRefresh(browser) {
   const only = process.env.ONLY, say = (...a) => { if (only !== undefined) console.log(...a); };
   const faults = [], counts = {surfaces: 0, edits: 0, exports: 0}, walked = new Set(), first = await open(browser);
-  const actions = (await first.evaluate(() => [...new Set(WaffleKeymap.commands().map(c => c.action || c.id))])).filter(a => !LEAVES.test(a) && a.includes(only || ""));
+  const actions = [...new Set([...await first.evaluate(() => WaffleKeymap.commands().map(c => c.action || c.id)), ...registered()])].filter(a => !LEAVES.test(a) && a.includes(only || ""));
   const jobs = ["pcb", "schematic"].flatMap(kind => actions.map(action => [action, kind]));
   await Promise.all(Array.from({length: Math.min(PAGES, jobs.length)}, (_, i) => walk(browser, i ? open(browser) : first, jobs, {faults, counts, walked, say})));
   console.log(JSON.stringify(counts));
