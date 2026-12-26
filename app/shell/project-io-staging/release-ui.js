@@ -724,8 +724,9 @@ globalThis.WaffleReleaseUI = (() => {
         if (c.items.length) {
           const items = K.list([], {label: c.label, role: "list"});
           for (const it of c.items.slice(0, 30)) {
-            const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + it.text, {variant: "quiet", size: "sm"})] : [];
-            const line = K.row({title: it.text, actions: show, role: "listitem"});
+            const text = Waffle.units.told(it, "text", projectNow().units);
+            const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + text, {variant: "quiet", size: "sm"})] : [];
+            const line = K.row({title: text, actions: show, role: "listitem"});
             line.dataset.state = (it.level || (c.status === "fail" ? "fail" : "warn")) === "fail" ? "broken" : "";
             if (!line.dataset.state) delete line.dataset.state;
             items.append(line);

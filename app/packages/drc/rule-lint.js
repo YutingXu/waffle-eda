@@ -195,6 +195,7 @@ globalThis.WaffleRuleLint = (() => {
     const budget = {left:150000, limited:false}, peers = new Map(), seen = new Set();
     const add = (kind, r, explanation, others = []) => {
       const h = {kind, title:titles[kind], rule:r.id, related:others.map(o => o.id), explanation};
+      Waffle.units.record(h, "explanation");
       const key = JSON.stringify([kind, r.id, explanation]);
       if (!seen.has(key)) { seen.add(key); hints.push(h); }
     };
@@ -298,8 +299,7 @@ globalThis.WaffleRuleLint = (() => {
         const key = JSON.stringify([loRule.id,hiRule.id,measure,lo,hi]);
         if (seen.has(key)) continue;
         seen.add(key);
-        add("limits", loRule, example + " must satisfy both rules. " + loRule.name + " requires " + measure +
-          " of at least " + lo + " mm and " + hiRule.name + " permits at most " + hi + " mm.", [hiRule]);
+        add("limits", loRule, [example + " must satisfy both rules. " + loRule.name + " requires " + measure + " of at least ", lo, " and " + hiRule.name + " permits at most ", hi, "."], [hiRule]);
       }
     }
     if (compiled.byType.viaStyle.length && compiled.byType.holeSize.length) {

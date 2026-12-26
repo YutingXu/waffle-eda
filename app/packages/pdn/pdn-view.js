@@ -308,7 +308,7 @@ globalThis.WafflePDNView = (() => {
       propRow("Transient", numInput(N.ac?.maxTransientA ?? null, v => { N.ac = {...(N.ac || {}), maxTransientA: v}; }, {min: "0.001", label: "AC transient step (A)", placeholder: "50% I"}), "A"),
       propRow("Copper temp", numInput(S.temperature, v => { S.temperature = v ?? 25; paintSetup(); }, {label: "Copper temperature (°C)"}), "°C"),
       propRow("Via plating", numInput(r4(S.plating * 1000), v => { S.plating = (v ?? 25) / 1000; }, {min: "1", label: "Via barrel plating (µm)"}), "µm"),
-      propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", label: "Grid pitch (mm)", placeholder: "auto"}), "mm"),
+      propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", length: H.units(), label: "Grid pitch (" + H.units() + ")", placeholder: "auto"}), H.units()),
       propRow("Cell cap", numInput(S.maxCells / 1e6, v => { S.maxCells = Math.round((v ?? 4) * 1e6); }, {min: "0.01", label: "Grid cell cap (millions)"}), "M"),
       el("p", "DC 2D sheet model (with series parts, shared ground and current vectors) plus AC Z(f) target impedance across VRM, decaps and inter-plane capacitance.", "pdn-note")));
   }
@@ -643,7 +643,7 @@ globalThis.WafflePDNView = (() => {
     if (view.tab === "ac" && res.ac) body.append(renderACPanel(res.ac));
     if (view.tab === "model") {
       const s = R.stats.supply, list = el("ul", null, "ui-tool-notes");
-      list.append(el("li", "Grid " + R.pitch + " mm, " + s.cells.toLocaleString() + " cells → " + s.nodes.toLocaleString() + " nodes (quadtree), " + s.iterations + " CG iterations (MIC(0)), residual " + s.residual.toExponential(1) + ", " + Math.round(res.ms) + " ms."));
+      list.append(el("li", "Grid " + Waffle.units.format(R.pitch, H.units()) + ", " + s.cells.toLocaleString() + " cells → " + s.nodes.toLocaleString() + " nodes (quadtree), " + s.iterations + " CG iterations (MIC(0)), residual " + s.residual.toExponential(1) + ", " + Math.round(res.ms) + " ms."));
       list.append(el("li", "Power: " + (R.power.supply * 1000).toFixed(1) + " mW in " + R.net + (R.power.series ? ", " + (R.power.series * 1000).toFixed(1) + " mW in series parts" : "") + (R.power.ret != null ? ", " + (R.power.ret * 1000).toFixed(1) + " mW in " + R.returnNet + (R.sharedGround ? " (shared)" : "") : "") + "."));
       list.append(el("li", "Via limit: " + (R.limits.viaCurrent != null ? R.limits.viaCurrent + " A" : R.limits.viaRule) + "."));
       for (const n of R.notes) list.append(el("li", n));

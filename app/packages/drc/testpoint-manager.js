@@ -36,7 +36,7 @@ globalThis.WaffleTestpointManager = (() => {
         if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < req) {
           for (const x of [list[i], list[j]]) if (x.net) {
             const arr = spacingIssues.get(x.net) || [];
-            arr.push("Assy TP " + x.c.label + " (" + side + ") closer than " + req + " mm to another probe");
+            arr.push(["Assy TP " + x.c.label + " (" + side + ") closer than ", req, " to another probe"]);
             spacingIssues.set(x.net, arr);
           }
         }
@@ -75,6 +75,7 @@ globalThis.WaffleTestpointManager = (() => {
       if (assyOk) assyCovered++;
       if (fabUsage?.required && !fabOk) issues.push("Missing fabrication testpoint");
       if (assyUsage?.required && !assyOk) issues.push("Missing assembly testpoint");
+      Waffle.units.record(issues, ...issues.keys());
       violations += issues.length;
 
       const proj = (c, side) => ({itemId: c.itemId, pin: c.pin, kind: c.kind, label: c.label, side, at: c.at, diameter: c.diameter, drill: c.drill});
@@ -361,7 +362,7 @@ globalThis.WaffleTestpointManager = (() => {
         if (state.selected.has(row.net)) tr.setAttribute("aria-selected", "true");
         const tdStatus = el("td"), badge = el("span", row.issues.length ? "Issue" : list.length ? "Covered" : "Uncovered", "ui-badge");
         badge.dataset.tone = row.issues.length ? "danger" : list.length ? "success" : "warning";
-        if (row.issues.length) badge.title = row.issues.join("; ");
+        if (row.issues.length) badge.title = row.issues.map((_, i) => Waffle.units.told(row.issues, i, host?.units?.())).join("; ");
         tdStatus.append(badge);
 
         const tdAct = el("td"), acts = el("span", null, "ui-row-actions"), actBtn = btn(list.length ? "Clear" : "Assign", ev => {

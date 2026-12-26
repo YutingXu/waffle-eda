@@ -78,6 +78,8 @@ globalThis.WaffleInsightsUI = (() => {
   let planFor;
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
   let host = null, engine = null, nowNext = false;
+  // What an insight says, its lengths in the reader's unit.
+  const messageOf = x => Waffle.units.told(x, "message", host?.units?.()), fixLabel = x => Waffle.units.sentence(x.fix.label, host?.units?.());
   let enabled = pref("insights.enabled", true) !== false, markers = pref("insights.markers", true) !== false;
   const seqs = new Map(), shown = new Map(); // docId → journal seq of the last finished pass; docId → {list, sig}
   const workerResults = new Map(), workerFixes = new WeakMap();
@@ -512,7 +514,7 @@ globalThis.WaffleInsightsUI = (() => {
     host.invalidate?.();
   }
   // What the card shows of an insight. The buttons act on cardFor, the insight the card shows now.
-  const face = x => JSON.stringify([x.severity, x.title, x.message, x.why, x.learnMore || "", x.fix?.label ?? null]);
+  const face = x => JSON.stringify([x.severity, x.title, messageOf(x), x.why, x.learnMore || "", x.fix ? fixLabel(x) : null]);
   function fillCard(ins, {learn: learnOpen = false} = {}) {
     const head = el("div", "insight-head"), mark = el("span", "insight-mark"); mark.dataset.severity = ins.severity; mark.setAttribute("aria-hidden", "true");
     const title = el("strong", "insight-title", ins.title); title.id = "insight-card-title";
@@ -520,12 +522,12 @@ globalThis.WaffleInsightsUI = (() => {
     const close = el("button", "ui-close insight-close", "×"); close.type = "button"; close.dataset.action = "close"; close.addEventListener("click", ev => { ev.stopPropagation(); closeCard({focus: true}); });
     close.setAttribute("aria-label", t("insights.ui.close")); close.title = t("insights.ui.close");
     head.append(mark, title, sev, close);
-    const msg = el("p", "insight-msg", ins.message), why = el("p", "insight-why", ins.why);
+    const msg = el("p", "insight-msg", messageOf(ins)), why = el("p", "insight-why", ins.why);
     const learn = el("p", "insight-learn", ins.learnMore); learn.hidden = !(learnOpen && ins.learnMore); learn.id = "insight-card-learn";
     const actions = el("div", "insight-actions");
     const act = (name, fn, text, cls, variant) => { const b = button(text, () => { if (cardFor) fn(cardFor); }, cls, variant); b.dataset.action = name; return b; };
     if (ins.fix) {
-      const fix = act("fix", applyFix, ins.fix.label, "insight-btn insight-fix", "primary");
+      const fix = act("fix", applyFix, fixLabel(ins), "insight-btn insight-fix", "primary");
       const show = on => { card.dataset.preview = on ? "1" : ""; host.invalidate?.(); };
       fix.addEventListener("pointerenter", () => show(true)); fix.addEventListener("pointerleave", () => show(false));
       fix.addEventListener("focus", () => show(true)); fix.addEventListener("blur", () => show(false));
@@ -594,7 +596,7 @@ globalThis.WaffleInsightsUI = (() => {
     if (pass && (!pass.isCurrent() || pass.stamp != null && stampOf(host.doc()) !== pass.stamp || host.drag?.()?.before)) {
       host.info?.(t("insights.ui.fix_stale")); schedule({now:true, force:true}); return;
     }
-    const label = ins.fix.label;
+    const label = fixLabel(ins);
     // A fix that opens a dialog (Resolve… on a placeholder) makes its own undo step, if any.
     if (typeof ins.fix.open === "function" && typeof ins.fix.apply !== "function") { closeCard({focus: false}); try { ins.fix.open(host); } catch (e) { host.info?.(e.message); } return; }
     // A fix says what it changed by filling the list it is handed (insights.js); an empty list says nothing.
@@ -624,7 +626,7 @@ globalThis.WaffleInsightsUI = (() => {
     const k = cursor.get(d.id), at = cardFor ? list.findIndex(x => x.key === cardFor.key) : list.findIndex(x => x.key === k);
     const i = at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length;
     focusInsight(list[i], {focus: true});
-    host.info?.(t("insights.ui.count", {index: i + 1, count: list.length, message: list[i].message}));
+    host.info?.(t("insights.ui.count", {index: i + 1, count: list.length, message: messageOf(list[i])}));
   }
   function focusInsight(ins, o = {}) {
     if (!ins) return;
@@ -637,7 +639,7 @@ globalThis.WaffleInsightsUI = (() => {
   }
   let messagesOpen = false;
   function rows(d) {
-    return E().messages(current(d), d, {ms: lastPass?.docId === d.id ? lastPass.ms : 0, dismissed: E().dismissedCount(host.project())});
+    return E().messages(current(d), d, {ms: lastPass?.docId === d.id ? lastPass.ms : 0, dismissed: E().dismissedCount(host.project()), unit: host.units?.()});
   }
   function showMessages(ctx = {...host.messageContext(), info: host.info}) {
     const L = G.WaffleLazy, M = G.WaffleMessages;
@@ -699,13 +701,15 @@ globalThis.WaffleInsightsUI = (() => {
             on.querySelector("input").addEventListener("change", follow);
             const base = E().settingsFor(ck, {prefs: false});
             for (const s of ck.settings || []) {
+              // A length is kept in mm, and shown and typed in the editor's unit.
+              const unit = s.unit === "mm" ? Waffle.units.normal(host?.units?.()) : s.unit, shown = v => s.unit === "mm" ? Waffle.units.value(v, unit) : v, typed = v => s.unit === "mm" ? Waffle.units.toMm(v, unit) : v;
               const key = "insights." + ck.id + "." + s.key, r = api.el("div", "prf-row prf-sub ui-settings-row"); r.dataset.depends = ""; r.dataset.search = (ck.title + " " + s.label).toLowerCase();
               const l = api.el("label", "prf-label", s.label), input = api.el("input", "ui-field"); input.type = "number"; input.id = "prf-" + key.replace(/\W/g, "-"); l.htmlFor = input.id;
-              input.step = String(s.step || "any"); if (s.min != null) input.min = String(s.min); if (s.max != null) input.max = String(s.max);
-              const v = pref(key, null); input.value = v == null ? "" : String(v); input.placeholder = t("insights.pref.default", {value: base[s.key]});
-              if (Number.isFinite(base[s.key])) input.dataset.defaultValue = String(base[s.key]);
-              input.onchange = () => { const n = input.value === "" ? null : Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, +input.value)); if (n == null || !Number.isFinite(n)) P.reset?.([key]) ?? P.set(key, null); else { P.set(key, n); input.value = String(n); } };
-              const ctl = api.el("span", "prf-control"); ctl.append(input); if (s.unit) ctl.append(api.el("span", "ui-field-unit prf-unit", s.unit));
+              input.step = unit === s.unit ? String(s.step || "any") : "any"; if (s.min != null) input.min = String(shown(s.min)); if (s.max != null) input.max = String(shown(s.max));
+              const v = pref(key, null); input.value = v == null ? "" : String(shown(v)); input.placeholder = t("insights.pref.default", {value: shown(base[s.key])});
+              if (Number.isFinite(base[s.key])) input.dataset.defaultValue = String(shown(base[s.key]));
+              input.onchange = () => { const n = input.value === "" ? null : Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, typed(+input.value))); if (n == null || !Number.isFinite(n)) P.reset?.([key]) ?? P.set(key, null); else { P.set(key, n); input.value = String(shown(n)); } };
+              const ctl = api.el("span", "prf-control"); ctl.append(input); if (s.unit) ctl.append(api.el("span", "ui-field-unit prf-unit", unit));
               r.append(l, ctl); f.append(r); thresholds.push(input);
             }
             follow();

@@ -39,7 +39,7 @@ globalThis.WaffleRuleSets = (() => {
     if (set.approximate != null && typeof set.approximate !== "boolean") fail(set.name + ": approximate must be true or false.");
     if (set.source != null && (typeof set.source !== "string" || set.source.length > 256)) fail(set.name + ": the source must be text of up to 256 characters.");
     if (!plain(set.rules)) fail(set.name + " has no rules.");
-    try { R().validate(set.rules); } catch (e) { fail(set.name + ": " + e.message); }
+    try { R().validate(set.rules); } catch (e) { throw Waffle.units.refusal([set.name + ": ", ...[e.said?.message ?? e.message].flat(1)], {quiet: true}); }
     return set;
   }
   // A clean, normalised copy of a set.
@@ -283,7 +283,7 @@ globalThis.WaffleRuleSets = (() => {
 
     const STATUS = "Disabled sets are ignored by DRC and interactive routing";
     const say = t => d?.update({status: t});
-    const safe = fn => async () => { try { await fn(); } catch (e) { say(e.message); } };
+    const safe = fn => async () => { try { await fn(); } catch (e) { say(Waffle.units.told(e, "message", WaffleRules.units.initial(ctx))); } };
     const activeText = () => "Active: " + (active(project(), board()) ? label(project(), board()) : "Board rules");
     const setCount = (tab, n) => { const c = d?.querySelector('.ui-tabs [role=tab][value="' + tab + '"] .ui-count'); if (c) c.textContent = String(n); };
 
@@ -403,7 +403,7 @@ globalThis.WaffleRuleSets = (() => {
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {
-        const tr = el("tr"), cTd = el("td"); cTd.append(F.formatConstraint(r));
+        const tr = el("tr"), cTd = el("td"); cTd.append(F.formatConstraint(r, WaffleRules.units.initial(ctx)));
         tr.append(el("td", r.name), el("td", R().sentence(R().types[r.type]?.title || r.type), "rset-type"), cTd);
         tbody.append(tr);
       }

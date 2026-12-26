@@ -21,7 +21,7 @@
 // API (pure, DOM-free):
 //   WaffleConstraints.model(project, doc, defs, {revision}) -> M
 //   M.rows(tab) -> [row];  M.metrics(tab, row) -> {cells, fails, status}
-//   WaffleConstraints.COLUMNS[tab]; setCell(set, tab, row, key, value, M) (mutates a rules set)
+//   WaffleConstraints.COLUMNS[tab]; setCell(set, tab, row, key, value, M, unit) (mutates a rules set)
 //   WaffleConstraints.templates(set) / createTemplate(set, name, from, M) / applyTemplate(set, name, members)
 //   WaffleConstraints.csv(M, tab, {keys, rows}); headless(args, host) (MCP `constraints`)
 // The Constraint manager tool is constraints-view.js (WaffleConstraintsView.open(ctx)).
@@ -761,7 +761,7 @@ globalThis.WaffleConstraints = (() => {
     return v;
   }
   // Write one cell into a (cloned, effective) rules set. Returns a description of the change.
-  function setCell(set, tab, row, key, value, M) {
+  function setCell(set, tab, row, key, value, M, unit) {
     const c = (COLUMNS[tab] || []).find(x => x.key === key);
     if (!c?.edit) fail("The " + (c?.label || key) + " column is not editable.");
     const [type, field] = c.edit, T = R().types[type], f = T.fields.find(x => x.key === field);
@@ -785,15 +785,14 @@ globalThis.WaffleConstraints = (() => {
       r = ownRule(set, type, scope, null, base);
       if ((field === "impedanceProfile" || f.omitNull) && value == null) delete r[field]; else r[field] = value;
     }
-    const unitSuffix = c.kind === "ps" ? " ps" : c.kind === "len" ? " mm" : "";
-    const shownVal = value == null ? "none" : typeof value === "boolean" ? (value ? "Yes" : "No") : typeof value === "number" ? r4(value) + unitSuffix : value;
+    const shownVal = value == null ? "none" : typeof value === "boolean" ? (value ? "Yes" : "No") : typeof value === "number" ? c.kind === "len" ? Waffle.units.format(value, unit) : r4(value) + (c.kind === "ps" ? " ps" : "") : value;
     return (r.name + " · " + f.label + " = " + shownVal) + promoted(r);
   }
   // Batch write multiple cells into `set` atomically (validates a clone before mutating `set`).
-  function setCells(set, tab, edits, M) {
+  function setCells(set, tab, edits, M, unit) {
     if (!Array.isArray(edits) || !edits.length) return {applied: [], count: 0};
     const work = clone(set), applied = [];
-    for (const e of edits) applied.push(setCell(work, tab, e.row, e.key, e.value, M));
+    for (const e of edits) applied.push(setCell(work, tab, e.row, e.key, e.value, M, unit));
     R().validate(R().normalize(clone(work)));
     set.list = work.list;
     return {applied, count: applied.length};
@@ -843,12 +842,12 @@ globalThis.WaffleConstraints = (() => {
       }
     }
     if (!edits.length) fail("No editable cells in paste target.");
-    return {...setCells(set, tab, edits, M), skipped};
+    return {...setCells(set, tab, edits, M, unit), skipped};
   }
   // Spacing: clearance between two scopes ("All" or a class name).
-  function setSpacing(set, a, b, gap) {
+  function setSpacing(set, a, b, gap, unit) {
     if (gap == null) fail("Clearance needs a value.");
-    return setSpacingRow(set, classScope(a), classScope(b), gap, {type: "clearance"});
+    return setSpacingRow(set, classScope(a), classScope(b), gap, {type: "clearance", unit});
   }
   // Per-net / per-pair / same-net spacing row writer.
   function setSpacingRow(set, scope1, scope2, gap, opts = {}) {
@@ -859,7 +858,7 @@ globalThis.WaffleConstraints = (() => {
     if (!r) r = set.list.filter(x => x.type === type && samePairScope(x, s1, s2)).sort((x, y) => x.priority - y.priority)[0];
     if (!r) r = ownRule(set, type, s1, s2, null); else promote(set, r);
     r.gap = gap;
-    return r.name + " · gap = " + r4(gap) + " mm" + promoted(r);
+    return r.name + " · gap = " + Waffle.units.format(gap, opts.unit) + promoted(r);
   }
   function deleteSpacingRow(set, ruleId) {
     const idx = set.list.findIndex(x => x.id === ruleId);
@@ -879,12 +878,12 @@ globalThis.WaffleConstraints = (() => {
     }
     return r || null;
   }
-  function setDfa(set, change) {
+  function setDfa(set, change, unit) {
     const r = dfaRule(set, true), D = globalThis.WaffleDFA;
     if (change.a && change.b) {
       if (D) D.setGap(r, change.a, change.b, change.gap ?? null);
       else { r.matrix = r.matrix.filter(e => !(e.a === change.a && e.b === change.b || e.a === change.b && e.b === change.a)); if (change.gap != null) r.matrix.push({a: change.a, b: change.b, gap: change.gap}); }
-      return r.name + " · " + change.a + "–" + change.b + " = " + (change.gap == null ? "removed" : r4(change.gap) + " mm");
+      return r.name + " · " + change.a + "–" + change.b + " = " + (change.gap == null ? "removed" : Waffle.units.format(change.gap, unit));
     }
     for (const k of ["defaultGap", "measure", "sides", "enabled"]) if (change[k] !== undefined) r[k] = change[k];
     return r.name + " updated";

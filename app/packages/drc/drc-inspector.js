@@ -62,8 +62,8 @@ globalThis.WaffleDRCInspector = (() => {
     return {actual: v.actual != null ? f(v.actual) : "", required: v.required != null ? (v.limit === "max" ? "≤ " : "≥ ") + f(v.required) : ""};
   }
   // [{id, text}] for the objects a violation names (titles are "A ↔ B").
-  function objects(v) {
-    const names = String(v.title || "").split(/\s+↔\s+/).filter(Boolean), ids = [v.id, v.otherId].filter((x, i, a) => x && a.indexOf(x) === i);
+  function objects(v, unit) {
+    const names = Waffle.units.told(v, "title", unit).split(/\s+↔\s+/).filter(Boolean), ids = [v.id, v.otherId].filter((x, i, a) => x && a.indexOf(x) === i);
     if (!ids.length) return names.map(text => ({id: null, text}));
     const out = ids.map((id, i) => ({id, text: names[i] || names[0] || id}));
     for (let i = ids.length; i < names.length; i++) out.push({id: null, text: names[i]});
@@ -111,7 +111,7 @@ globalThis.WaffleDRCInspector = (() => {
     root.dataset.sev = sev;
     title.append(chip, el("span", WaffleFindings.title(v.check)));
     head.append(title, count, prev, next, close);
-    const body = [head, el("p", v.text, "drc-insp-detail")];
+    const body = [head, el("p", WaffleFindings.text(v, host.units?.()), "drc-insp-detail")];
     if (v.severity === "hint" && v.hint) body.push(el("p", "Found while editing; Compile reports it as " + (v.hint === "error" ? "an " : "a ") + v.hint + ".", "drc-insp-rule"));
     const objs = v.objects.filter(o => (o.doc ?? d.id) === d.id);
     if (objs.length) {
@@ -156,7 +156,7 @@ globalThis.WaffleDRCInspector = (() => {
     const [UI, DW] = await N;
     if (!current()) return;
     const {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose."), apply = DW.applyTo(UI, host.doc(), v, navigable(host.doc().id));
-    S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", WaffleFindings.title(v.check) + " · " + v.text),
+    S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", WaffleFindings.title(v.check) + " · " + WaffleFindings.text(v, host.units?.())),
       el("p", DW.WAIVED_FACTS), row, apply.row].filter(Boolean),
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim(), apply.chosen())}]});
   }
@@ -192,8 +192,8 @@ globalThis.WaffleDRCInspector = (() => {
       if (val.required) dl.append(el("dt", "Required"), el("dd", val.required));
       body.push(dl);
     }
-    if (v.detail && !(val.actual && val.required)) body.push(el("p", R().units.detail(v, unit), "drc-insp-detail"));
-    const objs = objects(v);
+    if (v.detail && !(val.actual && val.required)) body.push(el("p", Waffle.units.told(v, "detail", unit), "drc-insp-detail"));
+    const objs = objects(v, unit);
     if (objs.length) {
       const ul = el("ul", null, "drc-insp-objects");
       for (const o of objs) {
@@ -323,7 +323,7 @@ globalThis.WaffleDRCInspector = (() => {
       let i = cur ? list.findIndex(x => x.key === cur.key) : -1;
       i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
       open(h, list[i], {fly: true});
-      h.info?.("Problem " + (i + 1) + " of " + list.length + ": " + list[i].text);
+      h.info?.("Problem " + (i + 1) + " of " + list.length + ": " + WaffleFindings.text(list[i], h.units?.()));
       return list[i];
     }
     if (d?.kind !== "pcb") { h?.info?.("Open a schematic sheet or a PCB layout to step through its problems."); return null; }

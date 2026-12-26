@@ -158,7 +158,7 @@ globalThis.WaffleDRCWaivers = (() => {
     const {row, note} = noteRow(K, "Why it is acceptable, for example checked with the fab.");
     const apply = applyTo(K, host.doc(), finding, like);
     return S.dialog({title:"Waive violation", className:"drc-waive-dialog", labelWidth:120, body:[
-      el("p", rule + " · " + (v.title || "")),
+      el("p", rule + " · " + Waffle.units.told(v, "title", host.units?.())),
       el("p", WAIVED_FACTS), row, apply.row].filter(Boolean),
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:d => commit(note.value.trim(), status => d.update({status}), apply.chosen())}]});
   }

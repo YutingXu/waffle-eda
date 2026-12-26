@@ -82,7 +82,7 @@ globalThis.WaffleConstraintsView = (() => {
         if (ok === false) { say("This project is read-only.", true); return false; }
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;
-      } catch (e) { say(e.message, true); return false; }
+      } catch (e) { say(Waffle.units.told(e, "message", unit()), true); return false; }
     }
 
     // -------- grid
@@ -423,11 +423,11 @@ globalThis.WaffleConstraintsView = (() => {
           try { val = parseValue(c, input.value, u); } catch (e) { closeEditor(); if (!leaving) { say(e.message, true); grid.refresh(); wrap.focus(); } return; }
           if (useMulti) {
             commit("Edit " + multiTargets.length + " cells", (set, M2) => {
-              const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2);
+              const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2, unit());
               return "Updated " + WaffleI18n.plural(res.count, "cell");
             });
           } else {
-            commit("", (set, M2) => setCell(set, state.tab, row, c.key, val, M2));
+            commit("", (set, M2) => setCell(set, state.tab, row, c.key, val, M2, unit()));
           }
         }
         editor = null;
@@ -659,7 +659,7 @@ globalThis.WaffleConstraintsView = (() => {
             const td = el("td");
             if (j < i) { td.className = "mirror"; td.textContent = ""; tr.append(td); return; }
             const c = sp.cell(a, b), hits = clearanceHits?.get([a, b].sort().join("\u0001")) || 0;
-            const inp = matrixInput(c.own ? c.gap : null, c.gap != null ? String(R().units.value(c.gap, unit())) : "", v => commit("", set => setSpacing(set, a, b, v)), "Clearance " + a + " to " + b, c.own ? "authored" : "inherited");
+            const inp = matrixInput(c.own ? c.gap : null, c.gap != null ? String(R().units.value(c.gap, unit())) : "", v => commit("", set => setSpacing(set, a, b, v, unit())), "Clearance " + a + " to " + b, c.own ? "authored" : "inherited");
             td.title = c.own ? "Rule " + c.rule : "Inherited from " + (c.rule || "defaults") + ". Type a value to add a class-to-class rule.";
             td.append(inp);
             if (clearanceHits) { const b2 = el("span", hits ? String(hits) : "✓", "cm-hits " + (hits ? "fail" : "pass")); b2.title = hits ? WaffleI18n.plural(hits, "violation") : "No violations"; td.append(b2); }
@@ -691,7 +691,7 @@ globalThis.WaffleConstraintsView = (() => {
         const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = u; gapInp.setAttribute("aria-label", "Clearance gap");
         const addBtn = button("Add spacing rule", () => {
           let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, u); } catch (e) { say(e.message, true); return; }
-          if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value}))) { state.adding = null; paintMatrix(); }
+          if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value, unit: unit()}))) { state.adding = null; paintMatrix(); }
         });
         keepAdding(addBar, [selType, selA, selB], gapInp, u); addBar.append(addBtn);
 
@@ -709,7 +709,7 @@ globalThis.WaffleConstraintsView = (() => {
           );
           const tdGap = el("td");
           tdGap.append(matrixInput(row.gap, "", v => {
-            const ok = commit("Edit spacing row", set => setSpacingRow(set, row.scope1, row.scope2, v, {type: row.type, ruleId: row.id}));
+            const ok = commit("Edit spacing row", set => setSpacingRow(set, row.scope1, row.scope2, v, {type: row.type, ruleId: row.id, unit: unit()}));
             if (ok) paintMatrix();
             return ok;
           }, "Gap for " + row.name, "authored"));
@@ -739,7 +739,7 @@ globalThis.WaffleConstraintsView = (() => {
       if (!r) {
         // No rule yet: the library's empty state; Add DFA rule is secondary (a live-editing tool has no primary).
         const add = button("Add DFA rule", () => { if (commit("", set => { dfaRule(set, true); return "DFA spacing rule added with the starter matrix."; })) repaint(); });
-        const text = "Add one with the starter package matrix (0402–0402 0.2\u00a0mm, BGA–any 1.0\u00a0mm …).";
+        const text = "Add one with the starter package matrix (0402–0402 " + Waffle.units.format(.2, unit()) + ", BGA–any " + Waffle.units.format(1, unit()) + " …).";
         matrix.replaceChildren(K.empty({title: "No DFA spacing rule", text, actions: [add]})); return;
       }
       const en = el("input"); en.type = "checkbox"; en.checked = r.enabled; en.onchange = () => commit("", set => setDfa(set, {enabled: en.checked}));
@@ -747,7 +747,7 @@ globalThis.WaffleConstraintsView = (() => {
       mSel.onchange = () => commit("", set => setDfa(set, {measure: mSel.value}));
       const sSel = el("select"); for (const [k, v] of [["same", "Same side (through-hole: both)"], ["both", "Both sides"]]) sSel.add(new Option(v, k)); sSel.value = r.sides;
       sSel.onchange = () => commit("", set => setDfa(set, {sides: sSel.value}));
-      const dg = matrixInput(r.defaultGap, "", v => { if (v == null) return say("Default gap needs a value.", true); commit("", set => setDfa(set, {defaultGap: v})); }, "Default gap");
+      const dg = matrixInput(r.defaultGap, "", v => { if (v == null) return say("Default gap needs a value.", true); commit("", set => setDfa(set, {defaultGap: v}, unit())); }, "Default gap");
       const lab = (t, c) => { const l = el("label", null, "cm-field"); l.append(el("span", t), c); return l; };
       head2.append(lab("Enabled", en), lab("Measure", mSel), lab("Sides", sSel), lab("Default gap (" + unit() + ")", dg));
       const doc = board();
@@ -770,7 +770,7 @@ globalThis.WaffleConstraintsView = (() => {
           if (j < i) { td.className = "mirror"; tr.append(td); return; }
           const e = r.matrix.find(x => x.a === a && x.b === b || x.a === b && x.b === a);
           const eff = a === "any" || b === "any" ? (e?.gap ?? null) : D.gapFor(r, a, b);
-          td.append(matrixInput(e ? e.gap : null, eff != null ? String(R().units.value(eff, unit())) : "", v => commit("", set => setDfa(set, {a, b, gap: v})), "DFA gap " + a + " to " + b, e ? "authored" : "inherited"));
+          td.append(matrixInput(e ? e.gap : null, eff != null ? String(R().units.value(eff, unit())) : "", v => commit("", set => setDfa(set, {a, b, gap: v}, unit())), "DFA gap " + a + " to " + b, e ? "authored" : "inherited"));
           tr.append(td);
         });
         t.append(tr);

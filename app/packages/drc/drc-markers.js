@@ -984,13 +984,13 @@ globalThis.WaffleDRCMarkers = (() => {
     // A length reads "0.15 mm", its unit after a non-breaking space; a rule's own unit (°, Ω) keeps its form.
     const spaced = (x, u) => u != null ? fmtVal(x, unit, u) : fmtVal(x, unit, u).replace(/(\d)(mm|mil)$/, "$1\u00a0$2");
     const f = x => spaced(x), fv = x => spaced(x, v.unit);
-    const detail = R()?.units.detail(v, unit) ?? v.detail ?? "";
+    const detail = Waffle.units.told(v, "detail", unit);
     let measured = "";
     if (v.delay) measured = "Measured " + v.delay.actual.toFixed(2) + " ps · required " + (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps" + (v.delay.target != null ? " (target " + v.delay.target.toFixed(1) + " ps)" : "");
     else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + fv(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + fv(v.required) + (v.target != null ? " (target " + fv(v.target) + ")" : "");
     else if (detail) measured = detail + (v.actual != null ? " " + fv(v.actual) : "");
     else if (v.actual != null) measured = "Measured " + fv(v.actual);
-    const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean);
+    const objects = Waffle.units.told(v, "title", unit).split(/\s+↔\s+/).filter(Boolean);
     const at = v.at || v.otherAt;
     return {title: (v.ruleName || rule) + " · " + rule, measured, detail: detail !== measured ? detail : "", objects,
       where: at ? "at " + f(at[0]) + ", " + f(at[1]) : ""};
@@ -1013,8 +1013,8 @@ globalThis.WaffleDRCMarkers = (() => {
     else if (v.actual != null && v.required != null) value = v.unit
       ? fmtVal(v.actual, unit, "") + (v.limit === "max" ? " > " : " < ") + fmtVal(v.required, unit, v.unit)
       : n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
-    else if (v.detail) value = R()?.units.detail(v, unit) ?? v.detail;
-    const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");
+    else if (v.detail) value = Waffle.units.told(v, "detail", unit);
+    const objects = Waffle.units.told(v, "title", unit).split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");
     return [(v.waived ? "Waived · " : "") + rule + (value ? " " + value : ""), objects, hint ? "click for details" : ""].filter(Boolean).join(" · ");
   }
   const setLine = text => P.hoverStatus("drc", text);

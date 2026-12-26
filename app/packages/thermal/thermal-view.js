@@ -442,7 +442,7 @@ globalThis.WaffleThermalView = (() => {
     const M = globalThis.WaffleMessages, R = state.check;
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
-    const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + v.detail, document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
+    const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + Waffle.units.told(v, "detail", H.units()), document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
     list.unshift(...notSolvedMessage(R.res.summary, "Current Capacity", name, R.docId));
     list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
     if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
@@ -549,7 +549,7 @@ globalThis.WaffleThermalView = (() => {
       action("Add on bottom", addSink("bottom"), "Add a heatsink or cold plate on the bottom face")]}, ...sinks));
 
     left.append(WaffleUIKit.section("Grid and materials", {collapsible: true, open: false},
-      propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", label: "Grid pitch (mm)", placeholder: "auto"}), "mm"),
+      propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", length: H.units(), label: "Grid pitch (" + H.units() + ")", placeholder: "auto"}), H.units()),
       propRow("Node cap", numInput(S.maxNodes / 1000, v => { S.maxNodes = Math.round((v ?? 300) * 1000); }, {min: "1", label: "Grid node cap (thousands)"}), "k"),
       propRow("Dielectric k ⊥", numInput(S.kz, v => { S.kz = v ?? .3; }, {min: "0.01", label: "FR-4 through-plane conductivity (W/m·K)"}), "W/m·K"),
       propRow("Dielectric k ∥", numInput(S.kxy, v => { S.kxy = v ?? .8; }, {min: "0.01", label: "FR-4 in-plane conductivity (W/m·K)"}), "W/m·K"),
@@ -624,7 +624,7 @@ globalThis.WaffleThermalView = (() => {
       }
       if (view.sub === "model") {
         const notes = el("ul", null, "ui-tool-notes");
-        notes.append(el("li", "Grid " + s.pitch + " mm, " + s.nodes.toLocaleString() + " nodes, " + s.iterations + " CG iterations (MIC(0)), " + Math.round(R.ms) + " ms; energy balance " + (s.balance * 100).toFixed(3) + " %."));
+        notes.append(el("li", "Grid " + Waffle.units.format(s.pitch, H.units()) + ", " + s.nodes.toLocaleString() + " nodes, " + s.iterations + " CG iterations (MIC(0)), " + Math.round(R.ms) + " ms; energy balance " + (s.balance * 100).toFixed(3) + " %."));
         if (rep.coupled) {
           const c = rep.coupled;
           notes.append(el("li", "Coupled electro-thermal: " + c.iterations + " iteration" + (c.iterations === 1 ? "" : "s") + (c.runaway ? " — thermal runaway detected" : c.converged ? " (converged, max ΔT " + c.maxDeltaT + " °C)" : " (max ΔT " + c.maxDeltaT + " °C)") + "."));
@@ -693,7 +693,7 @@ globalThis.WaffleThermalView = (() => {
         text: "Junction temp " + p.ref + ": Tj " + p.tj.toFixed(1) + " °C exceeds max " + p.tjMax + " °C (board " + (p.temperature?.toFixed(1) ?? "—") + " °C, θJB " + p.thetaJB + " °C/W)"});
     }
     list.unshift(...notSolvedMessage(s, "Thermal", name, R.docId));
-    list.push({class: "Info", source: "Thermal", document: name, documentId: R.docId, text: "Temperature rise map (estimate): peak +" + s.maxRise + " °C, " + s.power + " W, " + s.pitch + " mm grid."});
+    list.push({class: "Info", source: "Thermal", document: name, documentId: R.docId, text: "Temperature rise map (estimate): peak +" + s.maxRise + " °C, " + s.power + " W, " + Waffle.units.format(s.pitch, H.units()) + " grid."});
     if (show) M.show(H.messageContext?.(), {title: "Thermal", group: "Thermal", messages: list, focus: true}); else M.set("Thermal", list);
   }
 

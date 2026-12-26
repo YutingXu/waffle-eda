@@ -165,7 +165,7 @@ globalThis.WaffleRulesEditor = (() => {
     const paintStatus=()=>{lineText.textContent=line.title=failed?"":said||working.list.length+" rule"+(working.list.length===1?"":"s");alertText.textContent=alert.title=failed;};
     const status={get textContent(){return said;},set textContent(t){said=t||"";paintStatus();}};
     const feedback={get textContent(){return failed;},set textContent(t){failed=t||"";paintStatus();}};
-    const report=e=>{feedback.textContent=e?.message||String(e||"");};
+    const report=e=>{feedback.textContent=e?.message?Waffle.units.told(e,"message",unit):String(e||"");};
     const safe=fn=>async(...a)=>{try{feedback.textContent="";return await fn(...a);}catch(e){report(e);return false;}finally{sync();}};
     const rulesOf=type=>working.list.filter(r=>r.type===type).sort((a,b)=>a.priority-b.priority);
     const byId=id=>working.list.find(r=>r.id===id);
@@ -353,7 +353,7 @@ globalThis.WaffleRulesEditor = (() => {
       const list=el("ul",null,"rules-hints");
       for(const hint of hints){
         const li=el("li"),title=el("strong",hint.title);
-        li.append(title,button(byId(hint.rule).name,()=>select({kind:"rule",id:hint.rule}),"rules-link"),el("p",hint.explanation));
+        li.append(title,button(byId(hint.rule).name,()=>select({kind:"rule",id:hint.rule}),"rules-link"),el("p",Waffle.units.told(hint,"explanation",unit)));
         list.append(li);
       }
       if(hints.length)pane.append(list);
@@ -615,7 +615,7 @@ globalThis.WaffleRulesEditor = (() => {
         const obj=target(true),had=own(obj,key),before=obj[key];
         if(v==null&&inherit!==undefined)delete obj[key];else obj[key]=v;
         try{if(v!=null)checkLength(f,v,label);checkRanges(r);}
-        catch(e){if(had)obj[key]=before;else delete obj[key];target(false);return bad(e.message);}
+        catch(e){if(had)obj[key]=before;else delete obj[key];target(false);return bad(Waffle.units.told(e,"message",unit));}
         target(false);input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";show();
       };
       const wrap=el("span",null,"rules-length");wrap.append(input,el("span",unit,"rules-unit"));return wrap;
@@ -699,7 +699,7 @@ globalThis.WaffleRulesEditor = (() => {
           const text=input.value.trim();
           if(!text){delete r.objects[k];input.dataset.valueSource="inherited";input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";return;}
           const v=parseLength(text,unit);
-          if(!Number.isFinite(v)||v<0||v>MAX_LENGTH){const msg=label+": enter a length from 0 to 1000 mm, such as 0.2, 0.2mm or 8mil.";input.setAttribute("aria-invalid","true");input.dataset.numericError=msg;return report(Error(msg));}
+          if(!Number.isFinite(v)||v<0||v>MAX_LENGTH){const msg=label+": enter a length from 0 to "+Waffle.units.format(MAX_LENGTH,unit)+", such as 0.2, 0.2mm or 8mil.";input.setAttribute("aria-invalid","true");input.dataset.numericError=msg;return report(Error(msg));}
           r.objects[k]=v;input.value=String(lengthValue(v,unit));input.dataset.valueSource="override";input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";
         };
         return input;
