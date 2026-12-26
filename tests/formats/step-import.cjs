@@ -170,6 +170,15 @@ for(const products of [true,false]){
   assert.deepEqual(r.bbox.map(v=>+v.toFixed(3)),[45,-5,0,55,5,3.51],"nothing lies at the file's origin");
   near(vol(r),100*1.51+.125+8,1e-3,"board, body and marking");
 }
+// A whole sphere (a solder ball): no bound, a vertex loop, or its seam run both ways.
+for(const bound of ["none","vertex","seam"]){
+  const f=new StepModel(),ball=f.add(`SPHERICAL_SURFACE('',${f.axes([1,2,.25])},0.25)`),[south,north]=[[1,2,0],[1,2,.5]].map(p=>f.vertex(p));
+  const seam=f.edge(south,north,f.circle(.25,[1,2,.25],[0,-1,0]));
+  f.shape([f.solid([f.face(ball,bound==="none"?[]:[bound==="vertex"?f.add(`VERTEX_LOOP('',${north})`):f.loop([seam,"-"+seam])])])]);
+  const r=SI.tessellate(f.text(),{tolerance:.001});
+  assert.equal(r.stats.spherical,1,bound);assert.equal(r.stats.skipped,0,bound);near(vol(r),4/3*Math.PI*.25**3,1e-3,bound);
+  assert.deepEqual([r.bbox[2],r.bbox[5]].map(v=>+v.toFixed(3)),[0,.5],bound);
+}
 // The byte cap bounds a real file, not the entity cap: a 23.6 MB board model holds 430,000 entities (55 bytes each).
 assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is not refused for its entity count");
 // 6. Speed: a 400-hole plate.

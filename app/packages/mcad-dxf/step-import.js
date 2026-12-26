@@ -379,7 +379,7 @@ globalThis.WaffleSTEPImport = (() => {
         const a = args(e, "SHAPE_REPRESENTATION_RELATIONSHIP") || args(e, "REPRESENTATION_RELATIONSHIP");
         if (a?.length === 4) { join(ref(a[2]), ref(a[3])); join(ref(a[3]), ref(a[2])); }
       }
-      const spread = (list, visit) => { const seen = new Set(); for (const r of list) if (!seen.has(r)) { seen.add(r); visit?.(r); list.push(...joined.get(r) || []); } return seen; };
+      const spread = (list, visit) => { const seen = new Set(); for (const r of list) if (!seen.has(r)) { seen.add(r); visit?.(r); for (const q of joined.get(r) || []) list.push(q); } return seen; };
       spread(drawn, r => {
         const e = E.get(r), a = args(e, e?.t || e?.type);
         for (const i of Array.isArray(a?.[1]) ? a[1] : []) {
@@ -701,6 +701,14 @@ globalThis.WaffleSTEPImport = (() => {
         emit(g, flat.map(p => xp(M, p)), flat.map(() => wn), T);
         return true;
       }
+      // Whether a bound cuts a face out of its surface. A vertex loop does not, nor a loop that runs every edge both
+      // ways: the seam of a whole sphere.
+      function cuts(br) {
+        const fb = get(br), lp = get((args(fb, "FACE_OUTER_BOUND") || args(fb, "FACE_BOUND"))?.[1]), runs = new Map();
+        if (isA(lp, "VERTEX_LOOP")) return false;
+        for (const r of args(lp, "EDGE_LOOP")?.[1] || []) { const o = args(get(r), "ORIENTED_EDGE"), k = o?.[3]?.r; runs.set(k, (runs.get(k) || 0) + (o?.[4]?.e === "F" ? -1 : 1)); }
+        return !runs.size || [...runs.values()].some(n => n !== 0);
+      }
       function face(fr, M, solidColour) {
         const f = get(fr);
         let a = args(f, "ADVANCED_FACE") || args(f, "FACE_SURFACE");
@@ -713,8 +721,8 @@ globalThis.WaffleSTEPImport = (() => {
         const same = a ? a[3]?.e !== "F" : true, surf = a ? get(a[2]) : null;
         const colour = colourOf.get(fr.r) || solidColour || DEFAULT;
         let s;
-        if (!bounds.length && (s = args(surf, "SPHERICAL_SURFACE")) && s[2] > 0) {
-          // An untrimmed spherical face needs no boundary (e.g. BGA solder balls).
+        if ((s = args(surf, "SPHERICAL_SURFACE")) && s[2] > 0 && !bounds.some(cuts)) {
+          // An untrimmed spherical face (e.g. a BGA solder ball).
           const f = frame(s[1]), r = s[2] * scale, g = groupFor(colour);
           const strips = Math.max(3, Math.min(64, Math.ceil(Math.PI / (2 * Math.acos(Math.max(-1, 1 - tol / r))))));
           const P = [], N = [], T = [], around = strips * 2;
