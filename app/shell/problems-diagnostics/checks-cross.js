@@ -27,9 +27,7 @@
 // to a problem of the component whose badge is drawn.
 globalThis.WaffleChecksCross = (() => {
   const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks;
-  const CHECKS = [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
-    ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]]
-    .map(([id, module, tiers]) => ({id, domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"}));
+  const CHECKS = ["cross.sync", "cross.pinMatrix", "cross.intent", "cross.footprintPins"].map(id => ({id}));
   const up = s => String(s ?? "").trim().toUpperCase();
 
   // ---------------------------------------------------------------- findings → violations
