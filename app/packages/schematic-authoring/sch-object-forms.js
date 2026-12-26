@@ -52,14 +52,14 @@ globalThis.WaffleSchObjectForms = (() => {
     });
   }
   async function sheetSymbol(c, begin) {
-    const doc = c.doc(), project = c.project(), A = globalThis.Waffle;
-    const others = project.documents.filter(d => d.kind === "schematic" && d.id !== doc.id);
+    const A = globalThis.Waffle, schematics = c.project().documents.filter(d => d.kind === "schematic"), others = schematics.filter(d => d.id !== c.doc().id);
     const r = await ask(c, "Place sheet symbol", [
       {key:"name", label:"Designator", value:"U_" + (others[0]?.name || "Sheet").replace(/\s+/g, "_")},
       {key:"sheet", label:"Child sheet", value:others[0]?.id || "*new", options:[...others.map(d => [d.id, d.name]), ["*new", "New sheet…"]]},
-      {key:"newName", label:"New sheet name", value:"Sheet " + (project.documents.filter(d => d.kind === "schematic").length + 1)}
+      {key:"newName", label:"New sheet name", value:"Sheet " + (schematics.length + 1)}
     ], {note:"Use Repeat(CH,1,4) as the designator for a multi-channel symbol. Entries are created from the child sheet's ports."});
     if (!r) return;
+    const doc = c.doc(), project = c.project();
     let child = A.childSheet(project, doc, {sheet:r.sheet});
     if (r.sheet === "*new" || !child) {
       child = A.projectSheet(project, r.newName || "Sheet", doc);

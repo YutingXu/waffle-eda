@@ -140,7 +140,7 @@ globalThis.WaffleMultichannelUI = (() => {
   }
   function openReplicate() {
     const h = HOST, board = h.doc();
-    const current = WaffleProjectSession.capture(h, {document:true});
+    const current = WaffleProjectSession.capture(h, {document:true, object:false});
     const rooms = R().list(board);
     if (!rooms.length) {h.info("This board has no rooms. Use Design → Update board from channels to create channel rooms."); return;}
     const d = dialog("Copy room formats", "mc-replicate");
@@ -164,7 +164,7 @@ globalThis.WaffleMultichannelUI = (() => {
     // One row per room: whether to copy to it, its rotation and mirror, preset from its outline (detectTurn).
     function targets() {
       targetsBox.querySelectorAll(":scope > :not(legend)").forEach(n => n.remove()); boxes = [];
-      const ref = rooms.find(r => r.id === refSel.value);
+      const rooms = R().list(h.doc()), ref = rooms.find(r => r.id === refSel.value);
       for (const r of rooms) {
         if (r === ref) continue;
         const same = sameChannelGroup(ref, r), why = idle(r);
