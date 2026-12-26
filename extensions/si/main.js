@@ -541,9 +541,9 @@ exports.activate = function (api, context) {
   async function exportPng() {
     const r = st.result; if (!r) throw Error("Simulate a net first.");
     PNG = PNG || require("./png.js");
-    const bytes = PNG.png(plotData(true), {width: 1200, height: 640});
+    const bytes = PNG.png(plotData(true), {width: 1200, height: 640}), {length} = bytes;
     await api.files.export(r.net.replace(/[^\w.-]/g, "_") + "-si.png", api.transfer(bytes));
-    return {bytes: bytes.length};
+    return {bytes: length};
   }
 
   // ---------------------------------------------------------------- commands

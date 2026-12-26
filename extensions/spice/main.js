@@ -614,7 +614,8 @@ exports.activate = function (api, context) {
   }
 
   // ---------------------------------------------------------------- commands
-  const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { st.error = e.message; await render(); return {error: e.message}; } };
+  // (Said in the status line too: a command from a menu may run with the panel closed.)
+  const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { st.error = e.message; await api.ui.showMessage(e.message); await render(); return {error: e.message}; } };
   const reg = (id, fn) => api.commands.register("spice." + id, fn);
   const regG = (id, fn) => reg(id, guard(fn));
   const ensureDesign = async () => { if (!st.design) await netlist(analysisSpecSafe()); };
