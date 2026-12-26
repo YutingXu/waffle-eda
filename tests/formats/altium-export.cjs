@@ -600,6 +600,57 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(!file.diagnostics.some(d=>/“Delay”/.test(JSON.stringify(d))));
 }
 
+// An edited rule is written in the fields Altium keeps its values in, and an unedited one as it was. Raw fields are compared:
+// a reader of both spellings hides a value written beside the one Altium uses.
+{
+  const head=(kind,name,scope="All",net="AnyNet")=>"RULEKIND="+kind+"|NAME="+name+"|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE="+net+"|LAYERKIND=SameLayer|";
+  const widths=(min,layers=["TOPLAYER","MIDLAYER1","MIDLAYER7","BOTTOMLAYER"])=>layers.flatMap(l=>[l,l+"_{6F13}"].map(x=>x+"_MINWIDTH="+min+"mil|"+x+"_MAXWIDTH=9mil|"+x+"_PREFWIDTH=6mil")).join("|");
+  const records=[head("DiffPairsRouting","Pairs")+"MINLIMIT=5mil|MOSTFREQGAP=6mil|MAXLIMIT=8mil|MAXUNCOUPLEDLENGTH=500mil|"+widths(4),
+    head("Clearance","Gap","All","DifferentNets")+"GAP=5mil|GENERICCLEARANCE=5mil",head("BoardOutlineClearance","Edge","All","DifferentNets")+"GAP=10mil|GENERICCLEARANCE=10mil",
+    head("AcuteAngle","Acid")+"MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=TRUE",head("RoutingCorners","Corners")+"CORNERSTYLE=45-Degree|MINSETBACK=10mil|MAXSETBACK=20mil",
+    head("RoutingTopology","Topology")+"TOPOLOGY=Shortest"];
+  const open=()=>{
+    const p=A.project("Edited rules"),board=p.documents.find(d=>d.kind==="pcb");
+    const copper=(key,name)=>({key,type:"Signal",name,material:"Copper",thickness:.035}),core=name=>({type:"Dielectric",name,dielectric:"Core",material:"FR-4",thickness:.5,dk:4.3});
+    board.stackup={version:1,layers:[copper("Top","Top Layer"),core("Core 1"),copper("Inner 1","Power"),core("Core 2"),copper("Bottom","Bottom Layer")],drillPairs:[]};
+    board.sourceRules=records.slice();
+    assert.deepEqual(WaffleAltiumRuleConversion.sourceReport(records,board).map(r=>r.reason).filter(r=>r&&!/outline and cutouts/.test(r)),[]);
+    assert.equal(WaffleImportRules.apply(board,p).converted,records.length);
+    return {p,board,edit:fn=>WaffleProjectRules.edit(p,b=>fn(type=>b.list.find(r=>r.type===type&&r.origin?.record),b))};
+  };
+  const fields=line=>({...WaffleAltiumRules.describe(line).fields}),raw=({p,board})=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(fields);
+  const before=records.map(fields),kept=open();
+  assert.deepEqual(raw(kept),before,"unedited");
+  const edited=open();
+  edited.edit(rule=>{
+    Object.assign(rule("diffPairsRouting"),{gapMin:.1016,widthMin:.127});rule("clearance").gap=.1524;rule("boardOutlineClearance").gap=.381;
+    rule("acuteAngle").minAngle=75;rule("routingCorners").style="90";rule("routingTopology").topology="daisyChainMidDriven";
+  });
+  const each=(suffix,value)=>Object.fromEntries(["TOPLAYER","MIDLAYER1","BOTTOMLAYER"].flatMap(l=>[l,l+"_{6F13}"]).map(l=>[l+"_"+suffix,value]));
+  const changes=[{MINLIMIT:"4mil",...each("MINWIDTH","5mil")},{GAP:"6mil",GENERICCLEARANCE:"6mil"},{GAP:"15mil",GENERICCLEARANCE:"15mil"},
+    {MINIMUM:"7.50000000000000E+0001"},{CORNERSTYLE:"90-Degree"},{TOPOLOGY:"Daisy_MidDriven"}];
+  assert.deepEqual(raw(edited),before.map((f,i)=>({...f,...changes[i]})));
+  // A layer row of the rule goes to that layer. A new rule has all of Altium's fields, and names a layer as the board does.
+  const added=open();
+  added.edit((rule,b)=>{
+    rule("diffPairsRouting").layers={"Inner 1":{widthMin:.0762}};
+    b.list.push({...rule("diffPairsRouting"),id:"new-pairs",name:"New pairs",priority:2,origin:undefined,scope:WaffleDesignQueryRecord.create('object on layer "Inner 1"')});
+  });
+  const [row,fresh]=[raw(added)[0],raw(added).at(-1)];
+  assert.deepEqual([row.TOPLAYER_MINWIDTH,row.MIDLAYER1_MINWIDTH,row["MIDLAYER1_{6F13}_MINWIDTH"],row.BOTTOMLAYER_MINWIDTH],["4mil","3mil","3mil","4mil"]);
+  assert.equal(fresh.SCOPE1EXPRESSION,"OnLayer('Power')");
+  assert.deepEqual([fresh.MINLIMIT,fresh.MOSTFREQGAP,fresh.MAXLIMIT,fresh.TOPLAYER_MINWIDTH,fresh.MIDLAYER1_MINWIDTH,fresh.BOTTOMLAYER_MAXWIDTH,fresh.MINGAP,fresh.MINWIDTH],
+    ["5mil","6mil","8mil","4mil","3mil","9mil",undefined,undefined]);
+  // A record with the names an earlier Waffle wrote is read as before, and an edit leaves none of them.
+  const older=open();
+  older.board.sourceRules[0]=head("DiffPairsRouting","Pairs")+"MINWIDTH=4mil|PREFEREDWIDTH=6mil|MAXWIDTH=9mil|MINGAP=5mil|PREFEREDGAP=6mil|MAXGAP=8mil|MAXUNCOUPLEDLENGTH=500mil";
+  assert.deepEqual(raw(older)[0],fields(older.board.sourceRules[0]));
+  older.edit(rule=>{rule("diffPairsRouting").gapMin=.1016;});
+  const renewed=raw(older)[0];
+  assert.deepEqual(Object.keys(renewed).filter(k=>/^(MIN|MAX|PREF\w*)(WIDTH|GAP)$/.test(k)),[]);
+  assert.deepEqual([renewed.MINLIMIT,renewed.MAXLIMIT,renewed.TOPLAYER_MINWIDTH,renewed.BOTTOMLAYER_MAXWIDTH],["4mil","8mil","4mil","9mil"]);
+}
+
 // An editable layer width table writes Altium's corresponding dimensions in the ASCII file.
 {
   const p=A.project("Layer widths"),board=p.documents.find(d=>d.kind==="pcb");

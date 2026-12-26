@@ -303,12 +303,14 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       props.voltage=Number(p.VOLTAGE);
     }
     if(type==="acuteAngle"){
-      const raw=p.MINIMUMANGLE??p.MINANGLE??p.ANGLE;
-      const m=/^\s*(\d+(?:\.\d*)?)\s*(?:°|deg(?:rees?)?)?\s*$/i.exec(raw||"");
+      // Altium writes MINIMUM as 6.00000000000000E+0001; the other names are Waffle's earlier ones.
+      const raw=p.MINIMUM??p.MINIMUMANGLE??p.MINANGLE??p.ANGLE;
+      const m=/^\s*(\d+(?:\.\d*)?(?:e[+-]?\d+)?)\s*(?:°|deg(?:rees?)?)?\s*$/i.exec(raw||"");
       const n=m?Number(m[1]):NaN;
       if(!Number.isFinite(n)||n<1||n>179)return notMapped("The source minimum angle is missing or outside 1–179°.");
       props.minAngle=Math.round(n);
       if(Math.abs(n-props.minAngle)>1e-6)warnings.push("Minimum angle "+n+"° was rounded to "+props.minAngle+"°.");
+      if(altiumBool(p.CHECKTRACKSONLY||"TRUE")!==true)warnings.push("Checks tracks. The source also checks other copper.");
     }
     if(type==="viasUnderSmd"){
       const raw=p.ALLOWVIASUNDERSMD??p.ALLOWED??p.ALLOW;

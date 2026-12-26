@@ -381,7 +381,7 @@ globalThis.WaffleAltiumExport = (() => {
   const SHAPES = {...AR.PAD_SHAPE_TO_NAME, rounded: "ROUNDEDRECTANGLE", roundedrect: "ROUNDEDRECTANGLE"};
   // A rule scope as an Altium query. Signals and tags (format 1.4) have no Altium keyword: a tag is the net
   // class it exports as; a signal is its nets.
-  function altiumScope(scope, project, doc) {
+  function altiumScope(scope, project, doc, layer) {
     const q = v => "'" + String(v).replace(/'/g, "''") + "'";
     const env = globalThis.WaffleSignals?.scopeEnv?.(doc, project), S = globalThis.WaffleSignals;
     const nets = name => { const n = env ? [...env.netsOfSignal(name)].sort() : []; return n.length ? "(" + n.map(x => "InNet(" + q(x) + ")").join(" Or ") + ")" : "InDifferentialPair(" + q(name) + ")"; };
@@ -398,7 +398,7 @@ globalThis.WaffleAltiumExport = (() => {
       try {native=scope?.kind==="query" ? exchange.fromClassic(scope.value).scope : globalThis.WaffleDesignQueryRecord.fromSelector(scope);}
       catch(e){return {ok:false,diagnostics:[{message:e.message}]};}
     }
-    return exchange.toAltium(native,design.context(project,doc),{expand(family,name){
+    return exchange.toAltium(native,design.context(project,doc),{layer,expand(family,name){
       if(family==="tag")return tag(name);
       if(family==="signal")return nets(name);
       if(family==="diffpair")return pair(name);
@@ -415,6 +415,10 @@ globalThis.WaffleAltiumExport = (() => {
     for (const [key,value] of utf) if (key !== "RECORD" && key !== "INDEXFORSAVE") fields.set(key,value);
     return fields;
   }
+  // A number as Altium writes one that has no unit: 60 is " 6.00000000000000E+0001".
+  const altiumReal = n => " " + n.toExponential(14).replace(/e([+-])(\d+)$/, (_, sign, power) => "E" + sign + power.padStart(4, "0"));
+  // The fields every rule record has beside its values.
+  const HEADER = new Set(["RULEKIND","NAME","ENABLED","PRIORITY","COMMENT","UNIQUEID","SCOPE1EXPRESSION","SCOPE2EXPRESSION","LAYERKIND","NETSCOPE","DEFINEDBYLOGICALDOCUMENT"]);
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
   function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField) {
@@ -466,10 +470,22 @@ globalThis.WaffleAltiumExport = (() => {
       }
     }
     const updated = new Set(), appended = [];
+    // Names Waffle wrote for a rule's values before it wrote Altium's own. A record that has one gets all its values anew when
+    // one changes, so that no earlier name keeps an old value.
+    const EARLIER = {DiffPairsRouting: ["MINWIDTH","PREFEREDWIDTH","PREFERREDWIDTH","MAXWIDTH","MINGAP","PREFEREDGAP","PREFERREDGAP","MAXGAP"], AcuteAngle: ["MINIMUMANGLE","MINANGLE","ANGLE"]};
     function mergeChanges(target, before, after) {
-      const keys = new Set([...before.keys(),...after.keys()]);
+      const keys = [...new Set([...before.keys(),...after.keys()])].filter(k => k !== "UNIQUEID" && before.get(k) !== after.get(k));
+      const earlier = (EARLIER[after.get("RULEKIND")] || []).filter(k => target.has(k));
+      if (earlier.length && keys.some(k => !HEADER.has(k))) {
+        for (const k of earlier) target.delete(k);
+        for (const k of after.keys()) if (!HEADER.has(k) && !keys.includes(k)) keys.push(k);
+      }
       for (const k of keys) {
-        if (k === "UNIQUEID" || before.get(k) === after.get(k)) continue;
+        // Altium repeats a layer's value for each layer stack (TOPLAYER_{...}_MINWIDTH): one that repeats it follows it.
+        const at = /^(?:TOPLAYER|BOTTOMLAYER|MIDLAYER\d+)_/.exec(k)?.[0], was = target.get(k);
+        if (at && was != null) for (const [copy, value] of [...target]) if (value === was && copy.startsWith(at + "{") && copy.endsWith("}_" + k.slice(at.length))) {
+          if (after.has(k)) target.set(copy,after.get(k)); else target.delete(copy);
+        }
         if (after.has(k)) target.set(k,after.get(k)); else target.delete(k);
       }
     }
@@ -770,11 +786,15 @@ globalThis.WaffleAltiumExport = (() => {
       planePolys.get(i.layer).push(i);
     }
     const planeNetByKey = new Map();
+    const layerName = key => text(copper.find(l => l.key === key)?.name || (key === "Top" ? "Top Layer" : key === "Bottom" ? "Bottom Layer" :
+      planes.has(key) ? "Internal Plane " + planes.get(key).slice(5) : "Mid-Layer " + key.slice(6)));
+    // A layer as a rule scope names it: as this file calls it.
+    const OTHER_LAYERS = {Silk: "Top Overlay", "Bottom silk": "Bottom Overlay", "Top mask": "Top Solder", "Bottom mask": "Bottom Solder", Multi: "Multi-Layer"};
+    const scopeLayerName = key => chainSet.has(key) ? layerName(key) : OTHER_LAYERS[key] || key;
     chain.forEach((key, k) => {
       const id = idOf(key), next = k < chain.length - 1 ? idOf(chain[k + 1]) : 0, layer = copper.find(l => l.key === key);
       const planeNum = id >= 39 ? id - 38 : 0;
-      const defaultName = key === "Top" ? "Top Layer" : key === "Bottom" ? "Bottom Layer" : planeNum ? "Internal Plane " + planeNum : "Mid-Layer " + key.slice(6);
-      board.push(["LAYER" + id + "NAME", text(layer?.name || defaultName)], ["LAYER" + id + "NEXT", next],
+      board.push(["LAYER" + id + "NAME", layerName(key)], ["LAYER" + id + "NEXT", next],
         ["LAYER" + id + "PREV", k ? idOf(chain[k - 1]) : 0], ["LAYER" + id + "MECHENABLED", "TRUE"], ["LAYER" + id + "COPTHICK", mil(layer?.thickness || .035)]);
       if (planeNum) {
         if (pullback.has(key)) board.push([planes.get(key) + "PULLBACK", mil(pullback.get(key))], ["LAYER" + id + "PULLBACKDISTANCE", mil(pullback.get(key))]);
@@ -1445,18 +1465,18 @@ globalThis.WaffleAltiumExport = (() => {
       let set = null; try { set = R.effective(doc, project); } catch (e) { report("Design rules could not be read: " + e.message); }
       const FIELDS = {componentClearance:{GAP:"gap", VERTICALGAP:"vertical"}, supplyNets: {}, modifiedPolygon: {}, layerPairs: {}, componentHeight: {MINHEIGHT:"min", PREFHEIGHT:"preferred", MAXHEIGHT:"max"},
         fabricationTestpoint:{MINSIZE:"minSize", PREFEREDSIZE:"preferredSize", MAXSIZE:"maxSize", MINHOLESIZE:"minHole", PREFEREDHOLESIZE:"preferredHole", MAXHOLESIZE:"maxHole"},
-        clearance: {GAP: "gap"}, width: {MINLIMIT: "min", PREFEREDWIDTH: "preferred", MAXLIMIT: "max"},
+        clearance: {GAP: "gap", GENERICCLEARANCE: "gap"}, width: {MINLIMIT: "min", PREFEREDWIDTH: "preferred", MAXLIMIT: "max"},
         viaStyle: {MINWIDTH: "diameterMin", WIDTH: "diameterPreferred", MAXWIDTH: "diameterMax", MINHOLEWIDTH: "holeMin", HOLEWIDTH: "holePreferred", MAXHOLEWIDTH: "holeMax"},
-        diffPairsRouting: {MINWIDTH: "widthMin", PREFEREDWIDTH: "widthPreferred", MAXWIDTH: "widthMax", MINGAP: "gapMin", PREFEREDGAP: "gapPreferred", MAXGAP: "gapMax", MAXUNCOUPLEDLENGTH: "maxUncoupled"},
+        diffPairsRouting: {MINLIMIT: "gapMin", MOSTFREQGAP: "gapPreferred", MAXLIMIT: "gapMax", MAXUNCOUPLEDLENGTH: "maxUncoupled"},
         routingCorners: {MINSETBACK: "setbackMin", MAXSETBACK: "setbackMax"}, solderMask: {EXPANSION: "expansion"}, pasteMask: {EXPANSION: "expansion"}, annularRing: {MINIMUMRING: "min"},
         holeSize: {MINLIMIT: "min", MAXLIMIT: "max"}, polygonConnect: {RELIEFCONDUCTORWIDTH: "conductorWidth", AIRGAPWIDTH: "airGap"}, holeToHole: {GAP: "gap"}, silkToMask: {MINSILKSCREENTOMASKGAP: "gap"},
-        silkToSilk: {SILKTOSILKCLEARANCE: "gap"}, length: {MINLIMIT: "min", MAXLIMIT: "max"}, matchedLengths: {TOLERANCE: "tolerance"}, boardOutlineClearance: {GAP: "gap"}};
+        silkToSilk: {SILKTOSILKCLEARANCE: "gap"}, length: {MINLIMIT: "min", MAXLIMIT: "max"}, matchedLengths: {TOLERANCE: "tolerance"}, boardOutlineClearance: {GAP: "gap", GENERICCLEARANCE: "gap"}};
       const skipped = new Map(),scopeProblems=new Map();
       function ruleFields(r, headerOnly=false) {
         const t = R.types[r.type];
         if (!t?.altium || !headerOnly && ((r.type === "componentClearance" && r.mode !== "authored") ||
             !(FIELDS[r.type] || ["short", "unrouted", "routingTopology", "routingPriority", "routingLayers", "fanoutControl", "acuteAngle", "viasUnderSmd"].includes(r.type)))) return null;
-        const first=altiumScope(r.scope,project,doc),second=r.scope2 ? altiumScope(r.scope2,project,doc) : {ok:true,source:"All"};
+        const first=altiumScope(r.scope,project,doc,scopeLayerName),second=r.scope2 ? altiumScope(r.scope2,project,doc,scopeLayerName) : {ok:true,source:"All"};
         if(!first.ok || !second.ok){
           const error=!first.ok ? first : second, side=!first.ok ? 1 : 2;
           const d=error.diagnostics[0],reason="Scope "+side+(d?.span ? " ["+d.span.join(",")+"]" : "")+". "+(d?.message || "No Altium expression.");
@@ -1492,7 +1512,10 @@ globalThis.WaffleAltiumExport = (() => {
         }
         if (r.type === "width" || r.type === "diffPairsRouting") {
           const names={widthMin:"MINWIDTH",widthPreferred:"PREFWIDTH",widthMax:"MAXWIDTH",gapMin:"MINGAP",gapPreferred:"PREFGAP",gapMax:"MAXGAP"};
-          for(const [layer,row] of Object.entries(r.layers||{})){
+          // Altium has no width for a whole pair rule: each signal layer has its own.
+          const {widthMin,widthPreferred,widthMax}=r, rows=r.type==="width" ? r.layers||{} :
+            Object.fromEntries(chain.map(layer=>[layer,{widthMin,widthPreferred,widthMax,...r.layers?.[layer]}]));
+          for(const [layer,row] of Object.entries(rows)){
             if (planes.has(layer)) continue;
             const altLayer = copperLayerOf(layer);
             const prefix=layer==="Top"?"TOPLAYER":layer==="Bottom"?"BOTTOMLAYER":/^MID(\d+)$/.test(altLayer||"")?"MIDLAYER"+altLayer.slice(3):null;
@@ -1501,11 +1524,11 @@ globalThis.WaffleAltiumExport = (() => {
           }
         }
         if (r.type === "short") fields.push(["ALLOWED", TRUE(!!r.allowed)]);
-        if (r.type === "acuteAngle") fields.push(["MINIMUMANGLE", r.minAngle]);
+        if (r.type === "acuteAngle") fields.push(["MINIMUM", altiumReal(r.minAngle)]);
         if (r.type === "viasUnderSmd") fields.push(["ALLOWVIASUNDERSMD", TRUE(!!r.allowed)], ["ALLOWFILLEDVIAS", TRUE(!!r.allowFilled)]);
         if (r.type === "routingPriority") fields.push(["ROUTINGPRIORITY", r.value || 0]);
-        if (r.type === "routingTopology") fields.push(["TOPOLOGY", ({flyBy: "daisyChainSimple", tBranch: "starburst"})[r.topology] /* hs-topology */ || r.topology || "shortest"]);
-        if (r.type === "routingCorners") fields.push(["CORNERSTYLE", r.style === "90" ? "90 Degrees" : r.style === "rounded" ? "Rounded" : "45 Degrees"]);
+        if (r.type === "routingTopology") fields.push(["TOPOLOGY", (({flyBy: "daisyChainSimple", tBranch: "starburst"})[r.topology] /* hs-topology */ || r.topology || "shortest").replace("daisyChain", "Daisy_").replace(/^[a-z]/, c => c.toUpperCase())]);
+        if (r.type === "routingCorners") fields.push(["CORNERSTYLE", r.style === "90" ? "90-Degree" : r.style === "rounded" ? "Round" : "45-Degree"]);
         if (r.type === "matchedLengths") fields.push(["CHECKNETSINDIFFPAIR", TRUE(!!r.withinPair)]);
         if (r.type === "holeToHole" && r.allowStackedMicrovias != null) fields.push(["ALLOWSTACKEDMICROVIAS", TRUE(r.allowStackedMicrovias)]);
         if (r.type === "holeSize") fields.push(["ABSOLUTEVALUES", "TRUE"]);

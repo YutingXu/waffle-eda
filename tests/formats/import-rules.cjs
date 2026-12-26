@@ -319,6 +319,15 @@ for(const side of [1,2]){
   assert.match(report(good.replace("MINLIMIT","CHECKCONNECTEDCOPPER=TRUE|MINLIMIT")).reason,/connected copper/);
 }
 
+// The spellings Altium writes, beside those Waffle wrote before.
+{
+  const read=(kind,fields)=>WaffleAltiumRuleConversion.fromAltium(src(kind,"Spelling",fields)).rule;
+  assert.deepEqual(["MINIMUM= 6.00000000000000E+0001","MINIMUM= 7.50000000000000E+0001","MINIMUMANGLE=60"].map(f=>read("AcuteAngle",f).minAngle),[60,75,60]);
+  assert.deepEqual(["45-Degree","90-Degree","Round","45 Degrees","90 Degrees","Rounded"].map(v=>read("RoutingCorners","MINSETBACK=10mil|MAXSETBACK=20mil|CORNERSTYLE="+v).style),["45","90","rounded","45","90","rounded"]);
+  assert.deepEqual(["Shortest","Horizontal","Vertical","Daisy_Simple","Daisy_MidDriven","Daisy_Balanced","Starburst","daisyChainSimple"].map(v=>read("RoutingTopology","TOPOLOGY="+v).topology),
+    ["shortest","horizontal","vertical","daisyChainSimple","daisyChainMidDriven","daisyChainBalanced","starburst","daisyChainSimple"]);
+}
+
 // Component body mode 3 has explicit geometry eligibility. Its source cannot be
 // reproduced by running a collision check on every generated footprint box.
 {
