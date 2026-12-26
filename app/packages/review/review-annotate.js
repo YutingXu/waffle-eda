@@ -6,7 +6,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //
 //   Hover      the object under the pointer gets an accent box (rounded, soft tint) that eases
 //              between objects in 140 ms, with a label: "R12 · 10 kΩ", "Track · 0.25 mm · GND",
-//              "Pin U1.3 VDD", "Net GND". Alt (or Alt+wheel) steps up the hierarchy
+//              "Pin U1.3 VDD", "Net GND". Alt steps up the hierarchy
 //              pad/pin → part → net → room; the label shows it as a breadcrumb.
 //   Empty      a crosshair and "Drag to mark an area".
 //   Click      locks the box with a pulse; a composer slides in beside it (never over it: it flips
@@ -32,7 +32,7 @@ globalThis.WaffleReviewAnnotate = (() => {
   const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, RCUI = () => globalThis.WaffleReviewCommentsUI, XP = () => globalThis.WaffleCrossProbe;
   // Motion tokens (WaffleMotion): the box eases in --motion-fast, the pulse takes --motion-slow.
   const ms = n => Math.max(1, globalThis.WaffleMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
-  const DRAG_PX = 4, NEAR_PX = 56, MAX_NEAR = 12;
+  const NEAR_PX = 56, MAX_NEAR = 12;
   const KIND_NAMES = {pin: "Pin", part: "Component", track: "Track", item: "Object", net: "Net", room: "Room", area: "Area", point: "Point", group: "Group"};
   // i18n (docs/translating.md): plain text is extracted into "review" and translated where it is
   // rendered (the scope below); labels with values use T(), single words drawn on the canvas tx().
@@ -200,8 +200,8 @@ globalThis.WaffleReviewAnnotate = (() => {
   // Box easing state (world mm). Typed arrays: the frame path writes into them in place.
   const cur = new Float64Array(4), from = new Float64Array(4), to = new Float64Array(4);
   const S = {
-    a: 0, aFrom: 0, aTo: 0, t0: 0, grow: 0, levels: [], level: 0, key: "", world: null, client: [0, 0], flipped: false,
-    locked: null, cand: null, pulse: 0, drag: null, group: [], near: null, nearAt: -1, nearFrom: null, raf: 0, wheel: 0, crumbTotal: 0,
+    a: 0, aFrom: 0, aTo: 0, t0: 0, grow: 0, levels: [], level: 0, key: "", world: null, flipped: false,
+    locked: null, cand: null, pulse: 0, drag: null, group: [], near: null, nearAt: -1, nearFrom: null, raf: 0, crumbTotal: 0,
     label: "", crumbs: [], crumbW: [], labelW: 0, sepW: 0, textDirty: true, lp: [0, 0], screen: new Float64Array(4), placed: new Float64Array(4)
   };
   const P = {accent: "", halo: "", bg: "", ink: "", muted: "", line: "", accentUI: "", shadow: "", main: "", crumb: "", crumbOn: "", fs: 1};
@@ -392,14 +392,12 @@ globalThis.WaffleReviewAnnotate = (() => {
     retarget(null);
   }
   function setCursor(c, v) { host?.setCursor?.("review-annotate", v, {canvas: c, layer: "mode"}); }
-  function hover(e, pane) {
-    const hit = host.hit(pane.canvas, e.clientX, e.clientY);
-    S.world = hit?.point || S.world; S.client[0] = e.clientX; S.client[1] = e.clientY;
-    if (S.drag) return;
+  function hover(e, canvas) {
+    const hit = host.hit(canvas, e.clientX, e.clientY);
     let item = hit?.item || null;
     if (item && host.selectable && !host.selectable(item)) item = null;
-    if (RCUI().hotPin?.()) { setCursor(pane.canvas, "pointer"); hint(false); return; }
-    setCursor(pane.canvas, item ? "pointer" : "crosshair");
+    if (RCUI().hotPin?.()) { setCursor(canvas, "pointer"); hint(false); return; }
+    setCursor(canvas, item ? "pointer" : "crosshair");
     if (!item) {
       if (S.locked) { if (S.levels.length || S.cand) { S.levels = []; S.key = ""; S.cand = null; again(); } hint(false); }
       else { clearHover(); hint(true, e); }
@@ -472,37 +470,22 @@ globalThis.WaffleReviewAnnotate = (() => {
     S.group = [];
     lock({...L});
   }
-  function onDown(e) {
-    if (!on || e.button !== 0) return;
-    const pane = activePane(e.target);
-    if (!pane || host.panHeld?.()) return;
-    // A comment pin under the pointer opens its thread (review-comments-ui.js handles the click).
-    if (RCUI().pinAt?.(pane, e.clientX, e.clientY)) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    pane.canvas.focus?.({preventScroll: true});
-    try { pane.canvas.setPointerCapture?.(e.pointerId); } catch {}
-    const hit = host.hit(pane.canvas, e.clientX, e.clientY);
-    S.world = hit?.point || S.world;
-    S.drag = {at: S.world ? S.world.slice() : [0, 0], x: e.clientX, y: e.clientY, moved: false, shift: e.shiftKey, label: ""};
+  function press(p, e) {
+    S.world = p;
+    S.drag = {at: p.slice(), moved: false, shift: e.shiftKey, label: ""};
+    return true;
   }
-  function onMove(e) {
-    if (!on) return;
-    const pane = activePane(e.target);
-    if (!pane) { if (!S.drag && !S.locked && e.target?.closest && !e.target.closest(".ann-composer")) { clearHover(); hint(false); } return; }
-    if (host.tool?.() !== "select") { exit(); return; }
-    hover(e, pane);
+  function move(p, e) {
     const d = S.drag;
-    if (d) {
-      if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) >= DRAG_PX) { d.moved = true; hint(false); if (!S.locked) clearHover(); }
-      if (d.moved && S.world) { d.label = areaSize(areaLevel(d.at, S.world, host.units?.()).box, host.units?.()); again(); }
-    }
+    S.world = p;
+    if (!d) { hover(e, host.canvas()); return; }
+    if (!d.moved) { d.moved = true; hint(false); if (!S.locked) clearHover(); }
+    d.label = areaSize(areaLevel(d.at, p, host.units?.()).box, host.units?.()); again();
   }
-  function onUp(e) {
-    if (!on || e.button !== 0 || !S.drag) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    const d = S.drag; S.drag = null;
-    if (d.moved && S.world) {
-      const area = areaLevel(d.at, S.world, host.units?.());
+  function drop(p, e) {
+    const d = S.drag; S.drag = null; S.world = p;
+    if (d.moved) {
+      const area = areaLevel(d.at, p, host.units?.());
       if (area.box[2] - area.box[0] > 0 || area.box[3] - area.box[1] > 0) { S.group = []; S.levels = []; S.key = ""; lock(area); return; }
     }
     clickTarget(d.shift || e.shiftKey);
@@ -511,14 +494,6 @@ globalThis.WaffleReviewAnnotate = (() => {
   function onLeave(e) {
     if (!on || S.drag || S.locked) return;
     if (e.target?.tagName === "CANVAS") { clearHover(); hint(false); }
-  }
-  function onWheel(e) {
-    if (!on || !e.altKey || S.levels.length < 2 || S.locked || !activePane(e.target)) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    S.wheel += e.deltaY;
-    if (Math.abs(S.wheel) < 40) return;
-    const step = S.wheel > 0 ? 1 : -1; S.wheel = 0;
-    showLevel(S.level + step, false, true);
   }
 
   // ------------------------------------------------------------------ keyboard
@@ -544,7 +519,9 @@ globalThis.WaffleReviewAnnotate = (() => {
   function centre() { const c = host.canvas?.(), v = host.view?.(); return c && v ? v.screenToWorld([c.clientWidth / 2, c.clientHeight / 2]) : [0, 0]; }
   function dropArea() { if (!S.drag) return; S.drag = null; if (S.locked) setText(S.locked.label, []); again(); }
   // Escape (editor.js liveTools): the area being dragged, then the composer, then the mode.
-  const mode = {name: "annotation", mode: true, edits: true, live: () => on, get drag() { return !!S.drag; }, cancel() {
+  const mode = {name: "annotation", mode: true, edits: true, live: () => on, get drag() { return !!S.drag; }, press, move, drop,
+    // A comment pin under the pointer opens its thread (review-comments-ui.js handles the press).
+    at: (p, scale, e) => RCUI().pinAt?.(activePane(e.target), e.clientX, e.clientY) ? null : {grip: true}, cancel() {
     if (S.drag) dropArea();
     else if (S.locked) { closeComposer(); unlock(); }
     else exit();
@@ -703,8 +680,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     palette(); ensureUi();
     S.flipped = !!host.view?.()?.flipped?.();
     offRenderer = host.addRenderer(render);
-    addEventListener("pointerdown", onDown, true); addEventListener("pointerup", onUp, true); addEventListener("pointercancel", dropArea, true); addEventListener("pointermove", onMove, true);
-    addEventListener("pointerout", onLeave, true); addEventListener("wheel", onWheel, {capture: true, passive: false}); addEventListener("keydown", onKey, true);
+    addEventListener("pointerout", onLeave, true); addEventListener("keydown", onKey, true);
     observer = typeof MutationObserver === "function" ? new MutationObserver(() => { palette(); again(); }) : null;
     observer?.observe(document.documentElement, {attributes: true, attributeFilter: ["style", "class", "data-theme", "data-motion", "data-ui-font"]});
     document.body.classList.add("is-annotating");
@@ -717,8 +693,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (!on) return;
     on = false;
     offRenderer?.(); offRenderer = null;
-    removeEventListener("pointerdown", onDown, true); removeEventListener("pointerup", onUp, true); removeEventListener("pointercancel", dropArea, true); removeEventListener("pointermove", onMove, true);
-    removeEventListener("pointerout", onLeave, true); removeEventListener("wheel", onWheel, {capture: true}); removeEventListener("keydown", onKey, true);
+    removeEventListener("pointerout", onLeave, true); removeEventListener("keydown", onKey, true);
     observer?.disconnect(); observer = null;
     clearTimeout(speakTimer);
     if (S.raf) { (globalThis.cancelAnimationFrame || clearTimeout)(S.raf); S.raf = 0; }
@@ -751,8 +726,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     // Annotate follows the active pane and a refresh of the same project, and ends on a document it cannot annotate.
     const follow = () => { const d = host.doc(); if (d.kind !== "pcb" && d.kind !== "schematic") exit(); else setCursor(host.canvas?.(), "crosshair"); };
     host.on?.("document", () => { if (!on) return; closeComposer(); S.locked = null; S.group = []; S.drag = null; S.levels = []; S.key = ""; S.a = S.aFrom = S.aTo = 0; palette(); ensureUi(); S.flipped = !!host.view?.()?.flipped?.(); follow(); });
-    host.on?.("panes", () => { if (on) follow(); });
-    host.on?.("replace", d => { if (on) { if (d?.sameProject) follow(); else exit(); } });
+    for (const event of ["panes", "replace"]) host.on?.(event, () => { if (on) follow(); });
     host.on?.("tool", t => { if (on && t !== "select") exit(); });
     host.on?.("change", () => { if (on && !S.locked) { S.key = ""; S.near = null; } if (on && composer && !composer.root.hidden && !composer.cmd.isCurrent()) exit(); });
   }

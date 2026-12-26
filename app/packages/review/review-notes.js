@@ -72,6 +72,8 @@ globalThis.WaffleReviewNotes=(()=>{
     if(preview)host.info("Sketch canceled.");
     if(erased)host?.redraw();else host?.redrawOverlay?.();
   }
+  // The stroke under the pen, as a live operation (editor.js liveTools). The input layer gives its points and ends it.
+  const stroke={name:"sketch stroke",drag:true,live:()=>!!draft,cancel(){G.WaffleCanvasInput.cancelSketch(armed.canvas);}};
   function release(){if(armed){G.WaffleCanvasInput.setSketchActive(armed.canvas,false);armed=null;}cancelDraft();}
   function syncTool(){if(armed && (host.tool()!=="sketch" || host.canvas()!==armed.canvas || host.doc().id!==armed.docId))release();}
   function arm() {
@@ -298,7 +300,7 @@ globalThis.WaffleReviewNotes=(()=>{
   }
   function attach(h) {
     if(!h||host===h)return;host=h;
-    host.registerAction("review-notes",open);
+    host.registerAction("review-notes",open);host.addLiveTool?.(stroke);
     host.on("selection",refresh);host.on("change",refresh);host.on("document",refresh);host.on("frame",syncTool);
     document.addEventListener("waffle-sketch-input",handleSketch);
     function restoreDot(i,d){

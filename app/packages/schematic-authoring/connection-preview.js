@@ -232,11 +232,11 @@ globalThis.WaffleConnectionPreview = (() => {
     if (pinned?.root.isConnected) render(pinned); else { disposeView(pinned); pinned = null; }
   }
 
-  function open(t, direct = false, explicit = direct) {
-    if (explicit) hover.dismiss();
+  function open(t, direct = false) {
+    if (direct) hover.dismiss();
     close();
     function present(result) {
-      chooser = explicit;
+      chooser = direct;
       const root = C.el("section", null, "ui-tooltip is-card sheet-connection-card"), title = C.el("h3", describe(t), "sheet-connection-title");
       root.setAttribute("role", "region"); root.setAttribute("aria-label", "Connections for " + describe(t));
       const body = C.el("div", null, "sheet-connection-list"); root.append(title, body); document.body.append(root);
@@ -249,7 +249,7 @@ globalThis.WaffleConnectionPreview = (() => {
       if (direct) root.querySelector("button")?.focus({preventScroll: true});
       return !!card;
     }
-    if (explicit) present();
+    if (direct) present();
     else if (manual() && !current()) hover.show("connection", t.pane.canvas, () => present());
     else {
       const scope = hover.locate(t.pane.canvas);
@@ -342,7 +342,7 @@ globalThis.WaffleConnectionPreview = (() => {
     document.addEventListener("pointerdown", e => {
       if (card?.root.contains(e.target)) return;
       close();
-      if (e.button === 0 && paneAt(e) && h.tool() === "select" && !h.panHeld?.()) {
+      if (e.button === 0 && paneAt(e) && h.tool() === "select" && !h.panHeld?.() && !C.onGrip(h, e)) {
         const t = sourceOf(h.hit(e.target, e.clientX, e.clientY));
         if (t?.entry) { focusEntry = {docId: t.doc.id, itemId: t.item.id, entryId: t.entry.id}; queueMicrotask(() => { if (pinned?.t.item === t.item && pinned.t.entry !== t.entry) refreshProperties(); }); }
       }
@@ -354,12 +354,6 @@ globalThis.WaffleConnectionPreview = (() => {
       if (e.key === "Escape" && chooser && !e.defaultPrevented && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); }
     }, true);
     document.addEventListener("wheel", e => { if (chooser && !card?.root.contains(e.target)) close(); }, {capture: true, passive: true});
-    document.addEventListener("waffle-canvas-hold", e => {
-      const d = e.detail, canvas = d?.canvas || e.target;
-      if (e.defaultPrevented || !canvas?.closest?.("#editor-panes") || !Number.isFinite(d?.clientX) || !Number.isFinite(d?.clientY)) return;
-      const t = sourceOf(h.hit(canvas, d.clientX, d.clientY));
-      if (t) { e.preventDefault(); open(t, false, true); }
-    });
     h.on("document", () => {
       close(); setOccurrence(h.currentId());
       if (pendingProbe?.doc === h.doc()) { setTarget(pendingProbe); pendingProbe = null; refreshProperties(); }

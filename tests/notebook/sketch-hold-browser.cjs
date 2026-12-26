@@ -128,10 +128,13 @@ const main=()=>require("../support/standalone-chromium.cjs")(
     await mouse.trace(line);
     await page.evaluate(()=>{const d=document;Object.defineProperty(d,"hidden",{value:true,configurable:true});d.dispatchEvent(new Event("visibilitychange"));delete d.hidden;});
     await page.clock.runFor(670);await mouse.event("end");assert.equal((await records(page)).length,before,"backgrounding cancels the timer");
-    await mouse.trace(line);await snapped(page,"Line");await page.evaluate(()=>WaffleNavHost.act("undo"));
-    const undone=await records(page);await mouse.event("end");assert.equal(undone.length,before-1);assert.deepEqual(await records(page),undone);
-    await page.evaluate(()=>WaffleNavHost.act("redo"));assert.equal((await records(page)).length,before);
-    if(!await page.evaluate(()=>WaffleNavHost.tool()==="sketch"))await openSketch(page);
+    for(const cancel of [()=>page.evaluate(()=>WaffleNavHost.act("undo")),()=>page.keyboard.press("Escape")]){
+      const count=(await records(page)).length;
+      await mouse.trace(line);await snapped(page,"Line");await cancel();await mouse.event("move",[64,61]);await mouse.event("end");
+      assert.equal((await records(page)).length,count,"Undo and Escape in a stroke drop that stroke only");
+      assert.equal(await page.evaluate(()=>WaffleNavHost.tool()),"sketch");
+      await mouse.trace(line);await mouse.event("end");assert.equal((await records(page)).length,count+1,"and the next stroke draws");
+    }
     await mouse.trace(line);await snapped(page,"Line");await mouse.event("end");
     const saved=(await records(page)).at(-1);await page.evaluate(()=>WaffleNavHost.act("undo"));
     assert.ok(!(await records(page)).some(i=>i.id===saved.id));await page.evaluate(()=>WaffleNavHost.act("redo"));
@@ -145,7 +148,7 @@ const main=()=>require("../support/standalone-chromium.cjs")(
     });
     assert.ok(output.printed>=3,"printed vector highlighters: "+JSON.stringify(output));assert.equal(output.hidden,0);
     assert.deepEqual(output.types.sort(),["mouse","pen","touch"]);assert.deepEqual(output.trusted.sort(),["mouse","pen","touch"]);assert.deepEqual(errors,[]);
-    console.log("PASS early release, movement after snap, double-click, simulated document hide, Undo during hold, one-step Undo/Redo and physical Notes print policy");
+    console.log("PASS early release, movement after snap, double-click, simulated document hide, Undo and Escape during hold, one-step Undo/Redo and physical Notes print policy");
   },error=>{console.error(error);process.exitCode=1;});
 module.exports={input,openSketch,line,circle,rectangle,snapped,records};
 if(require.main===module)main();

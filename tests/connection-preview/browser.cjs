@@ -138,12 +138,6 @@ async function main() {
     await move("vin");await card.waitFor();await card.getByText("Not connected to any other sheet").waitFor();
     assert.equal(await card.getByRole("button",{name:"Load connections"}).count(),0);
     await page.keyboard.press("Escape");
-    const held=await page.evaluate(()=>{
-      const h=WaffleNavHost,c=h.canvas(),i=h.doc().items.find(x=>x.id==="vin"),r=c.getBoundingClientRect(),p=h.view().worldToScreen([i.x,i.y]);
-      return !c.dispatchEvent(new CustomEvent("waffle-canvas-hold",{bubbles:true,cancelable:true,detail:{canvas:c,docId:h.currentId(),item:i,itemId:i.id,clientX:r.left+p[0],clientY:r.top+p[1],pointerType:"touch"}}));
-    });
-    assert.ok(held);await card.waitFor();
-    await page.keyboard.press("Escape");
     await page.evaluate(()=>{
       const h=WaffleNavHost,p=h.project(),d=h.docById("other");
       h.edit(()=>{p.rules.list[0].netScope="global";d.items.push({id:"peer-label",kind:"netlabel",text:"LOCAL",x:20,y:40});});

@@ -1222,6 +1222,76 @@ module.exports = async function liveTools(browser) {
       });
     }
   }
+  // A mode is asked first and alone, whatever else lies there; what ends a drag of its own leaves the mode on.
+  await inPage(() => WaffleLazy.need(["WaffleCrossProbe", "WaffleContextMenu"].filter(n => WaffleLazy.modules().includes(n))));
+  const menus = () => page.locator(".nav-menu").count(), menu = () => page.locator(".nav-menu").first().waitFor({timeout:4000});
+  const RING = [[25, 20], [35, 20], [35, 30], [25, 30]], ringed = async (from = 0) => { for (const p of RING.slice(from)) await click(p); await key("Enter", 120); };
+  const CLASH = [{...VIA, x:30, y:25}, {...VIA, id:"w", x:30.4, y:25, net:"VCC"}];
+  for (const how of ["Escape", "Undo", "a cancelled pointer", "a lost pointer"]) await check("press: " + how + " during a drag of the lasso drops that drag only", async () => {
+    await setup([{...VIA, x:30, y:25}, {...VIA, id:"w", x:50, y:10}]); const depth = await steps(), before = await design(); await act("lasso-select", 150); await press([45, 5], [55, 15]);
+    await CANCELS[how](); assert.equal(await lassoOn(), true, "the lasso stays"); await move([45, 15]); await page.mouse.up(); await wait(80); assert.equal(await lassoOn(), true); assert.equal(await selected(), "");
+    await ringed(); assert.equal(await selected(), "v", "the next outline has nothing of it"); assert.equal(await lassoOn(), false); assert.equal(await design(), before); assert.equal(await steps(), depth);
+  });
+  await check("press: a second finger ends a drag of the lasso only, and a long press ends the lasso without a menu", async () => {
+    const cdp = await page.context().newCDPSession(page), touch = (type, ...p) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints:p.map(([x, y], id) => ({id, x, y}))});
+    await setup([{...VIA, x:30, y:25}]); await act("lasso-select", 150); const a = await at([20, 15]), b = await at([40, 15]);
+    await touch("touchStart", a); for (const k of [.3, .6, 1]) { await touch("touchMove", [a[0] + (b[0] - a[0]) * k, a[1]]); await wait(40); }
+    await touch("touchStart", b, [b[0] + 120, b[1]]); await wait(60); await touch("touchEnd"); await wait(120); assert.equal(await lassoOn(), true); assert.equal(await selected(), "");
+    await touch("touchStart", a); await wait(700); await touch("touchEnd"); await wait(200); assert.equal(await lassoOn(), false, await status()); assert.equal(await menus(), 0);
+    await act("select"); await touch("touchStart", a); await wait(700); await touch("touchEnd"); await menu(); await key("Escape"); await cdp.detach(); // (control)
+  });
+  await check("press: a lasso can start on a clearance marker", async () => {
+    await setup([INK, ...CLASH, {...VIA, id:"far", x:50, y:10}]); const p = await COVERS["a DRC marker"](); await inPage(() => { WaffleNavHost.select([]); }); await act("lasso-select", 150);
+    await click(p); assert.equal(await inPage(() => !!WaffleDRCView.focused()), false, "the violation is not opened"); await click([55, 5]); await click([55, 20]); await key("Enter", 120); assert.equal(await selected(), "far");
+  });
+  await check("press: Pin Swap takes a pad that has a violation", async () => {
+    await setup([...PAIR.slice(0, 2), {...VIA, x:20.4, y:15, net:"VCC"}]); await act("drc", 500);
+    const spot = await inPage(() => { const h = WaffleNavHost, b = h.canvas().getBoundingClientRect(), pane = h.panes().find(p => p.active), s = h.view().worldToScreen([20, 15]);
+      for (let d = 0; d < 12; d++) for (const [x, y] of [[d, 0], [-d, 0], [0, d], [0, -d]]) if (WaffleDRCView.markerAt(pane, b.left + s[0] + x, b.top + s[1] + y)) return h.view().screenToWorld([s[0] + x, s[1] + y]); });
+    assert.ok(spot, "control: the pad is marked"); await act("pin-swap", 200); const said = await status(); await click(spot); await wait(100);
+    assert.notEqual(await status(), said); assert.match(await status(), /J1/); assert.equal(await inPage(() => !!WaffleDRCView.focused()), false); await key("Escape");
+  });
+  await check("press: a comment pin opens in Annotate, also over an outline's handle", async () => {
+    await setup([INK, VIA]); const p = await pinned([30, 25]); await cornerTo(p); await inPage(() => { if (WaffleReviewCommentsUI.isOpen()) WaffleReviewCommentsUI.toggle(); }); await act("comment-mode", 400);
+    await inPage(() => WaffleNavHost.select(["g"], "g")); await wait(80); assert.equal(await pinOpen(), 0, "control"); const was = await point("g");
+    await press(p, away(p)); assert.equal(await live(), false); await page.mouse.up(); await wait(120); assert.equal(await point("g"), was);
+    await click(p); await wait(400); assert.ok(await pinOpen(), await status()); assert.equal(await inPage(() => !!WaffleReviewAnnotate.state().locked), false, "and no new comment is begun"); await key("Escape"); await key("Escape"); await act("select");
+  });
+  for (const [what, begin, on] of [["the lasso", "lasso-select", lassoOn], ["Pin Swap", "pin-swap", () => swapOn()], ["Annotate", "comment-mode", annotateOn]]) await check("press: a right click ends " + what + " and opens no menu, and a right drag pans", async () => {
+    await setup(PAIR); await act(begin, 400); const camera = () => inPage(() => JSON.stringify(WaffleNavHost.view().camera())), view = await camera(), [x, y] = await at([50, 10]);
+    await page.mouse.move(x, y); await page.mouse.down({button:"right"}); await page.mouse.move(x + 60, y + 30, {steps:4}); await page.mouse.up({button:"right"}); await wait(100); assert.notEqual(await camera(), view); assert.equal(await on(), true, "still on");
+    await click([50, 10], {button:"right"}); await wait(250); assert.equal(await on(), false); assert.equal(await menus(), 0);
+    await click([50, 10], {button:"right"}); await menu(); await key("Escape"); // (control)
+  });
+  await check("press: a right click in Annotate goes back one step at a time", async () => {
+    await setup(PAIR); await act("comment-mode", 400); await click([50, 30]); await wait(150); assert.ok(await inPage(() => WaffleReviewAnnotate.state().locked), "control");
+    await click([10, 35], {button:"right"}); await wait(150); assert.deepEqual([await inPage(() => !!WaffleReviewAnnotate.state().locked), await annotateOn(), await menus()], [false, true, 0]);
+    await click([10, 35], {button:"right"}); await wait(150); assert.deepEqual([await annotateOn(), await menus()], [false, 0]);
+  });
+  await check("press: a right click leaves a bus tuning that waits for Accept", async () => {
+    await setup(SKEWED, ["d0", "d1"]); await act("bus-tune-group", 400); assert.equal(await tuning(), 1, "control: " + await status());
+    await click([30, 10], {button:"right"}); await menu(); assert.equal(await tuning(), 1); await key("Escape"); await key("Escape"); await key("Escape");
+  });
+  await check("press: a double click in Annotate or Pin Swap opens nothing else", async () => {
+    for (const mode of ["comment-mode", "pin-swap"]) { await setup([...PAIR, POUR]); await act(mode, 400); await page.mouse.dblclick(...await at([5, 30])); await wait(400); assert.equal(await page.locator("dialog[open]").count(), 0, mode); await key("Escape"); await key("Escape"); }
+  });
+  // What ends with the project, and what goes on in another document of it.
+  const present = () => inPage(async () => { await WaffleLazy.need("WaffleDocsFamily"); globalThis.__ended = 0; await WaffleDocsFamily.present({kind:"views", unit:"view", step() {}, end() { __ended++; }}); });
+  const presenting = () => inPage(() => !!WaffleNavHost.panHeld()), viewing = {"a presentation":[present, presenting], Annotate:[() => act("comment-mode", 400), annotateOn]};
+  const MODES = {...viewing, "the lasso":[() => act("lasso-select", 150), lassoOn], "Pin Swap":[() => act("pin-swap", 200), () => inPage(() => __added("swap").live())],
+    "the channel picker":[async () => { await setup([], [], "schematic"); await inPage(async () => { await WaffleLazy.need("WaffleSchChannels"); WaffleSchChannels.startPicker(); }); }, () => inPage(() => WaffleSchChannels.active())]};
+  for (const [name, [begin, on]] of Object.entries(viewing)) await check("press: " + name + " goes on in another document", async () => {
+    await setup([VIA]); await begin(); await wait(200); await inPage(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id); }); await wait(250); assert.equal(await on(), true); await key("Escape"); await wait(200); assert.equal(await on(), false);
+  });
+  for (const [name, [begin, on]] of Object.entries(MODES)) await check("press: " + name + " ends when another project opens", async () => {
+    await setup(PAIR); await begin(); await wait(200); assert.equal(await on(), true, "control");
+    await inPage(() => WaffleNavHost.replaceProject(Waffle.project("Other", []), {force:true, copy:true})); await wait(250); assert.equal(await on(), false);
+  });
+  await check("press: a mode ends when another open project comes to the front", async () => {
+    await setup(PAIR); await inPage(async () => { const h = WaffleNavHost; globalThis.__first = h.activeProjectId(); await h.openProject(Waffle.clone(h.project()), {copy:true, dirty:false, forceNewSlot:true}); }); await wait(300);
+    const front = () => inPage(async () => { const h = WaffleNavHost, was = h.activeProjectId(); await h.activateProject(__first); __first = was; });
+    for (const [name, [begin, on]] of Object.entries(MODES)) { if (/picker/.test(name)) continue; await act("select"); await begin(); await wait(200); assert.equal(await on(), true, "control: " + name); await front(); await wait(300); assert.equal(await on(), false, name); }
+  });
   const hint = async () => {
     const b = await inPage(() => { const n = [...document.querySelectorAll("#tools button")].find(x => x.getClientRects().length), r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
     await page.mouse.move(b[0] - 3, b[1] + 200); await page.mouse.move(b[0] - 3, b[1]); await page.mouse.move(...b); await page.locator("#waffle-tooltip").waitFor({state:"visible"}); await inPage(() => WaffleNavHost.canvas().focus());
