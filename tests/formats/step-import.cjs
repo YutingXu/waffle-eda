@@ -224,6 +224,10 @@ function cylinderModel(r=2,h=5){
     "#21=FACE_OUTER_BOUND('',#20,.T.);\n" +
     "#22=FACE('',(#21));\n" +
     "#23=CLOSED_SHELL('',(#22));\n" +
+    // A slip in the header does not hide the data: an apostrophe that is not doubled, an ENDSEC without its semicolon.
+    for(const [name,t] of Object.entries({apostrophe:text.replace("FILE_NAME(''","FILE_NAME('Bob's part.step'"),semicolon:text.replace("ENDSEC;\nDATA;","ENDSEC\nDATA;")})){
+      assert.equal(SI.tessellate(t).stats.faces,6,name);assert.equal(S.readModel(t).tops.length,1,name);
+    }
     "#24=FACETED_BREP('triangle',#23);\n" +
     "#25=SHAPE_REPRESENTATION('',(#24),#2);\n" +
     "#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);";

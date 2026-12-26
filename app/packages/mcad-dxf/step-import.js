@@ -326,11 +326,15 @@ globalThis.WaffleSTEPImport = (() => {
       if (!bodyOnly) {
         if (typeof text !== "string") throw new Limit("The STEP model is not text.");
         if (text.length > L.bytes) throw new Limit("The STEP model is larger than " + Math.round(L.bytes / 1048576) + " MB.");
-        i = statement(text, 0, /ISO-10303-21\s*;/y);
+        i = statement(text, 0, writer ? /ISO-10303-21\s*;/iy : /ISO-10303-21\s*;/y);
         if (i < 0) throw new Limit(writer ? "not an ISO 10303-21 file" : "Not an ISO 10303-21 (STEP) file.");
-        for (let ds = -1; ds < 0; i = ds < 0 ? afterStatement(text, i) : ds) {
-          if (i >= text.length) throw new Limit(writer ? "The STEP text has no DATA section." : "The STEP file has no DATA section.");
-          ds = dataAt(text, i);
+        let ds = -1;
+        while (ds < 0 && i < text.length) if ((ds = dataAt(text, i)) < 0) i = afterStatement(text, i);
+        if (ds < 0) {
+          // A header with a slip in it, such as an apostrophe in a file name: the first DATA; that records follow.
+          const loose = /\bDATA\s*;(?=\s*(?:#|\/\*|ENDSEC\b))/g;
+          if (!loose.test(text)) throw new Limit(writer ? "The STEP text has no DATA section." : "The STEP file has no DATA section.");
+          ds = loose.lastIndex;
         }
         if (writer) text = withoutComments(text, i);
       }
@@ -341,6 +345,7 @@ globalThis.WaffleSTEPImport = (() => {
           while (i < n && text.charCodeAt(i) <= 32) i++;
           if (text[i] !== "/" || text[i + 1] !== "*") return;
           i = commentEnd(text, i);
+        i = ds;
         }
       }
       function kw() {
