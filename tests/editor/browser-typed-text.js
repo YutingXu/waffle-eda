@@ -228,7 +228,9 @@ module.exports = async function run(browser, ...names) {
   for (const fault of all) console.error(fault);
   assert.deepEqual(all, [], "what is half typed stays, and Enter gives it to the project in front");
 };
-if (require.main === module) (async () => {
+// In a browser of its own: the project workers of some fixtures read files.
+module.exports.alone = async (...names) => {
   const browser = await chromium.launch({...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}), args:["--allow-file-access-from-files", "--use-mock-keychain"]});
-  try { await module.exports(browser, ...process.argv.slice(2).filter(a => a !== "--show")); } finally { await browser.close(); }
-})().catch(error => { console.error(error.message); process.exitCode = 1; });
+  try { await module.exports(browser, ...names); } finally { await browser.close(); }
+};
+if (require.main === module) module.exports.alone(...process.argv.slice(2).filter(a => a !== "--show")).catch(error => { console.error(error.message); process.exitCode = 1; });
