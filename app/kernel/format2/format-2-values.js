@@ -122,17 +122,13 @@ globalThis.WaffleFormat2Values = (() => {
     }
     if (arc) {
       const direction = value.ccw ? 1 : -1;
-      const from = U.angle(value.start), to = U.angle(value.end);
-      result.start = from.residual ? physical(value.start, "angle", [...path, "start"], onResidual) : from.value;
+      const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
+      result.start = physical(value.start, "angle", [...path, "start"], onResidual);
       // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
       // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
       // start and end angle)."
-      if (from.residual || to.residual) {
-        const delta = (direction * (value.end - value.start) % 360 + 360) % 360, turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-        result.sweep = physical(direction * turn, "sweep", [...path, "sweep"], onResidual);
-      // Two angles on the grid are subtracted there: the difference of the doubles has a rounding error of its own,
-      // which would be stored as an exact value.
-      } else result.sweep = direction * ((direction * (to.value - from.value) + TURN) % TURN || TURN);
+      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      result.sweep = physical(direction * turn, "sweep", [...path, "sweep"], onResidual);
     }
     return reserved(value) ? {[LITERAL]: result} : result;
   }

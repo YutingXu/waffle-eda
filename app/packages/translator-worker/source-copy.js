@@ -74,11 +74,10 @@ globalThis.WaffleSourceCopy = (() => {
   }
 
   // A fresh conversion's row matches the import's exact value: its row, or its block's value. The block also decides where
-  // the row says only that the model holds the block's value on the grid: an arc's sweep is made of two angles, and the
-  // rounding error of that (some 1e-14 degrees) was stored as a row by the first save.
+  // the row is only the rounding error of a sweep on the grid, which the first save of an earlier build stored.
   function sameProofs(rows, retained, owners, exactValues) {
-    const M = globalThis.WaffleFormat2Model, same = (a,b) => BigInt(a.numerator)*BigInt(b.denominator) === BigInt(b.numerator)*BigInt(a.denominator);
-    const block = exactValues && globalThis.WaffleFormat2Units.exactReader(exactValues);
+    const M = globalThis.WaffleFormat2Model, U = globalThis.WaffleFormat2Units, same = (a,b) => BigInt(a.numerator)*BigInt(b.denominator) === BigInt(b.numerator)*BigInt(a.denominator);
+    const block = exactValues && U.exactReader(exactValues);
     let item, values;
     const key = row => JSON.stringify([row.owner,row.id,row.recordKind,row.property]);
     const proofs = new Map();
@@ -87,12 +86,11 @@ globalThis.WaffleSourceCopy = (() => {
       const k = key(row);
       proofs.set(k,proofs.has(k) ? null : row);
     }
-    const onGrid = row => row.property.endsWith("/sweep") && 1000n*BigInt(row.numerator.replace("-","")) < BigInt(row.denominator);
     return rows.every(row=>{
       if (!owners.has(row.owner)) return true;
       const proof = proofs.get(key(row)), exact = M.restoreResidual({...row,value:row.nativeValue},proof);
       if (exact && same(row,proof)) return true;
-      if (block && (proof === undefined || exact && onGrid(proof))) {
+      if (block && (proof === undefined || exact && U.sweepRounding(proof.property.split("/").at(-1),proof))) {
         if (item?.owner !== row.owner || item.id !== row.id) { item = row; values = block.item(row.owner,row.id); }
         const held = values?.get(row.property);
         if (held) return held.recordKind === row.recordKind && held.unit === row.unit && held.nativeValue === row.nativeValue &&

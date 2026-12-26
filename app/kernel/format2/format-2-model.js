@@ -390,6 +390,7 @@ globalThis.WaffleFormat2Model = (() => {
     const report = (path, quantity, unit, value, number, physicalKind) => {
       // An import keeps the numbers themselves, in one block (quantize).
       if (state.exact) return state.exact.add(owner, id, recordKind, path, number, physicalKind);
+      if (U.sweepRounding(path.at(-1), quantity)) return;
       const property = U.pointer(path);
       state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity,
         fingerprint: residualFingerprint(owner, id, property, value)});
