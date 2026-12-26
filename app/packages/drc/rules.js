@@ -2151,6 +2151,7 @@ globalThis.WaffleRules = (() => {
   // holes, pad mask openings and overlay features. Copper of no net (a free pad, a netless track, via or copper
   // graphic, text on a copper layer) carries the net "": Clearance measures it against every net's copper and
   // not against other copper of no net, whose conductors are unknown.
+  // Every hole and land of a footprint is a pad's here; row: the footprint's own row of a hole, which may be a via's.
   // options.copperOnly: the copper and the holes alone (pour clearance), copper text left out.
   // options.lists: false: without the lists of tracks, vias, pads and testpoints; copper text is kept.
   // options.project: the project text resolves its fields in (copper text).
@@ -2161,7 +2162,7 @@ globalThis.WaffleRules = (() => {
     const VS=globalThis.WaffleViaStack,stackKeys=options.stackKeys??{},stackLayers=()=>stackKeys.layers??=boardLayers(doc,defs);
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
-    function copper(i,parent,slot,padCount,kind=i.kind){
+    function copper(i,parent,slot,padCount,kind=i.kind,row=i){
       const {drill}=i;
       if(holesOnly&&!(drill>0))return;
       // A drilled pad on a layer the board does not have (a name no layer has) is a hole through it; one
@@ -2224,7 +2225,7 @@ globalThis.WaffleRules = (() => {
           ?axis.length===2?slotRing(axis,drill/2,lands,parent):(size-drill)/2
           :null;
         geo.holes.push(feature({...base,span:WaffleLayers.holeSpan(i,parent)??sp,ck:"hole",item:i,ring,
-          what:"Pad",...(parent?{padIndex:slot,padCount}:null)},axis,drill/2));
+          what:"Pad",...(parent?{padIndex:slot,padCount,row}:null)},axis,drill/2));
       }
       if(!net&&lands.some(p=>p.w>0&&p.h>0&&!WaffleResolvedLand.taken(i,p)))geo.unassigned++;
       if(holesOnly)return;
@@ -2339,7 +2340,7 @@ globalThis.WaffleRules = (() => {
       }
       else if(kind==="part") {
         const fp=A.placedFootprint(defs,item,doc);
-        (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
+        (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length,"pad",p);});
         if(holesOnly)continue;
         // Each shape with the net its copper has, so other nets keep their clearance from a net tie's bridge and from a
         // pad's own tab.

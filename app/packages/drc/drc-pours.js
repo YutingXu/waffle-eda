@@ -420,7 +420,10 @@ globalThis.WaffleDRCPours = (() => {
     // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
     // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
     const plane = planeIds.has(region.polygon) && f.planeHole ? polygons.get(region.polygon) : null;
-    const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : landless && (f.kind === "pad" || WaffleLayers.holeOn(f.item, null, region.layer)) ? K.landlessGap(r, C, f.kind) : K.clearanceGap(r, "poly", f.ck);
+    // A hole with no land here keeps the gap the pour engine gives it (landlessGap), a footprint's via that of a via.
+    const row = f.row || f.item;
+    const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance
+      : landless && !plane && WaffleLayers.holeOn(row, f.parent, region.layer) ? K.landlessGap(r, C, row.kind) : K.clearanceGap(r, "poly", f.ck);
     const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
       title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
     const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
