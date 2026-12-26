@@ -1658,7 +1658,6 @@ globalThis.WaffleCollision3D = (() => {
   }
 
   // ---------------------------------------------------------------- DRC hooks (rules.js)
-  const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
   function emitFindings(res, passT, seen, flag, overrideRule) {
     const st = passT ? " (folded)" : "";
     for (const f of res.findings) {
@@ -1681,12 +1680,9 @@ globalThis.WaffleCollision3D = (() => {
       const rhs = f.enclosure || (f.b ? f.b.ref : "board");
       const title = f.a.ref + " ↔ " + rhs + st;
       const isCollision = f.kind === "collision" || f.kind === "board" || f.kind === "self" || f.kind === "enclosure-collision";
-      const penText = isCollision && f.penetration > EPS ? ": penetration " + fmt(f.penetration) : "";
+      const penText = isCollision && f.penetration > EPS ? [": penetration ", f.penetration] : "";
       const geomTag = f.geometry === "step" ? " (STEP)" : f.approximate ? " (convex hulls)" : "";
-      const detail = what + (f.kind === "board" || f.kind === "self" ? "" : st) +
-        (isCollision ? penText : ": " + fmt(f.actual) + ", minimum " + fmt(f.required)) +
-        geomTag +
-        (f.kind === "horizontal" && f.vertical > EPS ? "; vertical gap " + fmt(f.vertical) : "");
+      const detail = [what + (f.kind === "board" || f.kind === "self" ? "" : st), isCollision ? penText : [": ", f.actual, ", minimum ", f.required], geomTag, f.kind === "horizontal" && f.vertical > EPS ? ["; vertical gap ", f.vertical] : ""];
       const subject = (f.enclosure || f.board || !f.b || passT) ? {
         ...(f.enclosure ? {enclosure: f.enclosure} : null),
         ...(f.board ? {board: true} : !f.b ? {target: "board"} : null),
@@ -1770,7 +1766,7 @@ globalThis.WaffleCollision3D = (() => {
     return {
       id: rule.id, name: rule.name, type: rule.type, priority: 1,
       count: tallies?.get(rule.id)?.count || 0,
-      description: "3D enclosure clearance (" + enc.name + ", min " + fmt(gap) + (hasBends ? ", flat and folded" : "") + ")"
+      description: Waffle.units.sentence(["3D enclosure clearance (" + enc.name + ", min ", gap, (hasBends ? ", flat and folded" : "") + ")"])
     };
   }
 

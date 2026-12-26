@@ -182,9 +182,16 @@ globalThis.WaffleViaFenceUI = (() => {
           return vel("label", {class:"ui-prop-row"}, vel("span", {text:label}), unit ? vel("span", {class:"ui-field-measure"}, control, vel("span", {class:"ui-field-unit", text:unit})) : control);
         };
         const num = (key, step = "0.05", min = "0", placeholder = "", onChange) => {
-          const i = vel("input", {type:"number", step, min, placeholder, "data-numeric-unit":key==="frequency"?"GHz":key==="fraction"?"":key==="rows"?"ea":"mm", value:state.P[key] ?? ""});
+          const i = vel("input", {type:"number", step, min, placeholder, "data-numeric-unit":key==="frequency"?"GHz":key==="fraction"?"":"ea", value:state.P[key] ?? ""});
           i.oninput = () => { state.P[key] = i.value === "" ? null : +i.value; onChange?.(); schedule(); };
           return i;
+        };
+        // A length is kept in mm, and shown and typed in the project's unit.
+        const lengthRow = (label, key, step, min, placeholder = "") => {
+          const U = Waffle.units, unit = U.normal(NH().units()), shown = v => v == null || v === "" || !Number.isFinite(+v) ? v ?? "" : String(U.value(+v, unit));
+          const i = vel("input", {type:"number", step:unit === "mil" ? "any" : step, min:shown(min), placeholder:shown(placeholder), "data-numeric-unit":unit, value:shown(state.P[key])});
+          i.oninput = () => { state.P[key] = i.value === "" ? null : U.toMm(+i.value, unit); schedule(); };
+          return propRow(label, i, unit);
         };
         const choice = (key, options, onChange, ariaLabel) => {
           const s = vel("select", {class:"ui-field"});
@@ -234,8 +241,8 @@ globalThis.WaffleViaFenceUI = (() => {
           return section("Via",
             propRow("Stitch net", netSelect(state.P.net, v => { state.P.net = v; }, "Auto (GND / pour net)", "Stitch net")),
             propRow("Template", t),
-            propRow("Diameter", num("diameter", "0.01", "0.05", "0.60"), "mm"),
-            propRow("Hole", num("drill", "0.01", "0.05", "0.30"), "mm"));
+            lengthRow("Diameter", "diameter", "0.01", "0.05", "0.60"),
+            lengthRow("Hole", "drill", "0.01", "0.05", "0.30"));
         }
         function pitchRows() {
           const lam = note("");
@@ -259,7 +266,7 @@ globalThis.WaffleViaFenceUI = (() => {
               lam
             ];
           }
-          return [propRow("Pitch", mode), propRow("Spacing", num("pitch", "0.05", "0.1", "1.0"), "mm")];
+          return [propRow("Pitch", mode), lengthRow("Spacing", "pitch", "0.05", "0.1", "1.0")];
         }
         function pourSection() {
           const selEl = vel("select", {class:"ui-field", "aria-label":"Stitch copper"});
@@ -290,8 +297,8 @@ globalThis.WaffleViaFenceUI = (() => {
                 ...pitchRows(),
                 propRow("Layout", choice("sides", [["both", "Both sides"], ["left", "Left"], ["right", "Right"], ["outer", "Outer (pairs)"]], null, "Layout")),
                 rowsRow(rowsInput),
-                multiRows ? propRow("Row spacing", num("rowSpacing", "0.05", "0"), "mm") : null,
-                propRow("Extra offset", num("offset", "0.05", "0"), "mm"),
+                multiRows ? lengthRow("Row spacing", "rowSpacing", "0.05", "0") : null,
+                lengthRow("Extra offset", "offset", "0.05", "0"),
                 propRow("Track ends", choice("ends", [["cap", "Cap around the end"], ["terminate", "Stop abreast of the end"]], null, "Track ends")),
                 check("useRuleClearance", "Start at rule clearance"),
                 multiRows ? check("stagger", "Stagger rows") : null,
@@ -312,9 +319,9 @@ globalThis.WaffleViaFenceUI = (() => {
               viaSection(),
               section("Pitch and edge",
                 ...pitchRows(),
-                propRow("Inset", num("inset", "0.05", "0", "auto"), "mm"),
+                lengthRow("Inset", "inset", "0.05", "0", "auto"),
                 rowsRow(rowsInput),
-                multiRows ? propRow("Row spacing", num("rowSpacing", "0.05", "0"), "mm") : null,
+                multiRows ? lengthRow("Row spacing", "rowSpacing", "0.05", "0") : null,
                 multiRows ? check("stagger", "Stagger rows") : null,
                 check("cutouts", "Also around cutouts"),
                 check("cornerVias", "Via at every corner")),
@@ -327,8 +334,8 @@ globalThis.WaffleViaFenceUI = (() => {
               section("Region",
                 propRow("Polygon", p),
                 propRow("Grid", choice("pattern", [["hex", "Hexagonal"], ["grid", "Grid"]], null, "Grid")),
-                propRow("Pitch", num("pitch", "0.1", "0.2", "2.0"), "mm"),
-                propRow("Edge margin", num("margin", "0.05", "0"), "mm")),
+                lengthRow("Pitch", "pitch", "0.1", "0.2", "2.0"),
+                lengthRow("Edge margin", "margin", "0.05", "0")),
               viaSection(),
               pourSection());
           } else {
@@ -338,7 +345,7 @@ globalThis.WaffleViaFenceUI = (() => {
             formPane.append(
               section("Signal vias",
                 propRow("Check", scope),
-                propRow("Distance", num("distance", "0.1", "0.1", "2.0"), "mm"),
+                lengthRow("Distance", "distance", "0.1", "0.1", "2.0"),
                 propRow("Count", choice("count", [["1", "1 via"], ["2", "2 (both sides)"]], () => { state.P.count = +state.P.count; }, "Count")),
                 note("Signal vias that change reference planes need a reference via within D. Missing ones are proposed at the nearest legal spot.")),
               viaSection(),

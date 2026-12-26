@@ -186,7 +186,7 @@ globalThis.WaffleBoardShapeEditing = (() => {
   function roundCorners(shape, refs, spec = {}) {
     const style = spec.style || "sharp", size = +spec.size;
     if (!["radius", "chamfer", "sharp"].includes(style)) throw Error("Corner style is radius, chamfer or sharp.");
-    if (style !== "sharp" && !(size > 0 && size < 1e6)) throw Error("Give the corner size in mm, above zero.");
+    if (style !== "sharp" && !(size > 0 && size < 1e6)) throw Error("Give a corner size above zero.");
     const want = cornerRefs(shape, refs), applied = [], skipped = [], reduced = [];
     const dir = (g, end) => { if (g.kind === "line") { const l = dist(g.a, g.b) || 1; return [(g.b[0] - g.a[0]) / l, (g.b[1] - g.a[1]) / l]; } const a = (end ? g.end : g.start) * D2R, s = g.ccw ? 1 : -1; return [-s * Math.sin(a), -s * Math.cos(a)]; };
     const misplaced = new Set(misplacedCutouts(shape));

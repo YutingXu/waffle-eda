@@ -88,9 +88,10 @@ globalThis.WaffleSupportPlaceUI = (() => {
     const select = (label, value, options, onchange) => opts.push(K.propRow(label, K.select(options, {value, onChange: onchange})));
     if (set !== "terminations") select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v}));
     if (set !== "decoupling") select("Terminations", P.termination, [["source", "At the driver (source)"], ["receiver", "At the receiver"]], v => refresh({termination: v}));
-    const dist = K.field({type: "number", value: String(P.maxDistance), unit: "mm"}), dIn = dist.querySelector("input");
-    dIn.min = "0.5"; dIn.max = "50"; dIn.step = "0.5"; dIn.dataset.numericUnit = "mm";
-    dIn.onchange = () => refresh({maxDistance: +dIn.value});
+    const U = Waffle.units, unit = H.units();
+    const dist = K.field({type: "number", value: String(U.value(P.maxDistance, unit)), unit}), dIn = dist.querySelector("input");
+    dIn.min = String(U.value(.5, unit)); dIn.max = String(U.value(50, unit)); dIn.step = unit === "mil" ? "any" : "0.5"; dIn.dataset.numericUnit = unit;
+    dIn.onchange = () => refresh({maxDistance: U.toMm(+dIn.value, unit)});
     opts.push(K.propRow("Max distance", dist));
     const flag = (label, on, title, fn) => { const row = K.checkbox(label, {checked: on, onChange: fn}); row.title = title; opts.push(row); };
     if (set === "support") flag("Snap connectors to the board edge", !!P.connectors, "Connectors move to the nearest board edge.", v => refresh({connectors: v}));
@@ -112,7 +113,7 @@ globalThis.WaffleSupportPlaceUI = (() => {
       list.append(row);
     }
     const body = [el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is."), ...opts, list];
-    if (prop.notes.length) { const notes = el("ul", null, "spc-notes"); for (const n of prop.notes.slice(0, 6)) notes.append(el("li", n)); body.push(notes); }
+    if (prop.notes.length) { const notes = el("ul", null, "spc-notes"); for (const n of [...prop.notes.keys()].slice(0, 6)) notes.append(el("li", U.told(prop.notes, n, unit))); body.push(notes); }
     const status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
     const ok = K.button("Place", {variant: "primary", run: () => {
       const s = session; if (!s) return;
@@ -286,7 +287,8 @@ globalThis.WaffleSupportPlaceUI = (() => {
       if (!s) build();
       if (s.parentNode !== panel) { if (anchor?.parentNode === panel) anchor.after(s); else panel.append(s); }
       if (explained.textContent !== text) explained.textContent = text;
-      if (r?.reason) { if (reason.textContent !== r.reason) reason.textContent = r.reason; if (!reason.parentNode) explained.after(reason); }
+      const why = r?.reason ? Waffle.units.told(r, "reason", unit) : "";
+      if (why) { if (reason.textContent !== why) reason.textContent = why; if (!reason.parentNode) explained.after(reason); }
       else if (reason.parentNode) reason.remove();
       pins = v.pins;
       cands = pins.cands;

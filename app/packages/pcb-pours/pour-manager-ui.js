@@ -139,7 +139,7 @@ globalThis.WafflePourManagerUI = (() => {
     const doc = boardDoc();
     if (!doc) return;
     const touched = [];
-    try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
+    try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(Waffle.units.told(e, "message", unit()), true); paint(); }
   }
   // said: what to say once the pours are filled; kept: what the command left alone.
   async function doRepour(ids, said = (n, ms) => t(n === 1 ? "pours.said.repoured_one" : "pours.said.repoured", {n, ms}), kept = "") {
@@ -194,7 +194,7 @@ globalThis.WafflePourManagerUI = (() => {
     const meta = el("div", null, "pm-meta");
     const bits = [r.cutout ? t("pours.state.cutout") : (r.net || t("pours.no_net")), layerLabel(r)];
     if (!r.regions && r.fill !== "outline" && (r.state === "poured" || r.state === "stale")) bits.push(t("pours.no_copper"));
-    if (r.regions) bits.push(U() && unit() === "mil" ? (r.area / 645.16).toFixed(3) + " in²" : r.area.toFixed(2) + " mm²", t(r.islands === 1 ? "pours.islands_one" : "pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
+    if (r.regions) bits.push(U().sentence([U().area(r.area)], unit()), t(r.islands === 1 ? "pours.islands_one" : "pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
     if (!r.cutout && r.enabled) bits.push(r.refill ? t("pours.refilled", {time: ago(r.refill.at), ms: Math.round(r.refill.ms) + " ms"}) : t("pours.never"));
     meta.textContent = bits.join(" · ");
     // A library list row: the pour's line and meta stack in the row's text column.
@@ -301,7 +301,7 @@ globalThis.WafflePourManagerUI = (() => {
       select("connectStyle", t("pours.f.connect"), STYLES.map(s => [s, t("pours.style." + s)]), r.connectStyle);
       select("fill", t("pours.f.fill"), FILLS.map(f => [f, t("pours.fill." + f)]), r.fill);
       check("removeIslands", t("pours.f.dead"), r.removeIslands);
-      text("islandArea", t("pours.f.island_area"), r.islandArea ? String(+r.islandArea.toFixed(4)) : "", v => set("islandArea", t("pours.f.island_area"))(v.trim() === "" ? 0 : v), "0", "mm²");
+      text("islandArea", t("pours.f.island_area"), r.islandArea ? String(U().fromMm2(r.islandArea, unit())) : "", v => set("islandArea", t("pours.f.island_area"))(v.trim() === "" ? 0 : U().toMm2(parseFloat(v), unit())), "0", unit() + "²");
       const neck = length("neckWidth", t("pours.f.necks"), r.neckWidth || null, true);
       if (r.fill !== "solid") neck.disabled = true;
       length("arcApproximation", t("pours.f.arc"), r.arcApproximation, false);

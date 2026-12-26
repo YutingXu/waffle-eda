@@ -388,10 +388,10 @@ globalThis.WaffleFabProfiles = (() => {
       row("silkWidth", "Silk to silk", q("silkToSilk", {net:""})?.gap, round(Math.max(p.silkWidth || 0, .1)))
     ].filter(r => r.profile != null && Number.isFinite(r.profile));
     // Capabilities the board relies on.
-    const capability = [], say = (level, text) => capability.push({level, text});
+    const capability = [], say = (level, text) => capability.push(Waffle.units.record({level, text}, "text")), L = mm => Waffle.units.length(mm);
     const n = copperCount(board, defs), th = thicknessOf(board, defs), VS = globalThis.WaffleViaStack;
     if (n != null && p.layers && (n < p.layers[0] || n > p.layers[1])) say("error", n + " copper layers; " + p.name + " builds " + p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") + ".");
-    if (th != null && p.thickness?.length && !p.thickness.some(t => Math.abs(t - th) <= Math.max(.1 * t, .05))) say("warning", "Board thickness " + round(th) + " mm is not a standard option (" + p.thickness.join(", ") + " mm).");
+    if (th != null && p.thickness?.length && !p.thickness.some(t => Math.abs(t - th) <= Math.max(.1 * t, .05))) say("warning", ["Board thickness ", L(th), " is not a standard option (", ...p.thickness.flatMap((t, k, all) => k < all.length - 1 ? [Waffle.units.length(t, 4, "#"), ", "] : [t]), ")."]);
     const used = {blind:0, buried:0, microvia:0, viaInPad:0, backdrill:0};
     let worst = null;
     if (VS) for (const v of board.items || []) {
@@ -418,7 +418,7 @@ globalThis.WaffleFabProfiles = (() => {
     const viaStack = VS ? VS.check(board, defs, {profile:p, project:o.project, annularRing:p.annularRing})
       .filter(r => r.code !== "aspect" && r.code !== "capability" && (r.code !== "ring" || r.mode !== "simple")) : [];
     const edge = edgeCheck(board, defs, p.edgeClearance, o.limit ?? 50), silk = silkCheck(board, defs, p);
-    if (edge.length) say("error", edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than " + round(p.edgeClearance) + " mm to the board edge.");
+    if (edge.length) say("error", [edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than ", L(p.edgeClearance), " to the board edge."]);
     // Plated component holes against the PTH ring (when the profile sets one).
     if (p.pthRing > 0) {
       const kit = R().kit, PCB = globalThis.WafflePCBAppearance;
@@ -435,10 +435,10 @@ globalThis.WaffleFabProfiles = (() => {
           if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
         }
       }
-      if (thin) say("warning", thin + " plated component hole" + (thin === 1 ? " has" : "s have") + " an annular ring below " + round(p.pthRing) + " mm (smallest " + round(least) + " mm).");
+      if (thin) say("warning", [thin + " plated component hole" + (thin === 1 ? " has" : "s have") + " an annular ring below ", L(p.pthRing), " (smallest ", L(least), ")."]);
     }
-    if (silk.thin) say("warning", silk.thin + " silkscreen line" + (silk.thin === 1 ? " is" : "s are") + " thinner than " + round(p.silkWidth) + " mm.");
-    if (silk.small) say("warning", silk.small + " silkscreen text" + (silk.small === 1 ? " is" : "s are") + " smaller than " + round(p.silkHeight) + " mm.");
+    if (silk.thin) say("warning", [silk.thin + " silkscreen line" + (silk.thin === 1 ? " is" : "s are") + " thinner than ", L(p.silkWidth), "."]);
+    if (silk.small) say("warning", [silk.small + " silkscreen text" + (silk.small === 1 ? " is" : "s are") + " smaller than ", L(p.silkHeight), "."]);
     const total = (drc?.total || 0) + edge.length + viaStack.length;
     return {profile:p, rows, capability, drc, byType, viaStack, edge, silk, layers:n, thickness:th, total};
   }
@@ -533,7 +533,7 @@ globalThis.WaffleFabProfiles = (() => {
       const line = (...cells) => {const tr = el("tr"); for (let i = 0; i < 4; i++) {const td = el("td", null, i === 1 || i === 2 ? "is-number" : null); td.append(cells[i] ?? ""); tr.append(td);} tb.append(tr);};
       for (const r of cmp?.rows || []) line(r.label, fmt(r.profile), fmt(r.current), K.badge(...STATUS[r.status]));
       const facts = [["Max aspect ratio", p.maxAspect + ":1" + (p.microvia ? " · µvia " + p.microviaAspect + ":1" : "")], ["Copper layers", p.layers ? p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") : "—"],
-        ["Board thickness", (p.thickness || []).join(", ") + " mm"], ["Copper weights", (p.copper || []).join(", ") + " oz" + (p.innerCopper ? " (inner " + p.innerCopper.join(", ") + " oz)" : "")],
+        ["Board thickness", (p.thickness || []).map(fmt).join(", ")], ["Copper weights", (p.copper || []).join(", ") + " oz" + (p.innerCopper ? " (inner " + p.innerCopper.join(", ") + " oz)" : "")],
         ["Solder mask web", fmt(p.maskWeb)], ["Silkscreen", fmt(p.silkWidth) + " line · " + fmt(p.silkHeight) + " text"], ["Edge clearance", fmt(p.edgeClearance)],
         ["Via technology", FLAGS.filter(([k]) => p[k]).map(([, l]) => l).join(", ") || "Through vias only"]];
       for (const [k, v] of facts) line(k, v);
@@ -542,8 +542,8 @@ globalThis.WaffleFabProfiles = (() => {
       if (cmp) {
         const found = [];
         for (const [type, count] of Object.entries(cmp.byType)) if (count) found.push(count + " × " + (R().types[type]?.title || type));
-        for (const c of cmp.capability) found.push(c.text);
-        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + cmp.viaStack[0].text);
+        for (const c of cmp.capability) found.push(U.told(c, "text", unit));
+        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + U.told(cmp.viaStack[0], "text", unit));
         check.firstChild.textContent = [cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules",
           ...(found.length ? found : ["No violations found."])].join(" · ");
       } else check.firstChild.textContent = "";

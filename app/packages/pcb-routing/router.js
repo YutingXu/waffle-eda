@@ -2777,7 +2777,7 @@ globalThis.WaffleRouter = (() => {
         st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
         return {ok:true, via:{x:placed.pos[0], y:placed.pos[1], diameter:spanDia(span, v.diameter), drill:spanDrill(span, v.drill)}, layer:next,
-          ...moved > 1e-6 ? {moved, message:"Via moved back " + moved.toFixed(2) + " mm to clear; now on " + next + "."} : {}};
+          ...moved > 1e-6 ? {moved, message:"Via moved back " + Waffle.units.readout(moved, o.unit, 2) + " to clear; now on " + next + "."} : {}};
       },
       // Altium "2": anchors the head and drops a via, staying on the current layer. Nothing changes
       // when the via does not fit.
@@ -3864,7 +3864,7 @@ globalThis.WaffleRouter = (() => {
   // shoved copper (ids also in `pushed`); `failed` lists the tracks left as they were.
   function retrace(board, defs, o = {}) {
     const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes}), sc = W.scene;
-    const ids = new Set(o.ids || []), failed = [], refused = [], done = new Map(), base = new Map();
+    const ids = new Set(o.ids || []), failed = [], refused = [], done = new Map(), base = new Map(), mm = v => Waffle.units.format(v, o.unit);
     const pushing = o.mode === "push" || o.mode === "hug";
     const budget = {ms:finite(o.pushBudgetMs) ? o.pushBudgetMs : 40, shoves:o.maxShoves || 48, locked:new Set(o.locked || []), pushVias:o.pushVias !== false};
     // The scene holds the shoves and retraced tracks so far; `own` is hidden while it is rerouted.
@@ -3877,7 +3877,7 @@ globalThis.WaffleRouter = (() => {
       const own = W.ownerById.get(t.id), pts0 = own != null && base.has(own) ? base.get(own).points : t.points;
       const rw = rules.width(t.net || "", t.layer, t.points[0]), width = finite(o.width) ? o.width : rw.preferred;
       if (width < rw.min - 1e-9 || width > rw.max + 1e-9) {
-        failed.push(t.id); refused.push({id:t.id, reason:"Width " + round6(width) + " mm is outside the rule's " + round6(rw.min) + "–" + round6(rw.max) + " mm."});
+        failed.push(t.id); refused.push({id:t.id, reason:"Width " + mm(width) + " is outside the rule's " + Waffle.units.value(rw.min, Waffle.units.normal(o.unit)) + "–" + mm(rw.max) + "."});
         continue;
       }
       const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
@@ -4535,7 +4535,7 @@ globalThis.WaffleRouter = (() => {
         if (g.kind === "track") pushed.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
         else pushed.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
       }
-      const mm = v => (Math.round(v * 1000) / 1000) + " mm";
+      const mm = v => Waffle.units.readout(v, o.unit);
       const text = "Slide · " + MODE_NAMES[mode] + " · " + (r.held ? "held at " + mm(r.d) + " by " + r.why : status === "pushed" ? mm(r.d) + " · " + r.mods.size + " shoved" : mm(r.d) + (bad ? " · violates clearance to " + bad.why : ""));
       const out = {preview, pushed, hidden, vias:[], status, statusName:SLIDE_STATUS[status], statusText:text, mode:"slide", modeName:MODE_NAMES[mode], conflictMode:mode,
         offset:r.d, wanted:want, held:!!r.held, blocker:r.held ? r.why : bad ? bad.why : null, shoved:[...(r.mods || new Map()).keys()].map(ow => W.owners[ow].id), segment:k, ms:now() - t1,

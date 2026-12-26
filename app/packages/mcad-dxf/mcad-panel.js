@@ -228,7 +228,7 @@ globalThis.WaffleMCADPanel = (() => {
     try {
       // Rejecting writes the exchange record alone; accepting also changes what its result names.
       let r = null;
-      Waffle.editOrThrow(host, () => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id); }, (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, () => ok ? accepted(d, [r]) : record(d));
+      Waffle.editOrThrow(host, () => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id); }, (ok ? "Accept" : "Reject") + " MCAD change: " + labelOf(x), () => ok ? accepted(d, [r]) : record(d));
       if (recheck) runClearance();
     } catch (e) { say(e.message); }
     hover = null; host.invalidate?.(); schedule();
@@ -240,7 +240,7 @@ globalThis.WaffleMCADPanel = (() => {
     const recheck = clearance(d), errors = [];
     let results = [];
     if (host.edit(() => {
-      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(list.find(x => x.id === id).label + ": " + e.message)));
+      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(labelOf(list.find(x => x.id === id)) + ": " + e.message)));
       else for (const x of list) MC().reject(p, d, x.id);
     }, (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d)) === false) return say(host.lastInfo());
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX response… sends the answer.");
@@ -334,11 +334,12 @@ globalThis.WaffleMCADPanel = (() => {
     return true;
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
+  const labelOf = x => Waffle.units.told(x, "label", host.units?.());
   function row(x, live) {
     const current = ui.current;
-    const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "");
+    const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = labelOf(x) + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "");
     const text = el("span", "mcad-text");
-    text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
+    text.append(el("span", "mcad-label", labelOf(x)), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
     r.append(el("span", "mcad-dot"), text);
     if (live) {
       function choose(ok) {
@@ -369,12 +370,13 @@ globalThis.WaffleMCADPanel = (() => {
     if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
     box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : storedEnclosure(d) ? " · stored, not loaded" : " · import it again to view")));
     if (!enc && storedEnclosure(d)) box.append(btn("Load", "mcad-btn", () => current() && run(() => importEnclosure(true))));
+    const U = Waffle.units, unit = U.normal(host.units?.()), len = mm => U.format(mm, unit);
     const num = (label, key, idx, step) => {
-      const l = el("label", "mcad-field"), i = el("input", "ui-field"); i.type = "number"; i.dataset.numericUnit = key === "rz" ? "deg" : "mm"; i.step = String(step);
+      const l = el("label", "mcad-field"), i = el("input", "ui-field"), angle = key === "rz"; i.type = "number"; i.dataset.numericUnit = angle ? "deg" : unit; i.step = angle || unit === "mm" ? String(step) : "any";
       const cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
-      i.value = String(cur); i.setAttribute("aria-label", label);
+      i.value = String(angle ? cur : U.value(cur, unit)); i.setAttribute("aria-label", label);
       i.onchange = () => {
-        const v = +i.value; if (!Number.isFinite(v)) return;
+        const v = angle ? +i.value : U.toMm(+i.value, unit); if (!Number.isFinite(v)) return;
         const m = MC().peek(d)?.enclosure;
         if (!current() || !m || m.digest !== e.digest) return schedule();
         if (host.edit(() => {
@@ -394,9 +396,9 @@ globalThis.WaffleMCADPanel = (() => {
       if (clear) {
         if (clear.error) box.append(el("p", "mcad-note is-bad", clear.error));
         else {
-          box.append(el("p", "mcad-note" + (clear.findings.length ? " is-bad" : ""), clear.findings.length ? plural(clear.findings.length, "component") + " too close to the enclosure (" + clear.gap + " mm)" : "Every component clears the enclosure by " + clear.gap + " mm · " + clear.stats.ms + " ms"));
+          box.append(el("p", "mcad-note" + (clear.findings.length ? " is-bad" : ""), clear.findings.length ? plural(clear.findings.length, "component") + " too close to the enclosure (" + len(clear.gap) + ")" : "Every component clears the enclosure by " + len(clear.gap) + " · " + clear.stats.ms + " ms"));
           const l = el("div", "mcad-list");
-          for (const f of clear.findings.slice(0, 50)) { const r = el("div", "mcad-row is-bad"); r.append(el("span", "mcad-dot"), el("span", "mcad-label", f.ref + " · " + (f.kind === "collision" ? "collides" : f.distance + " mm"))); r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]); l.append(r); }
+          for (const f of clear.findings.slice(0, 50)) { const r = el("div", "mcad-row is-bad"); r.append(el("span", "mcad-dot"), el("span", "mcad-label", f.ref + " · " + (f.kind === "collision" ? "collides" : len(f.distance)))); r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]); l.append(r); }
           box.append(l);
         }
       }
@@ -404,14 +406,14 @@ globalThis.WaffleMCADPanel = (() => {
       const row2 = el("div", "mcad-derive"), mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field");
       mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
       level.setAttribute("aria-label", "Height");
-      for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + lv.z + " mm · " + (lv.up ? "up" : "down") + " · " + lv.area + " mm²", lv.z + "|" + (lv.up ? 1 : 0)));
-      level.add(new Option("Section 0.5 mm above the board", "auto|1"));
+      for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + len(lv.z) + " · " + (lv.up ? "up" : "down") + " · " + U.sentence([U.area(lv.area)], unit), lv.z + "|" + (lv.up ? 1 : 0)));
+      level.add(new Option("Section " + len(.5) + " above the board", "auto|1"));
       level.value = "auto|1";
-      inset.type="number";inset.dataset.numericUnit="mm";inset.step = "0.1"; inset.value = "0.5"; inset.setAttribute("aria-label", "Inset");
+      inset.type="number";inset.dataset.numericUnit=unit;inset.step = unit === "mm" ? "0.1" : "any"; inset.value = String(U.value(.5, unit)); inset.setAttribute("aria-label", "Inset");
       row2.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(() => {
         if (!current() || ST().current(d) !== enc) return schedule();
         const [zs, up] = level.value.split("|"), m = mode.value;
-        const des = ST().derive(host.project(), d, enc, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: +inset.value || 0});
+        const des = ST().derive(host.project(), d, enc, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: U.toMm(+inset.value || 0, unit)});
         receive(des, e.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
       }), "Propose a board outline and keep-outs from the enclosure at that height"));
       box.append(row2);

@@ -13,7 +13,7 @@
 globalThis.WafflePourManager = (() => {
   const G = globalThis;
   const PP = () => G.WafflePolygonPour || fail("The polygon pour engine (polygon-pour.js) is not loaded.");
-  const fail = m => { throw Error(m); };
+  const fail = m => { throw Waffle.units.refusal(m); };
   const STYLES = ["relief", "direct", "none", "auto"], FILLS = ["solid", "hatched", "outline"];
   // Editable fields: key -> [polygon field, kind]. "minWidth" is Altium's Min Prim Length;
   // "neckWidth" Remove Necks When Copper Width Less Than (blank or 0: off).
@@ -77,7 +77,7 @@ globalThis.WafflePourManager = (() => {
     else if (kind === "length?") next[prop] = value == null || value === "" || (prop === "neckWidth" && +value === 0) ? null : numberOf(value);
     else if (kind === "length+") { const n = numberOf(value); if (!(n > 0)) fail("Enter a value above 0."); next[prop] = n; }
     else next[prop] = numberOf(value);
-    if (prop === "neckWidth" && next[prop] != null && next[prop] > 5) fail("Remove Necks Less Than takes a width up to 5 mm.");
+    if (prop === "neckWidth" && next[prop] != null && next[prop] > 5) fail(["Remove Necks Less Than takes a width up to ", 5, "."]);
     if (next[prop] === null) delete next[prop];
     PP().validate(next);
     if (next[prop] === undefined) delete p[prop]; else p[prop] = next[prop];

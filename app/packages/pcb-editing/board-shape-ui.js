@@ -68,7 +68,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     return {unit, show: mm => U ? String(U.value(mm, unit)) : String(+(+mm).toFixed(4)), parse: t => U ? U.parse(t, unit) : parseFloat(t),
       fmt: mm => U ? U.format(mm, unit) : +(+mm).toFixed(4) + "mm",
-      area: mm2 => unit === "mil" ? +(mm2 / 645.16).toFixed(4) + " in²" : +mm2.toFixed(3) + " mm²"};
+      area: mm2 => U ? U.sentence([U.area(mm2, 3)], unit) : +mm2.toFixed(3) + " mm²"};
   }
   // A length as a property row: its caption on the caption column, the unit inside the field.
   function lengthField(u, value, label, onValue, opt = {}) {

@@ -64,7 +64,7 @@ globalThis.WaffleViaStackUI = (() => {
         metric("Annular ring", Number.isFinite(minRing) ? u.fmt(minRing) : "—", r.messages.some(m => m.code === "ring" || m.code === "land")),
         metric("Barrel", u.fmt(r.depth), false));
       const tone = {error:"danger", warning:"warning", info:"info"};
-      const notes = r.messages.map(m => K.notice({tone:tone[m.level] || m.level, text:m.text}));
+      const notes = r.messages.map(m => K.notice({tone:tone[m.level] || m.level, text:Waffle.units.told(m, "text", u.unit)}));
       if (!r.messages.some(m => m.level !== "info")) notes.unshift(K.notice({tone:"success", text:"No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1)."}));
       msgs.replaceChildren(...notes);
       table();
@@ -220,7 +220,7 @@ globalThis.WaffleViaStackUI = (() => {
       const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
       if (!name) return;
       try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(ctx.doc, fromVia(state, {name}));}, undefined, TEMPLATES(ctx.doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
-      catch (e) {ctx.info?.(e.message);}
+      catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit));}
     }});
     const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
     const apply = () => {
@@ -235,7 +235,7 @@ globalThis.WaffleViaStackUI = (() => {
           }
         }, undefined, [{doc, items:vias}]);
         ctx.info?.("Via stack applied to " + vias.length + " via" + (vias.length === 1 ? "" : "s"));
-      } catch (e) {ctx.info?.(e.message); return false;}
+      } catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit)); return false;}
     };
     d = WaffleShell.dialog({title:"Via stack · " + (vias.length === 1 ? vias[0].net || "(no net)" : vias.length + " vias"), size:"large", height:720, labelWidth:120, className:"vs-dialog",
       toolbar:[K.toolbarField("Template", tplSel), saveAs, "->", library], body:[mount()], initialFocus:tplSel,
@@ -262,7 +262,7 @@ globalThis.WaffleViaStackUI = (() => {
         const inc = readLibrary(text);
         for (const t of inc.list) {lib.list = lib.list.filter(x => x.id !== t.id); lib.list.push(t);}
         touch(); ctx.info?.(WaffleI18n.plural(inc.list.length, "via template") + " imported");
-      } catch (e) {ctx.info?.(e.message);}
+      } catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit));}
     }});
     const exportBtn = K.button("Export…", {variant:"quiet", size:"sm", run:() => {
       saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
@@ -287,7 +287,7 @@ globalThis.WaffleViaStackUI = (() => {
     const ids = new Set(ctx.selection?.() || []), selected = () => ctx.doc.items.filter(i => i.kind === "via" && ids.has(i.id)), sel = selected();
     const applyAction = {label:"Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), role:"utility", run:() => {
       try {const tt = all().find(x => x.id === current); if (!tt) return false; commit(); const doc = ctx.doc, sel = selected(); Waffle.editOrThrow(ctx, () => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
-      catch (e) {ctx.info?.(e.message);}
+      catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units));}
       return false;
     }};
     const syncApply = () => {
@@ -432,7 +432,7 @@ globalThis.WaffleViaStackUI = (() => {
       const ed = stackEditor(state, ctx, () => {
         if (!editable) return;
         try {const i = lib.list.findIndex(x => x.id === t.id); const raw = {id:t.id, name:lib.list[i].name}; for (const k of FIELDS) if (state[k] !== undefined) raw[k] = copy(state[k]); lib.list[i] = cleanTemplate(raw); dirty = true; paintList();}
-        catch (e) {ctx.info?.(e.message);}
+        catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units));}
       }, {header, readOnly:!editable, kit:K});
       main.replaceChildren(ed.node);
     }
@@ -450,7 +450,7 @@ globalThis.WaffleViaStackUI = (() => {
       escaping = false;
       if (ask && !await globalThis.WaffleShell.confirm("Discard template changes?", {title:"Discard changes", confirmLabel:"Discard", danger:true})) return false;
     }};
-    const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(e.message); return false;}}};
+    const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units)); return false;}}};
     paintList(); paintDetail();
     d = WaffleShell.dialog({title:"Via templates · " + (doc.name || "Board"), meta:P.keys.length + "-layer · " + u.fmt(P.total), size:"large", height:680, labelWidth:96,
       className:"vs-dialog vs-lib", headActions:[newBtn, importBtn, exportBtn], body:[body], actions:[applyAction, cancel, save]});

@@ -207,7 +207,7 @@ globalThis.WaffleMCADStep = (() => {
     const loops = o.mode === "face" ? faceLoops(enc, z, {up: o.up}) : section(enc, z);
     const design = {source: "enclosure", kind: "baseline", full: false, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [], board: null,
       header: {system: "STEP", creator: enc.name, transaction: (o.mode === "face" ? "Face" : "Section") + " at z = " + z}};
-    if (!loops.length) { design.notes.push("Nothing of the enclosure lies at z = " + z + " mm."); return design; }
+    if (!loops.length) { design.notes.push(["Nothing of the enclosure lies at z = ", z, "."]); return design; }
     // The boundary: the smallest loop that contains the board's centre (an inner wall).
     const around = loops.filter(l => inside(l, c[0], c[1])).sort((a, b) => Math.abs(area(a)) - Math.abs(area(b)));
     const wall = around[0];
