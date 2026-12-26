@@ -516,9 +516,9 @@ globalThis.WaffleLibrary = (() => {
     });
     const mid = (i, j) => [(pads[i].x + pads[j].x) / 2, (pads[i].y + pads[j].y) / 2];
     for (const [i, j, gap] of shorts.slice(0, 6)) out.push({level: "error", code: "short", message: "Pads " + pads[i].number + " and " + pads[j].number + (gap < -1e-9 ? " overlap." : " touch (no copper gap)."), pads: [i, j], at: mid(i, j)});
-    if (shorts.length > 6) out.push({level: "error", code: "short", message: (shorts.length - 6) + " more pad pairs overlap or touch."});
+    if (shorts.length > 6) out.push({level: "error", code: "short", message: (shorts.length - 6) + (shorts.length - 6 === 1 ? " more pad pair overlaps or touches." : " more pad pairs overlap or touch.")});
     for (const [i, j, gap] of close.slice(0, 6)) out.push({level: "warning", code: "clearance", message: "Copper gap between pads " + pads[i].number + " and " + pads[j].number + " is " + (Math.round(gap * 1000) / 1000) + " mm, under " + minGap + " mm.", pads: [i, j], at: mid(i, j)});
-    if (close.length > 6) out.push({level: "warning", code: "clearance", message: (close.length - 6) + " more pad pairs are closer than " + minGap + " mm."});
+    if (close.length > 6) out.push({level: "warning", code: "clearance", message: (close.length - 6) + (close.length - 6 === 1 ? " more pad pair is" : " more pad pairs are") + " closer than " + minGap + " mm."});
     if (sliver) out.push({level: "info", code: "mask-web", message: "Solder mask web between pads " + pads[sliver[0]].number + " and " + pads[sliver[1]].number + " is under " + web + " mm (gang relief).", pads: sliver});
     // Silkscreen over copper: only pads near each silk shape are measured.
     let silkHits = 0;
@@ -1339,7 +1339,7 @@ globalThis.WaffleLibrary = (() => {
       for (const [k, q] of ma) if (!mb.has(k)) out.push("pin " + q.number + " removed");
       if ((sa.parts || 1) !== (sb.parts || 1)) out.push("gates " + (sa.parts || 1) + " → " + (sb.parts || 1));
       const art = s => stable((s.shapes || []).filter(x => !x.pinArt && x.style !== "pin"));
-      if (art(sa) !== art(sb)) out.push("symbol drawing changed (" + (sa.shapes || []).length + " → " + (sb.shapes || []).length + " shapes)");
+      if (art(sa) !== art(sb)) out.push("symbol drawing changed (" + (sa.shapes || []).length + " → " + (sb.shapes || []).length + ((sb.shapes || []).length === 1 ? " shape)" : " shapes)"));
     }
     const fa = a?.footprint, fb = b?.footprint;
     if (!!fa !== !!fb) out.push(fb ? "footprint added" : "footprint removed");
@@ -1350,7 +1350,7 @@ globalThis.WaffleLibrary = (() => {
       for (const p of changes.removed) out.push(label(p) + " removed");
       for (const {before, pad} of changes.moved) out.push(label(pad) + " moved " + before.x + "," + before.y + " → " + pad.x + "," + pad.y);
       for (const changed of changes.resized) for (const field of landChanges(changed)) out.push(label(changed.pad) + " " + field);
-      if (stable(fa.shapes || []) !== stable(fb.shapes || [])) out.push("footprint graphics changed (" + (fa.shapes || []).length + " → " + (fb.shapes || []).length + " shapes)");
+      if (stable(fa.shapes || []) !== stable(fb.shapes || [])) out.push("footprint graphics changed (" + (fa.shapes || []).length + " → " + (fb.shapes || []).length + ((fb.shapes || []).length === 1 ? " shape)" : " shapes)"));
       if ((fa.height ?? null) !== (fb.height ?? null)) out.push("height " + fmt(fa.height) + " → " + fmt(fb.height));
     }
     const m3 = modelChange(a, b);

@@ -206,9 +206,9 @@ globalThis.WaffleLibraryDiff = (() => {
       column.append(K.section(title, {actions: [K.statusLine(note)]}, well));
       pics.append(column);
     };
-    if (before.symbol || after.symbol) pic("Symbol", "symbol", c.symbol ? "Symbol " + c.symbol : [c.pins.added.length && "+" + c.pins.added.length + " pins", c.pins.removed.length && "−" + c.pins.removed.length + " pins",
+    if (before.symbol || after.symbol) pic("Symbol", "symbol", c.symbol ? "Symbol " + c.symbol : [c.pins.added.length && "+" + WaffleI18n.plural(c.pins.added.length, "pin"), c.pins.removed.length && "−" + WaffleI18n.plural(c.pins.removed.length, "pin"),
       c.pins.moved.length && c.pins.moved.length + " moved", c.pins.changed.length && c.pins.changed.length + " changed", c.symbolArt && "graphics changed"].filter(Boolean).join(" · ") || "No pin changes");
-    if (before.footprint || after.footprint) pic("Footprint", "footprint", c.footprint ? "Footprint " + c.footprint : [c.pads.added.length && "+" + c.pads.added.length + " pads", c.pads.removed.length && "−" + c.pads.removed.length + " pads",
+    if (before.footprint || after.footprint) pic("Footprint", "footprint", c.footprint ? "Footprint " + c.footprint : [c.pads.added.length && "+" + WaffleI18n.plural(c.pads.added.length, "pad"), c.pads.removed.length && "−" + WaffleI18n.plural(c.pads.removed.length, "pad"),
       c.pads.moved.length && c.pads.moved.length + " moved", c.pads.resized.length && c.pads.resized.length + " resized", c.courtyard && "courtyard changed", c.model3d && "3D model " + c.model3d].filter(Boolean).join(" · ") || "No pad changes");
     if (pics.childElementCount) out.append(pics);
     // The key names only the colours the drawings use.

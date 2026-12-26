@@ -51,7 +51,7 @@ globalThis.WafflePlaceholderUI = (() => {
       onPlace: dialog => { if (!def) return false; dialog.close(); GPUI().startPlace(host, {family, params, package: pkg}); }
     });
     function make() {
-      try { def = GP().make({family, params, package: pkg}, host.project()); status(def.symbol.pins.length + " pins" + (def.symbol.parts > 1 ? " in " + def.symbol.parts + " units" : "") + (def.footprint ? " · provisional " + def.package : " · no footprint")); }
+      try { def = GP().make({family, params, package: pkg}, host.project()); status(WaffleI18n.plural(def.symbol.pins.length, "pin") + (def.symbol.parts > 1 ? " in " + def.symbol.parts + " units" : "") + (def.footprint ? " · provisional " + def.package : " · no footprint")); }
       catch (e) { def = null; status(e.message, true); }
     }
     const tiles = () => U().familyRows(list, PH().ORDER, f => PH().FAMILIES[f].title, family, f => { family = f; params = {}; pkg = undefined; tiles(); build(); });
@@ -100,7 +100,7 @@ globalThis.WafflePlaceholderUI = (() => {
   function resolvedSection(section, part, def, ctx) {
     const r = part.resolvedFrom, host = globalThis.WaffleNavHost;
     const box = el("div", null, "gp-inspector");
-    box.append(el("p", "Resolved from a " + (PH().FAMILIES[r.family]?.label(r.params) || r.family) + " placeholder · " + Object.keys(r.map || {}).length + " pins mapped", "gp-note"));
+    box.append(el("p", "Resolved from a " + (PH().FAMILIES[r.family]?.label(r.params) || r.family) + " placeholder · " + WaffleI18n.plural(Object.keys(r.map || {}).length, "pin") + " mapped", "gp-note"));
     const actions = el("div", null, "gp-actions");
     actions.append(WaffleNavCommon.actionButton("Revert to Placeholder", () => {
       const touched = GP().touching(host.project(), part);
@@ -205,7 +205,7 @@ globalThis.WafflePlaceholderUI = (() => {
         }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
         if (accepted === false) return false;
       } catch (e) { return fail(dialog, e); }
-      host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : "") + (said ? ". " + said : ""));
+      host.info?.(part.ref + " resolved to " + chosen.name + " · " + WaffleI18n.plural(r.mapped, "pin") + " mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : "") + (said ? ". " + said : ""));
     }
     if (all[0] && !all[0].missing.length) chosen = all[0];
     renderList(); renderView();

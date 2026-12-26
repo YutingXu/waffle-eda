@@ -73,7 +73,7 @@ globalThis.WaffleSymbolWizardUI = (() => {
         if (r.kind === "table") { setText(r.text, String(f.name || "").replace(/\.[^.]+$/, "")); return; }
         const usable = r.symbols.filter(s => s.text);
         if (!usable.length) throw Error("The library has no symbols with pins.");
-        libPick.replaceChildren(...usable.map((s, i) => new Option(s.name + " · " + s.pins + " pins", String(i))));
+        libPick.replaceChildren(...usable.map((s, i) => new Option(s.name + " · " + WaffleI18n.plural(s.pins, "pin"), String(i))));
         libPick.hidden = usable.length < 2;
         libPick.onchange = () => { const s = usable[+libPick.value]; setText(s.text, s.name); };
         setText(usable[0].text, usable[0].name);
@@ -373,7 +373,7 @@ globalThis.WaffleSymbolWizardUI = (() => {
         if (label) counts[label]++;
         if (p.low) counts["active low"]++;
       }
-      facts.textContent = n + " pins · " + model.parts + (model.parts === 1 ? " gate" : " gates") + " · " +
+      facts.textContent = WaffleI18n.plural(n, "pin") + " · " + model.parts + (model.parts === 1 ? " gate" : " gates") + " · " +
         Object.entries(counts).filter(([, count]) => count).map(([label, count]) => count + " " + label).join(", ");
     }
     let fpCount = -1, fpSource, fpSize = -1, fpCatalogue, fpChoices;
@@ -394,7 +394,7 @@ globalThis.WaffleSymbolWizardUI = (() => {
         fpSel.replaceChildren(new Option("— none —", ""));
         const match = fpChoices.filter(x => x.pads === n), rest = fpChoices.filter(x => x.pads !== n);
         const group = (label, items) => { if (!items.length) return; const g = el("optgroup"); g.label = label; for (const x of items) g.append(new Option(x.label, x.id)); fpSel.append(g); };
-        group(n + " pads, matching the pins", match); group(match.length ? "Other footprints" : "Footprints", rest);
+        group(WaffleI18n.plural(n, "pad") + ", matching the pins", match); group(match.length ? "Other footprints" : "Footprints", rest);
         fpSel.value = fpChoices.some(x => x.id === keep) ? keep : "";
         st.footprint = fpSel.value;
       }
@@ -402,7 +402,7 @@ globalThis.WaffleSymbolWizardUI = (() => {
     }
     function renderFootprintNote(n) {
       const d = selectedFootprint();
-      fpNote.textContent = d ? "Linked to " + (d.footprint.name || d.name) + ". The symbol editor shows it under Footprint." : "Footprints with " + n + " pads are listed first. You can also choose one later in the symbol editor.";
+      fpNote.textContent = d ? "Linked to " + (d.footprint.name || d.name) + ". The symbol editor shows it under Footprint." : "Footprints with " + WaffleI18n.plural(n, "pad") + " are listed first. You can also choose one later in the symbol editor.";
     }
     let draftId;
     function makeDef() {

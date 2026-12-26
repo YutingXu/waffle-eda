@@ -1029,7 +1029,7 @@ globalThis.WaffleLibraryDockUI = (() => {
           def: null, emptyText: emptySourceText,
           beforeEmpty: hostNode => {
             const title = el("div", "lib-detail-title");
-            title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length.toLocaleString("en") + " components"));
+            title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length.toLocaleString("en") + (lib.defs.length === 1 ? " component" : " components")));
             hostNode.append(title);
             if (showGroupButton && lib.kind === "group") {
               hostNode.append(k.button("Group library…", {size: "sm", run: () => api.groupUI(u => u.dialog(ctx, lib.id))}));
