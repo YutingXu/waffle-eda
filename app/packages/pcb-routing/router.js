@@ -996,10 +996,29 @@ globalThis.WaffleRouter = (() => {
     W.r[f] = r; W.lo[f] = lo; W.hi[f] = hi; W.net[f] = net; W.own[f] = o; W.dead[f] = 0; W.stamp[f] = 0;
     featureBox(W, f); return f;
   }
-  function addViaAt(W, o, x, y, diameter, lo, hi, net) {
+  // The copper of a via that is not one round land on its whole span: {lands: [{core, r, lo, hi}], reach}, round its centre;
+  // else null.
+  function viaCopper(W, it, parent, span) {
+    const copper = W.contactCopper, C = WaffleLandContours, L = WaffleResolvedLand, here = copper.here(it, parent);
+    if (!here && !(it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round" || L.mayBeBare(it))) return null;
+    let reach = (finite(it.diameter) ? it.diameter : .6) / 2;
+    const lands = C.placedCopper(it, parent, copper).map(q => {
+      const {core, r} = L.core(q.land, [0,0], q.angle, q.mirror), layer = layerIndex(q.layer);
+      reach = Math.max(reach, r + Math.max(...core.map(p => Math.hypot(...p))));
+      return {core, r, lo:layer < 0 ? span[0] : layer, hi:layer < 0 ? span[1] : layer};
+    });
+    // The wall of its drill is copper where no land covers it, and moves with the via. So it is on the layers its
+    // board region has not: the hole can reach over the region's edge.
+    for (const layer of [...L.bareLayers(it, parent, copper, W.board), ...WaffleLayers.holeBeyond(it, parent, copper(), here)]) {
+      reach = Math.max(reach, it.drill / 2);
+      lands.push({core:[[0, 0]], r:it.drill / 2, lo:layerIndex(layer), hi:layerIndex(layer)});
+    }
+    return {lands, reach};
+  }
+  function addViaAt(W, o, x, y, diameter, lo, hi, net, lands = W.owners[o].viaLands) {
     const rec = W.owners[o];
-    if (rec.viaLands) {
-      for (const land of rec.viaLands) {
+    if (lands) {
+      for (const land of lands) {
         const {core, r, lo, hi} = land;
         if (core.length <= 2) {
           const a = core[0], b = core.at(-1);
@@ -1053,21 +1072,8 @@ globalThis.WaffleRouter = (() => {
       }
       const c = WafflePCBAppearance.padCenter(it,parent), diameter = finite(it.diameter) ? it.diameter : .6;
       rec.net = W.nid(netName); rec.movable = !parent && !it.locked;
-      const C = WaffleLandContours, L = WaffleResolvedLand;
-      if (copper.here(it, parent) || physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round" || L.mayBeBare(it))) {
-        rec.viaSpan = span; rec.shoveRadius = diameter / 2;
-        rec.viaLands = C.placedCopper(it, parent, copper).map(q => {
-          const {core, r} = L.core(q.land, [0,0], q.angle, q.mirror), layer = layerIndex(q.layer);
-          rec.shoveRadius = Math.max(rec.shoveRadius, r + Math.max(...core.map(p => Math.hypot(...p))));
-          return {core, r, lo:layer < 0 ? span[0] : layer, hi:layer < 0 ? span[1] : layer};
-        });
-        // The wall of its drill is copper where no land covers it, and moves with the via. So it is on the layers its
-        // board region has not: the hole can reach over the region's edge.
-        for (const layer of [...L.bareLayers(it, parent, copper, W.board), ...WaffleLayers.holeBeyond(it, parent, copper(), copper.here(it, parent))]) {
-          rec.shoveRadius = Math.max(rec.shoveRadius, it.drill / 2);
-          rec.viaLands.push({core:[[0, 0]], r:it.drill / 2, lo:layerIndex(layer), hi:layerIndex(layer)});
-        }
-      }
+      const own = physicalSpan || copper.here(it, parent) ? viaCopper(W, it, parent, span) : null;
+      if (own) { rec.viaSpan = span; rec.shoveRadius = own.reach; rec.viaLands = own.lands; }
       addViaAt(W, o, ...c, diameter, ...span, rec.net);
       return finish();
     }
@@ -1424,6 +1430,8 @@ globalThis.WaffleRouter = (() => {
     return false;
   }
 
+  // The via of owner o as it is at another place.
+  const viaAt = (W, o, x, y) => ({...WafflePackedBoard.plain(W.owners[o].item), x, y});
   // ---------------------------------------------------------------- scene (transient edits)
   function createScene(W) {
     // gen changes with every edit, so a session can tell its cached preview still matches the scene.
@@ -1453,7 +1461,11 @@ globalThis.WaffleRouter = (() => {
       if (g.kind === "track") {
         const li = layerIndex(g.layer), r = g.width / 2;
         for (let i = 1; i < g.points.length; i++) addCapsule(W, o, g.points[i - 1][0], g.points[i - 1][1], g.points[i][0], g.points[i][1], r, li, li, g.net);
-      } else addViaAt(W, o, g.x, g.y, g.diameter, g.lo, g.hi, g.net);
+      } else {
+        // In another region of a rigid-flex board a via has the lands of that region.
+        const lands = WaffleLayers.splitStack(W.board) ? viaCopper(W, viaAt(W, o, g.x, g.y), null, [g.lo, g.hi])?.lands ?? null : undefined;
+        addViaAt(W, o, g.x, g.y, g.diameter, g.lo, g.hi, g.net, lands);
+      }
       const ids = []; for (let f = first; f < W.n; f++) ids.push(f);
       S.dyn.set(o, ids); S.mods.set(o, g);
     };
@@ -2219,7 +2231,7 @@ globalThis.WaffleRouter = (() => {
         ? {pts:g.points,hw:g.width/2,net:g.net,net2:-99,lo:layerIndex(g.layer),owner}
         : {pts:[[g.x,g.y]],hw:g.shoveRadius??g.diameter/2,net:g.net,net2:-99,lo:g.lo,hi:g.hi,owner})]) {
         const netName = W.netName(h.net), selfOwner = h.owner ?? -1;
-        const ok = h.pts.length === 1 ? viaClear(W,rules,h.net,netName,h.pts[0],h.hw,(W.owners[selfOwner]?.item.drill||0)/2,h.lo,h.hi,false,selfOwner)
+        const ok = h.pts.length === 1 ? selfOwner < 0 ? viaClear(W,rules,h.net,netName,h.pts[0],h.hw,0,h.lo,h.hi,false,selfOwner) : movedViaClear(W,rules,h.net,netName,viaAt(W,selfOwner,...h.pts[0]),h.hw,h.lo,h.hi,selfOwner)
           : check(W,rules,{net:netName,net2:h.net2 >= 0 ? W.netName(h.net2) : undefined,layer:layerName(h.lo),width:h.hw*2,lane:h.lane,points:h.pts,selfOwner}).ok;
         if (!ok) return fail("clearance",h.owner);
       }
@@ -2971,7 +2983,18 @@ globalThis.WaffleRouter = (() => {
   const regionVias = (W, rules, net, lo, hi) => W.limits.vias((type, subject) => rules.ask?.([type], subject), net, lo, hi);
   function viaClear(W, rules, netId, net, q, r, hole, lo, hi, ignore, selfOwner = -2) {
     if (ignore) return true;
-    if (!insideOutline(W, q[0], q[1]) || viaDenial(W, rules, net, q, r, hole, lo, hi)) return false;
+    return insideOutline(W, q[0], q[1]) && !viaDenial(W, rules, net, q, r, hole, lo, hi) && discClear(W, rules, netId, net, q, r, lo, hi, selfOwner);
+  }
+  // viaClear for a via of the board, `it`, where it is moved to: its lands on the layers its hole meets there, and the wall
+  // of the hole on the others.
+  function movedViaClear(W, rules, netId, net, it, r, lo, hi, selfOwner) {
+    const here = W.contactCopper.here(it, null), at = [it.x, it.y], hole = (it.drill || 0) / 2;
+    if (!here) return viaClear(W, rules, netId, net, at, r, hole, lo, hi, false, selfOwner);
+    const clear = (radius, a, b) => discClear(W, rules, netId, net, at, radius, a, b, selfOwner);
+    return insideOutline(W, ...at) && !viaDenial(W, rules, net, at, r, hole, lo, hi) && here.map(layerIndex).every(l => clear(r, l, l)) &&
+      WaffleLayers.holeBeyond(it, null, W.contactCopper(), here).map(layerIndex).every(l => clear(hole, l, l));
+  }
+  function discClear(W, rules, netId, net, q, r, lo, hi, selfOwner) {
     const edge = rules.edgeClearance(net), max = rules.maxClearance?.() ?? Math.max(0,...W.netNames.map(n=>rules.clearance(net,n,layerName(lo))));
     const m = candidates(W, q[0], q[1], q[0], q[1], r + Math.max(edge,max), lo, hi, "via"), qb = W.qb;
     const via = {kind:"via", ck:"via", net, layer:"Multi", span:[lo,hi], diameter:2*r, at:q, box:[q[0]-r,q[1]-r,q[0]+r,q[1]+r]};
@@ -4778,7 +4801,7 @@ globalThis.WaffleRouter = (() => {
   const core = {clock, atDragStart, leftBehind, trackNow, movedTrack, meanderTrack, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, moveFeatures, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
-    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, denial, regionTerminal,
+    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, movedViaClear, denial, regionTerminal,
     hdiRuleHints, staggerDirs, offsetPoint, placeSpan, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
     boundaries, insideOutline, offArea, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
   return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, planHint, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, routingLayers, dragSession, slideSession, slideRefusal, tabs,
