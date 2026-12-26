@@ -363,6 +363,22 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   }
 }
 
+// A pour that cannot be filled takes nothing else with it, and the note says what is missing.
+{
+  const p=A.project("Failed pour",[]),d=p.documents.find(d=>d.kind==="pcb"),core=WafflePolygonPour._internal.core,solve=core.solve;
+  d.outline=[[0,0],[40,0],[40,30],[0,30]];
+  d.items=[{id:"t",kind:"track",layer:"Bottom",width:.3,points:[[12,10],[30,10]]},{id:"s",kind:"graphic",layer:"Silk",width:.2,points:[[5,5],[15,5]]},
+    {id:"g",kind:"polygon",layer:"Bottom",net:"GND",points:[[2,2],[38,2],[38,28],[2,28]]}];
+  let m,silk;
+  core.solve=()=>{throw Error("injected failure");};
+  try{m=S.model(p,d,{copper:true,silk:true});silk=S.model(p,d,{copper:false,silk:true});}finally{core.solve=solve;}
+  assert.deepEqual(m.layers.map(l=>l.key),["Bottom","Silk"]);
+  assert.equal(m.layers[0].prisms.length,1,"the track, without the pour");
+  const note=m.notes.find(n=>/missing from this file/.test(n));
+  assert.ok(/GND on Bottom.*injected failure/.test(note)&&!/no outputs/i.test(m.notes.join(" ")),m.notes.join(" "));
+  assert.deepEqual(silk.layers.map(l=>l.key),["Silk"]);
+  assert.ok(!silk.notes.some(n=>/pours/.test(n)),"silkscreen alone needs no pour");
+}
 // Read actual AP214 roof loops: add 190 mm², clear 32 mm² and restore 4 mm².
 {
   const p=A.project("Signed STEP",[]), doc=p.documents.find(d=>d.kind==="pcb");

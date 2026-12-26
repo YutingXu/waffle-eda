@@ -897,6 +897,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     const ts = o.silkThickness, foil = side => s => s.copper.get(s.foil[side]);
     if (o.copper) {
+      if (copper?.missing) note(copper.missing);
       yield* add("Top copper", "Top", "copper", "Top", COLORS.copper, s => s.copper.get("Top"));
       yield* add("Bottom copper", "Bottom", "copper", "Bottom", COLORS.copper, s => s.copper.get("Bottom"));
       // An inner layer of the main stack that is the outside of a flex region.
