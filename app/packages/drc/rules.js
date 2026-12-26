@@ -3542,15 +3542,18 @@ globalThis.WaffleRules = (() => {
   // feature between checks, its box above all, and asks for the feature again: the same row under the same
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
   // whole board goes through its features without holding them all; the thread lets them go after each request
-  // (release()). layers(s): the board's copper layers and regions as the online engine keeps them (extract's
-  // stackKeys, which it reads the regions into); others let them go too. The features are shared: a consumer writes to none.
+  // (release()). layers(s): the board's copper layers as the online engine keeps them (extract's stackKeys); another
+  // list lets them go too, and so do other regions of a rigid-flex board, which are read with the first item. The
+  // features are shared: a consumer writes to none.
   const FEATURE_ITEMS=8192;
   function featureTable(){
-    let stackKeys={};
+    let stackKeys={},regions;
     const held=new Map(),NONE=Object.freeze([]),release=()=>held.clear();
     return Object.freeze({
-      layers(s){if(s.regions!==stackKeys.regions||String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
+      layers(s){if(String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
       of(doc,defs,item,project){
+        if(stackKeys.regions===undefined)stackKeys.regions=WaffleLayers.regionsOf(doc);
+        if(stackKeys.regions!==regions){release();regions=stackKeys.regions;}
         let e=held.get(item);
         if(e)return e;
         const g=extract(doc,defs,{items:[item],project,planeHoles:true,silk:false,lists:false,stackKeys});
