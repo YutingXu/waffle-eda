@@ -45,7 +45,7 @@ globalThis.WaffleAutoplaceUI = (() => {
     return {body, well};
   }
   // The placer's notes are data (the AI tool reads them); the dialog states the rip-up note in the user's words.
-  const userNote = n => n.replace(/ kept in place \(constraints\.rip_up moves them; their copper is not moved\)\./, " stay in place; their copper is not moved.");
+  const userNote = n => n.replace(/(s?) kept in place \(constraints\.rip_up moves them; their copper is not moved\)\./, (_, s) => s ? "s stay in place; their copper is not moved." : " stays in place; its copper is not moved.");
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
   // Both dialogs apply to the board they were opened on, in its project and draft, or not at all (cmd).

@@ -295,7 +295,7 @@ globalThis.WaffleLibraryDiff = (() => {
     const apply = selectedOnly => d => {
       const chosen = entries.filter(e => !keep.has(e));
       let done = 0, lost = 0, joined = 0;
-      const label = many ? "Update " + chosen.length + " components from library" : "Update " + first.def.name + " (" + revs(first.def, first.src) + ")";
+      const label = many ? "Update " + WaffleI18n.plural(chosen.length, "component") + " from library" : "Update " + first.def.name + " (" + revs(first.def, first.src) + ")";
       try {
         if (project() !== owner || revision !== ctx.revision?.() || o.current && !o.current()) throw Error("The project or library changed. Reopen the update review.");
         const refsOf = e => selectedOnly && picks.has(e) ? [...picks.get(e)].filter(([, cb]) => cb.checked).map(([r]) => r) : null;
