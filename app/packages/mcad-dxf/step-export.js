@@ -279,6 +279,20 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (overlap) notes.push(overlap + " overlapping or duplicate drill hole" + (overlap === 1 ? " was" : "s were") + " omitted.");
     return {holes: kept, byBody, omitted};
   }
+  // The board's drills, and which of the round ones its solid has: byBody for each of its shapes; omitted: those it leaves out.
+  function boardHoles(project, doc, defs, datum, shapes, o, notes) {
+    const bores = o.holes !== false || o.copper ? boardBores(project, doc, defs, datum, o, notes) : {all: [], substrateBores: [], through: [], shaped: []};
+    const rings = o.holes !== false && (bores.through.length || bores.shaped.length) ?
+      shapes.map(({outer, cutouts}) => ({outline: flattenLoop(outer, .002), cutouts: cutouts.map(c => flattenLoop(c, .002))})) : [];
+    const bodyOf = ({x,y}) => rings.findIndex(({outline,cutouts}) => WaffleGeometry.inFlatRing(x,y,outline) &&
+      !cutouts.some(c => WaffleGeometry.inFlatRing(x,y,c)));
+    return {...bores, bodyOf, ...(rings.length ? screenHoles(bores.through, rings, bodyOf, notes) : {holes: [], byBody: shapes.map(() => []), omitted: []})};
+  }
+  // The round holes a file of the whole board leaves out, without making its solids.
+  function omittedHoles(project, requested) {
+    const doc = boardFor(project, requested), defs = new Map((project.library || []).map(d => [d.id, d])), notes = Object.assign([], {add() {}});
+    return boardHoles(project, doc, defs, datumOf(doc, defs), boardShape(doc, notes).shapes, settle(), notes).omitted;
+  }
   const placesOf = (doc, defs, datum) => WaffleGeometryMaterial.places(globalThis.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
   // Rigid-flex regions (rigid-flex.js): each becomes flat bodies at the height of its own stack (material.places);
   // free-standing stiffeners are extra solids on any board.
@@ -580,20 +594,14 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const notes = [], noteSet = new Set(), note = m => { if (!noteSet.has(m)) { noteSet.add(m); notes.push(m); } };
     notes.add = note;
     const material = globalThis.WaffleGeometryMaterial;
-    const view = checkedView(doc, o.geometryView), needsBores = o.holes !== false || o.copper;
+    const view = checkedView(doc, o.geometryView);
     const datum = datumOf(doc, defs, view);
     const {places, regions, stiffeners, cover} = flexRegions(doc, defs, datum, notes), substrate = datum.substrate;
     const t = substrate?.[1] ?? 0;
     if (!substrate) note("The physical stack depth is unresolved.");
     const {shapes, cuts, exact} = boardShape(doc, notes), [profile, ...islands] = shapes;
-    const {all, substrateBores, through, shaped} = needsBores ? boardBores(project, doc, defs, datum, o, notes)
-      : {all: [], substrateBores: [], through: [], shaped: []};
+    const {all, substrateBores, through, shaped, bodyOf, holes, byBody, omitted} = boardHoles(project, doc, defs, datum, shapes, o, notes);
     const throughSet = new Set(through.map(h => h.bore)), other = substrateBores.filter(b => !throughSet.has(b));
-    const rings = o.holes !== false && (through.length || shaped.length) ?
-      shapes.map(({outer, cutouts}) => ({outline: flattenLoop(outer, .002), cutouts: cutouts.map(c => flattenLoop(c, .002))})) : [];
-    const bodyOf = ({x,y}) => rings.findIndex(({outline,cutouts}) => WaffleGeometry.inFlatRing(x,y,outline) &&
-      !cutouts.some(c => WaffleGeometry.inFlatRing(x,y,c)));
-    const {holes, byBody, omitted} = rings.length ? screenHoles(through, rings, bodyOf, notes) : {holes: [], byBody: shapes.map(() => []), omitted: []};
     const bodies = [];
     const contourOf = loop => resolvedArea([loop])[0].outer, drillLoops = hs => hs.map(h => circleLoop([h.x, h.y], h.d / 2, false));
     const addBody = (name, prisms, holes, extra) => prisms.forEach((prism, k) => bodies.push({name: name + (k ? " " + (k + 1) : ""), ...extra, prism, holes: k ? 0 : holes}));
@@ -802,7 +810,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (fold > 0) applyFold(doc, defs, fold, board, parts, layers, notes, o);
     delete notes.add;
     const scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, layers, notes, layerWarnings, options: o};
-    physicalInputs.set(scene, {project, doc, defs, datum, places, cover, bores: all, boreView: needsBores ? view : null});
+    physicalInputs.set(scene, {project, doc, defs, datum, places, cover, bores: all, boreView: o.holes !== false || o.copper ? view : null});
     return scene;
   }
 
@@ -1740,6 +1748,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, buildAsync, resolveBodyGeometry, open, parse, parseBody, readModel, extentOf, triangulate,
+  return Object.freeze({VERSION, DEFAULTS, COLORS, model, omittedHoles, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, buildAsync, resolveBodyGeometry, open, parse, parseBody, readModel, extentOf, triangulate,
     loopArea, circleLoop, flattenLoop, modelPart, packageHeight, paramHeight, parseLength, eulerPlacement});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D);

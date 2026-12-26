@@ -218,14 +218,15 @@ async function workerClearance() {
   // A slot outside the board or inside a cutout shows nowhere; a hole a hair wider than the slot over it is part of the slot.
   const outside = slot("outside", 25, 42, 0), wide = hole("wide", 12, 20, 1.01);
   for (const set of [[outside], [x, wide]]) assert.deepEqual(labels(set, set), [], set.map(i => i.id).join(" "));
-  // The compared board has every hole of a whole file: its STEP model is not built again for that.
+  // The STEP model of the board is not built for the comparison, nor for the holes its file leaves out.
   const model = S.model; let built = 0;
   globalThis.WaffleSTEP = {...S, model: (...o) => { built++; return model(...o); }};
   try {
-    const p = board([a]), des = ST.boardFromStep(S.export(p, p.documents[0], {deterministic: true, components: false}));
-    MC.compare(p, p.documents[0], des);
+    const p = board([a, b, edge]), des = ST.boardFromStep(S.export(p, p.documents[0], {deterministic: true, components: false}));
+    built = 0;
+    assert.deepEqual(MC.compare(p, p.documents[0], des), []);
   } finally { globalThis.WaffleSTEP = S; }
-  assert.equal(built, 0, "no model for a board without a change");
+  assert.equal(built, 0, "no model to compare a board with its file");
   // Another tool cuts a hole on the edge into the outline, so one that is not there was removed.
   const notched = (holes, cut) => {
     const p = board(holes), q = board([]), B = WaffleBoardShape, d = q.documents[0];
@@ -234,6 +235,7 @@ async function workerClearance() {
     const text = S.export(q, d, {deterministic: true, components: false}), other = text.replace("Waffle STEP export", "Other").replace(/ PCB'/g, " board'");
     assert.equal(ST.boardFromStep(text).ours, true); assert.equal(ST.boardFromStep(text.replace("Waffle STEP export", "Other")).ours, true, "saved again by another tool");
     assert.equal(ST.boardFromStep(other).ours, false);
+    assert.equal(ST.boardFromStep(text.replace("Waffle STEP export", "Other").replace("'PCB','PCB'", "'1','Widget PCB'")).ours, false, "another tool's assembly X with a part X PCB");
     return MC.compare(p, p.documents[0], ST.boardFromStep(other)).map(x => x.label).sort();
   };
   const second = hole("second", 60, 10, 0.6);
