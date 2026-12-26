@@ -2482,8 +2482,8 @@ globalThis.WaffleKiCadImport = (() => {
       part.sourceLink = part.link; part.link += "@" + place.id; part.channel = channel.id; linked++;
     }
     if (repeated.size) places[0].doc.notes.push("Sheets used more than once import as channels (multichannel): " +
-      [...repeated].map(([d, list]) => d.sourceName + " (" + list.length + " times)").join(", ") + ". " + channelParts +
-      " part(s) keep KiCad's per-channel references in instanceRefs; " + linked + " footprint(s) link to their channel. Waffle names channel parts with the project's channel naming.");
+      [...repeated].map(([d, list]) => d.sourceName + " (" + list.length + " times)").join(", ") + ". " + channelParts + (channelParts === 1 ? " part keeps" : " parts keep") +
+      " KiCad's per-channel references in instanceRefs; " + linked + (linked === 1 ? " footprint links to its" : " footprints link to their") + " channel. Waffle names channel parts with the project's channel naming.");
   }
 
   // Cross-file fixes once every file of a selection is read.

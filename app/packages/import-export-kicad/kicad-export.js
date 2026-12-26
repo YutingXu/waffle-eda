@@ -830,7 +830,7 @@ globalThis.WaffleKiCad = (() => {
       const name=sheetFiles.get(sheet.id);
       if(sheet===top){
         files.push({name,content:S.exportSheet(placed,top,undefined,hierarchy.get(top.id),evaluated,shared).content});counts.sheets++;
-        diagnostics.push("KiCad opens one root sheet, so "+name+" was added to hold the "+top.items.length+" top sheets.");
+        diagnostics.push("KiCad opens one root sheet, so "+name+" was added to hold the "+top.items.length+(top.items.length===1?" top sheet":" top sheets")+".");
         continue;
       }
       const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,shared);
