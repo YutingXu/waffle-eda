@@ -398,6 +398,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!(b[2] - b[0] > 1e-3 && b[3] - b[1] > 1e-3)) return null;
     return {loop: polyLoop([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]), from: "pads"};
   }
+  const boxMiddle = ring => { if (!ring?.length) return null; const b = globalThis.Waffle.bounds(ring); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
   function placement(origin, axis, ref) {
     const y = [axis[1] * ref[2] - axis[2] * ref[1], axis[2] * ref[0] - axis[0] * ref[2], axis[0] * ref[1] - axis[1] * ref[0]];
     return {origin, axis, refDir: ref, matrix: [ref[0], ref[1], ref[2], 0, y[0], y[1], y[2], 0, axis[0], axis[1], axis[2], 0, origin[0], origin[1], origin[2], 1]};
@@ -677,7 +678,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const side = b.side, bottom = side === "Bottom", originZ = seatingZ(side, i, footprint), theta = -(owner.angle || 0) * D2R;
         const dir = a => [Math.cos(a), Math.sin(a), 0];
         const color = b.color == null ? COLORS.dark : [b.color & 255, b.color >>> 8 & 255, b.color >>> 16 & 255].map(v => v / 255);
-        const common = {...base, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
+        // A fold takes a part's bodies along at the part, and a body of the board itself at the middle of its outline.
+        const anchor = i ? base.anchor : boxMiddle(b.rings?.[0]) || b.at;
+        const common = {...base, anchor, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
         const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
         if (b.type === "extruded" || envelope) {
           const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
@@ -729,7 +732,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const {altDef, item: dispItem} = modelPart(project, doc, i, defs, o.variant);
         const mDef = altDef || def;
         const altFp = altDef ? (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(altDef, i) : altDef.footprint) : null;
-        const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side};
+        const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side, anchor: [i.x, i.y]};
         const bodies = altDef ? altFp?.bodies3d : (i.bodies3d?.length ? i.bodies3d : fp.bodies3d);
         if (bodies?.length) {
           const own = !altDef && !!i.bodies3d?.length;
@@ -1031,12 +1034,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       notes.add(z.b.name + " stays flat in this file, although the 3D view folds it. Move the bend line a little and export again.");
     board.bodies = bodies;
     board.folded = {t, bends: active.length, step: stepDeg, solids: bodies.length};
-    // Components: the fold at the part origin.
-    const byId = new Map((doc.items || []).map(i => [i.id, i]));
     for (const p of parts.flatMap(p => p.instead ? [p, p.instead] : [p])) {
-      const item = byId.get(p.id);
-      if (!item) continue;
-      const fold = F.matrixAt(P, [item.x, item.y], t, states);
+      const fold = F.matrixAt(P, p.anchor, t, states);
       p.placement = matrixPlacement(mulMat(fold, p.matrix)); p.matrix = p.placement.matrix;
       if (p.ownerPlacement) p.ownerPlacement = matrixPlacement(mulMat(fold, p.ownerPlacement.matrix));
     }
@@ -1175,7 +1174,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const matrix = Float32Array.from(mulMat(p.matrix, p.model.placement.matrix));
         tm.parts.forEach((g, j) => {
           triangles += g.indices.length / 3;
-          parts.push({...g, name: p.ref, kind: "component", id: p.id, ref: p.ref, side: p.side, source: p.source,
+          parts.push({...g, name: p.ref, kind: "component", id: p.id, ref: p.ref, anchor: p.anchor, side: p.side, source: p.source,
             matrix, bodyRecord: p.bodyRecord, opacity: p.opacity, boundsOnly: false, tessellated: true, sub: j > 0});
         });
         continue;
@@ -1197,7 +1196,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         list.forEach((g, j) => {
           triangles += g.indices.length / 3;
-          parts.push({name: p.ref, kind: "component", ref: p.ref, id: p.id, side: p.side, source: p.source, color: g.color, matrix: Float32Array.from(p.matrix),
+          parts.push({name: p.ref, kind: "component", ref: p.ref, id: p.id, anchor: p.anchor, side: p.side, source: p.source, color: g.color, matrix: Float32Array.from(p.matrix),
             positions: g.positions, normals: g.normals, indices: g.indices, boundsOnly: false, tessellated: true, sub: j > 0});
         });
         continue;
@@ -1211,7 +1210,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (!g) { const buf = new Buf(); prismMesh(prism, tol, buf); g = finish(buf, {}); shared.set(key, g); }
       triangles += g.indices.length / 3;
       const M = p.matrix;
-      parts.push({name: p.ref, kind: "component", ref: p.ref, id: p.id, side: p.side, source: p.source, color: p.color, matrix: Float32Array.from(M),
+      parts.push({name: p.ref, kind: "component", ref: p.ref, id: p.id, anchor: p.anchor, side: p.side, source: p.source, color: p.color, matrix: Float32Array.from(M),
         positions: g.positions, normals: g.normals, indices: g.indices, bodyRecord: p.bodyRecord, opacity: p.opacity, boundsOnly: p.source === "model"});
     }
     for (const l of m.layers) {

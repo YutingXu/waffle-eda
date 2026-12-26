@@ -574,7 +574,7 @@ globalThis.WaffleFlexFold = (() => {
     return c;
   }
   // Returns new parts: board, stiffener, copper and silk meshes deformed per vertex,
-  // components moved rigidly with the fold at their origin. t in [0, 1].
+  // components moved rigidly with the fold at their anchor (step-export.js model). t in [0, 1].
   function fold(parts, ctx) {
     const doc = ctx.doc, t = ctx.t == null ? 1 : +ctx.t;
     if (!(t > 0) || !hasBends(doc)) return parts;
@@ -589,7 +589,7 @@ globalThis.WaffleFlexFold = (() => {
       }
     };
     return parts.map(part => {
-      if (part.kind === "component") return {...part, matrix:new Float32Array(times(matrixAt(P, [part.matrix[12], -part.matrix[13]], t, states), part.matrix))};
+      if (part.kind === "component") return {...part, matrix:new Float32Array(times(matrixAt(P, part.anchor, t, states), part.matrix))};
       if (!part.positions?.length) return part;
       const {g, chains, walls} = prepared(part, P), pos = new Float32Array(g.positions), nor = new Float32Array(g.normals);
       let chain = null, past = null;
