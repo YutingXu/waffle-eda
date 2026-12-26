@@ -68,7 +68,7 @@ SOURCES = [
     ("app/packages/pcb-stackup/rigid-flex.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     # The full-board pour and the drawing tool share this outline prerequisite.
     ("app/packages/pcb-pours/polygon-pour-ui.js", "status", r'if \(!doc\.outline\?\.length\) \{ info\(\s*' + STR + r'\s*\)'),
-    ("app/packages/pcb-routing/length-tuning.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/pcb-routing/length-tuning*.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/packages/pcb-routing/route-feel.js", "status", "status-choices"),
     # Length Manager and interactive pattern properties, including their accessible names.
     ("app/packages/pcb-routing/length-tuning-ui.js", "tuning", r'(?:\b(?:field|labelled|button)\(|setAttribute\("aria-label", |\.title = |el\("(?:h2|button|span)", )' + STR),

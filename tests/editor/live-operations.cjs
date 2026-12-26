@@ -29,7 +29,7 @@ require("../support/async-suite.cjs")(async () => {
   const {window, document, folders, openPanel} = await setup({demo: false});
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
   const H = WaffleNavHost, canvas = H.canvas(), wait = ms => new Promise(done => setTimeout(done, ms));
-  await WaffleLazy.need(["WaffleRevisionStore", "WaffleRevisionsUI", "WaffleUndoStore", "WaffleRouter", "WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing", "WaffleDrawingUI", "WafflePanel", "WafflePanelUI", "WaffleSyncStatus", "WaffleLength", "WafflePastePlan", "WaffleSchFields", "WafflePCBDraw", "WaffleOutputJobs", "WaffleReleaseUI", "WaffleView3DEdit", "WaffleBusRoute"]);
+  await WaffleLazy.need(["WaffleRevisionStore", "WaffleRevisionsUI", "WaffleUndoStore", "WaffleRouter", "WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing", "WaffleDrawingUI", "WafflePanel", "WafflePanelUI", "WaffleSyncStatus", "WaffleLengthUI", "WafflePastePlan", "WaffleSchFields", "WafflePCBDraw", "WaffleOutputJobs", "WaffleReleaseUI", "WaffleView3DEdit", "WaffleBusRoute"]);
   const R = WaffleRevisionStore, RUI = WaffleRevisionsUI;
   const statusNode = document.getElementById("status");
   let said = [];
@@ -132,7 +132,7 @@ require("../support/async-suite.cjs")(async () => {
     "length tuning": {on: "board", owns: ["long", "lengthTuning"], held: change("board", "long", {points: [[5, 5], [48, 5]]}), end: () => click([35, 7]), async start() { await act("length-tune"); click([15, 5]); hover([25, 7]); hover([35, 7]); }},
     "a meander's handle": {on: "board", owns: ["new", "snake", "lengthTuning"], held: field("board", ["lengthTuning"], d => { d.lengthTuning.meanders[0].name = "X"; }, d => d.lengthTuning.meanders[0].name === "X"), async start() {
       const def = WaffleLength.meanderById(H.doc(), meander), {a: [x, y], window: [end]} = def.source;
-      await choose(...WaffleLength.meanderItems(H.doc(), def).map(i => i.id)); press([x + end, y], [x + end + 2, y]); assert.equal(H.drag()?.kind, "meander-resize"); }},
+      await choose(...WaffleLength.meanderItems(H.doc(), def).map(i => i.id)); press([x + end, y], [x + end + 2, y]); assert.equal(H.liveTool()?.name, "meander resize"); }},
     "a wire": draw("sheet", "route", [20, 20], [40, 20], [40, 30]),
     "a schematic line": draw("sheet", "sch-line", [20, 20], [40, 20], [40, 30]),
     "a drawing line": {on: "drawing", owns: ["drawing.lines"], lays: true, async start() { await act("drawing-line"); click([ox + 30, oy + 100]); click([ox + 80, oy + 100]); hover([ox + 80, oy + 140]); }},

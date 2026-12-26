@@ -62,7 +62,7 @@ function samples() {
         if (kind === "pcb" && tool === "sch-place") continue;
         const route = tool === "route" || tool === "route-diffpair";
         const active = {...idle, tool, carrying: ["place", "sch-place", "move-object", "paste"].includes(tool), interactive: tool !== "pan", busy: tool !== "pan", rotatable: ["place", "sch-place", "move-object"].includes(tool),
-          canProperties: kind === "pcb" ? route || tool === "via" : ["place", "sch-place", "label"].includes(tool),
+          sticky: tool === "move-object", canProperties: kind === "pcb" ? route || tool === "via" : ["place", "sch-place", "label"].includes(tool),
           tuning: tool.startsWith("length-tune")};
         states.push(active);
         if (kind === "pcb" && route && focus) states.push({...active, suggestion: true}, {...active, suggestion: true, suggestTab: true});

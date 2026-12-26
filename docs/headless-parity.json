@@ -5198,8 +5198,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "shell/commands-keymap/keymap.js",
-    "shell/workbench/editor.js executeKey"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6572,6 +6571,7 @@
    ],
    "sources": [
     "index.html",
+    "packages/pcb-routing/length-tuning-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",

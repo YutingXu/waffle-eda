@@ -1135,8 +1135,8 @@ globalThis.WaffleKeymap = (() => {
     if(samples)return samples;samples=[];
     for(const [kind,tools] of Object.entries(TOOLS))for(const tool of tools.split(" ")){
       const board=kind==="pcb",idle=tool==="select",text=!board&&tool==="label",some=[{}],on=[];
-      if(/^(place|paste|move-object)$/.test(tool))some.push({held:true});
-      if(!board&&tool==="move-object")some.push({held:true,sticky:true},{held:true,sticky:true,dragging:true});
+      if(/^(place|paste)$/.test(tool))some.push({held:true});
+      if(tool==="move-object")some.push({held:true,sticky:true},{held:true,sticky:true,dragging:true});
       if(idle&&(board||kind==="schematic"))on.push({held:true},{held:true,dragging:true},{held:true,sticky:true},{held:true,sticky:true,dragging:true},{dragging:true});
       if(idle&&board){some.push({view3d:true});on.push({view3d:true,held:true},{view3d:true,held:true,dragging:true},{allLocked:true},{view3d:true,allLocked:true});}
       if(idle&&kind==="schematic")some.push({field:true});

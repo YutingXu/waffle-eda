@@ -878,7 +878,52 @@ module.exports = async function liveTools(browser) {
   }
   async function boardDrag() { await setup([VIA]); await act("board-edit-vertices", 200); return [[60, 40], [56, 37]]; }
   async function cornerDrag() { await roomDrag(); await act("room-edit-vertices", 200); await click([20, 25]); return [[28, 30], [33, 33]]; }
-  const DRAGS = {"room tab":roomDrag, "part group":groupDrag, "panel spacing":panelDrag, "drawing object":sheetDrag,
+  async function meanderDrag() {
+    await setup([TUNED, VIA]);
+    const from = await inPage(async () => {
+      await WaffleLazy.need("WaffleLengthUI");
+      const h = WaffleNavHost, d = h.doc(), s = WaffleLength.begin(d, h.defs(), {trackId:"long", at:[15, 30], target:46, amplitude:1.5, gap:.4}); s.move([25, 32]);
+      const plan = s.commit(), touched = WaffleLength.touchedOf(d, plan); h.edit(() => WaffleLength.applyPlan(d, plan, touched), undefined, WaffleLength.planHint(d, touched));
+      const def = WaffleLength.meanders(h.doc())[0]; h.select(WaffleLength.meanderItems(h.doc(), def).map(i => i.id));
+      return WaffleLength.meanderGrips(h.doc(), def.id).handles.find(g => g.name === "amplitude").at;
+    });
+    await wait(150); return [from, [from[0], from[1] + Math.sign(from[1] - 30) * 4]];
+  }
+  await check("length tuning: a placed meander taken up again keeps its length until the pointer moves", async () => {
+    const tuned = () => page.evaluate(() => WaffleLength.meanders(WaffleNavHost.doc()).map(m => [WaffleLength.netLength(WaffleNavHost.doc(), WaffleNavHost.defs(), "A").length.toFixed(2), m.params.amplitude]));
+    const apply = async () => { await key("Tab", 250); await page.getByRole("dialog", {name:"Length tuning properties"}).getByRole("button", {name:"Apply"}).click(); await wait(100); };
+    for (const command of [false, true]) for (const [how, change, end, amplitude] of [["a key", () => key("."), () => key("Enter"), 1.6], ["the dialog", apply, () => key("Enter"), 1.5],
+      ["a second click", () => {}, async () => { await page.mouse.down(); await page.mouse.up(); await wait(50); }, 1.5]]) {
+      await meanderDrag(); const was = await tuned(); assert.deepEqual(was, [["46.00", 1.5]], "control");
+      await move([16, 30]); if (command) await act("meander-retune"); else { await act("length-tune", 200); await click([16, 30]); }
+      assert.ok(await live(), "control: " + await status()); await change(); await end();
+      assert.equal(await live(), false); assert.deepEqual(await tuned(), [["46.00", amplitude]], (command ? "command, " : "click, ") + how);
+    }
+  });
+  await check("length tuning: a meander taken up again stays where it is when Enter finds no pointer on the canvas", async () => {
+    const window = () => inPage(() => { const h = WaffleNavHost, d = h.doc(); return WaffleLength.meanders(d).map(m => { const x = WaffleLength.meanderItems(d, m).flatMap(i => i.points || []).filter(p => Math.abs(p[1] - 30) > .01).map(p => p[0]); return [m.params, Math.min(...x), Math.max(...x)]; }); });
+    const retune = () => page.getByRole("button", {name:"Retune…"}).click(), out = () => page.mouse.move(1430, 500);
+    const apply = submit => async () => {
+      await act("length-tune", 200); await click([18, 30]); await key("Tab", 250); const d = page.getByRole("dialog", {name:"Length tuning properties"});
+      if (submit) { await out(); await d.getByLabel("Target length", {exact:true}).press("Enter"); } else await d.getByRole("button", {name:"Apply"}).click();
+      await d.waitFor({state:"hidden"}); await inPage(() => WaffleNavHost.canvas().focus());
+    };
+    const ROUTES = {"Properties":retune, "the context menu":async () => { await click([18, 30], {button:"right"}); await page.getByRole("menuitem", {name:/^Retune/}).click(); },
+      "Apply with the mouse":apply(false), "Apply with Enter":apply(true), "the command":async () => { await out(); await act("meander-retune"); }};
+    const begin = async (cx, route) => { await meanderDrag(); await inPage(cx => { const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx, cy:30}); WaffleNavHost.redraw(); }, cx); await wait(80); const was = await window(); await route(); assert.ok(await live(), "control: " + await status()); return was; };
+    for (const cx of [15, 10]) for (const [name, route] of Object.entries(ROUTES)) {
+      const was = await begin(cx, route); await out(); await wait(50); assert.equal(await inPage(() => WaffleNavHost.pointer()), null, "control"); await key("Enter");
+      assert.equal(await live(), false, name); assert.deepEqual(await window(), was, name + ", the view's middle at x=" + cx);
+    }
+    const ENDS = {"a click elsewhere":() => click([10, 32]), "the keyboard's cursor":async () => { for (let k = 0; k < 4; k++) await key("ArrowRight", 30); await key("Enter"); }};
+    for (const [name, end] of Object.entries(ENDS)) { const was = await begin(8, ROUTES["the command"]); await end(); assert.equal(await live(), false, name); assert.notDeepEqual(await window(), was, name + " is followed"); }
+    const was = await begin(15, ROUTES["the command"]); await click([10, 32], {button:"right"}); assert.equal(await live(), false); assert.deepEqual(await window(), was, "a right click cancels");
+  });
+  await check("the meander commands leave a wire on a sheet alone", async () => {
+    await OPS.wire.start(true); const before = await held(), depth = await steps(), said = await status();
+    for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) { await act(a); assert.ok(await live(), a); assert.deepEqual([await held(), await steps(), await status()], [before, depth, said], a); }
+  });
+  const DRAGS = {"room tab":roomDrag, "meander's handle":meanderDrag, "part group":groupDrag, "panel spacing":panelDrag, "drawing object":sheetDrag,
     "shape's corner":regionDrag([30, 25], [35, 30]), "shape's edge":regionDrag([30, 14], [35, 14]), "bend line":lineDrag, "board corner":boardDrag, "room's corner":cornerDrag};
   await inPage(() => WaffleLazy.need(["WaffleSyncStatus", "WafflePanel", "WafflePanelUI", "WaffleLasso", "WaffleReviewAnnotate", "WaffleDRCInspector", "WaffleDRCView", "WaffleAdaptive", "WaffleAdaptiveSensors", "WaffleUIKit", "WafflePinSwap", "WaffleBusRoute"].filter(n => WaffleLazy.modules().includes(n))));
   // Dispatched on the canvas, as a browser takes the pointer away; the mouse button is let go after it.
@@ -886,8 +931,9 @@ module.exports = async function liveTools(browser) {
   const CANCELS = {Escape:() => key("Escape"), Undo:undo, "a cancelled pointer":() => lose("pointercancel"), "a lost pointer":() => lose("lostpointercapture"), Delete:() => key("Delete")};
   for (const [name, start] of Object.entries(DRAGS)) {
     await check("escape: a drag of a " + name + " lands when it is not cancelled", async () => {
-      const [from, to] = await start(), before = await design(); await press(from, to); assert.ok(await live(), "a drag is work under way");
-      await page.mouse.up(); await wait(120); assert.notEqual(await design(), before, "control: the drop changes the design");
+      const [from, to] = await start(), before = await design(), depth = await steps(); await press(from, to); assert.ok(await live(), "a drag is work under way");
+      await page.mouse.up(); await wait(120); assert.notEqual(await design(), before, "control: the drop changes the design"); assert.equal(await steps(), depth + 1, "one undo step");
+      await undo(); await wait(120); assert.equal(await design(), before, "one undo takes it back");
     });
     for (const [how, cancel] of Object.entries(CANCELS)) {
       await check("escape: " + how + " cancels a drag of a " + name, async () => {

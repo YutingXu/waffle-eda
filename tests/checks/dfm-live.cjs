@@ -24,7 +24,7 @@ const board = {id: "b", kind: "pcb", name: "DFM", items: [via("v1", 10, "A"), vi
 const project = {format: "atrium", name: "P", library: [], documents: [board]};
 U.reset(); U.touch(project); U.sync(project);
 const host = {project: () => project, doc: () => board, currentId: () => board.id, docById: id => id === board.id ? board : null, defs: () => new Map(), revision: () => 0, authoredRevision: () => 0,
-  on(name, fn) { if (name === "change") changed.push(fn); }, registerAction: (id, fn) => actions.set(id, fn), selectDocument() {}, info: text => told.push(text), act() {}};
+  on(name, fn) { if (name === "change") changed.push(fn); }, registerAction: (id, fn) => actions.set(id, fn), selectDocument() {}, info: text => told.push(text), act() {}, putMoveBack() {}};
 K.attach(host);
 const webs = () => K.violations({doc: "b", source: "dfm"}).filter(v => v.check === "layout.fab.maskWeb").map(v => v.text);
 const byTool = async () => { K.clear("b", "dfm"); await actions.get("dfm-check")(); return webs(); };

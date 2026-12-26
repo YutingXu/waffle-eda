@@ -29,7 +29,7 @@ module.exports = async function routingSessions(page) {
     assert.deepEqual(await snapshot(), after);
   };
   await page.evaluate(async () => {
-    await WaffleLazy.need(["WaffleRouter", "WaffleLength", "WaffleCamera", "WaffleAltiumKeys", "WaffleMultiRoute"]);
+    await WaffleLazy.need(["WaffleRouter", "WaffleLengthUI", "WaffleCamera", "WaffleAltiumKeys", "WaffleMultiRoute"]);
     const h = WaffleNavHost, board = h.doc(), project = h.project();
     h.edit(() => {
       board.grid = .05;
