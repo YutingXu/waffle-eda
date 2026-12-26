@@ -404,6 +404,9 @@ globalThis.WaffleChecks = (() => {
     const clients = new Map();
     // edits: the number of edits seen (each task and timer notes it when it is made).
     let host = null, project = null, attached = false, edits = 0;
+    // In the trace a check belongs to the edit it is for: byEdit runs what the last edit's plan asks for, until it is planned.
+    const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn, call = (fn, ...a) => fn(...a);
+    let byEdit = call;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -474,7 +477,7 @@ globalThis.WaffleChecks = (() => {
           c.timer = null; workChanged(c);
           for (const d of docs) if (!wait || c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
         };
-        if (wait) { c.timer = {id:setTimeout(fire, wait), docs, edit:edits}; workChanged(c); } else fire();
+        if (wait) { c.timer = {id:setTimeout(carry(fire), wait), docs, edit:edits}; workChanged(c); } else fire();
         // Efficiency mode: the heavy pass after a quiet while, for a document still being checked or
         // one the client owes heavy work (c.owes); the timer goes once no document owes any (run()).
         if (c.heavy && efficient()) c.heavyTimer = setTimeout(() => {
@@ -497,10 +500,11 @@ globalThis.WaffleChecks = (() => {
       c.tasks.set(key, task);
       if (task !== prev) {
         const component = performanceComponent(c.id);
-        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check");
+        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check", c.id);
         workChanged(c);
       }
-      const run = deadline => {
+      const run = deadline => task.span ? task.span.turn(slice, deadline) : slice(deadline);
+      const slice = deadline => {
         if (c.tasks.get(key) !== task || task.token !== token) return; // superseded
         task.cancel = null;
         if (!visible()) { c.deferred.set(key, {task, phase}); return; }
@@ -618,7 +622,8 @@ globalThis.WaffleChecks = (() => {
       // frames.
       let owed = false, sent = false, post = null, edited = false; // edited: an owed change is more than a landed refill
       // (In a task of its own, a failure is reported as a listener's is, not thrown.)
-      const planEdits = () => {
+      const planEdits = () => { const by = byEdit; byEdit = call; by(planNow); };
+      const planNow = () => {
         if (!owed) return;
         const refill = !edited;
         owed = edited = false; sent = true;
@@ -626,7 +631,7 @@ globalThis.WaffleChecks = (() => {
         catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", detail => {
-        edits++;
+        edits++; byEdit = carry(call);
         if (detail?.source !== "pours") edited = true;
         if (owed) return;
         owed = true;
@@ -663,7 +668,7 @@ globalThis.WaffleChecks = (() => {
       // The delayed heavier pass in Efficiency mode is optional after the ordinary pass.
       return c?.enabled?.() !== false && !!(c?.timer?.docs.includes(d) || task?.d === d && !task.o.heavy);
     }
-    return Object.freeze({WAIT, attach, client, plan, queue: (id, d, phase, o) => { const c = clients.get(id); if (c && host) queue(c, d, phase || "idle", o); }, cancel, resume, pending,
+    return Object.freeze({WAIT, attach, client, plan: (id, o) => byEdit(plan, id, o), queue: (id, d, phase, o) => { const c = clients.get(id); if (c && host) queue(c, d, phase || "idle", o); }, cancel, resume, pending,
       host: () => host, clients: () => [...clients.keys()], running: id => [...(id ? [clients.get(id)] : clients.values())].some(c => c && [...c.tasks.values()].some(k => k.it && !k.done)),
       // armed: clients with a debounce or Efficiency-mode heavy timer still to fire (perf probes wait for none).
       stats: () => ({...stats, last: {...stats.last}, armed: [...clients.values()].filter(c => c.timer || c.heavyTimer).map(c => c.id)}), reset() { cancel(); clients.clear(); host = project = null; attached = false; }});

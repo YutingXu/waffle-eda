@@ -173,6 +173,16 @@ require("../support/async-suite.cjs")(async () => {
   inbox.shift().worker.onerror({preventDefault() {}});
   assert.equal(await moved, "rebuilt locally", "the local fallback builds the original");
   lazyLocal.close();
+  // In the trace an attempt stands under its own request, also when it begins in the work of another.
+  const shared = W.create("shared", () => "", {size: 1, local: x => x}), {performance: perf} = diagnostics, asked = [];
+  const under = () => { const spans = WaffleTrace.spans(), up = s => spans.find(o => o.id === s.parent); return spans.filter(s => s.type === "compute" || s.type === "fallback").slice(-2).map(s => [s.type, up(s)?.type, up(up(s))?.name]); };
+  perf.begin("editor", "edit", "first").run(() => { for (const n of [1, 2]) asked.push(shared.run(n)); });
+  asked[0].catch(() => {});
+  perf.begin("editor", "edit", "second").run(() => asked[0].cancel());
+  assert.deepEqual(under(), [["compute", "request", "first"], ["compute", "request", "first"]]);
+  inbox.splice(0).at(-1).worker.onerror({preventDefault() {}});
+  assert.equal(await asked[1], 2); assert.deepEqual(under(), [["compute", "request", "first"], ["fallback", "request", "first"]]);
+  shared.close();
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
   recording.stop();

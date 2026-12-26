@@ -1225,8 +1225,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   if (hz !== 60) continue;
   {
     // A deterministic delivery delay is recorded once per accepted posted step, and stops at the recorder boundary.
-    const source=fs.readFileSync(path.join(__dirname,"../../app/shell/problems-diagnostics/performance-diagnostics.js"),"utf8");
-    vm.runInContext(source,sliceVM);
+    for(const file of ["kernel/trace/trace.js","shell/problems-diagnostics/performance-diagnostics.js"])
+      vm.runInContext(fs.readFileSync(path.join(__dirname,"../../app",file),"utf8"),sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
     const waitStage=()=>stage("stationary-dispatch"), waits=()=>waitStage()?.counts.completed||0;
@@ -1623,8 +1623,8 @@ function renderStageAttribution() {
     assert.match(code, declaration, "the production render leaf exists");
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, scene, L,");
-  const diagnostics = ["performance-diagnostics.js", "diagnostics.js"].map(file =>
-    fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
+  const diagnostics = ["kernel/trace/trace.js", "shell/problems-diagnostics/performance-diagnostics.js", "shell/problems-diagnostics/diagnostics.js"].map(file =>
+    fs.readFileSync(path.join(__dirname, "../../app", file), "utf8")).join("\n");
   function rendererContext(userAgent) {
     const context = vm.createContext({
       WaffleLayers, WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,

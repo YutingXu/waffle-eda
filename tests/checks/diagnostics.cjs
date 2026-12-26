@@ -336,6 +336,7 @@ async function main() {
       trace: privatePath}, date: 1795665432100, nativeStack: privatePath, toJSON: privateGetter
   })};
   G.devicePixelRatio = 1.54;
+  new Function(source("app/kernel/trace/trace.js"))();
   new Function(source("app/shell/problems-diagnostics/performance-diagnostics.js"))();
   new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();
   new Function(source("app/shell/project-io-staging/recover.js"))();
