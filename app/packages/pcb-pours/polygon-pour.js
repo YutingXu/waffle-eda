@@ -4334,10 +4334,13 @@ globalThis.WafflePolygonPour=(()=>{
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
     layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
   // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
-  function regionsWarning(doc,defs,list=polygons(doc)){
+  function regionsWarning(doc,defs,options={},list=polygons(doc)){
     const B=boardRegions(doc,defs);
     if(!B||B.error||B.whole)return "";
-    return uncertainText([...new Set(list.map(p=>settings(p)).filter(P=>layerEnds(doc,defs,P)?.uncertain).map(P=>P.layer))]);
+    options={...options,project:copperProject(doc,options)};
+    // A pour whose rule cannot be asked is not filled, and says so itself.
+    const filled=p=>{const s=settings(p);try{return edged(s,p,doc,defs,options);}catch(e){if(!(e instanceof RuleError))throw e;return s;}};
+    return uncertainText([...new Set(list.map(filled).filter(P=>layerEnds(doc,defs,P)?.uncertain).map(P=>P.layer))]);
   }
   // Journaled item deltas can also reuse the preparation of unaffected
   // objects in an unchanged integer frame. Scoped clearance rules can read other
@@ -10959,7 +10962,7 @@ globalThis.WafflePolygonPour=(()=>{
     const span=globalThis.WaffleDiagnostics?.performance?.begin("pours","publish"),touched=hintFor(doc);
     try{host.derive(()=>{const bases=commit();touched?.items.push(...bases.keys());},{source:"pours",touched});span?.end("completed");}
     catch(error){span?.end("failed");throw error;}
-    const warning=regionsWarning(doc,host.defs());
+    const warning=regionsWarning(doc,host.defs(),{project:host.project?.()});
     if(warning&&warning!==saidOfRegions.get(doc))host.info?.(warning);
     saidOfRegions.set(doc,warning);
   }
@@ -11572,7 +11575,7 @@ globalThis.WafflePolygonPour=(()=>{
     const known=stateMemo.get(doc)?.report,report=inspectCopper(doc,defs,context);
     const importedOf=regions=>{const count=artworkOf(regions).length;return count?{count,fresh:report.imported?.fresh??false}:null;};
     const imported=importedOf(report.regions);
-    const warning=regionsWarning(doc,defs),said=warning?{warning}:null;
+    const warning=regionsWarning(doc,defs,context),said=warning?{warning}:null;
     const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported,...said});
     if(!report.source&&!report.stale.length&&!report.unpoured.length&&!report.reason)return ready(report.regions);
     const active=polygons(doc);

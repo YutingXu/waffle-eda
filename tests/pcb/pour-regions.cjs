@@ -167,6 +167,10 @@ for (const [name, core] of cores) withCore(core, () => {
     split(15.5).forEach((points, k) => { b.d.stackup.regions[k].points = points; }); S.touch(b.d);
     assert.deepEqual(stale(b), ["top"], name + ": the border moved within that distance");
     fill(b); near(right(), 13.5, .001, name + ": the border moved");
+    // Regions that leave a strip open within that distance: the pour ends before it, and that is said.
+    b.d.stackup.regions[0].points = rect(0, 0, 15.2, 40); b.d.stackup.regions[1].points = rect(15.8, 0, 60, 40); S.touch(b.d);
+    fill(b); near(right(), 13.2, .001, name + ": 2 mm from the strip");
+    assert.match(P.regionsWarning(b.d, b.defs, {project: b.p}), /where Top is not certain/);
   }
   // ---- a one-layer flex is a substack over the whole board: the layers of the main stack it lacks are nowhere
   for (const fields of [{}, {boardClearance: .5}]) {
