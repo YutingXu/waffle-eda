@@ -1133,7 +1133,7 @@ globalThis.WaffleUIKit = (() => {
     on("input", e => { s.typed = e.target; });
     on("compositionstart", () => { s.composing = true; }); on("compositionend", () => { s.composing = false; });
     // (A value given as the browser moves the keyboard on is drawn once it has moved.)
-    on("change", e => { s.typed = null; s.busy ||= e.isTrusted; pay(); });
+    on("change", e => { s.typed = null; s.busy ||= e.isTrusted && e.target.matches(TYPED); pay(); });
     on("keydown", e => { if ((e.key === "Enter" || e.key === "Escape") && !e.isComposing) { s.typed = null; pay(); } });
     on("focusout", pay);
     on("scroll", e => { s.scrolled.add(e.target); });
