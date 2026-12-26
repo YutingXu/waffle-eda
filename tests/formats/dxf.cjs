@@ -376,4 +376,15 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   X.exportBoard(doc, new Map(), {layers:["Silk","Top"], sourceEntity: (kind, id, status, reason) => said.push([id, status, !!reason])});
   assert.deepEqual(said.filter(x => ["t","p"].includes(x[0])), [["t","dropped",true],["p","dropped",true]]);
 }
+// A drawing with nothing in model space is its paper space; beside a model, whichever comes first, the sheet is left out.
+{
+  const line = (layer, x, ...extra) => [[0,"LINE"],[8,layer],...extra,[10,x],[20,0],[11,x + 5],[21,0]], read = (...e) => { const said = [], r = X.read(dxf(header(4), sec("ENTITIES", ...e)), {entityResult: (...a) => said.push(a[2])}); return {layers: r.entities.map(e => e.layer), warnings: r.warnings.join("|"), said}; };
+  const only = read(line("A", 0, [67,1]), line("B", 9, [67,1]));
+  assert.deepEqual([only.layers, only.said], [["A","B"], ["kept","kept"]]);
+  assert.match(only.warnings, /^Model space is empty, so the paper space \(layout\) was read/);
+  for (const both of [read(line("A", 0, [67,1]), line("M", 9)), read(line("M", 9), line("A", 0, [67,1]))]) {
+    assert.deepEqual([both.layers, both.said.sort()], [["M"], ["dropped","kept"]]);
+    assert.match(both.warnings, /^Paper space \(layout\) entities were skipped$/);
+  }
+}
 console.log("dxf tests passed");

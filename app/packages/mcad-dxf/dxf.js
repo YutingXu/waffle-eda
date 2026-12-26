@@ -358,7 +358,12 @@ globalThis.WaffleDXF = (() => {
       }
     }
     function topSink(r, verts) {
-      if (int(r, 67) === 1) { skip(r, "Paper space (layout) entities were skipped", "The entity belongs to a paper space layout."); return; }
+      if (int(r, 67) === 1) { if (entities.length) skipPaper(r); else paper.push([r, verts]); return; }
+      place(r, verts);
+    }
+    // A sheet repeats the model or frames it. In a drawing with nothing in model space it is the drawing.
+    const paper = [], skipPaper = r => skip(r, "Paper space (layout) entities were skipped", "The entity belongs to a paper space layout.");
+    function place(r, verts) {
       const p = prim(r, verts);
       if (!p) return;
       if (p.insert) expand(p, ID, p.layer === "0" ? "0" : p.layer, []);
@@ -419,6 +424,11 @@ globalThis.WaffleDXF = (() => {
       if (t.code === 0 && t.value === "ENDSEC") t.next();
     }
     if (!sawSection) throw Error("This file is not an ASCII DXF drawing.");
+    if (entities.length) for (const [r] of paper) skipPaper(r);
+    else {
+      for (const [r, verts] of paper) place(r, verts);
+      if (entities.length) warn("Model space is empty, so the paper space (layout) was read, at the scale of the sheet");
+    }
     // The text ran out before the EOF group: whatever followed the last complete entity is missing.
     if (t.done) warn("The DXF file ends without its EOF marker: it is incomplete");
     const code = header.$INSUNITS;
