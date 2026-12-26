@@ -100,7 +100,7 @@ globalThis.WafflePrefsStorage = (() => {
     const runReset = () => {
       const n = resetAll().length;
       G.WafflePrefs?.open?.("general");
-      G.WaffleNavHost?.info?.("Restored the default settings" + (n ? " and cleared " + n + " remembered tool settings" : "") + ". Open tools pick this up the next time they start.");
+      G.WaffleNavHost?.info?.("Restored the default settings" + (n ? " and cleared " + WaffleI18n.plural(n, "remembered tool setting") : "") + ". Open tools pick this up the next time they start.");
     };
     api.actionRow(group, "All settings", "Reset all settings…", async () => {
       const text = "Return every preference, the appearance, the panel layout and each tool's remembered settings to the defaults? Projects, libraries, fab profiles and the key map are kept.";

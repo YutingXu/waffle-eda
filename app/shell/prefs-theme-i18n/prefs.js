@@ -457,11 +457,10 @@ globalThis.WafflePrefs = (() => {
   async function addStarter() {
     try {
       const h = host(), current = WaffleProjectSession.capture(h), added = [];
-      if (!globalThis.WaffleStarterLibrary) await WaffleLazy.need("WaffleStarterLibrary");
+      await WaffleLazy.need("WaffleStarterLibrary");
       if (!current()) return status("The project changed. Add the starter library again.", true);
-      let n = 0;
-      Waffle.editOrThrow(h, () => { n = WaffleStarterLibrary.addTo(h.project(), added); }, undefined, [{library: added}]);
-      status(n ? n + " starter parts added to the project library." : "This project already has the starter library.");
+      Waffle.editOrThrow(h, () => { WaffleStarterLibrary.addTo(h.project(), added); }, undefined, [{library: added}]);
+      status(added.length ? WaffleI18n.plural(added.length, "starter part") + " added to the project library." : "This project already has the starter library.");
     } catch (e) { status(e.message, true); }
   }
 

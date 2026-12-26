@@ -454,7 +454,7 @@ globalThis.WafflePalette = (() => {
       if (ids.length) host.select(ids);
       if (box) host.zoomTo(box);
       globalThis.WaffleShell?.focusEditor();
-      host.info("Net class " + (t.nets?.length ? (t.nets.length + " nets · " + ids.length + " objects") : "with no nets"));
+      host.info("Net class " + (t.nets?.length ? (WaffleI18n.plural(t.nets.length, "net") + " · " + WaffleI18n.plural(ids.length, "object")) : "with no nets"));
       return;
     }
     if (host.project() !== p || guard && !guard()) return;
@@ -471,7 +471,7 @@ globalThis.WafflePalette = (() => {
       focus:t.type !== "net", activateOccurrence:!!guard, current:() => host.project() === p && (guard?.() ?? true),
       order:["highlight", "select", "zoom", "focus"],
       status(hit) {
-        host.info(t.type === "net" ? "Net " + hit.net + (hit.ids.length ? " · " + hit.ids.length + " objects" : "") :
+        host.info(t.type === "net" ? "Net " + hit.net + (hit.ids.length ? " · " + WaffleI18n.plural(hit.ids.length, "object") : "") :
           hit.label + (t.pad != null ? "." + t.pad : "") + " on " + doc.name);
       }});
   }

@@ -154,7 +154,7 @@
           : {mode:spec.kind === "read" ? "read" : "plan"};
         B.run(id, {}, options).then(
           r => host?.info(B.failure(r.result)?.message ??
-            spec.title + (r.changes != null ? " · " + r.changes + " changes" : " · Ready")),
+            spec.title + (r.changes != null ? " · " + WaffleI18n.plural(r.changes, "change") : " · Ready")),
           error => host?.info(error.message));
       }}));
     }

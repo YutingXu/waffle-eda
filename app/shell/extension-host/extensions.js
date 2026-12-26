@@ -1634,7 +1634,7 @@ globalThis.WaffleExtensions = (() => {
             if (act) { tr.tabIndex = 0; tr.classList.add("is-action"); tr.onclick = act; tr.onkeydown = ev => { if (ev.key === "Enter") act(); }; }
             t.tBodies[0].append(tr);
           }
-          wrap.append(t); if (wrap.dataset.truncated) wrap.append(mk("p", "… " + wrap.dataset.truncated + " more rows not shown", "ext-text is-muted")); frag.append(wrap); break;
+          wrap.append(t); if (wrap.dataset.truncated) wrap.append(mk("p", "… " + wrap.dataset.truncated + (+wrap.dataset.truncated === 1 ? " more row" : " more rows") + " not shown", "ext-text is-muted")); frag.append(wrap); break;
         }
         case "form": {
           const form = mk("form", null, "ext-form"), inputs = [];
@@ -1927,7 +1927,7 @@ globalThis.WaffleExtensions = (() => {
       ...(typeof m.objectId === "string" && m.objectId ? {objectId: m.objectId} : {}),
       ...(Array.isArray(m.point) && m.point.length === 2 && m.point.every(Number.isFinite) ? {point: [m.point[0], m.point[1]]} : {})
     }));
-    if (list.length > MAX_REPORT) rows.push({class: "Info", source, document: docName, text: "… " + (list.length - MAX_REPORT) + " more messages were not shown."});
+    if (list.length > MAX_REPORT) rows.push({class: "Info", source, document: docName, text: "… " + (list.length - MAX_REPORT) + (list.length - MAX_REPORT === 1 ? " more message was" : " more messages were") + " not shown."});
     const ctx = {currentProject: () => host?.project(), info: t => host?.info?.(t), select: id => host?.locate?.(id), exportFile: host?.exportFile};
     const show = M => { M.update(group, rows); M.open(ctx); };
     if (globalThis.WaffleMessages) show(WaffleMessages);

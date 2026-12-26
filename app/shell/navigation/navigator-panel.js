@@ -294,7 +294,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       workerActiveId = view.activeId;
       workerFirstMatch = view.firstMatch;
       displayRows(next, count, keepActive, view.active ?? (keepActive ? 0 : -1));
-      if (opening) host.info("Navigator: " + view.components + " components, " + view.nets + " nets");
+      if (opening) host.info("Navigator: " + view.components + (view.components === 1 ? " component" : " components") + ", " + view.nets + (view.nets === 1 ? " net" : " nets"));
       if (!projectLoad && !viewRequest) runPendingProbe();
     }).catch(error => {
       if (viewRequest !== controller) return;
@@ -472,7 +472,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         host.setHighlight(row.name, members);
         activateInstance(doc, member?.instance, row.name);
         counterpart(doc.id, {kind:"net", net:row.name, docId:doc.id}, members, hierarchy);
-        host.info("Navigator: net " + row.name + " · " + row.compiled.pins.length + " pins");
+        host.info("Navigator: net " + row.name + " · " + row.compiled.pins.length + (row.compiled.pins.length === 1 ? " pin" : " pins"));
       });
       return;
     }
@@ -577,7 +577,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         if (!ids.length && !subs.length) continue;
         Q?.applyIds(d.id, m.select ? ids : [], subs, {...m, highlight:!m.mask});
         if (r.type === "net") counterpart(d.id, {kind:"net", net:name, docId:d.id}, null, hierarchy);
-        host.info("Navigator: " + (r.type === "bus" ? "bus " : "net ") + name + " · " + (r.pins?.length || 0) + " pins");
+        host.info("Navigator: " + (r.type === "bus" ? "bus " : "net ") + name + " · " + (r.pins?.length || 0) + (r.pins?.length === 1 ? " pin" : " pins"));
         return;
       }
       host.info("Net " + name + " has no objects to show.");
@@ -684,7 +684,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     globalThis.WaffleNavCommon?.setChecked("navigator-panel", on);
     if (on) {
       if (usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "")) {dirty = true; refreshWorker(true, true);}
-      else {compute(); refresh(); host.info("Navigator: " + (current.parts.length) + " components, " + current.nets.length + " nets");}
+      else {compute(); refresh(); host.info("Navigator: " + (current.parts.length) + (current.parts.length === 1 ? " component" : " components") + ", " + current.nets.length + (current.nets.length === 1 ? " net" : " nets"));}
       if (!host.focusMoved()) ui.scroller.focus({preventScroll:true});
     }
     else {unfilteredRows = null; host.canvas()?.focus();}

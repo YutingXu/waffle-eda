@@ -149,7 +149,7 @@ globalThis.WaffleImportReports = (() => {
       content.append(warnings);
     }
     if (totals.notApplicable) {
-      const quietNote = node("p", totals.notApplicable + " source records have no meaning in Waffle, such as Altium identifiers and containers. They are not losses; the original file keeps them.");
+      const quietNote = node("p", WaffleI18n.plural(totals.notApplicable, "source record has no meaning in Waffle, such as an Altium identifier or container. It is not a loss; the original file keeps it.", "source records have no meaning in Waffle, such as Altium identifiers and containers. They are not losses; the original file keeps them."));
       quietNote.className = "import-report-inapplicable"; content.append(quietNote);
     }
     if (report.notes?.length) {
@@ -377,8 +377,8 @@ globalThis.WaffleImportReports = (() => {
       if (key && Object.hasOwn(plan.appearance.items, key)) items[item.id] = plan.appearance.items[key];
     }
     ctx.edit(() => {doc.schRestored = {...plan.appearance, items};}, undefined, [{doc, items:[], fields:["schRestored"]}]);
-    ctx.info("Restored sheet appearance · " + plan.matched + " matched objects" +
-      (plan.custom ? " · " + plan.custom + " custom symbol placements kept" : ""));
+    ctx.info("Restored sheet appearance · " + WaffleI18n.plural(plan.matched, "matched object") +
+      (plan.custom ? " · " + WaffleI18n.plural(plan.custom, "custom symbol placement") + " kept" : ""));
   }
   async function bindSource(project, doc, binding) {
     const entry = recent(doc.id), current = WaffleProjectSession.capture(host, {revision:true});
@@ -475,7 +475,7 @@ globalThis.WaffleImportReports = (() => {
   function ruleSection(board,rules){
     const text=(tag,value)=>{const element=document.createElement(tag);element.textContent=value;return element;};
     const section=document.createElement("details");
-    section.append(text("summary",board.name+" · "+board.sourceRules.length+" Altium design rules"));
+    section.append(text("summary",board.name+" · "+WaffleI18n.plural(board.sourceRules.length, "Altium design rule")));
     const populate=()=>{
       if(!section.open||section.childElementCount>1)return;
       if(!rules){WaffleLazy.need("WaffleAltiumRuleConversion").then(r=>{rules=r;populate();});return;}

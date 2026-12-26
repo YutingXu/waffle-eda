@@ -606,7 +606,7 @@ globalThis.WaffleCrossProbe = (() => {
       }
       if (probeTarget.parts) { // several parts: every one that is in that document
         const to = p.documents.find(d => d.id === res.docId), ids = mirror(p, host.defs(), fromId, probeTarget.parts, res.docId, hierarchy), found = new Set(ids);
-        Object.assign(res, {ids, label:ids.length + " components", box:to.items.filter(i => found.has(i.id)).reduce((box, i) => C.union(box, C.itemBox(to, host.defs(), i)), null)});
+        Object.assign(res, {ids, label:ids.length + (ids.length === 1 ? " component" : " components"), box:to.items.filter(i => found.has(i.id)).reduce((box, i) => C.union(box, C.itemBox(to, host.defs(), i)), null)});
       }
       return go(res, keyboard, compiledHighlightScope(p, host.defs(), res.net, hierarchy));
     };

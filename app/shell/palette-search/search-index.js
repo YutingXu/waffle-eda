@@ -834,7 +834,7 @@ globalThis.WaffleSearchIndex = (() => {
         let classes = {};
         try {classes = WaffleRules.netClasses(d, {project}) || {};} catch { /* no rules */ }
         for (const [name, members] of Object.entries(classes)) {
-          const key = "ncls:" + d.id + SEP + name, detail = "Net class · " + members.length + " nets · " + d.name;
+          const key = "ncls:" + d.id + SEP + name, detail = "Net class · " + members.length + (members.length === 1 ? " net" : " nets") + " · " + d.name;
           classKeys.add(key);
           const old = ix.get(key), oldNets = old?.target?.nets;
           if (old?.detail === detail && oldNets?.length === members.length && oldNets.every((net, i) => net === members[i])) continue;
