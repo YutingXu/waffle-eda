@@ -247,7 +247,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     for (const {outline, cutouts} of rings) for (const r of [outline, ...cutouts])
       for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; edges.push([[r[i],r[i+1]],[r[j],r[j+1]]]); }
     const spatial = globalThis.WaffleSpatial, edgeIndex = spatial.create(edges, Waffle.bounds);
-    const kept = [], seenHole = new Set(), hc = 2.5;
+    const kept = [], omitted = [], seenHole = new Set(), hc = 2.5;
     // Keep first-admitted holes in the same coarse neighbourhood as the shell check.
     const admitted = spatial.create([], ({x,y}) => {
       const a = Math.floor(x/hc), b = Math.floor(y/hc);
@@ -530,6 +530,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Geometry model
   const parsedAssets = new Map();
   let cachedBytes = 0;
+  const unreadModel = (e, generated) => "A component model could not be read (" + e.message + "); " + (generated ? "a generated body was used." : "the component was omitted.");
   function bodyModel(asset, remaining) {
     // Undo/reopen can replace the metadata object; immutable source content is
     // the identity. A catalogue GUID alone can be reused for different geometry.
@@ -748,7 +749,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
         const ownM3 = dispItem.model3d;
         const m3 = globalThis.Waffle.pcbMirror.modelOn(dispItem, def, defM3, defs);
-        let text = null, asset = null, decoded = null;
+        const generatedBody = () => {
+          const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
+          const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);
+          if (!b) return null;
+          const h = paramHeight(dispItem, mDef) ?? heightRule?.("componentHeight",{component:i.ref,layer:i.layer||"Top",at:[i.x,i.y]})?.preferred ?? packageHeight(dispItem, mDef);
+          const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
+          return {...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
+            body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from};
+        };
+        let text = null, asset = null, decoded = null, unread = false;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
           text = typeof m3.stepText === "string" ? m3.stepText : typeof project.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText : null;
@@ -757,35 +767,31 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             asset = canonicalAsset(m3, ownM3?.model && !sameDefModel ? doc.id : mDef.id);
             // A saved native model with non-UTF-8 bytes is hydrated as zlib.
             if (asset && !o.deferBodyModels) {
-              decoded = readBodyAsset(asset, e => "A component model could not be read (" + e.message + "); a generated body was used.");
+              decoded = readBodyAsset(asset, e => unreadModel(e, o.generated !== false));
               if (decoded) text = decoded.text;
-              else asset = null;
+              else { asset = null; unread = true; }
             }
           }
           if (!text && !asset && m3.file && typeof o.resolveModel === "function") { try { text = o.resolveModel(m3, mDef, dispItem) || null; } catch { text = null; } }
-          if (!text && !asset) note("Some component models could not be loaded; generated bodies were used instead.");
+          if (!text && !asset && !unread) note("Some component models could not be loaded; generated bodies were used instead.");
           if (m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9)) note("Component model scale is not supported by STEP placement and was ignored.");
         }
         if ((text || asset) && i.mirror === true) note("Component models of mirrored parts are placed at their mirrored position without mirroring the model.");
         if (text || asset) {
           let m = decoded?.data || models.get(text);
-          if (text && m === undefined) { try { m = readModel(text); } catch (e) { m = null; note("A component model could not be read (" + e.message + "); a generated body was used."); } models.set(text, m); }
+          if (text && m === undefined) { try { m = readModel(text); } catch (e) { m = null; note(unreadModel(e, o.generated !== false)); } models.set(text, m); }
           if (m || asset) {
             const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || m3.flip !== "y" ? ref : [-ref[0], -ref[1], 0];
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
             parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-              model: {text, data: m, placement: inner, ...(asset && {asset})}, body: null});
+              model: {text, data: m, placement: inner, ...(asset && {asset})}, body: null,
+              ...(asset && o.deferBodyModels && {instead: o.generated === false ? null : generatedBody()})});
             continue;
           }
         }
         if (o.generated === false) continue;
-        const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
-        const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);
-        if (!b) { note("Components without pads or a body outline were omitted."); continue; }
-        const h = paramHeight(dispItem, mDef) ?? heightRule?.("componentHeight",{component:i.ref,layer:i.layer||"Top",at:[i.x,i.y]})?.preferred ?? packageHeight(dispItem, mDef);
-        const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
-        parts.push({...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-          body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from});
+        const body = generatedBody();
+        if (body) parts.push(body); else note("Components without pads or a body outline were omitted.");
       }
     }
 
@@ -1030,7 +1036,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     board.folded = {t, bends: active.length, step: stepDeg, solids: bodies.length};
     // Components: the fold at the part origin.
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    for (const p of parts) {
+    for (const p of parts.flatMap(p => p.instead ? [p, p.instead] : [p])) {
       const item = byId.get(p.id);
       if (!item) continue;
       const fold = F.matrixAt(P, [item.x, item.y], t, states);
@@ -1585,12 +1591,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           bytes += text.length;
           parsed.set(key, {text, data: readModel(text)});
           if (opts.format === "glb") meshes.set(key, core.tessellate(text));
-        } catch (e) { parsed.set(key, null); m.notes.push("STEP body " + (a.file || a.id) + " was omitted. " + e.message); }
+        } catch (e) { parsed.set(key, {error: e}); }
       }
-      if (parsed.get(key)) Object.assign(p.model, parsed.get(key));
+      const {error, ...read} = parsed.get(key);
+      if (!error) { Object.assign(p.model, read); continue; }
+      // The generated body model() made for this case takes the place of a part's own model; a body record has none.
+      const why = "instead" in p ? unreadModel(error, !!p.instead) : "STEP body " + (a.file || a.id) + " was omitted: " + error.message;
+      if (!m.notes.includes(why)) m.notes.push(why);
     }
     if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
-    m.parts = m.parts.filter(p => !p.model?.asset || p.model.data);
+    m.parts = m.parts.flatMap(p => !p.model?.asset || p.model.data ? [p] : p.instead ? [p.instead] : []);
     return buildModel(m, {...opts, modelMesh: a => meshes.get(a?.zlib || a?.stepText)});
   }
   async function buildAsync(project, doc, opts = {}, signal) {
