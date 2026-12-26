@@ -10,8 +10,8 @@
    "why": "Segments of a contour and the region they bound, not rows."
   },
   "kernel/geometry/land-contours.js": {
-   "count": 2,
-   "why": "A pad's outline as computed, not its row."
+   "count": 3,
+   "why": "A pad's outline as computed, and a definition's pad (joinedShapes), not a board's row."
   },
   "kernel/geometry/mask-openings.js": {
    "count": 1,
@@ -141,6 +141,14 @@
    "count": 12,
    "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
   },
+  "packages/fab-outputs/fab-presets.js": {
+   "count": 8,
+   "why": "Preset data, its limits and hashes, the board's stackup record and the rule book, not rows."
+  },
+  "packages/fab-outputs/fab-profiles.js": {
+   "count": 4,
+   "why": "Profile records and the rule book, not rows."
+  },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 2,
    "why": "Rotation rules, and the parts an export places, which the page makes. The worker places none."
@@ -190,8 +198,8 @@
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
-   "count": 4,
-   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText), which takes plain(item)."
+   "count": 5,
+   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText, twice), which takes plain(item)."
   },
   "packages/pcb-editing/via-fence.js": {
    "count": 4,
@@ -242,8 +250,8 @@
    "why": "A via's display copy and stack mode edits, and stackup rows. The workers ask for neither."
   },
   "packages/pdn/pdn.js": {
-   "count": 2,
-   "why": "Parameter tables and current vectors, not rows."
+   "count": 4,
+   "why": "Parameter tables and current vectors, and solver jobs compared by value; not rows."
   },
   "packages/query/design-query-context.js": {
    "count": 2,
@@ -276,6 +284,10 @@
   "packages/schematic-authoring/multichannel.js": {
    "count": 4,
    "why": "Channel updates of the page's own rows."
+  },
+  "packages/schematic-authoring/sch-appearance.js": {
+   "count": 6,
+   "why": "A size's text, a parameter table, the paints of schematic objects, and displayItem()'s view of one; sheets stay plain. For a board, the workers ask only how a text's backslashes read (negation, singleNegation)."
   },
   "packages/schematic-authoring/sch-objects.js": {
    "count": 7,

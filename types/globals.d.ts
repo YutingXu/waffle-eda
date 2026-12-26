@@ -21,7 +21,7 @@ type WaffleGen<K extends string> = K extends keyof WaffleGenerated ? WaffleGener
 // ------------------------------------------------------------------ native host (native/bridge.js)
 
 /** A File the host picked; library files picked for reloading carry their canonical path. */
-type HostFile = File & {path?: string};
+type HostFile = File & {path?: string; folderProject?: {grant: string; draftScope?: string}};
 /**
  * window.WaffleHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
  * frozen. In a browser it is undefined: always test `globalThis.WaffleHost` (or `?.`) first.
@@ -90,6 +90,8 @@ interface WaffleHostAPI {
   startRecoverySession(session: string): void;
   recentFiles(): unknown[];
   refreshRecentFiles(): Promise<unknown[]>;
+  linkRecentProjects(projectId: string): Promise<{name: string; path: string}[]>;
+  folderClose(o: {grant: string}): Promise<unknown>;
   openRecent(entry: {path: string} | string, options?: {activate?: boolean}): Promise<HostFile[]>;
   readFile(path: string): Promise<HostFile>;
   /** run:external (app/external-tools.js): programs the user chose; the host keeps the paths. */
@@ -1138,8 +1140,8 @@ declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
 declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
 declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
 declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
-declare var WaffleReleaseWorker: WaffleGen<"WaffleReleaseWorker">; // app/release-worker.js
-declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: string])[]; // app/release-worker-modules.js
+declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
+declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js

@@ -13,7 +13,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const oracle = require("../support/pour-oracle.cjs");
 const {appFile} = require("../support/app-source-paths.cjs"), {thread, refillSource} = require("../support/packed-mirror.cjs");
 const option = name => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null, only = option("--only"), against = option("--against");
-for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "live-pour-client", "diagnostics", "stackup", "rigid-flex", "drc-worker-source"]) require(appFile(f + ".js"));
+for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "live-pour-client", "diagnostics", "stackup", "rigid-flex", "sch-appearance", "drc-worker-source"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
 const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, SOURCE = WaffleDRCWorkerSource;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];

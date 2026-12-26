@@ -137,7 +137,7 @@ LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
 RELEASE = "app/shell/project-io-staging/release.js"
 PORTABLE_PROJECTION = r"\b(?:inflate|portableModels|portableSource)\s*\(|\bmirrorSig\b"
 ADAPTER_SCOPES = {
-    ("PF02", RELEASE): ("generate", "release"),
+    ("PF02", RELEASE): ("previewAsync", "releaseAsync"),
     ("LA02", LIBRARY_PANEL_UI): ("openLibraryFile", "reloadLibraryFile"),
     ("LA03", LIBRARY_PANEL): ("libraryFile", "saveToLibrary"),
     ("LA03", "app/packages/library/library-sources.js"): ("saveReviewed",),
@@ -164,8 +164,8 @@ ADAPTERS = {
     "PF01": adapter_sites("createPreparation(",
         r"\b(?:ctx|scope)\.(?:writers|panelPreparation)\b|\bscope\.(?:boards|panel)\b|\bmodelWithoutIsolatedLands\b|\.\s*(?:analyse|prepare)\(\s*(?:ctx\.)?project\b",
         "app/shell/project-io-staging/output-jobs.js app/packages/translator-worker/translator-manufacturing.js"),
-    "PF02": adapter_sites("captureRun(",
-        r"\b(?:currentDesign|interceptor|workerFor)\s*\(|\bJ\(\)\.(?:runAsync|settle)\s*(?:\?\.)?\(",
+    "PF02": adapter_sites("settled(",
+        r"\bJ\(\)\.(?:run|settle)\s*(?:\?\.)?\(|\bWaffleProjectSession\.capture\(",
         RELEASE),
     "LA03": {
         **adapter_sites("portableDefinition(", PORTABLE_PROJECTION, LIBRARY_PANEL),
@@ -1473,8 +1473,8 @@ def controls():
             ("ED06", paths + unannounced), ("ED06", paths + unannounced.replace("refresh()", "UNDO.unchanged()")),
             ("ED05", "function applyChange(o){navEmit('change',o);}"), ("ED05", ANNOUNCER + ANNOUNCER))):
         raise SystemExit("single-owner ED05/ED06 project switch control failed")
-    preview = "function generate() { return captureRun(p, o, settings, s => s.run(set)); }"
-    package = "function release() { return captureRun(p, o, settings, s => s.run(set)); }"
+    preview = "function previewAsync() { const {set} = settled(p, o); return opts.make(set); }"
+    package = "function releaseAsync() { const {set} = settled(p, o); return opts.pack(set); }"
     restored = preview.replace("return", "J().settle?.(p, set, o); return")
     if list(finds("PF02", RELEASE, preview + package)) or not list(finds("PF02", RELEASE, restored + package)):
         raise SystemExit("single-owner PF02 release lifecycle control failed")

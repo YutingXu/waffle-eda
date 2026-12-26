@@ -119,6 +119,24 @@ for (let at = 0; at < 3; at++) {
   ended();
 }
 
+{ // progress of a request that starts again shows nothing until it is past what was shown
+  const a = J.start("sum", [1, 2]), r = a.request.id, shown = done => J.progress(a.id, r, {done})?.progress.detail.done;
+  assert.deepEqual([shown(1), shown(5), shown(3)], [1, 5, 3], "a solver may count in rounds");
+  assert.equal(shown(5), 5); J.lost(a.id, r, "gone");
+  assert.deepEqual([shown(1), shown(4), shown(5), shown(6)], [undefined, undefined, 5, 6]);
+  assert.deepEqual(J.progress(a.id, r, {phase: "mesh"}).progress.detail, {phase: "mesh"}, "what is not counted is shown");
+  const b = J.answer(a.id, r, {value: 1});
+  J.lost(b.id, b.request.id, "gone");
+  assert.equal(J.progress(b.id, b.request.id, {done: 1}).progress.detail.done, 1, "the next request counts from the start");
+  J.cancel(b.id);
+  ended();
+}
+
+{ // a worker that cannot be told what the job reads ends the job; its body is not asked
+  const a = J.start("sum", [1, 2]), act = J.fail(a.id, Error("No room."));
+  assert.deepEqual([act.do, act.state, act.error.message, J.fail(a.id, Error("again"))], ["end", "failed", "No room.", null]); ended();
+}
+
 // ---- One run per key -------------------------------------------------------------------------
 {
   const a = J.start("sum", [1], {key: "panel"}), other = J.start("sum", [1], {key: "other"}), free = J.start("sum", [1]);

@@ -53,9 +53,7 @@
 //
 // run(project, jobSetNameOrDefinition, {date, revision, files}) is DOM-free and
 // synchronous: -> {files: [{name, data}], report}. `files` false leaves data
-// out (report only). runAsync() is the same with progress callbacks, support for
-// asynchronous outputs (PDF), cancellation (opts.signal) and opts.intercept, a hook
-// release.js uses to serve an output from its cache or a worker.
+// out (report only). session() makes one output at a time, for those that only a page can make (PDF).
 if (!globalThis.WaffleSHA256) {
   if (typeof importScripts === "function") importScripts("../../shared/encoding-crypto/sha256.js");
   else if (typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
@@ -64,7 +62,6 @@ globalThis.WaffleOutputJobs = (() => {
   const VERSION = 2, MAX_SETS = 100, MAX_OUTPUTS = 64;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
-  const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
   // Plain English, not WaffleI18n.plural: summaries go into the README and reports, and release-preview.js reads their numbers.
   const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
@@ -390,7 +387,6 @@ globalThis.WaffleOutputJobs = (() => {
   }
   const utf8 = s => globalThis.WaffleZip?.utf8 ? WaffleZip.utf8(s) : new TextEncoder().encode(s);
   const bytesOf = d => d instanceof Uint8Array ? d : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : utf8(String(d ?? ""));
-  const copyData = data => str(data) ? data : new Uint8Array(bytesOf(data));
 
   function sha256(input) {
     const data = bytesOf(input);
@@ -924,6 +920,8 @@ globalThis.WaffleOutputJobs = (() => {
     const gen = GEN[out.kind];
     if (!gen) return {skip: "Unknown output kind " + out.kind + " (from a newer Waffle?)."};
     if (BOARD_KINDS.has(out.kind) && !run.ctx.board) return {skip: "The project has no PCB layout."};
+    const made = run.made?.(out, run.set);
+    if (made) return {res: made};
     const ctx = out.kind==="odb" ? run.ctx : variantContext(run.ctx,out.options||{});
     return {res:ctx.translate ? translatedOutput(ctx, out, ctx.translate) : gen(ctx, out.options || {})};
   }
@@ -968,16 +966,29 @@ globalThis.WaffleOutputJobs = (() => {
     report.ms = Math.round(Date.now() - started);
     return {files: opts.files === false ? files.map(f => ({name: f.name})) : files, report, ...(run.boms ? {boms: run.boms} : {})};
   }
+  function make(r, step) {
+    const t0 = Date.now(), ms = () => Date.now() - t0;
+    let p;
+    try { p = produce(r, step); } catch (e) { return settleStep(r, step, null, ms(), e); }
+    if (p.skip) return skip(r, step, p.skip);
+    if (p.readme) return settleStep(r, step, manifest(r, step.out), ms());
+    if (p.res.pending) { p.res.pending.catch(() => {}); return settleStep(r, step, null, ms(), Error("This output runs asynchronously; only the editor can make it.")); }
+    return settleStep(r, step, p.res, ms());
+  }
+  // opts.made(out, set): the result, or the thrown error, of an output made before the run (a PDF, which the page
+  // draws); undefined for every other. opts.tell({index, total, label, id}): before each output
+  // that is on. opts.each({..., row, files}): after it, with its line of the report and its files.
   function run(project, ref, opts = {}) {
     const started = Date.now(), r = begin(project, ref, opts);
+    r.made = opts.made;
+    const total = r.steps.filter(s => s.out.enabled).length;
+    let index = 0;
     for (const step of r.steps) {
-      const t0 = Date.now();
-      let p;
-      try { p = produce(r, step); } catch (e) { settleStep(r, step, null, Date.now() - t0, e); continue; }
-      if (p.skip) skip(r, step, p.skip);
-      else if (p.readme) settleStep(r, step, manifest(r, step.out), Date.now() - t0);
-      else if (p.res.pending) { p.res.pending.catch(() => {}); settleStep(r, step, null, Date.now() - t0, Error("This output runs asynchronously; use runAsync (the editor does).")); }
-      else settleStep(r, step, p.res, Date.now() - t0);
+      if (!step.out.enabled) { make(r, step); continue; }   // only its line in the report
+      const id = step.out.id, at = {index: index++, total, label: step.label, id};
+      opts.tell?.(at);
+      const row = make(r, step);
+      opts.each?.({...at, row, files: r.entries.filter(e => e.output === id).map(e => ({name: e.path, data: e.data}))});
     }
     return finish(r, opts, started);
   }
@@ -988,63 +999,27 @@ globalThis.WaffleOutputJobs = (() => {
   // it resolves at once and the fabrication analysis fills out-of-date pours on a copy, so no output
   // ever plots stale copper or leaves it out. A cancel (opts.signal) during the fill rejects with an
   // AbortError: no file has been made. progress({phase: "pours", done, total}).
+  // A job without copper, and the checks (opts.dueOnly), wait for a refill that is due or running all the same, since the
+  // background worker reads the design; they start no Repour All.
   async function settle(project, ref, opts = {}, progress) {
     const P = globalThis.WafflePolygonPour;
     if (!P?.settle) return null;
     const set = resolve(project, ref, opts);
-    if (!set.outputs.some(o => o.enabled && COPPER_KINDS.has(o.kind) && (o.kind !== "odb" || odbAvailable(opts)))) return null;
+    const plots = set.outputs.some(o => o.enabled && COPPER_KINDS.has(o.kind) && (o.kind !== "odb" || odbAvailable(opts)));
     const {sourceBoards} = selection(project, set, opts);
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     let result = null;
     for (const board of sourceBoards) {
-      result = await P.settle(board, defs, {project, signal: opts.signal,
+      result = await P.settle(board, defs, {project, signal: opts.signal, dueOnly: !plots || !!opts.dueOnly, landing: opts.landing,
         onProgress: p => progress?.({phase: "pours", done: p.done, total: p.total, label: "Copper pours"})});
     }
     return result;
   }
-  async function runAsync(project, ref, opts = {}, progress) {
-    if (opts.settle !== false) await settle(project, ref, opts, progress);
-    const set = resolve(project, ref, opts);
-    if (!opts.signal?.aborted && !opts.calculationSnapshot && set.outputs.some(o => o.enabled !== false && o.kind === "erc")) {
-      const calculationSnapshot = await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
-      if (calculationSnapshot) opts = {...opts, calculationSnapshot};
-    }
-    const started = Date.now(), r = begin(project, set, {...opts, preparePDF:true}), total = r.steps.length;
-    for (let i = 0; i < total; i++) {
-      const step = r.steps[i], t0 = Date.now();
-      progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "start"});
-      await new Promise(resolve => setTimeout(resolve, 0));
-      let row;
-      try {
-        if (opts.signal?.aborted) { row = skip(r, step, "Cancelled."); progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "done", row, files: []}); continue; }
-        const p = opts.intercept && step.out.enabled && step.out.kind !== "readme" && GEN[step.out.kind] && !(r.report.failed.length && r.set.stopOnFailure) && !(BOARD_KINDS.has(step.out.kind) && !r.ctx.board)
-          && (step.out.kind!=="odb"||r.ctx.odbEnabled)
-          ? await opts.intercept(step.out,r.ctx,()=>produce(r,step),step.out.kind==="odb"?r.ctx:variantContext(r.ctx,step.out.options||{})) : produce(r,step);
-        if (p.skip) row = skip(r, step, p.skip);
-        else if (p.readme) row = settleStep(r, step, manifest(r, step.out), Date.now() - t0);
-        else { row = settleStep(r, step, p.res.pending ? await p.res.pending : p.res, Date.now() - t0); if (p.cached) row.cached = true; }
-      } catch (e) { row = settleStep(r, step, null, Date.now() - t0, e); }
-      progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "done", row: Waffle.clone(row),
-        files: r.entries.filter(e => e.output === step.out.id).map(e => ({name: e.path, data: copyData(e.data)}))});
-    }
-    if (opts.signal?.aborted) r.report.ok = false;
-    return finish(r, opts, started);
-  }
-  function measuredBuild(opts, work) {
+  function measuredBuild(work) {
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
-    if (!timing) return work();
-    const complete = result => {
-      timing.end(opts?.signal?.aborted ? "cancelled" : result.report.ok ? "completed" : "failed");
-      return result;
-    };
-    const failed = error => {
-      timing.end(opts?.signal?.aborted || error?.name === "AbortError" ? "cancelled" : "failed");
-      throw error;
-    };
-    try {
-      const result = work();
-      return result?.then ? result.then(complete, failed) : complete(result);
-    } catch (error) { return failed(error); }
+    let outcome = "failed";
+    try { const result = work(); if (result.report.ok) outcome = "completed"; return result; }
+    finally { timing?.end(outcome); }
   }
   function outputTranslator(out) {
     const id = GEN[out.kind]?.translator;
@@ -1091,9 +1066,7 @@ globalThis.WaffleOutputJobs = (() => {
 
   // ---------------------------------------------------------------- Release page
   // File › Release… (the "output-jobs" action) opens the Release page (release-ui.js), which
-  // loads with release.js and release-preview.js on first use. Registered here so the eager
-  // index.html stays the same size.
-  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool", "WaffleUIKit"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
+  // loads with release.js and release-preview.js on first use (lazy.js).
   async function open(ctx, options) {
     const UI = globalThis.WaffleReleaseUI || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleReleaseUI") : null);
     if (ctx?.isCurrent?.() === false) return null;
@@ -1101,9 +1074,8 @@ globalThis.WaffleOutputJobs = (() => {
     return UI.open(ctx, options);
   }
 
-  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, copyData, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
+  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
-    run:(project,ref,opts={})=>measuredBuild(opts,()=>run(project,ref,opts)),
-    runAsync:(project,ref,opts={},progress)=>measuredBuild(opts,()=>runAsync(project,ref,opts,progress)),
+    run:(project,ref,opts={})=>measuredBuild(()=>run(project,ref,opts)),
     selection, revisionOf, releaseBOMs, bomSnapshot, drcReportLimit, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});
 })();

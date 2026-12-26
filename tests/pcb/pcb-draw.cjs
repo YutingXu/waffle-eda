@@ -63,8 +63,13 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.deepEqual(D.keepoutViolations(d, defs).map(v => v.id), [stack.id]);
   d.items = [stack, {...keeper, layer:"Top"}];
   assert.equal(D.keepoutViolations(d, defs).length, 0);
-  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
+  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:6.2}];
   assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, [], "a selectable hole outline cannot short a routed net");
+  // The plated wall of its drill can, and that of an unplated one cannot.
+  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
+  assert.equal(WaffleConnectivity.inspect(d, defs).shorts.length, 1);
+  d.items = [{...hole, net:"A", w:4, h:4, plated:false}, {...land, net:"B", x:5.5}];
+  assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, []);
 }
 
 // ---------------------------------------------------------------- arcs
@@ -174,8 +179,8 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
 // where the canvas draws it (the tool's netUnder reads the drawn footprint).
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  const saved = {window: globalThis.window, document: globalThis.document, DU: globalThis.WafflePCBDrawUI}, listeners = {};
-  globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
+  const saved = {window: globalThis.window, document: globalThis.document, DU: globalThis.WafflePCBDrawUI};
+  globalThis.window = {addEventListener() {}};
   globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
   const file = appFile("pcb-draw-ui.js");
   delete require.cache[require.resolve(file)]; require(file);
@@ -185,14 +190,13 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   const part = {id: "u1", kind: "part", def: "alt", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {"1": "VCC"}};
   const d = {...A.sheet("pcb", "Net under"), items: [part]};
   const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
-  let tool = "select";
+  let tool = "select", live = null;
   const host = {doc: () => d, project: () => ({documents: [d], library: [...defs.values()]}), defs: () => defs, selection: () => [], currentId: () => d.id,
     activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
     pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info() {}, redraw() {}, inspect() {}, canvas: () => canvas, hitAt: () => part,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
-    edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
-  const ev = (x, y) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}});
-  const clickAt = (x, y) => { for (const t of ["pointerdown", "pointerup"]) for (const fn of listeners[t] || []) fn(ev(x, y)); };
+    edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { live = t; }};
+  const clickAt = (x, y) => assert.ok(live.press([x, y], {pointerType: "mouse"}));
   try {
     RU.install(host);
     acts["pcb-fill"](); clickAt(5, 0); clickAt(7, 2);
@@ -599,10 +603,10 @@ require("../support/async-suite.cjs")(async () => {
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
     edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { if (t.tool) live = t; }};
   const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
-  const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
+  const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
-  const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
-  const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
+  const clickAt = (x, y) => assert.ok(live.press([x, y], ev(x, y)));
+  const drag = (a, b) => { clickAt(...a); assert.ok(live.drag); live.move(b); live.drop(b); };
   // The keys are the editor's: Escape ends the shape under way, then the tool, and a command goes to what the tool offers.
   const key = k => { if (k !== "Escape") live.commands[{Enter: "place-at-pointer", Delete: "delete"}[k]](); else if (live.live()) live.finish(); else tool = "select"; };
   try {
@@ -671,7 +675,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.notEqual(RF.regionAt(d, [25, 4], host.defs()).id, RF.regionAt(d, [25, 12], host.defs()).id, "the step, not a straight line, divides the board");
     acts["split-region"](); clickAt(70, 0); clickAt(70, 20); key("Enter"); assert.match(msgs.at(-1), /does not cross a board region/); assert.equal(tool, "pcb-draw"); key("Escape");
     acts["add-bend-line"](); clickAt(50, 0); clickAt(50, 20); assert.equal(d.stackup.bends.length, 1); assert.match(msgs.at(-1), /^Bend 1 added \(90°, inside radius 1 mm\)/); key("Escape");
-    acts["add-stiffener"](); for (const p of [[5, 5], [15, 5], [10, 15]]) clickAt(...p); fire("dblclick", ev(10, 15));
+    acts["add-stiffener"](); for (const p of [[5, 5], [15, 5], [10, 15]]) clickAt(...p); assert.ok(live.double([10, 15], ev(10, 15)));
     assert.deepEqual(d.stackup.stiffeners.map(s => [s.side, s.material, s.thickness, s.points.length]), [["Bottom", "FR-4", .2, 3]]); key("Escape");
     assert.equal(undo.length, 3 + 1, "each is one edit (the refused split is dropped by the editor)"); RF.setPlanning(false);
   } finally {

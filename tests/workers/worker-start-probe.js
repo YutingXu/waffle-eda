@@ -4,13 +4,12 @@
 //
 // atriumWorkerProbe() starts every worker the app has, the way the app starts it, and reports for
 // each whether it ran (a message came back from inside it), then makes a release of the sample
-// board with the output worker and returns the SHA-256 of every file, so the hosts can be compared
+// board in its worker and again on the page, and returns the SHA-256 of every file, so the hosts can be compared
 // byte for byte.
 //   {workers: {name: {supply, ok, state, ms, detail}}, release: {...}, errors: [...]}
 globalThis.atriumWorkerProbe = (() => {
   const L = () => globalThis.WaffleLazy, wait = ms => new Promise(r => setTimeout(r, ms));
-  // output-jobs.js registers the Release modules (release.js) when it loads.
-  const needRelease = async () => { await L().need("WaffleOutputJobs"); await L().need("WaffleReleaseUI"); };
+  const needRelease = () => L().need(["WaffleOutputJobs", "WaffleReleaseUI"]);
   const releaseDate = "2026-06-15T12:00:00Z";
   // Snapshot IDs come from the same revision seed on every host. Each probe gets its own copy
   // because output preparation may update the project it receives.
@@ -58,12 +57,6 @@ globalThis.atriumWorkerProbe = (() => {
   }
   const WORKERS = [
     // Script files next to the app (file URL before this fix).
-    ["release-worker.js", "file", async () => {
-      await needRelease();
-      const globals = ["WaffleFabPresets", "WaffleFabPresetsJLCPCB", "WaffleFabProfiles", "WaffleSHA256", "WaffleOutputJobs"];
-      const r = await answer(fileWorker("packages/fab-outputs/release-worker.js"), w => w.postMessage({type: "init", globals: [...globals].reverse()}));
-      return {...r, ok: r.ok && r.detail === JSON.stringify({type: "ready", globals})};
-    }],
     ["diff-worker.js", "file", async () => { await L().need("WaffleDiff"); return answer(fileWorker("packages/history-diff-merge/diff-worker.js"), w => w.postMessage({before: {documents: []}, after: {documents: []}, opts: {validate: false}})); }],
     ["design-worker.js", "file", async () => findInDesign(fileWorker("shell/loader-workers/design-worker.js"))],
     ["route-suggest-worker.js", "file", async () => { await L().need("WaffleRouteSuggest"); return answer(fileWorker("packages/pcb-routing/route-suggest-worker.js"), w => w.postMessage({type: "ping"}), 15000); }],
@@ -114,11 +107,6 @@ globalThis.atriumWorkerProbe = (() => {
       const t0 = performance.now(), r = await WaffleDiff.compareAsync(P, Q, {workerThreshold: 0});
       seen.stop();
       return {ok: !!r && seen.answered > 0, state: seen.answered ? "worker" : "main-thread slices", ms: Math.round(performance.now() - t0), detail: JSON.stringify(seen)};
-    }],
-    ["release generate (release.js client)", "client", async () => {
-      await needRelease();
-      const t0 = performance.now(), r = await WaffleRelease.generate(sample(), "Generic fab + assembly", {worker: true, date: releaseDate});
-      return {ok: r.stats.worker > 0, state: "worker " + r.stats.worker + ", page " + r.stats.page, ms: Math.round(performance.now() - t0), detail: JSON.stringify(r.stats)};
     }]
   ];
   // Counts Worker constructions and the ones that sent a message back (for the client checks).
@@ -133,11 +121,10 @@ globalThis.atriumWorkerProbe = (() => {
     globalThis.Worker.prototype = W.prototype;
     return {get made() { return s.made; }, get answered() { return s.answered; }, get errors() { return s.errors; }, stop() { globalThis.Worker = W; }, toJSON: () => ({...s})};
   }
-  // Use the same translator and release packager in the page lane. The legacy synchronous
-  // release entry point bypasses translator diagnostics, which are part of the package bytes.
+  // The page lane writes with the translators that the worker has.
   async function pageTranslator(jobs, fault) {
     L().register("WaffleTranslatorWorkerModules", {scripts: ["translator-worker-modules.js"]});
-    await L().need("WaffleTranslatorWorkerModules");
+    await L().need(["WaffleTranslatorWorkerModules", "WaffleTranslatorRegistry"]);
     L().register("WaffleTranslatorExports", {scripts: ["packages/translator-worker/translator-exports.js"]});
     L().register("WaffleTranslatorManufacturing", {scripts: ["packages/translator-worker/translator-manufacturing.js"]});
     const translators = new Set(jobs.flatMap(job => WaffleOutputJobs.translatorNeeds(job)));
@@ -145,33 +132,39 @@ globalThis.atriumWorkerProbe = (() => {
     const scripts = [...new Set(modules.flatMap(root => WaffleTranslatorWorkerModules[root]))];
     L().register("WaffleTranslators", {scripts: [...scripts, "packages/translator-worker/translators.js"], deps: ["WaffleTranslatorRegistry", "WaffleTranslatorProvenance"]});
     await L().need(["WaffleTranslators", "WaffleTranslatorExports", "WaffleTranslatorManufacturing"]);
-    return {exportSession() {
-      const translate = WaffleTranslators.exportSession();
-      return {
-        export(id, project, options) {
-          const result = translate(id, project, options);
-          if (fault === "release-artifact" && id === "fabrication" && options.include?.includes("gerber")) {
-            const copper = result.files.find(f => /\.GTL$/i.test(f.name) && typeof f.text === "string");
-            if (!copper) throw Error("The release fixture has no top copper Gerber to mutate.");
-            copper.text = "G04 worker-start byte comparison fault*\n" + copper.text;
-          }
-          return result;
-        },
-        close() {}
+    if (fault !== "release-artifact") return;
+    const T = globalThis.WaffleTranslators;
+    globalThis.WaffleTranslators = {...T, exportSession() {
+      const write = T.exportSession();
+      return (id, project, options) => {
+        const result = write(id, project, options);
+        if (id === "fabrication" && options.include?.includes("gerber")) {
+          const copper = result.files.find(f => /\.GTL$/i.test(f.name) && typeof f.text === "string");
+          if (!copper) throw Error("The release fixture has no top copper Gerber to mutate.");
+          copper.text = "G04 worker-start byte comparison fault*\n" + copper.text;
+        }
+        return result;
       };
     }};
   }
-  // A release of the sample board with the Release page's worker pool; hashes of every file.
-  async function release({name: job, ref, crossHost}, pageClient) {
-    const page = !!pageClient, project = sample(), K = WaffleOutputJobs.KINDS, set = WaffleOutputJobs.resolve(project, ref);
-    for (const o of set.outputs) if (K[o.kind]?.needs && !globalThis[K[o.kind].needs]) { try { await L().need(K[o.kind].needs); } catch { /* reported as skipped */ } }
+  // What a release asks of its worker, done on the page by the same functions (release-jobs.js).
+  const pageHost = host => ({...host, open({init}) {
+    let told = false;
+    const answer = (kind, input) => {
+      if (!told) { for (const part of init()) WaffleReleaseJobs.take(structuredClone(part)); told = true; }
+      return {value: WaffleReleaseJobs.compute(kind, structuredClone(input), () => {})};
+    };
+    return {run: (kind, input) => ({id: 0, done: Promise.resolve().then(() => answer(kind, input)), cancel() {}, subscribe() { return () => {}; }}), fresh() { told = false; }, close() {}};
+  }});
+  // A release of the sample board as File > Release makes it, in its worker or on the page; hashes of every file.
+  async function release({name: job, ref, crossHost}, page) {
+    const project = sample(), t0 = performance.now(), host = WaffleNavHost, jobHost = WaffleJobHost, seen = spy();
     const before = (globalThis.WaffleMessages?.messages?.() || []).length;
-    const pool = page ? null : WaffleRelease.workerPool(), t0 = performance.now();
-    const client = await L().need("WaffleTranslatorClient");
-    if (page) globalThis.WaffleTranslatorClient = pageClient;
+    globalThis.WaffleNavHost = {...host, project: () => project, folderProject: () => null};
+    if (page) globalThis.WaffleJobHost = pageHost(jobHost);
+    const session = WaffleReleaseSession.open();
     try {
-      const opts = {worker: pool || false, date: releaseDate, force: true, git: {available: false}, toolVersion: "probe"};
-      const r = await WaffleRelease.release(project, ref, opts);
+      const r = await session.release(project, ref, {date: releaseDate, force: true, git: {available: false}, toolVersion: "probe"}).done;
       const files = {}, kinds = {};
       for (const p of r.packages) {
         const kindOf = new Map(p.report.outputs.map(o => [o.id, o.kind]));
@@ -180,9 +173,8 @@ globalThis.atriumWorkerProbe = (() => {
       for (const f of r.files) files["package:" + f.name] = WaffleOutputJobs.sha256(f.data);
       const outputs = r.packages.flatMap(p => p.report.outputs.map(o => ({kind: o.kind, status: o.status, files: (o.files || []).length})));
       const messages = (globalThis.WaffleMessages?.messages?.() || []).slice(before).map(m => String(m.text || m.message || m.description || JSON.stringify(m)).slice(0, 200));
-      const stats = page ? {...r.stats, worker: 0, page: r.stats.worker + r.stats.page} : r.stats;
-      return {job, page, crossHost, ok: r.ok, design: r.record.designHash, stats, ms: Math.round(performance.now() - t0), outputs, files, kinds, messages};
-    } finally { globalThis.WaffleTranslatorClient = client; pool?.close(); }
+      return {job, page, crossHost, ok: r.ok, design: r.record.designHash, workers: seen.answered, ms: Math.round(performance.now() - t0), outputs, files, kinds, messages};
+    } finally { session.close(); seen.stop(); globalThis.WaffleNavHost = host; globalThis.WaffleJobHost = jobHost; }
   }
   return async function probe(opts = {}) {
     const errors = [];
@@ -193,6 +185,7 @@ globalThis.atriumWorkerProbe = (() => {
     for (const [name, kind, f] of WORKERS) {
       try { workers[name] = {supply: kind === "file" ? supplyOf() : kind, ...await f(opts)}; } catch (e) { workers[name] = {supply: kind, ok: false, state: "threw", detail: String(e?.message || e).slice(0, 200)}; }
     }
+    await needRelease();
     const releases = {};
     const project = sample(), board = project.documents.find(d => d.kind === "pcb");
     const jobs = (opts.jobs || ["Generic fab + assembly", "Everything"]).flatMap(name => {
@@ -205,7 +198,7 @@ globalThis.atriumWorkerProbe = (() => {
       const outputs = set.outputs.map(o => o.kind === "pdf" ? {...o, options: {...o.options, documents: [board.id]}} : o);
       return [full, {name: name + " (PCB PDF)", ref: {...set, outputs}, crossHost: true}];
     });
-    const local = await pageTranslator(jobs.map(job => WaffleOutputJobs.resolve(project, job.ref)), opts.fault);
+    await pageTranslator(jobs.map(job => WaffleOutputJobs.resolve(project, job.ref)), opts.fault);
     await L().need("WafflePCBNetLabels");
     // PDF uses the board and schematic renderers. Match the print scale of the two test hosts
     // so a Retina WKWebView and a headless Chrome window produce the same labels and layout.
@@ -213,8 +206,8 @@ globalThis.atriumWorkerProbe = (() => {
     Object.defineProperty(globalThis, "devicePixelRatio", {configurable: true, value: 1});
     try {
       for (const job of jobs) {
-        for (const [suffix, client] of [["", null], [" (page only)", local]]) {
-          try { releases[job.name + suffix] = await release(job, client); }
+        for (const [suffix, page] of [["", false], [" (page only)", true]]) {
+          try { releases[job.name + suffix] = await release(job, page); }
           catch (e) { releases[job.name + suffix] = {job: job.name, error: String(e?.stack || e).slice(0, 400)}; }
         }
       }

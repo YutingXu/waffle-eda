@@ -12,17 +12,17 @@
 //       DRC (with waivers), ERC, BOM completeness (missing MPNs warn), the variant check, unsaved and
 //       uncommitted changes (opts.git: {available, commit, branch, dirty}; opts.unsaved: true).
 //   blocking(checks, overrides)     -> the failed checks no override covers
-//   release(project, set, opts)     -> Promise<{name, ok, packages, files, record}>: one package per variant,
-//       each with release.json (files, SHA-256, tool version, git commit, rules hash, waivers, gates,
-//       overrides) and RELEASE.md. opts: preflight (a preflightAsync result, refused when the design, job, git
-//       state or anything else the checks read changed since; recheck: true checks again instead), date, revision, variants, overrides [{check, reason}], notes,
-//       git, unsaved, cache (createCache()), worker (true: DOM-free outputs in release-worker.js),
-//       signal (AbortSignal), progress(e), files (false: names only).
+//   releaseSync(project, set, opts) -> {name, ok, packages, files, record}: one package per variant, each with
+//       release.json (files, SHA-256, tool version, git commit, rules hash, waivers, gates, overrides) and
+//       RELEASE.md. opts: preflight (a preflight result, refused when the design, job, git state or anything
+//       else the checks read changed since), date, revision, variants, overrides [{check, reason}], notes,
+//       git, unsaved, files (false: names only).
+//   releaseAsync / previewAsync      the same for the editor, which does the work in a worker
+//       (release-session.js): the open design settles and is judged here. recheck: true checks again
+//       where the preflight result no longer stands.
 //   list(project) / add(project, record)   project.releases (newest last, at most 200)
 //   compare(a, b, {before, after})   -> {files: {added, removed, changed, same}, bom: {added, removed, changed},
 //       design: WaffleDiff summary when both designs are given (else null), notes}
-//   createCache()                   -> per-output results keyed by an input hash (see inputHash)
-//   inputHash(slices, kind, options, vars, variantKey) -> the cache key of one output
 //   designHash(project) / rulesHash(project, board)
 //
 // Records (project.releases) are small: names, hashes, gates, overrides and a BOM snapshot per
@@ -46,15 +46,6 @@ globalThis.WaffleRelease = (() => {
   const hash = v => J().sha256(str(v) ? v : canon(v));
   const META = new Set([...WaffleRevisionRecord.snapshotData, "outputJobs", "releases", "activeVariant", "review", "ui", "view", "history"]);
   function topLevel(project) { const out = {}; for (const [k, v] of Object.entries(project)) if (k !== "documents" && !META.has(k)) out[k] = v; return out; }
-  // Hashes of the slices of the design each output reads: board, schematic, everything.
-  function slices(project, board) {
-    const top = topLevel(project), docs = project.documents || [];
-    return {
-      board: hash({top, board: board || null, panels: docs.filter(d => d.kind === "panel")}),
-      schematic: hash({top, sheets: docs.filter(d => d.kind === "schematic")}),
-      all: hash({top, docs})
-    };
-  }
   // (Layers by the names the files have, so a record made before they were read as keys still matches.)
   const designInputs = project => {
     const W = WaffleLayers, top = W.projectAsWritten(topLevel(project));
@@ -68,99 +59,6 @@ globalThis.WaffleRelease = (() => {
     try { if (R?.effective && board) rules = R.effective(board, project) || rules; } catch { /* the stored rules */ }
     return hash(rules || {});
   }
-  // Which slice of the design an output kind reads.
-  const SLICE = {gerber: "board", pnp: "board", assembly: "board", ipc2581: "board", ipc356: "board", step: "board", notes: "board", drc: "board", erc: "schematic"};
-  // Outputs that never change with the assembly variant (copper, drill, DRC).
-  const VARIANT_FREE = new Set(["gerber", "ipc356", "drc"]);
-  function inputHash(sl, kind, options, vars, variantKey) {
-    const v = {...vars}; delete v.folder; delete v.job;
-    return hash({kind, slice: sl[SLICE[kind] || "all"], options: options || {}, vars: v, variant: VARIANT_FREE.has(kind) ? null : variantKey ?? null, engine: J().VERSION});
-  }
-  // The public slices/inputHash helpers keep their original contract. Output caching uses
-  // the runner's chosen board, panel and variant, and only fingerprints inputs a job reads.
-  // A board's assembly data includes schematic gates. A compile mask or
-  // sheet symbol can change which of those gates participate.
-  const parts = doc => (doc.items || []).filter(item => item.kind === "part");
-  function boardDocuments(docs) {
-    // Directives on net tags carry their own names. Others can affect
-    // copper clearance through a net named anywhere in the sheet graph.
-    const hasDirective = globalThis.WaffleSignals?.hasDirective;
-    if (!hasDirective) return docs;
-    const view = docs.slice();
-    for (const [index, doc] of docs.entries()) {
-      if (doc.kind !== "schematic") continue;
-      const items = [];
-      let whole = false;
-      for (const item of doc.items) {
-        if (item.kind === "compilemask" || item.kind === "sheetsymbol") whole = true;
-        else if (item.kind === "part") items.push(item);
-        else if (hasDirective(item)) {
-          if (!Waffle.isNetTag(item)) return docs;
-          items.push(item);
-        }
-      }
-      if (!whole) view[index] = {...doc, items};
-    }
-    return view;
-  }
-  const boardOnly = kind => SLICE[kind] === "board" && kind !== "drc";
-  function fingerprints(project, design) {
-    const docs = project.documents || [], owners = new Map();
-    let top, schematicParts, boardParts, boards;
-    function owner(doc) {
-      if (!doc) return null;
-      if (!owners.has(doc)) owners.set(doc, hash(doc));
-      return owners.get(doc);
-    }
-    // A sibling claiming a sheet changes the placements ERC expects on this board.
-    const placements = () => boardParts ??= hash(docs.filter(doc => doc.kind === "pcb").map(doc =>
-      [doc.id, doc.name, Waffle.boardScope(project, doc), parts(doc)]));
-    const full = () => design ??= designHash(project);
-    function slice(kind, ctx) {
-      if (!boardOnly(kind) && kind !== "erc") return full();
-      top ??= hash(topLevel(project));
-      if (kind === "erc") {
-        // ERC checks board placements against schematic parts. Scoped electrical rules
-        // and calculated fields can also read board geometry.
-        const scoped = ctx.calculationSnapshot || globalThis.WaffleERC?.usesBoardScopes?.(project);
-        const pcb = scoped ? boards ??= ctx.boards.map(owner) : placements();
-        return hash([top, docs.filter(doc => doc.kind === "schematic").map(owner), pcb]);
-      }
-      // Panels may refer to more than one source board, by name or ID. Sign the
-      // entire board list in document order so alias changes cannot reuse a panel.
-      const panel = ctx.panel ? [owner(ctx.panel), boards ??= ctx.boards.map(owner)] : null;
-      // Population includes linked gates and placements on sibling boards.
-      schematicParts ??= hash(boardDocuments(docs).filter(d => d.kind === "schematic"));
-      return hash([top, owner(ctx.board), panel, schematicParts, ctx.boards.length > 1 ? placements() : null]);
-    }
-    return {slice, worker: () => hash([full(), project.activeVariant ?? null])};
-  }
-
-  function outputDate(kind, date) {
-    if (kind === "pnp" || kind === "kicad") return null; // job variables already carry the local minute
-    const iso = date.toISOString();
-    if (kind === "assembly" || kind === "notes") return iso.slice(0, 10);
-    if (["gerber", "ipc2581", "ipc356", "odb", "step", "drc", "erc", "bomcost"].includes(kind)) return iso.slice(0, 19);
-    return iso;
-  }
-  function outputKey(inputs, out, ctx) {
-    const vars = {...ctx.vars}, options = out.options || {};
-    const templates = [options.name, options.pack].filter(str).join(" ");
-    if (!templates.includes("{folder}")) delete vars.folder;
-    if (!templates.includes("{job}")) delete vars.job;
-    return hash({kind:out.kind, slice:inputs.slice(out.kind, ctx), options, vars, board:ctx.board?.id, named:ctx.namedBoard, panel:ctx.panel?.id,
-      profile:ctx.fabProfile, date:outputDate(out.kind, ctx.date), active:options.variant === undefined ? ctx.project.activeVariant : undefined,
-      engine:J().VERSION});
-  }
-  function createCache(limit = 200) {
-    const map = new Map();
-    return {
-      get(k) { const v = map.get(k); if (v) { map.delete(k); map.set(k, v); } return v; },
-      set(k, v) { map.set(k, v); while (map.size > limit) map.delete(map.keys().next().value); },
-      clear() { map.clear(); }, get size() { return map.size; }
-    };
-  }
-
   // ---------------------------------------------------------------- names and variants
   const {list: variantList, find: findVariant, current: currentVariant} = globalThis.Waffle.variants;
   function variantSelection(project, set, choice) {
@@ -235,19 +133,30 @@ globalThis.WaffleRelease = (() => {
   }
 
   // ---------------------------------------------------------------- pre-flight
-  const check = (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items: items.slice(0, 50), more: Math.max(0, items.length - 50), fix});
+  // An item's finding is what a waiver knows it by (kernel/findings): its key and its measured value. The row shows the
+  // first items; whatFound has what tells all its findings from others: that, or the item's target, and its text.
+  const whatFound = new WeakMap();
+  function check(id, label, status, summary, items = [], fix = null) {
+    const row = {id, label, status, summary, items: items.slice(0, 50).map(({finding, ...item}) => item), more: Math.max(0, items.length - 50), fix};
+    whatFound.set(row, hash([status, summary, ...items.map(({finding, text, target}) => JSON.stringify([finding ?? target, text])).sort()]));
+    return row;
+  }
+  function findingOf(engine, raw, doc) {
+    const v = globalThis.WaffleFindings?.engine(engine)?.finding(raw, doc), m = v?.measure;
+    return v && [v.key, m && [m.actual, m.required].map(n => Number.isFinite(n) ? n.toFixed(3) : n)];
+  }
   // keep: the findings per rule the job's DRC reports list. measured(board, raw) takes each check they can use.
-  function drcCheck(project, boards, keep, measured) {
+  function drcCheck(project, boards, keep, measured, begin) {
     if (!boards.length) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
     const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
     const items = [], summaries = [];
     let total = 0;
     for (const board of boards) {
-      const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep});
+      const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep, tell: begin(board.name)});
       measured(board, raw);
       total += result.total;
-      for (const v of result.violations) items.push({
+      for (const v of result.violations) items.push({finding: findingOf("drc", v, board),
         text: (boards.length > 1 ? board.name + ": " : "") + (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type),
         target: {doc: board.id, id: v.id || null, at: v.at || null}});
       const extra = waived.length ? " (" + waived.length + " waived)" : "";
@@ -265,7 +174,7 @@ globalThis.WaffleRelease = (() => {
     const waived = new Set(assertions.length ? W.match(project, assertions).waived.map(x => x.violation.raw) : []);
     const msgs = r.messages.filter(m => m.check !== "summary" && !waived.has(m));
     const errors = msgs.filter(m => m.class === "Fatal" || m.class === "Error"), warns = msgs.filter(m => m.class === "Warning");
-    const items = [...errors, ...warns].map(m => ({text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
+    const items = [...errors, ...warns].map(m => ({finding: findingOf("erc", m), text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
     return check("erc", "Electrical rules (ERC)", errors.length ? "fail" : warns.length ? "warn" : "pass",
       errors.length ? plural(errors.length, "error") + (warns.length ? ", " + plural(warns.length, "warning") : "") + "." : warns.length ? plural(warns.length, "warning") + ", no errors." : "No errors or warnings.",
       items, {action: "compile", label: "Open Messages"});
@@ -401,16 +310,19 @@ globalThis.WaffleRelease = (() => {
   // loaded, and nothing else the rule check read changed without an edit (WaffleRules.surroundings; copper that waited
   // for verification still does). same(): the rule check would also give the same result: no derived pour landed (it is
   // no authored edit, and a release settles pours itself, so it refuses none), and no copper waits.
+  // found: what each check found, for a release that checks again.
+  const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join();
+  const STALE = "Something the checks read has changed since pre-flight. Run the checks again.";
   function readingOf(project, boards) {
     const host = openIn(project), held = host && WaffleProjectSession.capture(host), view = host?.revision?.(), drc = new Map();
     const surroundings = b => globalThis.WaffleRules?.surroundings(b), before = new Map(boards.map(b => [b, surroundings(b)]));
     const checked = () => boards.filter(b => drc.has(b.id)), waiting = b => drc.get(b.id).all.stats?.copperPending;
     const copper = b => WafflePolygonPour.inspectCopper(b, new Map(project.library.map(d => [d.id, d])), {project}).state;
-    const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join(), modules = loaded();
+    const modules = loaded();
     const ruled = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
     // Without a host: a private copy, or a project whose content hash is compared (checkKey).
     const unmoved = () => !host || view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
-    return {drc, stands: () => loaded() === modules && ruled(), same: () => unmoved() && !checked().some(waiting) && ruled()};
+    return {drc, found: new Map(), stands: () => loaded() === modules && ruled(), same: () => unmoved() && !checked().some(waiting) && ruled()};
   }
   function preflight(project, ref, opts = {}) {
     const selected = plan(project, ref, opts), reading = readingOf(project, selected.sourceBoards);
@@ -418,7 +330,13 @@ globalThis.WaffleRelease = (() => {
     if (!opts.reportOnly) remember(result.checks, project, {...review(project, selected.set, opts), reading});
     return result;
   }
-  function evaluate(project, selected, opts, {drc} = readingOf(project, selected.sourceBoards)) {
+  // The checks for the release's worker (release-jobs.js), which has no editor: with each board's full rule check, and
+  // nothing remembered, since only the page can say whether they still hold.
+  function examine(project, ref, opts = {}) {
+    const drc = new Map(), found = new Map();
+    return {...evaluate(project, plan(project, ref, opts), opts, {drc, found}), drc, found, modules: loaded()};
+  }
+  function evaluate(project, selected, opts, reading = readingOf(project, selected.sourceBoards)) {
     const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
     const off = set.gates || {}, choice = opts.variants ?? set.variants;
     let tgts, checked, selectionError;
@@ -428,14 +346,29 @@ globalThis.WaffleRelease = (() => {
       // A missing assembly cannot be waived or disabled like a quality check.
       selectionError = {...check("variants", GATE_LABEL.variants, "fail", error.message, [], {action: "variants", label: "Open variants"}), overridable: false};
     }
-    const run = (id, fn) => {
-      if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
-      try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
-    };
-    const checks = [run("drc", () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => drc.set(board.id, raw))), run("erc", () => ercCheck(project, about, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
-      selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set, about)), run("git", () => gitCheck(opts)),
+    // One step for each board's rule check and for each other gate; opts.tell({index, total, label, part}) hears them begin.
+    const gates = {
+      drc: () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => reading.drc.set(board.id, raw), name => begin(GATE_LABEL.drc + (sourceBoards.length > 1 ? ": " + name : ""))),
+      erc: () => ercCheck(project, about, opts.calculationSnapshot), bom: () => bomCheck(project, selected, tgts),
+      variants: () => variantCheck(project, checked), placeholders: () => placeholderCheck(project, set, about), git: () => gitCheck(opts),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
-      ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
+      ...(globalThis.WaffleDFM?.releaseGate && {dfm: () => WaffleDFM.releaseGate(project, set, check)})
+    };
+    const on = Object.keys(gates).filter(id => off[id] !== false), total = on.length + (off.drc === false ? 0 : sourceBoards.length - 1);
+    let index = -1;
+    const begin = label => {
+      const step = {index: ++index, total, label};
+      opts.tell?.(step);
+      return opts.tell && (part => opts.tell({...step, part}));
+    };
+    const run = id => {
+      if (id === "variants" && selectionError) return selectionError;
+      if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
+      if (id !== "drc") begin(GATE_LABEL[id]);
+      try { return gates[id](); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
+    };
+    const checks = [...Object.keys(gates).map(run).filter(Boolean), outputsCheck(set)];
+    for (const row of checks) reading.found.set(row.id, whatFound.get(row));
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);
     return {...scopeOf(selected), checks: Object.freeze(checks), ok: !checks.some(c => c.status === "fail"), targets: tgts};
@@ -443,10 +376,20 @@ globalThis.WaffleRelease = (() => {
   async function preflightAsync(project, ref, opts = {}) {
     const selected = plan(project, ref, opts), prior = review(project, selected.set, opts);
     const calculationSnapshot = await prepareChecks(project, selected, opts);
-    if (prior.current?.() === false || prior.key !== checkKey(project, selected.set, opts)) fail("The design changed during pre-flight. Run the checks again.");
-    const reading = readingOf(project, selected.sourceBoards), result = evaluate(project, selected, {...opts, calculationSnapshot}, reading);
-    remember(result.checks, project, {...prior, reading});
-    return result;
+    const unchanged = () => { if (prior.current?.() === false || prior.key !== checkKey(project, selected.set, opts)) fail("The design changed during pre-flight. Run the checks again."); };
+    unchanged();
+    const reading = readingOf(project, selected.sourceBoards);
+    if (!opts.examine) return judge(evaluate(project, selected, {...opts, calculationSnapshot}, reading));
+    // opts.examine: the same evaluation in the editor's worker (release-jobs.js), which sends each board's full check back.
+    const {checks, drc, found, modules, ...result} = await opts.examine(selected.set, {...opts, odbEnabled: J().odbAvailable(opts), calculationSnapshot});
+    unchanged();
+    // A gate does without a module that is not there, and passes: the worker must have what this window has.
+    if (modules !== loaded()) fail("The checks ran with other modules than this window has. Run the checks again.");
+    for (const [id, raw] of drc) reading.drc.set(id, raw);
+    for (const [id, what] of found) reading.found.set(id, what);
+    checks.forEach(Object.freeze);
+    return judge({...result, checks: Object.freeze(checks)});
+    function judge(result) { remember(result.checks, project, {...prior, reading}); return result; }
   }
   async function prepareChecks(project, {set, sourceBoards}, opts) {
     const R = globalThis.WaffleRules;
@@ -467,204 +410,20 @@ globalThis.WaffleRelease = (() => {
   }
 
   // ---------------------------------------------------------------- generating
-  // The ODB++ writer lives in the translator worker. The file-script worker services the older generators.
-  const FILE_WORKER_KINDS = new Set(["gerber", "ipc2581", "ipc356", "step", "kicad", "pnp", "assembly"]);
-  const WORKER_KINDS = new Set([...FILE_WORKER_KINDS, "odb"]);
-  const WORKER_GLOBALS = globalThis.WaffleReleaseWorkerModules;
-  let workerUrl = null;
-  try { workerUrl = typeof document !== "undefined" && document.currentScript?.src ? new URL("../../packages/fab-outputs/release-worker.js", document.currentScript.src).href : null; } catch { workerUrl = null; }
-  // A worker that does not report its scripts loaded in this long is given up (the page makes the outputs).
-  const START_MS = 15000;
-  // One worker per release run; it keeps the project and the fabrication model between outputs.
-  // Started through WaffleWorkerPool.script() (worker-pool.js, a lazy dependency): WKWebView and
-  // WebKitGTK never start a worker from the file:// URL itself.
-  function startWorker(project) {
-    if (!workerUrl || typeof Worker !== "function" || !WORKER_GLOBALS) return null;
-    const want = WORKER_GLOBALS.filter(([g]) => globalThis[g]).map(([g]) => g);
-    let w;
-    try { w = globalThis.WaffleWorkerPool?.script ? globalThis.WaffleWorkerPool.script(workerUrl) : new Worker(workerUrl); } catch { return null; }
-    let seq = 0, broken = false, reason = "";
-    const waiting = new Map();
-    const ready = new Promise(resolve => {
-      const give = why => { if (!broken) reason = why; broken = true; clearTimeout(dog); resolve(false); };
-      const dog = setTimeout(() => { give("it did not start within " + START_MS / 1000 + " s"); try { w.terminate(); } catch { /* gone */ } }, START_MS);
-      w.onmessage = e => {
-        const m = e.data || {};
-        if (m.type === "ready") {
-          clearTimeout(dog);
-          const missing = want.filter(g => !(m.globals || []).includes(g));
-          if (missing.length) give("it could not load " + missing.join(", ")); else resolve(true);
-        } else if (m.type === "result" && waiting.has(m.id)) { const p = waiting.get(m.id); waiting.delete(m.id); m.error ? p.reject(Error(m.error)) : p.resolve(m.result); }
-      };
-      w.onerror = e => { e.preventDefault?.(); give(e.message || "it stopped"); for (const p of waiting.values()) p.reject(Error("The output worker stopped.")); waiting.clear(); };
-      try { w.postMessage({type: "init", globals: want}); } catch (e) { give(String(e?.message || e)); }
-    });
-    let version = null;
-    const setProject = (p, v) => {
-      if (broken || v === version) return;
-      try { w.postMessage({type: "project", project: WaffleRevisionRecord.withoutSnapshotData(p)}); version = v; } catch { broken = true; }
-    };
-    if (project) setProject(project, "first");
-    return {
-      ready, setProject, get broken() { return broken; }, get reason() { return reason; },
-      async run(set, out, opts) {
-        if (broken || !await ready) throw Error("No worker.");
-        const id = ++seq;
-        // A watchdog: an output the worker has not answered in five minutes is made on the page instead.
-        return new Promise((resolve, reject) => {
-          const t = setTimeout(() => { if (waiting.delete(id)) reject(Error("The output worker did not answer.")); }, 300000);
-          waiting.set(id, {resolve: v => { clearTimeout(t); resolve(v); }, reject: e => { clearTimeout(t); reject(e); }});
-          w.postMessage({type: "run", id, set, out, opts});
-        });
-      },
-      stop() { try { w.terminate(); } catch { /* gone */ } for (const p of waiting.values()) p.reject(Error("Cancelled.")); waiting.clear(); broken = true; }
-    };
+  // A preview of one job set: its files as a folder, for one variant.
+  function previewOf(project, {set: base, board}, opts) {
+    const tg = opts.variant === undefined ? targets(project, base)[0] : {ref: currentVariant(project, opts.variant)?.id ?? null};
+    return {revision: J().revisionOf(project, base, opts, board), set: {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
+      outputs: outputsFor(project, base.outputs, tg)}};
   }
-  // A worker kept between runs (the Release page): scripts load once, the project is sent again
-  // only when the design changed, and cancel() ends a run in flight (the next run starts a new one).
-  function workerPool() {
-    let inner = null;
-    return {
-      for(project, version) {
-        if (!inner || inner.broken) inner = startWorker(null);
-        inner?.setProject(project, version);
-        return inner;
-      },
-      cancel() { inner?.stop(); inner = null; },
-      close() { inner?.stop(); inner = null; }
-    };
+  /** The editor's preview run (release-session.js): no gates and no manifest. opts.make gets {set, options}. */
+  async function previewAsync(source, ref, opts) {
+    const {set: base, selected, unchanged} = await settled(source, ref, opts, "The design changed while generating outputs.");
+    const {set, revision} = previewOf(source, selected, opts);
+    const result = await opts.make({set, options: {date: dateOf(opts.date), revision, odbEnabled: J().odbAvailable(opts), provenance: opts.provenance, calculationSnapshot: await ercInputs(source, base, opts)}});
+    unchanged();
+    return result;
   }
-  const translatorWorker = () => !!globalThis.document && !!globalThis.WaffleLazy;
-  function workerFor(opts, project, inputs) {
-    let started = false, worker;
-    return {
-      get() {
-        if (!started) {
-          started = true;
-          if (typeof opts.worker?.for === "function") worker = opts.worker.for(project, inputs.worker());
-          else if (opts.worker === true) worker = startWorker(project);
-        }
-        return worker;
-      },
-      stop() { if (opts.worker === true) worker?.stop(); }
-    };
-  }
-  // The runAsync hook: an output comes from the cache, else the worker, else the page.
-  function interceptor({inputs, cache, workers, stats, set, date, revision, current, signal, provenance}) {
-    // Retained import records can change without a corresponding editable design revision.
-    const retainedSource = Array.isArray(provenance) ? provenance.some(Boolean) : !!provenance;
-    let translation;
-    const intercept = async (out, ctx, fallback, effective = ctx) => {
-      if (signal?.aborted || !current()) return {skip: "Cancelled."};
-      const canOffload = WORKER_KINDS.has(out.kind), translated = canOffload && translatorWorker();
-      const host = globalThis.WaffleNavHost;
-      // A folder's translator can discover retained records even before the caller has loaded them.
-      const folder = translated && host?.project?.() === ctx.project ? host.folderProject?.() : null;
-      const key = canOffload && (retainedSource || folder?.hasImportIndexes?.()) ? null : outputKey(inputs, out, ctx);
-      const hit = key && cache.get(key);
-      if (hit) { stats.cached++; return {res: copyResult(hit), cached: true}; }
-      // The file worker only receives the editable project and job options.
-      const worker = !translated && !ctx.panel && !retainedSource && FILE_WORKER_KINDS.has(out.kind) ? workers.get() : null;
-      let res = null;
-      if (translated) {
-        const client = await WaffleLazy.need("WaffleTranslatorClient");
-        translation ??= client.exportSession?.(ctx.project);
-        const request = J().translatedOutput(effective, out, (id, model, options) =>
-          (translation || client).export(id,model,{...options,provenance,signal}));
-        res = request.pending ? await request.pending : request;
-        stats.worker++;
-      } else if (worker) {
-        try { res = await worker.run({...set, outputs: [out]}, out, {date: date.toISOString(), revision}); }
-        catch (e) { if (signal?.aborted) return {skip: "Cancelled."}; res = null; stats.workerError ||= worker.reason ? "The output worker could not start: " + worker.reason + "." : String(e?.message || e); }
-        // An output the worker could not make is made again on the page, so a release is never short
-        // of an output the page can make; the page's result (or error) is the one kept.
-        if (res?.status === "error") { stats.workerError ||= (out.label || out.kind) + ": " + (res.message || "failed in the output worker") + "."; res = null; }
-        if (res) stats.worker++;
-      }
-      if (!res) {
-        const p = fallback();
-        if (!p.res) return p;
-        res = p.res.pending ? await p.res.pending : p.res;
-        stats.page++;
-      }
-      if (signal?.aborted || !current()) return {skip: "Cancelled."};
-      if (key && res.status !== "error" && res.status !== "skipped") cache.set(key, copyResult(res));
-      return {res};
-    };
-    return Object.assign(intercept,{close:()=>translation?.close()});
-  }
-  // A standalone caller has no edit counter. Keep every output, including
-  // shared variant contexts, on one private image even if the caller edits
-  // and then restores the source during a progress callback.
-  function renderImage(project, set, preview) {
-    const image = WaffleRevisionRecord.withoutSnapshotData(project);
-    // Keep board-only previews on the same inputs as the output fingerprints.
-    if (preview && set.outputs.every(o => !o.enabled || o.kind === "readme" || boardOnly(o.kind)))
-      image.documents = boardDocuments(project.documents);
-    return JSON.stringify(image);
-  }
-  async function captureRun(source, ref, opts, {changed, preview = false}, body) {
-    const host = globalThis.WaffleNavHost?.project?.() === source ? globalThis.WaffleNavHost : null;
-    const set = J().resolve(source, ref, opts);
-    const image = host?.authoredRevision || host?.revision ? null : renderImage(source, set, preview);
-    // The folder translator needs the live project to look up retained records.
-    const project = host ? source : JSON.parse(image), active = project.activeVariant;
-    const selected = select(project, set, opts);
-    function capture(revision) {
-      if (!host) return () => true;
-      const valid = globalThis.WaffleProjectSession.capture(host, {revision});
-      return () => globalThis.WaffleNavHost === host && valid() && project.activeVariant === active &&
-        (image === null || image === renderImage(source, set, preview));
-    }
-    // A derived pour may advance the view revision while settling.
-    const sameDesign = capture(!!host?.authoredRevision);
-    if (!opts.signal?.aborted) await J().settle?.(project, set, opts, opts.progress);
-    if (!sameDesign()) fail(changed);
-    const current = capture(true);
-    let inputs, cache, workers;
-    const stats = {cached: 0, worker: 0, page: 0};
-    async function run(set, {date, revision, progress, changed, design, ruleChecks}) {
-      if (!workers) {
-        cache = opts.cache || createCache();
-        inputs = fingerprints(project, design);
-        workers = workerFor(opts, project, inputs);
-      }
-      const intercept = interceptor({inputs, cache, workers, stats, set, date, revision, current, signal: opts.signal, provenance: opts.provenance});
-      try {
-        const produced = await J().runAsync(project, set, {date, revision, intercept, ruleChecks, signal: opts.signal, settle: false,
-          odbEnabled: opts.odbEnabled, provenance: opts.provenance}, progress);
-        if (!current()) fail(changed);
-        return produced;
-      } finally { intercept.close(); }
-    }
-    try {
-      const result = await body({project, selected, current, run, stats});
-      if (!current() || (!host && image !== renderImage(source, set, preview))) fail(changed);
-      return result;
-    } finally { workers?.stop(); }
-  }
-  // A preview run of one job set (the Release page's cards): no gates, no manifest, the same cache.
-  async function generate(source, ref, opts = {}) {
-    const date = dateOf(opts.date), changed = "The design changed while generating outputs.";
-    return captureRun(source, ref, opts, {changed, preview:true}, async ({project, selected, run, stats}) => {
-      const {set: base, board} = selected;
-      const tg = opts.variant === undefined ? targets(project, base)[0] : {ref: currentVariant(project, opts.variant)?.id ?? null};
-      const set = {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
-        outputs: outputsFor(project, base.outputs, tg)};
-      const revision = J().revisionOf(project, base, opts, board);
-      const produced = await run(set, {date, revision, progress: opts.progress, changed});
-      return {...produced, stats};
-    });
-  }
-  // A preview can hand binary files to a worker, which detaches their buffers.
-  // Neither callers nor cached entries should share mutable output with a release.
-  function copyResult(r) {
-    const files = (r.files || []).map(({name, data}) => ({name, data: J().copyData(data)}));
-    return {...r, files, warnings: [...(r.warnings || [])],
-      ...(r.bom && {bom: r.bom.map(row => row.slice())}),
-      ...(r.translationReports && {translationReports: Waffle.clone(r.translationReports)})};
-  }
-
   // A hash that ignores what changes on every run: dates and times, and the SHA-256 lines that
   // list other files. Two releases of the same design on different days get the same stable hash,
   // so Compare shows real changes. Stored ZIPs (Gerber packs, xlsx) hash their entries' stable hashes.
@@ -753,79 +512,93 @@ globalThis.WaffleRelease = (() => {
     return L.join("\n");
   }
 
+  // The packages of a release, one per variant. opts: a settled date and revision.
+  function packagesOf(project, base, opts) {
+    const named = variantList(project).length > 0;
+    return targets(project, base, opts.variants ?? base.variants).map(tg => {
+      const name = packageName(project, base, {...opts, variant: named ? tg.name : ""});
+      // The job's own folder becomes the package; outputs run on this variant unless they pin one.
+      return {tg, name, named, set: {...base, folder: name, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
+        outputs: outputsFor(project, base.outputs, tg)}};
+    });
+  }
+
+  // A release stops at a failed check that nobody overrode.
+  function gate(blocked, opts) {
+    const required = blocked.find(c => c.overridable === false);
+    if (required) fail(required.summary);
+    if (blocked.length && opts.force !== true) fail("Pre-flight failed: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + " Fix it, or override it with a reason.");
+  }
+
   // ---------------------------------------------------------------- release
-  // The release steps as a generator: it yields one job run per variant ({set, tg, t}) and gets the
-  // run back, so release() (asynchronous: cache, worker, progress, cancel) and releaseSync()
-  // (headless MCP) share every other line.
-  function* steps(project, selected, opts, source = project) {
+  // The release itself, straight through: called by MCP and scripts, and by the editor's worker (release-jobs.js), which
+  // adds translate (the exporters with their reports), made (outputs the page drew) and tell (how far it is).
+  function releaseSync(project, ref, opts = {}) {
+    const selected = plan(project, ref, opts), {odbEnabled, provenance, translate, made, tell, calculationSnapshot} = opts;
     const Jo = J(), {set: base, board, sourceBoards} = selected, date = dateOf(opts.date);
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
-    const prior = approval(opts.preflight?.checks, project, base, opts, source);
-    if (!prior && reviewed.has(opts.preflight?.checks))
-      fail("Something the checks read has changed since pre-flight. Run the checks again.");
+    const prior = approval(opts.preflight?.checks, project, base, opts, project);
+    if (!prior && reviewed.has(opts.preflight?.checks)) fail(STALE);
     const designH = designHash(project);
-    const reading = prior?.reading ?? readingOf(project, sourceBoards), pf = prior ? opts.preflight : evaluate(project, selected, opts, reading);
+    // opts.judged: the raw checks behind opts.preflight, which the page judged for its worker (release-jobs.js).
+    const reading = prior?.reading ?? (opts.judged ? {drc: new Map(opts.judged), same: () => true} : readingOf(project, sourceBoards));
+    const pf = prior || opts.judged ? opts.preflight : evaluate(project, selected, {...opts, tell: null}, reading);
     // The DRC report reads the check the gate made. Not for a variant's copy of the design, which that check did not read.
     const ruleChecks = (p, doc) => p === project && reading.same() ? reading.drc.get(doc.id) : undefined;
     const overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
     const blocked = blocking(pf.checks, overrides);
     if (str(opts.toolVersion) && /^[\w.+-]{1,40}$/.test(opts.toolVersion)) hostVersion = opts.toolVersion;
-    const required = blocked.find(c => c.overridable === false);
-    if (required) fail(required.summary);
-    if (blocked.length && opts.force !== true) fail("Pre-flight failed: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + " Fix it, or override it with a reason.");
-    const tgts = targets(project, base, opts.variants ?? base.variants), named = variantList(project).length > 0;
-    const revision = Jo.revisionOf(project, base, opts, board);
+    gate(blocked, opts);
+    const revision = Jo.revisionOf(project, base, opts, board), planned = packagesOf(project, base, {...opts, date, revision});
     const scope = scopeOf(selected);
     const rulesH = sourceBoards.length > 1 ? hash(sourceBoards.map(d => [d.id, rulesHash(project, d)])) : rulesHash(project, board);
     const packages = [], files = [];
-    {
-      for (let t = 0; t < tgts.length; t++) {
-        const tg = tgts[t], name = packageName(project, base, {...opts, date, revision, variant: named ? tg.name : ""});
-        const zip = base.package?.mode === "zip";
-        // The job's own folder becomes the package; outputs run on this variant unless they pin one.
-        const set = {...base, folder: name, zip: false, package: zip ? {mode: "folder"} : base.package,
-          outputs: outputsFor(project, base.outputs, tg)};
-        const run = yield {set, tg, t, date, revision, designH, ruleChecks, count: tgts.length};
-        if (opts.signal?.aborted) fail("Cancelled.");
-        const r = run.report;
-        // The runner already hashed the exact bytes shipped in folder packages.
-        const fileRows = [], byName = new Map(run.files.map(file => [file.name, {file}]));
-        for (const f of r.outputs) for (const x of f.files) {
-          const entry = byName.get(name + "/" + x.name);
-          if (entry) entry.sha256 = x.sha256;
-          fileRows.push({path: x.name, bytes: x.bytes, sha256: x.sha256, stable: stableHash(entry?.file.data ?? ""), output: f.id});
-        }
-        const gates = pf.checks.map(c => ({id: c.id, label: c.label, status: c.status, summary: c.summary}));
-        const manifest = {format: "atrium-release", version: VERSION, name, project: project.name || "Project", ...scope, revision, variant: named ? {id: tg.ref ?? null, name: tg.name} : null,
-          date: date.toISOString(), job: {name: base.name, preset: !!base.preset, from: base.from || null}, package: {...base.package},
-          tool: {name: "Waffle", version: toolVersion()}, git: opts.git && opts.git.available !== false ? {commit: opts.git.commit || null, branch: opts.git.branch || null, dirty: !!opts.git.dirty} : null,
-          rulesHash: rulesH, designHash: designH, gates, overrides, waivers: waiversOf(sourceBoards), notes: str(opts.notes) ? opts.notes.slice(0, 4000) : "",
-          // A gate output (DRC/ERC report over its limit) whose check was overridden does not fail the package.
-          ok: !blocked.length && r.outputs.every(o => o.status !== "error" && (o.status !== "failed" || overrides.some(v => v.check === o.kind))),
-          outputs: r.outputs.map(({id, kind, label, status, summary, message, warnings, variantId}) => {
-            const output = {id, kind, label, status, summary, message, warnings: warnings.slice(0, 50)};
-            if (variantId !== undefined && variantId !== (tg.ref ?? null))
-              output.variant = {id: variantId, name: variantId === null ? "Base" : findVariant(project, {id: variantId}).name};
-            return output;
-          }),
-          files: fileRows};
-        const md = releaseMarkdown(manifest), mdBytes = Jo.utf8(md);
-        const markdown = {name: name + "/RELEASE.md", data: mdBytes};
-        const mdHash = Jo.sha256(mdBytes);
-        byName.set(markdown.name, {file: markdown, sha256: mdHash});
-        manifest.files = [...fileRows, {path: "RELEASE.md", bytes: mdBytes.length, sha256: mdHash, output: "release"}];
-        const json = JSON.stringify(manifest, null, 2) + "\n";
-        let out = [...run.files, markdown, {name: name + "/release.json", data: json}];
-        if (zip) out = [{name: name + ".zip", data: globalThis.WaffleZip.create(out, {date})}];
-        const packageFiles = out.map(file => {
-          const entry = byName.get(file.name);
-          const digest = entry?.file === file ? entry.sha256 : null;
-          return {name: file.name, bytes: Jo.bytesOf(file.data).length, sha256: digest ?? Jo.sha256(file.data)};
-        });
-        packages.push({variant: named ? tg.name : null, variantId: tg.ref ?? null, name, ok: manifest.ok, report: r, manifest,
-          files: packageFiles, bom: packageBOM(project, set, tg.ref, run)});
-        files.push(...out);
+    // One step for each output that is on, and one to pack each package.
+    const sizes = planned.map(x => x.set.outputs.filter(o => o.enabled).length + 1), steps = sizes.reduce((a, b) => a + b, 0);
+    let before = 0;
+    for (const [t, {tg, name, named, set}] of planned.entries()) {
+      const run = Jo.run(project, set, {date, revision, ruleChecks, odbEnabled, provenance, translate, made, calculationSnapshot,
+        tell: tell && (e => tell({index: before + e.index, total: steps, label: e.label}))});
+      tell?.({index: before + sizes[t] - 1, total: steps, label: name});
+      before += sizes[t];
+      const r = run.report;
+      // The runner already hashed the exact bytes shipped in folder packages.
+      const fileRows = [], byName = new Map(run.files.map(file => [file.name, {file}]));
+      for (const f of r.outputs) for (const x of f.files) {
+        const entry = byName.get(name + "/" + x.name);
+        if (entry) entry.sha256 = x.sha256;
+        fileRows.push({path: x.name, bytes: x.bytes, sha256: x.sha256, stable: stableHash(entry?.file.data ?? ""), output: f.id});
       }
+      const gates = pf.checks.map(c => ({id: c.id, label: c.label, status: c.status, summary: c.summary}));
+      const manifest = {format: "atrium-release", version: VERSION, name, project: project.name || "Project", ...scope, revision, variant: named ? {id: tg.ref ?? null, name: tg.name} : null,
+        date: date.toISOString(), job: {name: base.name, preset: !!base.preset, from: base.from || null}, package: {...base.package},
+        tool: {name: "Waffle", version: toolVersion()}, git: opts.git && opts.git.available !== false ? {commit: opts.git.commit || null, branch: opts.git.branch || null, dirty: !!opts.git.dirty} : null,
+        rulesHash: rulesH, designHash: designH, gates, overrides, waivers: waiversOf(sourceBoards), notes: str(opts.notes) ? opts.notes.slice(0, 4000) : "",
+        // A gate output (DRC/ERC report over its limit) whose check was overridden does not fail the package.
+        ok: !blocked.length && r.outputs.every(o => o.status !== "error" && (o.status !== "failed" || overrides.some(v => v.check === o.kind))),
+        outputs: r.outputs.map(({id, kind, label, status, summary, message, warnings, variantId}) => {
+          const output = {id, kind, label, status, summary, message, warnings: warnings.slice(0, 50)};
+          if (variantId !== undefined && variantId !== (tg.ref ?? null))
+            output.variant = {id: variantId, name: variantId === null ? "Base" : findVariant(project, {id: variantId}).name};
+          return output;
+        }),
+        files: fileRows};
+      const md = releaseMarkdown(manifest), mdBytes = Jo.utf8(md);
+      const markdown = {name: name + "/RELEASE.md", data: mdBytes};
+      const mdHash = Jo.sha256(mdBytes);
+      byName.set(markdown.name, {file: markdown, sha256: mdHash});
+      manifest.files = [...fileRows, {path: "RELEASE.md", bytes: mdBytes.length, sha256: mdHash, output: "release"}];
+      const json = JSON.stringify(manifest, null, 2) + "\n";
+      let out = [...run.files, markdown, {name: name + "/release.json", data: json}];
+      if (base.package?.mode === "zip") out = [{name: name + ".zip", data: globalThis.WaffleZip.create(out, {date})}];
+      const packageFiles = out.map(file => {
+        const entry = byName.get(file.name);
+        const digest = entry?.file === file ? entry.sha256 : null;
+        return {name: file.name, bytes: Jo.bytesOf(file.data).length, sha256: digest ?? Jo.sha256(file.data)};
+      });
+      packages.push({variant: named ? tg.name : null, variantId: tg.ref ?? null, name, ok: manifest.ok, report: r, manifest,
+        files: packageFiles, bom: packageBOM(project, set, tg.ref, run)});
+      files.push(...out);
     }
     const name = packages.length === 1 ? packages[0].name : packageName(project, base, {...opts, date, revision});
     const id = "r" + hash([name, date.toISOString(), designH, jobInputs(base), packages.map(p => [p.variantId, p.manifest.files.map(f => f.sha256)])]).slice(0, 12);
@@ -836,33 +609,49 @@ globalThis.WaffleRelease = (() => {
         archive: p.files.length === 1 && /\.zip$/.test(p.files[0].name) ? p.files[0] : null, bom: p.bom}))};
     return {name, ok: record.ok, packages, files: opts.files === false ? files.map(f => ({name: f.name})) : files, record};
   }
-  async function release(source, ref, opts = {}) {
-    if (opts.signal?.aborted) throw Object.assign(Error("Cancelled."), {name:"AbortError"});
-    const changed = "The design changed while preparing the release.";
-    return captureRun(source, ref, opts, {changed}, async ({project, selected, current, run, stats}) => {
-      const checks = opts.preflight?.checks;
-      if (opts.recheck && reviewed.has(checks) && !approval(checks, project, selected.set, opts, source)?.reading.same()) opts = {...opts, preflight: null};
-      if (!reviewed.has(opts.preflight?.checks)) opts = {...opts, calculationSnapshot: await prepareChecks(project, selected, opts)};
-      if (!current()) fail(changed);
-      const g = steps(project, selected, opts, source);
-      let step = g.next();
-      while (!step.done) {
-        const {set, tg, t, date, revision, designH, ruleChecks, count} = step.value;
-        const n = set.outputs.length, progress = opts.progress && (e => opts.progress({...e, variant: tg.name, index: t * n + e.index, total: n * count}));
-        step = g.next(await run(set, {date, revision, progress, changed: "The design changed while making the release.", design: designH, ruleChecks}));
-      }
-      return {...step.value, stats};
-    });
+  // The open design with its pours settled, and what refuses the run when the design moves from the start on. Only the
+  // refill that this run asks for may move it, by its own edit (opts.landing(edit) makes it, for a caller with a mark too).
+  async function settled(source, ref, opts, changed) {
+    const set = J().resolve(source, ref, opts), selected = select(source, set, opts), host = openIn(source), active = source.activeVariant;
+    if (!host) fail(changed);
+    const mark = WaffleProjectSession.mark(host);
+    const unchanged = () => { opts.signal?.throwIfAborted(); if (!mark.current() || source.activeVariant !== active) fail(changed); };
+    await J().settle?.(source, set, {...opts, landing: edit => mark.own(() => opts.landing ? opts.landing(edit) : edit())}, opts.progress);
+    unchanged();
+    return {set, selected, unchanged};
   }
-  // The same release, synchronous and without the cache or worker (MCP, scripts).
-  function releaseSync(project, ref, opts = {}) {
-    const g = steps(project, plan(project, ref, opts), opts);
-    let step = g.next();
-    while (!step.done) {
-      const {set,date,revision,ruleChecks}=step.value;
-      step=g.next(J().run(project,set,{date,revision,ruleChecks,odbEnabled:opts.odbEnabled,provenance:opts.provenance}));
+  // A reason holds for the findings that it was given for: a check that ran again and fails with others stops the release.
+  function sameFindings(preflight, seen, now) {
+    const others = preflight.checks.filter(c => c.status === "fail" && now.get(c.id) !== seen.get(c.id));
+    if (others.length) throw Object.assign(Error(others.find(c => c.overridable === false)?.summary ?? "Not released: other problems now in " +
+      others.map(c => c.label).join(", ") + ". Give a reason again."), {preflight, others: others.map(c => c.id)});
+  }
+  const ercInputs = async (project, set, opts) => set.outputs.some(o => o.enabled && o.kind === "erc") ? await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal}) : null;
+  /** The editor's release: the page prepares and judges, its worker (opts.pack, opts.examine: release-jobs.js) checks and
+   *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. When checks that ran
+   *  again stop it, its error has them (preflight) and the gates whose reasons no longer hold (others). */
+  async function releaseAsync(source, ref, opts) {
+    const approved = !!approval(opts.preflight?.checks, source, J().resolve(source, ref, opts), opts, source);
+    const seen = reviewed.get(opts.preflight?.checks)?.get(reviewedProject(source))?.reading.found;
+    const {set, selected, unchanged} = await settled(source, ref, opts, "The design changed while making the release."), date = dateOf(opts.date);
+    const calculationSnapshot = await ercInputs(source, set, opts);   // first: nothing is waited for between the judgement and the pack
+    let preflight = opts.preflight, prior = approval(preflight?.checks, source, set, opts, source);
+    // Checks that held until the release filled the pours run again; those that an edit had made old refuse it.
+    if (opts.recheck ? !prior?.reading.same() : !prior && (approved || !reviewed.has(preflight?.checks))) {
+      preflight = await preflightAsync(source, set, opts);
+      prior = approval(preflight.checks, source, set, opts, source);
     }
-    return step.value;
+    unchanged();
+    if (!prior) fail(STALE);
+    if (seen && preflight !== opts.preflight && opts.force !== true) sameFindings(preflight, seen, prior.reading.found);
+    gate(blocking(preflight.checks, opts.overrides), opts);
+    const revision = J().revisionOf(source, set, opts, selected.board);
+    const result = await opts.pack({set, packages: packagesOf(source, set, {...opts, date, revision}), options: {date, revision, variants: opts.variants, overrides: opts.overrides, notes: opts.notes,
+      force: opts.force, git: opts.git, toolVersion: toolVersion(), odbEnabled: J().odbAvailable(opts), provenance: opts.provenance,
+      calculationSnapshot,
+      preflight: {checks: preflight.checks}, judged: prior.reading.same() ? [...prior.reading.drc] : []}});
+    unchanged();   // a module or a model that this window loaded meanwhile is nothing the worker's copy was checked or made with
+    return result;
   }
   // ---------------------------------------------------------------- history
   const list = project => Array.isArray(project?.releases) ? project.releases.filter(r => plain(r) && str(r.id) && str(r.name) && Array.isArray(r.packages)) : [];
@@ -1028,6 +817,6 @@ globalThis.WaffleRelease = (() => {
     fail("Unknown release operation " + op + ".");
   }
 
-  return Object.freeze({VERSION, GATE_MODULES, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
-    preflight, preflightAsync, blocking, blockingMessage, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
+  return Object.freeze({VERSION, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, revisionOf, packageName, packagesOf,
+    preflight, preflightAsync, examine, blocking, blockingMessage, releaseAsync, previewAsync, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

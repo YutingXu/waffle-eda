@@ -236,13 +236,8 @@ globalThis.WaffleRevisionStore = (() => {
   }
   // Add a design's snapshot to the store (chunks are immutable and named by content: the store only grows; the undo
   // journal leaves it out, undo-store.js UNTRACKED). Returns its root, what it added and the assets it names.
-  function store(p, design, {saved, files} = {}) {
-    // Stage the identity with the snapshot. A failed freeze or park must leave an older project untouched.
-    if (!p.id) design.id = newId();
-    const result = storeSnapshot(p, snapshot(p, design, saved, files));
-    p.id ||= design.id;
-    return result;
-  }
+  const store = (p, design, opts) => keep(p, packDesign(p, design, opts));
+  const storeSnapshot = (p, snap) => keep(p, pack(p, snap));
   // What an edit adds to the stored chunks and assets, taken back: called before the edit, markChunks(p) returns the
   // function that, after the edit is refused, leaves each field with exactly the keys it had (and removes it again when
   // the project had none), whether the edit replaced the field or added to it in place. Only a proposal's commit pays
@@ -257,17 +252,28 @@ globalThis.WaffleRevisionStore = (() => {
       }
     };
   }
-  function storeSnapshot(p, snap) {
+  // A design's snapshot, packed. An older project gets its identity with the edit that keeps it (keep), so a failed
+  // freeze or park leaves it untouched.
+  function packDesign(p, design, {saved, files} = {}) {
+    if (!p.id) design.id = newId();
+    return {id: design.id, ...pack(p, snapshot(p, design, saved, files))};
+  }
+  // A snapshot cut into the chunks that the project does not have yet, as plain data. Changes nothing.
+  function pack(p, snap) {
     if (!p.id && list(p).length) fail("The project ID is missing. Restore the original project before adding to its revision history.");
     const enc = encode(snap, p.revisionStore);
     // What the save of this revision will need is checked before anything changes (a refused release changes nothing).
     for (const t of enc.chunks.values()) if (t.length > LIMIT.chunk) fail("A part of this design is too large to store as a revision.");
+    // (Base64, so the project stays plain JSON.)
+    return {root: enc.root, chunks: enc.chunks, refs: snap.refs, assets: (snap.payloads || []).map(x => [x.path, {mediaType: x.mediaType, data: G.WaffleBase64.encode(x.bytes)}])};
+  }
+  function keep(p, {id, root, chunks, refs, assets}) {
     if (!plain(p.revisionStore)) p.revisionStore = {};
     let bytes = 0;
-    for (const [h, t] of enc.chunks) { p.revisionStore[h] = t; bytes += t.length; }
-    // (Base64, so the project stays plain JSON.)
-    if (snap.payloads?.length) { if (!plain(p.revisionAssets)) p.revisionAssets = {}; for (const x of snap.payloads) p.revisionAssets[x.path] = {mediaType: x.mediaType, data: G.WaffleBase64.encode(x.bytes)}; }
-    return {root: enc.root, stored: {chunks: enc.chunks.size, bytes}, assets: snap.refs};
+    for (const [h, t] of chunks) { p.revisionStore[h] = t; bytes += t.length; }
+    if (assets.length) { if (!plain(p.revisionAssets)) p.revisionAssets = {}; for (const [path, x] of assets) p.revisionAssets[path] = x; }
+    if (id) p.id ||= id;
+    return {root, stored: {chunks: chunks.size, bytes}, assets: refs};
   }
   // The first revision frozen or parked since `before` that names bytes only this window holds (revisionAssets), if any.
   function unsavedCopy(before, after) {
@@ -467,8 +473,10 @@ globalThis.WaffleRevisionStore = (() => {
     const w = working(p);
     return designPart({...p, revision: {...(w.legacy ? {letter: w.letter} : w), status: "released", date: today(date)}});
   }
-  // Release the working draft: snapshot it, mark it released (read-only from now on).
-  function freeze(p, opts = {}) {
+  // Release the working draft: snapshot it, mark it released (read-only from now on). In two parts, for a caller that
+  // prepares elsewhere: prepareFreeze changes nothing and gives plain data, applyFreeze is the edit.
+  const freeze = (p, opts) => applyFreeze(p, prepareFreeze(p, opts));
+  function prepareFreeze(p, opts = {}) {
     loaded(p);
     const draft = {...p, revision:plain(p.revision) ? {...p.revision} : p.revision};
     let w = working(draft);
@@ -483,11 +491,12 @@ globalThis.WaffleRevisionStore = (() => {
     checkDraftId(p, w);
     const design = frozenDesign(draft, date);
     const entry = released({id: w.id, letter: w.letter, date}, opts);
-    Object.assign(entry, store(p, design, opts));
-    p.revision = carryDraft(p, {...design.revision, ...(w.issued ? {issued:w.issued} : {})});
-    if (p.revision.notes) entry.notes = p.revision.notes;
-    if (w.from) entry.from = w.from;
-    if (w.fromId) entry.fromId = w.fromId;
+    const packed = packDesign(p, design, opts), revision = carryDraft(p, {...design.revision, ...(w.issued ? {issued:w.issued} : {})});
+    return {entry, packed, revision, from: {...(w.from && {from: w.from}), ...(w.fromId && {fromId: w.fromId})}};
+  }
+  function applyFreeze(p, {entry, packed, revision, from}) {
+    Object.assign(entry, keep(p, packed), revision.notes && {notes: revision.notes}, from);
+    p.revision = revision;
     if (!Array.isArray(p.revisions)) p.revisions = [];
     p.revisions.push(entry);
     return entry;
@@ -1062,6 +1071,6 @@ globalThis.WaffleRevisionStore = (() => {
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   return Object.freeze({LIMIT, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, unsavedCopy, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, ownWork, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+    validate, start, setNotes, frozenDesign, freeze, prepareFreeze, applyFreeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, ownWork, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

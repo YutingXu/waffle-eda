@@ -428,6 +428,51 @@ async function runAsyncTests() {
   assert.deepEqual(mr.pdn.map(r => r.meta.net), ["12V", "5V", "GND"], "each rail and the shared return once");
   assert.deepEqual([...new Set(told)].slice(0, 5), ["Iteration 1 of 8, 12V", "Iteration 1 of 8, 5V", "Iteration 1 of 8, GND", "Iteration 1 of 8, temperatures", "Iteration 2 of 8, 12V"]);
 
+  // 11f. Two supplies on one return: the solves of a net share one mesh in each round, and each later round starts at the
+  // rise of the one before. The answers are those of a solver that shares nothing.
+  {
+    const doc = board([
+      part("j1", "J1", "pad2", 8, 10, {1: "5V", 2: "GND"}), part("u1", "U1", "pad2", 50, 10, {1: "5V", 2: "GND"}),
+      part("j2", "J2", "pad2", 8, 28, {1: "3V3", 2: "GND"}), part("u2", "U2", "pad2", 50, 28, {1: "3V3", 2: "GND"}),
+      {id: "t5", kind: "track", net: "5V", layer: "Top", width: 1, points: [[8, 8], [50, 8]]}, {id: "t3", kind: "track", net: "3V3", layer: "Top", width: 1, points: [[8, 26], [50, 26]]},
+      {id: "g", kind: "track", net: "GND", layer: "Top", fill: true, closed: true, width: 0, points: [[5, 11], [55, 11], [55, 24], [40, 24], [40, 32], [5, 32]]},
+      {id: "tg", kind: "track", net: "GND", layer: "Top", width: .2, points: [[50, 30], [50, 22]]}
+    ], {pdn: P.normalize({temperature: 25, minPitch: .25, nets: [["5V", 5, "J1", "U1", 3], ["3V3", 3.3, "J2", "U2", 2]].map(([net, voltage, ref, load, current]) => ({id: net, net, voltage, source: {ref}, loads: [{ref: load, current}], returnNet: "GND"}))})});
+    const plain = r => JSON.stringify(r, (k, v) => k === "ms" ? undefined : ArrayBuffer.isView(v) ? [...v].map(String) : v);
+    const shared = P.coreFactory(), thermal = TH.core(), meshed = [], starts = [], asked = [];
+    let act = WaffleJobs.start("thermal.map", {doc, defs: defsMR, setup: TH.normalize({ambient: 25, includeParts: false, includePDN: true, coupled: true, pitch: 1, maxCoupledIter: 3, coupledTolC: .0001})});
+    while (act.do === "ask") {
+      const {id, work, input} = act.request;
+      let value;
+      if (work === "pdn.solve") {
+        const before = meshed.length;
+        value = shared.compute(input, p => { if (p.phase === "mesh") meshed.push(1); });
+        const {again, ...alone} = input;
+        assert.equal(plain(value), plain(P.coreFactory().compute(alone)), "a shared mesh changes nothing");
+        asked.push(input); starts.push(meshed.length - before);
+      } else {
+        value = thermal.compute(input);
+        if (input.start) {
+          const {start, ...cold} = input, from0 = thermal.compute(cold);
+          assert.ok(value.stats.iterations < from0.stats.iterations, "a start near the answer saves iterations: " + value.stats.iterations + " of " + from0.stats.iterations);
+          value.layers.forEach((l, k) => l.t.forEach((t, c) => { const u = from0.layers[k].t[c]; assert.ok(t !== t ? u !== u : Math.abs(t - u) <= 1e-4 * from0.tMax, "the same temperatures"); }));
+        }
+      }
+      act = WaffleJobs.answer(act.id, id, {value});
+    }
+    assert.equal(act.state, "done");
+    assert.equal(act.value.coupled.iterations, 3);
+    assert.deepEqual(starts, Array(3).fill([1, 1, 1, 0, 0]).flat(), "5V, 3V3 and GND are meshed once in a round; GND is solved three times");
+    // Other copper, another grid or other temperatures are never answered from the mesh that was kept.
+    const gnd = asked[4], copy = () => structuredClone(gnd), hot = asked[9]; // the drops of both rails, in the first round and the second
+    for (const [what, other] of [["a wider track", Object.assign(copy(), {tracks: gnd.tracks.map(t => ({...t, w: t.w * 2}))})], ["a moved corner", (j => { j.shapes[0].rings[0][0] += 1; return j; })(copy())], ["a finer grid", {...copy(), minPitch: .2}], ["a warmer board", hot]]) {
+      const kept = P.coreFactory(); kept.compute({...gnd, again: true});
+      const {again, ...alone} = other;
+      assert.equal(plain(kept.compute(alone)), plain(P.coreFactory().compute(alone)), what + " gets its own mesh");
+      assert.notEqual(plain(kept.compute(alone)), plain(kept.compute({...gnd, again: false})), what + " matters");
+    }
+  }
+
   // Regression: switchable footprintName deposits part heat onto the selected footprint's pads in thermal.job(),
   // while assembly variant alternates keep the board's own etched copper pads (variants never change copper).
   {

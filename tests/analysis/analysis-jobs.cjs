@@ -16,6 +16,8 @@ const P = WafflePDN, S = WaffleStackup, T = WaffleTrace, H = WaffleJobHost;
 // How often each thing happened to each type of span: {"job started": 3, "request lost": 1}.
 const totals = () => T.rows().reduce((all, {type, counts}) => { for (const name in counts) { const key = type + " " + name; all[key] = (all[key] || 0) + counts[name]; } return all; }, {});
 
+for (const id of ["pdn.rail", "pdn.system", "thermal.currents", "thermal.capacity", "thermal.map"])
+  assert.deepEqual(WaffleJobs.wordsOf(id), {name: "analysis", record: "analysis"}, id);
 // Three rails: 5V and 3V3 share GND; 1V8 returns over AGND, whose source pad has no copper, so that return is a note.
 const rect = (n, x, y, w, h, extra) => ({number: String(n), x, y, w, h, shape: "rect", ...extra});
 const def = (id, pads, parameters) => ({id, name: id, footprint: {pads, shapes: []}, ...(parameters ? {parameters} : {})});

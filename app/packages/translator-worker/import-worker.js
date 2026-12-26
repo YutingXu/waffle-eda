@@ -4,6 +4,10 @@
 // Every script name below comes from the packaged build. Selected files are always data.
 (() => {
   const loaded = new Set();
+  // The editor's Single "\" negation preference, sent with each request: it letters text on a board. The module that
+  // reads it is told when it is loaded, and again with each request.
+  let negation;
+  const letterText = () => globalThis.WaffleSchAppearance?.singleNegation(negation, true);
   function scripts(names) {
     for (const name of names) {
       if (loaded.has(name)) continue;
@@ -14,6 +18,7 @@
       } else importScripts("../../" + name);
       loaded.add(name);
     }
+    letterText();
   }
   // Native format modules can demand other packaged scripts from inside a blob worker.
   if (globalThis.WaffleEmbeddedTranslatorScripts) globalThis.importScripts = (...names) => scripts(names.map(name => name.replace(/^(?:\.\.\/)+/, "")));
@@ -24,6 +29,15 @@
       if (!names) throw Error("Missing translator dependency " + root + ".");
       scripts(names);
     }
+    apply();
+  }
+  // The settings that the page's browser keeps for its user (import-worker-client.js userSettings), given to the modules that
+  // read them, also to those that an exporter loads later.
+  let settings = null;
+  function apply() {
+    if (!settings) return;
+    globalThis.WaffleFabProfiles?.readFrom(settings.profiles);
+    if (globalThis.WaffleSchAppearance) for (const [name, value] of Object.entries(settings.text)) WaffleSchAppearance[name](value);
   }
   try {
     scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
@@ -44,51 +58,52 @@
       if (ArrayBuffer.isView(bytes) && bytes.buffer instanceof ArrayBuffer) buffers.add(bytes.buffer);
     }
     take(value?.bytes);
-    for (const file of value?.files || []) take(file.bytes);
+    for (const file of [...value?.files || [], ...value?.archives || []]) take(file.bytes ?? file.data);
     for (const file of value?.provenance?.files || []) take(file.bytes);
     for (const part of value?.provenance?.mechanical?.mesh?.parts || []) {
       take(part.positions); take(part.indices); take(part.normals);
     }
     return [...buffers];
   }
+  const answer = (id, value) => self.postMessage({type: "result", id, value}, transfers(value));
   function inputBytes(buffer) {
     const view = ArrayBuffer.isView(buffer) ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) :
       buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : null;
     if (!view || view.byteLength > WaffleTranslators.limits.fileBytes) throw Error("Invalid translator input or file size.");
     return view;
   }
-  const exportSessions = new Map();
   // The kernel keeps derived views (Waffle.gate) only under a change journal. An export reads one model that
   // does not change while it runs: each export holds it as one journal version.
   let exporting = null, exports = 0;
   if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => exporting, libraryVersion: () => exports, unrecorded: () => false});
-  function journalled(model, run) {
-    exporting = model; exports++;
+  function journalled(model, run, same = false) {
+    exporting = model; if (!same) exports++;
     try { return run(); } finally { exporting = null; }
   }
-  function exportRequest(data) {
-    const options = data.options || {};
-    if (data.session == null) return journalled(data.model, () => WaffleTranslators.export(data.translator,data.model,options));
-    if (!Number.isSafeInteger(data.session) || !Number.isSafeInteger(data.snapshot))
-      throw Error("Invalid output job snapshot.");
-    let scope = exportSessions.get(data.session);
-    if (!scope && data.model) {
-      exportSessions.set(data.session,scope = {models:new Map(),export:WaffleTranslators.exportSession()});
-    }
-    if (!scope) throw Error("The output job has closed.");
-    if (data.model) scope.models.set(data.snapshot,{model:data.model,provenance:data.provenance});
-    const snapshot = scope.models.get(data.snapshot);
-    if (!snapshot) throw Error("The output job snapshot is unavailable.");
-    return journalled(snapshot.model, () => scope.export(data.translator,snapshot.model,{...options,provenance:snapshot.provenance}));
+  // A release's own worker (WaffleJobHost): the open design comes in parts, then each request is a work on it.
+  // It loads the scripts that the page has, so that a check here is the page's check.
+  // Its design stays as it is between requests, so they share one journal version, but for the revision record.
+  let release = null;
+  const report = (id, error) => self.postMessage({type: "error", id, message: String(error?.message || error)});
+  function releaseMessage({type, id, part, work, job}) {
+    try {
+      if (type === "init") {
+        if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; settings = part.settings; apply(); }
+        release.take(part);
+        self.postMessage({type: "more", id});
+        return;
+      }
+      if (work === "release.freeze") modules(["revision-store"]);
+      const value = journalled(release.project(), () => release.compute(work, job, value => self.postMessage({type: "progress", id, value})), release.sameRecord(job.revision));
+      answer(id, value);
+    } catch (error) { report(id, error); }
   }
   self.onmessage = ({data}) => {
-    if (data?.operation === "close-export-session") {
-      exportSessions.delete(data.session);
-      return;
-    }
+    if (data?.type === "init" || data?.type === "solve") { releaseMessage(data); return; }
     const id = data?.id;
     try {
       if (!data || !Number.isSafeInteger(id)) throw Error("Invalid translation request.");
+      negation = data.negation; letterText();
       const progress = message => self.postMessage({type: "progress", id, ...message});
       let value;
       if (data.operation === "detect") {
@@ -99,6 +114,7 @@
         if (data.operation === "translate-import") value = WaffleTranslators.import(files, {...data.options, progress});
         else { modules(["import-formats"]); value = WaffleImportFormats.readSet(files, {progress}); }
       } else if (data.operation === "translate-export") {
+        settings = data.settings; apply();
         const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
           (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
         if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);
@@ -106,7 +122,7 @@
           modules(["notebook-output"]);
           modules(globalThis.WaffleNotebookOutput.foreign(data.model, data.options));
         }
-        value = exportRequest(data);
+        value = journalled(data.model, () => WaffleTranslators.export(data.translator, data.model, data.options || {}));
       } else if (data.operation === "inspect-manifest" || data.operation === "source-digest") {
         modules(["altium-io"]);
         const bytes = inputBytes(data.buffer), sha256 = WaffleSourceFile.sha256(bytes);
@@ -119,7 +135,7 @@
         modules(["altium-io"]);
         value = WaffleIO.read(data.name, inputBytes(data.buffer));
       } else throw Error("Unknown translator operation.");
-      self.postMessage({type: "result", id, value}, transfers(value));
+      answer(id, value);
     } catch (error) {
       const code = error?.code;
       self.postMessage({type: "parse-error", id, ...(typeof code === "string" && {code}),
