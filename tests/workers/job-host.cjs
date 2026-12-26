@@ -124,6 +124,7 @@ require("../support/async-suite.cjs")(async () => {
     ONCE.push("dies"); let from = page.started.length;
     assert.equal((await settled(H.run("made", () => { if (made.length) throw Error("The file has changed."); return give(); }))).error, "The file has changed.");
     assert.equal(page.started.length - from, 2); made.length = 0; quiet("an input that cannot be made again");
+    let asked = 0; assert.equal((await settled(H.run("made", () => { asked++; throw Error("No file."); }))).error, "No file."); assert.equal(asked, 1, "its error is no lost worker"); quiet("an input that cannot be made");
     // Cancelled, or its worker lost, while it is made: what comes late is not sent.
     const late = [], slow = () => new Promise(resolve => late.push(() => resolve(give()))), asks = async n => { for (let i = 0; i < 2000 && late.length < n; i++) await new Promise(next => wait(next, 5)); };
     from = page.started.length; const stopped = H.run("made", slow); await asks(1); stopped.cancel(); late.shift()();
