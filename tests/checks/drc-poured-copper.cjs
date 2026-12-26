@@ -321,7 +321,7 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   const raised = (outline, ...holes) => {
     const b = board([pour("p", "GND", [15, 10, 25, 20])], [], [edge(.5)]);
     if (holes.length) cutouts(b, ...holes); else b.d.outline = outline;
-    const [own, rule] = [0, .5].map(boardClearance => { b.d.items = [{...b.d.items[0], boardClearance}]; return [PP.polygonSignatures(b.d, b.defs, {project: b.p}).p, fill(b).d.pcbDrawing.pours.map(r => r.data)]; });
+    const [own, rule] = [0, .5].map(boardClearance => { b.d.items = [{...b.d.items[0], boardClearance}]; b.d.pcbDrawing = {annotations: {}, pours: []}; return [PP.polygonSignatures(b.d, b.defs, {project: b.p}).p, fill(b).d.pcbDrawing.pours.map(r => r.data)]; });
     assert.deepEqual(own[1], rule[1], "the copper is that of the rule's distance either way");
     return own[0] === rule[0];
   };

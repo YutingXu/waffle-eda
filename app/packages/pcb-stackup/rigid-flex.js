@@ -108,11 +108,6 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return true;
   }
-  function polyOverlap(P, Q) {
-    if (P.some(p => inside(p, Q)) || Q.some(p => inside(p, P))) return true;
-    for (let i = 0, j = P.length - 1; i < P.length; j = i++) for (let k = 0, l = Q.length - 1; k < Q.length; l = k++) if (cross(P[j], P[i], Q[l], Q[k])) return true;
-    return false;
-  }
   // Distance from p to the boundary of poly.
   function edgeDist(p, poly) {
     let d = Infinity;
@@ -120,12 +115,12 @@ globalThis.WaffleRigidFlex = (() => {
     return d;
   }
   const TOUCH = 1e-6; // mm: closer than this to a boundary counts as on it
-  function onEdge(p, poly) {
-    if (grids && gridOf(poly)) return near(poly, [p[0], p[1], p[0], p[1]], TOUCH, (j, i) => segDist(p, poly[j], poly[i]) <= TOUCH);
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segDist(p, poly[j], poly[i]) <= TOUCH) return true;
+  function onEdge(p, poly, touch = TOUCH) {
+    if (grids && gridOf(poly)) return near(poly, [p[0], p[1], p[0], p[1]], touch, (j, i) => segDist(p, poly[j], poly[i]) <= touch);
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (segDist(p, poly[j], poly[i]) <= touch) return true;
     return false;
   }
-  const strictlyInside = (p, poly) => inside(p, poly) && !onEdge(p, poly);
+  const strictlyInside = (p, poly, touch) => inside(p, poly) && !onEdge(p, poly, touch);
   // Parameters along ab where it crosses the edges of poly, with 0 and 1.
   function cuts(a, b, poly, ts = [0, 1]) {
     if (grids && gridOf(poly)) {cutsNear(a, b, poly, ts); return ts;}
@@ -135,12 +130,15 @@ globalThis.WaffleRigidFlex = (() => {
   const cutsNear = (a, b, poly, ts) => near(poly, box([a, b]), 1e-5, (j, i) => {const c = cross(a, b, poly[j], poly[i]); if (c) ts.push(Math.min(1, Math.max(0, c.t)));});
   // First point of segment ab strictly inside poly (a stretch of positive
   // length, not a touch or a run along the boundary), or null.
-  function segInside(a, b, poly) {
+  function segInside(a, b, poly, touch) {
     const ts = cuts(a, b, poly).sort((x, y) => x - y);
     for (let k = 1; k < ts.length; k++) {
       if (ts[k] - ts[k - 1] <= 1e-12) continue;
-      const t = (ts[k] + ts[k - 1]) / 2, m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      if (strictlyInside(m, poly)) return m;
+      // With a larger touch, a corner of poly may come that near to the middle of a stretch that runs deep beside it.
+      for (const f of touch ? [.5, .25, .75] : [.5]) {
+        const t = ts[k - 1] + (ts[k] - ts[k - 1]) * f, m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        if (strictlyInside(m, poly, touch)) return m;
+      }
     }
     return null;
   }
@@ -152,15 +150,24 @@ globalThis.WaffleRigidFlex = (() => {
     for (const [A, B] of [[P, Q], [Q, P]]) if (near(A, box(B), 0, (j, i) => !!segInside(A[j], A[i], B))) return true;
     // Coincident boundaries (P == Q, or P inside Q sharing every edge): probe
     // just inside each edge of P.
+    return !!nearEdge(P, m => inside(m, P) && inside(m, Q));
+  }
+  // The first point just inside the middle of an edge of P, by depth, that ok accepts, or null.
+  function nearEdge(P, ok, depth = 10 * TOUCH) {
     const sgn = Math.sign(area(P)) || 1;
     for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
       const a = P[j], b = P[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (!(len > TOUCH)) continue;
-      const k = 10 * TOUCH / len * sgn, m = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) * k];
-      if (inside(m, P) && inside(m, Q)) return true;
+      const k = depth / len * sgn, m = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) * k];
+      if (ok(m)) return m;
     }
-    return false;
+    return null;
   }
+  // Does poured copper (a stored region) hold any of poly, whose box is b? Copper no deeper in it than GRAIN is not in it: a pour
+  // is cut on a grid (10 nm, coarser on a large board), so it can pass an edge it ends at, also the board's, by about a step.
+  const GRAIN = 1e-4; // mm
+  const copperIn = (region, poly, b, at = nearEdge(poly, m => strictlyInside(m, poly, GRAIN), 2 * GRAIN)) =>
+    !!at && globalThis.WafflePCBPours.holdsAny(region, b, at, (p, q) => segInside(p, q, poly, GRAIN));
 
   // Split a simple polygon along segment ab. Every stretch of ab inside the
   // polygon cuts it; returns the pieces (one piece when ab misses it).
@@ -246,8 +253,8 @@ globalThis.WaffleRigidFlex = (() => {
     const o = outline(doc);
     if (!stored.length) {const list = o ? [{id:"board", name:"Board", stack:"main", points:o.map(p => [p[0], p[1]]), implicit:true}] : []; return {stored, list, cover:coverage(list, o)};}
     const cover = coverage(stored, o), [one] = stored;
-    // One region is the whole board: any other outline is a new one, whatever its area.
-    const kept = !o || (stored.length > 1 ? cover.ok : one.points.length === o.length && one.points.every((p, i) => p[0] === o[i][0] && p[1] === o[i][1]));
+    // One region is the whole board: any other outline is a new one, whatever its area. A flat panel's regions are made with its outline.
+    const kept = !o || doc.panelView || (stored.length > 1 ? cover.ok : one.points.length === o.length && one.points.every((p, i) => p[0] === o[i][0] && p[1] === o[i][1]));
     const list = kept ? stored : followOutline(stored, o);
     return {stored, list, cover:list === stored ? cover : coverage(list, o)};
   });
@@ -632,11 +639,13 @@ globalThis.WaffleRigidFlex = (() => {
 
   // ---------------------------------------------------------------- resolved data (2D checks, STEP export)
   const isCopper = l => l.type === "Signal" || l.type === "Plane";
+  // A substack takes its height from its first copper layer that the main stack also has. On a board that lies turned over
+  // in a panel (panel.js placedStack) that layer is the last, unless the panel gives the depth of the first.
   function stackFacts(sub, masterZ) {
     let z = 0;
     const layers = sub.layers.map(l => {const o = {name:l.name, type:l.type, material:l.material || "", key:l.key, dk:l.dk, z0:z, z1:z + l.thickness, thickness:l.thickness}; z += l.thickness; return o;});
-    const cu = layers.filter(isCopper), anchor = cu.find(l => masterZ.has(l.key));
-    const off = anchor ? masterZ.get(anchor.key) - anchor.z0 : 0;
+    const cu = layers.filter(isCopper), anchor = cu[sub.turned ? "findLast" : "find"](l => masterZ.has(l.key));
+    const off = sub.depth != null ? sub.depth - cu[0].z0 : anchor ? masterZ.get(anchor.key) - anchor.z0 : 0;
     for (const l of layers) {l.z0 += off; l.z1 += off;}
     const first = layers.indexOf(cu[0]), last = layers.indexOf(cu.at(-1));
     const body = layers.filter(l => l.type !== "Stiffener" && l.thickness > 0);
@@ -645,7 +654,7 @@ globalThis.WaffleRigidFlex = (() => {
     const coverlay = {Top:layers.slice(0, first).some(l => l.type === "Coverlay"), Bottom:layers.slice(last + 1).some(l => l.type === "Coverlay")};
     // The colour of its coverlay material, or of plain polyimide coverlay.
     const film = sub.layers.find(l => l.type === "Coverlay"), M = globalThis.WaffleStackupMaterials, coverColor = film ? (M.find(film.material, "mask")?.color || M.find("coverlay-pi", "mask").color) : null;
-    return {layers, copper:cu.map(l => l.key), zTop, zBottom, thickness:zBottom - zTop, stiffeners, coverlay, coverColor};
+    return {layers, copper:cu.map(l => l.key), zTop, zBottom, thickness:zBottom - zTop, stiffeners, coverlay, coverColor, turned:!!sub.turned};
   }
   const cache = new WeakMap();
   // Cheap content checksum of the outline: in-place vertex moves change it.
@@ -674,7 +683,7 @@ globalThis.WaffleRigidFlex = (() => {
       const f = facts.get(r.stack) || main;
       return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, fixed:false, implicit:list.length === 1 && f === main, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
         zTop:f.zTop, zBottom:f.zBottom, thickness:f.thickness, copper:f.copper, copperIndex:new Set(f.copper.map(k => S().copperIndex(k))),
-        layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay, coverColor:f.coverColor};
+        layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay, coverColor:f.coverColor, turned:f.turned};
     });
     // The region chosen to stay flat; the choice rests while that region is flexible and others are rigid (fixRegion).
     const flat = regs.find((r, i) => list[i].fixed && (!r.flex || regs.every(g => g.flex)));
@@ -925,8 +934,8 @@ globalThis.WaffleRigidFlex = (() => {
     if (R.skipped) notes.push("Saved without a usable shape and not checked: " + R.skipped + ".");
     for (const s of R.stiffeners) {const why = s.region == null && misplaced(s, outline(doc)); if (why) notes.push("Stiffener " + s.name + ": " + why + ".");}
     const masterCu = S().copperLayers(doc, defs), masterTop = S().copperIndex(masterCu[0]), masterBottom = S().copperIndex(masterCu.at(-1));
-    // The pour polygons with an outline; every other copper object is in geo.copper.
-    const polygons = () => doc.items.filter(p => p.kind === "polygon" && !p.cutout && Array.isArray(p.points) && p.points.length >= 3 && Math.abs(area(p.points)) > EPS);
+    // The pour polygons with an outline (a shelved one is no copper); every other copper object is in geo.copper.
+    const polygons = () => doc.items.filter(p => p.kind === "polygon" && !p.cutout && !p.shelved && Array.isArray(p.points) && p.points.length >= 3 && Math.abs(area(p.points)) > EPS);
     // Region layer availability.
     if (active("flexLayers")) {
       const missing = regs.filter(r => r.copperIndex.size < masterCu.length);
@@ -974,12 +983,19 @@ globalThis.WaffleRigidFlex = (() => {
             if (gone.length) flag(r, {id:v.id, check:"via", also:R.saved([g.id]), place:g.id + "|" + gone, title:v.label + " in " + g.name, detail:"Via ends on " + gone.map(label).join(", ") + ", absent from region " + g.name, at:v.at});
           }
         }
+        // A pour ends where its layer ends, whatever its outline: its copper is what is in a region. One that was
+        // never poured, or whose copper cannot be read, has the outline alone.
+        const poured = WaffleCopper.evaluated(doc), copper = WaffleCopper.regions(doc);
+        const pourIn = (poly, pb, g) => {
+          if (poured.has(poly.id)) try {return copper.some(c => c.polygon === poly.id && copperIn(c, g.points, g.box));} catch {/* silent: probe (the outline answers below) */}
+          return boxesMeet(pb, g.box) && areaOverlap(poly.points, g.points);
+        };
         for (const poly of polygons()) {
           const li = S().copperIndex(poly.layer);
           if (!gone.has(li)) continue;
           const pb = box(poly.points);
           for (const g of missing) {
-            if (g.copperIndex.has(li) || !boxesMeet(pb, g.box) || !areaOverlap(poly.points, g.points)) continue;
+            if (g.copperIndex.has(li) || !pourIn(poly, pb, g)) continue;
             const r = first("flexLayers", {net:poly.net || "", layer:poly.layer, span:[li, li]});
             if (r) flag(r, {id:poly.id, check:"pour", also:R.saved([g.id]), place:g.id + "|" + li, title:"Polygon " + (poly.name || poly.id) + " in " + g.name, detail:"Pour layer " + label(li) + " does not exist in region " + g.name, at:poly.points[0]});
           }
@@ -1479,5 +1495,5 @@ globalThis.WaffleRigidFlex = (() => {
   return Object.freeze({regions, misfit, bendLabel, nearestSpot, inPart, misdirected, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
     cutouts:holes, copperPaths, indexed,
-    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
+    geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();
