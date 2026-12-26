@@ -8,9 +8,12 @@ must name its action as a double-quoted literal, so no action escapes the readin
 baseline.json ("interface"), each with the reason it is safe; the list may only shrink. Host-private
 messages sent by a host's own injected script are listed in PRIVATE.
 
+The questions about an editor that ended or hangs are compared here too (crash_words).
+
     python3 native/tests/host-conformance/interface.py           # check
     python3 native/tests/host-conformance/interface.py --table   # print the action table
 """
+import importlib.util
 import json
 import os
 import re
@@ -124,8 +127,26 @@ def gaps():
     return sent, offer, handled, rows
 
 
+def crash_words():
+    """What a window says when its editor ends or hangs: the same on every host. Python joins the literals of the
+    Linux host; the other hosts must hold each sentence as a literal, or as literals joined with "+"."""
+    spec = importlib.util.spec_from_file_location("waffle_linux", ROOT / "native/linux/waffle.py")
+    linux = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(linux)
+    restart, words = linux.EditorRestart(), []
+    words += [*restart.HUNG, *restart.message()]
+    restart.begin()
+    words += restart.message()
+    rows = []
+    for host, path in (("macos", "native/macos/main.swift"), ("windows", "native/windows/src/Core/EditorRestart.cs")):
+        source = re.sub(r'"\s*\+\s*"', "", text(path))
+        rows += [f"{host} does not say, as linux does: {line}" for line in words if '"' + line + '"' not in source]
+    return rows
+
+
 def main():
     sent, offer, handled, rows = gaps()
+    rows += crash_words()
     if "--table" in sys.argv:
         print("| action | sent by bridge.js | " + " | ".join(HOSTS) + " |\n|---|---|---|---|---|")
         for action in sorted(sent.union(*handled.values())):

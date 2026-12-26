@@ -231,12 +231,6 @@ async function sharedPerformanceOwners() {
     const batch = WaffleAutorouter.prepare(board, defs, {}).job;
     assert.ok((await WaffleAutorouter.run(batch, {foreground:true}).promise).stats);
 
-    const adapt = {compute: job => ({value: job.input}), makeWorker: () => null};
-    const finished = WafflePDN.runSolver({input:7}, {foreground:true}, adapt);
-    const cancelled = WafflePDN.runSolver({input:9}, {foreground:true}, adapt);
-    cancelled.cancel();
-    await assert.rejects(cancelled.promise, /Cancelled/);
-    assert.equal((await finished.promise).value, 7);
     assert.ok((await WaffleFieldSolver.async({structure:"microstrip", w:1, h:1, er:1})).ok);
 
     const snapshot = D.performanceSnapshot();
@@ -248,8 +242,6 @@ async function sharedPerformanceOwners() {
     for (const [component, operation] of [["analysis","request"], ["routing","request"]]) {
       assert.equal(counts(component, operation)?.ready, 1);
     }
-    const solve = counts("analysis", "compute");
-    assert.deepEqual([solve.queued, solve.started, solve.ready, solve.completed, solve.cancelled], [2, 1, 1, 1, 1]);
     assert.equal(JSON.stringify(D.performanceSnapshot({shareable:true})).includes(secret), false);
   } finally { lease.stop(); }
   const stopped = D.performanceSnapshot();

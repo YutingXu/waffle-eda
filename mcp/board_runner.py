@@ -167,7 +167,8 @@ MODULES = ModuleTable({
     "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
-    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex"),
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
+                        "sch-appearance", "fab-profiles"),  # how text is written (pcb-text.js), and a fab profile's placement settings
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
     "part-choices": _app("packages/bom/part-choices", "model"),
@@ -324,11 +325,13 @@ MODULES = ModuleTable({
     "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", optional=True),
     "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
+    "trace": _app("kernel/trace/trace"),
+    "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", "land-contours", optional=True),
-    "pdn": _app("packages/pdn/pdn", "model", "copper-solver", "stackup", "pcb-pours", optional=True),
+    "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "stackup", "pcb-pours", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
-    "ipc2152": _app("packages/thermal/ipc2152", "rules", "stackup", "copper-solver", "pdn", optional=True),
-    "thermal": _app("packages/thermal/thermal", "model", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
+    "ipc2152": _app("packages/thermal/ipc2152", "rules", "jobs", "stackup", "copper-solver", "pdn", optional=True),
+    "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
     "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
@@ -364,6 +367,9 @@ MODULES = ModuleTable({
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
+    # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step",
+                         "sch-harness", "calculations", "library-store", "router", optional=True),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),

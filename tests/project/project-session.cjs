@@ -285,6 +285,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(tab.edit(() => tab.doc), tab.doc);
     assert.notEqual(tab.doc, board, "project tabs keep their original target across navigation");
     assert.equal(live.edit(() => host.doc()), board, "a live tool can rebind after undo");
+    { // A run's mark: its own edit moves it, and nothing else does.
+      const mark = PS.mark(host), other = PS.mark(host);
+      assert.equal(mark.own(() => false), false); assert.ok(mark.current(), "an edit that was refused");
+      assert.equal(mark.own(() => { authored++; return "made"; }), "made"); assert.ok(mark.current() && !other.current());
+      const during = PS.mark(host); during.own(() => { authored += 2; }); assert.ok(!during.current(), "another edit within its own");
+      mark.own(() => { authored++; }); assert.ok(!mark.current(), "another edit before its own");
+      authored = 1;
+    }
     authored++;
     assert.equal(fixed.authoredRevision(), 2, "commands read the live authored counter");
     assert.ok(!edit() && current());
