@@ -286,7 +286,7 @@ async function inspector(browser) {
   try {
     const result = await page.evaluate(async () => {
       const h = WaffleNavHost, lazy = WaffleLazy;
-      const [inspector, kit, waivers] = await lazy.need(["WaffleDRCInspector", "WaffleUIKit", "WaffleDRCWaivers"]);
+      const [inspector, ...parts] = await lazy.need(["WaffleDRCInspector", "WaffleUIKit", "WaffleDRCWaivers", "WaffleWaivers"]);
       const sheet = h.project().documents.find(d => d.kind === "schematic");
       const finding = WaffleERCFindings.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
         documentId:sheet.id, objectId:sheet.items.find(i => i.kind === "part").id});
@@ -296,7 +296,7 @@ async function inspector(browser) {
       const messages = globalThis.WaffleMessages;
       let reveals = 0, release;
       const gate = new Promise(resolve => {release = resolve;});
-      const loaded = gate.then(() => [kit, waivers]);
+      const loaded = gate.then(() => parts);
       // Hold both inspector actions while the UI kit and Messages load.
       globalThis.WaffleLazy = {...lazy, need: name => name === "WaffleMessages" ? gate :
         Array.isArray(name) && name.includes("WaffleDRCWaivers") ? loaded : lazy.need(name)};
@@ -326,7 +326,13 @@ async function inspector(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.project().waivers?.list.length || 0), 0);
     await page.evaluate(() => window.waiveProblem());
     await prompt.getByRole("textbox", {name:"Note"}).fill("current");
+    // As Waive violation: another window's edit of the part refuses it and says so, one elsewhere does not.
+    await refresh(page, sheet => { const part = sheet.items.find(i => i.kind === "part"); sheet.was = part.def; part.def += " 2"; });
     await prompt.getByRole("button", {name:"Waive", exact:true}).click();
+    await prompt.getByText("The schematic changed. Open the problem again.").waitFor();
+    await refresh(page, sheet => { sheet.items.find(i => i.kind === "part").def = sheet.was; });
+    await prompt.getByRole("button", {name:"Waive", exact:true}).click();
+    await prompt.waitFor({state:"detached"});
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().waivers.list.map(w => w.note)), ["current"]);
     assert.deepEqual(page.errors, []);
     console.log("PASS inspector: delayed waiver and Messages, replaced project during note entry, current waiver");

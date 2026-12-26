@@ -136,29 +136,23 @@ globalThis.WaffleDRCInspector = (() => {
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     return () => current() && state?.v === v;
   };
-  // Waive… a schematic problem: a note, then one undoable edit (project.waivers).
+  // Waive… a schematic problem, as Waive violation (drc-waivers.js) does: a note, then one undoable edit (project.waivers).
   async function waiveProblem(v) {
     const current = captureFinding(v), L = globalThis.WaffleLazy;
-    if (!globalThis.WaffleWaivers && L?.modules?.().includes("WaffleWaivers")) { try { await L.need("WaffleWaivers"); } catch (e) { host.info?.(e.message); return; } }
+    let UI, DW, W;
+    try { [UI, DW, W] = await L.need(["WaffleUIKit", "WaffleDRCWaivers", "WaffleWaivers"]); } catch (e) { host.info?.(e.message); return; }
     if (!current()) return;
-    const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell), N = L?.need?.(["WaffleUIKit", "WaffleDRCWaivers"]);
-    if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
-    const commit = (note, chosen = [v]) => {
-      if (!current()) return false;
-      try { Waffle.editOrThrow(host, () => { for (const x of chosen) W.waive(host.project(), x, {note}); }, undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
-      host.invalidate?.(); after();
-      host.info?.("Waived: " + WaffleFindings.title(v.check) + (chosen.length > 1 ? " (" + chosen.length + ")" : "") + ". Saved with the project; it is listed for review if its objects change.");
-      return true;
-    };
-    if (!S?.dialog || !N || typeof document === "undefined") { commit(""); return; }
-    // The twin of Waive violation (drc-waivers.js): its note row and, as waived problems are listed under Waived in
-    // Messages too (messages.js), its sentence word for word (OWNER-DECISIONS 3c).
-    const [UI, DW] = await N;
-    if (!current()) return;
-    const {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose."), apply = DW.applyTo(UI, host.doc(), v, navigable(host.doc().id));
-    S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", WaffleFindings.title(v.check) + " · " + v.text),
-      el("p", DW.WAIVED_FACTS), row, apply.row].filter(Boolean),
-      actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim(), apply.chosen())}]});
+    const at = new Set(v.objects.map(o => o.id)), list = navigable(host.doc().id).filter(x => x.check === v.check && x.objects?.some(o => at.has(o.id)));
+    const changes = DW.waiverEdits(host, () => [v, ...list].flatMap(x => x.objects), {store: () => host.project().waivers,
+      hint: () => W.touched(host.project()), changed: "The schematic changed. Open the problem again."});
+    DW.ask(WaffleShell, UI, host, {title: "Waive problem", lead: WaffleFindings.title(v.check) + " · " + v.text, finding: v, list,
+      help: "Why it is acceptable, for example a test point left open on purpose.",
+      commit(note, report, chosen) {
+        if (!changes.edit(() => { for (const x of chosen) W.waive(host.project(), x, {note}); }, report)) return false;
+        host.invalidate?.(); after();
+        host.info?.("Waived: " + WaffleFindings.title(v.check) + (chosen.length > 1 ? " (" + chosen.length + ")" : "") + ". Saved with the project; it is listed for review if its objects change.");
+        return true;
+      }});
   }
   function render() {
     if (!state) return;
