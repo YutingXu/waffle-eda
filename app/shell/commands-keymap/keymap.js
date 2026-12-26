@@ -331,16 +331,16 @@ globalThis.WaffleKeymap = (() => {
     "(?:pin|gate)-swap","swap-optimise","route-(?:diffpair|bus|multi|corridor|gloss|retrace|tabs|tabs-trapezoid)","bus-(?:tune-group|reroute)",
     "diffpair-(?:retrace|gloss)","length-tune.*","phase-tune-static","autoroute(?:-.+)?","unroute-.+","delete-net-copper","fanout","logo","waffle-.+"].join("|")+")$");
   // The commands about the whole project. all: it starts once every member of a folder project has been read
-  // (folder-project-ui.js). main: it runs in the main window, which has the project: a detached window, which has one
+  // (folder-project-ui.js workflow). main: it runs in the main window, which has the project: a detached window, which has one
   // document, hands it over (editor.js handOver, project-window-client.js). board, sheet: it opens the project's board (a
-  // sheet) when none is in front, so a detached window without one hands it over. here: with the document and the selection
+  // sheet) when none is in front, so it starts once one has been read, and a detached window without one hands it over. here: with the document and the selection
   // it was started on.
   const PROJECT_COMMANDS=[
-    ["all main here","compare connectivity compile erc bom annotate annotate-quiet annotate-force annotate-reset mcp eco eco-reverse output-jobs"],
+    ["all main here","compare connectivity compile erc bom annotate annotate-quiet annotate-force annotate-reset mcp eco eco-reverse output-jobs pcb-annotate board-channel-overrides sync-settings multichannel mc-sync"],
     ["all","fab fab-outputs"],
-    ["board here","rules import-rules rule-sets fabProfiles drc testpoint-manager stackup import-stackup viaTemplates via-stubs xsignal-wizard length pour-manager blocks board-shape board-dimensions board-cutouts board-wizard mcad-panel si-analysis pdn-analysis thermal-current-check thermal-map gerber-overlay fab fab-outputs step export-dxf export-ipc356 export-idf export-idx-baseline export-idx-changes export-idx-response import-dxf import-idx import-enclosure import-step-outline footprint-wizard"],
-    ["sheet here","generic-part generic-connector generic-placeholder generic-resistor generic-capacitor generic-polarised generic-electrolytic generic-inductor generic-ferrite generic-diode generic-led generic-crystal generic-fuse generic-testpoint generic-jumper"],
-    ["main here","print export-pdf export netlist-view pcb-annotate board-channel-overrides sync-settings panelize multichannel mc-sync symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs drawing-templates variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
+    ["board here","rules import-rules rule-sets fabProfiles drc testpoint-manager stackup import-stackup viaTemplates via-stubs xsignal-wizard length pour-manager blocks board-shape board-dimensions board-cutouts board-wizard mcad-panel si-analysis pdn-analysis thermal-current-check thermal-map gerber-overlay fab fab-outputs step export-dxf export-ipc356 export-idf export-idx-baseline export-idx-changes export-idx-response import-dxf import-idx import-enclosure import-step-outline footprint-wizard panelize split-counterpart"],
+    ["sheet here","generic-part generic-connector generic-placeholder generic-resistor generic-capacitor generic-polarised generic-electrolytic generic-inductor generic-ferrite generic-diode generic-led generic-crystal generic-fuse generic-testpoint generic-jumper split-counterpart"],
+    ["main here","print export-pdf export netlist-view panelize symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs drawing-templates variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
     ["main","new new-from-template open start-page tutorial recover close-project next-project prev-project reopen-document save-as save-project-zip discard-import-data import-altium import-report add-schematic add-pcb add-drawing add-existing collab-live changes-since-opened history history-working project-history compare-branches merge-files merge-conflicts git-commit git-merge-driver butter.savedViews.present butter.savedViews.step butter.savedViews.export-pdf butter.slides.start butter.slides.step butter.slides.resume butter.slides.stop butter.slides.present butter.slides.export-pdf pptx.exportSlides"]
   ].map(([needs,actions])=>[needs.split(" "),new Set(actions.split(" "))]);
   const wholeProject=(action,need)=>PROJECT_COMMANDS.some(([needs,actions])=>needs.includes(need)&&actions.has(action));
@@ -582,7 +582,7 @@ globalThis.WaffleKeymap = (() => {
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
     const when=contextOf(focus&&"focus == "+focus,spec.when),action=spec.action??spec.id,own=typeof spec.run==="function"?spec.run:null;
     // A command that runs itself never reaches the editor's action switch, so it asks the main window here.
-    const run=own&&handsOver(action)?param=>globalThis.WaffleNavHost?.handOver?.(action,param)||own(param):own;
+    const run=own&&handsOver(action)?param=>globalThis.WaffleNavHost?.handOver?.(action,param,()=>run(param))||own(param):own;
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run,priority:!!spec.priority,keysFrom:spec.keysFrom,owner:spec.owner||"",palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};

@@ -1619,13 +1619,21 @@
     window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed&&!globalThis.WaffleNumericFields?.isReplay?.(e))flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+  // Runs again once the project's first board (a sheet) has been read, when none has been yet. False when it has none to read.
+  function readFirst(kind,again){
+    const session=folder(),reading=session&&FUI().readFirst(session,kind);
+    if(!reading)return false;
+    const current=PS.capture(navHost,{document:true});
+    reading.then(()=>{if(current())again();},e=>info(e.message));
+    return true;
+  }
   // Says why there is no board or sheet to place on: another window has it, or the project has none.
   function sayMissing(kind){
     if(A.everyDocument(project).some(d=>d.kind===kind))info(WHOLE_PROJECT);
     else if(kind==="pcb")info("Add a board layout first.");
     else info("Add a schematic sheet first.");
   }
-  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){sayMissing("pcb");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
+  function placeLinked(def,part=focusedPart||swapFootprint){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const board=A.currentBoard(project,current);if(!board){if(!readFirst("pcb",()=>placeLinked(def,part)))sayMissing("pcb");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   // Whether the definition being placed is new to the library: the first part of it brings it in, in the same edit.
   let bringing=false;
@@ -1671,7 +1679,7 @@
     if(!A.geometries(def,kind)){info("This component has no "+(kind==="pcb"?"footprint":"symbol")+".");return false;}
     if(doc().kind!==kind){
       const target=kind==="pcb"?A.currentBoard(project,current):A.preferredDocument(project,kind,current);
-      if(!target){sayMissing(kind);return false;}
+      if(!target){if(!readFirst(kind,()=>placeDefinition(def,kind,close)))sayMissing(kind);return false;}
       selectDocument(target.id);
     }
     if(close&&dialog?.open)dialog.close();
@@ -2401,6 +2409,8 @@
     try{
       if(!o.directories?.length&&selection.length&&selection.every(f=>/\.(stackup|rul)$/i.test(f?.name||""))){
         if(selection.length!==1){info("Open one .stackup or .RUL file at a time.");return false;}
+        const session=folder();
+        if(session)await FUI().readFirst(session,"pcb");
         if(!documentCurrent())return false;
         const file=selection[0],isStackup=/\.stackup$/i.test(file.name);
         const board=A.currentBoard(project,current);
@@ -2807,9 +2817,14 @@
     const asked={action,...(param!==undefined&&{param}),document:current,selection:[...selectedIds]};
     return Promise.resolve(commitFields()||true).then(ok=>ok&&afterWorkspaceGesture(()=>forwardMirror("tool-action",asked)),e=>info(e.message));
   }
-  // In a detached window: whether the main window runs this command. It is asked to.
-  function handOver(a,param){
-    if(!mirrorWorkspace()||!WaffleKeymap.handsOver(a,doc()?.kind))return false;
+  // Whether this command starts elsewhere or later: from a detached window in the main window, which is asked to run it,
+  // and here (again) once what it reads of a folder project has been read.
+  function handOver(a,param,again=()=>act(a)){
+    if(!mirrorWorkspace()){
+      const session=folder(),current=session&&PS.capture(navHost,{document:true});
+      return !!session&&FUI().workflow(session,a,()=>{if(current())again();},info);
+    }
+    if(!WaffleKeymap.handsOver(a,doc()?.kind))return false;
     // (A report open here is printed here.)
     if(!((a==="print"||a==="export-pdf")&&printTarget(a))&&!refused(a))inMainWindow(a,param);
     return true;

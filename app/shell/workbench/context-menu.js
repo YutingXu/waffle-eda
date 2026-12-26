@@ -537,7 +537,7 @@ globalThis.WaffleContextMenu = (() => {
             }
             // (In a detached window the main window runs what is about the whole project, also an entry with a function of its own.)
             if (!e.run) await ctx.host.act(e.action);
-            else if (e.borrowed || !ctx.host.handOver?.(e.action, {row:true})) await e.run(ctx, e.action);
+            else if (e.borrowed || !ctx.host.handOver?.(e.action, {row:true}, run)) await e.run(ctx, e.action);
           } catch (err) { ctx.host.info(err.message); }
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
