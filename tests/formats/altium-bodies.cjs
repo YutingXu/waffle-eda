@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
-  "step-import", "step-export", "undo-store", "view3d", "altium-export", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
@@ -116,8 +116,49 @@ function checkAuthoredContour() {
   assert.deepEqual(after.notes, before.notes);
 }
 
+// Altium keeps a model's turn on the board in the model's own ROTZ: MODEL.2D.ROTATION is 0 in all 4,836 bodies
+// counted in real files, and KiCad turns a model twice when the second field holds it. A file Waffle wrote
+// earlier has the turn there and must still place the model the same way.
+function checkBodyTurn() {
+  const step = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step"), "utf8");
+  // The three axes of the placed model, and where it stands from its part.
+  const pose = (project, doc) => {
+    const {matrix: a, model: {placement: {matrix: b}}} = S.model(project, doc, {deterministic: true, generated: false, deferBodyModels: true}).parts.find(p => p.source === "model");
+    const m = b.map((_, k) => [0, 1, 2, 3].reduce((sum, n) => sum + a[n * 4 + k % 4] * b[(k >> 2) * 4 + n], 0)), part = doc.items.find(i => i.kind === "part");
+    return [...m.slice(0, 12), m[12] - part.x, m[13] + part.y];
+  };
+  const reads = file => {
+    const back = WaffleIO.read(file.name, file.bytes);
+    for (const holder of [back.documents?.[0], ...back.library.map(d => d.footprint)]) for (const a of holder?.bodyModels || []) a.stepText = step;
+    return back;
+  };
+  for (const side of ["Top", "Bottom"]) for (const [angle, turn] of [[0, 0], [90, 0], [33.3, 0], [33.3, 47], [0, 200]]) {
+    const def = {id: "d", name: "PKG", prefix: "U", footprint: {name: "PKG", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: side}], shapes: [],
+      bodyModels: [{id: "{11111111-1111-1111-1111-111111111111}", file: "tray.step", stepText: step}],
+      bodies3d: [{type: "step", layer: "Mechanical 13", side, ownerSide: side, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]], identifier: "M",
+        modelId: "{11111111-1111-1111-1111-111111111111}", at: [.5, .25], angle: turn, rotation: [10, 20, 30], dz: .1, minZ: 0, maxZ: 1}]}};
+    const project = A.project("Turn"), doc = project.documents.find(d => d.kind === "pcb");
+    doc.outline = [[0, 0], [40, 0], [40, 40], [0, 40]]; project.library = [def];
+    doc.items = [{id: "p", kind: "part", def: "d", ref: "U1", value: "", x: 20, y: 15, angle, layer: side, pinNets: {}}];
+    const same = (got, what) => pose(project, doc).forEach((v, k) => assert.ok(Math.abs(got[k] - v) <= 2e-5, [side, angle, turn, what, k, got[k], v].join(" ")));
+    const out = WaffleAltiumExport.exportBoard(project, doc), back = reads(out);
+    assert.match(out.content, /\|MODEL\.2D\.ROTATION=0\|/);
+    same(pose(projectFor(back), back.documents[0]), "ASCII board");
+    // The same body as an earlier Waffle wrote it.
+    const n = +((turn - angle + 720) % 360).toFixed(4);
+    const older = out.content.replace(/\|MODEL\.2D\.ROTATION=0\|/, "|MODEL.2D.ROTATION=" + n + "|").replace(/\|MODEL\.3D\.ROTZ=[^|]*/, "|MODEL.3D.ROTZ=30");
+    const before = reads({name: out.name, bytes: enc.encode(older)});
+    same(pose(projectFor(before), before.documents[0]), "earlier ASCII board");
+    // A footprint library, placed the same way. (A library footprint is drawn for the top.)
+    const lib = globalThis.WaffleAltiumLibraryExport.exportPcbLib([def], {name: "Turn"}), read = reads(lib);
+    assert.match(Buffer.from([...WaffleIO.streams(lib.bytes)].find(([k]) => /^pkg\/data$/i.test(k))[1]).toString("latin1"), /\|MODEL\.2D\.ROTATION=0\|/);
+    if (side === "Top") same(pose({...project, library: [{...read.library[0], id: "d"}]}, doc), "library");
+  }
+}
+
 async function run() {
   checkDamagedBodies();
+  checkBodyTurn();
   checkAuthoredContour();
   let inflations = 0;
   globalThis.WaffleImportFormats = {...fmt, stepText(asset) { inflations++; return fmt.stepText(asset); }};
@@ -342,6 +383,18 @@ async function run() {
   assert.equal((await S.buildAsync(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
   const broken = {...assets[0], zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA"};
   assert.throws(() => fmt.stepBytes(broken), /checksum|compressed/i);
+  // A part's own model that cannot be read gives way to its generated body, with one note, however the file is made.
+  for (const generated of [true, false]) {
+    const p = structuredClone(ep), d = p.documents[0], bad = {file: "part.step", zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA", model: {sha256: "0".repeat(64), byteLength: 9}};
+    p.library.push({id: "own", name: "own", prefix: "J", pins: [], footprint: {name: "F", height: 2, pads: [{number: "1", x: 0, y: 0, w: 4, h: 4, shape: "rect"}], shapes: [], model3d: bad}});
+    d.items.push({id: "own1", kind: "part", def: "own", ref: "J901", x: 0, y: 0, angle: 0, layer: "Bottom"});
+    const made = S.build(p, d, {...opts, generated}), later = await S.buildAsync(p, d, {...opts, generated});
+    assert.equal(/PRODUCT\('J901'/.test(later.data), generated);
+    assert.equal(later.data, made.data);
+    const notes = r => r.notes.filter(n => /component model/i.test(n));
+    assert.deepEqual(notes(later), notes(made)); assert.equal(notes(later).length, 1);
+    assert.match(notes(later)[0], generated ? /could not be read \(.*\); a generated body was used\./ : /could not be read \(.*\); the component was omitted\./);
+  }
   const cancelled = {aborted: true};
   await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
   await assert.rejects(() => S.buildAsync(project, doc, opts, cancelled), /cancelled/);

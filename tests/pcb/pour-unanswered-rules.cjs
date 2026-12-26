@@ -590,6 +590,52 @@ async function pooledStamp() {
   console.log("ok - Repour All on a pool stamps the board and its pours alike");
 }
 
+// The Board Outline Clearance rule gives a pour the distance it keeps from the board's edge. It is asked as the others are:
+// the journal has the edit first, and one that cannot be asked stops the pours it could move, those near an edge, alone.
+function edgeRule() {
+  const edge = source => [{type: "boardOutlineClearance", id: "edge", name: "Edge", enabled: true, priority: 1, gap: 2, scope: {languageVersion: 1, source}}];
+  const [NEAR_EDGE, twin] = ["object near U1 within 3 mm", {kind: "part", def: "std-r", id: "u1b", ref: "U1", value: "1k", x: 32, y: 22, angle: 0, layer: "Top", pinNets: {}}];
+  const far = {...PP.make(rect(10, 10, 16, 20), {net: "PWR", layer: "Bottom", pourIndex: 1}), id: "far"}, open = list => { const c = board(list); c.doc.items.push(clone(far)); return c; };
+  const least = c => Math.min(...[...films(c).matchAll(/^X(-?\d+)Y/gm)].map(m => m[1] / 1e6)), of = (regions, id) => area(regions.filter(r => r.polygon === id));
+  U.reset();
+  const plain = open(edge("object")), none = open([]); refill(plain); refill(none);
+  const [asked, drawn] = [plain, none].map(c => of(WaffleCopper.regions(c.doc), "top"));
+  assert.ok(drawn > asked + 50, "the rule shapes the copper: " + drawn + " and " + asked);
+  const right = (regions, what) => assert.ok(Math.abs(of(regions, "top") - asked) < 1, what + ": " + of(regions, "top") + ", right " + asked);
+  for (const edit of [false, true]) {
+    const what = edit ? "before the journal has the edit" : "at rest", c = open(edge(NEAR_EDGE)); refill(c); follow(c);
+    if (edit) { c.doc.items.find(i => i.id === "g").x = 6; U.touch(c.project); }
+    const film = least(c); assert.ok(Math.abs(film - 2) < .001, what + ", the film: " + film); assert.equal(U.unrecorded(), false, "the journal records the edit first");
+    if (edit) { follow(c); c.doc.items.find(i => i.id === "g").x = 7; U.touch(c.project); }
+    right(PP.outputCopper(c.doc, c.defs, {project: c.project}).regions, what + ", the outputs");
+    if (edit) { follow(c); c.doc.items.find(i => i.id === "g").x = 8; U.touch(c.project); }
+    right(PP.repourAll(c.doc, c.defs, {project: c.project, reuse: false}).regions, what + ", Repour All");
+  }
+  // An edit that is recorded, then a refill: the copper is current, and the film is made of it.
+  const c = open(edge(NEAR_EDGE)); refill(c); follow(c);
+  c.doc.items.find(i => i.id === "g").x = 6; U.touch(c.project); U.record(c.project);
+  assert.deepEqual(stale(c), ["top"]); assert.deepEqual(refill(c).failed, []); U.touch(c.project); U.record(c.project);
+  assert.deepEqual(stale(c), []); assert.equal(PP.outputCopper(c.doc, c.defs, {project: c.project}).state, "current"); assert.ok(Math.abs(least(c) - 2) < .001);
+  // Two parts with the name: the pour near the edge keeps its copper and says why, the other is filled as ever.
+  const before = JSON.stringify(WaffleCopper.regions(c.doc).filter(r => r.polygon === "top"));
+  c.doc.items.push(clone(twin)); U.touch(c.project); U.record(c.project);
+  assert.deepEqual(stale(c), ["top"]);
+  c.doc.items.push({id: "p", kind: "track", layer: "Bottom", net: "OTHER", width: .3, points: [[11, 15], [14, 15]]}); U.touch(c.project); U.record(c.project);
+  assert.deepEqual(stale(c), ["top", "far"]);
+  const r = refill(c); U.touch(c.project); U.record(c.project);
+  assert.deepEqual(r.failed.map(f => f.id), ["top"]); assert.match(r.failed[0].reason, /design rule could not be applied \(Edge .*unique object/);
+  assert.equal(JSON.stringify(WaffleCopper.regions(c.doc).filter(r => r.polygon === "top")), before); assert.deepEqual(stale(c), ["top"]);
+  assert.throws(() => films(c), /no outputs were made: a design rule could not be applied \(Edge/);
+  c.doc.items = c.doc.items.filter(i => i.id !== "u1b"); U.touch(c.project); U.record(c.project);
+  assert.deepEqual(refill(c).failed, []); U.touch(c.project); U.record(c.project); assert.deepEqual(stale(c), []);
+  // A pour is signed with the distance the rule gives it, not with the scope: one far from every edge stays current
+  // whatever the rule is measured from.
+  c.doc.items.find(i => i.id === "u1").x = 24; U.touch(c.project); U.record(c.project);
+  assert.deepEqual(stale(c), ["top"]); assert.equal(B.measuredCopper(R.stored(c.doc, c.project)), false);
+  U.reset();
+  console.log("ok - the Board Outline Clearance rule is answered or stops the pours near an edge, and no other");
+}
+
 // A rule set handed to the check need not be the board's own. The copper is current by the board's rules.
 function givenRules() {
   const joint = {...tpl.find(t => t.type === "polygonConnect"), id: "joint", name: "Joint", enabled: true, priority: 5, minEntries: 4};
@@ -604,4 +650,4 @@ function givenRules() {
   U.reset();
   console.log("ok - a check with given rules says which one kept it from the thermal reliefs");
 }
-require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); commands(); shared(); await afterwards(); givenRules(); await extensions(); await unsigned(); keptBasis(); mcp(); });
+require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); edgeRule(); commands(); shared(); await afterwards(); givenRules(); await extensions(); await unsigned(); keptBasis(); mcp(); });

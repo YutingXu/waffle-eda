@@ -1349,6 +1349,12 @@
   function choose(id,center=false){single(id);const i=active();if(center&&i){
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
     chromeLater("selection");draw();}
+  // A place in the middle of the view, and its object selected; without an object, documentId says whose place it is.
+  function locatePoint(id,point,documentId){
+    if(!id&&documentId)selectDocument(documentId);
+    choose(id);
+    const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();
+  }
   function amend(fn,label,touched,scope){
     if(revisionBlocked())return false;
     const {ended,resume}=clearForEdit(touched);
@@ -1597,9 +1603,10 @@
   // An input event the browser sends leaves the views it asks for to the frame, like an action a script calls
   // (the host's edit, act and select): a person meets the page only after it. Code that reads a view to act (a
   // menu built from what a panel shows) draws the views first (flushChrome). An event a script sends (a
-  // control's click()) ends with them current, as its caller reads them next.
+  // control's click()) ends with them current, as its caller reads them next. A number field's change is a person's:
+  // it can come while the browser moves the keyboard on, and views drawn then would take the next field away.
   if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])
-    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
+    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed&&!globalThis.WaffleNumericFields?.isReplay(e))flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
@@ -2520,7 +2527,7 @@
       },
       connections:()=>view.boardConnectivity(doc(),defs),
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
-      locate:front.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
+      locate:front.whileCurrent(locatePoint),
       select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
       showCatalogue:front.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
       units:unit(),documentKind:()=>doc().kind,placeDef:front.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
@@ -4166,7 +4173,7 @@
     // Taken as a command starts: focusMoved then tells Messages whether to take the keyboard.
     messageContext:()=>({project,currentProject:()=>project,info,exportFile:WaffleIO.exportFile,focusMoved:watchFocus(),
       select:id=>{const owner=project.documents.find(d=>d.items.some(i=>i.id===id));if(owner&&owner.id!==current)selectDocument(owner.id);choose(id,true);},
-      locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}}),
+      locate:locatePoint}),
     redraw,redrawPourLOD,invalidate({overlay=false}={}){navVersion++;if(overlay)drawPointer();else draw();},
     // The channel (sheet instance) on view changed (channel-tabs.js, connection-preview.js): the tabs, Properties, the
     // canvas and the "instance" listeners follow it, in one frame however often it is said.

@@ -122,7 +122,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.pour.message_bare": "The {name} pour has no copper because {reason}.",
     "insights.pour.why": "Any copper shown for this pour is from before the last edits, so it may not clear new objects or connect new pads. Fabrication outputs fill the pour again first, and are not made if that fails too.",
     "insights.pour.pref_help": "Flag pours that need attention before export.",
-    "insights.pour.learn": "A refill fails when a clearance, polygon connect or width rule cannot be applied. Give the object the rule names a footprint, or a name no other object has. A refill also fails when its solve stops responding, runs past its time budget (60 s) or meets an internal error: simplify the outline or the objects in it, or raise its arc approximation. The other pours are refilled as usual. Use Repour all to try again.",
+    "insights.pour.learn": "A refill fails when a clearance, board outline clearance, polygon connect or width rule cannot be applied. Give the object the rule names a footprint, or a name no other object has. A refill also fails when its solve stops responding, runs past its time budget (60 s) or meets an internal error: simplify the outline or the objects in it, or raise its arc approximation. The other pours are refilled as usual. Use Repour all to try again.",
     "insights.edge.title": "Copper close to the board edge",
     "insights.edge.message": "Copper is {distance} mm from the board edge, {above} mm above the {min} mm minimum.",
     "insights.edge.why": "Board routing and V-scoring have a tolerance of a tenth of a millimetre or more; copper right at the clearance can be exposed or cracked when the board is separated.",

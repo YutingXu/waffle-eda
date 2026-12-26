@@ -75,6 +75,13 @@ function flex() {
     {id: "field", kind: "label", layer: "Top", text: ".Rev", x: 23, y: 12, size: 1.2, angle: 0, net: ""}, {id: "tail", kind: "track", layer: "Top", width: .2, net: "TAIL", points: [[34, 10], [34, 14]]});
   return project;
 }
+// A board from an Altium file, with tracks 13 and 60 nm nearer than the rule.
+function altium() {
+  const project = dense(12), [board] = project.documents;
+  board.sourceArcVersion = 1;
+  [["near", 40, 13e-6], ["nearer", 42, 60e-6]].forEach(([id, y, short]) => { for (const [net, dy] of [["", 0], ["-2", .4 - short]]) board.items.push({id: id + net, kind: "track", layer: "Top", width: .2, net: id + net, points: [[0, y + dy], [5, y + dy]]}); });
+  return project;
+}
 function census() {
   const {project, board, partial} = require("../support/census-board.cjs").census();
   board.items = board.items.filter(i => !partial.has(i.id));
@@ -90,13 +97,14 @@ function census() {
 }
 const file = name => () => oracle.load([{name: path.basename(name), bytes: new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures", name)))}]).project;
 // steps; every: whether every rule type is on; shows: findings of the first Manual DRC that need a reader the other
-// boards do not reach, or reach without a change of the answer.
+// boards do not reach, or reach without a change of the answer. hides: findings it must not have.
 const boards = [["dense", () => dense(20), 40, false], ["dense, every rule", () => dense(12), 30, true],
+  ["altium", altium, 24, false, [["clearance", "nearer ↔ "]], [["clearance", "near ↔ "]]],
   ["flex", flex, 28, true, [["flexBuild", "Opening open-1 – Opening open-2"], ["flexBuild", "Opening open-2 – Opening open-3"], ["clearance", 'Text ".Rev" (Top Layer) ↔ Track (Top Layer) TAIL']]],
   ["census", census, 44, true, [["clearance", "N8 ↔ Track (Mid-Layer 1) N9"], ["componentClearance", "R90 ↔ R91"]]], ["demo.kicad_pcb", file("import/demo.kicad_pcb"), 28, true], ["census.kicad_pcb", file("census/kicad/census.kicad_pcb"), 28, true]];
 
 // ---- A session ---------------------------------------------------------------------------------
-async function session(name, project, steps, every, shows = []) {
+async function session(name, project, steps, every, shows = [], hides = []) {
   const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d])), r = random(steps + board.items.length);
   WaffleSignals.attach(project);
   const book = R.migrate(R.stored(board, project) ?? R.create()), have = new Set(book.list.map(x => x.type));
@@ -148,6 +156,7 @@ async function session(name, project, steps, every, shows = []) {
     await online();
     const {violations} = (await ask("batch")).result;
     for (const [type, title] of shows) assert.ok(violations.some(v => v.type === type && v.title.includes(title)), name + ": " + type + ", " + title);
+    for (const [type, title] of hides) assert.ok(!violations.some(v => v.type === type && v.title.includes(title)), name + ": no " + type + ", " + title);
     await ask("certificates");
     const names = Object.keys(edits), random = names.slice(0, -2);
     for (let k = 0; k < Math.max(steps, names.length); k++) {
@@ -169,9 +178,9 @@ async function session(name, project, steps, every, shows = []) {
 
 require("../support/async-suite.cjs")(async () => {
   const types = new Set();
-  for (const [name, read, steps, every, shows] of boards) {
+  for (const [name, read, steps, every, shows, hides] of boards) {
     if (only && name !== only) continue;
-    const {sent, answers, modes, found, items} = await session(name, read(), steps, every, shows), requests = sent.filter(m => m.type === "drc").length, results = answers.filter(m => m.type === "result");
+    const {sent, answers, modes, found, items} = await session(name, read(), steps, every, shows, hides), requests = sent.filter(m => m.type === "drc").length, results = answers.filter(m => m.type === "result");
     assert.ok(results.length === requests && results.every(m => !m.error), name + ": " + results.map(m => m.error || "").join(""));
     for (const type of found) types.add(type);
     const [plain, short, shortPlain] = await Promise.all([{plain: true}, {journal: 1}, {journal: 1, plain: true}].map(options => again(sent, options)));

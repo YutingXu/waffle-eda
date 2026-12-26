@@ -493,3 +493,19 @@ if(flag>=0){
   }
   console.log("PASS thumbnail pads painted at their placed positions ("+checked+" pads, rotated and mirrored parts)");
 }
+{
+  // A footprint's via read as a pad has the lands of its own stack.
+  const drop={kind:"pad",x:0,y:0,w:1.27,h:1.27,diameter:1.27,drill:.6,layer:"Multi",stackMode:"tmb",padStack:{Top:{diameter:.9},Mid:{diameter:0},Bottom:{diameter:1.27}}};
+  assert.deepEqual(["Top","Inner 1","Bottom"].map(l=>WaffleResolvedLand.effective(drop,l)).map(p=>[p.w,p.h]),[[.9,.9],[0,0],[1.27,1.27]]);
+}
+{
+  // Openings of filled copper: an area grows by a stroke along its outline, and shrinks to its inset or stays covered.
+  const area={kind:"graphic",layer:"Top",net:"A",fill:true,closed:true,width:0,points:[[0,0],[4,0],[4,2],[0,2]]};
+  const open=o=>PCB.traceOpenings({...area,...o},"Top").map(q=>[q.layer,q.width,!!q.strokeOutline,q.points.map(p=>p.map(v=>+v.toFixed(6)))]);
+  assert.deepEqual(open({maskExpansion:.1,pasteExpansion:0}),[["Top mask",.2,true,area.points],["Top paste",0,false,area.points]]);
+  assert.deepEqual(open({maskExpansion:-.5}),[["Top mask",0,false,[[.5,.5],[3.5,.5],[3.5,1.5],[.5,1.5]]]]);
+  assert.deepEqual([open({maskExpansion:-1.1}),open({maskExpansion:-1000}),open({}),open({maskExpansion:.1,keepout:true})],[[],[],[],[]]);
+  const [stroked]=open({strokeOutline:true,width:.3,maskExpansion:-.1});
+  assert.deepEqual([stroked[0],+stroked[1].toFixed(6),stroked[2]],["Top mask",.1,true],"a stroked outline keeps its pen");
+  console.log("PASS openings of filled copper follow its expansion");
+}

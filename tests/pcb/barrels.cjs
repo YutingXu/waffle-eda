@@ -81,6 +81,38 @@ test("the clearance is the one the rules give the pad or via, by its net too", (
   const cells = connect(CONNECT.none); cells.list.find(r => r.type === "clearance").objects = {"poly-hole": .35, "via-poly": .6, "th-poly": .6};
   each(BARE, (hole, o, name) => { for (const net of ["A", "B"]) near(edge(fill(board(hole, [pour(net)], {...o, rules: cells}))), .35, `${name} and a pour of ${net}`); });
 });
+test("a rule from Altium holds it by the greater of its own gap and the hole's", () => {
+  for (const [hole, via, th] of [[.2, .5, .35], [.45, .3, .3], [.1, .2, .4]]) for (const altium of [true, false]) each(BARE, (item, o, name) => {
+    const rules = connect(CONNECT.none), rule = rules.list.find(r => r.type === "clearance"); rule.objects = {"poly-hole": hole, "via-poly": via, "th-poly": th};
+    for (const net of ["A", "B"]) {
+      const b = board(item, [pour(net)], o), want = altium ? Math.max(hole, item.kind === "via" ? via : th) : hole;
+      R.store(b.d, b.p, rules, altium ? new Map([[rule.id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: 1}}]]) : undefined);
+      near(edge(fill(b)), want, `${name} and a pour of ${net}, ${altium}`);
+      if (altium) assert.deepEqual(WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations, [], name);
+      // Copper that kept the hole's gap alone needs a fill where that is less.
+      const real = globalThis.WaffleRules; globalThis.WaffleRules = {...R, kit: {...R.kit, landlessGap: r => R.kit.clearanceGap(r, "poly", "hole")}};
+      try { fill(b); } finally { globalThis.WaffleRules = real; }
+      assert.deepEqual(stale(H.reopen(b.p)), want > hole ? ["POUR"] : [], name + ": its copper from before");
+      if (want > hole && net === "B" && item.kind === "via" && !item.stackMode) assert.deepEqual(WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations.filter(v => v.what === "Hole clearance").map(v => v.required), [want], name);
+    }
+  });
+});
+test("the check asks for the gap the pour keeps at a hole with no land: on a plane, and where a back-drill took a via's barrel", () => {
+  const altium = (b, objects) => { const s = R.migrate(R.defaults()), r = s.list.find(r => r.type === "clearance"); r.objects = objects;
+    R.store(b.d, b.p, s, new Map([[r.id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: 1}}]])); return fill(b); };
+  const found = b => WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations.map(v => [v.what, v.actual, v.required]);
+  // An internal plane with no clearance of its own is cut by the rule's gap to holes.
+  each({...BARE, "an unplated pad without a land": {...land(pad, 0), plated: false}}, (item, o, name) => {
+    if (item.kind === "via" && item.padStack?.[LAYER].diameter !== 0 && !o.part) return; // (checked as a land, by the via's gap)
+    const b = altium(board(item, [pour("B", {powerPlane: {sourceLayer: "PLANE1"}})], o), {"poly-hole": .2, "th-poly": .5, "via-poly": .5});
+    near(edge(b), .2, name); assert.deepEqual(found(b), [], "a plane beside " + name);
+  });
+  // Where a back-drill took the barrel, a hole is left, of a footprint's via too.
+  for (const part of [false, true]) {
+    const b = altium(board(LANDED["a via back-drilled there"], [pour("B")], {part}), {"poly-hole": .3, "th-poly": .5, "via-poly": .5});
+    assert.deepEqual(found(b), [], "a back-drilled via, " + part);
+  }
+});
 test("its own net's pour joins it by the connect rule, as a land of the hole's shape", () => {
   each(BARE, (hole, o, name) => {
     // The same board with a land that is the hole, round a drill too small to matter.

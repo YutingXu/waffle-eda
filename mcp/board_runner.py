@@ -121,7 +121,8 @@ MODULES = ModuleTable({
     "calculation-checks": _app("packages/calculations/calculation-checks", "calculation-graph", "design-query-record"),
     "calculations": _app("packages/calculations/calculations", "calculation-intent", "calculation-checks"),
     "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "pcb-edit", "sch-place"),
-    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
+    # Both name the nets of a sheet, and a signal harness on it joins them (WaffleSchHarness).
+    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "sch-harness", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
@@ -152,7 +153,7 @@ MODULES = ModuleTable({
     # Stored pour islands join copper only while WafflePolygonPour is loaded (connectivity.js contactRegions).
     "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core", "polygon-pour"),
     "revision-review": _app("packages/review/revision-review", "model"),
-    "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "signals", "blocks", "connectivity", "revision-review", "query"), False),
+    "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "drc-pours", "signals", "blocks", "connectivity", "revision-review", "query"), False),
     "variants": _app("packages/editor-tools/variants", "model"),
     "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
@@ -169,8 +170,9 @@ MODULES = ModuleTable({
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
                         "sch-appearance", "fab-profiles"),  # how text is written (pcb-text.js), and a fab profile's placement settings
-    # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
-    "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
+    # Poured copper against other copper, keep-outs and the board edge (drc-pours.js): outputs verify it before they are made.
+    "drc-pours": _app("packages/drc/drc-pours", "rules", "model", "spatial", "board-shape-core", "signals", "net-ties", "pcb-pours", "stackup", "viastack", "rooms",
+                      "component-classes", "pcb-draw", "sch-appearance"),
     "part-choices": _app("packages/bom/part-choices", "model"),
     "query-filter": _app("packages/query/query-filter", "query"),
     "bom": _app("packages/bom/bom", "part-choices", "hierarchy", "zip", "query-filter"),
@@ -182,8 +184,8 @@ MODULES = ModuleTable({
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
     "auto-wire": _app("packages/schematic-authoring/auto-wire", "model", "sch-objects", optional=True),
-    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy", optional=True),
-    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", optional=True),
+    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects"),
+    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", "hierarchy", optional=True),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
@@ -197,7 +199,7 @@ MODULES = ModuleTable({
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
     "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
-    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "flex-transfer", "rigid-flex", "board-shape", "pcb-draw", "designator-place", "rules", "altium-rule-conversion", "rooms", "component-classes", "zip", "sch-objects"),
+    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "net-case", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "flex-transfer", "rigid-flex", "board-shape", "pcb-draw", "designator-place", "rules", "altium-rule-conversion", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
@@ -206,7 +208,8 @@ MODULES = ModuleTable({
     "flex-transfer": _app("packages/pcb-stackup/flex-transfer", "model", "stackup"),  # rigid-flex wording and drawing for other tools' files
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "region-limits": _app("packages/pcb-routing/region-limits", "geometry", "land-contours", "stackup", "rules", "rigid-flex", optional=True),
-    "step-import": _app("packages/mcad-dxf/step-import", optional=True),
+    "step-triangulation": _app("packages/mcad-dxf/step-triangulation", optional=True),
+    "step-import": _app("packages/mcad-dxf/step-import", "step-triangulation", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "kicad-library-export", "sch-objects"),
     "spatial": _app("kernel/model/spatial", "geometry"),
@@ -291,7 +294,7 @@ MODULES = ModuleTable({
     "sha256": _app("shared/encoding-crypto/sha256"),
     "source-file": _app("kernel/format2/source-file", "sha256"),
     "altium-ids": _app("shared/parsers/altium-ids"),  # stable ids of imported Altium objects
-    "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
+    "sch-import": _app("packages/import-export-altium/sch-import", "model", "spatial", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "pdf-fonts"),
     "altium-stackup": _app("packages/import-export-altium/altium-stackup", "altium-records", "flex-transfer"),
     "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-stackup", "altium-ids"),
@@ -299,9 +302,10 @@ MODULES = ModuleTable({
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
     "release-preview": _app("shell/project-io-staging/release-preview"),
     "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
-    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records"),
+    "net-case": _app("packages/import-export-altium/net-case", "model", "sch-objects", "hierarchy"),
+    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records", "net-case"),
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
-    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch"),
+    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "sch-harness", "import-link"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
     "import-formats": (None, ("sexpr", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
@@ -348,13 +352,15 @@ MODULES = ModuleTable({
     "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("packages/drc/drc", "rules", "drc-pours", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "findings": _app("kernel/findings/findings", "geometry"),
     "waivers": _app("kernel/findings/waivers", "findings", "model", optional=True),
     "drc-findings": _app("packages/drc/drc-findings", "findings"),
     "erc-findings": _app("packages/erc/erc-findings", "findings"),
+    "dfm-findings": _app("packages/dfm-dfa/dfm-findings", "findings"),
+    "insights-findings": _app("packages/insights/insights-findings", "findings"),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", "drc-findings", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
     "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),

@@ -169,10 +169,36 @@ async function pairedRepour() {
   const older=reopenAltium({...imported,provenance:values},original,undefined,{loadModels:false});
   await assert.rejects(()=>copy(saved.model,older.retained),/retained precision/,
     "a proof from the edited conversion cannot impersonate the source");
+  await offGridArcs();
   await emptyStoredPolygon(dir);
   await importOfAnEarlierBuild();
   await advancedEdits(dir);
   console.log("PASS paired Altium source and native repour keep independent precision, certified contours, owner and original bytes");
+}
+// An arc is stored as start and sweep and edited as start and end. Its angles between two steps of the stored grid are kept
+// in the block, and saving the board again adds nothing to them. An earlier build stored the rounding error of the
+// sweep as a row of its own: such a board copies as well, but not one whose rows say anything else.
+async function offGridArcs() {
+  const file=WaffleSourceFile.open(original.bytes),arcs=file.read("Arcs6/Data").slice(),v=new DataView(arcs.buffer);
+  let count=0;
+  for(let at=0;at<arcs.length;at+=5+v.getUint32(at+1,true),count++){v.setFloat64(at+30,10.1234567891234+count,true);v.setFloat64(at+38,70.7654321098765+2.3*count,true);}
+  assert.ok(count>1);
+  const source={name,bytes:file.write(new Map([["Arcs6/Data",arcs]]))};
+  const imported=received(await C.import([source],{translator:"altium"})),saved=reopenAltium(imported,source,undefined,{loadModels:false});
+  const board=saved.model.documents.find(d=>d.kind==="pcb"),group=saved.retained;
+  const copy=g=>C.export("altium-source-copy",saved.model,{documentId:board.id,provenance:[g],original:source});
+  assert.deepEqual(Array.from(group.precision.rows),[],"a save adds no exact values of its own");
+  assert.deepEqual((await copy(group)).files[0].bytes,source.bytes);
+  const sweeps=exactRows(group.exactValues).filter(r=>r.property.endsWith("/sweep"));
+  assert.ok(sweeps.length>1);
+  const stored=(numerator,denominator,step=0)=>{
+    const g=structuredClone(group);
+    g.precision.rows=sweeps.map(({owner,id,property,recordKind,unit,nativeValue})=>({owner,id,property,recordKind,unit,nativeValue:nativeValue+step,numerator,denominator,
+      fingerprint:WaffleSourceFile.sha256(new TextEncoder().encode(WaffleFormat2.canonical({owner,id,property,value:nativeValue+step})))}));
+    return g;
+  };
+  for(const numerator of ["1","-3"])assert.deepEqual((await copy(stored(numerator,"50000"))).files[0].bytes,source.bytes);
+  for(const other of [stored("1","4"),stored("1","50000",1),{...stored("1","50000"),exactValues:undefined}])await assert.rejects(()=>copy(other),/retained precision/);
 }
 async function advancedEdits(dir) {
   const inputs=["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"].map(n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(dir,n)))}));

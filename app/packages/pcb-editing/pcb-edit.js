@@ -201,15 +201,16 @@ globalThis.WafflePCBEdit = (() => {
     const Rr = globalThis.WaffleRules;
     if (!Rr?.resolver || !Number.isFinite(value) || !["width", "diameter", "drill"].includes(key)) return out;
     let q; try { q = Rr.resolver(doc, {project}); } catch { return out; }
+    const {least, most} = Rr.kit.judgement(doc);
     const layers = boardLayers(doc, new Map(project.library.map(d => [d.id, d])));
     const EPS = 1e-9, flag = (i, what, required, limit, rule, fix) => { out.issues.push({id: i.id, what, actual: value, required, limit, rule}); out.values.set(i.id, fix); };
     for (const i of doc.items) {
       if (!s.has(i.id)) continue;
       const net = i.net || "";
       if (key === "width" && i.kind === "track" && !isKeepout(i)) {
-        const r = q("width", {net, layer: i.layer || "Top"}); if (!r) continue;
-        if (r.min != null && value < r.min - EPS) flag(i, "Width", r.min, "min", r.ruleName, r.min);
-        else if (r.max != null && value > r.max + EPS) flag(i, "Width", r.max, "max", r.ruleName, r.max);
+        const r = q.trackWidth({net, layer: i.layer || "Top"}); if (!r) continue;
+        if (r.min != null && value < least(r.min, EPS) - EPS) flag(i, "Width", r.min, "min", r.ruleName, r.min);
+        else if (r.max != null && value > most(r.max, EPS) + EPS) flag(i, "Width", r.max, "max", r.ruleName, r.max);
       } else if (i.kind === "via" && key !== "width") {
         const st = q("viaStyle", {net}), ring = q("annularRing", {net})?.min || 0, RING = "Minimum Annular Ring";
         const limits = key === "diameter"
@@ -217,7 +218,7 @@ globalThis.WafflePCBEdit = (() => {
           : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [smallestLand(i, layers) - 2 * ring, "max", "Annular ring", RING]];
         let fix = value, first = null;
         for (const [lim, kind, what, rule] of limits) {
-          if (lim == null || !Number.isFinite(lim) || (kind === "min" ? fix >= lim - EPS : fix <= lim + EPS)) continue;
+          if (lim == null || !Number.isFinite(lim) || (kind === "min" ? fix >= least(lim, EPS) - EPS : fix <= most(lim, EPS) + EPS)) continue;
           fix = lim; first = first || {what, lim, kind, rule};
         }
         if (first) flag(i, first.what, first.lim, first.kind, first.rule, fix);

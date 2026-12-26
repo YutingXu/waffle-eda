@@ -42,6 +42,22 @@ async function run() {
     const e = new window.Event("contextmenu", {bubbles: true, cancelable: true});
     Object.assign(e, {clientX: 40, clientY: 20, button: 2}); node.dispatchEvent(e); return e;
   }
+  await test("a finding of poured copper without a polygon can be waived from its marker's menu and in the inspector", async () => {
+    const M = WaffleContextMenu, I = await L.need("WaffleDRCInspector"), board = byName("Sensor board"), saved = globalThis.WaffleDRCView, was = H.currentId();
+    await H.selectDocument(board.id);
+    const host = {...H, doc:() => board, currentId:() => board.id, selection:() => [], selectDocument:() => {}}, bare = {type:"boardOutlineClearance", id:null, otherId:null, title:"Poured copper A (Top) ↔ Board edge"};
+    const offered = marker => {
+      globalThis.WaffleDRCView = {...saved, markerAt:() => marker, violations:() => [marker], focus:() => {}};
+      M.open(host, 50, 50, {target:{}, hit:{doc:board, pane:{}}, clientX:50, clientY:50});
+      const entry = $('.nav-menu [data-menu-action="drc-waive"]');
+      I.open(host, marker);
+      const inspector = $$(".drc-insp-action").some(b => b.textContent === "Waive…");
+      M.close(); I.close();
+      return [!!entry && !entry.disabled, inspector];
+    };
+    try { assert.deepEqual([offered({...bare, copper:"copper:Top|A|1|a.b"}), offered(bare)], [[true, true], [false, false]]); }
+    finally { globalThis.WaffleDRCView = saved; await H.selectDocument(was); }
+  });
   await test("delayed menu actions retain the requesting board and project session", async () => {
     const M = WaffleContextMenu, project = H.project(), board = byName("Sensor board");
     const part = board.items.find(i => i.kind === "part"), marker = {type:"clearance", id:part.id};

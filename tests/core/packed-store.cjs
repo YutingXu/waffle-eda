@@ -106,7 +106,8 @@ function agreement(store, project, doc, label, items = doc.items) {
     for (const f of store.made(store.slot(item.id)).features) {
       const p = WaffleLayers.index(f.layer), from = source(f.member);
       if (p < 0 || !["land", "track", "drawing", "text", "legend"].includes(f.role)) continue;
-      if (f.role === "land" && from?.drill >= Math.min(from.w, from.h) - 1e-5) { count("a land its drill removes"); continue; }
+      const land = f.role === "land" && from ? WaffleResolvedLand.effective(from, f.layer) : from;
+      if (f.role === "land" && from?.drill >= Math.min(land.w, land.h) - 1e-5) { count("a land its drill removes"); continue; }
       if (f.ink.kind === "stroke" && f.ink.width === 0) { count("a zero-width copper stroke"); continue; }
       if (f.role === "text" || f.role === "legend") { count("copper text"); union(text, p, f.box.map(v => v / 1e6)); continue; }
       if (f.ink.kind === "region" && from?.fill && from.width > 0) { grown.add(p); count("a filled copper shape with a width"); }

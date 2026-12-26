@@ -25,7 +25,7 @@ globalThis.WaffleNavHost = {project: () => project, doc: () => board, panes: () 
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store",
-  "insights", "insights-pcb", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "checks"]) require(P.appFile(m + ".js"));
+  "insights", "insights-pcb", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks"]) require(P.appFile(m + ".js"));
 const U = WaffleUndoStore, I = WaffleInsights, K = WaffleChecks;
 // Two checks of the board's tracks, by net (a pass re-runs them for the nets an edit touched): thin tracks
 // and very thin ones.

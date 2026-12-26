@@ -26,7 +26,7 @@ async function ownership(browser) {
       const result = {files: [{name:"board.emn", text:"A"}, {name:"board.emp", text:"B"}],
         details: {stats:{parts:1, holes:1, keepouts:0, changed:1}, notes:[], problems:[], baseline:{seq:2, objects:{}}}};
       const proposal = {id:"p1", status:"pending", kind:"place", key:"br", label:"Move R1", source:"idx",
-        after:{x:11,y:10,side:"Top",angle:0}};
+        before:{x:9,y:10,side:"Top",angle:0}, after:{x:11,y:10,side:"Top",angle:0}};
       for (const project of [left, right]) WaffleMCAD.store(board(project)).inbox =
         [structuredClone(proposal), {id:"p2", ident:{number:"2"}, status:"accepted"}];
       const baseline = WaffleMCAD.store(board(left)).baseline = {seq:1, objects:{}};
@@ -34,6 +34,7 @@ async function ownership(browser) {
       // Both boards have proposal p1. Complete the animation only after switching.
       globalThis.WaffleMotion = {enabled: () => true, duration: () => 100, animate: o => { finish = o.done; }};
       WaffleMCADPanel.toggle(true);
+      check(/Changed here since the import/.test(document.querySelector(".mcad-meta").textContent), "a local edit under a pending proposal is not pointed out");
       const click = label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click();
       click("Accept");
       active = right;
@@ -43,6 +44,16 @@ async function ownership(browser) {
       active = left;
       click("Accept"); finish();
       check(board(left).items.find(i => i.id === "br").x === 11 && revision === 1, "fresh row was not applied");
+      // The board is measured once for each revision, however often the panel is painted.
+      const mcad = WaffleMCAD, painted = async () => { events.document(); await new Promise(resolve => setTimeout(resolve, 100)); return reads; };
+      let reads = 0;
+      globalThis.WaffleMCAD = {...mcad, status: (...a) => { reads++; return mcad.status(...a); }};
+      const first = await painted(), again = await painted();
+      revision++;
+      const edited = await painted();
+      revision--;
+      globalThis.WaffleMCAD = mcad;
+      check(first === 1 && again === 1 && edited === 2, "status was measured " + [first, again, edited] + " times");
       index = 0; events.document();
       await new Promise(resolve => setTimeout(resolve, 100));
       check(index === 0, "delayed paint switched back to a layout");

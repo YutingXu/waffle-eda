@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
+if (!globalThis.WaffleAltiumNetCase) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("net-case.js"); else if (typeof require === "function") require("./net-case.js"); }
 
 // SchDoc records are length-prefixed. Treat the payload as bytes, including its
 // original field casing, repeated separators, encodings and trailing NULs.
@@ -133,6 +134,31 @@ globalThis.WaffleSchPatch = (() => {
       record.coordinate("X"+(k+1),tickOf(p[0]));record.coordinate("Y"+(k+1),tickOf(-p[1]));
     }
   }
+  // A wire of more than 50 points: its record, with the points past the fiftieth in EX# and EY#, and the
+  // record after it, which repeats those from the fiftieth on (sch-import.js vertices). Null for another wire.
+  function longWire(records,index){
+    const first=records[index].raw("IgnoreOnLoad")==="T"&&index?index-1:index,[wire,rest]=records.slice(first,first+2);
+    if(wire.flags||wire.raw("RECORD")!=="27"||!wire.integer("ExtraLocationCount"))return null;
+    const count=wire.integer("LocationCount"),extra=wire.integer("ExtraLocationCount");
+    if(count<1||extra<1||count+extra>wire.index.size)throw Error("The number of points of a long wire is damaged. Edit this wire in Altium.");
+    if(!rest||rest.flags||rest.raw("IgnoreOnLoad")!=="T"||rest.raw("UniqueID")!==wire.raw("UniqueID"))throw Error("The second record of a long wire is missing. Edit this wire in Altium.");
+    return {wire,rest,whole:index===first};
+  }
+  function setLongWire({wire,rest,whole},before,points){
+    const count=wire.integer("LocationCount");
+    // Earlier imports read the two records as two wires.
+    if(!whole||before.length===count)return setWirePoints(whole?wire:rest,points);
+    if(points.length<before.length)throw Error("Points cannot be taken out of a wire of more than "+count+" points. Edit this wire in Altium.");
+    for(let k=0;k<count;k++){wire.coordinate("X"+(k+1),tickOf(points[k][0]));wire.coordinate("Y"+(k+1),tickOf(-points[k][1]));}
+    setWirePoints(rest,points.slice(count-1));
+    wire.set("ExtraLocationCount",String(points.length-count));
+  }
+  function settleLongWire({wire,rest}){
+    const count=wire.integer("LocationCount"),extra=wire.integer("ExtraLocationCount");
+    if(rest.integer("LocationCount")!==extra+1||["X","Y"].some(a=>wire.ticks(a+count)!==rest.ticks(a+1)))
+      throw Error("A wire of more than "+count+" points is in two parts here. Move both parts together, and keep their number of points.");
+    for(let k=1;k<=extra;k++)for(const a of ["X","Y"])wire.coordinate("E"+a+(count+k),rest.ticks(a+(k+1)));
+  }
   function appendWiring(streams,header,records,context,changes,appended,oldToNew=null){
     const additions=(context.additions||[]).filter(i=>i.kind!=="part");
     if(!additions.length)return;
@@ -194,13 +220,6 @@ globalThis.WaffleSchPatch = (() => {
       changes.push({record,object:label,field:"Added "+item.kind,before:"—",after:w?item.points:[item.x,item.y]});
     }
     header.set("Weight",String(records.length));
-  }
-  function lineWidthCode(w){
-    if(!Number.isFinite(w)||w<=0)return 1;
-    const pens=[.10,.254,.508,.762];
-    let best=1,diff=Infinity;
-    pens.forEach((p,i)=>{const d=Math.abs(p-w);if(d<diff){diff=d;best=i;}});
-    return best;
   }
   function deleteParts(streams,header,records,children,context,changes){
     const removedParts=(context.removals||[]).filter(i=>i.kind==="part");
@@ -297,17 +316,7 @@ globalThis.WaffleSchPatch = (() => {
       const idx=sheetFonts.findIndex(f=>f&&f.family===paint.family&&Math.abs((f.size||0)-(paint.size||0))<1e-3&&!!f.bold===!!paint.bold&&!!f.italic===!!paint.italic&&!!f.underline===!!paint.underline);
       return idx>=0?idx+1:1;
     };
-    const justCode=(paint,swapMirror=false)=>{
-      let align=paint?.align||"left";
-      if(swapMirror)align=align==="left"?"right":align==="right"?"left":align;
-      const col=align==="center"?1:align==="right"?2:0;
-      const row=paint?.baseline==="middle"?1:paint?.baseline==="top"?2:0;
-      return row*3+col;
-    };
-    const textOrient=(paint,partAngle)=>{
-      const total=R.mod((paint?.angle||0)+(partAngle||0),360);
-      return ((4-Math.round(total/90)%4)%4);
-    };
+    const {justCode,textOrient,lineWidthCode}=R;
 
     for(const item of addedParts){
       const label=globalThis.WafflePCBPatch?.describeItem?.(item)||item.ref||"Component";
@@ -489,7 +498,7 @@ globalThis.WaffleSchPatch = (() => {
   const ignored=new Set(["id","def","link","schSource"]);
   function plan(streams,edits,context={}){
     const source=streams.get("fileheader");if(!source)throw Error("Missing SchDoc FileHeader stream.");
-    const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map();
+    const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map(),longWires=[];
     let records=initialRecords;
     for(let i=0;i<records.length;i++){
       const owner=records[i].raw("OWNERINDEX");
@@ -600,8 +609,10 @@ globalThis.WaffleSchPatch = (() => {
     }
     for(const {before,after} of edits){
       const sourceId=before?.schSource;
-      if(!before||!after||!sourceId||!Number.isInteger(sourceId.record)||!same(sourceId,after.schSource))throw Error("A schematic object has no matching original record. New or removed schematic objects cannot be transferred.");
-      const index=sourceId.record,record=records[index];if(!record||record.flags)throw Error("The original schematic record is unavailable.");
+      if(!before||!after||!sourceId||!Number.isInteger(sourceId.record)||sourceId.record!==after.schSource?.record||sourceId.role!==after.schSource.role)throw Error("A schematic object has no matching original record. New or removed schematic objects cannot be transferred.");
+      const index=sourceId.record,record=records[index];
+      if(index>=records.length&&streams.has("additional"))throw Error("Signal harnesses and blankets cannot be changed in a copy of the Altium sheet. Undo this change, or export as KiCad / Save as Waffle project.");
+      if(!record||record.flags)throw Error("The original schematic record is unavailable.");
       const type=Number(record.raw("RECORD")),kind=before.kind,role=sourceId.role;
       const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>!ignored.has(k)&&!same(before[k],after[k]));
       const part=kind==="part"&&role==="part"&&type===1, wire=kind==="wire"&&role==="wire"&&type===27;
@@ -636,11 +647,14 @@ globalThis.WaffleSchPatch = (() => {
           record.coordinate(key,value);
         }
         else if(wire&&field==="points"){
-          setWirePoints(record,after.points);
+          const long=longWire(records,index);
+          if(long){setLongWire(long,before.points,after.points);longWires.push(long);}
+          else setWirePoints(record,after.points);
         }
         changes.push({record:target,object:globalThis.WafflePCBPatch?.describeItem?.(after)||label,field,before:before[field],after:after[field]});
       }
     }
+    longWires.forEach(settleLongWire);
     if(renamedDesig.size){
       const used=new Map();
       for(let n=0;n<records.length;n++){
@@ -662,5 +676,85 @@ globalThis.WaffleSchPatch = (() => {
     }
     return {appended,renamed:del.renamed,records:touched,replacements:touched.length?new Map([["fileheader",join(frames,parts)]]):new Map(),changes};
   }
-  return {plan};
+  // An item of the source with its net names spelled as the rest of the project spells them (import-link.js joinSpellings).
+  function respelled(original,saved) {
+    const spelling=saved.schSource.spelling,shown=(name,now)=>name!==now&&Object.hasOwn(spelling,name)?spelling[name]:name;
+    return {...original,...(typeof original.text==="string"?{text:shown(original.text,saved.text)}:{}),
+      ...(Array.isArray(original.entries)?{entries:original.entries.map((e,n)=>({...e,name:shown(e.name,saved.entries?.[n]?.name)}))}:{})};
+  }
+  // The sheet with what its records cannot say taken back to what they do say. source: the item as the file has it.
+  function asRecorded(doc,source,project,diagnostics) {
+    return {...doc,items:doc.items.map(i=>{
+      // The import linked each sheet symbol to the sheet that its file name opens; the record has the file name only.
+      if(i.kind==="sheetsymbol")return i.sheet && project && WaffleImportLink.opensChild(project,i)?{...i,sheet:""}:i;
+      // A direction edit can promote an older painted net label. Project only this
+      // field back to its verified source representation; compare all other fields.
+      const raw=Waffle.isOffsheet(i) && source(i);
+      if(!raw || !Waffle.isOffsheet(raw))return i;
+      const {io,...copy}=i;
+      if(io!=null && io!=="unspecified")diagnostics.push("Off-sheet connector "+i.text+" ("+i.id+") lost its "+io+" direction in the Altium copy.");
+      return {...copy,kind:raw.kind};
+    })};
+  }
+  // The net of a hidden pin in another letter case is the same net in Altium (import-link.js joinSpellings).
+  function sourceSymbol(symbol) {
+    if(!symbol?.pins?.some(p=>p.connectTo))return symbol;
+    return {...symbol,pins:symbol.pins.map(p=>{
+      if(!p.connectTo||!p.hidden)return p;
+      const {connectTo,...own}=p,net=Waffle.implicitPowerNet(p).toUpperCase();
+      return net===Waffle.implicitPowerNet(own).toUpperCase()?own:{...own,connectTo:net};
+    })};
+  }
+  // The reader works some values out of the sheet around an item (sch-import.js): the end at which a port is met,
+  // the wire that joins its two ends, and the last bit of a wire to a pin. An edit nearby changes them, so items
+  // are compared by what their own record says, and the nets once more when such a value did change.
+  const portBridge = i => i.schSource?.role === "portBridge";
+  function ownRecord(i) {
+    const offset = i.schSource?.role === "portLabel" && i.schPaint?.offset;
+    if (offset) return {...i, x: i.x + offset[0], y: i.y + offset[1], schPaint: {...i.schPaint, offset: [0, 0]}};
+    if (i.kind !== "wire" || !(i.points?.length > 2)) return i;
+    const short = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= WaffleSCH.PIN_REACH + tick;
+    let points = i.points;
+    if (short(points[0], points[1])) points = points.slice(1);
+    if (points.length > 2 && short(points.at(-1), points.at(-2))) points = points.slice(0, -1);
+    return points === i.points ? i : {...i, points};
+  }
+  // What is connected on a sheet, in an order and with keys that do not depend on ids: for each net, bus and signal
+  // harness its pins, ports, labels, entries and wires, and every name it has, as another sheet can meet any of them.
+  function connections(doc, defs) {
+    const SO = globalThis.WaffleSchObjects, SH = globalThis.WaffleSchHarness;
+    if (!SH && doc.items.some(i => i.kind === "harnessconnector" || i.kind === "signalharness" || i.harnessType)) throw Error("The signal harness module is not loaded.");
+    const nodes = [], keys = new Map(), nets = new Map(), point = p => p.map(tickOf).join(), at = i => point([i.x, i.y]), net = root => nets.get(root) || nets.set(root, []).get(root);
+    const tag = i => i.kind + " " + i.text + "@" + at(ownRecord(i)), entry = (i, e) => i.kind + "@" + at(i) + "/" + e.name + "@" + point(SO.entryPoint(i, e));
+    const line = i => i.kind + "@" + ownRecord(i).points.map(point).sort()[0];
+    const {wireGroup} = Waffle.connectivity(doc, defs, nodes);
+    for (const i of doc.items) {
+      if (Waffle.isNetTag(i)) keys.set(i.id, tag(i));
+      if (i.entries) i.entries.forEach((e, n) => keys.set(i.id + "/" + n, entry(i, e)));
+      if (i.kind === "part") for (const p of Waffle.pins(i, defs.get(i.def), "schematic")) keys.set(i.id + "/" + p.number, i.ref + "-" + p.number + "@" + Waffle.pointKey(p.at));
+      if (i.kind === "wire" && !portBridge(i) && wireGroup.has(i.id)) net(wireGroup.get(i.id)).push(line(i));
+    }
+    for (const [k, root] of nodes) net(root).push(keys.get(k) || k);
+    const groups = [...nets.values()];
+    for (const b of SO?.busNetworks(doc, {includeUnnamed: true}) || [])
+      groups.push([...b.names.map(({item, entry: e}) => e ? entry(item, e) : tag(item)), ...b.buses.filter(i => !portBridge(i)).map(line)]);
+    for (const h of SH?.harnessNetworks(doc) || []) groups.push([...h.harnesses.filter(i => !portBridge(i)).map(line), ...h.connectors.map(c => "harnessconnector@" + at(c.item)),
+      ...h.ports.map(p => tag(p.item)), ...h.sheetEntries.map(s => entry(s.symbol, s.entry)), ...h.nestedSources.map(s => entry(s.connector, s.entry))]);
+    return groups.map(g => [...new Set(g)].sort()).filter(g => g.length).map(g => JSON.stringify(g)).sort();
+  }
+  // reopened: the copy as it reads, with the names as the project spells them.
+  function checkNets(doc,defs,reopened,reopenedDefs) {
+    if(!same(connections(doc,defs),connections(reopened,reopenedDefs)))
+      throw Error("After these edits Altium would connect a port at its other end, or a wire to a pin close to it, and so change the nets. Undo the last move of a wire or part, or export as KiCad / Save as Waffle project.");
+  }
+  // Refuses a copy in which edits made Altium join two nets by letter case; what the original has so is a note.
+  function checkCase(doc,defs,before,project) {
+    const library=[...new Map(defs.map(d=>[d.id,d])).values()],joins=WaffleAltiumNetCase.joins(doc,library,project);
+    if(!joins.length)return [];
+    const known=WaffleAltiumNetCase.joins(before,library,project),list=l=>l.slice(0,10).map(n=>n.join(" and ")).join("; ")+(l.length>10?"; and "+(l.length-10)+" more":"");
+    const added=joins.filter(names=>!known.some(k=>names.every(n=>k.includes(n))));
+    if(added.length)throw Error("Altium does not tell capital from small letters in net names, so it would join these nets of the copy: "+list(added)+". Rename one of each, or export as KiCad / Save as Waffle project.");
+    return ["Altium joins nets whose names differ only in letter case, in the original as in the copy: "+list(joins)+"."];
+  }
+  return {plan,respelled,asRecorded,sourceSymbol,portBridge,ownRecord,checkNets,checkCase};
 })();

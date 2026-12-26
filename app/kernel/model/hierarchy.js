@@ -343,15 +343,17 @@ globalThis.WaffleHierarchy = (() => {
   function entryIssues(insts, {L, children, issues}) {
     for (const inst of insts) for (const s of symbolsOf(inst.doc)) for (const c of children(inst, s)) {
       if (c.channel?.index) continue;
-      const ports = new Set(), portHarness = new Map(), childLoc = L(c.doc);
+      const ports = new Set(), portHarness = new Map(), typed = new Set(), childLoc = L(c.doc);
       for (const g of childLoc.nets) for (const src of g.sources) if (src.type === "port") ports.add(src.name);
       for (const b of childLoc.buses) if (b.type === "port") { ports.add(b.name); members(b.name).forEach(m => ports.add(m)); }
-      for (const hn of childLoc.harnessNets || []) for (const p of hn.ports) if (p.type === "port") { ports.add(p.name); portHarness.set(p.name, p.harnessType || ""); }
+      for (const hn of childLoc.harnessNets || []) for (const p of hn.ports) if (p.type === "port") { ports.add(p.name); portHarness.set(p.name, p.harnessType || ""); if (p.item.harnessType) typed.add(p.name); }
       const entries = new Set((s.entries || []).map(e => repeatEntry(e.name) || e.name)), busMembers = new Set([...entries].filter(isBus).flatMap(members));
       for (const e of s.entries || []) {
         const n = repeatEntry(e.name) || e.name;
+        // An end without a type of its own has that of the harness it is on (sch-harness.js).
+        const type = e.harnessType || typed.has(n) && (L(inst.doc).harnessNets || []).flatMap(hn => hn.sheetEntries).find(x => x.entry === e)?.harnessType || "";
         if (!ports.has(n) && !members(n).every(m => ports.has(m))) issues.push({kind: "unmatchedEntry", doc: inst.doc, item: s, entry: e, text: "Sheet entry " + e.name + " on " + s.name + " has no port on " + c.doc.name});
-        else if (String(e.harnessType || "").trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase())
+        else if ((e.harnessType || typed.has(n)) && String(type).trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase())
           issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item: s, entry: e, text: "Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
       }
       for (const p of ports) if (!entries.has(p) && !busMembers.has(p)) issues.push({kind: "unmatchedPort", doc: c.doc, port: p, text: "Port " + p + " on " + c.doc.name + " has no sheet entry on " + s.name});
@@ -390,7 +392,8 @@ globalThis.WaffleHierarchy = (() => {
     const docHarness = new Map(), harnessFallbackNames = new Map(), busLinks = [];
     for (const inst of insts) { const h = L(inst.doc).harnessNets; if (h?.length && !docHarness.has(inst.doc.id)) docHarness.set(inst.doc.id, h); }
     const harnessCtx = docHarness.size && SH()
-      ? {make, J, key, named, portKeys, offKey, flat, children, repeatEntry, harnessTypeMembers: SH().typeMembers(project, docHarness), harnessFallbackNames, busLinks, issues, reportedMismatch: new Set()}
+      ? {make, J, key, named, portKeys, offKey, flat, children, repeatEntry, harnessFallbackNames, busLinks, issues, reportedMismatch: new Set(),
+        harnessMembers: SH().linkedMembers(insts, inst => L(inst.doc).harnessNets || [], {portKeys, offKey, flat, children, repeatEntry}, SH().typeMembers(project, docHarness))}
       : null;
 
     for (const inst of insts) {

@@ -1386,7 +1386,7 @@ globalThis.WaffleCollision3D = (() => {
     if (!encBvh || !encBvh.count) return {findings: [], tests: 0};
     const gapOf = opts.gapOf || (() => enclosureGapOf(opts.gap, doc, enc));
     const ruleOf = opts.ruleOf || (() => null);
-    const findings = [];
+    const least = opts.least || (v => v), findings = [];
     let tests = 0;
 
     for (const b of scoped) {
@@ -1402,7 +1402,7 @@ globalThis.WaffleCollision3D = (() => {
       if (!res) continue;
       tests += res.tests || 0;
       const hit = res.hit || res.d <= EPS;
-      if (hit || res.d < gap - EPS) {
+      if (hit || res.d < least(gap, EPS) - EPS) {
         const at = !B.folded ? [res.pA[0], -res.pA[1]] : b.xy;
         findings.push({
           a: b, b: null, rule: r, enclosure: enc.name || "Enclosure",
@@ -1425,7 +1425,7 @@ globalThis.WaffleCollision3D = (() => {
         if (res) {
           tests += res.tests || 0;
           const hit = res.hit || res.d <= EPS;
-          if (hit || (checkBoard !== "collision" && res.d < boardGap - EPS)) {
+          if (hit || (checkBoard !== "collision" && res.d < least(boardGap, EPS) - EPS)) {
             const at = [res.pA[0], -res.pA[1]];
             findings.push({
               a: {id: null, ref: "Board", side: "Board", board: true, xy: at}, b: null,
@@ -1474,7 +1474,7 @@ globalThis.WaffleCollision3D = (() => {
   function check(doc, defs, opts = {}) {
     const t0 = now(), B = bodies(doc, defs, opts), list = B.list, findings = [], builds = meshBuilds;
     const stats = {bodies: list.length, pairs: 0, exact: 0, mesh: 0, hull: 0, board: 0, enclosure: 0, buildMs: B.ms};
-    const rules = opts.rules?.length ? opts.rules : null, unassessed = new Set();
+    const {least = v => v} = opts, rules = opts.rules?.length ? opts.rules : null, unassessed = new Set();
     const H = r => r ? r.gap ?? 0.25 : opts.gap ?? 0, V = r => r ? r.vertical ?? 0.25 : opts.vertical ?? opts.gap ?? 0;
     // Rule masks: rule k scopes a body as the first (m1) or second (m2) object when bit k & 31 of
     // word k >> 5 is set. A pair takes the first rule, in priority order, that scopes it.
@@ -1515,7 +1515,7 @@ globalThis.WaffleCollision3D = (() => {
         if (!b.authoredSolid) unassessed.add(b.id);
         return;
       }
-      const h = H(r), v = V(r), fa = frameOf(a), fb = frameOf(b), parallel = fa.key === fb.key;
+      const h = H(r), v = V(r), hLeast = least(h, EPS), vLeast = least(v, EPS), fa = frameOf(a), fb = frameOf(b), parallel = fa.key === fb.key;
 
       // Exact BVH triangle-mesh narrowphase whenever real STEP geometry is involved
       // (or a non-parallel concave prism is checked) and box mode is not requested.
@@ -1541,7 +1541,7 @@ globalThis.WaffleCollision3D = (() => {
             return;
           }
           if (!parallel) {
-            if (res.d >= h - EPS) return;
+            if (res.d >= hLeast - EPS) return;
             findings.push({
               a, b, rule: r, kind: "3d", actual: res.d, required: h, penetration: 0,
               at: flatXY(a), otherAt: flatXY(b), at3d: res.pA, otherAt3d: res.pB,
@@ -1554,16 +1554,16 @@ globalThis.WaffleCollision3D = (() => {
           const dv = res.dv ?? Math.abs(dot(dp, fa.axis));
           let kind = null, actual = res.d, required = h;
           if (dv <= EPS) {
-            if (dh >= h - EPS) return;
+            if (dh >= hLeast - EPS) return;
             kind = "horizontal"; actual = dh; required = h;
           } else if (dh <= EPS) {
-            if (dv >= v - EPS) return;
+            if (dv >= vLeast - EPS) return;
             kind = "vertical"; actual = dv; required = v;
           } else if (!aniso) {
-            if (res.d >= h - EPS) return;
+            if (res.d >= hLeast - EPS) return;
             kind = "3d"; actual = res.d; required = h;
           } else {
-            if (!(dh < h - EPS && dv < v - EPS)) return;
+            if (!(dh < hLeast - EPS && dv < vLeast - EPS)) return;
             kind = dh / h >= dv / v ? "horizontal" : "vertical";
             actual = kind === "vertical" ? dv : dh;
             required = kind === "vertical" ? v : h;
@@ -1581,10 +1581,10 @@ globalThis.WaffleCollision3D = (() => {
       if (parallel) {
         stats.exact++;
         const dv = Math.max(0, Math.max(fa.h[0], fb.h[0]) - Math.min(fa.h[1], fb.h[1]));
-        if (dv >= v - EPS && dv > EPS) return;
+        if (dv >= vLeast - EPS && dv > EPS) return;
         if (fa.box2[0] - fb.box2[2] >= h || fb.box2[0] - fa.box2[2] >= h || fa.box2[1] - fb.box2[3] >= h || fb.box2[1] - fa.box2[3] >= h) return;
         const g = polyDist(fa.poly, fb.poly), dh = g.d;
-        if (dh >= h - EPS && !(dh <= EPS && dv <= EPS)) return;
+        if (dh >= hLeast - EPS && !(dh <= EPS && dv <= EPS)) return;
         const kind = dh <= EPS && dv <= EPS ? "collision" : dv <= EPS ? "horizontal" : dh <= EPS ? "vertical" : "horizontal";
         const at = fa.flat && !B.folded ? [g.at[0], -g.at[1]] : flatXY(a);
         findings.push({a, b, rule: r, kind, actual: kind === "vertical" ? dv : kind === "collision" ? 0 : dh, required: kind === "vertical" ? v : h, horizontal: dh, vertical: dv,
@@ -1593,7 +1593,7 @@ globalThis.WaffleCollision3D = (() => {
       }
       stats.hull++;
       const d = gjk(hull(a), hull(b));
-      if (d >= h - EPS && d > EPS) return;
+      if (d >= hLeast - EPS && d > EPS) return;
       findings.push({a, b, rule: r, kind: d <= EPS ? "collision" : "3d", actual: d, required: h, at: flatXY(a), otherAt: flatXY(b), at3d: centre(a), otherAt3d: centre(b), folded: B.folded, foldProgress: B.t, approximate: true});
     }, (B.folded ? reach : verticalReach) + EPS);
 
@@ -1643,7 +1643,7 @@ globalThis.WaffleCollision3D = (() => {
           : (rules && !boardRule) ? false
           : B.folded ? "full" : "collision";
         const encRes = runEnclosurePass(doc, B, scoped, enc, {
-          useRules: !!rules, ruleOf: encRuleFor, gapOf: encGapFor, boardRule, checkBoard, boardBvh: bBvh
+          least, useRules: !!rules, ruleOf: encRuleFor, gapOf: encGapFor, boardRule, checkBoard, boardBvh: bBvh
         });
         stats.enclosure = encRes.tests;
         findings.push(...encRes.findings);
@@ -1714,7 +1714,7 @@ globalThis.WaffleCollision3D = (() => {
     }
   }
 
-  function drc(doc, defs, {rules, flag, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
+  function drc(doc, defs, {rules, least, flag, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
     if (!rules?.length) return;
     if (!globalThis.WaffleSTEP) { notes?.push?.("Component clearance needs the 3D geometry module (step-export.js)."); return; }
     const hasBends = !!globalThis.WaffleFlexFold?.hasBends?.(doc);
@@ -1728,7 +1728,7 @@ globalThis.WaffleCollision3D = (() => {
       if (!pass.rules.length) continue;
       for (const mode of [...new Set(pass.rules.map(modeOf))]) {
         const rs = pass.rules.filter(r => modeOf(r) === mode);
-        const res = check(doc, defs, {t: pass.t, rules: rs, mode, project, enclosure, enclosureGap});
+        const res = check(doc, defs, {t: pass.t, rules: rs, least, mode, project, enclosure, enclosureGap});
         if (stats) {
           stats.candidates += res.stats.pairs + (res.stats.enclosure || 0);
           stats.collision3d = {...(stats.collision3d || {}), [pass.t ? "folded" : "flat"]: res.stats};
@@ -1745,7 +1745,7 @@ globalThis.WaffleCollision3D = (() => {
 
   // Standalone batch DRC hook when a board has an enclosure attached/embedded even without an
   // explicit componentClearance rule (mirrors WaffleRooms.drc).
-  function drcEnclosure(doc, defs, {flag, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
+  function drcEnclosure(doc, defs, {least, flag, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
     if (!hasEnclosure(doc, {enclosure})) return null;
     if (!globalThis.WaffleSTEP) { notes?.push?.("Enclosure clearance needs the 3D geometry module (step-export.js)."); return null; }
     const {enc, missing} = resolveEnclosure(doc, {enclosure});
@@ -1760,7 +1760,7 @@ globalThis.WaffleCollision3D = (() => {
     const seen = new Map();
     for (const passT of hasBends ? [0, foldedT] : [0]) {
       const B = bodies(doc, defs, {t: passT, project});
-      const encRes = runEnclosurePass(doc, B, B.list, enc, {gap, checkBoard: B.folded ? "full" : "collision"});
+      const encRes = runEnclosurePass(doc, B, B.list, enc, {least, gap, checkBoard: B.folded ? "full" : "collision"});
       if (stats) {
         stats.candidates += encRes.tests;
         stats.collision3d = {...(stats.collision3d || {}), [passT ? "enclosureFolded" : "enclosureFlat"]: {bodies: B.list.length, enclosure: encRes.tests}};

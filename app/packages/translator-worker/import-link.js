@@ -40,6 +40,60 @@ globalThis.WaffleImportLink=(()=>{
     }
     return parsed;
   }
+  // Altium's net names do not tell letter case, Waffle's do. A name that the project's Altium sheets spell in
+  // more than one way gets one spelling on the sheets this import read: that of the sheets it leaves alone, else
+  // the board's, else that of a hidden pin, else the first. Where the board, or the sheets it leaves alone, have
+  // two spellings as two nets, all stay as they are. The item keeps what its file says in schSource.spelling, so
+  // an edited copy of the file keeps it too (source-copy.js sourceItemProjection); a hidden pin keeps its name.
+  function joinSpellings(project,incoming){
+    const SO=globalThis.WaffleSchObjects,sheets=project.documents.filter(d=>d.kind==="schematic"&&/\.schdoc$/i.test(d.sourceName||""));
+    if(!SO||!sheets.some(d=>incoming.has(d.id)))return [];
+    const defs=new Map(project.library.map(d=>[d.id,d])),spelled=new Map(),still=new Map(),board=new Map(),hidden=new Map();
+    const add=(map,name)=>{const k=name.toUpperCase();if(!name)return;if(!map.has(k))map.set(k,new Set());map.get(k).add(name);};
+    const names=i=>[...(typeof i.text==="string"&&["netlabel","power","port","offsheet"].includes(i.kind)?[[i,"text"]]:[]),
+      ...(["sheetsymbol","harnessconnector"].includes(i.kind)?(i.entries||[]).map(e=>[e,"name"]):[])];
+    const pins=d=>d.items.flatMap(i=>i.kind==="part"?(defs.get(i.def)?.symbol?.pins||[]).filter(p=>A.implicitPowerNet(p)):[]);
+    const kept=new Set(project.documents.filter(d=>!incoming.has(d.id)).flatMap(pins));
+    for(const d of sheets){
+      const fixed=!incoming.has(d.id);
+      for(const p of pins(d)){add(spelled,A.implicitPowerNet(p));add(kept.has(p)?still:hidden,A.implicitPowerNet(p));}
+      for(const i of d.items)for(const [o,k] of names(i))for(const m of SO.busMembers(o[k])){add(spelled,m);if(fixed)add(still,m);}
+    }
+    const mixed=new Set([...spelled].filter(([,s])=>s.size>1).map(([k])=>k));
+    if(!mixed.size)return [];
+    const onBoard=n=>{if(n&&mixed.has(String(n).toUpperCase()))add(board,String(n));};
+    for(const d of project.documents)if(d.kind==="pcb"&&/\.pcbdoc$/i.test(d.sourceName||""))for(const i of d.items){onBoard(i.net);for(const n of Object.values(i.pinNets||{}))onBoard(n);}
+    const chosen=new Map(),apart=[];
+    for(const k of mixed)if(board.get(k)?.size>1||still.get(k)?.size>1)apart.push([...spelled.get(k)].join(", "));
+      else chosen.set(k,[...(still.get(k)||board.get(k)||hidden.get(k)||spelled.get(k))][0]);
+    const one=n=>chosen.get(n.toUpperCase())??n;
+    const whole=name=>{
+      if(!SO.isBus(name))return one(name);
+      // A bus takes the prefix that all its members have.
+      const m=/^(.*?)(\[.*)$/.exec(name),list=SO.busMembers(name),now=list.map(one),prefix=m&&now[0]?.slice(0,m[1].length);
+      return m&&prefix+m[2]!==name&&SO.busMembers(prefix+m[2]).join()===now.join()?prefix+m[2]:name;
+    };
+    for(const d of sheets)if(incoming.has(d.id)){
+      for(const p of pins(d)){const net=A.implicitPowerNet(p);if(!kept.has(p)&&one(net)!==net)p.connectTo=one(net);}
+      for(const i of d.items)for(const [o,k] of names(i)){
+        const name=o[k],next=whole(name);
+        if(next===name)continue;
+        o[k]=next;
+        if(i.schSource)i.schSource={...i.schSource,spelling:{...i.schSource.spelling,[name]:next}};
+      }
+    }
+    // Sheets left alone keep their spelling, so the new ones follow them even where the board has another.
+    const against=[...chosen].filter(([k,n])=>board.has(k)&&!board.get(k).has(n));
+    const say=(text,list)=>list.length?[text+" · "+list.sort().slice(0,20).join("; ")+(list.length>20?"; and "+(list.length-20)+" more":"")+"."]:[];
+    return [...say("Altium joins net names that differ only in letter case, so each has one spelling here",[...chosen].map(([k,n])=>[...spelled.get(k)].join(", ")+" → "+n)),
+      ...say("Sheets already in the project keep their spelling of these net names, which is not the board's",against.map(([k,n])=>n+" (board: "+[...board.get(k)][0]+")")),
+      ...say("Net names that differ only in letter case stay apart, as the board or a sheet already in the project has them as separate nets",apart)];
+  }
+  const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
+  // The sheet files that an Altium sheet symbol opens: it may name the file without its extension.
+  const childFiles=file=>{const name=base(file);return name?[name,name+".SCHDOC"]:[];};
+  // Whether a sheet symbol is linked to the sheet that its own file name opens, as an import links it.
+  const opensChild=(project,symbol)=>childFiles(symbol.file).includes(base(project?.documents.find(d=>d.id===symbol.sheet)?.sourceName));
   function reconcile(project,importedDocs,netScope = ""){
     const incoming=new Set(importedDocs.map(d=>typeof d==="string"?d:d.id));
     if(!incoming.size)return {linked:0,removed:[],notes:[]};
@@ -70,15 +124,17 @@ globalThis.WaffleImportLink=(()=>{
     // Imported sheet symbols name their child by file; link them to the first sheet of that name. Between two sheets
     // of a KiCad import the reader has already decided, by folder (import-kicad.js linkSheets), and a KiCad sheet
     // joins another import only by a name that one sheet has, one of this import before others.
-    const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase(),kicad=d=>/\.kicad_sch$/i.test(d.sourceName||""),twice=new Set();
+    const kicad=d=>/\.kicad_sch$/i.test(d.sourceName||""),twice=new Set();
     for(const doc of project.documents)if(doc.kind==="schematic")for(const s of doc.items)
       if(s.kind==="sheetsymbol"&&!s.sheet&&s.file){
-        const named=project.documents.filter(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file)&&!(incoming.has(doc.id)&&incoming.has(d.id)&&kicad(doc)&&kicad(d)));
+        const wanted=kicad(doc)?[base(s.file)]:childFiles(s.file);
+        const named=project.documents.filter(d=>d.kind==="schematic"&&d.id!==doc.id&&wanted.includes(base(d.sourceName))&&!(incoming.has(doc.id)&&incoming.has(d.id)&&kicad(doc)&&kicad(d)));
         const fresh=named.filter(d=>incoming.has(d.id)),found=!kicad(doc)?named:fresh.length?fresh:named;
         if(!found.length||kicad(doc)&&found.length>1)continue;
         s.sheet=found[0].id;
         if(found.length>1)twice.add(found[0].sourceName);
       }
+    const spellings=joinSpellings(project,incoming);
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
     for(const name of twice)warn("Several sheets have the file name of a child sheet; its sheet symbols open the first",name);
@@ -116,6 +172,7 @@ globalThis.WaffleImportLink=(()=>{
       s.item.link=link;b.item.link=link;used.set(link,2);linked++;
     }
     const notes=[...messages].map(([reason,refs])=>reason+" · "+[...refs].sort((a,b)=>a.localeCompare(b,"en",{numeric:true})).join(", ")+".");
+    notes.push(...spellings);
     return {linked,removed,notes};
   }
   // Altium's "Generate Component Classes" (project options) makes one component class per schematic sheet:
@@ -332,5 +389,5 @@ globalThis.WaffleImportLink=(()=>{
     if(project.variants!=null)globalThis.WaffleVariants?.validate?.(project.variants);
     return {variants:added,matched,unmatched:unmatchedTotal,notes};
   }
-  return {placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
+  return {opensChild,placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
 })();

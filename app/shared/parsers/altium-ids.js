@@ -33,8 +33,18 @@ globalThis.WaffleAltiumIds = (() => {
   const canon = v => JSON.stringify(v, (k, x) => SKIP.has(k) || k === "arc" && x?.kind === "arc" ? undefined : typeof x === "number" ? Math.round(x * 1e4) / 1e4 : x);
   const fileKey = name => String(name || "").replace(/\\/g, "/").split("/").pop().normalize("NFC").toLowerCase();
   function scope(fileName) {
-    const key = fileKey(fileName), used = new Set();
-    const take = base => { let id = base, n = 1; while (used.has(id)) id = base + "-" + ++n; used.add(id); return id; };
+    const key = fileKey(fileName), used = new Set(), last = new Map();
+    // The next free suffix is looked for after the last one its base took.
+    const take = base => {
+      let id = base;
+      if (used.has(id)) {
+        let n = last.get(base) || 1;
+        do id = base + "-" + ++n; while (used.has(id));
+        last.set(base, n);
+      }
+      used.add(id);
+      return id;
+    };
     const durable = (kind, uid, role = "") => take("au-" + hash(key + "\u0001" + kind + "\u0001" + uid + "\u0001" + role));
     const content = (kind, obj, role = "") => take("ac-" + hash(key + "\u0002" + kind + "\u0002" + canon(obj) + "\u0002" + role));
     return {

@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 require("../../app/packages/fab-outputs/ipc2581.js");
 const sample = name => fs.readFileSync(path.join(__dirname, "../fixtures", name), "utf8");
-const stepSource = fs.readFileSync(path.join(__dirname, "../../app/packages/mcad-dxf/step-import.js"), "utf8");
+const stepSource = ["step-triangulation.js", "step-import.js"].map(f => fs.readFileSync(path.join(__dirname, "../../app/packages/mcad-dxf", f), "utf8")).join("\n");
 function stepHost() {
   const workers = [], timers = new Map();
   let next = 0, deny = false;

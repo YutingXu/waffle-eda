@@ -147,6 +147,12 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(self.request("unknown", {})["error"]["code"], -32601)
         self.assertEqual(authored_files(self.path.parent), self.original)
 
+    def test_nets_are_read_with_signal_harnesses(self):
+        # Without WaffleSchHarness the nets of a signal harness split in silence, so whatever compiles nets loads it.
+        for name in ("hierarchy", "erc", "drc", "eco", "netlist", "bom", "board-runner", "import-link", "source-copy"):
+            with self.subTest(module=name):
+                self.assertIn("sch-harness", [module for module, _ in resolve((name,))])
+
     def test_net_tags_name_nets_as_the_app_does(self):
         # list_items(net=) and list_nets read power ports, ports and off-sheet connectors as net labels;
         # server.net_tag_name must agree with Waffle.isNetTag and Waffle.netTagName (app/kernel/model/model.js).
@@ -2934,6 +2940,22 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(dfm["preset"], "jlcpcb-2l")
         self.assertIn("issues", dfm)
         self.assertEqual(self.tool("dfm_check", {"preset": "jlcpcb-2l", "checks": ["minHole"]})["errors"], 0)
+
+    def test_check_reads_mask_openings_as_dfm_check_does(self):
+        """Both read them as the board's own output job set plots them, not as the export's defaults."""
+        board = next(d for d in self.design["documents"] if d["kind"] == "pcb")
+        (x0, y0), *_ = board["outline"]
+        for i, net in enumerate(("MASKA", "MASKB")):
+            board["items"].append({"id": f"maskvia{i}", "kind": "via", "x": x0 + 3 + i * .65, "y": y0 + 3, "diameter": .6, "drill": .3,
+                                   "layer": "Multi", "net": net, "maskExpansion": 0})
+        self.design["outputJobs"] = [{"name": "Opened", "outputs": [{"kind": "gerber", "options": {"tentVias": False}}]}]
+        write_design(self.path, self.design)
+        self.start()
+        ours = {"maskvia0", "maskvia1"}
+        alone = [i for i in self.tool("dfm_check", {"preset": "jlcpcb-2l", "checks": ["maskWeb"]})["issues"] if i["id"] in ours]
+        found = self.tool("check", {"checks": ["layout.fab.maskWeb"], "limit": 500})["items"]
+        self.assertTrue(alone)
+        self.assertEqual(len([v for v in found if set(v["objects"]) == ours]), len(alone))
 
     def test_pours_on_a_board_without_pours(self):
         """A board without pours repours, repours stale pours and lists to empty lists, alone and after a fab preset in a pipeline."""
