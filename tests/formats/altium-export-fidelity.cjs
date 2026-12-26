@@ -1181,10 +1181,10 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
 // parts has the plain name. A footprint made in Waffle is numbered beside them, alike in all files.
 {
   // The same land pattern as a file holds it for one part: on either side, with a line drawn from either end.
-  const copyOf = (k, {below = false, reversed = false, w = 1, mask, bodies3d} = {}) => {
+  const copyOf = (k, {below = false, reversed = false, w = 1, mask, tent, bodies3d} = {}) => {
     const s = below ? -1 : 1, line = [[-2, s * 1], [2, s * 1]], side = below ? "Bottom" : "Top", silk = below ? "Bottom silk" : "Silk";
     return {id: "d" + k, name: "CHIP", prefix: "R", value: "", sourceName: "Old.PcbDoc", footprint: {name: "CHIP", ...(bodies3d && {bodies3d}),
-      pads: [["1", -1, .25], ["2", 1, -.25]].map(([number, x, y]) => ({number, x, y: s * y, w, h: .8, shape: "rect", angle: below ? 180 : 0, layer: side, ...(mask && {maskExpansion: mask})})),
+      pads: [["1", -1, .25], ["2", 1, -.25]].map(([number, x, y]) => ({number, x, y: s * y, w, h: .8, shape: "rect", angle: below ? 180 : 0, layer: side, ...(mask && {maskExpansion: mask}), ...(tent && {tent})})),
       shapes: [{kind: "path", layer: silk, width: .1, points: reversed ? line.reverse() : line},
         {kind: "text", layer: below ? "Mechanical 3" : "Mechanical 2", text: ".Designator", x: k / 10, y: 0, size: 1, width: .1, angle: k * 90}]}};
   };
@@ -1210,6 +1210,34 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     assert.equal(patterns(X.exportBoard(more, more.documents.find(d => d.kind === "pcb"))).at(-1), name);
     assert.equal(X.exportPcbLib(more, {name: "Again"}).patternMap.get("d9"), name);
   }
+  // The library has the mask, paste and tenting that most parts use, whichever side those lie on, and says so.
+  const libraryOf = list => {
+    const one = {...project, library: list.map((c, k) => ({...copyOf(k, c), ...c.def})), documents: [{...board, items: list.map((c, k) => ({...board.items[0], id: "p" + k, def: "d" + k, ref: "R" + k, layer: c.below ? "Bottom" : "Top"}))}]};
+    const made = X.exportPcbLib(one, {name: "Again"});
+    return {one, made, read: WaffleIO.read(made.name, made.bytes).library.map(d => d.footprint)};
+  };
+  const settings = list => {
+    const {made, read} = libraryOf(list);
+    assert.equal(read.length, 1);
+    return [read[0].pads.map(p => p.maskExpansion == null ? null : +p.maskExpansion.toFixed(3)), read[0].pads[0].layer, made.diagnostics.filter(n => /^Parts with the footprint "CHIP" have different solder mask, paste mask or tenting settings\./.test(n)).length];
+  };
+  assert.deepEqual(settings([{mask: .1}, {mask: .2}, {mask: .2}]), [[.2, .2], "Top", 1]);
+  assert.deepEqual(settings([{mask: .1}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
+  assert.deepEqual(settings([{mask: .1}, {}, {}]), [[null, null], "Top", 1]);
+  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Bottom", 1]);
+  assert.deepEqual(settings([{mask: .2}, {mask: .2, below: true}]), [[.2, .2], "Top", 0]);
+  // Tenting changes sides with the part.
+  const covered = [{}, {below: true, tent: {bottom: true}}, {below: true, tent: {bottom: true}}];
+  assert.deepEqual(libraryOf(covered).read[0].pads.map(p => [!!p.tent?.top, !!p.tent?.bottom]), [[true, false], [true, false]]);
+  // Lines through the same points are one only when they join them alike, from either end.
+  const drawn = (...points) => ({def: {footprint: {...copyOf(0).footprint, shapes: [{kind: "path", layer: "Silk", width: .1, points}]}}});
+  const [a, b, c, d] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  assert.equal(libraryOf([drawn(a, b, c, d), drawn(d, c, b, a)]).read.length, 1);
+  assert.equal(libraryOf([drawn(a, b, c, d), drawn(a, b, d, c)]).read.length, 2, "a box is not a Z");
+  // Footprints of one name from two library files: the board names the one its part has in the library.
+  const two = libraryOf([{def: {sourceName: "One.PcbLib"}}, {w: 1.4, def: {sourceName: "Two.PcbLib"}}]);
+  assert.deepEqual(["d0", "d1"].map(id => two.made.patternMap.get(id)), ["CHIP", "CHIP_2"]);
+  assert.deepEqual(patterns(X.exportBoard(two.one, two.one.documents[0])), ["CHIP", "CHIP_2"]);
 }
 
 // A footprint via keeps its land on each layer in the library, and a pad its corner on each layer in a text board.
