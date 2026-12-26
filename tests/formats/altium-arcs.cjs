@@ -45,6 +45,11 @@ assert.deepEqual(dot.items[0].points,[dot.items[0].points[0],dot.items[0].points
 const legacy = readNative(native, {legacyArcPaths:true});
 assert.ok(!legacy.sourceArcVersion && legacy.items.every(i => !i.arc));
 assert.equal(legacy.items[0].id, originals[0].id, "adding true geometry preserves the source identity");
+// Every board from an Altium file has the stamp (rules.js judgement asks for it): without an arc, and from ASCII.
+const plain = new Map([...native].filter(([k]) => k !== "arcs6/data"));
+assert.equal(readNative(plain).sourceArcVersion, 1);
+assert.equal(readNative(plain, {legacyArcPaths:true}).sourceArcVersion, undefined, "read as an earlier import was");
+assert.equal(WaffleIO.read("Ascii.PcbDoc", Buffer.from("|RECORD=Board" + boardText.toString().slice(0, -1) + "\r\n")).documents[0].sourceArcVersion, 1);
 {
   const {pointSeg} = require("../support/segment-distance.cjs");
   const props = {VX0:"6mm", VY0:"0mm", VX1:"-6mm", VY1:"0mm", VX2:"-6mm", VY2:"-4mm", VX3:"6mm", VY3:"-4mm",
@@ -126,6 +131,13 @@ const restored = firstStore.project, restoredDoc = restored.documents[0];
 const bound = {provenance:firstStore.retained};
 assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(restoredDoc,restored.library,bytes,bound).bytes),bytes);
 for (const [i,g] of originals.entries()) sameArc(g.arc, A.pathArc(restoredDoc.items[i]));
+{ // An unedited copy of a board without an arc is the file, with the stamp and as an import before it left the board.
+  const lines = CFB.utils.cfb_new();
+  for (const [path, data] of plain) CFB.utils.cfb_add(lines, "/" + path, data);
+  const file = Buffer.from(CFB.write(lines, {type:"buffer"})), {documents:[now], library} = WaffleIO.read("Lines.PcbDoc", file), before = clone(now);
+  assert.equal(now.sourceArcVersion, 1); delete before.sourceArcVersion;
+  for (const doc of [now, before]) assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(doc, library, file).bytes), file);
+}
 const old = clone(restoredDoc); delete old.sourceArcVersion;
 for (let i=0;i<old.items.length;i++) { delete old.items[i].arc; old.items[i].points=legacy.items[i].points; }
 assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(old,restored.library,bytes).bytes),bytes);

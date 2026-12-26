@@ -331,6 +331,7 @@ interface WaffleModelAPI {
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
+  offsetPoly(points: readonly (readonly number[])[], by: number): [number, number][] | null;
   landWithin(round: boolean, w: number, h: number, ring: readonly (readonly number[])[]): boolean;
   triangulateRing<T extends readonly number[]>(points: readonly T[], area?: number, mode?: "paint"): T[][];
   triangulateRing<T extends readonly number[]>(points: readonly T[], area: number, mode: "complete"): T[][] | null;
@@ -1245,6 +1246,7 @@ declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/star
 declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js
 declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.js
+declare var WaffleSTEPTriangulation: WaffleGen<"WaffleSTEPTriangulation">; // app/packages/mcad-dxf/step-triangulation.js
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
 declare var WaffleSupportPlace: WaffleGen<"WaffleSupportPlace">; // app/support-placement.js

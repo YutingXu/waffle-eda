@@ -412,13 +412,13 @@ globalThis.WaffleDRCPours = (() => {
   }
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
-  // unplated hole, or one with no land to carry it), each after its object's copper, in board order.
+  // unplated hole, or one that may have no land on a layer to carry it), each after its object's copper, in board order.
   // A hole has the spans of its pad's lands (LANDS: extract keeps only lands wider than the drill; a via
   // cleared as a hole has none), whose own finding covers it.
   const LANDS = new WeakMap();
   function ordered(copper, all) {
     if (!all.length) return copper;
-    const out = [], holes = all.filter(h => !(h.ring > 0)), lands = new Map();
+    const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map();
     for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
     for (const f of copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
     let k = 0;
@@ -521,8 +521,12 @@ globalThis.WaffleDRCPours = (() => {
   }
   // What a fact's finding is about: a pour (a region, of copper without one) and an object, a hole apart from its land.
   const keyOf = ({region: r, rec, v}) => (rec.other ? [whose(r), whose(rec.other)].sort().join("|") : whose(r) + "|" + (rec.edge ? EDGE : rec.ref)) + (v?.what === "Hole clearance" ? "|hole" : "");
-  const tooNear = (K, r, rule, other, title, what, g, need, more) => g.d + K.EPS >= need ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name,
+  const tooNear = (K, C, r, rule, other, title, what, g, need, more) => g.d + K.EPS >= C.least(need) ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name,
     ...G.Waffle.about({id: r.polygon}, other, what === "Hole clearance" ? "hole" : ""), title, what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: g.at, net: r.net, ...more};
+  // The gap a rule asks of a region from an object. A hole with no land on the layer (landless) keeps the gap the pour
+  // engine gives it (landlessGap), a footprint's via that of a via.
+  const pourGap = (K, C, rule, r, f, landless, row = f.row || f.item) =>
+    landless && WaffleLayers.holeOn(row, f.parent, r.layer) ? K.landlessGap(rule, C, row.kind) : K.clearanceGap(rule, "poly", f.ck);
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];
@@ -533,7 +537,7 @@ globalThis.WaffleDRCPours = (() => {
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
       const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {imagined: true, net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");
-      if (p.clearance + K.EPS < need) out.push({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
+      if (p.clearance + K.EPS < C.least(need)) out.push({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
         title: "Polygon " + (p.name || named(p.net)) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null,
         poured: true, layer: p.layer, subject: {nets: [p.net].filter(Boolean)}});
     }
@@ -692,7 +696,8 @@ globalThis.WaffleDRCPours = (() => {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
       if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
       // (a hole of another net with a land on this layer: the land's finding covers it)
-      if (hole && f.net !== net && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1])) return false;
+      const landless = hole && !LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]);
+      if (hole && !landless && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
       const rule = on.clearance && rec.net !== net ? C.clearanceRule(pour, f) : null, touches = on.short && !hole;
       if (!rule && !touches) return false;
@@ -700,10 +705,10 @@ globalThis.WaffleDRCPours = (() => {
       // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
       // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
       const plane = f.planeHole ? planeOf(r) : null;
-      const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(rule, "poly", f.ck);
-      const violation = (g, need, what) => tooNear(K, r, rule, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
+      const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : pourGap(K, C, rule, r, f, landless && !plane);
+      const violation = (g, need, what) => tooNear(K, C, r, rule, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
-      const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(need, 2 * CONTACT) : need);
+      const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance");
       if (v) found({v});
       if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
@@ -712,7 +717,7 @@ globalThis.WaffleDRCPours = (() => {
       // wherever that reaches past its land (as the pour engine cuts it), where the rule authors
       // one (rules.js clearanceLimit: no Hole cell, no hole clearance).
       const holeNeed = !plane && f.planeHole ? K.clearanceLimit(rule, "poly", "hole") ?? 0 : 0;
-      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, holeNeed), holeNeed, "Hole clearance");
+      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, C.least(holeNeed)), holeNeed, "Hole clearance");
       if (w) found({v: w});
       return true;
     }
@@ -725,11 +730,11 @@ globalThis.WaffleDRCPours = (() => {
     // The board's edge: the gap its rule asks of poured copper; a plane with an edge clearance of its own keeps that.
     // A pour is filled right up to it, so an edge with arcs is near enough only beyond what its sides may be off by.
     const edgeRule = r => C.first("boardOutlineClearance", pourOf(r)), edgeNeed = (r, rule) => { const own = planeOf(r)?.boardClearance; return Number.isFinite(own) ? own : rule.gap; };
-    const edgeFinding = (r, rule, title, g, need) => tooNear(K, r, rule, null, label(r) + title, "Board edge", g, need, {type: "boardOutlineClearance", typeTitle: R().types.boardOutlineClearance.title, ...about(r)});
+    const edgeFinding = (r, rule, title, g, need) => tooNear(K, C, r, rule, null, label(r) + title, "Board edge", g, need, {type: "boardOutlineClearance", typeTitle: R().types.boardOutlineClearance.title, ...about(r)});
     function nearEdge(r, rings, rec, found) {
       const rule = edgeRule(r), need = rule ? edgeNeed(r, rule) : 0;
       if (!(need > 0)) return false;
-      const g = gapTo(rec.f, rings, table, need), v = g.d + edges.slack < need && edgeFinding(r, rule, " ↔ " + rec.f.label, g, need);
+      const g = gapTo(rec.f, rings, table, need), v = g.d + edges.slack < C.least(need) && edgeFinding(r, rule, " ↔ " + rec.f.label, g, need);
       if (v) found({v});
       return true;
     }
@@ -744,10 +749,10 @@ globalThis.WaffleDRCPours = (() => {
       const a = pourOf(r), b = pourOf(other), sameNet = (r.net || "") === (other.net || "");
       const rule = on.clearance && !sameNet ? C.clearanceRule(a, b) : null, plane = rule && planeGap(r, other), need = rule ? plane ?? K.clearanceGap(rule, "poly", "poly") : 0;
       if (!rule && !on.short) return;
-      const g = pouredGap(rings, table, copper, Math.max(need, on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
+      const g = pouredGap(rings, table, copper, Math.max(C.least(need), on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
       if (!g.at) return;
       const [x, y] = whose(r) < whose(other) ? [r, other] : [other, r];
-      const v = rule && tooNear(K, x, rule, {id: y.polygon}, label(x) + " ↔ " + label(y), plane == null ? "Pour clearance" : "Plane clearance", g, need,
+      const v = rule && tooNear(K, C, x, rule, {id: y.polygon}, label(x) + " ↔ " + label(y), plane == null ? "Pour clearance" : "Plane clearance", g, need,
         {...about(x, [x.net, y.net]), ...(x.polygon == null || y.polygon == null) && {copper: [x, y].filter(r => r.polygon == null).map(whose).join(" "), regions: true}});
       if (v) found({v});
       if (on.short && g.d <= CONTACT) found({touch: g.at});

@@ -99,8 +99,8 @@ globalThis.WaffleSameNetClearance = (() => {
     }
     const need = K.clearanceGap(r, a.ck, b.ck);
     if (!(need > 0) || boxGapExceeds(a.box, b.box, need)) return null;
-    const g = K.pieceGap(a, b, need), EPS = K.EPS;
-    if (g.d <= EPS || g.d + EPS >= need) return null;
+    const least = compiled.least(need), g = K.pieceGap(a, b, least), EPS = K.EPS;
+    if (g.d <= EPS || g.d + EPS >= least) return null;
     if (queryLocal && (isOutgoingContinuation(K, a, b, g, need, queryLocal) || isOutgoingContinuation(K, b, a, g, need, queryLocal))) return null;
     return {
       r, ...Waffle.about(a, b), title: a.label + " ↔ " + b.label + " (same net)", what: "Same-net clearance",

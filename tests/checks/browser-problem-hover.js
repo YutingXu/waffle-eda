@@ -351,6 +351,63 @@ async function heldDrop(browser) {
   } finally { await context.close(); }
 }
 
+// A marker on a part, track or symbol: the first click selects that object, a click on it while selected opens the marker,
+// and a drag from there moves it. Where nothing can be selected the first click opens the marker.
+async function underMarker(browser) {
+  const {context, page, errors} = await open(browser, {theme: "light"});
+  try {
+    const OPENED = {drc: "WaffleDRCView.focused()", erc: "WaffleSchMarkers.focused()", insight: "WaffleInsightsUI.cardFor()", badge: 'WaffleNavHost.doc().kind === "schematic"'};
+    const AT = {drc: "WaffleDRCView.markerAt(pane, x, y)", erc: "WaffleSchMarkers.markerAt(pane, x, y)", insight: "WaffleInsightsUI.markerAt(pane, x, y) && !WaffleDRCView.markerAt(pane, x, y)",
+      badge: "WaffleChecksCross.badgeAt(WaffleNavHost, pane, x, y) && !WaffleDRCView.markerAt(pane, x, y) && !WaffleInsightsUI.markerAt(pane, x, y)"};
+    const wrong = [], seen = [];
+    const reset = () => page.evaluate(async () => {
+      WaffleNavHost.select([]); WaffleDRCView.focus(null); WaffleSchMarkers.focus(null); globalThis.WaffleDRCInspector?.close?.();
+      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .insight-close").click();
+      await new Promise(r => setTimeout(r, 550));
+    });
+    const now = open => page.evaluate(open => ({ids: WaffleNavHost.selection(), open: !!Function("return " + open)()}), open);
+    const click = async at => { await page.mouse.click(...at); await page.waitForTimeout(80); };
+    for (const [kind, open] of Object.entries(OPENED)) for (const object of [true, false]) {
+      await markers(page, kind === "badge" ? "drc" : kind);
+      const spot = await page.evaluate(({at, object}) => {
+        const h = WaffleNavHost, pane = h.panes().find(p => p.active), box = pane.canvas.getBoundingClientRect(), marked = Function("pane", "x", "y", "return " + at);
+        for (let y = box.top + 40; y < box.bottom - 40; y += 2) for (let x = box.left + 40; x < box.right - 40; x += 2) {
+          if (document.elementFromPoint(x, y) !== pane.canvas || !marked(pane, x, y)) continue;
+          const i = h.hit(pane.canvas, x, y, true)[0], area = i && (i.kind === "polygon" || i.closed || i.fill || WaffleSchObjects.isFrame(i));
+          if (object ? i && !area && h.picked(i).length : !i || area) return {at: [x, y], id: i?.id};
+        }
+        return null;
+      }, {at: AT[kind], object});
+      if (!spot) continue;
+      seen.push(kind + (object ? " on an object" : " alone"));
+      await reset(); await page.mouse.move(...spot.at); await click(spot.at);
+      const first = await now(open);
+      if (!object) { if (!first.open || kind !== "badge" && first.ids.length) wrong.push(kind + ": one click on a marker alone opens it"); continue; }
+      if (first.open || !first.ids.includes(spot.id)) wrong.push(kind + ": the first click selects the object, got " + JSON.stringify(first));
+      await page.waitForTimeout(550); await click(spot.at);
+      if (!(await now(open)).open) wrong.push(kind + ": a click on the selected object opens the marker");
+      if (kind !== "drc") continue;
+      await reset(); await click(spot.at); await page.waitForTimeout(550);
+      const steps = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
+      await page.mouse.down(); await page.mouse.move(spot.at[0] + 20, spot.at[1] + 20, {steps: 4}); await page.mouse.up(); await page.waitForTimeout(80);
+      const moved = await page.evaluate(() => WaffleNavHost.undoSteps().history.length) > steps;
+      if (moved) { await page.evaluate(() => { WaffleNavHost.act("undo"); }); }
+      if (!moved || (await now(open)).open) wrong.push("a drag from a marker moves the selected object and opens nothing");
+      // Dragged away and back, or ended with Escape, the press is no click either.
+      for (const end of [() => page.mouse.move(...spot.at, {steps: 3}), () => page.keyboard.press("Escape")]) {
+        await reset(); await click(spot.at); await page.waitForTimeout(550);
+        await page.mouse.down(); await page.mouse.move(spot.at[0] + 20, spot.at[1] + 20, {steps: 4}); await end(); await page.mouse.up(); await page.waitForTimeout(80);
+        if ((await now(open)).open) wrong.push("a press that moved opens nothing");
+      }
+    }
+    assert.deepEqual(wrong, []);
+    for (const need of ["drc on an object", "erc on an object", "insight on an object"]) assert.ok(seen.includes(need), need + " was tried: " + seen);
+    assert.ok(seen.some(x => /alone/.test(x)), "a marker alone was tried");
+    assert.deepEqual(errors, []);
+    return seen;
+  } finally { await context.close(); }
+}
+
 async function touch(browser, {shots}) {
   const {context, page, errors} = await open(browser, {theme: "light", touch: true});
   try {
@@ -401,5 +458,6 @@ module.exports = async function problemHover(browser, {screenshotDir} = {}) {
   for (const theme of ["light", "dark"]) await desktop(browser, {theme, shots: screenshotDir});
   await touch(browser, {shots: screenshotDir});
   await heldDrop(browser);
+  console.log("markers tried: " + (await underMarker(browser)).join(", "));
   console.log("PASS problem hover card: ERC, DRC and Insight markers in light, dark and touch; placement, focus and dismissal; a held move drops on any marker, pin, tab or handle, and a handle under one gets the press");
 };

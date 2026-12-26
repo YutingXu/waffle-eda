@@ -4,7 +4,7 @@ if (!globalThis.WaffleImportFormats && typeof require === "function") require(".
 // tools without IDX. DOM-free; needs WaffleMCAD (and WaffleIDX for component body outlines).
 //
 //   WaffleIDF.write(project, doc, {date, pinHoles}) -> {emn: {name, text}, emp: {name, text}, stats}
-//   WaffleIDF.read(emn, emp?)                       -> design for WaffleMCAD.compare (full data set)
+//   WaffleIDF.read(emn, emp?)                       -> design for WaffleMCAD.compare (full data set); reads IDF 2.0 too
 //
 // The .emn has HEADER, BOARD_OUTLINE (thickness; loop 0 counter-clockwise, cutouts clockwise, each
 // loop closed by repeating its first point; an arc is the included angle on its end point, a
@@ -178,18 +178,29 @@ globalThis.WaffleIDF = (() => {
         pts.push(b);
       }
       if (pts.length > 2 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1e-6) pts.pop();
-      out.push({label, pts, ...(slot && {slot})});
+      out.push({label, pts, recs, ...(slot && {slot})});
     }
     return out;
   }
   const down = P => P.map(p => [p[0], -p[1]]);
+  // A loop's exact contour on the board (Y down), its arcs as the file's included angles state them.
+  function contourOf(l) {
+    if (l.circle) return [G.WaffleBoardShape.arc([l.circle.c[0], -l.circle.c[1]], l.circle.d / 2, 0, 360, true)];
+    const P = down(l.recs.map(r => r.p));
+    return M().contourOf(P.slice(1).map((b, i) => ({a: P[i], b, arc: G.WaffleImportFormats.geom.arcFromChord(P[i], b, l.recs[i + 1].ang)})));
+  }
   function read(emn, emp, trace) {
     const S = sections(emn), head = S.find(s => s.tag === "HEADER");
     if (!head || !/^BOARD_FILE$/i.test(head.rows[0]?.[0] || "")) throw Error("This is not an IDF board (.emn) file.");
     const units = (head.rows[1]?.[1] || "MM").toUpperCase(), scale = units === "THOU" || units === "MIL" ? 0.0254 : units === "TNM" ? 1e-5 : 1;
     const design = {source: "idf", kind: "baseline", full: true, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
       board: null, header: {system: head.rows[0]?.[2] || "", creator: "", transaction: head.rows[1]?.[0] || ""}};
-    if (head.rows[0]?.[1] && !/^3/.test(head.rows[0][1])) design.notes.push("IDF version " + head.rows[0][1] + " was read as IDF 3.0.");
+    // IDF 2.0 records are shorter: a hole has neither plating nor owner and names its type before its component, and a
+    // placement has no height above the board (KiCad 8's utils/idftools reader, idf_common.cpp and idf_parser.cpp).
+    const version = (head.rows[0]?.[1] || "3.0").replace(/^v/i, "").replace(",", "."), v2 = /^2(\.0*)?$/.test(version);
+    if (!v2 && !/^3(\.|$)/.test(version)) throw Error("IDF version " + version.slice(0, 20) + " can't be read. Export IDF 3.0 or 2.0 from the mechanical tool.");
+    if (v2) design.compare = {ignorePlating: true};
+    const unread = new Map();
     const heights = new Map(), budget = {points: LIMITS.points * 8};
     if (emp) for (const s of sections(emp)) if (s.tag === "ELECTRICAL" || s.tag === "MECHANICAL") {
       const h = s.rows[0];
@@ -208,19 +219,21 @@ globalThis.WaffleIDF = (() => {
           const a = [l.slot.c0[0], -l.slot.c0[1]], b = [l.slot.c1[0], -l.slot.c1[1]];
           slotCutouts.push({index, hole: {ident: null, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: l.slot.d, plated: false, slot: [a, b], _fromCutout: true}});
         });
-        design.board = {ident: null, outline: down(outer.pts), cutouts: cuts.map(l => down(l.pts)), ...(slotCutouts.length && {slotCutouts}), thickness: th};
-        if (trace && s.rows.slice(1).some(r => Math.abs(Number(r[3])) > 1e-9))
-          trace.approximate(design.board, "Curved edges were sampled into the proposal outline.");
+        design.board = {ident: null, outline: down(outer.pts), cutouts: cuts.map(l => down(l.pts)), ...(slotCutouts.length && {slotCutouts}), thickness: th,
+          contour: contourOf(outer), cutoutContours: cuts.map(contourOf)};
       } else if (s.tag === "DRILLED_HOLES") {
+        let short = 0;
         for (let i = 0; i < s.rows.length; i++) {
           const r = s.rows[i];
-          if (r.length < 6) { trace?.omitted("Drilled hole", s.tag + "/" + (i + 1), "The hole record is incomplete."); continue; }
-          const assoc = r[4], type = (r[5] || "").toUpperCase();
+          if (r.length < (v2 ? 5 : 6)) { short++; trace?.omitted("Drilled hole", s.tag + "/" + (i + 1), "The hole record is incomplete."); continue; }
+          const assoc = r[4], type = String(v2 ? r[3] : r[5]).toUpperCase();
           if (type === "VIA" || (type === "PIN" && !/^(BOARD|NOREFDES|PANEL)$/i.test(assoc))) {
             trace?.omitted("Drilled hole", s.tag + "/" + (i + 1), "Pin and via holes do not become mechanical change proposals."); continue;
           }
-          design.holes.push({ident: null, x: num(r[1], "x") * scale, y: -num(r[2], "y") * scale, d: num(r[0], "diameter") * scale, plated: /^PTH$/i.test(r[3])});
+          design.holes.push({ident: null, x: num(r[1], "x") * scale, y: -num(r[2], "y") * scale, d: num(r[0], "diameter") * scale, plated: !v2 && /^PTH$/i.test(r[3])});
         }
+        // A hole behind an unreadable record is not a hole MCAD removed.
+        if (short) { design.scope = {...design.scope, holes: false}; design.notes.push(short + " incomplete .DRILLED_HOLES line(s) were skipped, so holes missing from the file are not proposed for removal."); }
       } else if (/^(PLACE_KEEPOUT|ROUTE_KEEPOUT|VIA_KEEPOUT|PLACE_REGION)$/.test(s.tag)) {
         const kind = s.tag === "ROUTE_KEEPOUT" ? "route" : s.tag === "VIA_KEEPOUT" ? "via" : s.tag === "PLACE_REGION" ? "keepin" : "component";
         const first = s.rows[0] || [], hasLayer = s.tag !== "VIA_KEEPOUT" && first.length && first.length < 4 && !/^-?\d/.test(first[0]);
@@ -231,24 +244,29 @@ globalThis.WaffleIDF = (() => {
         const curved = trace && new Set(s.rows.filter(r => Math.abs(Number(r[3])) > 1e-9).map(r => r[0]));
         for (const l of L) if (l.pts.length >= 3) {
           const item = {ident:null, kind, points:down(l.pts), z0:0, z1:height && height > 0 ? height : null,
-            layer:kind === "route" && (side === "TOP" || side === "BOTTOM") ? (side === "TOP" ? "Top" : "Bottom") : null};
+            layer:side === "TOP" ? "Top" : side === "BOTTOM" ? "Bottom" : null};
           design.keepouts.push(item);
           if (curved?.has(l.label)) trace.approximate(item, "The keep-out's curved edges were sampled into a polygon.");
         }
       } else if (s.tag === "PLACEMENT") {
-        // Each component is a name record followed by a placement record (x y z rotation side ...).
+        // Each component is a name record followed by a placement record (x y z rotation side status; IDF 2.0 has no z).
         // A line that does not start such a pair is skipped alone, so it cannot shift the pairing.
         let stray = 0;
+        const turn = v2 ? 2 : 3;
         for (let i = 0; i < s.rows.length; i++) {
           const a = s.rows[i], b = s.rows[i + 1];
-          if (a.length < 3 || !(b?.length >= 5)) { stray++; trace?.omitted("Component placement", s.tag + "/" + (i + 1), "The placement record is incomplete."); continue; }
+          if (a.length < 3 || !(b?.length > turn + 1)) { stray++; trace?.omitted("Component placement", s.tag + "/" + (i + 1), "The placement record is incomplete."); continue; }
           i++;
-          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: M().norm(-num(b[3], "rotation")),
-            side: /^BOTTOM$/i.test(b[4]) ? "Bottom" : "Top", height: heights.get(a[0] + "|" + a[1]) ?? null});
+          // An unplaced component's position means nothing.
+          if (/^UNPLACED$/i.test(b[turn + 2] || "")) { (design.unplaced ||= []).push(a[2]); trace?.omitted("Component placement", s.tag + "/" + i, "The component is not placed in the file."); continue; }
+          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: M().norm(-num(b[turn], "rotation")),
+            side: /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top", height: heights.get(a[0] + "|" + a[1]) ?? null});
         }
         if (stray) design.notes.push(stray + " incomplete .PLACEMENT line(s) were skipped.");
-      } else if (s.tag !== "HEADER") trace?.omitted("IDF section", s.tag, "This section has no mechanical change proposal.");
+      } else if (s.tag !== "HEADER") { unread.set(s.tag, (unread.get(s.tag) || 0) + 1); trace?.omitted("IDF section", s.tag, "This section has no mechanical change proposal."); }
     }
+    if (design.unplaced) design.notes.push("Not placed in the file, so left where they are: " + design.unplaced.slice(0, 5).join(", ") + (design.unplaced.length > 5 ? " and " + (design.unplaced.length - 5) + " more" : "") + ".");
+    if (unread.size) design.notes.push("These IDF sections were not read: " + [...unread].map(([tag, n]) => "." + tag.slice(0, 40) + (n > 1 ? " (" + n + ")" : "")).slice(0, 20).join(", ") + ".");
     // Footprint holes of placed parts are part of the footprint, not proposals: only free holes compare.
     return design;
   }

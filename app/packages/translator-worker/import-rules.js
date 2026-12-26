@@ -17,7 +17,7 @@
 // source records and no such rule is pending.
 //
 //   WaffleImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
-//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?}; the board's rules in the
+//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?, unchecked?}; the board's rules in the
 //                                                project rule book (headless).
 //                                                With defs, Altium's stored pour fill is kept (it was poured under
 //                                                these rules; `kept` pours); pours edited since import are repoured.
@@ -46,19 +46,18 @@ globalThis.WaffleImportRules = (() => {
     globalThis.WaffleSignals?.attach?.(project); // pour signatures read the board's project (pcb-pours.js)
     if (!CC) throw Error("The design rule engine is not loaded.");
     const before = RR.migrate(RR.stored(doc, project)), r = CC.replaceWithSource(before, original.sourceRules || [], original);
-    const selection=CC.sourceCheckSelection(original);
+    const selection=CC.withoutDefaults(CC.sourceCheckSelection(original)??doc.ruleCheckSelection,r.defaults), unchecked=CC.defaultsNote(r.defaults);
     if (!r.converted) {
       if(selection)doc.ruleCheckSelection=selection;
       return {converted:0, total:r.total, types:0, report:r.report, repoured:0, kept:0};
     }
     // Rules converted from the source records are marked, so the board is no longer pending.
-    const origin = new Map();
-    for (const [id, record] of r.origins) origin.set(id, {boards:[doc.id], origin:{kind:"import", tool:"Altium", board:doc.id, record}});
+    const origin = CC.sourceOrigins(doc, r);
     const {kept,repoured,failed,blocked,why}=CC.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
     },options);
-    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why};
+    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why, ...(unchecked&&{unchecked})};
   }
 
   async function mode() {
@@ -73,6 +72,10 @@ globalThis.WaffleImportRules = (() => {
     return globalThis.WaffleLazy?.modules?.().includes("WaffleMessages") ? WaffleLazy.need("WaffleMessages") : null;
   }
   const GROUP = "Imported rules";
+  const used = (host, project, done) => done.flatMap(x => [
+    ...row(host, project, [x], "Info", "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
+      (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
+    ...(x.unchecked ? row(host, project, [x], "Warning", x.unchecked) : [])]);
   const row = (host, project, list, cls, text) => list.map(x => ({
     class:cls, source:"Import", text:typeof text === "function" ? text(x) : text, document:x.doc.name, documentId:x.doc.id,
     activate:() => review(host, x, project)
@@ -95,8 +98,7 @@ globalThis.WaffleImportRules = (() => {
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
       (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") + unfilled(done));
-    return row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
-      (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : "."));
+    return used(host, project, done);
   }
   async function review(host, x, project) {
     if (host.project() !== project) return;
@@ -213,8 +215,7 @@ globalThis.WaffleImportRules = (() => {
     }
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     const rows = [
-      ...row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
-        (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
+      ...used(host, project, done),
       ...row(host, project, failed, "Error", x => "Source rules could not be opened: " + (x.error?.message || "unknown error"))
     ];
     const M = await messages().catch(() => null), ctx = host.messageContext?.() || {info:host.info};

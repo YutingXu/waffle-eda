@@ -62,6 +62,10 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   for(let k=0;k<3;k++)near(u.matrix[12+k],want[k],1e-6,"component origin follows the fold");
   assert.ok(Math.abs(u.matrix[10])<1e-6,"the far part stands vertical");
   assert.match(fold.notes.join(" "),/Folded at 100 %/);
+  // The body that stands in for a model the worker cannot read rides the fold too.
+  const q=structuredClone(p),def=q.library.find(l=>l.id===q.documents[0].items.find(i=>i.ref===u.ref).def);def.model3d={file:"m.step",zlib:"AAAA",model:{sha256:"0".repeat(64),byteLength:9}};
+  const later=S.model(q,q.documents[0],{fold:1,deferBodyModels:true}).parts.find(x=>x.ref===u.ref);
+  assert.equal(later.source,"model");assert.deepEqual(later.instead.matrix,u.matrix);assert.equal(later.instead.height,u.height);
   assert.doesNotMatch(fold.notes.join(" "),/exported flat/);
   // Slider position: half way.
   const half=S.build(p,doc,{deterministic:true,fold:.5});checkStepShell(S.parse(half.text),{folded:true});const rh=SI.tessellate(half.text);

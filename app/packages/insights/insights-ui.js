@@ -485,8 +485,8 @@ globalThis.WaffleInsightsUI = (() => {
     if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || host.panHeld?.() || WaffleNavCommon.onGrip(host, e)) return;
     const p = paneOf(e.target), ins = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
     if (!ins) { if (cardFor) closeCard({later: true}); return; }
-    e.preventDefault(); e.stopPropagation();
-    openCard(ins, p, {pinned: true});
+    if (PM().press(host, e, () => openCard(ins, p, {pinned: true}))) { e.preventDefault(); e.stopPropagation(); }
+    else if (cardFor) closeCard({later: true});
   }
 
   // ---------------------------------------------------------------- the card

@@ -3,7 +3,7 @@
 // matrix in the rule model, DRC and Altium import; the added query functions; the built-in
 // "All Nets" / "All Components" classes; and the warning for scopes that match nothing.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules", "altium-rule-conversion"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules", "more-rules", "viastack", "pcb-edit", "length-tuning", "timing-vision", "altium-rule-conversion", "uuid-v7", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, Q = WaffleQuery, defs = new Map();
 const track = (id, net, points, width = .2, layer = "Top") => ({kind:"track", id, net, points, width, layer});
 const via = (id, net, x, y, diameter = .6, drill = .3) => ({kind:"via", id, net, x, y, diameter, drill, layer:"Multi"});
@@ -192,5 +192,87 @@ assert.deepEqual(R.drc(board(mixed), defs, plain).emptyScopes, [], "All scopes a
 assert.deepEqual(R.drc(board(mixed), defs, ghost, {types:["width"]}).emptyScopes, [], "partial (online) runs skip the coverage check");
 assert.equal(R.scopeCoverage(board(mixed), defs, {rules:scopedBy(filterScope("InNamedPolygon('X')"))})[0].query, filterScope("InNamedPolygon('X')").source);
 assert.deepEqual(R.scopeCoverage(board(mixed), defs, {rules:scopedBy(filterScope("InNetClass('All Nets')"), WaffleDesignQueryRecord.selector("componentclass","All Components"))}).map(e => e.which), ["scope2"], "no components on this board");
+
+// 7. A length on a board from an Altium file may miss its limit by up to 50 nm: 5.905 mil against 5.9055 is no finding.
+// Never a distance of 0, and never on another board.
+{
+  const nm = 1e-6, A = Waffle, mil = 5.905 * .0254, limit = 5.9055 * .0254, stamp = {sourceArcVersion:1};
+  // What the importers leave on a board; neither the name of a source file nor rules from a .RUL file is a sign.
+  const sources = {altium:stamp, "rules of a .RUL file":{appliedSourceRuleRecords:[2]}, kicad:{sourceName:"Board.kicad_pcb"}, eagle:{sourceName:"Board.brd"}, native:{}};
+  assert.ok(Math.abs(limit - mil - 12.7 * nm) < nm / 10);
+  const found = (source, items, change, extra) => R.drc(board(items, {...source, ...extra}), defs, withRules(change), {scopes:false}).violations.filter(v => v.id !== "pour");
+  const set = (type, values) => c => {
+    let r = c.list.find(x => x.type === type);
+    if (!r) c.list.push(r = R.make(type, type, {id:type}));
+    Object.assign(r, values);
+  };
+  const line = (id, net, y, width) => track(id, net, [[0, y], [5, y]], width), side = gap => [line("t1", "A", 0, .2), line("t2", "B", .2 + gap, .2)];
+  // [what, the finding's type, items for a length, rule, limit, whether the limit is a maximum]
+  const sites = [
+    ["clearance", "clearance", side, "clearance", {gap:.2}, .2],
+    ["narrow track", "width", w => [line("t", "A", 0, w)], "width", {min:.2}, .2],
+    ["wide track", "width", w => [line("t", "A", 0, w)], "width", {min:.1, max:.2}, .2, true],
+    ["via hole", "viaStyle", d => [via("v", "A", 0, 0, 1, d)], "viaStyle", {holeMin:.3, diameterMin:.1}, .3],
+    ["via diameter", "viaStyle", d => [via("v", "A", 0, 0, d, .2)], "viaStyle", {holeMin:.1, diameterMin:.6}, .6],
+    ["hole size", "holeSize", d => [pad("p", "A", 0, 0, 3, 3, d)], "holeSize", {min:.1, max:1}, 1, true],
+    ["annular ring", "annularRing", r => [via("v", "A", 0, 0, .4 + 2 * r, .4)], "annularRing", {min:.15}, .15],
+    ["hole to hole", "holeToHole", g => [via("v", "A", 0, 0, .5, .3), via("w", "A", .3 + g, 0, .5, .3)], "holeToHole", {gap:.4}, .4],
+    ["mask sliver", "solderMaskSliver", g => [{...pad("p", "A", 0, 0), maskExpansion:0}, {...pad("q", "B", 1 + g, 0), maskExpansion:0}], "solderMaskSliver", {min:.4}, .4],
+    ["length", "length", l => [track("t", "A", [[0, 0], [l, 0]])], "length", {min:1, max:7}, 7, true],
+    ["board edge", "boardOutlineClearance", g => [track("t", "A", [[2, 1 + g], [5, 1 + g]])], "boardOutlineClearance", {gap:.3}, .3, false, {outline:[[0, .9], [9, .9], [9, 9], [0, 9]]}]
+  ];
+  for (const [what, type, items, rule, values, at, max, extra] of sites) for (const [name, source] of Object.entries(sources)) for (const [miss, tolerated] of [[13, true], [50, true], [60, false], [2400, false]]) {
+    const actual = max ? at + miss * nm : at - miss * nm, list = found(source, items(actual), set(rule, values), extra).filter(v => v.type === type), text = [what, name, miss + " nm"].join(", ");
+    assert.equal(list.length, name.startsWith("altium") && tolerated ? 0 : 1, text);
+    if (list.length) { close(list[0].required, at); assert.ok(Math.abs(list[0].actual - actual) < nm, text + ": the true value, " + list[0].actual); }
+  }
+  // The tracks of a pair: both ways for the width, and the gap that holds them where no Clearance rule does.
+  const pairs = c => { c.diffPairs = [{name:"P", positive:"P+", negative:"P-"}]; };
+  for (const [width, values] of [[limit, {widthMin:.1, widthPreferred:.1, widthMax:mil}], [mil, {widthMin:limit, widthPreferred:limit, widthMax:1}]]) for (const [name, source] of Object.entries(sources)) {
+    const list = found(source, [line("t", "P+", 0, width)], c => { pairs(c); set("diffPairsRouting", {gapMin:.1, gapMax:1, ...values})(c); set("width", {min:.01})(c); }).filter(v => v.what === "Pair width");
+    assert.equal(list.length, name.startsWith("altium") ? 0 : 1, "pair width, " + name);
+  }
+  // A distance of 0 is a finding whatever the gap, and copper that touches is a short.
+  for (const gap of [.2, 6e-5, 4e-5, 2e-5]) for (const d of [0, -.05]) {
+    const list = found(stamp, side(d), set("clearance", {gap}));
+    assert.ok(list.some(v => v.type === "clearance" && v.actual === 0 && v.required === gap), "touching copper under a gap of " + gap);
+    assert.ok(list.some(v => v.type === "short"), "is a short");
+  }
+  assert.ok(!found(stamp, side(.01), set("clearance", {gap:0})).some(v => v.type === "clearance"), "a gap of 0 asks for none");
+  // After save and reopen, and what else reads the limits keeps them as they are.
+  const M = WaffleFormat2Model, project = A.project("Reopened"), saved = {...A.sheet("pcb", "Board"), items:side(.2 - 13 * nm), ...stamp};
+  project.documents = [saved];
+  const reopened = M.fromEditor(project).files.map(f => M.parse(WaffleFormat2.serialize(f.file))).find(f => f.header.id === saved.id);
+  for (const doc of [saved, M.document(reopened)]) {
+    const check = limits => cl(R.drc(doc, defs, limits)).length;
+    assert.deepEqual([plain, withRules(set("clearance", {gap:.2 + 47 * nm}))].map(check), [0, 1], "13 nm, and 60");
+    assert.equal(R.query(doc, "clearance", {net:"A", net2:"B"}, {rules:plain}).routeGap, .2, "the router keeps the rule");
+  }
+  // What else tells the user that a limit is missed says so where the check does: the via's section and the stub report,
+  // the question before several objects change, and the length and timing tables.
+  const judged = (what, change, items, tell) => {
+    for (const [name, source] of Object.entries(sources)) for (const [miss, tolerated] of [[13, true], [60, false]]) {
+      const own = A.project("Told"), doc = {...A.sheet("pcb", "Board"), items:items(miss * nm), ...source};
+      own.documents = [doc]; R.store(doc, own, withRules(change));
+      assert.equal(tell(doc, own, miss * nm), !(name.startsWith("altium") && tolerated), [what, name, miss + " nm"].join(", "));
+    }
+  };
+  const long = (l, net = "A", y = 0) => [track(net + "t", net, [[0, y], [l, y]]), pad(net + "1", net, 0, y, .4, .4), pad(net + "2", net, l, y, .4, .4)];
+  judged("via section", set("annularRing", {min:.15}), short => [via("v", "A", 0, 0, .7 - 2 * short, .4)],
+    (doc, project) => WaffleViaStack.validate(doc.items[0], doc, {defs, project}).messages.some(m => m.code === "ring"));
+  for (const [key, value, rule, values] of [["width", .2, "width", {min:.2}], ["diameter", .6, "viaStyle", {holeMin:.1, diameterMin:.6}], ["drill", .3, "viaStyle", {holeMin:.3, diameterMin:.1}]])
+    judged("a change of " + key, set(rule, values), () => [key === "width" ? long(5)[0] : via("v", "A", 0, 0, 1, .4)], (doc, project, short) => {
+      const said = WafflePCBEdit.ruleCheck(doc, project, [doc.items[0].id], key, value - short);
+      if (said.issues.length) assert.equal(said.values.get(doc.items[0].id), value, "the value offered is the rule's");
+      return said.issues.length > 0;
+    });
+  judged("length table", set("length", {min:1, max:7}), over => long(7 + over), (doc, project) => WaffleTiming.targets(doc, defs, {project}).get("A").state !== "ok");
+  judged("matched lengths", () => {}, short => [...long(10), ...long(9.5 - short, "B", 5)], (doc, project) => {
+    doc.lengthTuning = {version:1, groups:[{name:"Bus", members:["A", "B"], tolerance:.5}], targets:{}};
+    const [a, b] = WaffleLength.evaluate(doc, defs, {project}).find(g => g.name === "Bus").members, state = WaffleTiming.targets(doc, defs, {project}).get("B").state;
+    assert.equal(a.status, "pass"); assert.equal(state === "short", b.status === "short", "the timing table and the length table agree");
+    return b.status === "short";
+  });
+}
 
 console.log("PASS Altium parity: clearance object-kind matrix (model, DRC, holes, routing gap, import), query functions, built-in classes, empty-scope warnings");

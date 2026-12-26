@@ -24,6 +24,26 @@ function same(got, doc, defs, rules, types, what) {
 }
 const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}};
 
+// A board from an Altium file: a pair that misses its gap by up to 50 nm is no finding, from the store too, after edits
+// of the copper and of the rule.
+{
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(4), short = [0, 13, 50, 60, 2400], gap = .2;
+  const at = n => ({y: 100 + n, d: .2 + gap - short[n] * 1e-6});
+  doc.sourceArcVersion = 1;
+  short.forEach((_, n) => {const {y, d} = at(n); for (const [net, dy] of [["A", 0], ["B", d]]) doc.items.push({id: net + n, kind: "track", layer: "Top", net, width: .2, points: [[0, y + dy], [5, y + dy]]});});
+  let rules = X.migrate(R.defaults()), v = 1;
+  rules.list.find(r => r.type === "clearance").gap = gap;
+  const E = V.online(), ours = r => r.violations.filter(x => x.type === "clearance" && /^[AB]\d$/.test(x.id)).map(x => +x.id.slice(1)).sort().join();
+  const run = (ids, items) => {const r = E.update(doc, defs, rules, {from: v > 1 ? v - 1 : null, to: v, ids, items, outer: "o", pours: 0}); v++; same(r.violations, doc, defs, rules, E.types(), "Altium board"); return ours(r);};
+  assert.equal(run(null, null), "3,4");
+  assert.ok(drain(E.buildStore()), "the store agrees with the full check");
+  const b1 = doc.items.find(i => i.id === "B1"), move = dy => {b1.points = b1.points.map(([x, y]) => [x, y + dy]); return run(new Set(["B1"]), new Map([["B1", b1]]));};
+  assert.equal(move(-47e-6), "1,3,4", "13 nm and 47 more");
+  assert.equal(move(47e-6), "3,4");
+  rules = clone(rules); rules.list.find(r => r.type === "clearance").gap = gap + 45e-6;
+  assert.equal(run(new Set(), new Map()), "1,2,3,4", "the rule raised by 45 nm");
+}
+
 {
   let seed = 5;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;

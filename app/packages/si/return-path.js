@@ -220,7 +220,7 @@ globalThis.WaffleReturnPath = (() => {
     doc.items.push(v);
     return v;
   }
-  function drc(doc, defs, {rules, flag, notes, project, boardNetsDoc}) {
+  function drc(doc, defs, {rules, most = v => v, flag, notes, project, boardNetsDoc}) {
     const SI = globalThis.WaffleSI;
     if (!SI) { notes.push("Return path checks need the signal integrity module (si.js)."); return; }
     const nets = new Set();
@@ -231,14 +231,14 @@ globalThis.WaffleReturnPath = (() => {
     for (const [r, list] of byRule) {
       let rep, ctx;
       try {
-        ctx = SI.context(doc, defs, {project, boardNetsDoc, returnRadius: r.distance, capRadius: r.capDistance, minVoid: r.minVoid});
+        ctx = SI.context(doc, defs, {project, boardNetsDoc, returnRadius: most(r.distance, 0), capRadius: most(r.capDistance, 0), minVoid: r.minVoid});
         rep = SI.analyze(doc, defs, {context: ctx, nets: list.sort()});
       } catch (e) { notes.push("Return path: " + e.message); continue; }
       const seen = new Set();
       for (const e of rep.events) {
         const isVoid = e.kind === "void" || e.kind === "partial" || e.kind === "no-reference", isSplit = e.kind === "split" || e.kind === "split-crossing";
         if (isVoid && r.voids === false || isSplit && r.splits === false) continue;
-        if (isVoid && e.kind !== "no-reference" && (e.length ?? 0) < (r.minVoid ?? 0) - EPS) continue;
+        if (isVoid && e.kind !== "no-reference" && (e.length ?? 0) < (r.minVoid > 0 ? most(r.minVoid, 0) : 0) - EPS) continue;
         const k = e.kind + e.id + e.ref + Math.round(e.at[0] * 100) + "," + Math.round(e.at[1] * 100); if (seen.has(k)) continue; seen.add(k);
         const fix = isSplit ? "Route over continuous " + (e.from || "reference") + " copper, or place a stitching capacitor between " + (e.from || "the planes") + " and " + (e.to || "the other plane") + " where the track crosses."
           : e.kind === "no-reference" ? "Move the track to a layer next to a plane, or add a plane under it." : "Fill the void on " + e.ref + " under the track, or reroute around it.";

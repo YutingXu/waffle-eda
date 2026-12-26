@@ -520,7 +520,7 @@
   "shell/problems-diagnostics/checks-cross.js|WaffleDesignWorker": 2,
   "shell/problems-diagnostics/checks-cross.js|WaffleNavCommon": 1,
   "shell/problems-diagnostics/checks-cross.js|WaffleNavHost": 1,
-  "shell/problems-diagnostics/checks-cross.js|WaffleProblemMarks": 4,
+  "shell/problems-diagnostics/checks-cross.js|WaffleProblemMarks": 1,
   "shell/problems-diagnostics/checks-cross.js|document": 1,
   "shell/problems-diagnostics/checks.js|WaffleDRCInspector": 2,
   "shell/problems-diagnostics/checks.js|WaffleDRCMarkers": 2,

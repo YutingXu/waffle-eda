@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleSCH = (() => {
   const A = Waffle, R = WaffleAltiumRecords;
   const numeric = (v, fallback=0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
@@ -43,9 +44,12 @@ globalThis.WaffleSCH = (() => {
     if(!records.length)throw Error("This file contains no schematic records.");
     return records;
   }
-  function vertices(r) {
-    const count=numeric(r.LOCATIONCOUNT);
-    if(count>1000000 || count>Object.keys(r).length)throw Error("Invalid schematic point count.");
+  // A wire of more than 50 points has the rest in EX# and EY#. The record after it, IGNOREONLOAD, repeats
+  // the rest for Altium versions that do not read those.
+  function vertices(r,extra=false) {
+    // Each count by itself: a negative one would hide the size of the other.
+    const whole=v=>Math.max(0,Math.trunc(numeric(v))),count=whole(r.LOCATIONCOUNT),more=extra?whole(r.EXTRALOCATIONCOUNT):0;
+    if(count+more>1000000 || count+more>Object.keys(r).length)throw Error("Invalid schematic point count.");
     const pts=[];
     // Altium omits zero-valued whole and fractional ordinates.
     const coordinate=key=>{
@@ -55,7 +59,14 @@ globalThis.WaffleSCH = (() => {
       return mm(r,key);
     };
     for(let i=1;i<=count;i++)pts.push([coordinate("X"+i),-coordinate("Y"+i)]);
+    for(let i=count+1;i<=count+more;i++)pts.push([coordinate("EX"+i),-coordinate("EY"+i)]);
     return pts;
+  }
+  // The two ends of a port, either of which can connect. STYLE from 4 on is vertical.
+  function portEnds(r) {
+    const start=at(r),end=start.slice(),width=mm(r,"WIDTH");
+    if(numeric(r.STYLE)<4)end[0]+=width;else end[1]-=width;
+    return [start,end];
   }
   function rectangle(r) {
     const a=at(r),b=at(r,"CORNER");
@@ -144,7 +155,19 @@ globalThis.WaffleSCH = (() => {
     17:"Power port", 18:"Port", 22:"No ERC marker", 25:"Net label", 26:"Bus", 27:"Wire", 28:"Text frame", 29:"Junction",
     30:"Image", 31:"Sheet settings", 32:"Sheet name", 33:"Sheet filename", 34:"Designator", 37:"Bus entry", 39:"Sheet template", 41:"Parameter",
     43:"Parameter set", 44:"Implementation list", 45:"Implementation", 46:"Implementation map", 47:"Map definition", 48:"Parameter map", 226:"Hyperlink"};
-  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null}={}) {
+  // Tells whether a point is on a segment of the drawn lines, of the given kinds when named.
+  function lineIndex(items) {
+    const segments=items.flatMap(({kind,points})=>points.slice(1).map((q,k)=>({kind,a:points[k],b:q})));
+    const grid=WaffleSpatial.create(segments,({a,b})=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])],25.4);
+    return (p,kinds)=>grid.query([p[0]-1e-4,p[1]-1e-4,p[0]+1e-4,p[1]+1e-4]).some(s=>(!kinds||kinds.includes(s.kind))&&A.nearSegment(p,s.a,s.b)<1e-4);
+  }
+  // The largest gap between a wire end and a pin that is taken as drawn on it, in mm. Sheets whose parts were
+  // moved off the grid have gaps up to 0.0762 of a 10 mil unit, and the boards made from them join those pins.
+  const PIN_REACH=.08*.254;
+  // legacySheet reads a SchDoc as Waffle did before doc.sourceSheetVersion: without the Additional stream,
+  // sheet entry offsets ten times too long, harness connectors without a side pointing right, a port on the end
+  // that a wire or pin is on, long wires in two and wire ends where the file has them.
+  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const library=[],documents=[],notes=[], skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
@@ -161,7 +184,10 @@ globalThis.WaffleSCH = (() => {
       const [scope,field]=expression.split(".");
       return {font:"sans",blocks:[{style:"paragraph",runs:[{type:"field",expression,binding:{scope,...(scope==="sheet"?{docId:doc.id}:{}),field:field.toLowerCase()}}]}]};
     }
-    let evidence, section;
+    let evidence, section, additional, pinSymbols=0, pinDescriptions=0;
+    const sourceName=i=>i<additional?section+"#"+i:"Additional#"+(i-additional);
+    // The new-file export needs the stamp on every sheet, also for the entries drawn on it later (altium-export.js entry).
+    if(doc&&!legacySheet)doc.sourceSheetVersion=1;
     function mark(i,status,object,reason) {
       if (!evidence) return;
       const old = evidence[i];
@@ -170,13 +196,15 @@ globalThis.WaffleSCH = (() => {
     }
     function addItem(item,record,role=item.kind) {
       if(ids)item.id=ids.record(recs[record],role,item);
-      if(streams&&!lib)item.schSource={record,role};
+      // entries: their offsets are right, whichever import read the rest of the sheet (altium-export.js entry).
+      if(streams&&!lib)item.schSource={record,role,...(item.entries&&!legacySheet?{entries:1}:{})};
       doc.items.push(item);
       mark(record, "kept", item);
-      fidelity?.produced?.("schematic", {file:name,object:section+"#"+record}, item);
+      fidelity?.produced?.("schematic", {file:name,object:sourceName(record)}, item);
     }
-    function parse(records,libraryStream,sourceSection) {
-      section = sourceSection;
+    // records: those of the FileHeader stream, then from additionalAt on those of the Additional stream.
+    function parse(records,libraryStream,sourceSection,additionalAt=records.length) {
+      section = sourceSection; additional = additionalAt;
       evidence = fidelity ? new Array(records.length) : null;
       // Records of another part of a placed multi-part component: [component, part] (import report only).
       const inactive = fidelity ? new Map() : null;
@@ -293,6 +321,33 @@ globalThis.WaffleSCH = (() => {
           mark(set.index,why?"approximated":"kept",set.target,why);
         }
       }
+      // A wire end closer than PIN_REACH to one pin, and not on it, runs on to that pin: the wire gets one more
+      // point, so what is drawn along it stays on it. Left alone where another pin or wire end is as close, or
+      // where the pin has anything else on it that can connect, so no two nets are joined.
+      function joinNearPins(pins,met){
+        const ends=[],wires=[],taken=new Set(ports.flatMap(p=>portEnds(p.record).map(A.pointKey)));
+        for(const i of doc.items){
+          if(i.kind==="wire"){wires.push(i);for(const at of [i.points[0],i.points.at(-1)])ends.push({at,wire:i});}
+          else if(i.kind==="netlabel"||i.kind==="junction")taken.add(A.pointKey([i.x,i.y]));
+          else if(i.entries)for(const e of [...i.entries,...(i.kind==="harnessconnector"?[i]:[])])taken.add(A.pointKey(WaffleSchObjects.entryPoint(i,e)));
+        }
+        const loose=ends.filter(e=>!met.has(A.pointKey(e.at)));
+        if(!loose.length||!pins.length)return;
+        const near=list=>{
+          const grid=WaffleSpatial.create(list,({at:[x,y]})=>[x,y,x,y]);
+          return ([x,y])=>grid.query([x-PIN_REACH,y-PIN_REACH,x+PIN_REACH,y+PIN_REACH]).filter(q=>Math.hypot(q.at[0]-x,q.at[1]-y)<=PIN_REACH);
+        };
+        const pinsAt=near(pins);
+        let joined=0,endsAt,onWire;
+        for(const {at:end,wire} of loose){
+          const [pin,...more]=pinsAt(end);
+          if(!pin||more.length||pin.hidden||taken.has(A.pointKey(pin.at))||(endsAt||=near(ends))(pin.at).some(e=>!A.same(e.at,end)))continue;
+          if((onWire||=lineIndex(wires))(pin.at))continue;
+          if(A.same(wire.points[0],end))wire.points.unshift(pin.at.slice());else wire.points.push(pin.at.slice());
+          taken.add(A.pointKey(pin.at));joined++;
+        }
+        if(joined)simplified.add(joined+" wire end"+(joined>1?"s":"")+" up to 0.8 mil from a pin "+(joined>1?"were":"was")+" extended to it.");
+      }
       for(let idx=0;idx<records.length;idx++){
         tag();tagging=null;
         const r=records[idx],t=Number(r.RECORD);
@@ -319,7 +374,8 @@ globalThis.WaffleSCH = (() => {
         }
         if(t===1){
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
-          const modeCount=Math.max(numeric(r.DISPLAYMODECOUNT,1),1),mode=numeric(r.DISPLAYMODE),totalModes=Math.max(modeCount,mode+1),alternate=totalModes>1;
+          const modes=v=>Math.min(256,Math.max(0,Math.trunc(v))); // Altium has 255 alternate modes at most
+          const modeCount=modes(numeric(r.DISPLAYMODECOUNT,1))||1,mode=Math.min(255,modes(numeric(r.DISPLAYMODE))),totalModes=Math.max(modeCount,mode+1),alternate=totalModes>1;
           const displayModes=totalModes>2?Array.from({length:totalModes},(_,i)=>i===0?"Normal":i===1?"De Morgan":"Mode "+(i+1)):null;
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
@@ -328,6 +384,7 @@ globalThis.WaffleSCH = (() => {
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
         ancestors[idx]=ancestor;
+        if(isTrue(r.IGNOREONLOAD) && numeric(records[idx-1]?.EXTRALOCATIONCOUNT)>0 && !legacySheet){inapplicable("The rest of a long wire, repeated for older Altium versions.");continue;}
         const c=ancestor || (libraryStream ? components.get(activeLibraryRoot) : null);
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
@@ -376,7 +433,7 @@ globalThis.WaffleSCH = (() => {
             if(ent==null&&kind==null){if(dfCount<0)break;continue;}
             dataFiles.push({entity:ent||"",kind:kind||""});
           }
-          const impl=c?{index:idx,type,name:r.MODELNAME||"",isCurrent:isTrue(r.ISCURRENT),description:r.DESCRIPTION||"",
+          const impl=c?{index:idx,type,name:type==="PCBLIB"?WaffleAltiumRecords.fullName(r.MODELNAME||"",r.DESCRIPTION):r.MODELNAME||"",isCurrent:isTrue(r.ISCURRENT),description:r.DESCRIPTION||"",
             dataFiles,pinMap:Object.create(null),params:Object.create(null)}:null;
           if(impl){modelsByRecord.set(idx,impl);c.lastImpl=impl;}
           const footprint=c && type==="PCBLIB";
@@ -385,7 +442,7 @@ globalThis.WaffleSCH = (() => {
             if(!c.footprintName || isTrue(r.ISCURRENT)){
               // A current footprint replaces an alternate read before it; the earlier alternate is still retained.
               if(c.footprintRecord!=null)mark(c.footprintRecord,"approximated",null,"Alternate footprint name retained as a component association.");
-              c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
+              c.footprintName=impl?.name||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
               if(c.footprintName)approximated("Footprint name retained as a component association.");
             }else if(r.MODELNAME){
               approximated("Alternate footprint name retained as a component association.");
@@ -453,6 +510,10 @@ globalThis.WaffleSCH = (() => {
           const swapPart=R.parseSwapIdPart(r.SWAPIDPART);
           c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden&&!pinName&&!connectTo)approximated("Implicit hidden-pin net assignment requires review.");
+          const symbols=["INNER","INNEREDGE","OUTER","OUTEREDGE"].some(k=>numeric(r["SYMBOL_"+k])>0),described=!!String(r.DESCRIPTION??"").trim();
+          if(symbols)pinSymbols++;
+          if(described)pinDescriptions++;
+          if(symbols||described)approximated(symbols?"The pin's symbol (a dot, a clock) is not drawn.":"The pin's description is not kept.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
             if(len>0)c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
@@ -508,7 +569,7 @@ globalThis.WaffleSCH = (() => {
           recognized++;continue;
         }
         if(t===27 && doc && !c){
-          const points=vertices(r);if(points.length>=2)addItem({id:A.id(),kind:"wire",points,...(appearance?{schPaint:stroke(r,"#000080")}:{})},idx);
+          const points=vertices(r,!legacySheet);if(points.length>=2)addItem({id:A.id(),kind:"wire",points,...(appearance?{schPaint:stroke(r,"#000080")}:{})},idx);
           recognized++;continue;
         }
         if(t===29 && doc && !c){addItem({id:A.id(),kind:"junction",...xy(position),...(appearance?{schPaint:{ink:ink(r.COLOR,"#800000")}}:{})},idx);recognized++;continue;}
@@ -584,7 +645,9 @@ globalThis.WaffleSCH = (() => {
           recognized++;continue;
         }
         const cornerRect = () => { const end = at(r, "CORNER"); return {x: Math.min(position[0], end[0]), y: Math.min(position[1], end[1]), w: Math.max(.5, Math.abs(end[0] - position[0])), h: Math.max(.5, Math.abs(end[1] - position[1]))}; };
-        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * .0000254, ...(harnessType ? {harnessType} : {})}; };
+        // DISTANCEFROMTOP counts 100 mil, and its FRAC1 a millionth of that (other fields: 10 mil and a hundred-thousandth).
+        // Waffle once wrote a hundred-thousandth, in text files only. Those entries have ISNOTACCESIBLE and no TEXTSTYLE, unlike any that Altium writes.
+        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * (legacySheet || ascii!=null && isTrue(r.ISNOTACCESIBLE) && r.TEXTSTYLE===undefined ? .0000254 : .00000254), ...(harnessType ? {harnessType} : {})}; };
         if(t===211 && doc && !c){
           addItem({id:A.id(),kind:"compilemask",...cornerRect(),...(r.COLLAPSED==="T"||r.ENABLED==="F"?{enabled:false}:{})},idx);
           recognized++;continue;
@@ -610,7 +673,7 @@ globalThis.WaffleSCH = (() => {
         if(t===215 && doc && !c){
           const w=mm(r,"XSIZE")||10.16,h=mm(r,"YSIZE")||10.16;
           const sideCode=r.HARNESSCONNECTORSIDE??r.SIDE;
-          const side=["left","right","top","bottom"][numeric(sideCode,1)]||"right";
+          const side=["left","right","top","bottom"][numeric(sideCode,legacySheet?1:0)]||"right"; // Altium leaves out a zero (left)
           const rawOff=r.PRIMARYCONNECTIONPOSITION!=null?mm(r,"PRIMARYCONNECTIONPOSITION"):0;
           const offset=rawOff>0?rawOff:(side==="left"||side==="right"?h:w)/2;
           const item={id:A.id(),kind:"harnessconnector",...xy(position),w,h,harnessType:r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"HARNESS",side,offset,entries:[]};
@@ -826,18 +889,30 @@ globalThis.WaffleSCH = (() => {
         footprints.set(matched.id,matched);
       }
       if(kinds.size)simplified.add("Component types kept for ERC and BOM: "+[...kinds].map(([k,n])=>n+" × "+KIND_NAMES[k]).join(", ")+".");
+      // terminals: what a port can connect to at either end. Earlier imports looked for wires, harness lines and pins only.
+      const pins=[],terminals=new Set();
+      if(doc)for(const i of doc.items)if(i.kind==="part")for(const pin of A.pins(i,footprints.get(i.def),"schematic")){pins.push(pin);terminals.add(A.pointKey(pin.at));}
+      if(doc && !legacySheet)joinNearPins(pins,terminals);
       if(doc && ports.length){
-        const terminals=new Set();
+        const harness=new Set(),lines=[],SO=globalThis.WaffleSchObjects;
         for(const item of doc.items){
           if(item.kind==="wire"||item.kind==="signalharness")for(const p of item.points)terminals.add(A.pointKey(p));
-          if(item.kind==="part")for(const pin of A.pins(item,footprints.get(item.def),"schematic"))terminals.add(A.pointKey(pin.at));
+          if(legacySheet)continue;
+          if(["wire","bus","signalharness"].includes(item.kind))lines.push(item);
+          if(item.entries)for(const e of item.entries)terminals.add(A.pointKey(SO.entryPoint(item,e)));
+          if(item.kind==="harnessconnector")harness.add(A.pointKey(SO.entryPoint(item,item)));
         }
+        const onLine=lineIndex(lines),wired=p=>terminals.has(A.pointKey(p))||harness.has(A.pointKey(p))||onLine(p);
         for(const {record:r,index,text,harnessType} of ports){
-          const start=at(r),width=mm(r,"WIDTH"),end=start.slice();
-          if(numeric(r.STYLE)<4)end[0]+=width;else end[1]-=width;
-          const startWired=terminals.has(A.pointKey(start)),endWired=terminals.has(A.pointKey(end));
-          const p=endWired&&!startWired?end:start;
-          if(startWired&&endWired&&!A.same(start,end))addItem({id:A.id(),kind:harnessType?"signalharness":"wire",points:[start,end]},index,"portBridge");
+          const [start,end]=portEnds(r),width=mm(r,"WIDTH");
+          // The end that something is on: 1 the far one, 2 both (the port then joins them), else 0.
+          const near=wired(start),met=!wired(end)?0:!near?1:A.same(start,end)?0:2;
+          const p=met===1?end:start;
+          if(met===2){
+            const onHarness=harnessType||harness.has(A.pointKey(start))||onLine(start,["signalharness"]);
+            const kind=onHarness?"signalharness":onLine(start,["bus"])?"bus":"wire";
+            addItem({id:A.id(),kind,points:[start,end]},index,"portBridge");
+          }
           const paint=appearance?{...textPaint(r,fonts),type:"port",style:numeric(r.STYLE),width,height:mm(r,"HEIGHT")||2.54,
             offset:delta(start,p),ink:ink(r.COLOR,"#800000"),paper:ink(r.AREACOLOR,"#ffff80"),textInk:ink(r.TEXTCOLOR,"#800000"),
             align:["center","right","left"][numeric(r.ALIGNMENT)]||"center"}:null;
@@ -863,7 +938,7 @@ globalThis.WaffleSCH = (() => {
       if (evidence && doc && !libraryStream) for (const c of components.values()) if (c.ref) fidelity.confirm?.("schematic part\u0000" + c.ref + "\u0000" + c.activePart);
       if (evidence) records.forEach((r,i) => {
         const kind = Object.hasOwn(objectNames,r.RECORD) ? objectNames[r.RECORD] : "Unsupported schematic record";
-        const src = {file:name,object:section+"#"+i};
+        const src = {file:name,object:sourceName(i)};
         const e = evidence[i], other = inactive.get(i);
         // A placed multi-part component stores every part; a part placed elsewhere in the project imports there.
         if (other && other[0].ref && fidelity.decide) {
@@ -878,7 +953,16 @@ globalThis.WaffleSCH = (() => {
     if(ascii!=null)parse(decodeAscii(ascii),lib,"ASCII record");
     else if(!lib){
       const header=streams?.get("fileheader");if(!header)throw Error("Missing SchDoc FileHeader stream.");
-      parse(decodeBinary(header),false,"FileHeader");
+      const records=decodeBinary(header),main=records.length,bytes=!legacySheet&&streams.get("additional");
+      // Harnesses and blankets are in a stream of their own. An owner index counts in it when so flagged, else in FileHeader.
+      let more=[];
+      if(bytes)try{more=decodeBinary(bytes);for(const r of more){
+        if(r.LOCATIONCOUNT!=null)vertices(r);
+        if([numeric(r.DISTANCEFROMTOP)*2.54,numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,mm(r,"PRIMARYCONNECTIONPOSITION")].some(v=>Math.abs(v)>1e7))throw Error("Invalid schematic offset.");
+      }}catch{more=[];/* silent: probe (the notes say so) */simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
+      for(const r of more)if(isTrue(r.OWNERINDEXADDITIONALLIST)){const n=numeric(r.OWNERINDEX);r.OWNERINDEX=String(n>=0?n+main:-1);}
+      for(const r of more)records.push(r);
+      parse(records,false,"FileHeader",main);
     }else{
       if(!streams?.has("fileheader"))throw Error("Missing SchLib FileHeader stream.");
       for(const [key,bytes] of streams){
@@ -891,8 +975,10 @@ globalThis.WaffleSCH = (() => {
     }
     if(skipped.size)notes.push("Omitted "+[...skipped].map(([k,n])=>n+" × "+k).join(", ")+".");
     notes.push(...simplified);
+    if(pinSymbols)notes.push("Pin symbols such as a dot or a clock are not drawn ("+pinSymbols+" pin"+(pinSymbols>1?"s":"")+").");
+    if(pinDescriptions)notes.push("Pin descriptions are not kept ("+pinDescriptions+" pin"+(pinDescriptions>1?"s":"")+").");
     if(doc)doc.notes=[...notes];
     return {documents,library,notes};
   }
-  return {read};
+  return {read,PIN_REACH};
 })();
