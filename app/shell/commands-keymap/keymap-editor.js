@@ -82,17 +82,15 @@ globalThis.WaffleKeymapEditor = (() => {
     const GONE="That shortcut has changed meanwhile. Nothing was changed.";
     let note="",hint="";
     const showStatus=()=>{lineText.textContent=note||hint;};
-    // `editing`: a shortcut being recorded or a context being typed. `pressed`: the pointer is down, and its click is to come.
-    // The table is not drawn again under either: a change of the key map meanwhile makes it stale, and it is drawn after that.
-    let editing=null,pressed=false,stale=false,pending=0,off=()=>{};
-    const live=new AbortController();
+    // `editing`: a shortcut being recorded or a context being typed, in a cell marked so for K.redraw.
+    let editing=null,pending=0,off=()=>{};
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
     const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
       // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
       headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,
         {label:"Close",role:"primary",default:false}],
-      onClose:()=>{stopEditing();off();live.abort();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
+      onClose:()=>{stopEditing();off();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
     I.setOpen(d);
     function status(t){note=t||"";showStatus();}
     function issues(){
@@ -118,7 +116,7 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     const render=()=>K.keepFocus(pane,draw);
     function draw(){
-      stopEditing();clearTimeout(pending);stale=false;presetPick.value=I.presetName();
+      stopEditing();clearTimeout(pending);presetPick.value=I.presetName();
       const q=search.value.trim().toLowerCase(),kind=scope.value,problems=issues(),t=api.table();
       const spokenQuery=q.replace(/\bctrl\b/g,"control").replace(/\bcmd\b/g,"command");
       const conflictTotal=new Set([...problems.values()].flat()).size;
@@ -275,17 +273,17 @@ globalThis.WaffleKeymapEditor = (() => {
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);
       };
       box.onkeydown=onKey;
-      editing={stop(){clearTimeout(timer);cell.replaceChildren(...chips);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
+      cell.dataset.editing="";editing={stop(){clearTimeout(timer);delete cell.dataset.editing;cell.replaceChildren(...chips);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
       // The keyboard going elsewhere in Waffle cancels it. The row takes its keys back in place: what was clicked stays there.
       box.onblur=()=>{if(doc.activeElement!==box&&box.isConnected)stopEditing();};
       box.focus();
     }
-    function stopEditing(){if(editing){const {stop}=editing;editing=null;stop();if(stale)later();}}
+    function stopEditing(){if(editing){const {stop}=editing;editing=null;stop();}}
     function editWhen(cell,cmd,rec,opener){
       stopEditing();
       const input=el("input",null,"ui-field");input.value=rec.row.when;input.placeholder="e.g. pcb && !placing";input.setAttribute("aria-label","Context for "+cmd.title);
-      const shown=[...cell.childNodes];cell.replaceChildren(input);input.focus();
-      const own=editing={stop(){cell.replaceChildren(...shown);}};
+      const shown=[...cell.childNodes];cell.dataset.editing="";cell.replaceChildren(input);input.focus();
+      const own=editing={stop(){delete cell.dataset.editing;cell.replaceChildren(...shown);}};
       // Leaving the field saves it, as Enter does. One that cannot be read stays open, with the reason.
       const save=()=>{
         const when=input.value.trim();
@@ -320,17 +318,16 @@ globalThis.WaffleKeymapEditor = (() => {
         status("Exported "+name+".");
       }catch(e){status("Export failed: "+e.message);}
     }
-    const refresh=()=>{if(editing||pressed)stale=true;else render();};
+    // (Not under a shortcut being recorded, a context being typed or a press: after them.)
+    const refresh=()=>K.redraw(pane,draw,()=>["keys"]);
     const later=()=>{clearTimeout(pending);pending=setTimeout(refresh,60);};
     search.oninput=()=>{stopEditing();later();};scope.onchange=render;
-    for(const type of ["pointerdown","pointerup","pointercancel"])
-      doc.addEventListener(type,()=>{pressed=type==="pointerdown";if(!pressed&&stale)later();},{capture:true,signal:live.signal});
     // A change of the keys shows at once. A run of commands that register while the app loads draws once.
     let revision=api.revision;
     off=api.onChange(()=>{const same=api.revision===revision;revision=api.revision;if(same)later();else refresh();});
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
-    render();
+    refresh();
     return d;
   }
   return Object.freeze({open});

@@ -5,7 +5,8 @@ globalThis.WaffleReviewNotes=(()=>{
   const names={sticky:"Sticky note",callout:"Callout",reviewChecklist:"Review checklist",inkStroke:"Sketch"};
   const pretty=s=>s[0].toUpperCase()+s.slice(1);
   const fresh=()=>G.Waffle.id();
-  let host,panel,contents,draft,armed,brush="pen",colour="blue",penWidth=.55,highWidth=2.4;
+  // callout: what is chosen for a callout's anchor until Attach callout, with the note's id.
+  let host,panel,contents,draft,callout,armed,brush="pen",colour="blue",penWidth=.55,highWidth=2.4;
   try {
     const s=JSON.parse(G.localStorage?.getItem("waffle.notes.brush") || "{}");
     if(["pen","highlighter","eraser"].includes(s.brush))brush=s.brush;
@@ -264,16 +265,20 @@ globalThis.WaffleReviewNotes=(()=>{
         if(it===i || M.kind(it))continue;const id=sheet.id+"/"+it.id;
         const caption=sheet.name+" · "+R.labelFor(it); choices.push([id,caption]);refs.set(id,[sheet,it]);
       }
-      let target=a.itemId?a.docId+"/"+a.itemId:"",pin=a.pin || "",instance=a.instanceId || "";
-      input(s,"Anchor target",target,v=>{target=v;},{options:choices});
-      input(s,"Pin (optional)",pin,v=>{pin=v;});input(s,"Sheet instance ID (optional)",instance,v=>{instance=v;});
-      btn(s,"Attach callout",()=>{const pair=refs.get(target);if(!pair||!at())throw Error("Choose a live target.");
-        const anchor=M.reference(p,pair[0],pair[1],pin,instance,host.defs());editCurrent(i.id,"Attach callout",live=>{live.callout.anchor=anchor;});});
+      const to={target:a.itemId?a.docId+"/"+a.itemId:"",pin:a.pin || "",instance:a.instanceId || "",...(callout?.id===i.id&&callout)};
+      const choose=key=>v=>{to[key]=v;callout={...callout?.id===i.id&&callout,id:i.id,[key]:v};};
+      input(s,"Anchor target",to.target,choose("target"),{options:choices});
+      input(s,"Pin (optional)",to.pin,choose("pin"));input(s,"Sheet instance ID (optional)",to.instance,choose("instance"));
+      btn(s,"Attach callout",()=>{const pair=refs.get(to.target);if(!pair||!at())throw Error("Choose a live target.");
+        const anchor=M.reference(p,pair[0],pair[1],to.pin,to.instance,host.defs());callout=null;editCurrent(i.id,"Attach callout",live=>{live.callout.anchor=anchor;});});
     }
   }
   function refresh(){
     syncTool();if(!panel || panel.hidden)return;
     if(host.doc().kind!=="schematic"){close();return;}
+    G.WaffleUIKit.redraw(contents,show,()=>[[host.doc().id,selected()?.id,!!armed].join(),host.project(),host.doc()]);
+  }
+  function show(){
     const filtersOpen=contents.querySelector("details")?.open || false;
     contents.replaceChildren();const i=selected(),k=M.kind(i);
     if(k)cardControls(contents,i,k);

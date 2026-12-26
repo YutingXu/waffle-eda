@@ -426,8 +426,9 @@ globalThis.WaffleViewsPanel = (() => {
     const box = ui.slides.detail, s = slides.rows.find(x => x.id === slides.current), raw = (host.project().slides || []).find(x => x.id === slides.current);
     if (!s || !raw) { box.replaceChildren(); box.hidden = true; return; }
     box.hidden = false;
-    if (box.dataset.id === s.id && box.contains(document.activeElement)) return;
-    box.dataset.id = s.id;
+    K.redraw(box, () => drawDetail(box, s, raw), () => [s.id, host.project()]);
+  }
+  function drawDetail(box, s, raw) {
     const index = slides.rows.indexOf(s);
     const title = K.field({value: raw.name, label: "Slide title"});
     const commit = (field, key) => { const value = field.value.trim(); if (key === "name" && !value) { field.value = raw.name; return; } if (value !== String(raw[key] ?? "").trim()) void updateSlide(s.id, {[key]: key === "notes" ? field.value : value}); };
@@ -456,7 +457,7 @@ globalThis.WaffleViewsPanel = (() => {
   async function updateSlide(id, changes) {
     try { await write("butter.slides.update", {id, ...changes}); }
     catch (error) { showNotice(slides, {tone: "danger", text: error.message}); }
-    ui.slides.detail.dataset.id = ""; schedule();
+    schedule();
   }
   async function removeSlide(id) {
     const name = slides.rows.find(s => s.id === id)?.name, at = slides.rows.findIndex(s => s.id === id);
@@ -508,7 +509,7 @@ globalThis.WaffleViewsPanel = (() => {
       {label: "Remove", action: "slides-remove", run: () => removeSlide(s.id)}
     ]), s.name, x, y, anchor, {pointer});
   }
-  function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); ui.slides.detail.dataset.id = ""; paintDetail(); }
+  function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); paintDetail(); }
   async function showSlide(id) {
     try {
       const r = await write("butter.slides.apply", {id});

@@ -105,12 +105,16 @@ globalThis.WaffleReviewCommentsUI = (() => {
     filter.query = query;
     if (!filterFrame) filterFrame = requestAnimationFrame(() => { filterFrame = 0; paint(); });
   }
+  // A reply being written stays with its thread: when the box is left, the list is drawn again or another thread is chosen.
+  const replies = new Map();
   let mentionCleanups = [];
   function clearMentions() { while (mentionCleanups.length) try { mentionCleanups.pop()(); } catch {} }
   function paint() {
     if (filterFrame) { cancelAnimationFrame(filterFrame); filterFrame = 0; }
     if (changeTimer) { clearTimeout(changeTimer); changeTimer = 0; }
-    if (!panel || panel.hidden || !host) return;
+    if (panel && !panel.hidden && host) globalThis.WaffleUIKit.redraw(ui.list, showThreads, () => [selected, host.project()]);
+  }
+  function showThreads() {
     clearMentions();
     const doc = filter.scope === "doc" ? host.currentId?.() : null, query = line(filter.query, 200).toLowerCase();
     const groups = new Map(), cmd = WaffleProjectSession.command(host, {live: true});
@@ -159,12 +163,12 @@ globalThis.WaffleReviewCommentsUI = (() => {
     }
     if (t.status === "resolved" && t.resolved) c.append(el("p", "Resolved by " + t.resolved.by + " · " + when(t.resolved.at), "rc-note"));
     const box = el("textarea", null, "rc-input ui-field"); box.rows = 2; box.placeholder = "Reply… (@name to mention)"; box.setAttribute("aria-label", "Reply");
-    box.maxLength = MAX_TEXT;
+    box.maxLength = MAX_TEXT; box.value = replies.get(t.id) || ""; box.oninput = () => { replies.set(t.id, box.value); };
     const actions = el("div", null, "rc-buttons");
     const send = btn("Reply", () => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
       if (cmd.edit(() => reply(host.project(), t.id, {text, author: author()}), undefined, REVIEW) === false) return;
-      host.info("Reply added"); paint();
+      replies.delete(t.id); host.info("Reply added"); paint();
     }, "is-primary");
     const detach = globalThis.WaffleMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
     if (detach) mentionCleanups.push(detach);

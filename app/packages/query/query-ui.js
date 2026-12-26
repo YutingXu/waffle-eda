@@ -624,10 +624,13 @@ globalThis.WaffleQueryUI = (() => {
           else refreshSearch();
         }
       }),
-      h.on("replace", () => {
+      h.on("replace", kept => {
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
         completeFolder = undefined; lastLint = null; pendingLint = null;
-        clearMatches(); state = {kind:"empty"}; input.value = ""; syncBuilder(); render();
+        clearMatches(); state = {kind:"empty"};
+        // (The same project again, as after an edit in another window, answers the query that is being typed.)
+        if (!kept?.sameProject) input.value = "";
+        syncBuilder(); render(); refreshSearch();
       })
     ];
   }

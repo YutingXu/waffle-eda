@@ -560,7 +560,7 @@ globalThis.WaffleConstraintsView = (() => {
 
     // -------- columns panel
     function toggleColumns() { if (!side.hidden && side.dataset.kind === "columns") { side.hidden = true; return; } side.dataset.kind = "columns"; side.hidden = false; paintColumns(); }
-    const paintColumns = () => K.keepFocus(side, drawColumns), paintTemplates = () => K.keepFocus(side, drawTemplates);
+    const paintSide = draw => K.redraw(side, draw, () => [side.dataset.kind + " " + state.tab, project(), board()]), paintColumns = () => paintSide(drawColumns), paintTemplates = () => paintSide(drawTemplates);
     function drawColumns() {
       const p = per(state.tab), list = el("div", null, "cm-collist"); list.setAttribute("role", "list");
       for (const k of visibleOrder()) {
@@ -582,10 +582,11 @@ globalThis.WaffleConstraintsView = (() => {
       const box = el("div", null, "cm-tpl");
       box.append(el("h3", "Templates (ECSets)"), el("p", "A template is a net class or pair class whose rules carry its constraints. Nets or pairs that join it follow them.", "cm-hint"));
       const name = el("input"); name.placeholder = "New template name"; name.setAttribute("aria-label", "New template name");
+      name.value = state.template || ""; name.oninput = () => { state.template = name.value; };
       const one = picked.length === 1 && state.tab !== "classes" ? picked[0] : null;
       const make = button("Create from " + (one ? one.name : "selected " + kind), () => {
         if (!one) { say("Select one " + kind + " row to copy its constraints.", true); return; }
-        if (commit("", set => { const r = createTemplate(set, name.value.trim(), kind === "pair" ? {pair: one.name} : {net: one.name}, getModel()); return "Template " + r.template + " created: " + r.rules.join(", "); })) paintTemplates();
+        if (commit("", set => { const r = createTemplate(set, name.value.trim(), kind === "pair" ? {pair: one.name} : {net: one.name}, getModel()); return "Template " + r.template + " created: " + r.rules.join(", "); })) { state.template = ""; paintTemplates(); }
       });
       make.disabled = !one;
       box.append(el("label", "From the selected row", "cm-hint"), name, make);
@@ -635,7 +636,13 @@ globalThis.WaffleConstraintsView = (() => {
       i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); i.onchange(); } }; // the keyboard stays in the field
       return i;
     }
-    const paintMatrix = () => K.keepFocus(matrix, drawMatrix);
+    // What is chosen for the next rule stays while the matrix is drawn again.
+    function keepAdding(bar, fields) {
+      state.adding?.forEach((v, i) => { if (!fields[i].options || [...fields[i].options].some(o => o.value === v)) fields[i].value = v; });
+      bar.onchange = () => { state.adding = fields.map(f => f.value); };
+      bar.append(...fields);
+    }
+    const paintMatrix = () => K.redraw(matrix, drawMatrix, () => [state.tab, project(), board()]);
     function drawMatrix() {
       const Mo = getModel();
       if (state.tab === "spacing") {
@@ -682,9 +689,9 @@ globalThis.WaffleConstraintsView = (() => {
         const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = gapInp.defaultValue = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
         const addBtn = button("Add spacing rule", () => {
           let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, unit()); } catch (e) { say(e.message, true); return; }
-          if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value}))) paintMatrix();
+          if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value}))) { state.adding = null; paintMatrix(); }
         });
-        addBar.append(selType, selA, selB, gapInp, addBtn);
+        keepAdding(addBar, [selType, selA, selB, gapInp]); addBar.append(addBtn);
 
         const rt = el("table", null, "cm-dfa-list"), rh = el("tr");
         WaffleUI.labelBy(secHead.firstElementChild, rt);
@@ -800,17 +807,15 @@ globalThis.WaffleConstraintsView = (() => {
     // project first commits a cell being edited, as its blur would), or when its board is deleted.
     let rt = 0;
     const gone = () => boardId && !project().documents.some(x => x.id === boardId);
-    // Text half typed in a matrix or side field waits for its end, like a cell that is being edited.
-    const typing = () => { const a = /** @type {HTMLInputElement} */ (document.activeElement); return (matrix.contains(a) || side.contains(a)) && a.matches("input:not([type=checkbox])") && a.value !== a.defaultValue; };
     const live = () => {
       if (!d.isConnected || hasEditor()) return;
-      if (typing()) { rt = setTimeout(live, 150); return; }
       if (!side.hidden && side.dataset.kind === "templates") paintTemplates();
       repaint();
     };
-    const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(live, 150); }),
+    const changed = () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(live, 150); };
+    const off = [host?.on?.("change", changed),
       host?.on?.("document", () => { if (gone()) d.close(); }),
-      host?.on?.("replace", detail => { if (!detail?.sameProject) d.close(); }),
+      host?.on?.("replace", detail => { if (detail?.sameProject) changed(); else d.close(); }),
       globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.leave?.(); return true; }})];
     document.body.append(d);
     openDialog = d;

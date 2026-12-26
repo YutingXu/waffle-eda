@@ -221,9 +221,10 @@ globalThis.WaffleComponentClassesUI = (() => {
 
         // focusRow: the class's row takes the focus (after it was created or renamed).
         function paint(focusRow) {
-          if (closed) return;
           const board = host.doc();
-          if (!board || board.kind !== "pcb") return;
+          if (!closed && board?.kind === "pcb") K.redraw(body, () => show(board, focusRow), () => [[board.id, current?.source, current?.name].join(), host.project(), board]);
+        }
+        function show(board, focusRow) {
           const rows = list(board, host.project()), boardParts = parts(board);
           say(rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " part" + (boardParts.length === 1 ? "" : "s"));
           const hadSideFocus = focusRow || sideList.contains(tDoc().activeElement);
