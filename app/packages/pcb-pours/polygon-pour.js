@@ -4952,7 +4952,8 @@ globalThis.WafflePolygonPour=(()=>{
         if(!joined){obstacle(pc.core,pc.radius,clearance(itemNet||"","hole",p,parent,pc.center,pc.core,pc.radius));return;}
       }
       if(hole||(pc.drill>0&&p.plated===false)){
-        const drill=drilledShape(p,pc),c=clearance(bare?itemNet:"","hole",p,parent,pc.center,drill.core,drill.radius,landless);
+        // (A bare barrel and an unplated hole have the net of their pad: signed in bareTerms.)
+        const named=bare||p.plated===false&&!asBefore,drill=drilledShape(p,pc),c=clearance(named?itemNet||"":"","hole",p,parent,pc.center,drill.core,drill.radius,landless);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
         // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
@@ -8012,15 +8013,15 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){if(!(e instanceof RuleError))throw e;b.words=null;} // (as in sumBasisSteps)
   }
   // A pour used to run over the bare barrel of a via (WaffleResolvedLand.bare) with no land at all, to keep clear of any
-  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net as that to
-  // a hole of no net. A pour that does otherwise there now signs one more word, of what it reads at the barrels its
-  // outline comes near enough to for that to change its copper or what it joins: how it connects to one of its net, how
-  // far it keeps from any other. null for every other pour.
+  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net, or to an
+  // unplated hole of any net, as that to a hole of no net. A pour that does otherwise there now signs one more word, of
+  // what it reads at the holes its outline comes near enough to for that to change its copper or what it joins: how it
+  // connects to one of its net, how far it keeps from any other. null for every other pour.
   function* bareTerms(h,polygon,reached,doc,defs,options){
     const holes=[];
     for(const {row,index} of reached){
       const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=padOnLayer(doc,p,parent,polygon.layer);
-      if(pc?.bare)holes.push({p,parent,index:parent?index:null,pc});
+      if(pc&&(pc.bare||p.plated===false))holes.push({p,parent,index:parent?index:null,pc});
     }
     if(!holes.length)return null;
     const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf(),outline=P.outline.flatMap(q=>[+q[0],+q[1]]);
@@ -8032,7 +8033,12 @@ globalThis.WafflePolygonPour=(()=>{
         // How far from the hole's axis it did something before, and does now (relief: its air gap, and as far as a spoke
         // may be drawn where that is not at the gap's edge).
         const before=pc.unseen?0:kept(P.powerPlane?net:"");let now,word;
-        if(!d||d.style==="none"){now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;word=[now];}
+        if(!d||d.style==="none"){
+          now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;
+          // (An unplated hole that its land's own clearance covers either way.)
+          if(!pc.holeOnly&&!holeReach(drill,Math.max(before,now)-drill.radius,pc,gap(net===P.net?"":net,"th",p,parent,pc.center,pc.core,pc.radius)))continue;
+          word=[now];
+        }
         else if(d.style==="direct"){now=shape.radius+TOUCH;word=[d.style];}
         else{
           now=P.powerPlane||P.fillMode==="hatched"?Math.hypot(shape.w,shape.h)/2+d.airGap+Math.max(d.spokeWidth,d.airGap)+.05:shape.radius+d.airGap;
@@ -8281,7 +8287,8 @@ globalThis.WafflePolygonPour=(()=>{
     const cutouts=boardCutouts(doc),split=splitBoard(doc),beside=/** @type {any} */(basis).beside=new Set(),ends=/** @type {any} */(basis).ends=new Map(),holed=/** @type {any} */(basis).holed=new Set();
     const noteEnds=(p,s,area)=>{
       if(cutoutBeside(doc,s,cutouts))beside.add(p.id);if(split)ends.set(p.id,signedEnds(layerEnds(doc,defs,s)));
-      if(keepsHoleCell(s,reach)&&[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area))))holed.add(p.id);
+      // (With this much board clearance an earlier build signed holes that it did not look far enough to cut around.)
+      if(keepsHoleCell(s,reach)&&(s.boardClearance+s.arcApproximation>=1||[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area)))))holed.add(p.id);
     };
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
@@ -8409,7 +8416,7 @@ globalThis.WafflePolygonPour=(()=>{
     return basis;
     function* sign(p){
       const own=settings(p),s=edged(own,p,doc,defs,options),area=signatureArea(own,reach);
-      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&replacingClearance(s)==null);
+      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&(replacingClearance(s)==null||keepsHoleCell(s,reach)));
       const h=fastHasher(true);
       h.mix(5);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&replacingClearance(s)==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
@@ -8562,7 +8569,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
       // A pour used to keep no board clearance from a cutout outside the box it works in.
       if(here&&stored?.length&&basis.beside.has(p.id))h.value("clearance from cutouts beside the pour");
-      // A pour's own clearance used to replace a rule's hole cell at a hole without a land.
+      // A pour's own clearance used to replace a rule's hole cell at an unplated or bare hole, and at one far outside.
       if(here&&stored?.length&&basis.holed.has(p.id))h.value("hole cell beside own clearance");
       // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
       const ends=basis.ends.get(p.id);
