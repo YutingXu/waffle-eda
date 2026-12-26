@@ -535,6 +535,14 @@ _TERMINATE = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p)
 
 
 def _peak_rss():
+    """This process's peak resident bytes. Linux hands ru_maxrss on through fork and exec, so a child of a large
+    process would start at its parent's peak; VmHWM belongs to the program that runs now."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/status", encoding="ascii", errors="replace") as status:
+                return next(int(line.split()[1]) << 10 for line in status if line.startswith("VmHWM:"))
+        except (OSError, StopIteration):
+            pass
     import resource
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 
@@ -716,8 +724,8 @@ class JavaScriptCore:
     def function(self, name):
         if name not in self.functions:
             # Globals root the function and what it returned or threw last. JavaScriptCore may collect between two API
-            # calls, and a value that only Python holds is on no stack it scans.
-            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => { try { return globalThis.__waffleReturned = call(...args); } catch (error) { throw globalThis.__waffleReturned = error; } })(globalThis.%s)" % (name, name))
+            # calls, and a value that only Python holds is on no stack it scans. An error is its message, as in the other engines.
+            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => { try { return globalThis.__waffleReturned = call(...args); } catch (error) { throw globalThis.__waffleReturned = error?.message || error; } })(globalThis.%s)" % (name, name))
         return self.functions[name]
 
     def run(self, payloads, entry="WaffleBoardReport", timeout=None, memory=None):
@@ -1482,9 +1490,7 @@ GUARD_EXIT = 3               # A child's exit status when _memory_guard stopped 
 
 def _memory_guard(limit, task="script", hint=""):
     """Stop this process once its peak resident memory passes `limit` bytes."""
-    import resource
     import threading
-    scale = 1 if sys.platform == "darwin" else 1024
     error = "The %s used more than %d MB of memory and was stopped." % (task, limit >> 20) + hint
     result = {"log": [], "error": error, "result": None} if task == "script" else {"error": error}
     message = json.dumps(result).encode("ascii") + b"\n"
@@ -1492,7 +1498,7 @@ def _memory_guard(limit, task="script", hint=""):
     def watch():
         while True:
             time.sleep(0.05)
-            if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
+            if _peak_rss() > limit:
                 os.write(1, message)
                 os._exit(GUARD_EXIT)
     threading.Thread(target=watch, daemon=True).start()

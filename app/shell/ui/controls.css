@@ -749,10 +749,10 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   line-height:var(--s-16);
 }
 /* Keep the last action row available in a scrolling, standard-padded dialog. An open select list
-   (shell/ui/select-popup.js) is appended to the dialog after it; without :has() the row stays sticky only
-   while it is the last child. */
-:where(.work-dialog) > :where(.work-actions:is(:last-child,:has(+ #ui-select-list:last-child))),
-:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:has(+ #ui-select-list:last-child))) {
+   (shell/ui/select-popup.js), a scroll thumb (overlay-scroll.js) and the tooltip are appended to the dialog after
+   it; without :has() the row stays sticky only while it is the last child. */
+:where(.work-dialog) > :where(.work-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))),
+:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))) {
   position:sticky;
   bottom:calc(-1 * var(--s-16));
   z-index:var(--z-sticky);
