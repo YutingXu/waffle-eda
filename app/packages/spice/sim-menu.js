@@ -51,7 +51,7 @@ globalThis.WaffleSimMenu = (() => {
       if (!label) { host.info("SPICE Simulation panel open. Choose an analysis and press Run."); return; }
       await X.execute("spice.analysis", kind);
       const r = await X.execute("spice.run");
-      host.info(r?.error ? label + ": " + r.error : label + " done" + (r?.points && kind !== "op" ? " · " + r.points + " points" : "") + (r?.warnings ? " · " + r.warnings + " warning" + (r.warnings === 1 ? "" : "s") : "") + ". Results are in the SPICE Simulation panel.");
+      host.info(r?.error ? label + ": " + r.error : label + " done" + (r?.points && kind !== "op" ? " · " + WaffleI18n.plural(r.points, "point") : "") + (r?.warnings ? " · " + r.warnings + " warning" + (r.warnings === 1 ? "" : "s") : "") + ". Results are in the SPICE Simulation panel.");
     } catch (e) { host.info(e.message); }
   }
   globalThis.WaffleNavCommon?.ready(h => {
