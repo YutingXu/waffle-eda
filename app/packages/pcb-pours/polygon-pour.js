@@ -7712,7 +7712,7 @@ globalThis.WafflePolygonPour=(()=>{
     const part=i.kind==="part"?i:null;let out=null;
     (part?partFp(defs,i)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]).forEach((p,index)=>{
       if(!WaffleResolvedLand.mayBeBare(p))return;
-      const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=world(+p.x||0,+p.y||0,part);
+      const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=WafflePCBAppearance.padCenter({x:+p.x||0,y:+p.y||0},part);
       (out||=[]).push({row:i,index,layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
     });
     return out;
@@ -7902,9 +7902,10 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){if(!(e instanceof RuleError))throw e;b.words=null;} // (as in sumBasisSteps)
   }
   // A pour used to run over the bare barrel of a via (WaffleResolvedLand.bare) with no land at all, to keep clear of any
-  // other bare barrel of its own net, and to ask the gap to one of another net as that to a hole of no net. A pour whose
-  // copper, or what it joins, is another there now signs one more word, of what it reads at those barrels: how it
-  // connects to one of its net, the gap it keeps to any other. null for every other pour.
+  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net as that to
+  // a hole of no net. A pour that does otherwise there now signs one more word, of what it reads at the barrels its
+  // outline comes near enough to for that to change its copper or what it joins: how it connects to one of its net, how
+  // far it keeps from any other. null for every other pour.
   function* bareTerms(h,polygon,reached,doc,defs,options){
     const holes=[];
     for(const {row,index} of reached){
@@ -7912,14 +7913,23 @@ globalThis.WafflePolygonPour=(()=>{
       if(pc?.bare)holes.push({p,parent,index:parent?index:null,pc});
     }
     if(!holes.length)return null;
-    const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf();
+    const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf(),outline=P.outline.flatMap(q=>[+q[0],+q[1]]);
     const terms=yield* rowTerms(h,holes,function*(_,emit){
       for(const {p,parent,index,pc} of holes){
-        const row=parent||p,net=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
+        const row=parent||p,net=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"",drill=drilledShape(p,pc);
         const o=connectTarget(doc,P,p,parent,row.id,parent?"pad"+index:0,index,parent&&partFp(defs,parent,doc),parent&&defs?.get?.(parent.def),null),d=o&&connect.decide(o);
-        if(d&&d.style!=="none"){emit(row,[index,d.style,...d.style==="relief"?[d.spokeWidth,d.entries,d.angle,d.airGap]:[]]);continue;}
-        const drill=drilledShape(p,pc),ask=net=>gap(net,"hole",p,parent,pc.center,drill.core,drill.radius),now=ask(net);
-        if(pc.unseen||!P.powerPlane&&now!==ask(""))emit(row,[index,now]);
+        const {core}=drill,shape=o?o.pc:drill,kept=net=>drill.radius+gap(net,"hole",p,parent,pc.center,core,drill.radius);
+        // How far from the hole's axis it did something before, and does now (relief: its air gap, and as far as a spoke
+        // may be drawn where that is not at the gap's edge).
+        const before=pc.unseen?0:kept(P.powerPlane?net:"");let now,word;
+        if(!d||d.style==="none"){now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;word=[now];}
+        else if(d.style==="direct"){now=shape.radius+TOUCH;word=[d.style];}
+        else{
+          now=P.powerPlane||P.fillMode==="hatched"?Math.hypot(shape.w,shape.h)/2+d.airGap+Math.max(d.spokeWidth,d.airGap)+.05:shape.radius+d.airGap;
+          word=[d.style,d.spokeWidth,d.entries,d.angle,d.airGap];
+        }
+        // (An obstacle's ring lies up to a tenth and the tolerance beyond its radius: obstacle, in prepareSteps.)
+        if(ringHas(outline,...pc.center)||lineNearPoly(P.outline,core.length>1?core:[core[0],core[0]],1.1*Math.max(before,now)+P.arcApproximation))emit(row,[index,...word]);
       }
     });
     for(const x of terms.values())sumAdd(S,x,1);

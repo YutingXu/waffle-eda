@@ -17,15 +17,17 @@ const land = (item, size) => ({...item, stackMode: "full", padStack: {[LAYER]: i
 const slot = {...land(pad, 0), w: 2.6, slotLength: 2, slotAngle: 20};
 const BARE = {
   "a via with its land removed": land(via, 0), "a via with a land as wide as its hole": land(via, DRILL), "a via with a land narrower than its hole": land(via, .6),
+  "a via no wider than its hole": {...via, diameter: DRILL}, "a via narrower than its hole": {...via, diameter: .6},
   "a pad with its land removed": land(pad, 0), "a pad with a land as wide as its hole": land(pad, DRILL), "a pad with a land narrower than its hole": land(pad, .6),
   "a pad on one layer": {...pad, layer: "Top"}, "a plated pad that is only a hole": {...pad, w: DRILL, h: DRILL, holeOnly: true}, "a slot with its land removed": slot,
 };
 const LANDED = {"a via": via, "a pad": pad, "a via with a small land": land(via, 1), "a via back-drilled there": {...land(via, 0), backdrill: {from: "bottom", toLayer: "Inner 1", diameter: 1}},
   "a blind via that ends above": {...land(via, 0), fromLayer: "Top", toLayer: "Inner 1"}, "an unplated hole": {...land(pad, 0), plated: false}};
-// The hole OBJ of net A at (10, 10), free or of a part turned 30 degrees, and `items`.
-function board(hole, items, {part = false, rules = null} = {}) {
-  const p = A.project("Barrels"), at = {x: 10, y: 10};
-  if (part) p.library.push({id: "hole", name: "Hole", prefix: "H", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: [{number: "1", w: hole.diameter, h: hole.diameter, shape: "round", angle: 0, net: "A", ...hole, x: 0, y: 0}]}});
+// The hole OBJ of net A at (10, 10), free or of a part turned 30 degrees, and `items`. (mirrored: its part is, and the
+// hole lies 8 mm from the part's origin.)
+function board(hole, items, {part = false, mirrored = false, rules = null} = {}) {
+  const p = A.project("Barrels"), off = mirrored ? 8 : 0, [x, y] = A.world([off, 0], {x: 0, y: 0, angle: 30, mirror: mirrored}), at = {x: 10 - x, y: 10 - y, ...(mirrored && {mirror: true})};
+  if (part) p.library.push({id: "hole", name: "Hole", prefix: "H", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: [{number: "1", w: hole.diameter, h: hole.diameter, shape: "round", angle: 0, net: "A", ...hole, x: off, y: 0}]}});
   const d = {id: "board", name: "Board", kind: "pcb", outline: rect(0, 0, 20, 20), stackup: WaffleStackup.build(Array(4).fill("Signal")), items: structuredClone([
     part ? {id: "OBJ", kind: "part", def: "hole", ref: "H1", value: "", ...at, angle: 30, layer: "Top", pinNets: hole.kind === "via" ? {} : {1: "A"}} : {id: "OBJ", net: "A", ...at, ...hole}, ...items])};
   p.documents = [d]; WaffleSignals.attach(p); if (rules) R.store(d, p, rules);
@@ -54,7 +56,7 @@ const stale = p => PP.inspectCopper(H.boardOf(p), H.defsOf(p), {project: p}).sta
 // ---------------------------------------------------------------- the question
 test("which holes are bare on a layer", () => {
   const bare = (hole, layer) => WaffleResolvedLand.bare({...hole, x: 0, y: 0}, null, layer, null);
-  for (const [name, hole] of Object.entries(BARE)) { assert.equal(bare(hole, LAYER), true, name); assert.equal(bare(hole, "Top"), !!hole.holeOnly, name + " on Top"); }
+  for (const [name, hole] of Object.entries(BARE)) { assert.equal(bare(hole, LAYER), true, name); assert.equal(bare(hole, "Top"), !!hole.holeOnly || !hole.padStack && hole.diameter <= DRILL, name + " on Top"); }
   for (const [name, hole] of Object.entries(LANDED)) assert.equal(bare(hole, LAYER), false, name);
   assert.equal(L.holeOn({kind: "pad", layer: "Multi", drill: 0}, null, LAYER, null), false, "no drill");
   assert.equal(L.holeOn({...via, fromLayer: "Inner 1", toLayer: "Bottom"}, null, "Top", null), false, "outside a via's span");
@@ -71,6 +73,9 @@ test("the clearance is the one the rules give the pad or via, by its net too", (
   rules.list.unshift({...structuredClone(own), id: "net", name: "Net A", priority: 1, gap: .45, scope: {languageVersion: 1, source: "object where net.name = 'A'"}});
   rules.list.slice(1).forEach((r, k) => { if (r.type === "clearance") r.priority = k + 2; });
   each(BARE, (hole, o, name) => near(edge(fill(board(hole, [pour("B")], {...o, rules}))), .45, name));
+  // (the cell of a hole and a pour, not that of a via or a pad, also where its own net's pour keeps clear)
+  const cells = connect(CONNECT.none); cells.list.find(r => r.type === "clearance").objects = {"poly-hole": .35, "via-poly": .6, "th-poly": .6};
+  each(BARE, (hole, o, name) => { for (const net of ["A", "B"]) near(edge(fill(board(hole, [pour(net)], {...o, rules: cells}))), .35, `${name} and a pour of ${net}`); });
 });
 test("its own net's pour joins it by the connect rule, as a land of the hole's shape", () => {
   each(BARE, (hole, o, name) => {
@@ -124,6 +129,14 @@ test("the routers go round it for another net and may end on it for its own", ()
     if (hole.kind === "pad") assert.deepEqual([clear("B", 10.55), clear("B", 12.5)], [false, true], `length tuning and ${name}`);
   });
 });
+test("net length counts a net open where connectivity does", () => {
+  each(BARE, (hole, o, name) => {
+    if (hole.kind === "pad") for (const [x, open] of [[10, false], [10.3, false], [11.4, true]]) {
+      const b = board(hole, [track("A", [[x, 10], [16, 10]]), pin("A", "M", 16, 10)], o);
+      assert.deepEqual([!!WaffleLength.netLength(b.d, b.defs, "A", {project: b.p}).unrouted, joined(b).airwires > 0], [open, open], `${name}, a track from ${x}`);
+    }
+  });
+});
 test("topology and bus routing ask the same of a via", () => {
   // (a lane on the layer starts at the via wherever its barrel is, as a track there may end on it)
   for (const [name, hole] of Object.entries({...BARE, ...LANDED})) if (hole.kind === "via") {
@@ -156,13 +169,47 @@ test("only copper near such a hole needs a fill, and once", () => {
     PP.apply(H.boardOf(old), H.defsOf(old), {project: old, reuse: false}); assert.ok(is(H.boardOf(old)) === was, name + ": poured and signed as it was");
   });
 });
-test("copper a file brought is not called out of date for it", () => {
-  for (const net of ["A", "B"]) {
-    const b = fill(board(land(via, 0), [pour(net)])), d = b.d.pcbDrawing; for (const i of b.d.items) delete i.copperBasis;
-    for (const g of d.pours) g.source = "altium"; delete d.pourSignatures; delete d.pourSignatureVersion; d.sourceFill = true;
-    earlier(() => { WafflePCBPours.storeSignature(b.d, b.defs, b.p); PP.adopt(b.d, b.defs, {project: b.p}, false); });
-    assert.deepEqual(stale(H.reopen(b.p)), [], net);
+test("its copper from before is found in a mirrored part, and on a plane that keeps clear of its net", () => {
+  const before = b => { earlier(() => fill(b)); return H.reopen(b.p); };
+  for (const hole of [land(via, 0), land(pad, 0)]) for (const net of hole.kind === "via" ? ["A", "B"] : ["A"]) {
+    const b = board(hole, [pour(net)], {part: true, mirrored: true}); near(wallOf(b)[0][0], 10, "the hole is where the others are");
+    assert.deepEqual(stale(before(b)), ["POUR"], `${hole.kind} and a pour of ${net}`);
   }
+  each(BARE, (hole, o, name) => {
+    const plane = expansion => { const g = {expansion, airGap: .25, width: .3, entries: 4}; return pour("A", {powerPlane: {sourceLayer: "PLANE1", via: g, pad: g}, connectStyle: "none", viaConnectStyle: "none"}); };
+    const old = before(board(hole, [plane(.3)], o)); assert.deepEqual(stale(old), ["POUR"], name);
+    const now = H.mcp(old, "pour", {action: "repour_stale"}).project; near(edge({d: H.boardOf(now), defs: H.defsOf(now)}), .5, name); assert.deepEqual(stale(now), [], name);
+    if (hole.kind === "pad") assert.deepEqual(stale(before(board(hole, [plane(0)], o))), [], name + ", without an expansion");
+  });
+});
+test("a pour that ends short of such a hole stays current", () => {
+  // (0.1 mm from the wall is not short of it: the pour kept 0.2 mm clear)
+  const by = board(land(pad, 0), [pour("A", {points: rect(10.5, 4, 16, 16)})], {rules: connect(CONNECT.direct)}); earlier(() => fill(by)); assert.deepEqual(stale(H.reopen(by.p)), ["POUR"]);
+  each(BARE, (hole, o, name) => {
+    if (hole.kind === "pad" && hole.layer !== "Multi") return; // (its own word, tests/pcb/pad-hole-span.cjs)
+    for (const net of ["A", "B", ""]) { const b = board(hole, [pour(net, {points: rect(11.9, 4, 16, 16)})], o); earlier(() => fill(b)); assert.deepEqual(stale(H.reopen(b.p)), [], `${name} and a pour of ${json(net)}`); }
+  });
+});
+// Copper of `net` that a file brought, poured on the board without the hole or with it, adopted by `adopt`.
+function brought(b, without, adopt) {
+  const d = b.d, hole = without && d.items.shift(); fill(b); if (hole) d.items.unshift(hole);
+  for (const i of d.items) delete i.copperBasis;
+  const c = d.pcbDrawing; for (const g of c.pours) g.source = "altium"; delete c.pourSignatures; delete c.pourSignatureVersion; c.sourceFill = true;
+  adopt(() => { WafflePCBPours.storeSignature(d, b.defs, b.p); PP.adopt(d, b.defs, {project: b.p}, false); });
+  return b;
+}
+test("copper a file brought is not called out of date for it, and is joined to it", () => {
+  // (rules asked of each object: their answers are signed by themselves)
+  const scoped = connect({style: "relief", conductorWidth: .25, airGap: .3, entries: 4, angle: 90}), scope = source => ({languageVersion: 1, source});
+  for (const [type, more] of [["clearance", {gap: .45}], ["polygonConnect", {style: "direct"}]]) {
+    const own = scoped.list.find(r => r.type === type); scoped.list.unshift({...structuredClone(own), id: "own-" + type, name: "Own " + type, ...more, scope: scope("object where net.name = 'A'")});
+    scoped.list.filter(r => r.type === type).forEach((r, k) => { r.priority = k + 1; });
+  }
+  each(BARE, (hole, o, name) => {
+    for (const rules of [null, scoped]) for (const net of ["A", "B"]) if (hole.layer === "Multi") assert.deepEqual(stale(H.reopen(brought(board(hole, [pour(net)], {...o, rules}), false, earlier).p)), [], `${name} in copper of ${net}${rules ? ", with rules of its net" : ""}`);
+    const b = brought(board(hole, [pour("A"), pin("A", "M", 14, 10)], o), true, run => run()); assert.ok(joinedTo(b.d), name); assert.deepEqual(joined(b), {islands: 1, airwires: 0, shorts: 0}, name);
+    if (hole.slotLength) assert.ok(joinedTo(brought(board(hole, [pour("A", {points: rect(10.6, 4, 16, 16)}), pin("A", "M", 14, 10)], o), true, run => run()).d), name + ", at its end");
+  });
 });
 
 let failed = 0;
