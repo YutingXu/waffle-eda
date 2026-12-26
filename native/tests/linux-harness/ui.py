@@ -53,6 +53,8 @@ except (ImportError, ValueError) as error:
 if not shutil.which("xdotool"):
     print("SKIP  WebKitGTK UI probes: xdotool is not installed")
     sys.exit(2)
+sys.path.insert(0, str(ROOT / "native/linux"))
+import waffle  # noqa: E402
 
 # ui-probes.js key names -> X keysyms; modifier names -> xdotool modifiers.
 KEYS = {"ArrowRight": "Right", "ArrowLeft": "Left", "ArrowDown": "Down", "ArrowUp": "Up", "Enter": "Return",
@@ -73,6 +75,7 @@ class Probes:
         self.view.get_settings().set_allow_file_access_from_file_urls(True)
         self.view.connect("context-menu", self.on_context_menu)
         self.view.connect("load-changed", self.on_load)
+        waffle.take_thumb_buttons(Gdk, self.view, step=True)
         self.window = Gtk.Window()
         self.window.set_decorated(False)
         self.window.set_default_size(W, H)
