@@ -41,6 +41,14 @@ const d0 = M.metrics("nets", nets[1]);
 assert.equal(d0.status, "pass", [...d0.fails].join());
 assert.equal(M.metrics("nets", nets[2]).status, "pass", "GND passes the default width rule");
 
+// A pair's nets are held to the pair rule's width, as the check holds them, not to Width.
+{
+  const strict = JSON.parse(JSON.stringify(R.effective(doc, project)));
+  strict.list.find(r => r.type === "width").min = .18;
+  const status = change => {change?.(strict); const own = withRules(strict), m = K.model(own, own.documents[0], defs); return m.metrics("nets", m.rows("nets").find(r => r.name === "USB_P")).status;};
+  assert.deepEqual([status(), status(s => {for (const r of s.list) if (r.type === "diffPairsRouting") r.enabled = false;})], ["pass", "fail"]);
+}
+
 // ---- edits write scoped rules (one change each) ---------------------------------------------------
 let set = JSON.parse(JSON.stringify(R.effective(doc, project)));
 const msg = K.setCell(set, "nets", nets[0], "lengthMin", 15, M);

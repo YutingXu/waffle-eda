@@ -199,7 +199,7 @@ globalThis.WaffleRules = (() => {
       fields:[L("min","Minimum height",0),L("preferred","Preferred height",null,{optional:true,info:true}),L("max","Maximum height",null,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","preferred","max"]]},
     unrouted:{reads:["*"],category:"Electrical",title:"Un-Routed Net",altium:"UnRoutedNet",
       help:"Reports connections of a net that copper does not join yet.",fields:[]},
-    width:{reads:["*"],category:"Routing",title:"Width",altium:"Width",help:"Track width limits. The preferred width is used by routing tools and is not checked. With an impedance profile, each layer's min, preferred and max width come from the profile and its tolerance.",
+    width:{reads:["*"],category:"Routing",title:"Width",altium:"Width",help:"Track width limits. The tracks of a differential pair follow its Differential Pairs Routing rule instead. The preferred width is used by routing tools and is not checked. With an impedance profile, each layer's min, preferred and max width come from the profile and its tolerance.",
       fields:[PROFILE(["single","cpw"]),L("min","Min width",.15),L("preferred","Preferred width",null,{optional:true,info:true}),L("max","Max width",null,{optional:true,upper:MAX_ALTIUM_LENGTH}),NECK,{key:"layers",label:"Per-layer values",kind:"layerTable",keys:WIDTH_LAYER_KEYS,def:null,optional:true,omitNull:true}],ranges:[["min","preferred","max"]]},
     routingTopology:{reads:["*"],category:"Routing",title:"Routing Topology",altium:"RoutingTopology",help:"Connection pattern of the net. Shortest, Horizontal and Vertical steer the ratsnest and routers only. Daisy chains, Fly-by, T-branch and Starburst are checked on the routed copper (topology.js): stubs off the trunk up to the max stub length, the load order (Design › Constraint manager › Topology sets a custom order and the source), and T-branch / Starburst arms balanced within the branch tolerance.",
       fields:[C("topology","Topology",TOPOLOGY,"shortest"),L("maxStub","Max stub length",null,{optional:true,omitNull:true}),L("branchTolerance","Branch length tolerance",null,{optional:true,omitNull:true})]},
@@ -2678,8 +2678,11 @@ globalThis.WaffleRules = (() => {
     }
     const IMP=globalThis.WaffleImpedance;
     const zText=(p,v)=>{const z=IMP?.solve?.({...p.geom,...v});return z?.ok?" · Z "+(v.s!=null?z.zdiff:z.z).toFixed(1)+" Ω (profile "+p.target+" Ω ±"+p.tolerance+" %)":"";};
+    // The rule for its pair holds the width of a pair's track, and Width does not, wherever the pair check runs.
+    const pairsChecked=!options.legacyLabels&&!excluded?.includes("diffPairsRouting");
     if(active("width"))for(const t of geo.tracks){
       if(netSet&&!netSet.has(t.net))continue;
+      const pair=pairsChecked&&R.pairOfNet.get(t.net);if(pair&&pairRule(R,pair,t.item.layer||"Top"))continue;
       const r=R.first("width",t);if(!r||!Number.isFinite(t.width))continue;
       // Rigid-flex: each substack the track runs through has its own profile values.
       const parts=r.impedanceProfile&&globalThis.WaffleRigidFlex?.stacksAlong?.(doc,t.points)||[{stack:null}];
@@ -3028,6 +3031,8 @@ globalThis.WaffleRules = (() => {
     },ink.length);
     for(const {rule,...v} of worst.values())flag(rule,v);
   }
+  // The Differential Pairs Routing rule a pair's tracks on a layer follow.
+  const pairRule=(R,pair,layer)=>R.first("diffPairsRouting",{net:pair.positive,pair:pair.name,layer,span:sideSpan(layer)});
   function diffPairCheck(geo,R,flag,board,zText,netSet){
     const byNet=new Map(),strictCrossing=globalThis.WaffleGeometry.strictCrossing;
     // At this magnitude in mm, endpoint projection rounds by far less than EPS.
@@ -3046,7 +3051,7 @@ globalThis.WaffleRules = (() => {
         let byStack=rulesByLayer.get(layer);
         if(!byStack)rulesByLayer.set(layer,byStack=new Map());
         if(byStack.has(stack))return byStack.get(stack);
-        const r=R.first("diffPairsRouting",{net:p.positive,pair:p.name,layer,span:sideSpan(layer)});
+        const r=pairRule(R,p,layer);
         const found=r?{r,c:constraint(r,layer,null,board,R.profiles,stack),pf:profileAt(r,layer,board,R.profiles,stack)}:null;
         byStack.set(stack,found);
         return found;

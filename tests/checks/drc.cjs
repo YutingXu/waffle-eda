@@ -539,6 +539,21 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
   close(rows[0].at[1],0);
 }
 
+// A pair's tracks follow the width of the pair rule and not Width, as in Altium Designer. No track is left unchecked:
+// Width holds them again when no enabled pair rule matches the pair, or the pair check is not selected.
+{
+  const items=[P(0,10,.16),N(.4,10,.12),track("s","S",[[0,5],[5,5]],.12)];
+  const check=(edit=()=>{},options={},b={})=>run(items,pairRules(c=>{Object.assign(c.list.find(r=>r.type==="width"),{min:.2});edit(c.list.find(r=>r.type==="diffPairsRouting"),c);}),options,b)
+    .violations.filter(v=>["width","diffPairsRouting"].includes(v.type)).map(v=>[v.type,v.id]).sort();
+  assert.deepEqual(check(),[["diffPairsRouting","n0.4Top"],["width","s"]],"the pair rule asks 0.15 mm of the pair, Width 0.2 mm of the other track");
+  const widths=[["width","n0.4Top"],["width","p0Top"],["width","s"]];
+  assert.deepEqual(check(r=>{r.enabled=false;}),widths,"a disabled pair rule");
+  assert.deepEqual(check((r,c)=>{c.list=c.list.filter(x=>x!==r);}),widths,"no pair rule");
+  assert.deepEqual(check(r=>{r.scope=scope("diffpair","OTHER");}),widths,"a pair rule for another pair");
+  assert.deepEqual(check(()=>{},{},{ruleCheckSelection:{batch:["diffPairsRouting"],online:[]}}),widths,"the pair check not selected");
+  assert.deepEqual(check(()=>{},{types:["width"]}),[["width","s"]],"a check of Width alone does not judge the pair by it");
+}
+
 // Length and matched lengths, with via heights from the board thickness.
 const hs=withRules(c=>{
   c.netClasses={Bus:["D0","D1","D2"]};c.diffPairs=[{name:"CLK",positive:"CLK_P",negative:"CLK_N"}];c.diffPairClasses={Clocks:["CLK"]};
