@@ -335,7 +335,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Components
   const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
   const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
-  const {parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText} = globalThis.WafflePartBody;
+  const {parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody;
   const code = c => new RegExp("(^|[^0-9])" + c + "([^0-9]|$)");
   const PACKAGES = [
     [code("01005"), 0.15], [code("0201"), 0.25], [code("0402"), 0.35], [code("0603"), 0.45], [code("0805"), 0.6], [code("1206"), 0.65],
@@ -377,7 +377,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   // Generated body outline in the part's local frame, Y up.
   function bodyLoop(fp) {
-    for (const test of [s => BODY(s.layer, s), s => COURTYARD(s.layer)]) {
+    for (const [from, test] of [["outline", s => BODY(s.layer, s)], ["courtyard", s => COURTYARD(s.layer)]]) {
       let best = null, bestArea = 0;
       for (const s of fp.shapes || []) {
         if (!test(s)) continue;
@@ -395,7 +395,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const a = Math.abs(loopArea(loop));
         if (a > bestArea + 1e-9) { best = loop; bestArea = a; }
       }
-      if (best && bestArea > 1e-4) return {loop: orient(best, true), from: "outline"};
+      if (best && bestArea > 1e-4) return {loop: orient(best, true), from};
     }
     // Fall back to the extents of the pads.
     const b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -643,8 +643,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return canonicalAssets.get(key);
     }
     let decodedBytes = 0;
-    // The parts whose own 3D model is not in the scene: {id, ref, side}.
-    const missing = [];
+    // The parts with a 3D body of their own that is not in the scene, and those without any: {id, ref, side, reason}.
+    const missing = [], lacks = ({id, ref, side}, reason) => { missing.push({id, ref, side, reason}); };
     function readBodyAsset(asset, failure) {
       if (!models.has(asset)) {
         try {
@@ -688,19 +688,24 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           return pieces.map(loops => ({...common, source, height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
             body: {loops: loops.map((r, j) => orient(r, j === 0)), z0: bottom ? -b.maxZ : b.minZ, z1: bottom ? -b.minZ : b.maxZ}}));
         };
-        if (b.type === "extruded" || envelope) { parts.push(...solids(envelope ? "envelope" : "extruded")); continue; }
-        if (b.type !== "step" || o.models === false) continue;
+        const lost = reason => { lacks(common, reason); if (o.instead) parts.push(...solids("envelope")); };
+        if (b.type === "extruded" || envelope) {
+          const drawn = solids(envelope ? "envelope" : "extruded");
+          if (drawn.length) parts.push(...drawn); else lacks(common, UNDRAWN);
+          continue;
+        }
+        if (b.type !== "step") { lost(UNDRAWN); continue; }
+        if (o.models === false) continue;
         const found = bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b.modelId), target = found?.asset;
         const a = canonicalAsset(target, found?.at ? fallbackSourceId : sourceId);
-        const lost = () => { missing.push({id: base.id, ref: base.ref, side}); if (o.instead) parts.push(...solids("envelope")); };
-        if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); lost(); continue; }
+        if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); lost(UNREAD); continue; }
         const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
         let decoded = null;
         if (!o.deferBodyModels) {
           decoded = readBodyAsset(a, e => "STEP body " + (a.file || a.id) + " was omitted: " + e.message);
-          if (!decoded) { lost(); continue; }
+          if (!decoded) { lost(UNREAD); continue; }
         }
         parts.push({...common, source: "model", placement: pl, matrix: pl.matrix,
           model: {asset: a, text: decoded?.text || null, data: decoded?.data || null, placement: inner}, body: null, ...(o.instead && {instead: solids("envelope")})});
@@ -716,10 +721,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       for (const i of doc.items || []) {
         if (i.kind !== "part") continue;
         const shown = bodySource(project, doc, i, defs, o.variant);
-        if (!shown) { note("Components without a footprint were omitted."); continue; }
+        if (typeof o.include === "function" && !o.include(i, shown ? shown.def : defs.get(i.def))) continue;
+        const side = i.layer === "Bottom" ? "Bottom" : "Top";
+        if (!shown) { note("Components without a footprint were omitted."); lacks({id: i.id, ref: String(i.ref || "U?"), side}, NO_BODY); continue; }
         const {def, fp, item: dispItem, altDef, altFp, mDef, records, own, defM3, m3} = shown;
-        if (typeof o.include === "function" && !o.include(i, def)) continue;
-        const side = i.layer === "Bottom" ? "Bottom" : "Top", theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
+        const theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
         const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side};
         if (records) {
           importedBodies(records, i, base, altDef ? altFp : (own ? doc : fp), altDef ? altDef.id : (own ? doc.id : def.id), fp, own ? fp : null, own ? def.id : null);
@@ -765,10 +771,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             continue;
           }
         }
-        if (m3 && o.models !== false) missing.push({id: i.id, ref: base.ref, side});
+        if (m3 && o.models !== false) lacks(base, UNREAD);
         if (o.generated === false) continue;
         const body = generatedBody();
-        if (body) parts.push(body); else note("Components without pads or a body outline were omitted.");
+        if (body) parts.push(body); else { note("Components without pads or a body outline were omitted."); lacks(base, NO_BODY); }
       }
     }
 

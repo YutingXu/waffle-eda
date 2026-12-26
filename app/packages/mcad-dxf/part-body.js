@@ -48,6 +48,11 @@ globalThis.WafflePartBody = (() => {
   const catalogue = owner => new Map((owner?.bodyModels || []).map(a => [a.id, a]));
   // The STEP text of a part's model: inline, or stored once in project.blobs (format 1.4) by its SHA-256.
   const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
+  // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a native model.
+  function modelHolder(project, {m3, item, defM3}) {
+    const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m3.model && m.zlib && m.zlib === m3.zlib);
+    return [project?.blobs?.[m3.sha256], item.model3d, defM3, m3].find(holds);
+  }
   function paramHeight(item, def) {
     const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
     for (const v of [item.height, item.model3d?.height, def?.height, fp?.height]) { const h = parseLength(v); if (h) return h; }
@@ -60,16 +65,26 @@ globalThis.WafflePartBody = (() => {
 
   // ---------------------------------------------------------------- height
   const UNREAD = "3D model missing or not readable", PARTLY = "STEP model only partly read", LATER = "3D model not measured yet", NONE = "no 3D body or height";
+  // Why the scene lacks a body (its `missing`), beside UNREAD: a record of another kind or without an outline, or no body at all.
+  const UNDRAWN = "a 3D body that Waffle cannot draw", NO_BODY = "no 3D body";
   // Whether a reading of a STEP file lacks something: every note but the one on approximated faces tells of a face that is
   // missing or drawn flat, an edge drawn straight, or a solid that is not there.
   const partlyRead = r => (r?.notes?.length || 0) > (r?.stats?.approximated ? 1 : 0);
-  // The extents of STEP files, read once: file content -> {box, partly}, box null when it cannot be read.
-  const extents = new Map();
-  function extent(key, text, live) {
+  // The extents of STEP files, read once: digest of the content -> {box, partly}, box null when it cannot be read. The digest
+  // is kept with the object that holds the content, so that neither outlives its project here.
+  const extents = new Map(), digests = new WeakMap();
+  function digestOf(content, holder) {
+    let d = digests.get(holder);
+    if (d?.content !== content) digests.set(holder, d = {content, key: globalThis.WaffleGeometry.textDigest(content) + ":" + content.length});
+    return d.key;
+  }
+  // holder: {zlib or stepText}, a catalogue's asset or a part's model.
+  function extent(holder, live) {
+    const key = digestOf(holder.zlib || holder.stepText, holder);
     if (!extents.has(key)) {
       if (live) return null;
       let r = null;
-      try { const t = text(); r = t ? globalThis.WaffleSTEPImport.ensure(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
+      try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEPImport.ensure(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
       if (extents.size >= 512) extents.delete(extents.keys().next().value);
       extents.set(key, {box: r?.parts?.length && r.bbox ? [...r.bbox] : null, partly: partlyRead(r)});
     }
@@ -86,20 +101,19 @@ globalThis.WafflePartBody = (() => {
       const s = Object.assign({item: part, records: part.bodies3d, owners: [doc]}, bodySource(project, doc, part, defs, variant)), sides = {};
       let reason = null;
       const stands = (side, z) => { if (Number.isFinite(z)) sides[side] = Math.max(sides[side] ?? 0, z); else reason ??= UNREAD; };
-      const read = (key, text) => {
-        const e = key ? extent(key, text, live) : {box: null};
+      const read = holder => {
+        const e = holder?.zlib || holder?.stepText ? extent(holder, live) : {box: null};
         if (!e?.box) reason = e ? UNREAD : LATER; else if (e.partly) reason ??= PARTLY;
         return e?.box ? e : null;
       };
       const own = part.layer === "Bottom" ? "Bottom" : "Top";
       for (const raw of s.records || []) {
         const b = globalThis.Waffle.pcbMirror.bodyOn(part, raw);
-        const a = b.type === "step" ? bodyAsset(s.owners.map(files), b.modelId)?.asset : null;
-        const e = b.type === "step" ? read(a && (a.zlib || a.stepText), () => a.stepText || globalThis.WaffleImportFormats?.stepText(a)) : null;
+        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b.modelId)?.asset) : null;
         stands(b.side === "Bottom" ? "Bottom" : "Top", e ? top(e, [0, 0, b.dz], b.rotation) : b.maxZ);
       }
       if (s.m3) {
-        const text = modelText(project, s.m3), e = read(text, () => text);
+        const e = read(modelHolder(project, s));
         if (e) stands(own, top(e, s.m3.offset, s.m3.rotation));
       }
       if (!Object.keys(sides).length) {
@@ -127,5 +141,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, heights, drc, partlyRead, UNREAD, PARTLY});
+  return Object.freeze({parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY});
 })();
