@@ -117,7 +117,7 @@ try {
     const online = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30});
     if (mode) assert.equal(online.mode, mode, what);
     assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
-    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone", "last"].includes(v.id)).map(v => v.id).sort(), expected, what);
+    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone", "last", "moved"].includes(v.id)).map(v => v.id).sort(), expected, what);
   };
   check("copper from before the split", ["bottom", "run"]);
   // (bottomB ends at the border; gone lies in the region alone, so nothing of it can be poured)
@@ -132,6 +132,17 @@ try {
   check("that rule alone, a pour not poured yet", ["last", "run"]);
   P.apply(doc, defs, {project: p});
   check("that rule alone, the refill", ["run"], "copper");
+  // A track dragged into the region: the preview of the drag, then the edit and its refill in one pass.
+  const moved = {id: "moved", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[12, 27], [16, 27]]}, there = [[32, 27], [36, 27]];
+  doc.items.push(moved);
+  P.apply(doc, defs, {project: p});
+  check("a track beside the region", ["run"]);
+  const preview = WaffleDRCOnline.previewTentative(doc, defs, rules(), ["moved"], {project: p, budgetMs: 60000, next: {rows: [{...moved, points: there}], removed: []}});
+  assert.deepEqual(preview.violations.filter(v => v.type === "flexLayers").map(v => v.id), ["moved"], "the drag preview");
+  moved.points = there;
+  U.touch(p);
+  P.apply(doc, defs, {project: p});
+  check("a track moved there with a refill", ["moved", "run"], "incremental");
 }
 assert.ok(counts.starved > 0, "starved thermals are found: " + JSON.stringify(counts));
 assert.ok(counts.keepout > 0, "keep-out findings on poured copper are found: " + JSON.stringify(counts));
