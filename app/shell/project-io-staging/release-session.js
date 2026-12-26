@@ -101,6 +101,7 @@ globalThis.WaffleReleaseSession = (() => {
       clean = !!checks; checked ||= !!checks;   // checked: it keeps each board's rule check for the reports
       return session;
     }
+    const filling = show => e => show({index: 0, total: 1, label: "Filling copper pours", part: {index: e.done, total: e.total || 1}});
     const input = (project, ref, options) => ({ref, options, revision: project.revision});
     // How far a job is, as its worker told it last. (A lost worker starts again; the bar waits for it.)
     function heard(job, show) {
@@ -108,11 +109,12 @@ globalThis.WaffleReleaseSession = (() => {
       job.subscribe(({detail}) => { if (detail && share(detail) >= most) { most = share(detail); show(detail); } });
       return job;
     }
-    const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, provenance, preflight, freeze, ...options}) =>
+    const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, settled, provenance, preflight, freeze, ...options}) =>
       use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
+      await WaffleOutputJobs.settle(project, ref, {...opts, signal, dueOnly: true}, filling(show));
       return WaffleRelease.preflightAsync(project, ref, {...opts, signal, examine: examine(project, use, show)});
     });
 
@@ -155,7 +157,7 @@ globalThis.WaffleReleaseSession = (() => {
      *  id}) and end (with its row of the report and its files); done has the report. */
     const preview = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
-      return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: e => { if (e.phase === "pours") show({index: 0, total: 1, label: "Filling copper pours", part: {index: e.done, total: e.total || 1}}); },
+      return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: filling(show),
         make: async ({set, options}) => {
           const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
           const s = await worker(project, signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));

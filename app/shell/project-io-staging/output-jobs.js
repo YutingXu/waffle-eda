@@ -997,16 +997,18 @@ globalThis.WaffleOutputJobs = (() => {
   // it resolves at once and the fabrication analysis fills out-of-date pours on a copy, so no output
   // ever plots stale copper or leaves it out. A cancel (opts.signal) during the fill rejects with an
   // AbortError: no file has been made. progress({phase: "pours", done, total}).
+  // A job without copper, and the checks (opts.dueOnly), wait for a refill that is due or running all the same, since the
+  // background worker reads the design; they start no Repour All.
   async function settle(project, ref, opts = {}, progress) {
     const P = globalThis.WafflePolygonPour;
     if (!P?.settle) return null;
     const set = resolve(project, ref, opts);
-    if (!set.outputs.some(o => o.enabled && COPPER_KINDS.has(o.kind) && (o.kind !== "odb" || odbAvailable(opts)))) return null;
+    const plots = set.outputs.some(o => o.enabled && COPPER_KINDS.has(o.kind) && (o.kind !== "odb" || odbAvailable(opts)));
     const {sourceBoards} = selection(project, set, opts);
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     let result = null;
     for (const board of sourceBoards) {
-      result = await P.settle(board, defs, {project, signal: opts.signal,
+      result = await P.settle(board, defs, {project, signal: opts.signal, dueOnly: !plots || !!opts.dueOnly,
         onProgress: p => progress?.({phase: "pours", done: p.done, total: p.total, label: "Copper pours"})});
     }
     return result;

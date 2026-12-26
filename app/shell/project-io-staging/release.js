@@ -592,7 +592,8 @@ globalThis.WaffleRelease = (() => {
         archive: p.files.length === 1 && /\.zip$/.test(p.files[0].name) ? p.files[0] : null, bom: p.bom}))};
     return {name, ok: record.ok, packages, files: opts.files === false ? files.map(f => ({name: f.name})) : files, record};
   }
-  // The open design with its pours settled, and what refuses the run when the design moves after that.
+  // The open design with its pours settled, and what refuses the run when the design moves after that. A refill that was
+  // due is no edit of the user's, though it can be a step of Undo: the design is marked once it has landed (opts.settled hears it).
   async function settled(source, ref, opts, changed) {
     const set = J().resolve(source, ref, opts), selected = select(source, set, opts), host = openIn(source), active = source.activeVariant;
     if (!host) fail(changed);
@@ -600,19 +601,22 @@ globalThis.WaffleRelease = (() => {
       const valid = WaffleProjectSession.capture(host, {revision});
       return () => { opts.signal?.throwIfAborted(); if (!valid() || source.activeVariant !== active) fail(changed); };
     };
-    const sameDesign = capture(!!host.authoredRevision);   // a derived pour may advance the view revision while settling
+    const sameProject = capture(false);
     await J().settle?.(source, set, opts, opts.progress);
-    sameDesign();
+    sameProject();
+    opts.settled?.();
     return {set, selected, unchanged: capture(true)};
   }
   const ercInputs = async (project, set, opts) => set.outputs.some(o => o.enabled && o.kind === "erc") ? await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal}) : null;
   /** The editor's release: the page prepares and judges, its worker (opts.pack, opts.examine: release-jobs.js) checks and
    *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. */
   async function releaseAsync(source, ref, opts) {
+    const approved = !!approval(opts.preflight?.checks, source, J().resolve(source, ref, opts), opts, source);
     const {set, selected, unchanged} = await settled(source, ref, opts, "The design changed while making the release."), date = dateOf(opts.date);
     const calculationSnapshot = await ercInputs(source, set, opts);   // first: nothing is waited for between the judgement and the pack
     let preflight = opts.preflight, prior = approval(preflight?.checks, source, set, opts, source);
-    if (opts.recheck ? !prior?.reading.same() : !reviewed.has(preflight?.checks)) {
+    // Checks that held until the release filled the pours run again; those that an edit had made old refuse it.
+    if (opts.recheck ? !prior?.reading.same() : !prior && (approved || !reviewed.has(preflight?.checks))) {
       preflight = await preflightAsync(source, set, opts);
       prior = approval(preflight.checks, source, set, opts, source);
     }

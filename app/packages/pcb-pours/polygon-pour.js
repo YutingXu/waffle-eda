@@ -11467,7 +11467,8 @@ globalThis.WafflePolygonPour=(()=>{
   // Editor: resolves once the stored copper of `doc` is the exact fill (outputCopper "current" or "none"),
   // waiting for the live repour or a Repour All in flight, else starting Repour All itself (its progress
   // display on the board; one undo step). options: project, signal (an abort stops a Repour All this call
-  // started, commits nothing and rejects with an AbortError), onProgress({done, total}). Resolves
+  // started, commits nothing and rejects with an AbortError), onProgress({done, total}), dueOnly (wait
+  // for the live repour that is due or in flight and start no Repour All). Resolves
   // outputCopper(..., {solve: false}). Away from the editor (no live host showing `doc`) it resolves at
   // once and outputCopper fills on a copy.
   const SETTLE={wake:new Set(),progress:new Set()};
@@ -11481,6 +11482,8 @@ globalThis.WafflePolygonPour=(()=>{
       const done=()=>{clearTimeout(t);SETTLE.wake.delete(done);signal?.removeEventListener?.("abort",done);resolve();};
       const t=setTimeout(done,100);SETTLE.wake.add(done);signal?.addEventListener?.("abort",done,{once:true});
     });
+    let told=false;
+    const waits=()=>{if(!told)progress(doc,{done:0,total:polygons(doc).length});told=true;};
     SETTLE.progress.add(progress);
     let started=false;
     try{
@@ -11490,13 +11493,13 @@ globalThis.WafflePolygonPour=(()=>{
           await queryReady(doc,o);
           if(signal?.aborted)throw abort();
         }
-        if(H?.doc?.()===doc&&scopedWorkerSnapshot(doc,H.project?.())&&!globalThis.WaffleDFA){
+        if(!options.dueOnly&&H?.doc?.()===doc&&scopedWorkerSnapshot(doc,H.project?.())&&!globalThis.WaffleDFA){
           await globalThis.WaffleLazy?.need?.("WaffleDFA");
           if(signal?.aborted)throw abort();
         }
         const project=H?.project?.(), owned=!!H?.folderProject?.()&&project?.documents?.includes(doc);
         const here=!!H&&H.doc?.()===doc,d=here||owned?H.defs?.()||defs:defs;
-        const deps=owned&&folderPourDependencies(H,doc,project);
+        const deps=!options.dueOnly&&owned&&folderPourDependencies(H,doc,project);
         if(deps){
           // Explicit outputs can read dependencies. Background edits and normal
           // saves never expand the folder's resident document set.
@@ -11508,16 +11511,17 @@ globalThis.WafflePolygonPour=(()=>{
         }
         // A staged live job whose revision has passed never runs (schedule() drops it): not waited for.
         const staged=!!live.timer&&live.timer.current?.()!==false;
-        if(here&&(pooled!=null||live.running||staged)){await nap();continue;}
-        if(here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
+        if(here&&(pooled!=null||live.running||staged)){waits();await nap();continue;}
+        if(!options.dueOnly&&here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
         // Live pours repour what edits made stale; a pour they leave (a failed run, never poured) gets Repour All.
         if(liveEnabled()&&!(live.failed&&live.failed.doc===doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
-          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){await nap();continue;}
+          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await nap();continue;}
         }
+        if(options.dueOnly)return out;
         started=true;
-        try{options.onProgress?.({done:0,total:polygons(doc).length});}catch{/* display only */}
+        waits();
         await repour(doc,d,{...o,signal},fn=>H.edit(fn,undefined,()=>repourHint(doc,o.only)),m=>H.info?.(m));
       }
     }finally{SETTLE.progress.delete(progress);}

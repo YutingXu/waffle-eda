@@ -416,18 +416,18 @@ globalThis.WaffleRevisionsUI = (() => {
       try {
         await host?.settle?.(); // what is laid is checked and released too
         const unchanged = c.guard(), {job, variants, draft} = rel;
-        const check = () => {
+        const settings = () => {
           if (!d.open || job !== rel.job || variants !== rel.variants) throw Error("The release settings changed. Run the checks again.");
           if (draft !== draftKey(R.working(c.live()))) throw Error(T("revisions.checks_stale"));
-          unchanged();
         };
+        const check = () => { settings(); unchanged(); };
         const Release = await modules(check);
         check();
         // The design is checked as it will be released, with the revision record its texts can show.
         const p = c.live(), preflight = await follow(session.check(released(p, releaseLetter(p), new Date()), job, {variants, git: {available: false}}));
         check();
         const checks = preflight.checks.filter(x => x.id !== "git");
-        rel.review = {preflight, checks, check, stamp: stampNow(), overrides: {}};
+        rel.review = {preflight, checks, settings, unchanged, stamp: stampNow(), overrides: {}};
         const blocking = Release.blocking(checks);
         report(blocking.length ? Release.blockingMessage(blocking) : "All checks passed.", !!blocking.length);
       } catch (e) { report(e.cancelled ? "Checks cancelled." : e.message, !e.cancelled); }
@@ -446,9 +446,11 @@ globalThis.WaffleRevisionsUI = (() => {
         report(T("revisions.checks_stale"), true); paint(); return;
       }
       rel.busy = releasing = true; report(); paint();
-      const {checks, preflight} = review;
+      const {checks, preflight, settings} = review;
+      let {unchanged} = review;
       const check = () => {
-        review.check();
+        settings();
+        unchanged();
         checkEditors();
         if (reviewPending()) throw Error(T("revisions.review_first"));
         c.alone();
@@ -463,7 +465,7 @@ globalThis.WaffleRevisionsUI = (() => {
         // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand, and writes the design's
         // native files, reusing the saved bytes of unchanged documents.
         const files = async () => { await host?.requireRevisions?.(); check(); const kept = await snapshotReady(p, check); check(); return kept; };
-        const res = await follow(session.release(released(p, letter, date), job, {preflight, recheck: true, date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false},
+        const res = await follow(session.release(released(p, letter, date), job, {preflight, recheck: true, settled: () => { unchanged = c.guard(); }, date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false},
           outputs, archive: {folder}, freeze: {project: p, options: {date, letter, checks, overrides, outputs: outputs ? folder + "/" : undefined}, files}}));
         check();
         const entry = c.edit(q => {
