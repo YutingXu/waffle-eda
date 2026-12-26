@@ -1005,7 +1005,7 @@ globalThis.WaffleStackupUI = (() => {
       for (let i = 1; i < n - 1 && i < old.length - 1; i++) keep.set(nextCu[i], old[i]);
       const dropped = old.filter(r => ![...keep.values()].includes(r));
       const busy = dropped.filter(r => objectsOn(r) > 0);
-      if (busy.length) {say("The " + PRESETS.find(v => v.id === id).label.split(" · ")[0] + " preset would remove " + busy.map(r => r.layer.name + " (" + objectsOn(r) + " objects)").join(", ") + ". Move those objects first or choose a larger preset.", "error"); return;}
+      if (busy.length) {say("The " + PRESETS.find(v => v.id === id).label.split(" · ")[0] + " preset would remove " + busy.map(r => r.layer.name + " (" + WaffleI18n.plural(objectsOn(r), "object") + ")").join(", ") + ". Move those objects first or choose a larger preset.", "error"); return;}
       for (const [r, was] of keep) {r.orig = was.orig; for (const [k, t] of moves) if (t === was) moves.set(k, r);}
       for (const [k, t] of moves) if (!next.includes(t)) moves.delete(k);
       const into = new Map([...keep].map(([a, b]) => [b, a]));
@@ -1028,7 +1028,7 @@ globalThis.WaffleStackupUI = (() => {
       for (let i = 1; i < nextCu.length - 1 && i < old.length - 1; i++) keep.set(nextCu[i], old[i]);
       const dropped = old.filter(r => ![...keep.values()].includes(r)), busy = dropped.filter(r => objectsOn(r) > 0);
       if (busy.length) {
-        say("Importing this stackup would remove " + busy.map(r => r.layer.name + " (" + objectsOn(r) + " objects)").join(", ") + ". Move those objects first.", "error");
+        say("Importing this stackup would remove " + busy.map(r => r.layer.name + " (" + WaffleI18n.plural(objectsOn(r), "object") + ")").join(", ") + ". Move those objects first.", "error");
         return false;
       }
       for (const [r, was] of keep) {r.orig = was.orig; for (const [k, t] of moves) if (t === was) moves.set(k, r);}
@@ -1445,7 +1445,7 @@ globalThis.WaffleStackupUI = (() => {
         fieldRun = {
           epoch, profileId:p.id, mode, pendingSigs:new Set(), done:queue.length, total:queue.length,
           text:errCount
-            ? "2D field solved · " + okCount + "/" + queue.length + " layers (" + errCount + " failed)"
+            ? "2D field solved · " + okCount + "/" + WaffleI18n.plural(queue.length, "layer") + " (" + errCount + " failed)"
             : "2D field solved · " + okCount + " layer" + (okCount === 1 ? "" : "s") + (totalMs ? " · " + Math.round(totalMs) + " ms" : ""),
           tone:errCount ? "warning" : "success",
           notice:errCount === queue.length ? firstErr : null
@@ -1959,7 +1959,7 @@ globalThis.WaffleStackupUI = (() => {
         }, undefined, () => touched);
       }
       catch (error) {say(error.message, "error"); return false;}
-      ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + moved + " layer references updated" : ""));
+      ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + WaffleI18n.plural(moved, "layer reference") + " updated" : ""));
       dirty = false;
     }
     // Escape asks before it drops changes, as it did; Cancel closes at once.

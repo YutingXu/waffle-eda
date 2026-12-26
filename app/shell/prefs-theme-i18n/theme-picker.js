@@ -36,7 +36,7 @@ globalThis.WaffleThemePicker = (() => {
     "themes.from_ext": "from {ext}", "themes.your_theme": "your theme", "themes.current": "current", "themes.color_theme_name": "Colour theme: {name}",
     "themes.imported_appearance_settings_from_file": "Imported appearance settings from {file}.",
     "themes.imported_name_as_one_of_your_themes": "Imported {name} as one of your themes.",
-    "themes.n_contrast_warnings": "{n} contrast warning(s): Customise… shows them.",
+    "themes.n_contrast_warnings": "{n} contrast warnings: Customise… shows them.", "themes.n_contrast_warnings_one": "{n} contrast warning: Customise… shows it.",
     "themes.import_failed_why": "Import failed: {why}", "themes.exported_file": "Exported {file}.", "themes.export_failed_why": "Export failed: {why}",
     "themes.what_use_the_theme_default": "{what}: use the theme default", "themes.removed_name": "Removed {name}.", "themes.remove_name": "Remove {name}",
     "themes.accent_on_panels_r": "Accent on panels {r}:1"});
@@ -242,7 +242,7 @@ globalThis.WaffleThemePicker = (() => {
       const file = f.files?.[0]; f.remove(); if (!file) return;
       try {
         const r = await Lib().importText(await file.text());
-        status(r.settings ? t("themes.imported_appearance_settings_from_file", {file: file.name}) : t("themes.imported_name_as_one_of_your_themes", {name: r.doc.name}) + (r.report?.warnings?.length ? " " + t("themes.n_contrast_warnings", {n: r.report.warnings.length}) : ""));
+        status(r.settings ? t("themes.imported_appearance_settings_from_file", {file: file.name}) : t("themes.imported_name_as_one_of_your_themes", {name: r.doc.name}) + (r.report?.warnings?.length ? " " + t(r.report.warnings.length === 1 ? "themes.n_contrast_warnings_one" : "themes.n_contrast_warnings", {n: r.report.warnings.length}) : ""));
         refresh();
       } catch (e) { status(t("themes.import_failed_why", {why: e.message}), true); }
     };

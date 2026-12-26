@@ -818,7 +818,7 @@ globalThis.WaffleAutoplace = (() => {
     const out = [];
     for (let n = 0; n < plan.length; n++) {
       const share = (limit - (now() - t0)) / (plan.length - n);
-      if (n > 0 && share < 150) { M.notes.push("Time limit: " + (plan.length - n) + " alternative(s) skipped."); break; }
+      if (n > 0 && share < 150) { M.notes.push("Time limit: " + (plan.length - n) + (plan.length - n === 1 ? " alternative" : " alternatives") + " skipped."); break; }
       const res = run(M, plan[n], seed, now() + share * 0.8, o);
       res.ms = Math.round(now() - t0 - out.reduce((s, r) => s + r.ms, 0));
       out.push(res);

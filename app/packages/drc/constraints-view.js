@@ -424,7 +424,7 @@ globalThis.WaffleConstraintsView = (() => {
           if (useMulti) {
             commit("Edit " + multiTargets.length + " cells", (set, M2) => {
               const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2);
-              return "Updated " + res.count + " cells";
+              return "Updated " + WaffleI18n.plural(res.count, "cell");
             });
           } else {
             commit("", (set, M2) => setCell(set, state.tab, row, c.key, val, M2));
@@ -545,7 +545,7 @@ globalThis.WaffleConstraintsView = (() => {
         const clearable = targets.filter(t => isClearable(t.col));
         if (!clearable.length) { say(targets.length === 1 ? targets[0].col.label + " needs a value." : "Selected constraints are required and cannot be cleared.", true); return; }
         const skipped = targets.length - clearable.length;
-        commit("Clear " + clearable.length + " cells", (set, M2) => {
+        commit("Clear " + WaffleI18n.plural(clearable.length, "cell"), (set, M2) => {
           const res = setCells(set, state.tab, clearable.map(t => ({row: t.row, key: t.col.key, value: null})), M2);
           return "Cleared " + res.count + " cell" + (res.count === 1 ? "" : "s") + (skipped ? " (" + skipped + " required kept)" : "") + ".";
         });
@@ -598,7 +598,7 @@ globalThis.WaffleConstraintsView = (() => {
           if (commit("", set => { const r = applyTemplate(set, t.name, memberNames); return "Applied " + t.name + " to " + r.added + " more " + kind + (r.added === 1 ? "" : "s") + " (" + r.members + " in all)."; })) paintTemplates();
         });
         ap.disabled = !memberNames.length;
-        item.append(el("strong", t.name), el("span", t.members.length + " " + kind + (t.members.length === 1 ? "" : "s") + " · " + t.rules.length + " rules", "cm-hint"), ap);
+        item.append(el("strong", t.name), el("span", t.members.length + " " + kind + (t.members.length === 1 ? "" : "s") + " · " + WaffleI18n.plural(t.rules.length, "rule"), "cm-hint"), ap);
         item.title = t.rules.join(", ");
         ul.append(item);
       }
@@ -662,7 +662,7 @@ globalThis.WaffleConstraintsView = (() => {
             const inp = matrixInput(c.own ? c.gap : null, c.gap != null ? String(R().units.value(c.gap, unit())) : "", v => commit("", set => setSpacing(set, a, b, v)), "Clearance " + a + " to " + b, c.own ? "authored" : "inherited");
             td.title = c.own ? "Rule " + c.rule : "Inherited from " + (c.rule || "defaults") + ". Type a value to add a class-to-class rule.";
             td.append(inp);
-            if (clearanceHits) { const b2 = el("span", hits ? String(hits) : "✓", "cm-hits " + (hits ? "fail" : "pass")); b2.title = hits ? hits + " violations" : "No violations"; td.append(b2); }
+            if (clearanceHits) { const b2 = el("span", hits ? String(hits) : "✓", "cm-hits " + (hits ? "fail" : "pass")); b2.title = hits ? WaffleI18n.plural(hits, "violation") : "No violations"; td.append(b2); }
             tr.append(td);
           });
           t.append(tr);
@@ -790,7 +790,7 @@ globalThis.WaffleConstraintsView = (() => {
         tr.onclick = () => { if (host) { if (host.currentId?.() !== doc.id) host.selectDocument?.(doc.id); host.select?.([v.id, v.otherId], v.id); host.centerOn?.(v.at); } };
         vt.append(tr);
       }
-      const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + res.parts + " components (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + res.parts + " components.", "cm-hint" + (res.violations.length ? " bad" : ""));
+      const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + WaffleI18n.plural(res.parts, "component") + " (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + WaffleI18n.plural(res.parts, "component") + ".", "cm-hint" + (res.violations.length ? " bad" : ""));
       matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Live DFA spacing check).", "cm-hint"), t, note, vt);
     }
     // -------- CSV

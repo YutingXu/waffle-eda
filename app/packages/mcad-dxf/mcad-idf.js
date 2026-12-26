@@ -246,7 +246,7 @@ globalThis.WaffleIDF = (() => {
           design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: M().norm(-num(b[3], "rotation")),
             side: /^BOTTOM$/i.test(b[4]) ? "Bottom" : "Top", height: heights.get(a[0] + "|" + a[1]) ?? null});
         }
-        if (stray) design.notes.push(stray + " incomplete .PLACEMENT line(s) were skipped.");
+        if (stray) design.notes.push(stray + (stray === 1 ? " incomplete .PLACEMENT line was" : " incomplete .PLACEMENT lines were") + " skipped.");
       } else if (s.tag !== "HEADER") trace?.omitted("IDF section", s.tag, "This section has no mechanical change proposal.");
     }
     // Footprint holes of placed parts are part of the footprint, not proposals: only free holes compare.

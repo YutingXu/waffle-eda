@@ -4062,7 +4062,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(o.kind==="via")return {style:"direct",reason:"Via: direct connect. Vias are not soldered and a direct joint has the lowest impedance."};
       if(o.parent&&f&&f.exposed===o.index){
         const w=+o.pad.w||0,h=+o.pad.h||0,n=Math.max(1,Math.floor((w-.3)/1+1))*Math.max(1,Math.floor((h-.3)/1+1));
-        return {style:"direct",reason:"Exposed/thermal pad of "+o.parent.ref+": direct for heat transfer.",hint:"Add a via array under the pad: about "+n+" vias of "+len(.3)+" at "+len(1)+" pitch."};
+        return {style:"direct",reason:"Exposed/thermal pad of "+o.parent.ref+": direct for heat transfer.",hint:"Add a via array under the pad: about "+n+(n===1?" via":" vias")+" of "+len(.3)+" at "+len(1)+" pitch."};
       }
       const pre=prefix(o.parent);
       if(o.kind==="smd"&&f&&SMALL.has(f.size)&&f.pads.length===2&&/^(R|C|L|FB|D|LED)$/.test(pre))

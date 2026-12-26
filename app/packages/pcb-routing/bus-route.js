@@ -1375,7 +1375,7 @@ globalThis.WaffleBusRoute = (() => {
         st.clicks.push({kind: "layer", layer: next, pattern: st.pattern, via: {...v}});
         if (st.cursor) st.last = compute(st.cursor);
         const placedViaCount = placed.mp.reduce((s, p) => s + (p.parts?.length || 1), 0);
-        return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + " vias · " + next};
+        return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + (placedViaCount === 1 ? " via" : " vias") + " · " + next};
       },
       addVia() { return {ok: false, message: "Change layer[ ({layer-next} / {layer-prev})] to drop a via array under the bus."}; },
       // Ctrl+click: connect the ribbon to the destination pads nearest p, spreading to them; swaps pins to remove crossings.
@@ -1502,7 +1502,7 @@ globalThis.WaffleBusRoute = (() => {
         const longest = Math.max(...rows.map(x => x.length));
         const totalViaCount = st.vias.reduce((s, v) => s + (v.parts?.length || 1), 0);
         const plan = {add, remove: [], modify, length: longest, swaps: st.swaps.slice(), nets: nets.slice(), done: st.done, hops: hops.filter(Boolean), loads: st.visited.map(id => inventory.byId.get(id)?.ref).filter(Boolean),
-          message: add.length ? "Bus placed: " + nets.length + " nets" + (totalViaCount ? ", " + totalViaCount + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune bus group matches the lengths." : ""};
+          message: add.length ? "Bus placed: " + nets.length + " nets" + (totalViaCount ? ", " + totalViaCount + (totalViaCount === 1 ? " via" : " vias") : "") + (st.swaps.length ? ", " + st.swaps.length + (st.swaps.length === 1 ? " pin swap" : " pin swaps") : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune bus group matches the lengths." : ""};
         // The editor applies pin swaps (pin-swap.js, with back-annotation) in the same undo step, before the copper.
         if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
         return plan;
@@ -1820,7 +1820,7 @@ globalThis.WaffleBusRoute = (() => {
     // A plain-language report: how many are in tolerance, who is short by how much, and why.
     const shortOnes = hopSets ? [] : after.filter(x => tgt - x.length > grp.tolerance + 1e-6).map(x => x.net + " " + len(tgt - x.length, 2) + " short");
     const inTol = hopSets ? hopReport.filter(h => h.ok).length : after.length - shortOnes.length;
-    const report = hopSets ? inTol + " of " + hopReport.length + " hops matched within ±" + exact(grp.tolerance) + (notes.length ? " · " + notes.join("; ") : "")
+    const report = hopSets ? inTol + " of " + hopReport.length + (hopReport.length === 1 ? " hop" : " hops") + " matched within ±" + exact(grp.tolerance) + (notes.length ? " · " + notes.join("; ") : "")
       : inTol + " of " + after.length + " within ±" + exact(grp.tolerance) + " of " + len(tgt) + (shortOnes.length ? " · " + shortOnes.join(", ") : "") + (notes.length && shortOnes.length ? " · " + notes.join("; ") + ": lengthen a straight run or give the bus room" : "");
     return {ok: within, target: r6(tgt), tolerance: grp.tolerance, group: grp.name, before, after, hops: hopSets ? hopReport : null, zone: zoneUsed, locked,
       report: report + Waffle.locks.kept(locked), plan: {add: [], remove: [], modify}, fixed, failed, ms: Math.round(now() - t0)};
@@ -2258,7 +2258,7 @@ globalThis.WaffleBusRoute = (() => {
     const touched = []; if (!host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched))) return;
     RT().invalidate?.(d);
     updateRecord(d, rec, plan.add, out.r.hops);
-    host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + Waffle.locks.kept(out.locked) + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
+    host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + (out.r.tracks === 1 ? " track" : " tracks") + ", " + out.r.vias + (out.r.vias === 1 ? " via" : " vias") + Waffle.locks.kept(out.locked) + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
   let moveOffer = null;
@@ -2375,7 +2375,7 @@ globalThis.WaffleBusRoute = (() => {
       let status;
       try {
         nets = q.value.trim() ? busNets(d, defs, {query: q.value}, host.project()) : list.find(g => g.kind + ":" + g.name === sel.value)?.nets.slice() || [];
-        status = nets.length + " nets";
+        status = nets.length + (nets.length === 1 ? " net" : " nets");
         manual = false;
       } catch (e) { nets = []; status = e.message; }
       if (!nets.length && !q.value.trim() && !list.length) status = "No net classes or length groups yet: type a query, or select tracks or vias of the bus first.";

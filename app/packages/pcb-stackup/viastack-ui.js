@@ -261,7 +261,7 @@ globalThis.WaffleViaStackUI = (() => {
         const text = await loadText(ctx, [".waffle-vias", ".json"]); if (text == null || ctx.isCurrent?.() === false) return;
         const inc = readLibrary(text);
         for (const t of inc.list) {lib.list = lib.list.filter(x => x.id !== t.id); lib.list.push(t);}
-        touch(); ctx.info?.(inc.list.length + " via templates imported");
+        touch(); ctx.info?.(WaffleI18n.plural(inc.list.length, "via template") + " imported");
       } catch (e) {ctx.info?.(e.message);}
     }});
     const exportBtn = K.button("Export…", {variant:"quiet", size:"sm", run:() => {

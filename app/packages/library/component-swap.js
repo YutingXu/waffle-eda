@@ -386,7 +386,7 @@ globalThis.WaffleSwap = (() => {
     if(action==="swap-library"){
       const also=targets(doc,defs,part,{ids:same}).items.length-1;
       const list=libraryCandidates(doc,defs,part.id);
-      if(!list.length){ctx.info("No library parts with "+terminals(defs.get(part.def),doc.kind).length+" pins.");return false;}
+      if(!list.length){const n=terminals(defs.get(part.def),doc.kind).length;ctx.info("No library parts with "+n+(n===1?" pin.":" pins."));return false;}
       return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
         id=>commit(planLibrary(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Replace",icon:"chip"});
     }

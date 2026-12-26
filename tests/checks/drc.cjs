@@ -22,7 +22,7 @@ const board=(items,extra={})=>({kind:"pcb",name:"Test",items,notes:[],...extra})
 const run=(items,rules=base,options={},b={})=>R.drc(board(items,b),options.defs||defs,rules,options);
 const of=(out,type)=>out.violations.filter(v=>v.type===type);
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+" differs from "+b);
-const NETLESS=n=>n+" copper objects without a net were checked for clearance against copper of a net, not against each other.";
+const NETLESS=n=>n===1?"1 copper object without a net was checked for clearance against copper of a net.":n+" copper objects without a net were checked for clearance against copper of a net, not against each other.";
 
 // Width: minimum and the new maximum.
 let rules=withRules(c=>{c.list.find(r=>r.type==="width").max=.5;});

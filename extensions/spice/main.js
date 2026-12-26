@@ -335,9 +335,9 @@ exports.activate = function (api, context) {
   function resultView() {
     const R = st.result; if (!R) return [];
     const res = R.res, stats = res.stats || {};
-    const out = [txt([ENGINES[R.engine], res.type === "op" ? null : res.x.length + " points",
-      stats.steps != null ? stats.steps + " steps (" + stats.rejected + " rejected)" : null,
-      stats.unknowns != null ? stats.unknowns + " unknowns" : null, stats.iterations != null ? stats.iterations + " Newton iterations" : null, stats.ms + " ms"].filter(Boolean).join(" · "), {muted: true})];
+    const out = [txt([ENGINES[R.engine], res.type === "op" ? null : res.x.length + (res.x.length === 1 ? " point" : " points"),
+      stats.steps != null ? stats.steps + (stats.steps === 1 ? " step" : " steps") + " (" + stats.rejected + " rejected)" : null,
+      stats.unknowns != null ? stats.unknowns + (stats.unknowns === 1 ? " unknown" : " unknowns") : null, stats.iterations != null ? stats.iterations + (stats.iterations === 1 ? " Newton iteration" : " Newton iterations") : null, stats.ms + " ms"].filter(Boolean).join(" · "), {muted: true})];
     const extraTables = () => {
       const extra = [];
       if (res.measures?.length) extra.push(hdr("Measurements (.meas)"), tbl(cols(["name", "Name"], ["val", "Value", "right"], ["status", ""]),
@@ -351,7 +351,7 @@ exports.activate = function (api, context) {
       }
       if (res.monteCarlo) {
         const mc = res.monteCarlo, mEntries = Object.entries(mc.measures || {});
-        extra.push(hdr("Monte Carlo · " + mc.runs + " runs (" + mc.distribution + ", seed " + mc.seed + ")"));
+        extra.push(hdr("Monte Carlo · " + mc.runs + (mc.runs === 1 ? " run" : " runs") + " (" + mc.distribution + ", seed " + mc.seed + ")"));
         if (mEntries.length) extra.push(tbl(cols(["name", "Measure"], ["min", "Min", "right"], ["mean", "Mean", "right"], ["std", "σ", "right"], ["max", "Max", "right"]),
           mEntries.map(([k, s]) => ({name: k, min: S.eng(s.min), mean: S.eng(s.mean), std: S.eng(s.std), max: S.eng(s.max)}))));
       }
@@ -429,7 +429,7 @@ exports.activate = function (api, context) {
     const d = st.design, benches = st.benches.filter(b => typeof b?.id === "string"), view = [hdr("Test benches")];
     if (benches.length) view.push({type: "list", items: benches.map(b => ({label: b.name || "Test bench", badge: b.id === st.bench?.id ? "Selected" : undefined, detail: ENGINES[b.engine] || ENGINES.builtin, command: "spice.selectBench", args: [b.id]}))});
     view.push(btns([{label: "New bench", command: "spice.selectBench"}, {label: "Configure simulators…", command: "spice.configure"}]));
-    if (d) view.push(txt("Variant: " + (d.variant || "base design") + " · " + d.out.elements.length + " simulated parts" + (d.out.omitted.length ? " · " + d.out.omitted.length + " left out" : ""), {muted: true}));
+    if (d) view.push(txt("Variant: " + (d.variant || "base design") + " · " + d.out.elements.length + (d.out.elements.length === 1 ? " simulated part" : " simulated parts") + (d.out.omitted.length ? " · " + d.out.omitted.length + " left out" : ""), {muted: true}));
     view.push(btns(ANALYSES.map(([k, label]) => ({label, pressed: st.analysis === k, command: "spice.analysis", args: [k]}))));
     const settings = form();
     settings.fields.unshift(fld("name", "Bench name", st.name), {key: "engine", label: "Engine", type: "enum", options: Object.values(ENGINES), value: ENGINES[st.engine]});
@@ -529,7 +529,7 @@ exports.activate = function (api, context) {
     const missing = cov.rows.filter(r => r.rung === "Missing" && r.suggest).length;
     return [
       hdr("Simulation coverage · " + (cov.variant || "base design")),
-      txt(cov.simulated + " of " + cov.total + " parts simulate" + (cov.defaults ? " · " + cov.defaults + " Waffle default values in generic models" : "")),
+      txt(cov.simulated + " of " + cov.total + (cov.total === 1 ? " part" : " parts") + (cov.simulated === 1 ? " simulates" : " simulate") + (cov.defaults ? " · " + cov.defaults + (cov.defaults === 1 ? " Waffle default value" : " Waffle default values") + " in generic models" : "")),
       {type: "chips", items: MD.RUNGS.filter(r => cov.counts[r]).map(r => ({text: r + " " + cov.counts[r], tone: tone(r)}))},
       tbl(cols(["ref", "Ref"], ["value", "Value"], ["model", "Model"], ["rung", "Model source", null, "chip"], ["pins", "Pins", "right"], ["action", "Action"]),
         cov.rows.slice(0, MAX_ROWS).map(r => ({ref: r.ref, value: r.value, model: r.rung === "Missing" || r.rung === "Excluded" ? r.reason : r.model,
@@ -588,7 +588,7 @@ exports.activate = function (api, context) {
     return [
       hdr("Model Wizard" + (w.ref ? " · " + w.ref : "")),
       btns(Object.values(MD.TEMPLATES).map(m => ({label: (m.id + "@" + m.v === w.template ? "● " : "") + m.title, command: "spice.wizardTemplate", args: [m.id + "@" + m.v]}))),
-      txt(t.title + " (" + w.template + ") · rung " + rung + (v.defaults.length ? " · " + v.defaults.length + " Waffle defaults" : "") + (w.check ? " · bench " + (w.check.passed ? "passed" : "failed") : " · bench not run")),
+      txt(t.title + " (" + w.template + ") · rung " + rung + (v.defaults.length ? " · " + v.defaults.length + (v.defaults.length === 1 ? " Waffle default" : " Waffle defaults") : "") + (w.check ? " · bench " + (w.check.passed ? "passed" : "failed") : " · bench not run")),
       tbl(cols(["k", "Field"], ["v", "Value"], ["src", "Source"], ["req", ""]), t.fields.filter(f => v.recs[f.k]).map(f => ({k: f.label, v: v.recs[f.k].v, src: "[" + MD.chip(v.recs[f.k]) + "]", req: f.req ? "required" : ""}))),
       {type: "form", fields, submit: {label: "Preview bench", command: "spice.wizardPreview"}, ...(w.ref ? {secondarySubmit: {label: "Save model for " + w.ref, command: "spice.wizardSave"}} : {})},
       ...(w.check ? [tbl(cols(["m", "Bench"], ["got", "Measured", "right"], ["want", "Entered", "right"], ["ok", ""]),

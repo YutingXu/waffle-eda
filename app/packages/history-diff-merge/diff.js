@@ -2237,7 +2237,7 @@ globalThis.WaffleDiff = (() => {
   function layerBits(la, lb, o) {
     const copper = l => l.filter(x => /copper|signal|plane/i.test(x.type || x.kind || "") || /^(Top|Bottom|Inner)/.test(x.name || "")).length;
     const bits = [];
-    if (la.length !== lb.length) bits.push(la.length + " → " + lb.length + " layers");
+    if (la.length !== lb.length) bits.push(la.length + " → " + plural(lb.length, "layer"));
     if (copper(la) !== copper(lb)) bits.push(copper(la) + " → " + copper(lb) + " copper layers");
     const thick = l => l.reduce((s, x) => s + (num(x.thickness) ? x.thickness : 0), 0);
     if (Math.abs(thick(la) - thick(lb)) > o.tolerance) bits.push("thickness " + round(thick(la), 4) + " → " + round(thick(lb), 4) + " mm");
@@ -2452,7 +2452,7 @@ globalThis.WaffleDiff = (() => {
     if (opts.from || opts.to) out.push(mdEsc(opts.from || "before") + " → " + mdEsc(opts.to || "after"), "");
     if (reviewNote(r)) out.push(reviewNote(r), "");
     if (s.identical) return out.concat("No design changes.", "").join("\n");
-    out.push("**" + s.total + " changes:** " + SEVERITIES.map(k => s.bySeverity[k] + " " + k).join(" · "), "");
+    out.push("**" + plural(s.total, "change") + ":** " + SEVERITIES.map(k => s.bySeverity[k] + " " + k).join(" · "), "");
     const n = s.nets, nb = [n.renamed && n.renamed + " renamed", n.merged && n.merged + " merged", n.split && n.split + " split", n.added && n.added + " added", n.removed && n.removed + " removed",
       n.pinsMoved && plural(n.pinsMoved, "pin") + " moved", n.pinsSwapped && plural(n.pinsSwapped, "pin swap")].filter(Boolean);
     if (nb.length) out.push("**Nets:** " + nb.join(", "), "");
@@ -2484,7 +2484,7 @@ globalThis.WaffleDiff = (() => {
     const st = r.stats, m = st.matched;
     const methods = Object.entries(m).filter(([name, count]) => name !== "total" && count > 0)
       .map(([name, count]) => count + " by " + (name === "net-geometry" ? "net and geometry" : name));
-    out.push("---", "", "Matched " + m.total + " objects" + (methods.length ? " (" + methods.join(", ") + ")" : "") + ". " +
+    out.push("---", "", "Matched " + plural(m.total, "object") + (methods.length ? " (" + methods.join(", ") + ")" : "") + ". " +
       "Compared in " + st.ms + " ms." + (Object.values(st.suppressed).some(Boolean) ? " Ignored noise: " + Object.entries(st.suppressed).filter(([, v]) => v).map(([k, v]) => k + " " + v).join(", ") + "." : ""), "");
     return out.join("\n");
   }
@@ -2545,7 +2545,7 @@ globalThis.WaffleDiff = (() => {
       "<h1>" + htmlEsc(title) + "</h1><p class=\"meta\">" + htmlEsc((opts.from || "before") + " → " + (opts.to || "after")) + " · " + htmlEsc(s.text) + "</p>" +
       (reviewNote(r) ? "<p>" + htmlEsc(reviewNote(r)) + "</p>" : "") +
       (s.identical ? "<p>No design changes.</p>" : "<div class=\"cards\">" + cards + "</div>" + maps.join("") + rows.join("")) +
-      "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + r.stats.matched.total + " objects · " + r.stats.ms + " ms</p></main></body></html>\n";
+      "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + plural(r.stats.matched.total, "object") + " · " + r.stats.ms + " ms</p></main></body></html>\n";
   }
 
   return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, sourceLabel, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,

@@ -647,7 +647,7 @@ globalThis.WafflePrint = (() => {
     const ox = (ar[0] + ar[2]) / 2 - (box[0] + box[2]) / 2 * s, oy = (ar[1] + ar[3]) / 2 - (box[1] + box[3]) / 2 * s, P = p => [ox + p[0] * s, oy + p[1] * s];
     const rec = PDF.recorder(W, H, {ink: inkFor(o, false)}), c = rec.ctx;
     c.fillStyle = "#000"; c.font = "bold 12px Helvetica"; c.textBaseline = "top"; c.fillText(doc.name + " — Drill drawing", area[0], area[1]);
-    c.font = "7.5px Helvetica"; c.fillText("Viewed from top · Scale " + ratio(s) + " · " + model.drills.length + " holes · dimensions in mm", area[0], area[1] + 14);
+    c.font = "7.5px Helvetica"; c.fillText("Viewed from top · Scale " + ratio(s) + " · " + model.drills.length + (model.drills.length === 1 ? " hole" : " holes") + " · dimensions in mm", area[0], area[1] + 14);
     c.save(); clipTo(c, ar, 1);
     if (outline.length >= 3) {
       c.beginPath();

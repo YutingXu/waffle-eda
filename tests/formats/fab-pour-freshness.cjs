@@ -199,7 +199,7 @@ require("../support/async-suite.cjs")(() => (async () => {
     assert.match(status(d), /Filling copper pours/, "opened on stale pours: " + status(d));
     for (let i = 0; i < 2000 && (H.edits < 1 || /Filling/.test(status(d))); i++) await wait(1);
     assert.equal(H.edits, 1, "the dialog's fill is Repour All (one undo step)");
-    assert.match(status(d), /\d+ pour regions/, "the analysis refreshed by itself: " + status(d));
+    assert.match(status(d), /\d+ pour regions?/, "the analysis refreshed by itself: " + status(d));
     assert.ok(d.textContent.includes("Copper pours: the exact fill stored in the design"), "the Gerber tab says which copper is plotted");
     await press(d, "Export fab ZIP");
     assert.equal(saved.length, 1, status(d));

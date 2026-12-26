@@ -2432,7 +2432,7 @@ globalThis.WaffleRules = (() => {
       const p=pm&&compiled?.pairs?.get?.(pm[1]);
       if(p){add(p.positive);add(p.negative);}
     }
-    const nm=/^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(v.title||"");
+    const nm=/^Net (.+?)(?: between | against | relative to | \(\d+ vias?\)| missing | has |$)/.exec(v.title||"");
     if(nm)add(nm[1]);
     if(v.type==="smtToPlane"){
       add(index?.byId?.get?.(v.otherId));
@@ -2723,7 +2723,7 @@ globalThis.WaffleRules = (() => {
         if(!Number.isFinite(height)){unknown++;continue;}
         if(height+EPS<r.min||r.max!=null&&height-EPS>r.max){const low=height+EPS<r.min;flag(r,{id:part.id,title:part.ref||"Component",what:"Component height",at,actual:height,required:low?r.min:r.max,limit:low?"min":"max"});}
       }
-      if(unknown)notes.push(unknown+" components have no authored height for the Height rule.");
+      if(unknown)notes.push(unknown+(unknown===1?" component has no authored height":" components have no authored height")+" for the Height rule.");
     }
     let copperReport;
     if(begin("modifiedPolygon")&&doc.items.some(i=>i.kind==="polygon"&&!i.cutout)){
@@ -2775,7 +2775,7 @@ globalThis.WaffleRules = (() => {
       flagBest(found.values());
     }
     if(begin("silkToMask")){
-      if(!outlineInk&&legend.unavailable)notes.push(legend.unavailable+" overlay text objects had missing or substituted glyph geometry.");
+      if(!outlineInk&&legend.unavailable)notes.push(legend.unavailable+(legend.unavailable===1?" overlay text object":" overlay text objects")+" had missing or substituted glyph geometry.");
       // The earlier mask pass owns linework even when outline clearance needs all overlay ink.
       const text=outlineInk?legend.features.filter(f=>f.kind==="text"):legend.features;
       stats.candidates+=legendMaskCheck(doc,defs,R,text,flag,notes);
@@ -2869,7 +2869,7 @@ globalThis.WaffleRules = (() => {
             for(const t of P.thermals(view,defs,{project:options.project,compiled,memo,connect:cx})){
               const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
               if(t.connected<r.minEntries)flag(r,{...A.about({id:t.id,parent:t.parent,item:t.pad}),title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
-                detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
+                detail:"Starved thermal: "+t.connected+" of "+t.entries+(t.entries===1?" relief spoke":" relief spokes")+" connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
             }
             options.thermalsBy?.set(polygon.id,violations.slice(start));
           }
@@ -2910,8 +2910,8 @@ globalThis.WaffleRules = (() => {
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(begin("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
     if(begin("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else notes.push("Return path checks need the return path module (return-path.js).");}
-    if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+" copper objects without a net were "+(pairedClearance?"checked for clearance against copper of a net, not against each other.":"not checked for clearance."));
-    if(geo.excluded)notes.push(geo.excluded+" copper objects with unsupported shapes were not checked.");
+    if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+(geo.unassigned===1?" copper object without a net was ":" copper objects without a net were ")+(pairedClearance?"checked for clearance against copper of a net"+(geo.unassigned===1?".":", not against each other."):"not checked for clearance."));
+    if(geo.excluded)notes.push(geo.excluded+(geo.excluded===1?" copper object with an unsupported shape was":" copper objects with unsupported shapes were")+" not checked.");
     if((doc.pcbDrawing?.pours||[]).some(p=>!p.polygon)||(doc.notes||[]).some(n=>/polygon|pour|region/i.test(n)))notes.push("Imported copper pours and regions are not checked; Waffle polygon pours are checked for clearance and starved thermals.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
@@ -2955,7 +2955,7 @@ globalThis.WaffleRules = (() => {
     },C.length);
     for(const {r,...v} of found.values())flag(r,v);
     if(!legend)return;
-    if(legend.unavailable)notes.push(legend.unavailable+" overlay objects have unavailable or substituted artwork for board outline clearance.");
+    if(legend.unavailable)notes.push(legend.unavailable+(legend.unavailable===1?" overlay object has":" overlay objects have")+" unavailable or substituted artwork for board outline clearance.");
     const S=globalThis.WaffleBoardShape,shape=S?.fresh(doc);
     const rings=shape?[shape.contour,...(shape.cutouts||[])].map(c=>S.flattenContour(c,EPS)):[ol,...holes];
     const [outline,...cutouts]=rings;
@@ -3104,10 +3104,10 @@ globalThis.WaffleRules = (() => {
       else if(f.kind==="integer")parts.push(/\s*\(°\)$/.test(f.label)?f.label.replace(/\s*\(°\)$/,"")+"="+v+"°":f.label+"="+v);
       else if(f.kind==="profile"){if(v)parts.push("Impedance profile="+v);}
       else if(f.kind==="layers")parts.push(v.length?"Not on "+v.map(layerLabel).join(", "):"All layers");
-      else if(f.kind==="dfaMatrix")parts.push("Matrix="+v.length+" package pairs");
+      else if(f.kind==="dfaMatrix")parts.push("Matrix="+v.length+(v.length===1?" package pair":" package pairs"));
       else if(f.kind==="clearanceMatrix"){if(v)for(const k of CLEAR_PAIRS)if(own(v,k)){const [a,b]=k.split("-");parts.push(clearLabel(a)+"–"+clearLabel(b)+"="+len(v[k]));}}
       else if(f.kind==="connectTable"){for(const [k,row] of Object.entries(v))parts.push(CONNECT_KINDS.find(([x])=>x===k)[1]+"{"+Object.entries(row).map(([a,b])=>a+"="+(typeof b==="number"&&a!=="entries"&&a!=="angle"?len(b):b)).join(",")+"}");}
-      else if(v&&Object.keys(v).length)parts.push(Object.keys(v).length+" layer overrides");
+      else if(v&&Object.keys(v).length)parts.push(Object.keys(v).length+(Object.keys(v).length===1?" layer override":" layer overrides"));
     }
     return parts;
   }

@@ -69,7 +69,8 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // stand, and a short's finding carries its nets (subject); without them the dense DRC digest is the one
 // before (64f95b5d6f3d805c). Un-Routed Net findings carry their net (net) since #351, for the net-wide
 // splice (rules.js violationNets); every other field stands (before: b5894fa3aaf0778a, b827946604301473).
-// The Altium board's one netless object is now checked for clearance; its note says so (before: d606e55dc45a2fb2).
+// The Altium board's one netless object is now checked for clearance; its note says so (before: d606e55dc45a2fb2),
+// in the singular (before: 9d06a7472bf8d1aa).
 // Clearance rows of the Altium board stand in board order, not in the order the search met them: 20 of the 54 moved,
 // no value or place did (before: 0f8f5e0ac2bde179). The order was Waffle's own: Altium's report of this board
 // (altium-reports-reva.json) lists the Clearance rule with 0 violations.

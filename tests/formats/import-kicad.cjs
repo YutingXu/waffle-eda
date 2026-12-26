@@ -1003,7 +1003,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([covers("A", [7, 30.5]), covers("B", [7, 30.5]), covers("A", [12, 30.5]), covers("B", [12, 30.5])], [false, true, true, false]);
   // Zones off copper are their stored fill, as artwork.
   assert.deepEqual([drawn("graphic", "Silk").length, drawn("graphic", "Top mask").filter(i => !i.strokeOutline).length], [1, 2]);
-  assert.ok(board.notes.some(n => /^3 stored zone fill\(s\) on non-copper layers imported as artwork \(Top Solder 2, Top Overlay 1\)|^3 stored zone fill\(s\).*\(Top Overlay 1, Top Solder 2\)/.test(n)), "the kept fills, per layer");
+  assert.ok(board.notes.some(n => /^3 stored zone fills on non-copper layers imported as artwork \(Top Solder 2, Top Overlay 1\)|^3 stored zone fills.*\(Top Overlay 1, Top Solder 2\)/.test(n)), "the kept fills, per layer");
   assert.ok(board.notes.some(n => /Zones on F\.Paste without a stored fill were omitted/.test(n)));
   if (process.env.KICAD_CLI) {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-films-")), source = path.join(temp, "films.kicad_pcb");

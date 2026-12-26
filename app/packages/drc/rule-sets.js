@@ -342,7 +342,7 @@ globalThis.WaffleRuleSets = (() => {
         if (!s) return;
         let x = null;
         Waffle.editOrThrow(ctx, () => { x = F.edit(board(), project(), r => F.addSet(r, s)); }, undefined, RULES);
-        paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
+        paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + (x.rules === 1 ? " rule" : " rules") + ").");
       })}] : []),
       {label: "Make active", role: "primary", default: false, title: "Copy the selected set into the board rules", run: keepOpen(() => {
         if (!selected) return;
@@ -390,7 +390,7 @@ globalThis.WaffleRuleSets = (() => {
       }
       const bar = el("div", null, "ui-manager-bar");
       const left = el("div", null, "rset-detail-left");
-      left.append(el("h3", s.name, "rset-detail-title"), el("span", s.rules.list.length + " rules", "ui-badge"));
+      left.append(el("h3", s.name, "rset-detail-title"), el("span", s.rules.list.length + (s.rules.list.length === 1 ? " rule" : " rules"), "ui-badge"));
       if (s.approximate) left.append(el("span", "Approximate", "ui-badge", {"data-tone": "warning"}));
       bar.append(left);
       detail.append(bar);

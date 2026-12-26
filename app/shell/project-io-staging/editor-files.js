@@ -143,7 +143,7 @@ globalThis.WaffleEditorFiles = (() => {
       const done = await before(async () => { rules = await fab(project); }, project);
       if (!done) return;
       if (done !== "shown") show(project,project.documents[0].id);
-      info(rules ? "Project created with " + rules + " rules" : "Project created");
+      info(rules ? "Project created with " + WaffleI18n.plural(rules, "rule") : "Project created");
     },"Create",undefined,"app");
   }
   function validName(host,name,kind,id) {

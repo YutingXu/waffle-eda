@@ -584,7 +584,7 @@ globalThis.WaffleDFM = (() => {
     const need = L.thermalSpokes || 2;
     for (const t of list) {
       const min = Math.min(Math.max(t.minEntries || 0, need), t.entries || need);
-      if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + " relief spokes reach the pour.", t.id, t.at, A().about({id: t.id, parent: t.parent, item: t.pad}));
+      if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + (t.entries === 1 ? " relief spoke" : " relief spokes") + (t.entries === 1 || t.connected === 1 ? " reaches" : " reach") + " the pour.", t.id, t.at, A().about({id: t.id, parent: t.parent, item: t.pad}));
     }
   }
   // Copper near the panel's V-score lines or mouse-bite tabs (panels that place this board).
@@ -686,7 +686,7 @@ globalThis.WaffleDFM = (() => {
       globalThis.WaffleChecks?.publishDFM?.(doc, result, L.id || doc.fabPreset?.id || null);
       const M = globalThis.WaffleMessages || await globalThis.WaffleLazy?.need("WaffleMessages");
       M?.show(host.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: messages(result, doc), rerun: () => host.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
-      host.info?.("DFM: " + result.counts.error + " errors, " + result.counts.warning + " warnings (" + result.ms + " ms).");
+      host.info?.("DFM: " + result.counts.error + (result.counts.error === 1 ? " error" : " errors") + ", " + result.counts.warning + (result.counts.warning === 1 ? " warning" : " warnings") + " (" + result.ms + " ms).");
     });
   }
   globalThis.WaffleNavCommon?.ready?.(attach);

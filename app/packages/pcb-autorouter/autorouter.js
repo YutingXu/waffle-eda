@@ -2210,8 +2210,8 @@ globalThis.WaffleAutorouter = (() => {
       if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed since this proposal was computed. Route again.", "ar-warn"); endReview(); return false; }
       try { Waffle.editOrThrow(ctx, () => V2().applyPlan(ctx.doc, out), undefined, planHint(ctx.doc, out)); }
       catch (e) { message(e.message, "ar-warn"); return false; }
-      ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections (engine v2).");
-      message("Accepted: " + out.add.length + " objects added" + (out.remove.length ? ", " + out.remove.length + " removed" : "") + ". Undo reverts it in one step.");
+      ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + (out.report.total === 1 ? " connection" : " connections") + " (engine v2).");
+      message("Accepted: " + out.add.length + (out.add.length === 1 ? " object" : " objects") + " added" + (out.remove.length ? ", " + out.remove.length + " removed" : "") + ". Undo reverts it in one step.");
       endReview();
       return false;
     }};
@@ -2318,19 +2318,19 @@ globalThis.WaffleAutorouter = (() => {
           message("Fanout: BGA and fine-pitch components.");
           fan = WaffleFanout.plan(work, defs, {auto: strategy === "dense" ? "fine" : "bga", project: ctx.project, components: sc.components});
           if (fan.add.length) work = {...work, items: [...work.items, ...fan.add]};
-          message("Fanout placed " + fan.report.vias + " vias.");
+          message("Fanout placed " + fan.report.vias + (fan.report.vias === 1 ? " via" : " vias") + ".");
         }
         var prep = prepare(work, defs, {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked,
           router: {...st.router, timeLimit: Math.max(5, +limit.value || 120) * 1000}});
       } catch (e) { message(e.message, "ar-warn"); return; }
       for (const n of prep.notes) message(n, "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
-      message("Starting " + st.name + ": " + prep.conns.length + " connections on " + used.length + " layers.");
+      message("Starting " + st.name + ": " + prep.conns.length + (prep.conns.length === 1 ? " connection" : " connections") + " on " + used.length + (used.length === 1 ? " layer" : " layers") + ".");
       working(true); setProgress(0);
       let lastPhase = "";
       job = run(prep.job, {onProgress: e => {
         if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
-        if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + " nets in conflict.");
+        if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + (e.conflicts === 1 ? " net" : " nets") + " in conflict.");
         phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
         if (Number.isFinite(e.fraction)) setProgress(e.fraction);
       }});
@@ -2342,7 +2342,7 @@ globalThis.WaffleAutorouter = (() => {
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }
         if (out.add.length || out.remove.length) Waffle.editOrThrow(ctx, () => apply(ctx.doc, out), undefined, planHint(ctx.doc, out));
         showReport(out.report, Date.now() - t0);
-        ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections.");
+        ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + (out.report.total === 1 ? " connection" : " connections") + ".");
       }).catch(e => {
         message(e.cancelled ? "Routing stopped. Nothing was changed." : "Routing failed: " + e.message, "ar-warn");
       }).finally(() => { job = null; if (dlg.open) working(false); phase.textContent = "Ready."; });
@@ -2352,16 +2352,16 @@ globalThis.WaffleAutorouter = (() => {
       message("Routing finished in " + (ms / 1000).toFixed(1) + " s.");
       const q = r.quality;
       const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", fmt(r.length, 1)]];
-      if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + " bends per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + " acute corners"],
+      if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + (Math.round(q.bendsPerConnection * 100) / 100 === 1 ? " bend" : " bends") + " per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + (q.acute === 1 ? " acute corner" : " acute corners")],
         ["Per layer", Object.entries(q.layers).map(([k, v]) => (WaffleLayers.name(k)) + " " + fmt(v, 1)).join(" · ") || "–"]);
       if (r.pairs?.length) rows.push(["Differential pairs", r.pairs.map(p => p.positive.replace(/_?P$/i, "") + " " + Math.round(p.coupled * 100) + "% coupled").join(" · ")]);
-      if (r.tuning) rows.push(["Length tuning", r.tuning.nets + " nets tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
-      if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + " vias removed"]);
+      if (r.tuning) rows.push(["Length tuning", r.tuning.nets + (r.tuning.nets === 1 ? " net" : " nets") + " tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
+      if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + (r.viaMinimize.saved === 1 ? " via" : " vias") + " removed"]);
       if (r.flexErrors) message(r.notes.at(-1), "ar-warn");
       if (r.alternate) rows.push(["Retry", "best result from " + r.alternate]);
-      if (r.changes) rows.push(["Changes", r.changes.length + " nets: " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
+      if (r.changes) rows.push(["Changes", r.changes.length + (r.changes.length === 1 ? " net" : " nets") + ": " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
       rows.push(["Passes", r.passes.map(p => p.name + " " + Math.round(p.ms) + " ms").join(" · ")]);
-      if (r.grid) rows.push(["Grid", fmt(r.grid.pitch) + " · " + r.grid.layers + " layers · " + Math.round(r.grid.bytes / 1048576 * 10) / 10 + " MB"]);
+      if (r.grid) rows.push(["Grid", fmt(r.grid.pitch) + " · " + r.grid.layers + (r.grid.layers === 1 ? " layer" : " layers") + " · " + Math.round(r.grid.bytes / 1048576 * 10) / 10 + " MB"]);
       report.replaceChildren(K.section("Result", {}, ...rows.map(([k, v]) => K.propRow(k, v))));
       if (r.failures.length) {
         // A library list row per connection: the net and its ends, then why it failed and where.

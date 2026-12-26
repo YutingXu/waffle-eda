@@ -340,7 +340,7 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
   assert.deepEqual(shown(exposed).pairing, ["Pads without a pin: 2, 3."]);
   assert.deepEqual(wizard(exposed).filter(x => x.startsWith("no-")), ["no-pin:Pads without a pin: 2."]);
   assert.deepEqual(shown(component("separate", [{number: "1"}], [{number: "1"}, {number: "1"}]), {}).footprint, ["Pad number 1 is used by 2 separate pads."]);
-  assert.deepEqual(shown(component("copper", [{number: "1"}], [{number: ""}, {number: "1"}]), {}).footprint, ["1 pad(s) have no number."]);
+  assert.deepEqual(shown(component("copper", [{number: "1"}], [{number: ""}, {number: "1"}]), {}).footprint, ["1 pad has no number."]);
   assert.deepEqual(shown(component("npth", [{number: "1"}], [{number: "1"}, {number: "", extra: {plated: false, drill: 0.5}}]), {}).footprint, []);
   {
   const rows=[

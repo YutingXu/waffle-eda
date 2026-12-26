@@ -276,7 +276,7 @@ globalThis.WaffleRuleGroups = (() => {
             const f = o.ctx.pickFile ? await o.ctx.pickFile([".json", ".waffle-rules"]) : null;
             if (!f) return;
             const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
-            run(r => importText(r, text, f.name || ""), got => { selected = got[0]?.set.name || selected; return got.map(g => g.set.name + " (" + g.rules + " rules)").join(", ") + " added to the board."; });
+            run(r => importText(r, text, f.name || ""), got => { selected = got[0]?.set.name || selected; return got.map(g => g.set.name + " (" + g.rules + (g.rules === 1 ? " rule" : " rules") + ")").join(", ") + " added to the board."; });
           } catch (e) { o.say(e.message); }
         }},
         {label: "Export…", enabled: !!s, run: async () => {

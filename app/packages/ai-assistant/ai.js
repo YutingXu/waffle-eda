@@ -256,7 +256,7 @@ globalThis.WaffleAI=(()=>{
         if(ctx.folderProject||proposal.format2_base)await prepareFolderProposal(ctx,proposal);
         const count=await (second?apply(ctx,proposal,selected):apply(ctx,{...proposal,changes:selected}));
         if(!count){fail(Error("The edit was blocked. Check the document's edit lock and revision, then try again."));return false;}
-        ctx.info(count+" proposed edits applied");
+        ctx.info(WaffleI18n.plural(count, "proposed edit")+" applied");
       }catch(e){fail(e);return false;}finally{if(d.open)summary();}}};
       function page(start){
         try{
@@ -271,7 +271,7 @@ globalThis.WaffleAI=(()=>{
           summary();
         }catch(e){fail(e);applyAction.button.disabled=true;}
       }
-      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+total+" changes · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
+      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+WaffleI18n.plural(total, "change")+" · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
       d.update({title:"Review proposed edits",body,status:"",actions:[{label:"Close",role:"dismiss"},applyAction]});page(0);
       (list.querySelector("input")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
     }catch(e){fail(e);}return false;};

@@ -1021,7 +1021,7 @@ globalThis.WaffleERC = (() => {
     // Say when imported sheets lack objects that ERC relies on.
     const omitted = /(\d+) × (No ERC markers|bus connectivity|bus entries|buses|harness [a-z]+|signal harnesses|sheet entries|hierarchical sheet symbols)/g;
     for (const sheet of sheets) {
-      const found = [...(sheet.notes || []).join(" ").matchAll(omitted)].map(m => m[1] + " " + m[2]);
+      const found = [...(sheet.notes || []).join(" ").matchAll(omitted)].map(m => m[1] + " " + (m[1] === "1" ? m[2].replace(/(bus|harness)es$|ies$|s$/, (s, stem) => stem || (s === "ies" ? "y" : "")) : m[2]));
       if (found.length) messages.push({class:"Info", source:"Compiler", check:"importNotice", document:sheet.name, documentId:sheet.id, time:now,
         text:"Imported without " + list(found, 6) + ". Related pins and nets may be reported."});
     }

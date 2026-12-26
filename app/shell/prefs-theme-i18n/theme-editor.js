@@ -12,7 +12,7 @@ globalThis.WaffleThemeEditor = (() => {
   globalThis.WaffleI18n?.define?.({"themes.name_customised": "{name} (customised)", "themes.hex": "hex", "themes.reset_what": "Reset {what}",
     "themes.not_a_hex_colour": "{v} is not a hex colour like #3794ff.",
     "themes.pair_needs_min": "{token} on {on}: {r}:1 (needs {min}:1)", "themes.failing_pair": "{token} on {on} {r}:1 ({min}:1)",
-    "themes.n_pairs_below_minimum": "{n} pair(s) below the minimum:", "themes.closest_pair": "Closest pair {a} / {b}: ΔE {d}",
+    "themes.n_pairs_below_minimum": "{n} pairs below the minimum:", "themes.n_pairs_below_minimum_one": "{n} pair below the minimum:", "themes.closest_pair": "Closest pair {a} / {b}: ΔE {d}",
     "themes.closest_pair_deuteranopia": "With deuteranopia: ΔE {d} {pair}",
     "themes.theme_saved_name": "Theme saved: {name}", "themes.exported_file": "Exported {file}.",
     "themes.imported_name_save_to_keep": "Imported {name}; save to keep your changes on top of it.",
@@ -168,7 +168,7 @@ globalThis.WaffleThemeEditor = (() => {
     const L = r.report.layers, contrast = [];
     if (!bad.length) contrast.push(k.notice({tone: "success", text: t("Every text pair meets WCAG AA (4.5:1; 3:1 for focus rings and markers).")}));
     else {
-      contrast.push(k.notice({tone: "warning", text: t("themes.n_pairs_below_minimum", {n: bad.length})}));
+      contrast.push(k.notice({tone: "warning", text: t(bad.length === 1 ? "themes.n_pairs_below_minimum_one" : "themes.n_pairs_below_minimum", {n: bad.length})}));
       contrast.push(k.list(bad.map(c => {
         const pair = el("span", "the-pair"), a = el("i"), b = el("i");
         a.style.setProperty("--swatch", C.hex(r.tokens[c.token])); b.style.setProperty("--swatch", c.fill || C.hex(r.tokens[c.on]));

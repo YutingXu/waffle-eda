@@ -470,7 +470,7 @@ globalThis.WaffleAnnotate=(()=>{
       if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:"No parts in the selected sheets and scope."}));tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
-      counts=result.rows.length+" parts · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
+      counts=plural(result.rows.length, "part")+" · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
         (pendingCount?" · "+pendingCount+" unannotated":"")+(result.duplicates.length?" · "+result.duplicates.length+" duplicated":"");
       job=null;let boardIssues=[];
       try{
@@ -487,7 +487,7 @@ globalThis.WaffleAnnotate=(()=>{
       if(stale())message="The project changed outside this dialog. Close and reopen Annotate schematics.";
       say(message||counts);
       accept.button.disabled=!job||!work||stale();
-      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+" designator changes. ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
+      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
     }
     function acceptChanges(){
       if(!job)return;

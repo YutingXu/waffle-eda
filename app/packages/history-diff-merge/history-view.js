@@ -334,7 +334,7 @@ globalThis.WaffleHistoryView = (() => {
       else if (available && !loadError && !scoped()) {
         const branches = [...refs.values()].flat().filter(r => r.kind === "branch").length, tags = [...refs.values()].flat().filter(r => r.kind === "tag").length;
         parts.push(plural(commits.length, "commit") + (more ? "+" : ""));
-        if (branchMode === "file") parts.push(checked.toLocaleString() + " first-parent commits checked");
+        if (branchMode === "file") parts.push(plural(checked, "first-parent commit") + " checked");
         else {
           parts.push(plural(branches, "branch", "branches"), plural(tags, "tag"));
           if (headRef) parts.push("On " + headRef.replace(/^refs\/heads\//, ""));
@@ -617,7 +617,7 @@ globalThis.WaffleHistoryView = (() => {
         controller.signal.addEventListener("abort", () => reader.close(), {once: true});
         const r = await B.sourceHistory(reader, host, target, true, n => {
           if (objectScan !== scan) return;
-          scan.text = "Checked " + n.toLocaleString() + " commits for " + target.label + "…"; paintFoot();
+          scan.text = "Checked " + plural(n, "commit") + " for " + target.label + "…"; paintFoot();
         });
         if (controller.signal.aborted || objectScan !== scan) return;
         objectResult = r;

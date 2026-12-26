@@ -59,7 +59,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }});
       if (unionOf(item)) {
         const u = unionOf(item);
-        ui.row(section, "Union", ctx.doc().items.filter(i => unionOf(i) === u).length + " objects");
+        ui.row(section, "Union", plural(ctx.doc().items.filter(i => unionOf(i) === u).length, "object"));
       }
       if ((item.kind === "track" && !isKeepout(item)) || item.kind === "pad" || item.kind === "via") copperFields(section, item, group);
     }
@@ -332,11 +332,11 @@ globalThis.WafflePCBSelectionInspector = (() => {
         fields: () => similarProps(d, defs, item).filter(p => p.key !== "kind").map(p => ({key: p.key, label: p.label, text: fmt(p)})),
         initial: p => p.key === "footprint" || p.key === "layer" && item.kind !== "track" ? "same" : "any",
         match: (choice, within) => findSimilar(ctx.doc(), ctx.defs(), item, choice, {within, selectable: i => ctx.selectable(i)}),
-        summary: ids => ids.length + " matching " + (LABELS[item.kind] || item.kind).toLowerCase() + ".",
+        summary: ids => { const noun = (LABELS[item.kind] || item.kind).toLowerCase(); return ids.length + " matching " + (ids.length === 1 ? noun.replace(/s$/, "") : noun) + "."; },
         commit(ids, zoom) {
           ctx.select(ids, item.id);
           if (zoom) ctx.zoomTo?.(ids);
-          ctx.info(ids.length + " similar objects selected. Edit them together in Properties.");
+          ctx.info(plural(ids.length, "similar object selected. Edit it", "similar objects selected. Edit them together") + " in Properties.");
         },
       });
     }

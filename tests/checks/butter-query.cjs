@@ -161,6 +161,13 @@ async function main() {
   assert.deepEqual(preview.pairs.rows.map(pair => pair.map(r => r.id)),[["pair-minus","pair-plus"]]);
   const direct = R.drc(board,new Map(project.library.map(d=>[d.id,d])),R.stored(board,project),{project,types:["clearance"]});
   assert.deepEqual(preview.violations.map(v=>[v.id,v.otherId]),direct.violations.filter(v=>v.ruleId==="two-nets").map(v=>[v.id,v.otherId]));
+  // The preview reads the checker's notes: one object it could not check makes it partial, as two do.
+  for (const count of [1,2]) {
+    const unchecked = structuredClone(project), doc = unchecked.documents.find(d => d.id === board.id);
+    for (let i = 0; i < count; i++) doc.items.push({id:"bare-"+i,kind:"graphic",layer:"Top",points:[[1+i,1],[2+i,2]],width:0});
+    const partly = Q.applicability("two-nets",{project:unchecked,documentId:board.id,enabled:true});
+    assert.deepEqual([partly.status,partly.complete,partly.coverage],["partial",false,"scope-only"],count+" unchecked: "+JSON.stringify(partly));
+  }
   const erc = Q.applicability("low-ohms",{...live(),documentId:power.id});
   assert.equal(erc.complete,true,JSON.stringify(erc)); assert.equal(erc.domain,"erc");
   assert.deepEqual(rows(erc.winners),["r-small"]);

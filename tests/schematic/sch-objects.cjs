@@ -5,6 +5,7 @@
 // (model.js connectivity and validation hooks).
 const assert = require("node:assert/strict");
 const {load, defsOf: defsFor} = require("./support/helpers.cjs");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 load(["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");

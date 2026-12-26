@@ -429,7 +429,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
           out.pruned = S.pruneBlobs(project);
         }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]) === false) return false;
       } catch (e) { ctx.info?.(e.message); return false; }
-      ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
+      ctx.info?.(count(out.models, "3D model") + " now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }}] : [];
     return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
       status: (counts.length ? counts.join(" · ") + " in " : "") + count(total, "component"),
@@ -472,7 +472,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         projectOpenedRegistry(lib, read, f.path || f.name);
         if (!existing) list.push(lib);
         storeSources(list);
-        ctx.info?.("Opened " + lib.name + ": " + read.defs.length + " component(s)" + (read.warnings.length ? " · " + read.warnings[0] : ""));
+        ctx.info?.("Opened " + lib.name + ": " + count(read.defs.length, "component") + (read.warnings.length ? " · " + read.warnings[0] : ""));
         return lib;
       });
       await reportCurrentSession(session, result, f.name);
@@ -495,7 +495,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         if (read.id && read.id !== l.id) throw Error("This path now contains a different library. Open it as a separate source.");
         projectOpenedRegistry(l, read, f.path || l.path);
         storeSources(list);
-        ctx.info?.("Reloaded " + l.name + ": " + read.defs.length + " component(s)" + (read.warnings.length ? " · " + read.warnings[0] : ""));
+        ctx.info?.("Reloaded " + l.name + ": " + count(read.defs.length, "component") + (read.warnings.length ? " · " + read.warnings[0] : ""));
         return l;
       });
       await reportCurrentSession(session, result, f.name);
@@ -636,7 +636,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function updateMessage(def, r) {
     if (r.added) return def.name + " added to the library";
     let m = def.name + " saved";
-    if (r.parts) m += " · " + r.parts + " placed part(s) updated" + (r.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r.stubs ? ", " + r.stubs + " wire stub(s) added to keep connections" : "");
+    if (r.parts) m += " · " + count(r.parts, "placed part") + " updated" + (r.rewired ? ", " + count(r.rewired, "wire end") + " followed" : "") + (r.stubs ? ", " + count(r.stubs, "wire stub") + " added to keep connections" : "");
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
     return m;
   }

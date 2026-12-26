@@ -296,7 +296,7 @@ globalThis.WaffleLogo = (() => {
       widthIn.refresh(); heightIn.refresh();
       if (result.trace.layers) renderPalette();
       const s = result.stats, ms = performance.now() - t0;
-      say(s.polygons + " polygons · " + s.vertices.toLocaleString() + " vertices · " + U.format(result.size[0], unit, 3) + " × " + U.format(result.size[1], unit, 3) +
+      say(WaffleI18n.plural(s.polygons, "polygon") + " · " + s.vertices.toLocaleString() + " vertices · " + U.format(result.size[0], unit, 3) + " × " + U.format(result.size[1], unit, 3) +
         " · pixel " + U.format(Math.min(...result.scale), unit, unit === "mil" ? 2 : 4) + " · traced in " + Math.round(ms) + " ms");
       warnings.replaceChildren(...result.warnings.map(w => K.statusLine(w, {tone: "warning"})));
       place.button.disabled = result.empty || !s.polygons;
@@ -367,11 +367,11 @@ globalThis.WaffleLogo = (() => {
       const t = target(state.layer);
       const out = build(result, {layer: state.layer, layers: keys, mirror: result.trace.layers ? undefined : state.mirror});
       if (!out.items.length) { say("Nothing to place: assign at least one colour to a layer."); return false; }
-      if (ctx.place) { ctx.place(out.items, "Click to place the logo (" + out.items.length + " regions, " + out.vertices.toLocaleString() + " vertices)."); return; }
+      if (ctx.place) { ctx.place(out.items, "Click to place the logo (" + WaffleI18n.plural(out.items.length, "region") + ", " + out.vertices.toLocaleString() + " vertices)."); return; }
       // Fallback: drop the group at the board centre.
       const {doc} = ctx, b = A().bounds(doc.outline) || [0, 0, 0, 0], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
       ctx.edit(() => { for (const i of out.items) { i.points = i.points.map(p => [round(p[0] + cx), round(p[1] + cy)]); doc.items.push(i); } }, undefined, [{doc, items: out.items}]);
-      ctx.info?.("Logo placed on " + t.label + " (" + out.items.length + " regions).");
+      ctx.info?.("Logo placed on " + t.label + " (" + WaffleI18n.plural(out.items.length, "region") + ").");
     }
 
     requestAnimationFrame(draw);

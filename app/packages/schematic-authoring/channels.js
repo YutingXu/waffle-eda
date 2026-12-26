@@ -3116,7 +3116,7 @@ globalThis.WaffleSchChannels = (() => {
       let result;
       const ok = cmd.edit(() => {
         result = applyPlan(HOST.project(), HOST.doc(), plan, {defs: HOST.defs()});
-      }, "Repeat " + plan.count + " channels", () => [...touched, ...(result?.wired || [])]);
+      }, "Repeat " + plural(plan.count, "channel"), () => [...touched, ...(result?.wired || [])]);
       if (ok === false) return;
       closeSession(true);
 

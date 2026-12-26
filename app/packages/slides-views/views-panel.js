@@ -308,7 +308,7 @@ globalThis.WaffleViewsPanel = (() => {
       bar.set(null, "Preparing " + plan.pageCount + (plan.pageCount === 1 ? " page" : " pages"));
       const r = await write("butter.savedViews.export-pdf", {ids});
       const notes = r.notes || [];
-      toast("Exported " + (r.name || plan.name) + " · " + (r.pageCount ?? plan.pageCount) + " pages", "ok");
+      toast("Exported " + (r.name || plan.name) + " · " + WaffleI18n.plural(r.pageCount ?? plan.pageCount, "page"), "ok");
       views.notice = notes.length ? {tone: "warning", title: "Exported with gaps.", text: notes.join(" ")} : null;
     } catch (error) {
       views.notice = {tone: "danger", title: "Not exported.", text: error.message};

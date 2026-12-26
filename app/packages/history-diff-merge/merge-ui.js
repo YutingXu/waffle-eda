@@ -19,7 +19,7 @@ globalThis.WaffleMergeUI = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const show = v => v === undefined ? "—" : typeof v === "number" ? String(Number(v.toPrecision(8))) : typeof v === "string" ? (v.length > 48 ? v.slice(0, 45) + "…" : v) :
-    (t => t.length > 48 ? (Array.isArray(v) ? v.length + " entries" : "{…}") : t)(JSON.stringify(v));
+    (t => t.length > 48 ? (Array.isArray(v) ? WaffleI18n.plural(v.length, "entry", "entries") : "{…}") : t)(JSON.stringify(v));
   const STATUS = {"modified-both": "Changed on both sides", "deleted-ours": "Deleted in ours, changed in theirs", "deleted-theirs": "Changed in ours, deleted in theirs", "added-both": "Added differently on both sides"};
 
   // ------------------------------------------------------------------ the drawing (overlay of three versions)
@@ -178,7 +178,7 @@ globalThis.WaffleMergeUI = (() => {
     function paintDetail() {
       const c = result.conflicts[selected];
       if (!c) {
-        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + result.stats.changes + " changes came from both sides without conflict."));
+        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + WaffleI18n.plural(result.stats.changes, "change came from one side without conflict.", "changes came from both sides without conflict.")));
         return;
       }
       const title = el("h3", [noun(c), c.name].filter(Boolean).join(" "), "ui-section-title");

@@ -404,7 +404,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             const cur = current(live());
             const desc = cur ? Shape.describe(cur) : null;
             if (desc) {
-              result.append(WaffleUIKit.section("Current outline", {actions: [WaffleUIKit.badge((cur.contour?.length || 0) + " edges")]},
+              result.append(WaffleUIKit.section("Current outline", {actions: [WaffleUIKit.badge(WaffleI18n.plural(cur.contour?.length || 0, "edge"))]},
                 WaffleUIKit.propRow("Width × Height", u.fmt(desc.width) + " × " + u.fmt(desc.height)), WaffleUIKit.propRow("Area", u.area(desc.area)), WaffleUIKit.propRow("Cutouts", String(desc.cutouts))));
             }
             preview(view, {shape: cur, badge: cur ? "Current outline" : null, empty: "No board outline yet. Select primitives on the canvas."});
@@ -914,7 +914,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             body.replaceChildren();
             if (!r) return;
             const det = r.units;
-            info.textContent = st.name + " · " + r.entities.length + " entities · " + (det.assumed ? "no $INSUNITS, assuming " + det.name : "units " + det.name) + (r.version ? " · " + r.version : "");
+            info.textContent = st.name + " · " + WaffleI18n.plural(r.entities.length, "entity", "entities") + " · " + (det.assumed ? "no $INSUNITS, assuming " + det.name : "units " + det.name) + (r.version ? " · " + r.version : "");
             body.append(rowChoice("Units", [["auto", "From file (" + det.name + ")"], ["mm", "Millimetres"], ["cm", "Centimetres"], ["m", "Metres"], ["in", "Inches"], ["mil", "Mils"], ["ft", "Feet"]], st.units, v => { st.units = v; draw(); }),
               rowChoice("Import as", [["shape", "Board shape"], ["graphics", "Graphics on a layer"]], st.as, v => { st.as = v; paint(); }));
             if (st.as === "graphics") {
@@ -994,7 +994,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 done("Board shape imported from " + st.name + ". " + summaryText(current(target), u) + ".");
               } else {
                 Waffle.editOrThrow(ctx, () => { for (const item of added.items) target.items.push(item); }, undefined, [{doc: target, items: added.items}]);
-                done("Imported " + added.items.length + " graphics onto " + WaffleLayers.name(st.target) + ".");
+                done("Imported " + WaffleI18n.plural(added.items.length, "graphic") + " onto " + WaffleLayers.name(st.target) + ".");
               }
               await globalThis.WaffleNavHost.showImportReport(r, [target.id], [st.name]);
             }

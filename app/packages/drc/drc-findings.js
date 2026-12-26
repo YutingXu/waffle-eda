@@ -34,7 +34,7 @@ globalThis.WaffleDRCFindings = (() => {
   // own fields from then on, in their place among the others (a sort or a filter reads a row's fields many
   // times; the rows never read hold their finding alone). A row has the fields WaffleFindings.make() gives, in the same
   // order, with the same values; one written to becomes a plain field too.
-  const NET_TITLE = /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/;
+  const NET_TITLE = /^Net (.+?)(?: between | against | relative to | \(\d+ vias?\)| missing | has |$)/;
   // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
   const drcNet = x => x.net || (NET_KEYED.has(x.type) ? NET_TITLE.exec(x.title || "")?.[1] : null);
   const drcSubject = (x, net = drcNet(x)) => net ? {...x.subject, net} : x.subject;

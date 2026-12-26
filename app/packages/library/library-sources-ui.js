@@ -77,7 +77,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const k = globalThis.WaffleUIKit, scan = lib.scan;
     if (scan && k) {
       const label = scan.phase === "list" ? "Reading library folder…" : scan.phase === "prepare" ? "Preparing component search…" :
-        "Indexing " + lib.name + "… " + scan.done.toLocaleString("en") + " of " + scan.total.toLocaleString("en") + " files";
+        "Indexing " + lib.name + "… " + scan.done.toLocaleString("en") + " of " + scan.total.toLocaleString("en") + (scan.total === 1 ? " file" : " files");
       const stop = k.button("Stop indexing", {size: "sm", run: () => S().cancelScan(lib.folder)});
       host.append(k.notice({tone: "info", live: true, text: label, actions: [stop]}));
       if (scan.total && scan.phase === "read") {

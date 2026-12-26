@@ -68,7 +68,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.width.learn": "Currents come from Design › Rules › Net Currents (or Class Currents). Widths use IPC-2152 with this board's copper thickness. Nets covered by a Current Capacity rule are checked by DRC below the limit; the insight only adds the marginal case.",
     "insights.width.fix": "Widen to {width} mm",
     "insights.thermal.title": "Thermal relief starves the current",
-    "insights.thermal.message": "{count} relief pads on {net} ({label}) have spokes for about {spokes} mm of copper; the net is set to carry {amps} A ({need} mm by IPC-2152).",
+    "insights.thermal.message_one": "{count} relief pad on {net} ({label}) has spokes for about {spokes} mm of copper; the net is set to carry {amps} A ({need} mm by IPC-2152).", "insights.thermal.message": "{count} relief pads on {net} ({label}) have spokes for about {spokes} mm of copper; the net is set to carry {amps} A ({need} mm by IPC-2152).",
     "insights.thermal.why": "Relief spokes keep a pad easy to solder but are narrow conductors. A pin that carries the net's current through them heats and drops voltage at the joint.",
     "insights.thermal.pref_help": "Flag thermal spokes that may restrict current.",
     "insights.thermal.learn": "Spoke width and count come from the polygon connect style and its rules. Use a direct connection for high-current pins (as Auto does), more or wider spokes, or a pad override.",
@@ -719,7 +719,7 @@ globalThis.WaffleInsightsPCB = (() => {
       weak.sort((a, b) => a.total - b.total);
       const w = weak[0], id = poly.id, keys = weak.map(x => x.d.key);
       out.push({objects: [id], at: w.d.at || [poly.points[0][0], poly.points[0][1]], net: poly.net, layer: poly.layer, value: w.total, severity: "advice",
-        message: t("insights.thermal.message", {count: weak.length, net: poly.net, label: weak.slice(0, 3).map(x => x.d.label).join(", ") + (weak.length > 3 ? " …" : ""), spokes: N(w.total), amps: N(amps), need: N(w.need)}),
+        message: t(weak.length === 1 ? "insights.thermal.message_one" : "insights.thermal.message", {count: weak.length, net: poly.net, label: weak.slice(0, 3).map(x => x.d.label).join(", ") + (weak.length > 3 ? " …" : ""), spokes: N(w.total), amps: N(amps), need: N(w.need)}),
         sig: ["thermal", weak.length, N(w.total), N(amps)].join("|"),
         fix: thermalFix(id, keys)});
     }

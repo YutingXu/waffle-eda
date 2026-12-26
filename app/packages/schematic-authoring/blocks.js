@@ -213,7 +213,7 @@ globalThis.WaffleBlocks = (() => {
       }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });
     const stored=ctx.project.layoutBlocks||[];
-    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+" objects · "+sizeLabel(block.size,ctx.project.units),actions:[
+    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+(block.items.length===1?" object":" objects")+" · "+sizeLabel(block.size,ctx.project.units),actions:[
       K.button("Place",{size:"sm",run:()=>{dlg.close();placeDialog(ctx,block);}}),
       K.button("Export…",{size:"sm",run:async()=>{
         try {
@@ -227,7 +227,7 @@ globalThis.WaffleBlocks = (() => {
   }
   function captureDialog(ctx,block) {
     const dlg=dialog("Save layout block");
-    tip(dlg,block.items.length+" PCB objects · "+sizeLabel(block.size,ctx.project.units));
+    tip(dlg,block.items.length+(block.items.length===1?" PCB object":" PCB objects")+" · "+sizeLabel(block.size,ctx.project.units));
     const field=element("label",null,"work-form"),input=element("input");input.value=block.name;
     field.append(element("span","Block name"),input);dlg.append(field);
     const controls=footer(dlg);

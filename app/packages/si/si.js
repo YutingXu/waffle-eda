@@ -3057,7 +3057,7 @@ globalThis.WaffleSI = (() => {
           const c = R.violations.length;
           statusBadge.textContent = c ? c + " finding" + (c === 1 ? "" : "s") : "No findings";
           statusBadge.dataset.tone = c ? (R.violations.some(v => v.severity === "Error") ? "danger" : "warning") : "success";
-          summary.textContent = R.stats.nets + " net" + (R.stats.nets === 1 ? "" : "s") + " · " + R.stats.segments + " segments" + (R.notes.length ? " · " + R.notes.join(" ") : "");
+          summary.textContent = R.stats.nets + " net" + (R.stats.nets === 1 ? "" : "s") + " · " + R.stats.segments + (R.stats.segments === 1 ? " segment" : " segments") + (R.notes.length ? " · " + R.notes.join(" ") : "");
         }
         function quick(net) {
           try {
@@ -3082,7 +3082,7 @@ globalThis.WaffleSI = (() => {
             const t = now();
             let r = it.next();
             while (!r.done && now() - t < 12) r = it.next();
-            if (!r.done) { summary.textContent = "Analysing… " + r.value.done + " / " + r.value.total + " nets"; sliceTimer = setTimeout(slice, 0); return; }
+            if (!r.done) { summary.textContent = "Analysing… " + r.value.done + " / " + r.value.total + (r.value.total === 1 ? " net" : " nets"); sliceTimer = setTimeout(slice, 0); return; }
             last = r.value;
             const ordered = sortedNets(last);
             if (!focusNet || !last.nets.some(x => x.net === focusNet)) focusNet = ordered[0]?.net || null;

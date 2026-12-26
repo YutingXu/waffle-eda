@@ -310,7 +310,7 @@ globalThis.WaffleMacrosUI = (() => {
       steps:stepItems(m, r.steps),
       rows:() => { if (failed) throw Object.assign(Error("Stopped at step " + (r.stoppedAt + 1) + ". Nothing would change."), {code:"failed"});
         return proposal ? G.WaffleProposal.inspect(proposal, project) : []; },
-      note:r.selected ? "Ends with " + r.selection.length + " objects selected." : undefined,
+      note:r.selected ? "Ends with " + WaffleI18n.plural(r.selection.length, "object") + " selected." : undefined,
       applyLabel:proposal ? undefined : r.selected ? "Select" : "Done",
       apply:async () => {
         if (!owner() || !current()) throw Object.assign(Error("The design changed after this preview. Run the macro again."), {code:"stale_source"});

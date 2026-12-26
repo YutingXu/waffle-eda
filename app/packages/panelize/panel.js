@@ -512,7 +512,7 @@ globalThis.WafflePanel = (() => {
         else {
           const n = P.tabs.perEdge;
           if (!n) continue;
-          if (tw * n > len * .9) { skipped.push({index: inst.index, side, reason: "edge too short for " + n + " tabs of " + tw + " mm"}); continue; }
+          if (tw * n > len * .9) { skipped.push({index: inst.index, side, reason: "edge too short for " + n + (n === 1 ? " tab" : " tabs") + " of " + tw + " mm"}); continue; }
           fracs = Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
         }
         for (let t = 0; t < fracs.length; t++) {
@@ -916,7 +916,7 @@ globalThis.WafflePanel = (() => {
         for (const at of th.dots) list.push({t: "flash", at, pad: dot, fn: "NonConductor", net: ""});
         for (const h of th.hatch) list.push({t: "stroke", points: h, width: th.size, fn: "NonConductor", net: ""});
       }
-      note("Panel: copper thieving on the rails (" + (th.dots.length ? th.dots.length + " dots" : th.hatch.length + " hatch lines") + " on every copper layer).");
+      note("Panel: copper thieving on the rails (" + (th.dots.length ? th.dots.length + (th.dots.length === 1 ? " dot" : " dots") : th.hatch.length + (th.hatch.length === 1 ? " hatch line" : " hatch lines")) + " on every copper layer).");
     }
     if (flex?.notes.length && !options.odbRepeat) {
       const labels = G.instances.flatMap(i => modelOf(i.board).flex?.notes.length ? WaffleRigidFlex.drawingLabels(modelOf(i.board).flex.resolved, {mirror: i.mirror, place: i.T, board: "_" + i.index}) : []);
@@ -965,8 +965,8 @@ globalThis.WafflePanel = (() => {
   }
   const tabText = P => P.tabs.hole > 0 ? "tab routing with mouse bites" : "tab routing, tabs without holes";
   function describe(G, name) {
-    const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + " rows x " + P.cols + " columns, " + G.instances.length + " boards",
-      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on Mechanical 2 / GM2)" : tabText(P) + " (" + G.tabs.length + " tabs" + (P.tabs.hole > 0 ? ", " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
+    const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + (P.rows === 1 ? " row" : " rows") + " x " + P.cols + (P.cols === 1 ? " column" : " columns") + ", " + G.instances.length + (G.instances.length === 1 ? " board" : " boards"),
+      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on Mechanical 2 / GM2)" : tabText(P) + " (" + G.tabs.length + (G.tabs.length === 1 ? " tab" : " tabs") + (P.tabs.hole > 0 ? ", " + G.bites.length + (G.bites.length === 1 ? " NPTH hole" : " NPTH holes") + " " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
       ...(G.mixed ? ["  V-score (lines on Mechanical 2 / GM2): " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
       "Board spacing: " + (G.spacingX === G.spacingY ? G.spacingX + " mm" : G.spacingX + " mm between columns, " + G.spacingY + " mm between rows") +
         (P.alternate ? "; every other " + (P.alternate === "both" ? "cell" : P.alternate === "rows" ? "row" : "column") + " turned 180 deg" : ""),
@@ -1671,7 +1671,7 @@ globalThis.WafflePanel = (() => {
     L.push("Board size:          " + f.size[0] + " x " + f.size[1] + " mm");
     if (panel) {
       const G = layout(project, panel, model.defs, options), P = G.params;
-      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and " + tabText(P) : !G.routed ? "V-score" : tabText(P)) +
+      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + (G.instances.length === 1 ? " board" : " boards") + "), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and " + tabText(P) : !G.routed ? "V-score" : tabText(P)) +
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
       if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + (P.tabs.hole > 0 ? " (tabs with mouse bites)" : " (tabs without holes)"));
       if (flex) L.push(...boardProblems(project, G, options).warnings.filter(w => w.code.startsWith("flex-")).map(w => "Note:                " + w.message));
@@ -1680,11 +1680,11 @@ globalThis.WafflePanel = (() => {
     else L.push("Thickness:           " + (f.thickness ? f.thickness + " mm (stack-up)" : "1.6 mm assumed (no stored stack-up)"));
     L.push("Outer copper:        " + (f.outerCopperOz ? f.outerCopperOz + " oz (stack-up)" : "1 oz assumed (no stored stack-up)"));
     L.push("Min track:           " + mm(f.minTrack));
-    L.push("Min space:           " + mm(f.minSpace) + " (copper of different nets: pads, tracks, vias, regions and pours)" + (f.touching ? "; " + f.touching + " pair(s) of different nets touch: run DRC" : ""));
+    L.push("Min space:           " + mm(f.minSpace) + " (copper of different nets: pads, tracks, vias, regions and pours)" + (f.touching ? "; " + f.touching + (f.touching === 1 ? " pair of different nets touches" : " pairs of different nets touch") + ": run DRC" : ""));
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
-    L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + " plated holes on the board edge)" : "no"));
+    L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + (f.castellated === 1 ? " plated hole" : " plated holes") + " on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));
-    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + " placements" : "none"));
+    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") : "none"));
     const compare = prof => {
       const issues = [];
       if (f.minTrack != null && f.minTrack < prof.track - 1e-6) issues.push("min track below " + prof.track + " mm");

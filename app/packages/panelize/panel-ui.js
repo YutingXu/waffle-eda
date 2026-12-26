@@ -333,7 +333,7 @@ globalThis.WafflePanelUI = (() => {
   // ------------------------------------------------------------------ live preview (SVG)
   function preview(G, onPick, doc = document) {
     const pad = Math.max(G.W, G.H) * .03 + 1, s = svg("svg", {viewBox: [-pad, -pad, r4(G.W + 2 * pad), r4(G.H + 2 * pad)].join(" "), class: "panel-preview", role: "img",
-      "aria-label": "Panel preview: " + size(G.W, G.H) + ", " + G.instances.length + " boards"}, doc);
+      "aria-label": "Panel preview: " + size(G.W, G.H) + ", " + WaffleI18n.plural(G.instances.length, "board")}, doc);
     const path = loops => loops.map(l => "M" + l.map(q => r4(q[0]) + " " + r4(q[1])).join("L") + "Z").join("");
     s.append(svg("path", {d: path([...G.profile.outer, ...G.profile.holes]), class: "pv-profile", "fill-rule": "evenodd"}, doc));
     for (const r of G.rails) s.append(svg("rect", {x: r.rect[0], y: r.rect[1], width: r4(r.rect[2] - r.rect[0]), height: r4(r.rect[3] - r.rect[1]), class: "pv-rail"}, doc));
@@ -473,7 +473,7 @@ globalThis.WafflePanelUI = (() => {
           try {
             const f = PN().fitArray(host.project(), cur(), [+fitW.value, +fitH.value]);
             if (!f.count) { statusText.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
-            set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + " boards fit (" + size(...f.size) + ").");
+            set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + (f.rows * f.cols === 1 ? " board fits (" : " boards fit (") + size(...f.size) + ").");
           } catch (e) { statusText.textContent = e.message; }
         }});
         const arr = section("Array", row("Board", board), row("Rows", rowsBox), row("Columns", colsBox), row("Column gap", sxBox), row("Row gap", syBox),
@@ -556,7 +556,7 @@ globalThis.WafflePanelUI = (() => {
         footStart.append(exportMenuBtn, K.button("New panel", {run: () => open(host, {create: true})}), status);
         const actions = pel("div", null, "ui-split-foot-end");
         actions.append(K.button("Export fab ZIP…", {variant: "primary", run: async () => {
-          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + r.warnings.length + " note(s) in the readme."; }
+          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + WaffleI18n.plural(r.warnings.length, "note") + " in the readme."; }
           catch (e) { statusText.textContent = e.message; }
         }}));
         footFrag.append(footStart, actions);
@@ -589,7 +589,7 @@ globalThis.WafflePanelUI = (() => {
           try {
             const r = checkOf(host.project(), dd);
             const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
-            sizeText = " · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " + (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs · " + r.bites + " mouse bites");
+            sizeText = " · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " + (q.separation === "vscore" ? WaffleI18n.plural(r.vlines, "V-score line") : WaffleI18n.plural(r.tabs, "tab") + " · " + WaffleI18n.plural(r.bites, "mouse bite"));
             cadDim.textContent = size(...r.size) + sizeText;
             statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
             statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
@@ -711,8 +711,8 @@ globalThis.WafflePanelUI = (() => {
       line("Boards", r.boards + " (" + (names.join(", ") || "none") + ", linked)");
       line("Array", P.rows + " × " + P.cols + (P.alternate ? ", alternating" : ""));
       line("Size", size(...r.size));
-      line("Separation", P.separation === "vscore" ? "V-score, " + r.vlines + " lines" : "Mouse bites, " + r.tabs + " tabs");
-      line("Check", e ? e + " errors, " + w + " warnings" : w ? w + " warnings" : "ready for fab (approximate)");
+      line("Separation", P.separation === "vscore" ? "V-score, " + WaffleI18n.plural(r.vlines, "line") : "Mouse bites, " + WaffleI18n.plural(r.tabs, "tab"));
+      line("Check", e ? WaffleI18n.plural(e, "error") + ", " + WaffleI18n.plural(w, "warning") : w ? WaffleI18n.plural(w, "warning") : "ready for fab (approximate)");
     } catch (e) { node.append(el("p", e.message)); }
     if (state.sel) node.append(...cellEditor(doc, () => refreshInspector()));
     const G = layoutOf(doc), tab = state.tab && G?.tabs.find(t => t.key === state.tab.key && t.t === state.tab.t);

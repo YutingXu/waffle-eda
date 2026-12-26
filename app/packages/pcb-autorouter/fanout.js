@@ -664,7 +664,7 @@ globalThis.WaffleFanout = (() => {
       try {
         last = {result: compute(), revision: ctx.revision?.()};
         const r = last.result.report;
-        out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + " microvias)" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
+        out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + (r.microvias === 1 ? " microvia" : " microvias") + ")" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
         if (PV()) { PV().show(ctx.doc, last.result); dlg.classList.add("ar-reviewing"); }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
       return false;
@@ -685,7 +685,7 @@ globalThis.WaffleFanout = (() => {
           const line = el("div", null, "ar-line");
           line.append(el("strong", c.ref), el("span", " " + c.kind.toUpperCase() + " · pitch " + (Number.isFinite(c.pitch) ? Waffle.units.readout(c.pitch, ctx.project?.units) : "–") + " · " + c.fanned + " fanned" + (c.topEscape ? " · " + c.topEscape + " escape on " + "Top" : "") + (c.note ? " · " + c.note : "")));
           out.append(line);
-          if (c.escape) for (const ring of c.escape.rings) out.append(el("div", "Ring " + ring.ring + ": " + ring.balls + " balls → " + ring.layer + (ring.via ? " (via)" : " (no via)"), "ar-sub"));
+          if (c.escape) for (const ring of c.escape.rings) out.append(el("div", "Ring " + ring.ring + ": " + ring.balls + (ring.balls === 1 ? " ball" : " balls") + " → " + ring.layer + (ring.via ? " (via)" : " (no via)"), "ar-sub"));
         }
         const skipped = r.skipped.filter(s => !/Already connected|no other connections/.test(s.reason));
         for (const s of skipped.slice(0, 200)) {
@@ -697,7 +697,7 @@ globalThis.WaffleFanout = (() => {
         if (result.add.length) {
           const {doc} = ctx;
           Waffle.editOrThrow(ctx, () => { for (const item of result.add) doc.items.push(item); }, undefined, [{doc, items: result.add}]);
-          ctx.info?.("Fanout added " + r.vias + " vias.");
+          ctx.info?.("Fanout added " + r.vias + (r.vias === 1 ? " via" : " vias") + ".");
         }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
       return false;

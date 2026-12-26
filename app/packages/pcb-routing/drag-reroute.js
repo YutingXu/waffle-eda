@@ -598,7 +598,7 @@ globalThis.WaffleDragReroute = (() => {
       if (shoves.size) parts.push(shoves.size + " shoved");
       if (bad) parts.push(bad + " with violations");
       if (stopped) parts.push(stopped + " " + C.STOPPED + ": this machine is too slow for them");
-      if (uncoupled) parts.push(uncoupled + " pair nets uncoupled");
+      if (uncoupled) parts.push(uncoupled + (uncoupled === 1 ? " pair net" : " pair nets") + " uncoupled");
       parts.push(...left);
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
         statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped at the time limit" : "Violation",
@@ -880,7 +880,7 @@ globalThis.WaffleDragReroute = (() => {
       ctx.fillText((l.approx ? "≈" : "") + (v >= 0 ? "+" : "−") + Waffle.units.readout(Math.abs(v), WaffleNavHost.units(), 2), x + Wd - 6, yy + (H - 2) / 2);
       ctx.textAlign = "left";
     });
-    if (rows.length > shown.length) { ctx.globalAlpha = .8; ctx.fillStyle = T.ink; ctx.fillText("+" + (rows.length - shown.length) + " more matched nets", x + 4, y + shown.length * H + 6); }
+    if (rows.length > shown.length) { ctx.globalAlpha = .8; ctx.fillStyle = T.ink; ctx.fillText("+" + WaffleI18n.plural(rows.length - shown.length, "more matched net"), x + 4, y + shown.length * H + 6); }
     ctx.restore();
     for (const k of anim.keys()) if (!keep.has(k)) anim.delete(k);
     if (busy && env.redraw) env.redraw();

@@ -258,7 +258,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       try { spec = C.normalise(spec); def = GP().make(spec, host.project()); }
       catch (e) { def = null; d.update({status: statusOf(e.message, true)}); return; }
       const fp = def.footprint, n = def.symbol.pins.length;
-      const notes = [fp.name + " · " + n + " pin" + (n === 1 ? "" : "s") + " · " + fp.pads.length + " pads · " + (fp.height > .1 ? fp.height + " mm tall" : "board edge") + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " parts" : "")];
+      const notes = [fp.name + " · " + n + " pin" + (n === 1 ? "" : "s") + " · " + WaffleI18n.plural(fp.pads.length, "pad") + " · " + (fp.height > .1 ? fp.height + " mm tall" : "board edge") + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " parts" : "")];
       let tone;
       if (editing) {
         const loss = GP().losses(host.project(), o.part, def);
@@ -309,7 +309,7 @@ globalThis.WaffleGenericPartsUI = (() => {
         const touched = GP().touching(host.project(), o.part);
         try { if (host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)) === false) return false; } catch (e) { return fail(dialog, e); }
         host.select([o.part.id], o.part.id);
-        host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
+        host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + WaffleI18n.plural(r.rewired, "wire end") + " followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
         return;
       }
       remember({connector: spec});
@@ -432,7 +432,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     ensureCss();
     const DS = globalThis.WaffleDynamicSymbol, def = host.project().library.find(x => x.id === part.def);
     const n = def.dynamic.pins.length, libs = L().sourceStore?.list?.() || [];
-    const name = K().field({value: def.name === "Dynamic Connector" ? "Connector " + n + " pins" : def.name, label: "Name"});
+    const name = K().field({value: def.name === "Dynamic Connector" ? "Connector " + n + (n === 1 ? " pin" : " pins") : def.name, label: "Name"});
     const save = K().checkbox("Also save it to a library"), saving = save.querySelector("input");
     const which = select([...libs.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], libs[0]?.id || "@new", "Library");
     const libName = K().field({value: "My parts", label: "Library name"});

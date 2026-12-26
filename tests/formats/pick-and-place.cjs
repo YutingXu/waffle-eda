@@ -471,7 +471,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   // An Output Job run on this thread and the order notes count the same placed rows as the file.
   const job = J.run(proj, {name: "Scope", folder: "", outputs: [{kind: "pnp", id: "p", folder: "", options: {style: "jlc", name: "CPL.csv"}}]}, {date: DATE});
   assert.equal(job.report.outputs[0].summary, "1 placement");
-  assert.match(WafflePanel.orderNotes(proj, doc.id, {date: DATE}).text, /Assembly sides: +top, 1 placements/);
+  assert.match(WafflePanel.orderNotes(proj, doc.id, {date: DATE}).text, /Assembly sides: +top, 1 placement/);
   const panelDoc = WafflePanel.create(proj, {board: doc.id, rows: 1, cols: 2, spacing: 2});
   proj.documents.push(panelDoc);
   const panelPnp = WafflePanel.build(proj, panelDoc, {date: DATE, pnpStyle: "jlc"}).files.find(f => f.kind === "pnp");
