@@ -214,10 +214,12 @@ test("a moved obstacle invalidates the preview with the same net and endpoints",
   }
 });
 
-test("workers require routing intent and cancel when it is lost", async () => {
-  const {d, defs} = board();
-  const h = fakeHost(d, defs, wiresOf(d)), workers = [];
-  let efficient = false;
+test("one worker serves every connection the pointer passes; it stops only when a search it left does not end", async () => {
+  const {d, defs} = board(), {items, ...board0} = d; // a later message leaves the board out: the worker keeps it
+  // The connection is crossed at any point of it; three more run beside it.
+  const beside = [4, 8, 22].map((y, i) => ({net: "N" + i, from: [5, y], to: [35, y]}));
+  const h = fakeHost(d, defs, () => [...wiresOf(d)(), ...beside]), workers = [];
+  let efficient = false, loading = true;
   const priorWorker = globalThis.Worker;
   const recording = WaffleDiagnostics.startPerformance();
   globalThis.WaffleNavHost = h;
@@ -225,8 +227,12 @@ test("workers require routing intent and cancel when it is lost", async () => {
   globalThis.Worker = class {
     constructor() { workers.push(this); }
     postMessage(message) {
-      if (message.type === "ping") this.onmessage({data: {type: "ready"}});
+      if (message.type === "ping") { if (!loading) this.ready(); }
       else this.suggestion = message;
+    }
+    ready() { this.onmessage({data: {type: "ready"}}); }
+    answer(msg = this.suggestion) {
+      this.onmessage({data: {type: "result", id: msg.id, result: E.suggest({...board0, items: msg.items}, defs, msg.query, msg.options)}});
     }
     terminate() { this.stopped = true; }
   };
@@ -239,30 +245,51 @@ test("workers require routing intent and cancel when it is lost", async () => {
     await sleep(25);
     assert.equal(workers.length, 0, "Efficiency skips an unstarted hover prediction");
     efficient = false;
-    RS.probe([12, 15]);
-    await until(() => workers[0]?.suggestion);
-    RS.probe(null);
-    assert.ok(workers[0].stopped, "leaving the wire cancels the active search");
-    const msg = workers[0].suggestion, late = E.suggest({...msg.board, items: msg.items}, defs, msg.query, msg.options);
-    workers[0].onmessage({data: {type: "result", id: msg.id, result: late}});
-    assert.equal(RS.visible(), false, "a result from the cancelled worker cannot paint");
+    const sent = y => until(() => workers.at(-1)?.suggestion?.query.from[1] === y);
     const counts = operation => WaffleDiagnostics.performanceSnapshot().rows
       .find(row => row.component === "routing" && row.operation === operation).counts;
+    // A worker that is still loading its scripts when the pointer moves on is waited for, however long that takes.
+    RS.probe([12, 15]); await sent(15);
+    RS.probe(null); await sleep(150);
+    assert.ok(!workers[0].stopped, "leaving the wire keeps the starting worker");
+    loading = false; workers[0].ready();
+    workers[0].answer();
+    assert.equal(RS.visible(), false, "the answer to a search the pointer left cannot paint");
     assert.equal(counts("compute").cancelled, 1);
     assert.equal(counts("compute").ready, 0, "the late reply is ignored by the recorder as well");
+    // Along the other connections, some left before their answer and some after it.
+    for (const [y, stay] of [[4, false], [8, true], [22, false], [15, true], [4, true]]) {
+      RS.probe([12, y]); await sent(y);
+      const left = workers[0].suggestion;
+      if (stay) { workers[0].answer(); assert.ok(RS.visible(), "the connection the pointer stays on gets its suggestion"); }
+      RS.probe(null);
+      if (!stay) { workers[0].answer(left); assert.equal(RS.visible(), false, "a search that was left paints nothing"); }
+    }
+    await sleep(150);
+    assert.deepEqual([workers.length, workers[0].stopped], [1, undefined], "one worker answered them all");
+    // A search that does not end: the one waiting behind it goes to a new worker.
+    RS.probe([12, 8]); await sent(8);
+    RS.probe([12, 15]); await sent(15);
+    assert.ok(!workers[0].stopped, "a left search has the time of a search to end");
+    await until(() => workers.length === 2 && workers[1].suggestion);
+    assert.ok(workers[0].stopped, "then its worker is stopped");
+    workers[1].answer();
+    assert.ok(RS.visible(), "and the newer search is answered");
+    RS.probe([12, 4]); await sent(4); RS.probe(null);
+    await until(() => workers[1].stopped);
+    assert.equal(workers.length, 2, "with nothing waiting, no worker replaces it");
     efficient = true;
     h.routeSessionNow = () => ({anchor: () => ({point: [5, 15], layer: "Top", anchors: 0, width: 0.3}), state: {net: "SIG"}});
     RS.probe(null);
     await sleep(30);
-    assert.equal(workers.length,1,"an active route starts no speculative worker in Efficiency");
+    assert.equal(workers.length,2,"an active route starts no speculative worker in Efficiency");
     efficient=false; RS.probe(null);
-    await until(() => workers[1]?.suggestion);
-    assert.equal(workers[1].suggestion.query.net,"SIG","a live route recomputes when normal power resumes");
-    const active = workers[1].suggestion;
-    workers[1].onmessage({data: {type: "result", id: active.id, result: E.suggest({...active.board, items: active.items}, defs, active.query, active.options)}});
-    assert.equal(counts("compute").completed, 1);
-    assert.equal(counts("compute").ready, 1);
-    assert.equal(counts("publish").completed, 1);
+    await until(() => workers[2]?.suggestion);
+    assert.equal(workers[2].suggestion.query.net,"SIG","a live route recomputes when normal power resumes");
+    const done = operation => { const c = counts(operation); return [c.completed, c.ready]; }, before = done("compute");
+    workers[2].answer();
+    assert.deepEqual(done("compute"), before.map(n => n + 1));
+    assert.equal(counts("publish").completed, before[0] + 1);
   } finally {
     h.routeSessionNow = null; RS.probe(null); RS.stopWorker(); RS._state.installed = false;
     delete globalThis.WaffleNavHost; delete globalThis.WafflePower;
