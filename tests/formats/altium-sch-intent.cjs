@@ -345,6 +345,18 @@ function recorder() {
   assert.deepEqual([res, older].map(d => [d.sourceSheetVersion, d.items.find(i => i.kind === "harnessconnector").side]), [[1, "left"], [undefined, "right"]], "a connector without a side is on the left");
   assert.equal(nativeRoundTrip(sheetProject({documents:[res], library:[]})).documents[0].sourceSheetVersion, 1, "the version is saved");
 
+  // Waffle once wrote that fraction ten times too small, on entries with a mark that no entry of Altium has.
+  const scale = more => WaffleSCH.read("W.SchDoc", null, ascii(r => {
+    const s = r({RECORD:15, "LOCATION.X":300, "LOCATION.Y":600, XSIZE:100, YSIZE:100}), entry = {SIDE:0, DISTANCEFROMTOP:2, DISTANCEFROMTOP_FRAC1:50000, NAME:"E", ...more};
+    r({RECORD:16, OWNERINDEX:s, ...entry}); r({...connector, "LOCATION.Y":300}); r({RECORD:216, OWNERINDEX:s + 2, ...entry});
+  })).documents[0].items.map(i => Math.round(i.entries[0].offset * 1e6) / 1e6);
+  assert.deepEqual(scale({ISNOTACCESIBLE:"T"}), [6.35, 6.35], "an entry from an earlier version of Waffle");
+  for (const more of [{}, {TEXTSTYLE:"Full"}, {ISNOTACCESIBLE:"T", TEXTSTYLE:"Full"}]) assert.deepEqual(scale(more), [5.207, 5.207]);
+
+  // Each count of points is checked by itself.
+  for (const [a, b] of [[-2e7, 2e7], [-1e300, 1e300], [2, 9e5], [9e5, 0]])
+    assert.throws(() => WaffleSCH.read("C.SchDoc", null, ascii(r => r({RECORD:27, LOCATIONCOUNT:a, EXTRALOCATIONCOUNT:b, X1:1, Y1:1, X2:9, Y2:1}))), /Invalid schematic point count/);
+
   // Binary files keep harnesses in a stream of their own, which counts its owner indexes from its own start.
   const main = [{RECORD:31}, {RECORD:25, TEXT:"N", "LOCATION.X":1, "LOCATION.Y":1}];
   const extra = [connector, {RECORD:216, OWNERINDEXADDITIONALLIST:"T", SIDE:1, DISTANCEFROMTOP:1, NAME:"SDA"}, {RECORD:217, OWNERINDEXADDITIONALLIST:"T", TEXT:"I2C"},
@@ -353,18 +365,22 @@ function recorder() {
   const hc = binary.items.find(i => i.kind === "harnessconnector");
   assert.deepEqual([hc.harnessType, hc.entries.map(e => e.name), hc.schSource.record, binary.items.filter(i => i.kind === "signalharness").length, binary.sourceSheetVersion], ["I2C", ["SDA"], 2, 1, 1]);
   assert.equal(WaffleSCH.read("B.SchDoc", streams, null, {legacySheet:true}).documents[0].items.length, 1, "an older import is read again without it");
+  const stray = WaffleSCH.read("B.SchDoc", new Map([["fileheader", stream([main[0], {RECORD:15, "LOCATION.X":1, "LOCATION.Y":90, XSIZE:9, YSIZE:9}])], ["additional", stream([{RECORD:16, OWNERINDEX:-1, OWNERINDEXADDITIONALLIST:"T", NAME:"X"}])]]), null);
+  assert.deepEqual(stray.documents[0].items[0].entries, [], "a negative owner index does not lead into the other stream");
   const damaged = WaffleSCH.read("B.SchDoc", new Map([["fileheader", stream(main)], ["additional", Buffer.from([255, 255, 255, 0, 1])]]), null);
   assert.equal(damaged.documents[0].items.length, 1);
   assert.match(damaged.notes.join(" "), /damaged and were left out/);
 
   // A port joins what its far end is on: a sheet entry, a bus or a harness connector.
-  const ends = WaffleSCH.read("P.SchDoc", null, ascii(r => {
+  const ported = WaffleSCH.read("P.SchDoc", null, ascii(r => {
     const s = r({RECORD:15, "LOCATION.X":300, "LOCATION.Y":600, XSIZE:100, YSIZE:100}); r({RECORD:16, OWNERINDEX:s, SIDE:0, DISTANCEFROMTOP:2, NAME:"E"});
     port(r, "E", 250, 580, 50);
     r({RECORD:26, LOCATIONCOUNT:2, X1:100, Y1:300, X2:100, Y2:200}); port(r, "D[0..3]", 50, 250, 50);
     r({...connector, "LOCATION.Y":900}); port(r, "H", 50, 870, 50);
-    wire(r, [100, 100], [200, 100]); port(r, "W", 200, 100, 50);
-  })).documents[0].items.filter(i => i.kind === "netlabel");
+    // A net label alone at the far end is not joined.
+    wire(r, [100, 100], [200, 100]); port(r, "W", 200, 100, 50); r({RECORD:25, TEXT:"X", "LOCATION.X":250, "LOCATION.Y":100});
+  })).documents[0].items, ends = ported.filter(i => i.kind === "netlabel" && i.text !== "X");
+  assert.equal(ported.filter(i => i.kind === "wire").length, 1);
   assert.deepEqual(ends.map(i => [i.text, Math.round(i.x / .254)]), [["E", 300], ["D[0..3]", 100], ["H", 100], ["W", 200]]);
 
   // Letter case does not tell Altium's nets apart, and a symbol may name its file without an extension.
@@ -380,6 +396,22 @@ function recorder() {
   assert.equal(got.R2, "nRST"); assert.equal(got.R3, "nRST");
   assert.ok(got.R1 && got.R1 === got.R4, "the sheet entry meets the port of the child sheet");
   assert.match(spelled.notes.join(" "), /nRST, NRST → nRST/);
+
+  // A hidden pin takes the spelling of the project's board too. Two spellings that are two nets on the board stay apart.
+  const cased = (spellings, pins, boardNets) => {
+    const read = WaffleSCH.read("K.SchDoc", null, ascii(r => {
+      spellings.forEach((name, k) => { const y = 100 * (k + 1); wire(r, [100, y], [150, y]); pin(r, "R" + k, 100, y); r({RECORD:25, TEXT:name, "LOCATION.X":150, "LOCATION.Y":y}); });
+      pins.forEach((name, k) => pin(r, "U" + k, 400 + 100 * k, 700, {NAME:name, ELECTRICAL:7, PINCONGLOMERATE:4}));
+    })), p = A.project("Case"); p.documents = read.documents; p.library = read.library;
+    if (boardNets) p.documents.push({...A.sheet("pcb", "B"), sourceName:"B.PcbDoc", items:boardNets.map((net, k) => ({id:"t" + k, kind:"track", net, layer:"Top", width:.2, points:[[0, k], [1, k]]}))});
+    const notes = WaffleImportLink.reconcile(p, p.documents).notes.join(" ");
+    return [Object.values(nets({...p, documents:p.documents.slice(0, 1)})).join(), notes];
+  };
+  assert.equal(cased(["Rx", "RX"], [], ["Rx"])[0], "Rx,Rx");
+  const [separate, why] = cased(["Rx", "RX"], [], ["Rx", "RX"]);
+  assert.equal(separate, "Rx,RX"); assert.match(why, /stay apart, .* · Rx, RX\./);
+  assert.equal(cased(["Vcc", "VCC"], ["VCC", "Vcc"])[0], "VCC,VCC,VCC,VCC");
+  assert.equal(cased(["Vcc", "Vcc"], ["VCC"], ["Vcc"])[0], "Vcc,Vcc,Vcc", "the board's net keeps its name");
 
   // Points past the fiftieth, and the record that repeats them for older versions.
   const track = Array.from({length:60}, (_, k) => [100 + 10 * k, 100 + (k & 1) * 10]), rest = track.slice(49);
@@ -400,6 +432,18 @@ function recorder() {
   const joined = A.connectivity(gap.documents[0], new Map(gap.library.map(d => [d.id, d])));
   assert.deepEqual(gap.documents[0].items.filter(i => i.kind === "wire").map(i => i.points.length), [2, 3, 2, 2, 2, 2, 2]);
   assert.equal(joined.nets.filter(n => n.pins === 1 && n.wires === 2).length, 1);
+  // Whatever can connect is another net: a port at either end, a power port, a sheet entry, a harness entry.
+  for (const [what, put] of Object.entries({
+    "port": r => port(r, "A", 200, 100, 50), "far end of a port": r => port(r, "A", 150, 100, 50), "power port": r => r({RECORD:17, TEXT:"VCC", "LOCATION.X":200, "LOCATION.Y":100}),
+    "sheet entry": r => r({RECORD:16, OWNERINDEX:r({RECORD:15, "LOCATION.X":200, "LOCATION.Y":120, XSIZE:50, YSIZE:50}), SIDE:0, DISTANCEFROMTOP:2, NAME:"E"}),
+    "harness entry": r => r({RECORD:216, OWNERINDEX:r({...connector, HARNESSCONNECTORSIDE:1, "LOCATION.X":200, "LOCATION.Y":120}), SIDE:0, DISTANCEFROMTOP:2, NAME:"SDA"})
+  })) {
+    const read = WaffleSCH.read("T.SchDoc", null, ascii(r => {
+      pin(r, "R1", 200, 100); put(r); r({RECORD:27, LOCATIONCOUNT:2, X1:260, Y1:50, X2:200, Y2:100, Y2_FRAC:7000}); r({RECORD:25, TEXT:"B", "LOCATION.X":260, "LOCATION.Y":50});
+    }));
+    assert.equal(read.documents[0].items.find(i => i.kind === "wire").points.length, 2, what);
+    assert.doesNotMatch(read.notes.join(" "), /extended to it/, what);
+  }
   assert.match(gap.notes.join(" "), /1 wire end up to 0\.8 mil from a pin was extended to it/);
 
   // What is not kept is said, and a mode count from a damaged file is bounded.

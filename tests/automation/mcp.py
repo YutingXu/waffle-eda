@@ -149,7 +149,7 @@ class MCPTests(Client, unittest.TestCase):
 
     def test_nets_are_read_with_signal_harnesses(self):
         # Without WaffleSchHarness the nets of a signal harness split in silence, so whatever compiles nets loads it.
-        for name in ("hierarchy", "erc", "drc", "eco", "netlist", "bom", "board-runner", "import-link"):
+        for name in ("hierarchy", "erc", "drc", "eco", "netlist", "bom", "board-runner", "import-link", "source-copy"):
             with self.subTest(module=name):
                 self.assertIn("sch-harness", [module for module, _ in resolve((name,))])
 

@@ -1333,6 +1333,13 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.ok(close(left.find(i => i.kind === "netlabel").x, 250 * .254) && !left.some(i => i.schSource.role === "portBridge"));
   const apart = file([wire([100, 100], [200, 100]), {RECORD: 18, STYLE: 3, ...at(200, 100), WIDTH: 50, HEIGHT: 10, NAME: "P"}, wire([260, 100], [300, 100])]);
   assert.throws(() => copy(moveWire(apart, 3, -10, 0), apart), /change the nets/);
+  // The port's own net counts, and every name of a net: a sheet that is not open can meet either.
+  const P = {RECORD: 18, STYLE: 3, ...at(200, 100), WIDTH: 50, HEIGHT: 10, NAME: "P"};
+  const free = file([label("Y", 280, 100), P, wire([260, 100], [300, 100])]), swapped = file([wire([100, 100], [200, 100]), label("X", 150, 100), P, wire([260, 100], [300, 100]), label("Y", 280, 100)]);
+  const shift = (p, record, dx, dy) => { const i = p.documents[0].items.find(i => i.schSource.record === record); if (i.points) i.points = i.points.map(([x, y]) => [x + dx * .254, y - dy * .254]); else { i.x += dx * .254; i.y -= dy * .254; } };
+  const both = (bytes, ...moves) => { const p = readSch("Port.SchDoc", bytes); for (const m of moves) shift(p, ...m); return p; };
+  assert.throws(() => copy(both(free, [3, -10, 0], [1, -10, 0]), free), /change the nets/);
+  assert.throws(() => copy(both(swapped, [1, 0, 50], [2, 0, 50], [4, -10, 0], [5, -10, 0]), swapped), /change the nets/);
 
   // One spelling in Waffle, the file's own in the copy.
   const cased = file([label("NRST", 10, 10), label("nRST", 20, 20), label("CLK", 30, 30)]), project = readSch("Case.SchDoc", cased);
@@ -1344,6 +1351,26 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.deepEqual(names(readSch("Copy.SchDoc", copy(project, cased).bytes)), ["NRST", "nRST", "CLOCK"]);
   project.documents[0].items[1].text = "RESET";
   assert.deepEqual(names(readSch("Copy.SchDoc", copy(project, cased).bytes)), ["NRST", "RESET", "CLOCK"]);
+  // Nets are compared with the names as the project spells them.
+  const freed = file([label("NRST", 10, 10), label("nRST", 150, 250), wire([100, 100], [200, 100]), P, wire([250, 100], [300, 100]), wire([100, 250], [200, 250])]), respelled = readSch("Free.SchDoc", freed);
+  WaffleImportLink.reconcile(respelled, respelled.documents);
+  shift(respelled, 3, 0, 50);
+  assert.deepEqual(names(readSch("Copy.SchDoc", copy(respelled, freed).bytes)).filter(Boolean), ["NRST", "nRST", "P"]);
+
+  // A hidden pin that took another spelling, and a symbol linked to its child sheet, are no edits.
+  for (const child of ["Child", "Child.SchDoc"]) {
+    const parent = file([label("Vcc", 10, 10), {RECORD: 1, LIBREFERENCE: "U", ...at(100, 700), CURRENTPARTID: 1, PARTCOUNT: 2},
+      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: "1", NAME: "VCC", ...at(100, 700), PINLENGTH: 0, ELECTRICAL: 7, PINCONGLOMERATE: 4}, {RECORD: 34, OWNERINDEX: 2, NAME: "Designator", TEXT: "U1", ...at(100, 700)},
+      {RECORD: 15, ...at(300, 600), XSIZE: 100, YSIZE: 100}, {RECORD: 33, OWNERINDEX: 5, TEXT: child}]);
+    const p = readSch("Parent.SchDoc", parent), other = readSch("Child.SchDoc", file([label("N", 10, 10)]));
+    p.documents.push(...other.documents, {...Waffle.sheet("pcb", "B"), sourceName: "B.PcbDoc", items: [{id: "t", kind: "track", net: "Vcc", layer: "Top", width: .2, points: [[0, 0], [1, 0]]}]});
+    WaffleImportLink.reconcile(p, p.documents);
+    const symbol = p.documents[0].items.find(i => i.kind === "sheetsymbol");
+    assert.equal(symbol.sheet, p.documents[1].id);
+    assert.equal(p.library.find(d => d.symbol).symbol.pins[0].connectTo, "Vcc");
+    assert.deepEqual(Buffer.from(copy(p, parent).bytes), Buffer.from(parent), child);
+    symbol.sheet = "another"; assert.throws(() => copy(p, parent), /Sheet symbol/);
+  }
   console.log("PASS Altium sheets with harnesses, long wires, ports and mixed letter case copy, and older imports are read as they were");
 }
 

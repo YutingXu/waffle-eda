@@ -138,6 +138,8 @@ globalThis.WaffleSchPatch = (() => {
   function longWire(records,index){
     const first=records[index].raw("IgnoreOnLoad")==="T"&&index?index-1:index,[wire,rest]=records.slice(first,first+2);
     if(wire.flags||wire.raw("RECORD")!=="27"||!wire.integer("ExtraLocationCount"))return null;
+    const count=wire.integer("LocationCount"),extra=wire.integer("ExtraLocationCount");
+    if(count<1||extra<1||count+extra>wire.index.size)throw Error("The number of points of a long wire is damaged. Edit this wire in Altium.");
     if(!rest||rest.flags||rest.raw("IgnoreOnLoad")!=="T"||rest.raw("UniqueID")!==wire.raw("UniqueID"))throw Error("The second record of a long wire is missing. Edit this wire in Altium.");
     return {wire,rest,whole:index===first};
   }
@@ -673,5 +675,76 @@ globalThis.WaffleSchPatch = (() => {
     }
     return {appended,renamed:del.renamed,records:touched,replacements:touched.length?new Map([["fileheader",join(frames,parts)]]):new Map(),changes};
   }
-  return {plan};
+  // An item of the source with its net names spelled as the rest of the project spells them (import-link.js joinSpellings).
+  function respelled(original,saved) {
+    const spelling=saved.schSource.spelling,shown=(name,now)=>name!==now&&Object.hasOwn(spelling,name)?spelling[name]:name;
+    return {...original,...(typeof original.text==="string"?{text:shown(original.text,saved.text)}:{}),
+      ...(Array.isArray(original.entries)?{entries:original.entries.map((e,n)=>({...e,name:shown(e.name,saved.entries?.[n]?.name)}))}:{})};
+  }
+  // The sheet with what its records cannot say taken back to what they do say. source: the item as the file has it.
+  function asRecorded(doc,source,project,diagnostics) {
+    return {...doc,items:doc.items.map(i=>{
+      // The import linked each sheet symbol to the sheet that its file name opens; the record has the file name only.
+      if(i.kind==="sheetsymbol")return i.sheet && project && WaffleImportLink.opensChild(project,i)?{...i,sheet:""}:i;
+      // A direction edit can promote an older painted net label. Project only this
+      // field back to its verified source representation; compare all other fields.
+      const raw=Waffle.isOffsheet(i) && source(i);
+      if(!raw || !Waffle.isOffsheet(raw))return i;
+      const {io,...copy}=i;
+      if(io!=null && io!=="unspecified")diagnostics.push("Off-sheet connector "+i.text+" ("+i.id+") lost its "+io+" direction in the Altium copy.");
+      return {...copy,kind:raw.kind};
+    })};
+  }
+  // The net of a hidden pin in another letter case is the same net in Altium (import-link.js joinSpellings).
+  function sourceSymbol(symbol) {
+    if(!symbol?.pins?.some(p=>p.connectTo))return symbol;
+    return {...symbol,pins:symbol.pins.map(p=>{
+      if(!p.connectTo||!p.hidden)return p;
+      const {connectTo,...own}=p,net=Waffle.implicitPowerNet(p).toUpperCase();
+      return net===Waffle.implicitPowerNet(own).toUpperCase()?own:{...own,connectTo:net};
+    })};
+  }
+  // The reader works some values out of the sheet around an item (sch-import.js): the end at which a port is met,
+  // the wire that joins its two ends, and the last bit of a wire to a pin. An edit nearby changes them, so items
+  // are compared by what their own record says, and the nets once more when such a value did change.
+  const portBridge = i => i.schSource?.role === "portBridge";
+  function ownRecord(i) {
+    const offset = i.schSource?.role === "portLabel" && i.schPaint?.offset;
+    if (offset) return {...i, x: i.x + offset[0], y: i.y + offset[1], schPaint: {...i.schPaint, offset: [0, 0]}};
+    if (i.kind !== "wire" || !(i.points?.length > 2)) return i;
+    const short = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= WaffleSCH.PIN_REACH + tick;
+    let points = i.points;
+    if (short(points[0], points[1])) points = points.slice(1);
+    if (points.length > 2 && short(points.at(-1), points.at(-2))) points = points.slice(0, -1);
+    return points === i.points ? i : {...i, points};
+  }
+  // What is connected on a sheet, in an order and with keys that do not depend on ids: for each net, bus and signal
+  // harness its pins, ports, labels, entries and wires, and every name it has, as another sheet can meet any of them.
+  function connections(doc, defs) {
+    const SO = globalThis.WaffleSchObjects, SH = globalThis.WaffleSchHarness;
+    if (!SH && doc.items.some(i => i.kind === "harnessconnector" || i.kind === "signalharness" || i.harnessType)) throw Error("The signal harness module is not loaded.");
+    const nodes = [], keys = new Map(), nets = new Map(), point = p => p.map(tickOf).join(), at = i => point([i.x, i.y]), net = root => nets.get(root) || nets.set(root, []).get(root);
+    const tag = i => i.kind + " " + i.text + "@" + at(ownRecord(i)), entry = (i, e) => i.kind + "@" + at(i) + "/" + e.name + "@" + point(SO.entryPoint(i, e));
+    const line = i => i.kind + "@" + ownRecord(i).points.map(point).sort()[0];
+    const {wireGroup} = Waffle.connectivity(doc, defs, nodes);
+    for (const i of doc.items) {
+      if (Waffle.isNetTag(i)) keys.set(i.id, tag(i));
+      if (i.entries) i.entries.forEach((e, n) => keys.set(i.id + "/" + n, entry(i, e)));
+      if (i.kind === "part") for (const p of Waffle.pins(i, defs.get(i.def), "schematic")) keys.set(i.id + "/" + p.number, i.ref + "-" + p.number + "@" + Waffle.pointKey(p.at));
+      if (i.kind === "wire" && !portBridge(i) && wireGroup.has(i.id)) net(wireGroup.get(i.id)).push(line(i));
+    }
+    for (const [k, root] of nodes) net(root).push(keys.get(k) || k);
+    const groups = [...nets.values()];
+    for (const b of SO?.busNetworks(doc, {includeUnnamed: true}) || [])
+      groups.push([...b.names.map(({item, entry: e}) => e ? entry(item, e) : tag(item)), ...b.buses.filter(i => !portBridge(i)).map(line)]);
+    for (const h of SH?.harnessNetworks(doc) || []) groups.push([...h.harnesses.filter(i => !portBridge(i)).map(line), ...h.connectors.map(c => "harnessconnector@" + at(c.item)),
+      ...h.ports.map(p => tag(p.item)), ...h.sheetEntries.map(s => entry(s.symbol, s.entry)), ...h.nestedSources.map(s => entry(s.connector, s.entry))]);
+    return groups.map(g => [...new Set(g)].sort()).filter(g => g.length).map(g => JSON.stringify(g)).sort();
+  }
+  // reopened: the copy as it reads, with the names as the project spells them.
+  function checkNets(doc,defs,reopened,reopenedDefs) {
+    if(!same(connections(doc,defs),connections(reopened,reopenedDefs)))
+      throw Error("After these edits Altium would connect a port at its other end, or a wire to a pin close to it, and so change the nets. Undo the last move of a wire or part, or export as KiCad / Save as Waffle project.");
+  }
+  return {plan,respelled,asRecorded,sourceSymbol,portBridge,ownRecord,checkNets};
 })();

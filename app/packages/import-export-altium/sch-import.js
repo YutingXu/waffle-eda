@@ -47,7 +47,8 @@ globalThis.WaffleSCH = (() => {
   // A wire of more than 50 points has the rest in EX# and EY#. The record after it, IGNOREONLOAD, repeats
   // the rest for Altium versions that do not read those.
   function vertices(r,extra=false) {
-    const count=numeric(r.LOCATIONCOUNT),more=extra?numeric(r.EXTRALOCATIONCOUNT):0;
+    // Each count by itself: a negative one would hide the size of the other.
+    const whole=v=>Math.max(0,Math.trunc(numeric(v))),count=whole(r.LOCATIONCOUNT),more=extra?whole(r.EXTRALOCATIONCOUNT):0;
     if(count+more>1000000 || count+more>Object.keys(r).length)throw Error("Invalid schematic point count.");
     const pts=[];
     // Altium omits zero-valued whole and fractional ordinates.
@@ -60,6 +61,12 @@ globalThis.WaffleSCH = (() => {
     for(let i=1;i<=count;i++)pts.push([coordinate("X"+i),-coordinate("Y"+i)]);
     for(let i=count+1;i<=count+more;i++)pts.push([coordinate("EX"+i),-coordinate("EY"+i)]);
     return pts;
+  }
+  // The two ends of a port, either of which can connect. STYLE from 4 on is vertical.
+  function portEnds(r) {
+    const start=at(r),end=start.slice(),width=mm(r,"WIDTH");
+    if(numeric(r.STYLE)<4)end[0]+=width;else end[1]-=width;
+    return [start,end];
   }
   function rectangle(r) {
     const a=at(r),b=at(r,"CORNER");
@@ -179,7 +186,7 @@ globalThis.WaffleSCH = (() => {
     }
     let evidence, section, additional, pinSymbols=0, pinDescriptions=0;
     const sourceName=i=>i<additional?section+"#"+i:"Additional#"+(i-additional);
-    // The new-file export needs the stamp on every sheet, also for the entries drawn on it later (altium-export.js entryFields).
+    // The new-file export needs the stamp on every sheet, also for the entries drawn on it later (altium-export.js entry).
     if(doc&&!legacySheet)doc.sourceSheetVersion=1;
     function mark(i,status,object,reason) {
       if (!evidence) return;
@@ -189,7 +196,8 @@ globalThis.WaffleSCH = (() => {
     }
     function addItem(item,record,role=item.kind) {
       if(ids)item.id=ids.record(recs[record],role,item);
-      if(streams&&!lib)item.schSource={record,role};
+      // entries: their offsets are right, whichever import read the rest of the sheet (altium-export.js entry).
+      if(streams&&!lib)item.schSource={record,role,...(item.entries&&!legacySheet?{entries:1}:{})};
       doc.items.push(item);
       mark(record, "kept", item);
       fidelity?.produced?.("schematic", {file:name,object:sourceName(record)}, item);
@@ -315,12 +323,13 @@ globalThis.WaffleSCH = (() => {
       }
       // A wire end closer than PIN_REACH to one pin, and not on it, runs on to that pin: the wire gets one more
       // point, so what is drawn along it stays on it. Left alone where another pin or wire end is as close, or
-      // where the pin has a wire, net label or pin on it, so no two nets are joined.
+      // where the pin has anything else on it that can connect, so no two nets are joined.
       function joinNearPins(pins,met){
-        const ends=[],wires=[],taken=new Set();
+        const ends=[],wires=[],taken=new Set(ports.flatMap(p=>portEnds(p.record).map(A.pointKey)));
         for(const i of doc.items){
           if(i.kind==="wire"){wires.push(i);for(const at of [i.points[0],i.points.at(-1)])ends.push({at,wire:i});}
           else if(i.kind==="netlabel"||i.kind==="junction")taken.add(A.pointKey([i.x,i.y]));
+          else if(i.entries)for(const e of [...i.entries,...(i.kind==="harnessconnector"?[i]:[])])taken.add(A.pointKey(WaffleSchObjects.entryPoint(i,e)));
         }
         const loose=ends.filter(e=>!met.has(A.pointKey(e.at)));
         if(!loose.length||!pins.length)return;
@@ -637,7 +646,8 @@ globalThis.WaffleSCH = (() => {
         }
         const cornerRect = () => { const end = at(r, "CORNER"); return {x: Math.min(position[0], end[0]), y: Math.min(position[1], end[1]), w: Math.max(.5, Math.abs(end[0] - position[0])), h: Math.max(.5, Math.abs(end[1] - position[1]))}; };
         // DISTANCEFROMTOP counts 100 mil, and its FRAC1 a millionth of that (other fields: 10 mil and a hundred-thousandth).
-        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * (legacySheet ? .0000254 : .00000254), ...(harnessType ? {harnessType} : {})}; };
+        // Waffle once wrote a hundred-thousandth. Those entries have ISNOTACCESIBLE and no TEXTSTYLE, unlike any that Altium writes.
+        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * (legacySheet || isTrue(r.ISNOTACCESIBLE) && r.TEXTSTYLE===undefined ? .0000254 : .00000254), ...(harnessType ? {harnessType} : {})}; };
         if(t===211 && doc && !c){
           addItem({id:A.id(),kind:"compilemask",...cornerRect(),...(r.COLLAPSED==="T"||r.ENABLED==="F"?{enabled:false}:{})},idx);
           recognized++;continue;
@@ -889,14 +899,12 @@ globalThis.WaffleSCH = (() => {
           if(item.kind==="wire"||item.kind==="signalharness")for(const p of item.points)terminals.add(A.pointKey(p));
           if(legacySheet)continue;
           if(["wire","bus","signalharness"].includes(item.kind))lines.push(item);
-          if(item.kind==="netlabel")terminals.add(A.pointKey([item.x,item.y]));
           if(item.entries)for(const e of item.entries)terminals.add(A.pointKey(SO.entryPoint(item,e)));
           if(item.kind==="harnessconnector")harness.add(A.pointKey(SO.entryPoint(item,item)));
         }
         const onLine=lineIndex(lines),wired=p=>terminals.has(A.pointKey(p))||harness.has(A.pointKey(p))||onLine(p);
         for(const {record:r,index,text,harnessType} of ports){
-          const start=at(r),width=mm(r,"WIDTH"),end=start.slice();
-          if(numeric(r.STYLE)<4)end[0]+=width;else end[1]-=width;
+          const [start,end]=portEnds(r),width=mm(r,"WIDTH");
           // The end that something is on: 1 the far one, 2 both (the port then joins them), else 0.
           const near=wired(start),met=!wired(end)?0:!near?1:A.same(start,end)?0:2;
           const p=met===1?end:start;
@@ -948,8 +956,8 @@ globalThis.WaffleSCH = (() => {
       const records=decodeBinary(header),main=records.length,bytes=!legacySheet&&streams.get("additional");
       // Harnesses and blankets are in a stream of their own. An owner index counts in it when so flagged, else in FileHeader.
       let more=[];
-      if(bytes)try{more=decodeBinary(bytes);}catch{simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
-      for(const r of more)if(isTrue(r.OWNERINDEXADDITIONALLIST))r.OWNERINDEX=String(numeric(r.OWNERINDEX)+main);
+      if(bytes)try{more=decodeBinary(bytes);}catch{/* silent: probe (the notes say so) */simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
+      for(const r of more)if(isTrue(r.OWNERINDEXADDITIONALLIST)){const n=numeric(r.OWNERINDEX);r.OWNERINDEX=String(n>=0?n+main:-1);}
       for(const r of more)records.push(r);
       parse(records,false,"FileHeader",main);
     }else{

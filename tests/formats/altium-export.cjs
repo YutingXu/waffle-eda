@@ -934,6 +934,14 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const block = {id:"s", kind:"sheetsymbol", name:"S", file:"C.SchDoc", x:0, y:0, w:20, h:30, entries:[{id:"e", name:"E", side:"left", offset:6.35}]};
   const fraction = o => { const q = sheet([block]); Object.assign(q.documents[0], o); return /\|DISTANCEFROMTOP=2\|DISTANCEFROMTOP_FRAC1=(\d+)/.exec(lines(write(q), 16)[0])[1]; };
   assert.deepEqual([{}, {sourceName:"S.SchDoc", sourceSheetVersion:1}, {sourceName:"S.SchDoc"}].map(fraction), ["500000", "500000", "50000"]);
+  // Written as Altium writes an entry; in the older way it has the mark by which the reader knows it. Each item tells
+  // which it is, as a merge can bring items of two imports to one sheet.
+  for (const [schSource, frac, mark] of [[undefined, "500000", false], [{record:1, role:"sheetsymbol", entries:1}, "500000", false], [{record:1, role:"sheetsymbol"}, "50000", true]]) {
+    const q = sheet([{...block, ...(schSource ? {schSource} : {})}]); Object.assign(q.documents[0], {sourceName:"S.SchDoc", sourceSheetVersion:1});
+    const out = write(q), [entry] = lines(out, 16);
+    assert.deepEqual([/FRAC1=(\d+)/.exec(entry)[1], /\|ISNOTACCESIBLE=T/.test(entry), /\|TEXTFONTID=1(\||$)/.test(entry), /\|TEXTSTYLE=Full/.test(entry)], [frac, mark, true, !mark]);
+    assert.ok(Math.abs(read(out)[0].entries[0].offset - 6.35) < 1e-6, "either way the entry stays in its place");
+  }
 
   const harness = write(sheet([{id:"h", kind:"harnessconnector", x:25.4, y:-50.8, w:15.24, h:15.24, side:"left", offset:7.62, harnessType:"I2C", entries:[{id:"a", name:"SDA", side:"right", offset:2.54}]},
     {id:"l", kind:"signalharness", points:[[0, -43.18], [25.4, -43.18]]}]));
@@ -942,6 +950,9 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     ["harnessconnector", "left", 7.62, "I2C", [["SDA", "right", 2.54]], "signalharness"]);
   assert.ok(nearP(end.points[1], [box.x, box.y + 7.62]), "the harness line still meets the connector");
   assert.match(harness.diagnostics.join(" "), /Signal harnesses are written/);
+  // A connector without an offset of its own connects where Waffle draws its point.
+  const plain = {id:"h", kind:"harnessconnector", x:25.4, y:-50.8, w:15.24, h:12.7, side:"left", harnessType:"I2C", entries:[]}, [back] = read(write(sheet([plain])));
+  assert.equal(back.offset, WaffleSchHarness.pinOffset(plain));
 
   const note = /line break, a tab or a \| was changed/;
   assert.match(write(sheet([{id:"t", kind:"label", text:"A|B", x:0, y:0}])).diagnostics.join(" "), note);

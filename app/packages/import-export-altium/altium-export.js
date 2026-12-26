@@ -187,13 +187,16 @@ globalThis.WaffleAltiumExport = (() => {
       return -1;
     }
     const sideCode = side => Math.max(0, ["left", "right", "top", "bottom"].indexOf(side));
-    // Imports before sourceSheetVersion read the fraction ten times too long. What they read is written back the same way.
-    // Items drawn in Waffle on a sheet from a binary file are known by having no schSource.
-    const older = /\.schdoc$/i.test(doc.sourceName || "") && doc.sourceSheetVersion !== 1, linked = older && doc.items.some(i => i.schSource);
-    const entryFields = (i, e) => {
-      const entryUnit = older && (i.schSource || !linked) ? 100000 : 1000000;
+    // Imports before sourceSheetVersion read the fraction ten times too long. What they read is written back the same way,
+    // with the mark of those entries (sch-import.js entryProps). An item from a binary file tells by itself which import
+    // read it, as a merge can bring items of both to one sheet. A text file's items have no schSource.
+    const olderText = /\.schdoc$/i.test(doc.sourceName || "") && doc.sourceSheetVersion !== 1 && !doc.items.some(i => i.schSource);
+    // The record of an entry, with the fields that Altium has on every one.
+    const entry = (owner, record, i, e, ink, fields) => {
+      const older = i.schSource ? i.schSource.entries !== 1 : olderText, entryUnit = older ? 100000 : 1000000;
       const total = Math.round((e.offset || 0) / 2.54 * entryUnit), whole = Math.trunc(total / entryUnit), frac = total - whole * entryUnit;
-      return [["SIDE", sideCode(e.side)], ["DISTANCEFROMTOP", whole], ...(frac ? [["DISTANCEFROMTOP_FRAC1", frac]] : [])];
+      push([["RECORD", record], ["OWNERINDEX", owner], ...(older ? [["ISNOTACCESIBLE", "T"]] : []), ["OWNERPARTID", -1], ["SIDE", sideCode(e.side)], ["DISTANCEFROMTOP", whole], ...(frac ? [["DISTANCEFROMTOP_FRAC1", frac]] : []),
+        ...fields, ["COLOR", ink], ["AREACOLOR", 8454143], ["TEXTCOLOR", ink], ["TEXTFONTID", 1], ...(older ? [] : [["TEXTSTYLE", "Full"]]), ["NAME", text(e.name || "")], ...harness(e)]);
     };
     const harnessNote = "Signal harnesses are written as harness records in the text form of a sheet. Check them in Altium: its own files keep them in a separate stream.";
     const imageCompanions=[];
@@ -338,10 +341,7 @@ globalThis.WaffleAltiumExport = (() => {
       } else if (i.kind === "sheetsymbol") {
         const child = Atr.childSheet(project, doc, i), file = child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc");
         const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", uniqueId(i.id)]]);
-        for (const e of i.entries || []) {
-          owned(owner, -1, [["RECORD", 16], ...entryFields(i, e), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
-            ["NAME", text(e.name || "")], ...harness(e), ["COLOR", 128], ["AREACOLOR", 8454143], ["TEXTCOLOR", 128]]);
-        }
+        for (const e of i.entries || []) entry(owner, 16, i, e, 128, [["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0]]);
         owned(owner, -1, [["RECORD", 32], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.name || "Sheet")]]);
         owned(owner, -1, [["RECORD", 33], ...at("LOCATION", [i.x, i.y + i.h + 2]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(file)]]);
         if (/^\s*repeat\s*\(/i.test(i.name || "") || i.repeat) report("Repeated (multi-channel) sheet symbols keep their Repeat() name; check the channel setup in Altium.");
@@ -352,8 +352,8 @@ globalThis.WaffleAltiumExport = (() => {
         counts.wires++; report(harnessNote);
       } else if (i.kind === "harnessconnector") {
         const owner = push([["RECORD", 215], ["INDEXINSHEET", lines.length + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["LINEWIDTH", 1], ["COLOR", 13213327], ["AREACOLOR", 16511725],
-          ...dxp("PRIMARYCONNECTIONPOSITION", i.offset ?? (i.side === "top" || i.side === "bottom" ? i.w : i.h) / 2), ["HARNESSCONNECTORSIDE", sideCode(i.side || "right")], ["UNIQUEID", uniqueId(i.id)]]);
-        for (const e of i.entries || []) owned(owner, -1, [["RECORD", 216], ...entryFields(i, e), ["NAME", text(e.name || "")], ...harness(e), ["COLOR", 7354880], ["AREACOLOR", 8454143], ["TEXTCOLOR", 7354880], ["TEXTFONTID", 1]]);
+          ...dxp("PRIMARYCONNECTIONPOSITION", WaffleSchHarness.pinOffset(i)), ["HARNESSCONNECTORSIDE", sideCode(WaffleSchHarness.pinSide(i))], ["UNIQUEID", uniqueId(i.id)]]);
+        for (const e of i.entries || []) entry(owner, 216, i, e, 7354880, []);
         owned(owner, -1, [["RECORD", 217], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.harnessType || "HARNESS")]]);
         counts.graphics++; report(harnessNote);
       } else if (i.kind === "textframe" && i.role === "frame") {
