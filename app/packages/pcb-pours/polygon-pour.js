@@ -12348,7 +12348,7 @@ globalThis.WafflePolygonPour=(()=>{
   function fadePatches(out,doc,shown,staged){
     const M=globalThis.WaffleMotion;if(!M?.animate||M.level?.()==="off")return;
     tiles.fade?.cancel?.(true);
-    if(M.level?.()!=="full"||(globalThis.WaffleCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||pourVertices(doc)>DRAG_DRAW_MAX){
+    if(M.level?.()!=="full"||(globalThis.WaffleCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||large(doc)){
       // A journal edit already owns a geometry redraw. Let that frame show its
       // tile if the worker won the race, or show it on the next redraw.
       if(!shown&&!staged)holdPatches();
@@ -12483,10 +12483,12 @@ globalThis.WafflePolygonPour=(()=>{
     if(n===undefined){n=0;for(const r of pours)n+=Math.max(0,(WafflePCBPours.dataLength(r)*3/4-4*(r.count||1))/16);vertexCount.set(pours,n);}
     return n;
   }
+  // Whether a board has so much stored copper that work which reads it all is kept for a pause (also insights-ui.js).
+  const large=doc=>pourVertices(doc)>DRAG_DRAW_MAX;
   // What the vertex cap allows this board. kept: its tile sessions, which show the copper of an edit until
   // the exact refill lands and weigh more than the copper they redraw; drag: they also follow a drag, where
   // the preference asks for it.
-  function tileUse(doc){const p=tilePref(),kept=p==="always"||pourVertices(doc)<=DRAG_DRAW_MAX;return {kept,drag:kept&&(p==="always"||p==="live")};}
+  function tileUse(doc){const p=tilePref(),kept=p==="always"||!large(doc);return {kept,drag:kept&&(p==="always"||p==="live")};}
   // A lost worker and a rule that cannot be asked are not faults of the tiles (the pour itself says which rule).
   function tileFault(e){if(!(e instanceof RuleError)&&!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e);}
   // Start (or restart) the sessions for the host's board.
@@ -12905,7 +12907,7 @@ globalThis.WafflePolygonPour=(()=>{
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v)forgetTilePreview();},reset:tileReset}),
-    displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
+    displayPours,large,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},

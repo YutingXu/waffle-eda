@@ -8,7 +8,7 @@
 // Run: scripts/test-jsc.sh problems   (or node tests/checks/problems.cjs)
 const assert = require("node:assert/strict");
 globalThis.WafflePref = {get: (k, d) => d};
-for (const m of ["i18n", "model", "nav-common", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "waivers", "drc-inspector"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["i18n", "model", "nav-common", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "erc-live", "sch-markers", "waivers", "drc-inspector"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks, M = WaffleMessages, E = WaffleERC, W = WaffleWaivers, I = WaffleDRCInspector;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -35,7 +35,7 @@ test("Compile publishes at the configured severity; a check group opens Problems
 });
 
 test("chips, waived rows and stale waivers", () => {
-  K.publish("b", "dfm", [{check: "ring", level: "error", title: "Annular ring", text: "Via: annular ring 0.05 mm is below the 0.1 mm via minimum.", id: "v9", at: [1, 1]}], i => K.fromDFM(i, "b", "jlcpcb-2l"));
+  K.publish("b", "dfm", [{check: "ring", level: "error", title: "Annular ring", text: "Via: annular ring 0.05 mm is below the 0.1 mm via minimum.", id: "v9", at: [1, 1]}], i => WaffleDFMFindings.fromDFM(i, "b", "jlcpcb-2l"));
   M.open(null, {view: "problems", domain: null, fab: false});
   const all = M.problems();
   assert.ok(all.some(m => m.problem?.check === "layout.annularRing" && m.problem.alias === "layout.fab.ring") && all.some(m => m.problem?.domain === "schematic"), "the fab's ring check is the merged Annular Ring check");

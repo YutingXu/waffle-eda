@@ -6,11 +6,12 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 // DFM Check (Tools › DFM check, and the DFM gate of File › Release…), driven by a fab preset's limits
-// (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix.
+// (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix. The check in the editor: dfm-live.js.
 //
 //   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
 //   WaffleDFM.messages(result, doc)          Messages panel rows
 //   WaffleDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
+//   WaffleDFM.cacheFor(doc)                  the board's kept cache, for a run in the app
 //   WaffleDFM.CHECKS                         [{id, title, fix}]
 //
 // Issues measured against one limit also carry {actual, required, unit?} (the unified checks compare them
@@ -618,7 +619,7 @@ globalThis.WaffleDFM = (() => {
     }
   }
 
-  // ---------------------------------------------------------------- Messages, gate, action
+  // ---------------------------------------------------------------- Messages, gate
   function messages(result, doc) {
     const rows = result.issues.map(i => ({class: i.level === "error" ? "Error" : "Warning", source: "DFM · " + i.title, document: doc?.name || "", documentId: doc?.id,
       objectId: i.id || undefined, point: i.at || undefined, text: i.text + " Fix: " + i.fix}));
@@ -669,27 +670,6 @@ globalThis.WaffleDFM = (() => {
       : counts.warning ? counts.warning + " DFM warning" + (counts.warning === 1 ? "" : "s") + ", no errors (" + presets + ")." : "No DFM problems against " + presets + ".";
     return check("dfm", "Manufacturability (DFM)", counts.error ? "fail" : counts.warning ? "warn" : "pass", summary, items, {action: "dfm-check", label: "Open DFM Check"});
   }
-  function attach(host) {
-    host.registerAction("dfm-check", async () => {
-      const doc = host.doc(), project = host.project();
-      if (doc?.kind !== "pcb") { host.info("Open a board layout to check it for manufacturing."); return; }
-      const FP = globalThis.WaffleFabPresets;
-      if (FP) await FP.loadAll().catch(() => {});
-      let L = limitsFor(project, doc, null);
-      if (!L && FP) {
-        const p = FP.nearest(doc, host.copperLayers?.()?.length || 2);
-        if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
-      }
-      if (!L) { host.info("No fab preset is available to check against."); return; }
-      const result = run(doc, host.defs(), L, {project, cache: cacheFor(doc)});
-      // Problems (checks.js): the issues join the board's problems, origin fab (the Fab sign-off view).
-      globalThis.WaffleChecks?.publishDFM?.(doc, result, L.id || doc.fabPreset?.id || null);
-      const M = globalThis.WaffleMessages || await globalThis.WaffleLazy?.need("WaffleMessages");
-      M?.show(host.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: messages(result, doc), rerun: () => host.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
-      host.info?.("DFM: " + result.counts.error + " errors, " + result.counts.warning + " warnings (" + result.ms + " ms).");
-    });
-  }
-  globalThis.WaffleNavCommon?.ready?.(attach);
   // MCP dfm_check: {document_id, preset?, checks?, limit?}.
   function headless(a, env) {
     const p = env.project(), doc = a.document_id == null ? A().boardSelection(p, {}).board : A().findDocument(p, a.document_id, "pcb");
@@ -706,5 +686,5 @@ globalThis.WaffleDFM = (() => {
     return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
-  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, headless, attach, geometry: Object.freeze({gap, feat, segSeg})});
+  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, cacheFor, headless, geometry: Object.freeze({gap, feat, segSeg})});
 })();

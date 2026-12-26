@@ -2146,7 +2146,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/dfm-dfa/dfm.js registerAction"
+    "packages/dfm-dfa/dfm-live.js registerAction"
    ],
    "status": "tool",
    "target": "dfm_check"
