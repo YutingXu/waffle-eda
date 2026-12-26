@@ -100,6 +100,7 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
     await page.keyboard.press("Escape");
     assert.ok(runs.some(r => r.count("history command undo")) && runs.some(r => r.count("save save")), "commands and the save are in the trace");
     // Nothing of the project: not in the spans, the tree, the rows or what the profiler says.
+    names.push(await page.evaluate(() => WaffleNavHost.project().name)); // the save named it after its file
     const rows = await page.evaluate(() => JSON.stringify([WaffleTrace.rows(), WaffleDiagnostics.performanceSnapshot(), WaffleTrace.tree()]));
     for (const said of [rows, ...runs.map(r => r.text + JSON.stringify([r.spans, r.open]))]) for (const name of names) assert.ok(!said.includes(name), name + " is in the trace: " + said.slice(0, 2000));
     assert.deepEqual(errors, []);
