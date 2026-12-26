@@ -339,7 +339,7 @@ globalThis.WaffleInspectorHost = (() => {
       const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(); return [[project.id, d.id, h.tool(), ...ids].join(), project, d, ids.size ? h.active() : d.outline]; };
       if (K) dirty = !K.redraw(panel, draw, subject, {late: true, keep: keepsKeyboard});
       // (A field with the keyboard waits for the kit, which holds this for it.)
-      else if (panel.querySelector("input:not([type=checkbox],[type=radio]):focus,textarea:focus")) {
+      else if (panel.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox],[type=radio]),textarea")) {
         dirty = true; G.WaffleLazy.need("WaffleUIKit").then(() => { if (dirty) inspect(); }, draw);
       } else draw();
     }
