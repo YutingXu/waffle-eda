@@ -8,9 +8,11 @@
 //   alone            the overlay takes the press; a finger that drags there pans; an armed tool and something in hand
 //                    keep their click
 // A room's tab only drags, so over an object it answers nothing, and a tap there selects the object.
+// Then what the editor's own press can take (UNDER) is tried under one comment pin, as the overlay must wait for exactly
+// that to be selected: the first click takes it, the next opens the pin.
 // Run: node tests/integration-browser.cjs --step browser-overlay-press
 const assert = require("node:assert/strict");
-const {open, markers} = require("./browser-problem-hover.js");
+const {open, markers, empty} = require("./browser-problem-hover.js");
 const wait = (page, ms) => page.waitForTimeout(ms);
 
 // at: whether the overlay lies at (x, y) of the pane, for the markers of the demo design. opened: what shows it answered.
@@ -22,11 +24,26 @@ const MARKERS = {
 };
 // The others lie on a design of three small parts: p1 carries the overlay, p0 is the object under it.
 const CARRIED = {
-  "comment pin on a board": {doc: "pcb", opened: `!!document.querySelector('.rc-thread[aria-selected="true"]')?.getClientRects().length`},
-  "comment pin on a sheet": {doc: "schematic", opened: `!!document.querySelector('.rc-thread[aria-selected="true"]')?.getClientRects().length`},
+  "comment pin on a board": {doc: "pcb", opened: `!!document.querySelector('.rc-thread[aria-selected="true"]')`},
+  "comment pin on a sheet": {doc: "schematic", opened: `!!document.querySelector('.rc-thread[aria-selected="true"]')`},
   "room tab": {doc: "pcb", drags: true, only: "drag", opened: "h.doc().rooms[0].points[0].join() !== '20,16'"},
   "group label": {doc: "pcb", drags: true, opened: "h.selection().join() === 'p1'"},
   "channel pill": {doc: "schematic", opened: `[...document.querySelectorAll(".ui-popover:not([hidden])")].some(n => /channel/i.test(n.textContent))`},
+};
+// What lies under the pin, by kind of document: the objects there, the text moved there, what is selected before, and
+// what the first click takes (nothing: it opens the pin at once).
+const UNDER = {
+  pcb: {
+    "a part": {items: ["part"], takes: "p0"}, "a track": {items: ["track"], takes: "t"}, "a via": {items: ["via"], takes: "v"},
+    "a part's text over another part": {items: ["part"], text: {label: {kind: "reference"}}, takes: "p2"},
+    "a part of a group": {items: ["part"], group: true, takes: "p0,p2"},
+  },
+  schematic: {
+    "a part": {items: ["part"], takes: "p0"}, "a wire": {items: ["wire"], takes: "w"}, "a net label": {items: ["label"], takes: "l"},
+    "a part's Designator over another part": {items: ["part"], text: {key: "ref"}, takes: "p2.ref"},
+    "a part's Comment over another part": {items: ["part"], text: {key: "value"}, takes: "p2.value"},
+    "a part under the end of the selected wire": {items: ["part", "wire end"], select: "w", takes: ""},
+  },
 };
 
 // Opens the design of one row, once, then puts p0 under the overlay or away from it.
@@ -82,6 +99,24 @@ async function marker(page, name, over) {
     return null;
   }, {at, over});
 }
+// Puts one row of UNDER at a point of the drawing, with nothing but it and the pin's part.
+const lay = (page, [cx, cy], row) => page.evaluate(async ({cx, cy, row}) => {
+  const h = WaffleNavHost, d = h.doc(), v = h.view(), S = await WaffleLazy.need("WaffleSchFields"), c = h.canvas(), box = c.getBoundingClientRect();
+  const [x, y] = v.screenToWorld([cx - box.left, cy - box.top]), [p0, p1] = d.items, far = 6 * (d.kind === "pcb" ? 2 : 2.54);
+  const all = {part: () => ({...p0, x, y}), track: () => ({id: "t", kind: "track", layer: "Top", net: "", width: 2, points: [[x - far, y], [x + far, y]]}),
+    via: () => ({id: "v", kind: "via", net: "", x, y, diameter: 3, drill: 1}), wire: () => ({id: "w", kind: "wire", points: [[x - far, y], [x + far, y]]}),
+    "wire end": () => ({id: "w", kind: "wire", points: [[x - far, y], [x, y]]}), label: () => ({id: "l", kind: "label", text: "NET", net: "NET", x, y})};
+  const other = {...p1, id: "p2", link: "p2", ...(row.text && {ref: "R9", value: "10k"}), x: x + far, y: y + far}, extra = row.text || row.group ? [other] : [];
+  h.edit(() => { d.items = [...extra, ...row.items.map(kind => all[kind]()), p1]; if (row.group) for (const i of d.items) if (i !== p1) i.groupId = "g"; }, "Lay " + row.items);
+  if (row.text) h.edit(() => { // by its middle, wherever its anchor is
+    const s = S.session(d, h.defs(), {item: other, ...row.text}), at = (dx, dy) => s.move([x + dx, y + dy]);
+    const hit = () => S.pick(v, d, h.defs(), [x, y], {selectable: () => true})?.item === other;
+    for (let k = 0; k < 400; k++) { at(-(k % 20) * .2, (Math.floor(k / 20) - 10) * .2); if (hit()) return; }
+    throw Error("the text does not lie there");
+  }, "Move the text", [other]);
+  h.select(row.select ? [row.select] : []); h.redraw();
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+}, {cx, cy, row});
 
 module.exports = async function overlayPress(browser) {
   const {context, page, errors} = await open(browser, {theme: "light", touch: true});
@@ -132,6 +167,13 @@ module.exports = async function overlayPress(browser) {
       await attempt("a double click", true, s => page.mouse.dblclick(...s.at), {opened: false});
       await attempt("a click with Shift", true, async s => { await page.keyboard.down("Shift"); await page.mouse.click(...s.at); await page.keyboard.up("Shift"); }, {opened: false, picked: true, moved: false});
       await attempt("a click on the selected object", true, async s => { await pick(s.id); await wait(page, 520); await page.mouse.click(...s.at); }, {opened: clicks, moved: false});
+      const away = await empty(page), nowhere = [away.x, away.y];
+      await attempt("a press of the selected object whose release is lost, then a click elsewhere", true, async s => {
+        const mouse = (type, [x, y], more) => cdp.send("Input.dispatchMouseEvent", {type, x, y, button: "left", ...more});
+        await pick(s.id); await wait(page, 520);
+        await mouse("mousePressed", s.at, {buttons: 1, clickCount: 1}); await mouse("mouseMoved", [s.at[0] + 2, s.at[1] + 2], {button: "none", buttons: 0});
+        await mouse("mousePressed", nowhere, {buttons: 1, clickCount: 1}); await mouse("mouseReleased", nowhere, {buttons: 0, clickCount: 1});
+      }, {opened: false, moved: false});
       await attempt("a drag of the selected object", true, async s => { await pick(s.id); await drag(s.at); }, {opened: false, moved: true});
       await attempt("a tap", true, s => tap(s.at), clicks ? {opened: true, moved: false} : {opened: false, picked: true});
       await attempt("a finger's drag of the selected object", true, async s => { await pick(s.id); await finger(s.at); }, {opened: false, moved: true});
@@ -148,6 +190,25 @@ module.exports = async function overlayPress(browser) {
         await page.evaluate(() => { const h = WaffleNavHost, i = h.doc().items[0]; h.select([i.id], i.id); h.beginStickyMove(i, [i.x, i.y], {detach: true}); });
         await page.mouse.move(s.at[0] - 9, s.at[1] - 9); await page.mouse.move(...s.at); await page.mouse.click(...s.at);
       }, {opened: false, moved: true});
+    }
+    for (const [kind, name] of [["pcb", "comment pin on a board"], ["schematic", "comment pin on a sheet"]]) for (const [what, row] of Object.entries(UNDER[kind])) {
+      await reset();
+      // Text on a pad and parts on each other are findings: the marker of one may lie on the pin and open in its place.
+      const opened = [CARRIED[name], MARKERS["DRC marker"], MARKERS["ERC marker"]].map(o => o.opened).join(" || ");
+      const {at} = await carry(page, name, true), items = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
+      await lay(page, at, row);
+      const state = () => page.evaluate(opened => {
+        const h = WaffleNavHost, f = h.fieldFocus();
+        return {opened: Function("h", "return " + opened)(h), taken: f?.mode === "selected" ? f.id + "." + f.key : h.selection().sort().join()};
+      }, opened);
+      await page.mouse.move(at[0] + 90, at[1] + 70); await page.mouse.move(...at);
+      for (const [n, opens] of row.takes ? [[1, false], [2, true]] : [[1, true]]) {
+        await page.mouse.click(...at); await wait(page, 650);
+        const now = await state();
+        if (now.opened !== opens || !opens && now.taken !== row.takes) wrong.push(name + ", " + what + " under it, click " + n + ": " + JSON.stringify(now));
+      }
+      await page.evaluate(items => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.items = JSON.parse(items); }, "Put back"); }, items);
+      tried.add(name + " over " + what);
     }
     assert.deepEqual(wrong, []);
     for (const [name, row] of rows) for (const how of [" over an object", ...(row.doc ? [" alone"] : [])]) if (name !== "cross badge") assert.ok(tried.has(name + how), name + how + " was tried");

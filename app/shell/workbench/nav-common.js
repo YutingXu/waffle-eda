@@ -423,12 +423,12 @@ globalThis.WaffleNavCommon = (() => {
     const b = e.target.getBoundingClientRect(), v = host.view(), p = v.screenToWorld([e.clientX - b.left, e.clientY - b.top]);
     return !!host.toolAt?.(p, v.scale(), e)?.grip;
   }
-  // The object at a press, with all that picking it selects; null where nothing is. What is only an outline or a filled
-  // area there (a pour, a region, a sheet frame) is none: it leaves the press to an overlay.
+  // What the editor's own press takes there (editor.js pressTakes): an object or a part's text; null where nothing is.
+  // What is only an outline or a filled area there (a pour, a region, a sheet frame) is none: it leaves the press to an overlay.
   const isArea = i => i.kind === "polygon" || !!i.points && !!(i.closed || i.fill) || WaffleSchObjects.isFrame(i);
   function objectUnder(host, e) {
-    const item = host.hit(e.target, e.clientX, e.clientY, true)?.[0], ids = item && !isArea(item) ? host.picked(item) : [];
-    return ids.length ? {item, ids} : null;
+    const under = host.pressTakes(e);
+    return under && (under.text || !isArea(under.item)) ? under : null;
   }
   // The one rule for a press on what is drawn over the drawing: a problem marker, a comment pin, a channel pill. open is
   // what the overlay there does (nothing where there is none). As in Altium, the object under it takes the press until
@@ -448,17 +448,15 @@ globalThis.WaffleNavCommon = (() => {
     answered.set(e, !under);
     if (!under) { e.preventDefault(); e.stopPropagation(); open(); return true; }
     if (modifier) return false;
-    const selected = host.selection(), text = host.fieldFocus?.();
-    if (!under.ids.every(id => selected.includes(id)) && !(text?.mode === "selected" && text.id === under.item.id)) { selecting = e.timeStamp; return false; }
+    // A sheet's part text is selected as a field of its own, a board's with its part.
+    const selected = host.selection(), key = under.text?.key, field = key && host.fieldFocus();
+    if (key ? field?.mode !== "selected" || field.id !== under.item.id || field.key !== key : !under.ids.every(id => selected.includes(id))) { selecting = e.timeStamp; return false; }
     if (e.timeStamp - selecting < DOUBLE_MS) return false; // the second click of a double click
-    const done = up => {
-      if (up.pointerId !== e.pointerId) return;
-      for (const type of ["pointerup", "pointercancel"]) globalThis.removeEventListener(type, done, true);
+    WafflePointerDrag.ended(e, up => {
       // Escape ends the editor's drag early, and one that has moved is no click. Opened after the editor has ended the press.
       const drag = host.drag?.();
       if (up.type === "pointerup" && drag && !drag.before && !drag.moved) setTimeout(open, 0);
-    };
-    for (const type of ["pointerup", "pointercancel"]) globalThis.addEventListener(type, done, true);
+    });
     return false;
   }
   return {crossSelectEnabled, onGrip, objectUnder, press, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
