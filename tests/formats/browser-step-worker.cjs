@@ -15,12 +15,12 @@ async function stepWorker(browser) {
     await page.waitForFunction(() => globalThis.WaffleLazy);
     const text = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step"), "utf8");
     const seen = await page.evaluate(async text => {
-      await WaffleLazy.need("WaffleSTEPImport");
+      await WaffleLazy.need("WaffleSTEPJobs");
       const revoked = [], started = [], revoke = URL.revokeObjectURL, Native = Worker;
       URL.revokeObjectURL = url => { revoked.push(url); return revoke.call(URL, url); };
       globalThis.Worker = class extends Native { constructor(url, o) { super(url, o); started.push(String(url)); } };
       try {
-        const pending = WaffleSTEPImport.load(text);
+        const pending = WaffleSTEPJobs.load(text);
         const early = started.filter(url => revoked.includes(url)).length;
         const result = await pending;
         return {started: started.length, early, ok: !result.error, parts: result.parts?.length || 0};

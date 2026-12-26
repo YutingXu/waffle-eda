@@ -1254,39 +1254,6 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.ok(nearP(A.pins(U2, od.get(U2.def), "pcb").find(q => q.number === "1").at, [32.2321, 9.866]));
   }
 
-  // The worker client never retries on
-  // this thread once a worker started, times out stuck jobs, restarts afterwards and reports progress.
-  const clientSrc = fs.readFileSync(path.join(__dirname, "../../app/packages/translator-worker/import-worker-client.js"), "utf8");
-  {
-    const g = globalThis, made = [];
-    let behaviour = "crash", fallbackCalls = 0;
-    class FakeWorker {
-      constructor() { made.push(this); setTimeout(() => this.onmessage({data: {type: "ready"}}), 0); }
-      postMessage(m) {
-        if (behaviour === "crash") setTimeout(() => this.onerror({message: "out of memory"}), 0);
-        else if (behaviour === "progress") setTimeout(() => { this.onmessage({data: {type: "progress", id: m.id, done: 0, total: 1, name: "x"}}); this.onmessage({data: {type: "result", id: m.id, value: [{documents: [], library: [], notes: ["ok"]}]}}); }, 0);
-      }
-      terminate() { this.dead = true; }
-    }
-    const saved = {Worker: g.Worker, document: g.document, URL: g.URL};
-    g.Worker = FakeWorker; g.document = {currentScript: {src: "file:///app/packages/translator-worker/import-worker-client.js"}}; g.URL ??= class { constructor(u, b) { this.href = b + "/../" + u; } };
-    const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
-    delete g.WaffleImport; new Function(clientSrc)();
-    const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];
-    require("../support/async-suite.cjs")(async () => {
-      try {
-        await assert.rejects(Imp.readSet(f1), /out of memory/); assert.equal(fallbackCalls, 0, "no editor-thread retry");
-        behaviour = "hang";
-        await assert.rejects(Imp.readSet(f1, {timeoutMs: 30}), /took longer/); assert.equal(fallbackCalls, 0);
-        behaviour = "progress"; const seen = [];
-        const r = await Imp.readSet(f1, {onProgress: p => seen.push(p.name)});
-        assert.deepEqual([r[0].notes, seen], [["ok"], ["x"]]); assert.ok(made.length >= 3, "a stopped worker is replaced");
-        behaviour = "hang"; const pending = Imp.readSet(f1); await new Promise(res => setTimeout(res, 5)); Imp.cancel();
-        await assert.rejects(pending, /cancelled/);
-        console.log("PASS worker client: no UI-thread retry, watchdog, cancel, restart and progress");
-      } finally { I.readSet = realReadSet; Object.assign(g, saved); }
-    });
-  }
   console.log("PASS geometry budgets, damaged records, archives, repeated sheets, pattern cost and unknown KiCad versions");
 }
 

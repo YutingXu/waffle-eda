@@ -1583,13 +1583,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
 
   // ---------------------------------------------------------------------------
-  // Only input-derived body data is sent to the export worker. All live board,
-  // variant, stack and fold decisions have already been made by model().
-  async function resolveBodyGeometry(m, opts, decode, core, signal) {
+  // In the background (step-jobs.js): reads the bodies that model() left for later, then writes the file.
+  async function resolveBodyGeometry(m, opts, decode, core) {
     const parsed = new Map(), meshes = new Map();
     let bytes = 0;
     for (const p of m.parts) {
-      if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
       const a = p.model?.asset;
       if (!a) continue;
       const key = a.zlib || a.stepText;
@@ -1603,63 +1601,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       if (parsed.get(key)) Object.assign(p.model, parsed.get(key));
     }
-    if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
     m.parts = m.parts.filter(p => !p.model?.asset || p.model.data);
     return buildModel(m, {...opts, modelMesh: a => meshes.get(a?.zlib || a?.stepText)});
   }
-  async function buildAsync(project, doc, opts = {}, signal) {
-    const checkCancelled = () => {
-      if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
-    };
-    checkCancelled();
-    if ((opts.copper || opts.silk) && !opts.geometryView) {
-      const L = globalThis.WaffleLazy;
-      if (!globalThis.WaffleFabOutputs || !globalThis.WaffleResolvedGeometry)
-        await L?.need("WaffleFabOutputs");
-      if (globalThis.WaffleGeometryReceipts?.requiresRuleQuery(project, boardFor(project, doc)))
-        await L?.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
-    }
-    checkCancelled();
-    const m = model(project, doc, {...opts, deferBodyModels: true});
-    if (!m.parts.some(p => p.model?.asset)) return buildModel(m, opts);
-    const I = globalThis.WaffleSTEPImport || await globalThis.WaffleLazy?.need("WaffleSTEPImport");
-    const serializable = values => Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== "geometryView" && typeof value !== "function"));
-    m.options = serializable(m.options);
-    const options = serializable(opts);
-    let worker;
-    try {
-      if (I && typeof Worker === "function" && typeof DecompressionStream === "function" && globalThis.URL?.createObjectURL) {
-        const src = '"use strict";globalThis.WaffleGeometryCurves=' + WaffleGeometryCurves.source() +
-          ';const F=(' + I.core.toString() + '),A=(' + WaffleGeometry.createAffine3D.toString() + ')(),S=(' + createSTEP.toString() + ')(F,A),decode=' + I.decodeAsset.toString() +
-          (opts.format === "glb" ? ',C=F();' : ',C=null;') +
-          'onmessage=async({data})=>{try{const r=await S.resolveBodyGeometry(data.m,data.options,decode,C);delete r.text;postMessage({r},r.data?.buffer?[r.data.buffer]:[])}catch(e){postMessage({error:e.message})}};';
-        worker = (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src)); // keeps the URL alive while the worker loads
-      }
-    } catch { /* no worker on this host */ }
-    if (!worker) {
-      const decode = async (a, limit) => {
-        await new Promise(done => setTimeout(done, 0));
-        const text = a.stepText || globalThis.WaffleImportFormats?.stepText(a);
-        if (typeof text !== "string" || text.length > limit) throw Error("STEP body exceeds the output limit.");
-        return text;
-      };
-      return resolveBodyGeometry(m, options, decode, I, signal);
-    }
-    return new Promise((resolve, reject) => {
-      function done(error, result) {
-        clearTimeout(timer); worker.terminate(); signal?.removeEventListener("abort", cancel);
-        if (error) reject(error); else { if (typeof result.data === "string") result.text = result.data; resolve(result); }
-      }
-      const cancel = () => done(Object.assign(Error("STEP export cancelled."), {name: "AbortError"}));
-      const timer = setTimeout(() => done(Error("The STEP export exceeded 90 seconds.")), 90000);
-      signal?.addEventListener("abort", cancel, {once: true});
-      if (signal?.aborted) { cancel(); return; }
-      worker.onmessage = ({data}) => done(data.error ? Error(data.error) : null, data.r);
-      worker.onerror = e => { e.preventDefault?.(); done(Error("The STEP export worker stopped.")); };
-      worker.onmessageerror = () => done(Error("The STEP export worker returned an unreadable result."));
-      try { worker.postMessage({m, options}); } catch (error) { done(error); }
-    });
-  }
+  // The text that makes this writer in a worker. core: the name of the reader's core there.
+  const source = core => "(" + createSTEP + ")(" + core + ",(" + WaffleGeometry.createAffine3D + ")())";
 
   // Dialog: File → Export → 3D model…
   const remembered = {};
@@ -1741,6 +1687,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, buildAsync, resolveBodyGeometry, open, parse, parseBody, readModel, extentOf, triangulate,
+  return Object.freeze({VERSION, DEFAULTS, COLORS, model, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, resolveBodyGeometry, source, open, parse, parseBody, readModel, extentOf, triangulate,
     loopArea, circleLoop, flattenLoop, modelPart, packageHeight, paramHeight, parseLength, eulerPlacement});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D);

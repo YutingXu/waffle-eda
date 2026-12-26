@@ -111,11 +111,10 @@ function cylinderModel(r=2,h=5){
   const cyc=wrap(`#10=SHAPE_REPRESENTATION('',(),#2);#11=SHAPE_REPRESENTATION('',(),#2);#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);
 #12=(REPRESENTATION_RELATIONSHIP('','',#10,#11)SHAPE_REPRESENTATION_RELATIONSHIP());#13=(REPRESENTATION_RELATIONSHIP('','',#11,#10)SHAPE_REPRESENTATION_RELATIONSHIP());`);
   const r=SI.tessellate(cyc);assert.equal(r.parts.length,0);assert.match(r.notes.join(" "),/bounding box/);
-  // load() never throws: errors come back as a result for the bounding-box fallback.
-  let got=null;SI.load("not a step").then(x=>{got=x;});
-  setTimeout(()=>{assert.ok(got&&got.error,"load reports the error");},0);
+  // ensure() never throws: errors come back as a result for the bounding-box fallback.
+  assert.match(SI.ensure("not a step").error,/not an ISO 10303-21/i);
   // The export's own model reader is capped too.
-  assert.throws(()=>S.readModel("garbage"),/not an ISO 10303-21/);
+  assert.throws(()=>S.readModel("garbage"),/not an ISO 10303-21/i);
 }
 // Duplicate STEP instance numbers must not change the source geometry.
 {

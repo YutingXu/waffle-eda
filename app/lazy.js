@@ -71,7 +71,7 @@ globalThis.WaffleLazy = (() => {
     WaffleBrowserProject: {scripts:["shell/project-io-staging/browser-project.js"],deps:["WaffleProjectArchive","WaffleFormat2Closure",
       ...(globalThis.location?.protocol==="file:" ? ["WaffleFolderProjectWorkerSource"] : [])]},
     WaffleAltiumIO: {scripts: ["packages/import-export-altium/io.js"]},
-    WaffleTranslatorClient: {scripts: ["packages/translator-worker/import-worker-client.js"], deps: ["WaffleTranslatorRegistry", "WaffleAltiumIO"]},
+    WaffleTranslatorClient: {scripts: ["packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js"], deps: ["WaffleTranslatorRegistry", "WaffleAltiumIO", "WaffleJobHost"]},
     WaffleImportWorkerSource: {scripts: ["worker-source.js"]},
     WaffleTranslatorProvenance: {scripts: ["packages/translator-worker/translator-provenance.js"]},
     WaffleDesignReader: {scripts: ["shell/project-io-staging/design-reader.js"], deps: ["WaffleTranslatorClient"]},
@@ -358,7 +358,8 @@ globalThis.WaffleLazy = (() => {
     WaffleSTEP: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/step-export.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBase64", "WaffleRigidFlex", "WaffleVariants", "WaffleBoardShapeAuthoring", "WaffleGeometryMaterial", "WaffleSTEPImport"]},
     // STEP component models for the 3D view (step-import.js: bounded reader and tessellator, run in a
     // worker) and 3D component clearance (collision-3d.js: the componentClearance rule, 3D view collisions).
-    WaffleSTEPImport: {scripts: ["packages/mcad-dxf/step-import.js"], deps: ["WaffleWorkerPool"]},
+    WaffleSTEPImport: {scripts: ["packages/mcad-dxf/step-import.js"]},
+    WaffleSTEPJobs: {scripts: ["packages/mcad-dxf/step-jobs.js"], deps: ["WaffleSTEP", "WaffleJobHost"]},
     WaffleCollision3D: {scripts: ["packages/view3d/collision-3d.js"], deps: ["WaffleSTEP", "WaffleFlexFold", "WaffleSTEPImport"]},
     WaffleMaskOpenings: {scripts: ["kernel/geometry/mask-openings.js"], deps: ["WaffleRules", "WaffleViaStack"]},
     WafflePickAndPlace: {scripts: ["packages/fab-outputs/pick-and-place.js"]},
@@ -420,7 +421,7 @@ globalThis.WaffleLazy = (() => {
   const DEFINES = {"shared/encoding-crypto/vendor/cfb.min.js": "CFB", "packages/import-export-altium/sch-import.js": "WaffleSCH", "packages/import-export-altium/pcb-import.js": "WafflePCB", "shared/encoding-crypto/sha256.js": "WaffleSHA256", "kernel/format2/source-file.js": "WaffleSourceFile",
     "packages/import-export-altium/sch-patch.js": "WaffleSchPatch", "packages/import-export-altium/pcb-patch.js": "WafflePCBPatch", "packages/translator-worker/source-copy.js": "WaffleSourceCopy", "worker-source.js": "WaffleImportWorkerSource",
     "packages/mcad-dxf/step-export.js": "WaffleSTEP", "packages/import-export-altium/altium-library-export.js": "WaffleAltiumLibraryExport", "packages/import-export-altium/altium-export.js": "WaffleAltiumExport", "shared/encoding-crypto/vendor/zipjs-deflate.js": "WaffleZipDeflate", "shared/parsers/sexpr.js": "WaffleImportFormats", "packages/import-export-kicad/import-kicad.js": "WaffleKiCadImport", "packages/import-export-eagle-easyeda/import-eagle.js": "WaffleEagleImport", "packages/import-export-eagle-easyeda/import-easyeda-log.js": "WaffleEasyEDALog", "packages/import-export-eagle-easyeda/import-easyeda.js": "WaffleEasyEDAImport", "packages/import-export-kicad/library-import-kicad.js": "WaffleLibraryImportKiCad", "packages/library/library-sources.js": "WaffleLibrarySources",
-    "packages/translator-worker/import-worker-client.js": "WaffleImport", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-autorouter/autorouter.js": "WaffleAutorouter",
+    "packages/translator-worker/import-worker-client.js": "WaffleImport", "packages/translator-worker/translator-jobs.js": "WaffleTranslatorClient", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-autorouter/autorouter.js": "WaffleAutorouter",
     "packages/pcb-autorouter/fanout.js": "WaffleFanout", "packages/ai-assistant/ai.js": "WaffleAI", "packages/import-export-kicad/kicad-footprint.js": "WaffleKiCadFootprint", "packages/import-export-kicad/kicad-export.js": "WaffleKiCad",
     "packages/import-export-kicad/kicad-schematic.js": "WaffleKiCadSchematic", "packages/import-export-kicad/kicad-library-export.js": "WaffleKiCadLibraryExport", "packages/review/revision-review.js": "WaffleRevisionReview", "packages/review/revision-present.js": "WaffleRevisionPresent",
     "packages/review/revision-geometry.js": "WaffleRevisionGeometry", "packages/review/revision-panel.js": "WaffleRevisionPanel", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser",
@@ -790,7 +791,8 @@ globalThis.WaffleLazy = (() => {
     const p = new Promise((resolve, reject) => {
       const d = doc(), s = d.createElement("script");
       s.src = src; s.async = false; // async=false: injected scripts run in insertion order.
-      s.onload = () => { done.add(src); resolve(); };
+      // One that stopped before it defined its global (a script before it had not loaded) runs again at the next need().
+      s.onload = () => { if (DEFINES[src] && globalThis[DEFINES[src]] == null) scripts.delete(src); done.add(src); resolve(); };
       s.onerror = () => { scripts.delete(src); s.remove?.(); reject(Error("Couldn't load " + src + ".")); };
       (d.head || d.body).append(s);
     });
@@ -838,14 +840,9 @@ globalThis.WaffleLazy = (() => {
     if (!files.length) return Promise.resolve(globalThis[n]);
     if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
-    const runs = files.map(script);
-    flight.promise = Promise.all([...runs, ...(m.css || []).map(sheet)]).then(() => {
+    flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
       loads.delete(n);
-      const failed = missing(m);
-      if (failed.length) {
-        // Its script stopped before it defined its global (a dependency had not loaded): the next need() runs it again,
-        // unless one has already.
-        for (const src of failed) if (scripts.get(src) === runs[files.indexOf(src)]) scripts.delete(src);
+      if (missing(m).length) {
         flight.span?.end("failed");
         throw Error(n + " did not load.");
       }

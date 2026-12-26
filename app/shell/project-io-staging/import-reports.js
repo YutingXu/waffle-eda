@@ -367,7 +367,7 @@ globalThis.WaffleImportReports = (() => {
     const original = await ctx.pickFile([".SchDoc"]);
     if (!original || !ctx.current()) return;
     const [client, projection, appearance] = await globalThis.WaffleLazy.need(["WaffleTranslatorClient", "WaffleTranslatorProvenance", "WaffleSchAppearance"]);
-    const imported = await client.import([{name:original.name, bytes:new Uint8Array(await original.arrayBuffer())}], {translator:"altium"});
+    const imported = await client.import([await client.open(original)], {translator:"altium"});
     if (!ctx.current()) throw Error("The design changed while reading the SchDoc. Choose the original again.");
     const current = projection.toLegacy(project, provenance()), sheet = current.documents.find(d => d.id === doc.id);
     const source = projection.toLegacy(imported.model, imported.provenance);

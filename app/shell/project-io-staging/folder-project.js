@@ -546,16 +546,22 @@ globalThis.WaffleFolderProject = (() => {
     }
     // What a project worker starts from when it replaces a lost one (lastingWorker): the project file as this window goes by
     // it, and each member whose file is still the one this window read or wrote. Returns the others. (What the window takes
-    // in meanwhile ends in word to the worker of what it never had, and it starts from the window again.)
+    // in meanwhile ends in word to the worker of what it never had, and it starts from the window again.) If this worker is
+    // lost too, the files are compared all the same, and the error names the documents that are out of date here.
     async function restoreWorker(io, held) {
       if (!manifestFile.length) return new Set();   // (Lost while the folder opened: nothing was read yet.)
       while (landing) await landing;
+      let lost = null;
+      const next = {run: async (op, value) => {
+        if (!lost) try { await io.run(op,value); } catch (error) { if (closed || error.code !== "worker-lost") throw error; lost = error; }
+      }};
       await withLease({purpose:"worker restart",duringWrite:true}, async reader => {
-        await io.run("restore",{...held,manifest:manifestFile,sha256:manifestHash});
-        baseless = await restoreMembers(io,reader,[...new Set([...saved.keys(),...acknowledgedHashes.keys()])].filter(member).map(asHeld));
+        await next.run("restore",{...held,manifest:manifestFile,sha256:manifestHash});
+        baseless = await restoreMembers(next,reader,[...new Set([...saved.keys(),...acknowledgedHashes.keys()])].filter(member).map(asHeld));
         for (const {id,path,disk,record} of [...conflicts.values()]) if (disk && member(id))
-          await io.run("restore",{record,ref:{...member(id),path},install:false});
+          await next.run("restore",{record,ref:{...member(id),path},install:false});
       });
+      if (lost) throw baseless.size ? Object.assign(Error(unread([...baseless].map(id => ({name:member(id).name ?? id,reason:lost.message}))),{cause:lost}),{code:lost.code}) : lost;
       if (baseless.size) oweRead();
       return baseless;
     }
@@ -1671,12 +1677,12 @@ globalThis.WaffleFolderProject = (() => {
     // started, of the design this window read), this window reads the folder first (and follows it, as prepareFollow
     // says), and the save is made again from there. So does one of a document with no saved copy in the worker. Returns
     // what to say then. (The written files' own bases are checked by the host as always.)
-    const readsNow = " This window reads it now: save again.";
+    const readsNow = " This window reads it now: save again.", NOT_SAVED = "The project was not saved. ";
     async function movedOn(reader, written) {
       const away = [...written].filter(id => baseless.has(id));
       const skipped = away.map(id => unreadable.get(id)).filter(Boolean);
-      if (skipped.length) return unread(skipped);
-      if (away.length) return away.map(id => member(id)?.name ?? id).join(", ") + " changed on disk, or could not be read, while the project worker restarted." + readsNow;
+      if (skipped.length) return NOT_SAVED + unread(skipped);
+      if (away.length) return someOf(away.map(id => member(id)?.name ?? id)) + " changed on disk, or could not be read, while the project worker restarted." + readsNow;
       const same = (await reader.read([manifestPath]))[0]?.sha256 === manifestHash && !(unsavedHere() && await documentsMoved(reader, new Set(), true));
       return same ? "" : "The project changed on disk since this window read it." + readsNow;
     }
@@ -1900,7 +1906,8 @@ globalThis.WaffleFolderProject = (() => {
         }
       }).catch(error => {
         timing?.end(error?.name === "AbortError" ? "cancelled" : "failed");
-        if (!acknowledgedToEditor) settle(error);
+        // (Without its worker nothing was written, and the error is about the worker.)
+        if (!acknowledgedToEditor) settle(/^worker-/.test(error?.code) ? Object.assign(Error(NOT_SAVED + error.message,{cause:error}),{code:error.code}) : error);
         else {
           readOnly = true;
           notify("diagnostic",{message:"The save is durable. Reopen the folder to continue editing."});
@@ -2155,14 +2162,14 @@ globalThis.WaffleFolderProject = (() => {
     // The changed files a worker was lost on twice, by ID, with why. Only a reload for them or for the whole folder, asked
     // for from outside, tries the same bytes again.
     const unreadable = new Map();
-    const unread = rows => rows.map(row => row.name).join(", ") + " changed on disk, but the new version could not be read. This window still shows the earlier one. " +
+    const someOf = names => names.length > 4 ? names.slice(0,3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ");
+    const unread = rows => someOf(rows.map(row => row.name)) + " changed on disk, or could not be read. This window still shows the earlier version. " +
       "Save your other work, then reopen the project to read " + (rows.length === 1 ? "it" : "them") + " again. " + rows[0].reason;
     async function reload(paths, uncertain, review) {
       if (closed || review?.owed && wholeRead !== "owed") return;
       const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[], unread:[]}, wanted = new Set(paths);
       if (!review) if (uncertain) unreadable.clear(); else for (const path of paths) unreadable.delete(byPath(path)?.id);
-      uncertain ||= baseless.size > 0;
-      if (uncertain) wholeRead = "spent";
+      if (uncertain) wholeRead = "spent"; else for (const id of baseless) if (member(id)) wanted.add(member(id).path);
       synchronizing = true;
       try {
         // A lazy read commits its saved cursor when it releases the lease.

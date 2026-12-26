@@ -230,6 +230,7 @@ async function main() {
         failNext = failedStyle = null; node.onerror(); return;
       }
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
+      else if (translator.includes(node.src)) try { new Function(read(node.src))(); } catch { stopped.push(node.src); }
       else if (node.src && defines[node.src] && (!readsAtLoad[node.src] || globalThis[readsAtLoad[node.src]])) globalThis[defines[node.src]] = {from: node.src};
       for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
       (node.onload || (() => {}))();
@@ -237,6 +238,7 @@ async function main() {
   }
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
+  const translator = L.files("WaffleTranslatorClient").filter(f => f.startsWith("packages/translator-worker/import-worker-client") || f.endsWith("translator-jobs.js")), stopped = [];
   const alsoDefines = {};
   const readsAtLoad = {}; // a script that stops, defining nothing, unless this global is there when it runs
   const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/region-limits.js": "WaffleRegionLimits", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
@@ -395,6 +397,19 @@ async function main() {
   for (let i = 0; i < 4; i++) await tick();
   await L.need("WaffleChecks");
   assert.ok(globalThis.WaffleChecks && globalThis.WaffleChecksCross && globalThis.WaffleDRCFindings && globalThis.WaffleERCFindings, "all of them ran again");
+  // The translator's own two scripts: it is there once it can ask, and not before, whichever of them did not load.
+  assert.equal(translator.length, 2);
+  for (const f of L.files("WaffleTranslatorClient").filter(f => f.endsWith(".js"))) defines[f] ??= /^globalThis\.(\w+) = /m.exec(read(f))?.[1];
+  delete globalThis.WaffleJobs; new Function(read("kernel/jobs/jobs.js"))();
+  const jobs = globalThis.WaffleJobs;
+  for (const src of [translator[0], "kernel/jobs/jobs.js", translator[1]]) {
+    if (translator.includes(src)) { globalThis.WaffleJobs = jobs; failNext = src; } else globalThis.WaffleJobs = {};
+    const loading = assert.rejects(L.need("WaffleTranslatorClient"), translator.includes(src) ? new RegExp("Couldn't load " + src) : /did not load/);
+    for (let i = 0; i < 6; i++) { assert.equal(globalThis.WaffleTranslatorClient, undefined); assert.equal(L.has("WaffleTranslatorClient"), false); await tick(); }
+    await loading;
+  }
+  assert.equal(typeof (await L.need("WaffleTranslatorClient")).import, "function", "asked for again");
+  assert.deepEqual(stopped, [translator[1], translator[1]], "without what it needs, the second one does nothing");
   assert.equal(D.performance,null);
   // An engine and its UI in one entry: a file loaded by hand (a Node harness) is not loaded again.
   {

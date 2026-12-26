@@ -1,6 +1,6 @@
 "use strict";
 
-// The static Web worker and the embedded desktop worker use the same message handler.
+// The worker of the page's translations and releases (WaffleJobHost), as a file and embedded for the desktop.
 // Every script name below comes from the packaged build. Selected files are always data.
 (() => {
   const loaded = new Set();
@@ -39,12 +39,7 @@
     globalThis.WaffleFabProfiles?.readFrom(settings.profiles);
     if (globalThis.WaffleSchAppearance) for (const [name, value] of Object.entries(settings.text)) WaffleSchAppearance[name](value);
   }
-  try {
-    scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
-  } catch (error) {
-    self.postMessage({type: "unavailable", message: error.message});
-    return;
-  }
+  scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
   globalThis.WaffleLoadTranslator = (row, direction, adapterScript) => {
     modules(row.modules[direction]);
     scripts(["packages/translator-worker/translator-provenance.js", adapterScript]);
@@ -80,66 +75,61 @@
     exporting = model; if (!same) exports++;
     try { return run(); } finally { exporting = null; }
   }
-  // A release's own worker (WaffleJobHost): the open design comes in parts, then each request is a work on it.
+  // A release's own worker: the open design comes in parts, then each request is a work on it.
   // It loads the scripts that the page has, so that a check here is the page's check.
   // Its design stays as it is between requests, so they share one journal version, but for the revision record.
   let release = null;
-  const report = (id, error) => self.postMessage({type: "error", id, message: String(error?.message || error)});
-  function releaseMessage({type, id, part, work, job}) {
-    try {
-      if (type === "init") {
-        if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; settings = part.settings; apply(); }
-        release.take(part);
-        self.postMessage({type: "more", id});
-        return;
-      }
-      if (work === "release.freeze") modules(["revision-store"]);
-      const value = journalled(release.project(), () => release.compute(work, job, value => self.postMessage({type: "progress", id, value})), release.sameRecord(job.revision));
-      answer(id, value);
-    } catch (error) { report(id, error); }
+  function take(part) {
+    if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; settings = part.settings; apply(); }
+    release.take(part);
   }
-  self.onmessage = ({data}) => {
-    if (data?.type === "init" || data?.type === "solve") { releaseMessage(data); return; }
-    const id = data?.id;
+  function releaseWork(work, job, progress) {
+    if (work === "release.freeze") modules(["revision-store"]);
+    return journalled(release.project(), () => release.compute(work, job, progress), release.sameRecord(job.revision));
+  }
+  function translate(data, progress) {
+    negation = data.negation; letterText();
+    if (data.operation === "detect") return WaffleTranslators.detect(data.name, inputBytes(data.buffer));
+    if (data.operation === "translate-import" || data.operation === "foreign-set") {
+      if (!Array.isArray(data.files) || data.files.length > WaffleTranslators.limits.files) throw Error("Invalid translator input file list.");
+      const files = data.files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), bytes: inputBytes(file.buffer)}));
+      if (data.operation === "translate-import") return WaffleTranslators.import(files, {...data.options, progress});
+      modules(["import-formats"]);
+      return WaffleImportFormats.readSet(files, {progress});
+    }
+    if (data.operation === "translate-export") {
+      settings = data.settings; apply();
+      const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
+        (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
+      if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);
+      if (["kicad", "altium"].includes(data.translator) && !isLibExport) {
+        modules(["notebook-output"]);
+        modules(globalThis.WaffleNotebookOutput.foreign(data.model, data.options));
+      }
+      return journalled(data.model, () => WaffleTranslators.export(data.translator, data.model, data.options || {}));
+    }
+    if (data.operation === "inspect-manifest" || data.operation === "source-digest") {
+      modules(["altium-io"]);
+      const bytes = inputBytes(data.buffer), sha256 = WaffleSourceFile.sha256(bytes);
+      return {sha256, size: bytes.byteLength, ...(data.operation === "inspect-manifest" && {manifest: WaffleIO.read(data.name, bytes).manifest})};
+    }
+    if (data.operation === "source-copy") {
+      modules(data.project ? ["source-copy", "polygon-pour"] : ["source-copy"]);
+      return WaffleSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
+    }
+    if (data.operation !== "read") throw Error("Unknown translator operation.");
+    modules(["altium-io"]);
+    return WaffleIO.read(data.name, inputBytes(data.buffer));
+  }
+  self.onmessage = ({data: {type, id, part, work, job}}) => {
     try {
-      if (!data || !Number.isSafeInteger(id)) throw Error("Invalid translation request.");
-      negation = data.negation; letterText();
-      const progress = message => self.postMessage({type: "progress", id, ...message});
-      let value;
-      if (data.operation === "detect") {
-        value = WaffleTranslators.detect(data.name, inputBytes(data.buffer));
-      } else if (data.operation === "translate-import" || data.operation === "foreign-set") {
-        if (!Array.isArray(data.files) || data.files.length > WaffleTranslators.limits.files) throw Error("Invalid translator input file list.");
-        const files = data.files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), bytes: inputBytes(file.buffer)}));
-        if (data.operation === "translate-import") value = WaffleTranslators.import(files, {...data.options, progress});
-        else { modules(["import-formats"]); value = WaffleImportFormats.readSet(files, {progress}); }
-      } else if (data.operation === "translate-export") {
-        settings = data.settings; apply();
-        const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
-          (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
-        if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);
-        if (["kicad", "altium"].includes(data.translator) && !isLibExport) {
-          modules(["notebook-output"]);
-          modules(globalThis.WaffleNotebookOutput.foreign(data.model, data.options));
-        }
-        value = journalled(data.model, () => WaffleTranslators.export(data.translator, data.model, data.options || {}));
-      } else if (data.operation === "inspect-manifest" || data.operation === "source-digest") {
-        modules(["altium-io"]);
-        const bytes = inputBytes(data.buffer), sha256 = WaffleSourceFile.sha256(bytes);
-        value = {sha256, size: bytes.byteLength};
-        if (data.operation === "inspect-manifest") value.manifest = WaffleIO.read(data.name, bytes).manifest;
-      } else if (data.operation === "source-copy") {
-        modules(data.project ? ["source-copy", "polygon-pour"] : ["source-copy"]);
-        value = WaffleSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
-      } else if (data.operation == null) {
-        modules(["altium-io"]);
-        value = WaffleIO.read(data.name, inputBytes(data.buffer));
-      } else throw Error("Unknown translator operation.");
-      answer(id, value);
+      if (type === "init") { take(part); self.postMessage({type: "more", id}); return; }
+      const progress = value => self.postMessage({type: "progress", id, value});
+      answer(id, work === "translate" ? translate(job, progress) : releaseWork(work, job, progress));
     } catch (error) {
       const code = error?.code;
-      self.postMessage({type: "parse-error", id, ...(typeof code === "string" && {code}),
-        message: String(error?.message || "The file could not be translated.").slice(0, 4096)});
+      self.postMessage({type: "error", id, ...(typeof code === "string" && {code}),
+        message: String(error?.message || error || "The file could not be translated.").slice(0, 4096)});
     }
   };
   self.postMessage({type: "ready"});

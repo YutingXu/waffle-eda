@@ -6,13 +6,12 @@
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 let workerCount = 0n;
 module.exports = function installImportWorker({client = false, configureWorker} = {}) {
-  const keys = ["Worker", "URL", "location"];
+  const keys = ["Worker", "WaffleWorkerPool", "location"];
   if (client) keys.push("WaffleLazy");
   const originals = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const app = path.resolve(__dirname, "../../app");
   const worker = path.join(app, "packages/translator-worker/import-worker.js");
-  globalThis.URL ||= class URL { constructor(name, base) { this.href = String(base).replace(/[^/]*$/, "") + name; } };
-  globalThis.location ||= {href: "file:///application/index.html"};
+  globalThis.location ||= {href: "http://localhost/index.html"};   // served: the worker is its own file
   globalThis.Worker = class Worker {
     constructor() {
       // Browser workers have Web Crypto. The JSC fixture gives each simulated
@@ -32,9 +31,14 @@ module.exports = function installImportWorker({client = false, configureWorker} 
     postMessage(data) { Promise.resolve().then(() => { if (!this.stopped) this.scope.onmessage({data}); }); }
     terminate() { this.stopped = true; }
   };
+  // The page's side: the client's requests are jobs.
+  const page = name => require(require("./app-source-paths.cjs").appFile(name + ".js"));
+  globalThis.WaffleDiagnostics ||= {performance: null};
+  globalThis.WaffleWorkerPool = {...globalThis.WaffleWorkerPool, script: () => new globalThis.Worker()};
+  for (const name of ["jobs", "job-host"]) page(name);
   if (client) {
-    const page = name => require(require("./app-source-paths.cjs").appFile(name + ".js"));
-    for (const name of ["translator-table", "translator-registry", "import-worker-client"]) page(name);
+    for (const name of ["translator-table", "translator-registry", "import-worker-client", "translator-jobs"]) page(name);
+    globalThis.WaffleNavHost ||= {afterWorkspaceGesture: copy => copy()};   // the editor: an export's design is copied between two drags
     if (!globalThis.Waffle) page("model");
     if (!globalThis.WaffleSchAppearance) page("sch-appearance");   // index.html loads both
     const lazy = globalThis.WaffleLazy;

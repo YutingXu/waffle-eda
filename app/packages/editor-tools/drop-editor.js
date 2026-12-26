@@ -135,10 +135,11 @@ globalThis.WaffleDropEditor = (() => {
     catch (error) {report(host,error); return false;}
   }
 
-  async function prepareModel(host, hit, input, signal) {
+  // file: what was dropped, when it can be read again.
+  async function prepareModel(host, hit, input, signal, file) {
     const def = host.defs().get(hit.item.def);
     const client = await L.need("WaffleTranslatorClient");
-    const result = await client.import([input],{translator:"step",transferInput:true,signal});
+    const result = await client.import([file ? await client.open(file, input.bytes) : input],{translator:"step",signal});
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
     const data = G.WaffleDropData || await L.need("WaffleDropData");
@@ -262,7 +263,7 @@ globalThis.WaffleDropEditor = (() => {
       "open-pdf":openDatasheet,
       "insert-image":media,
       "place-library":({signal,check})=>prepareLibrary(host,doc,hit.point,files[0],signal,check,load),
-      "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal),
+      "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal,!load && files[0]),
       "import-table":async ({inputs})=>{
         const data = G.WaffleDropData || await L.need("WaffleDropData");
         const item = hit.item, prepared = data.table(item,inputs[0].bytes);

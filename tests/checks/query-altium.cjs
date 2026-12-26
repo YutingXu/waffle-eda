@@ -74,7 +74,7 @@ async function verifyTransport() {
     assert.equal((await once(worker,"message"))[0].type,"ready");
     let id=0;
     async function request(packet) {
-      const next=++id;worker.postMessage({id:next,...packet});
+      const next=++id;worker.postMessage({type:"solve",id:next,work:"translate",job:packet});
       for(;;){
         const [response]=await once(worker,"message");
         if(response.id!==next || response.type==="progress")continue;

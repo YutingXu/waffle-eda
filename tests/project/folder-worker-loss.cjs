@@ -490,7 +490,7 @@ for (const named of [false, true]) checks["a changed file no worker can read is 
     await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3)), "Schematic.wsch": wired(folder.files, wire("theirs", 3))});
     deadly = boardRead;
     const before = started, again = async () => { await new Promise(resolve => setTimeout(resolve, 60)); await settled(session); };
-    await assert.rejects(session.synchronize(named ? ["Board layout.wpcb"] : [], !named), /^Error: Board layout changed on disk, but the new version could not be read\..*reopen the project.*Out of memory/);
+    await assert.rejects(session.synchronize(named ? ["Board layout.wpcb"] : [], !named), /^Error: Board layout changed on disk, or could not be read\..*reopen the project.*Out of memory/);
     await again();
     assert.ok(started - before <= 3, "workers started: " + (started - before));
     assert.ok(sheet(session).items.some(i => i.id === "theirs"), "the other changed sheet is read");
@@ -502,7 +502,7 @@ for (const named of [false, true]) checks["a changed file no worker can read is 
     assert.equal(started - at, 1); assert.deepEqual(messages, []);
     // The user saves the board: tried again, and said once.
     draw(session, track("one"));
-    await assert.rejects(session.save({all: true}), /^Error: Board layout changed on disk, but the new version could not be read\./);
+    await assert.rejects(session.save({all: true}), /^Error: The project was not saved\. Board layout changed on disk, or could not be read\./);
     await again();
     assert.equal(messages.length, 1, messages.join("\n")); assert.match(messages[0], /could not be read/);
     assert.ok(session.dirty && started - at <= 4, "workers started: " + (started - at));
@@ -515,6 +515,58 @@ for (const named of [false, true]) checks["a changed file no worker can read is 
     await session.resolveConflict(board(session).id, "keep"); await saved(session);
     assert.deepEqual(tracks(folder.files), ["first", "later", "one", "theirs"]);
   } finally { deadly = null; await session.close(); }
+};
+checks["while a file is left alone, a change on disk reads the changed files and that one"] = async start => {
+  const folder = await open(start), {session} = folder, reads = [];
+  try {
+    for (let n = 0; n < 12; n++) add(session, {...Waffle.sheet("schematic", "More " + n), id: "more" + n});
+    await extra(session);
+    await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3))});
+    deadly = boardRead;
+    await assert.rejects(session.synchronize(["Board layout.wpcb"]), /could not be read/); await settled(session);
+    const {folderRead} = folder.host; folder.host.folderRead = q => { reads.push(...q.paths); return folderRead(q); };
+    const before = started;
+    await folder.write({"Schematic.wsch": wired(folder.files, wire("theirs", 3))});
+    await session.synchronize(["Schematic.wsch"]); await settled(session);
+    assert.ok(sheet(session).items.some(i => i.id === "theirs"), "the changed sheet is read");
+    assert.deepEqual([...new Set(reads)].sort(), ["Board layout.wpcb", MANIFEST, "Schematic.wsch"]);
+    assert.equal(started, before, "the file that was left alone is not tried again");
+  } finally { deadly = null; await session.close(); }
+};
+for (const [when, skip] of [["at once", 0], ["halfway", 1]]) checks["a worker lost while it is given the folder, " + when + ", names what is out of date"] = async start => {
+  const folder = await open(start), {session} = folder;
+  await extra(session);
+  await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3)), "Schematic.wsch": wired(folder.files, wire("theirs", 3))});
+  lose("owner"); lose("restore", "asked", {skip});
+  await assert.rejects(session.synchronize(["Board layout.wpcb"]),
+    /^Error: (Schematic, Board layout|Board layout, Schematic) changed on disk, or could not be read\. This window still shows the earlier version\. .*reopen the project to read them again\. The project worker stopped \(Out of memory\)\.$/);
+  assert.ok(!losses.length);
+  // The next worker reads them.
+  await session.synchronize(["Board layout.wpcb"]); await settled(session);
+  for (const doc of [board(session), sheet(session)]) assert.ok(doc.items.some(i => i.id === "theirs"), doc.name + " is read");
+  // Nothing is out of date: the worker alone is named.
+  lose("designFiles"); lose("restore");
+  await assert.rejects(session.designFiles(), /^Error: The project worker stopped \(Out of memory\)\.$/);
+  await session.close();
+};
+checks["a save that has no worker says so first, and names a file that is gone as truly as one that changed"] = async start => {
+  const folder = await open(start), {session, host} = folder, {folderRead} = host;
+  await extra(session);
+  draw(session, track("one"));
+  await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3))});
+  host.folderRead = q => { if (q.paths.includes("Extra.wsch")) throw Error("Extra.wsch does not exist"); return folderRead(q); };
+  lose("plan"); lose("restore");
+  await assert.rejects(session.save({all: true}), /^Error: The project was not saved\. (Board layout, Extra|Extra, Board layout) changed on disk, or could not be read\. .*reopen the project to read them again\./);
+  assert.ok(session.dirty); host.folderRead = folderRead; await session.close();
+};
+checks["of many files that are out of date, three are named"] = async start => {
+  const folder = await open(start), {session} = folder;
+  for (let n = 0; n < 12; n++) add(session, {...Waffle.sheet("schematic", "More " + n), id: "more" + n});
+  await saved(session);
+  await folder.write(Object.fromEntries([...folder.files].filter(([path]) => /^More /.test(path)).map(([path, bytes]) => [path, Buffer.from(text(bytes) + "\n")])));
+  lose("designFiles"); lose("restore");
+  await assert.rejects(session.designFiles(), /^Error: More \d+, More \d+, More \d+ and 9 more changed on disk, or could not be read\./);
+  await session.close();
 };
 checks["each change from outside has the folder read again once, if a worker is lost over it"] = async start => {
   const folder = await open(start), {session} = folder;
