@@ -186,15 +186,16 @@ globalThis.WaffleNetlistView = (() => {
         if (e.key==="Enter" && targets.has(e.target)) {e.preventDefault();if(data)probe(h,data,targets.get(e.target));}
         e.stopPropagation();
       };
+      let focusMoved = h.watchFocus(); // until it is first shown
       function focusSource() {
-        if (!box.hidden && box.isConnected && document.activeElement?.getAttribute("aria-controls") !== box.id) viewport.focus({preventScroll:true});
+        if (!focusMoved?.() && !box.hidden && box.isConnected && document.activeElement?.getAttribute("aria-controls") !== box.id) viewport.focus({preventScroll:true});
       }
       const shown=new MutationObserver(()=>{schedule();focusSource();});
       shown.observe(box,{attributes:true,attributeFilter:["hidden"]});
       // A replace of another project closes the view (doc-views.js); the same project shown again redraws on its change.
       const unsub=h.on("change",change);
       clean=()=>{cancelAnimationFrame(frame);shown.disconnect();observer?.disconnect();unsub();};
-      requestAnimationFrame(focusSource);
+      requestAnimationFrame(()=>{focusSource();focusMoved=null;});
     }});
   }
   G.WaffleNavCommon?.ready?.(h=>h.registerAction("netlist-view",()=>open(h)));
