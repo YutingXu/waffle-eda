@@ -138,7 +138,7 @@
     (spec.kind === "output" || spec.kind === "state" && spec.editorMode === "write");
   // A command whose result needs a surface runs there: the steps of a stopped recording open in the macro editor.
   const surfaceRuns = {
-    "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(() => L.need("WaffleMacrosUI")).then(ui => ui.stopRecording())
+    "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(ui => ui.view("macros")).then(ui => ui.stopRecording())
   };
   function sync(feature) {
     intelSurfaces(feature);

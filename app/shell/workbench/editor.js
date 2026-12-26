@@ -1608,7 +1608,7 @@
   // control's click()) ends with them current, as its caller reads them next. A number field's change is a person's:
   // it can come while the browser moves the keyboard on, and views drawn then would take the next field away.
   if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])
-    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed&&!globalThis.WaffleNumericFields?.isReplay(e))flushChrome();});
+    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed&&!globalThis.WaffleNumericFields?.isReplay?.(e))flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}

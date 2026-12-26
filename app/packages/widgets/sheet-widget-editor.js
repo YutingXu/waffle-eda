@@ -58,7 +58,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         const previous=JSON.stringify(item.widget.state), next=JSON.parse(previous);fn(next);
         if (JSON.stringify(next)===previous && !G.WaffleNumericFields?.editingBinding()) return;
         if (!W.valid({...item,widget:{...item.widget,state:next}})) throw Error("This value falls outside the widget’s allowed bounds.");
-        h.edit(()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;} ,label,[item]);
+        Waffle.editOrThrow(h,()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;},label,[item]);
         say("");schedule();
       } catch(e){say(e.message);}
     };

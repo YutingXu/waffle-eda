@@ -213,6 +213,7 @@ module.exports = async function prefsSearch(browser) {
       await Promise.resolve();
       const untouched = count() === initial && !h.isDirty();
       add();
+      await new Promise(requestAnimationFrame);
       return [untouched, count() > initial];
     });
     assert.deepEqual(added, [true,true], "Add starter library only changes its requesting project");
