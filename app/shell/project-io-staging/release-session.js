@@ -63,19 +63,15 @@ globalThis.WaffleReleaseSession = (() => {
       if (performance.now() - turn > 12) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
     }
   }
-  // What this browser keeps for its user and a release reads. A worker has no storage.
-  const TEXT = ["singleNegation", "convertSpecialStrings"];
-  const settings = () => ({language: WaffleI18n.locale(), profiles: WaffleFabProfiles.storedText(),
-    text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()]))});
   function open() {
     let session = null, told = null, scripts = 0, clean = true, checked = false;
     const state = () => {
       const H = WaffleNavHost;
-      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), H.project().activeVariant, settings()]);
+      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), H.project().activeVariant, WaffleTranslatorClient.userSettings()]);
     };
     // The page edits on between two parts; half of one design and half of another is no design.
     function* parts(project, files) {
-      const all = WaffleReleaseJobs.design(project, {files, settings: settings()});
+      const all = WaffleReleaseJobs.design(project, {files, settings: WaffleTranslatorClient.userSettings()});
       for (let took;;) {
         const {done, value} = all.next(took);
         if (done) return;
@@ -85,8 +81,9 @@ globalThis.WaffleReleaseSession = (() => {
     }
     // The worker's copy is good for one state of the design. A check also needs the page's own modules, no more and no
     // fewer, so it has a worker that made nothing yet: an exporter may load modules that the page does not have.
-    async function worker(project, checks) {
+    async function worker(project, signal, checks) {
       await WaffleLazy.need("WaffleImportWorkerSource");
+      signal.throwIfAborted();   // no worker for a release that is over
       const files = WaffleLazy.loadedFiles(), now = state();
       if (!session || told !== now || checks && !(clean && scripts === files.length)) {
         session?.close();
@@ -103,7 +100,7 @@ globalThis.WaffleReleaseSession = (() => {
       return job;
     }
     const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, provenance, preflight, freeze, ...options}) =>
-      use(heard((await worker(project, true)).run("release.check", input(project, ref, options)), show));
+      use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => task(async ({signal, show, use}) => {
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
@@ -131,15 +128,13 @@ globalThis.WaffleReleaseSession = (() => {
           judged = options.preflight.checks;
           if (opts.outputs === false) return null;
           const pages = await drawings(project, packages, options, {signal, show: (index, label) => at(2 + index, label)});
-          const given = await sources(project, packages, options, signal), s = await worker(project);
-          signal.throwIfAborted();
+          const given = await sources(project, packages, options, signal), s = await worker(project, signal);
           return use(heard(s.run("release.package", {...input(project, set, {...options, archive: opts.archive}), given, drawn: pages}),
             e => { if (!drawnFirst[e.index]) at(2 + early + drawnFirst.slice(0, e.index).filter(x => !x).length, e.label); }));
         }});
       if (!opts.freeze) return result;
       at(total - 1, "Freezing the design");
-      const {project: open, options, files} = opts.freeze, more = await files(), s = await worker(project);
-      signal.throwIfAborted();
+      const {project: open, options, files} = opts.freeze, more = await files(), s = await worker(project, signal);
       const chunks = open.revisionStore && Object.keys(open.revisionStore);
       const frozen = await use(s.run("release.freeze", {...input(open, null, {...options, checks: options.checks?.map(c => judged.find(j => j.id === c.id) || c), release: result?.record.id, ...more}), chunks}));
       return {...result, frozen};
@@ -151,13 +146,12 @@ globalThis.WaffleReleaseSession = (() => {
       return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: e => { if (e.phase === "pours") show({index: 0, total: 1, label: "Filling copper pours", part: {index: e.done, total: e.total || 1}}); },
         make: async ({set, options}) => {
           const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
-          const s = await worker(project, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
+          const s = await worker(project, signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
           clean = false;
-          signal.throwIfAborted();
           return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
         }});
     });
     return Object.freeze({check, release, preview, words, close() { session?.close(); session = null; }});
   }
-  return Object.freeze({open, copy, settings});
+  return Object.freeze({open, copy});
 })();

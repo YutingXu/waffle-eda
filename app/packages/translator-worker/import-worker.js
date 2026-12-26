@@ -24,6 +24,15 @@
       if (!names) throw Error("Missing translator dependency " + root + ".");
       scripts(names);
     }
+    apply();
+  }
+  // The settings that the page's browser keeps for its user (import-worker-client.js userSettings), given to the modules that
+  // read them, also to those that an exporter loads later.
+  let settings = null;
+  function apply() {
+    if (!settings) return;
+    globalThis.WaffleFabProfiles?.readFrom(settings.profiles);
+    if (globalThis.WaffleSchAppearance) for (const [name, value] of Object.entries(settings.text)) WaffleSchAppearance[name](value);
   }
   try {
     scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
@@ -74,7 +83,7 @@
   function releaseMessage({type, id, part, work, job}) {
     try {
       if (type === "init") {
-        if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; }
+        if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; settings = part.settings; apply(); }
         release.take(part);
         self.postMessage({type: "more", id});
         return;
@@ -101,6 +110,7 @@
         if (data.operation === "translate-import") value = WaffleTranslators.import(files, {...data.options, progress});
         else { modules(["import-formats"]); value = WaffleImportFormats.readSet(files, {progress}); }
       } else if (data.operation === "translate-export") {
+        settings = data.settings; apply();
         const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
           (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
         if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);

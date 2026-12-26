@@ -211,9 +211,14 @@ globalThis.WaffleImport = (() => {
     }
     return options;
   }
+  // What this browser keeps for its user and an output reads: how names and special strings are written, and the user's own
+  // fab profiles. A worker has no storage, so they go with every export and with a release's design.
+  const TEXT = ["singleNegation", "convertSpecialStrings"];
+  const userSettings = () => ({text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()])), profiles: globalThis.WaffleFabProfiles?.storedText()});
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
-    return translatedRequest("export", () => [{operation: "translate-export", translator: id, options: workerOptions(options),
+    if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
+    return translatedRequest("export", () => [{operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
       model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, []], options);
   }
 
@@ -391,7 +396,7 @@ globalThis.WaffleImport = (() => {
     if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
-  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
+  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
     get mode() {return connection ? "worker" : unavailable ? "unavailable" : "idle";}});
 })();
 

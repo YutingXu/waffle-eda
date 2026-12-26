@@ -33,10 +33,13 @@ module.exports = function installImportWorker({client = false, configureWorker} 
     terminate() { this.stopped = true; }
   };
   if (client) {
-    for (const name of ["translator-table", "translator-registry", "import-worker-client"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
+    const page = name => require(require("./app-source-paths.cjs").appFile(name + ".js"));
+    for (const name of ["translator-table", "translator-registry", "import-worker-client"]) page(name);
+    if (!globalThis.WaffleSchAppearance) page("sch-appearance");   // index.html loads it
     const lazy = globalThis.WaffleLazy;
     globalThis.WaffleLazy = {...lazy, async need(name) {
       if (name === "WaffleTranslatorClient") return globalThis.WaffleTranslatorClient;
+      if (name === "WaffleFabProfiles") { if (!globalThis[name]) ["rules", "fab-presets", "jlcpcb", "fab-profiles"].forEach(page); return globalThis[name]; }
       if (lazy?.need) return lazy.need(name);
       throw Error("No loader for " + name);
     }};

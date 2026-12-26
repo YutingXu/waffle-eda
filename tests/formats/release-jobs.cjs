@@ -18,8 +18,7 @@ globalThis.WafflePref = {get: (key, fallback) => key === "schematic.singleNegati
 Object.defineProperty(globalThis, "localStorage", {configurable: true, value: {getItem: key => key !== "atrium.fabProfiles.v1" ? null :
   JSON.stringify([{id: "user-mine", name: "Mine", track: .1, space: .1, viaDrill: .2, viaDiameter: .4, annularRing: .1, pickAndPlace: {centroidMode: "origin"}}])}});
 const page = threads.install();
-require(app + "shell/loader-workers/job-host.js"); require(app + "shell/project-io-staging/release-session.js");
-const SESSION = WaffleReleaseSession;
+require(app + "shell/loader-workers/job-host.js"); require(app + "packages/translator-worker/import-worker-client.js");
 const A = Waffle, R = WaffleRules, RF = WaffleRigidFlex, ST = WaffleStackup, S = WaffleSTEP, options = {git: {available: false}};
 const JOB = {name: "Checks", outputs: [{id: "drc", kind: "drc"}, {id: "bom", kind: "bom"}]};
 const rect = (x0, y0, x1, y1) => { const p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; return p.map((a, i) => ({a, b: p[(i + 1) % 4]})); };
@@ -45,7 +44,7 @@ function design() {
   for (const [k, x] of [[1, 12], [2, 17], [3, 60]]) b.items.push({id: id("p" + k), kind: "part", def: "block", ref: "U" + k, x, y: 15, angle: 0, layer: "Top", pinNets: {}});
   b.items.push({id: "j1", kind: "part", def: "two", ref: "J1", x: 80, y: 20, angle: 0, layer: "Top", pinNets: {1: "L", 2: "GND"}});
   for (let i = 0; i < 260; i++) b.items.push({id: "thin" + i, kind: "track", layer: "Top", net: i % 2 ? "L" : "GND", width: .05, points: [[72 + i % 20, 2 + i * .1], [72.4 + i % 20, 2 + i * .1]]});
-  b.fabProfile = {id: "user-mine"}; b.items.push({id: "text", kind: "label", layer: "Top Overlay", text: "\\RESET", x: 20, y: 5, size: 1.5, angle: 0});
+  b.fabProfile = {id: "user-mine"}; b.items.push({id: "text", kind: "label", layer: "Silk", text: "\\RESET", x: 20, y: 5, size: 1.5, angle: 0});
   p.signals = {version: 1, signals: [], tags: [{name: "Mains", params: {voltage: 230}}], nets: {L: {tags: ["Mains"]}}};
   WaffleSignals.attach(p);
   const rule = (type, extra) => ({id: type + "-1", type, name: type, comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"},
@@ -64,9 +63,9 @@ function here(p) {
   const {drc, ...result} = WaffleRelease.examine(p, JOB, options);
   return {...result, drc: [...drc]};
 }
-const session = (p, files = ALL) => WaffleJobHost.open({init: () => WaffleReleaseJobs.design(p, {files, settings: SESSION.settings()})});
+const session = (p, files = ALL) => WaffleJobHost.open({init: () => WaffleReleaseJobs.design(p, {files, settings: WaffleTranslatorClient.userSettings()})});
 async function there(p, {files, change} = {}) {
-  const s = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: files || ALL, settings: SESSION.settings()})) yield change ? change(part) : part; }});
+  const s = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: files || ALL, settings: WaffleTranslatorClient.userSettings()})) yield change ? change(part) : part; }});
   try { const {value} = await s.run("release.check", {ref: JOB, options}).done; return value; } finally { s.close(); }
 }
 
@@ -130,7 +129,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(value.report.outputs.map(o => o.status), report.outputs.map(o => o.status)); assert.ok(value.files.every(f => !f.data), "the files came with their outputs");
     s.close();
     // Without what the browser keeps, the worker's text and placement files would be others.
-    const lost = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: ALL, settings: SESSION.settings()})) yield part.files ? {...part, text: {}, profiles: ""} : part; }});
+    const lost = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: ALL, settings: WaffleTranslatorClient.userSettings()})) yield part.files ? {...part, settings: {text: {}, profiles: ""}} : part; }});
     const other = lost.run("release.preview", {ref: job, options: opts, given: [], drawn: []}), rows = []; other.subscribe(({detail: d}) => { if (d?.row) rows.push(row(d)); });
     await other.done; lost.close();
     assert.deepEqual(rows.map((r, i) => JSON.stringify(r) === JSON.stringify(mine[i])), [false, true, true, false]);
@@ -151,12 +150,21 @@ require("../support/async-suite.cjs")(async () => {
     await assert.rejects(freeze({revision: {...next, letter: "bad letter!"}}), /./); s.close();
   }
 
-  { // A file of the worker may read another preference one day: it is sent (release-session.js settings; ODB++ is an option
-    // of each run), or it is one of those that no release reads.
+  { // A file of the worker may read something else of the browser one day: it is sent (import-worker-client.js userSettings;
+    // ODB++ is an option of each run), or it is one of those that no release reads.
     const sent = /^(general\.language|schematic\.(singleNegation|convertSpecialStrings)|butter\.odb)$/;
     const editor = /^(pcb\.(livePours|livePourDrag|speculativeRepour|trackWidth|viaDrill|viaDiameter)|routing\.liveReturnPath)$/;
-    const read = new Set(ALL.flatMap(name => [...fs.readFileSync(app + name, "utf8").matchAll(/WafflePrefs?\)?\??\.get(?:\?\.)?\("([^"]+)"/g)].map(m => m[1])));
-    assert.ok(read.size > 5); assert.deepEqual([...read].filter(key => !sent.test(key) && !editor.test(key)), []);
+    const texts = ALL.map(name => [name, fs.readFileSync(app + name, "utf8").replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, "$1")]);
+    const keys = texts.flatMap(([name, text]) => [...text.matchAll(/WafflePrefs?\)?\??\.get(?:\?\.)?\(\s*(?:"([^"]+)"|([^,)]+))/g)].map(([, key, held]) => key || name + " " + held));
+    const others = new Set(keys.filter(key => !sent.test(key) && !editor.test(key)));
+    // Keys held in a variable: the checks that a preference turns on, none of them asked for by a release, and a panel's columns.
+    assert.ok(keys.length > 10); assert.deepEqual([...others], ["packages/drc/rules.js key", "shell/problems-diagnostics/messages.js COLUMN_PREF"]);
+    assert.deepEqual(Object.keys(R.OPT_IN), ["courtyard"]);
+    // Any other way to a preference, and the browser's store itself: a developer's mode, panels, and the fab profiles, which are sent.
+    const rest = texts.filter(([, text]) => /WafflePrefs?\b(?!\)?\??\.(?:get|set|on)\b|\s*(?:\|\||\?\?)\s*globalThis\.WafflePrefs?\)\??\.get)/.test(text)).map(([name]) => name);
+    assert.deepEqual(rest, ["packages/si/return-path.js"], "it only asks whether there are any");
+    assert.deepEqual(texts.filter(([, text]) => /localStorage/.test(text)).map(([name]) => name).sort(), ["packages/drawings/drawing-templates.js", "packages/drc/rules.js", "packages/fab-outputs/fab-profiles.js",
+      "packages/pcb-routing/timing-vision.js", "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
   }
 
   // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.
@@ -164,13 +172,28 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(plain(first.value), plain(second.value)); assert.equal(page.started.length - from, 1);
   assert.equal(page.started.at(-1).asked.filter(m => m.type === "init" && m.part.files).length, 1);
   s.close(); assert.equal(page.alive(), 0);
-  const moved = WaffleJobHost.open({init: function* () { yield* [...WaffleReleaseJobs.design(p, {files: ALL, settings: SESSION.settings()})].slice(0, 5); throw Error("The design changed."); }});
+  const moved = WaffleJobHost.open({init: function* () { yield* [...WaffleReleaseJobs.design(p, {files: ALL, settings: WaffleTranslatorClient.userSettings()})].slice(0, 5); throw Error("The design changed."); }});
   await assert.rejects(moved.run("release.check", {ref: JOB, options}).done, /^Error: The design changed\.$/);
   assert.equal(page.alive(), 0, "a worker with half a design is not kept"); moved.close();
   assert.deepEqual(WaffleTrace.openSpans(), []);
 
+  { // Fabrication outputs on their own (File > Fabrication outputs, a worker that is kept): the release's silkscreen and
+    // placement files, also after a KiCad export has loaded more, and with the settings as they are at each export.
+    const opts = {documentId: b.id, date: new Date(Date.UTC(2026, 11, 25)).toISOString(), fileStem: "Look", odbEnabled: false};
+    const text = f => { const t = f.data ?? f.bytes ?? f.text; return typeof t === "string" ? t : Buffer.from(t).toString(); };
+    const strokes = files => text(files.find(f => /GTO$/i.test(f.name))).split(/\r?\n/).filter(l => /^X.*D0[123]\*$/.test(l)).join();
+    const placed = files => text(files.find(f => /pick|pnp|cpl|centroid/i.test(f.name))).split(/\r?\n/).find(l => /\bJ1\b/.test(l));
+    const direct = async () => { const {files} = await WaffleTranslatorClient.export("fabrication", p, opts); return [strokes(files), placed(files)]; };
+    const set = {name: "Look", folder: "", outputs: [{id: "g", kind: "gerber"}, {id: "c", kind: "pnp"}]};
+    const here = () => { const {files} = WaffleOutputJobs.run(p, set, {date: new Date(opts.date)}); return [strokes(files), placed(files)]; };
+    const own = here(); assert.ok(own[0]); assert.match(own[1], /"80\.0000"/, "the centroid that the user's own profile asks for"); assert.deepEqual(await direct(), own);
+    WaffleSchAppearance.singleNegation(true); const usual = here(); assert.notEqual(usual[0], own[0]); assert.deepEqual(await direct(), usual);
+    await WaffleTranslatorClient.export("kicad", p, {scope: "document", documentId: b.id}); assert.deepEqual(await direct(), usual);
+    WaffleSchAppearance.singleNegation(false); assert.deepEqual(await direct(), own);
+    page.started.at(-1).terminate();
+  }
   // The parts make the same project again, with the keys in the same order.
-  const parts = [...WaffleReleaseJobs.design(p, {files: ["none"], settings: SESSION.settings()})];
+  const parts = [...WaffleReleaseJobs.design(p, {files: ["none"], settings: WaffleTranslatorClient.userSettings()})];
   await WaffleI18n.setLocale("en");
   for (const part of parts) WaffleReleaseJobs.take(structuredClone(part.files ? {...part, language: "en"} : part));
   assert.equal(JSON.stringify(WaffleReleaseJobs.project()), JSON.stringify(WaffleRevisionRecord.withoutSnapshotData(p)));
