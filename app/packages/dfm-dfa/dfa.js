@@ -223,12 +223,13 @@ globalThis.WaffleDFA = (() => {
     return {id: item.id, ref: item.ref || item.id, type, side: sideOf(item), tht: type === "tht" || (fp.pads || []).some(p => p.drill > 0), poly, box: aabb(poly), item};
   }
   const conflicts = (rule, a, b) => a.side === b.side || rule?.sides === "both" || a.tht || b.tht;
-  function pairCheck(rule, a, b) {
+  /** @param {(limit: number, eps?: number) => number} [least] what the check holds a gap to (rules.js judgement) */
+  function pairCheck(rule, a, b, least = v => v) {
     if (!conflicts(rule, a, b)) return null;
     const gap = gapFor(rule, a.type, b.type);
     if (a.box[0] - b.box[2] >= gap || b.box[0] - a.box[2] >= gap || a.box[1] - b.box[3] >= gap || b.box[1] - a.box[3] >= gap) return null;
     const g = polyGap(a.poly, b.poly);
-    if (g.d + EPS >= gap) return null;
+    if (g.d + EPS >= least(gap, EPS)) return null;
     return {id: a.id, otherId: b.id, refs: [a.ref, b.ref], types: [a.type, b.type], actual: Math.max(0, g.d), required: gap, at: g.a, otherAt: g.b};
   }
   // Sweep on x over the part boxes; options.ids limits the check to pairs with one of them.
@@ -252,7 +253,7 @@ globalThis.WaffleDFA = (() => {
   }
   // rules.js hook: R.byType.dfaSpacing rules carry scope matchers (m1). A pair uses the first
   // rule (by priority) whose scope matches either part.
-  function drc(doc, defs, {rules, flag, notes, stats}) {
+  function drc(doc, defs, {rules, least, flag, notes, stats}) {
     if (!rules?.length) return;
     const parts = (doc.items || []).filter(i => i.kind === "part");
     const ruleOf = item => rules.find(r => r.m1({net: "", component: item.ref})) || null;
@@ -270,7 +271,7 @@ globalThis.WaffleDFA = (() => {
         if (b.box[0] > a.box[2] + reach) break;
         n++;
         const r = rules.indexOf(a.rule) <= rules.indexOf(b.rule) ? a.rule : b.rule;
-        const v = pairCheck(r, a, b);
+        const v = pairCheck(r, a, b, least);
         if (v) flag(r, {id: v.id, otherId: v.otherId, title: v.refs[0] + " (" + label(v.types[0]) + ") ↔ " + v.refs[1] + " (" + label(v.types[1]) + ")",
           what: r.measure === "courtyard" ? "Courtyard gap" : "Body gap", actual: v.actual, required: v.required, limit: "min", at: v.at, otherAt: v.otherAt});
       }

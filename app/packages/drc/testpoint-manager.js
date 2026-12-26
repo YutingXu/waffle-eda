@@ -33,7 +33,7 @@ globalThis.WaffleTestpointManager = (() => {
       const list = assyBySide[side];
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
         const req = Math.max(list[i].clearance, list[j].clearance);
-        if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < req) {
+        if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < compiled.least(req)) {
           for (const x of [list[i], list[j]]) if (x.net) {
             const arr = spacingIssues.get(x.net) || [];
             arr.push("Assy TP " + x.c.label + " (" + side + ") closer than " + req + " mm to another probe");
@@ -60,7 +60,7 @@ globalThis.WaffleTestpointManager = (() => {
           for (const s of sidesOf(c[prop])) {
             if (s === "Top") top++; else if (s === "Bottom") bottom++;
             const sr = styleRuleFor(compiled, styleType, c, s);
-            if (!c.sides.includes(s) || (sr && !MR().sideEligible(c, s, sr))) issues.push(tagLabel + " TP " + c.label + " (" + s + ") violates style rule");
+            if (!c.sides.includes(s) || (sr && !MR().sideEligible(c, s, sr, compiled))) issues.push(tagLabel + " TP " + c.label + " (" + s + ") violates style rule");
             if (c.sides.includes(s) && sideAllowed(s, usage)) anyOkSide = true;
           }
           if (anyOkSide) valid++;

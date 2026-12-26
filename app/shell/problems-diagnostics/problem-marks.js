@@ -243,6 +243,32 @@ globalThis.WaffleProblemMarks = (() => {
   }
   // One status slot for ERC and DRC. Empty text clears the line only while that source owns it.
   let hoverLine = null, hoverOwner = null;
+  // A press on a marker. The object drawn under it takes the press until it is selected, as in Altium, so a small part
+  // with a marker on it can be selected and dragged; a click on the selected object then opens the marker (open), and so
+  // does a press where nothing is. What is only an outline or a filled area there (a pour, a region, a sheet frame) leaves
+  // the press to the marker. Returns true when the marker takes the press now.
+  const DOUBLE_MS = 500, answered = new WeakSet();
+  let selecting = -Infinity;
+  const isArea = i => i.kind === "polygon" || !!i.points && !!(i.closed || i.fill) || WaffleSchObjects.isFrame(i);
+  function press(host, e, open) {
+    if (e.ctrlKey || e.metaKey || answered.has(e)) return false;
+    answered.add(e);
+    // A finger has no hover to read a marker by: its tap opens it.
+    const under = e.pointerType !== "touch" && (host.hit?.(e.target, e.clientX, e.clientY, true) || [])[0], ids = under && !isArea(under) ? host.picked(under) : [];
+    if (!ids.length) { open(); return true; }
+    const selected = host.selection(), text = host.fieldFocus?.();
+    if (!ids.every(id => selected.includes(id)) && !(text?.mode === "selected" && text.id === under.id)) { selecting = e.timeStamp; return false; }
+    if (e.timeStamp - selecting < DOUBLE_MS) return false; // the second click of a double click
+    const done = up => {
+      if (up.pointerId !== e.pointerId) return;
+      for (const type of ["pointerup", "pointercancel"]) globalThis.removeEventListener(type, done, true);
+      // Escape ends the editor's drag early, and one that has moved is no click. Opened after the editor has ended the press.
+      const drag = host.drag?.();
+      if (up.type === "pointerup" && drag && !drag.before && !drag.moved) setTimeout(open, 0);
+    };
+    for (const type of ["pointerup", "pointercancel"]) globalThis.addEventListener(type, done, true);
+    return false;
+  }
   function hoverStatus(source, text) {
     if (typeof document === "undefined") return;
     const message = text || "";
@@ -263,6 +289,6 @@ globalThis.WaffleProblemMarks = (() => {
     const p = badgeAt(at, scale, kind);
     return {at: [p.x, p.y], radius: hit(p.z.screen)};
   }
-  return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, screenBox, groupPanDamage, register, release, paneFrame, pick, count,
+  return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, screenBox, groupPanDamage, register, release, paneFrame, pick, press, count,
     mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, BOARD, MIN, MAX});
 })();

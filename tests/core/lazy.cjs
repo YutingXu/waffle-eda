@@ -399,6 +399,13 @@ async function main() {
   for (let i = 0; i < 4; i++) await tick();
   await L.need("WaffleChecks");
   assert.ok(globalThis.WaffleChecks && globalThis.WaffleChecksCross && globalThis.WaffleDRCFindings && globalThis.WaffleERCFindings, "all of them ran again");
+  // Two files of one module: the STEP reader reads its triangulation as it loads.
+  const [triangulation, reader] = ["step-triangulation.js", "step-import.js"].map(f => "packages/mcad-dxf/" + f);
+  Object.assign(defines, {[triangulation]: "WaffleSTEPTriangulation", [reader]: "WaffleSTEPImport"}); readsAtLoad[reader] = "WaffleSTEPTriangulation";
+  delete globalThis.WaffleSTEPTriangulation; delete globalThis.WaffleSTEPImport; L.release("WaffleSTEPImport"); failNext = triangulation;
+  await assert.rejects(L.need("WaffleSTEPImport"), /Couldn't load packages\/mcad-dxf\/step-triangulation\.js/);
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal((await L.need("WaffleSTEPImport")).from, reader);
   // The translator's own two scripts: it is there once it can ask, and not before, whichever of them did not load.
   assert.equal(translator.length, 2);
   for (const f of L.files("WaffleTranslatorClient").filter(f => f.endsWith(".js"))) defines[f] ??= /^globalThis\.(\w+) = /m.exec(read(f))?.[1];

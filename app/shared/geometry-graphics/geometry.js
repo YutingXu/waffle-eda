@@ -513,9 +513,10 @@ globalThis.WaffleGeometry = (() => {
     for (let i = 1; i < (pts?.length || 0); i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     return s;
   }
-  function polylineDistance(A, B) {
+  // How far apart two polylines are; from limit on, limit, which is found sooner.
+  function polylineDistance(A, B, limit = Infinity) {
     if (!A || !B || A.length < 2 || B.length < 2) return Infinity;
-    let best2 = Infinity, best = Infinity;
+    let best2 = limit * limit, best = limit;
     for (let i = 1; i < A.length; i++) {
       const a0 = A[i - 1], a1 = A[i];
       const ax0 = a0[0] < a1[0] ? a0[0] : a1[0], ax1 = a0[0] < a1[0] ? a1[0] : a0[0];

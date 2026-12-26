@@ -110,7 +110,7 @@
    "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 48,
+   "count": 51,
    "why": "Rule records, violations, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {
@@ -326,8 +326,8 @@
    "why": "Options, not rows."
   },
   "shared/parsers/altium-records.js": {
-   "count": 4,
-   "why": "Fields of an imported record, not rows."
+   "count": 6,
+   "why": "Fields of an imported record, and texts and part fields as a file export writes them. No mirror exports to Altium."
   },
   "shared/parsers/sexpr.js": {
    "count": 2,

@@ -114,7 +114,8 @@
       return {sha256, size: bytes.byteLength, ...(data.operation === "inspect-manifest" && {manifest: WaffleIO.read(data.name, bytes).manifest})};
     }
     if (data.operation === "source-copy") {
-      modules(data.project ? ["source-copy", "polygon-pour"] : ["source-copy"]);
+      // The text of an added footprint is laid out where its justification puts it.
+      modules(["source-copy", "pcb-text", ...(data.project ? ["polygon-pour"] : [])]);
       return WaffleSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
     }
     if (data.operation !== "read") throw Error("Unknown translator operation.");

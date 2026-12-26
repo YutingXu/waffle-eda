@@ -174,6 +174,16 @@ if (!isMainThread) {
       const copyRes = await host({bundle: true}).api.prepareSource(d, prj.library, withClass, {project: prj});
       assert.ok(copyRes.records.includes(trk.sourceRecord) && copyRes.changes.length >= 1 && copyRes.bytes.byteLength > 0);
     }
+    {
+      // The text of an added footprint is written from where its justification puts it, which takes the lettering.
+      const board = WaffleIO.read(path.basename(fixture), original);
+      board.library.push({id: "just", name: "JUST", prefix: "U", footprint: {name: "JUST", pads: [{kind: "pad", number: "1", angle: 0, plated: false, layer: "Top", x: 0, y: 0, w: 1, h: 1, shape: "rect"}],
+        shapes: [{kind: "text", x: 0, y: 3, text: "ABCD", size: 1, width: .12, angle: 0, layer: "Silk", style: "silk", justify: "bottom-right"}]}});
+      board.documents[0].items.push({id: Waffle.id(), kind: "part", def: "just", ref: "U950", value: "", x: 45, y: -25, angle: 0, layer: "Top", pinNets: {}});
+      const added = await host({bundle: true}).api.prepareSource(board.documents[0], board.library, original), reread = WaffleIO.read(added.name, added.bytes);
+      const text = reread.library.find(x => x.id === reread.documents[0].items.find(i => i.ref === "U950").def).footprint.shapes.find(s => s.kind === "text" && s.text === "ABCD");
+      assert.equal(text.justify, "bottom-right"); assert.ok(text.sourceTextBox.writingOffset[0] < -1, "the text starts to the left of its anchor");
+    }
     // Cold bundled worker export of Altium .SchLib, .PcbLib, and combined libraries.
     {
       const libWorker = host({bundle: true}).api;

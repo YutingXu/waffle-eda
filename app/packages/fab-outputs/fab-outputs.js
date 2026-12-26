@@ -518,7 +518,16 @@ globalThis.WaffleFabOutputs = (() => {
   function stepArtwork(project, requested, options) {
     const policy = settle(options), {project:source, doc} = boardFor(project, requested, options);
     const defs = new Map(source.library.map(d => [d.id, d]));
-    const copper = outputCopper(source, doc, defs, options);
+    let copper;
+    try { copper = outputCopper(source, doc, defs, options); }
+    catch (error) {
+      if (error.code) throw error;
+      // A model is still of use without its pours: everything else is drawn, and what is missing is named. Imported
+      // copper without an editable pour is not filled, so it cannot fail.
+      const ids = globalThis.WafflePolygonPour.polygons(doc).map(p => p.id), why = error.message.replace(/, so no outputs were made| No outputs were made\./, "").replace(/\.?$/, ".");
+      copper = {state: "failed", regions: WaffleCopper.regions(doc).filter(r => r.polygon == null), filled: ids,
+        missing: "Copper pours are missing from this file: " + [...new Set(ids.map(id => pourName(doc, id)))].join(", ") + ". " + why + " The other copper is in it."};
+    }
     if (options?.strictLayers) enforceLayers(admitCopper(doc, defs, copper).layerIssues);
     const filled = new Set(copper.filled);
     const board = filled.size ? {...doc, items:doc.items.filter(item => !filled.has(item.sourcePour))} : doc;

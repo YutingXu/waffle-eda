@@ -1665,7 +1665,7 @@ globalThis.WaffleAutorouter = (() => {
       if (!lm && o.kind !== "hole") return;
       const id = netId.get(o.net) ?? 0;
       const rec = {k: o.shape.k, c: o.shape.c, r: o.shape.r, lm: lm || allMask, net: o.kind === "keepout" ? 0 : id, clr: nets[id]?.c ?? baseClr};
-      if (o.kind === "keepout" && o.item.keepoutRestrictions != null) {
+      if (o.kind === "keepout" && (o.item.planeVoid || o.item.keepoutRestrictions != null)) {
         if (!At.keepoutBlocks(o.item,"track") && !At.keepoutBlocks(o.item,"via")) return;
         rec.blockTrack = At.keepoutBlocks(o.item,"track"); rec.blockVia = At.keepoutBlocks(o.item,"via");
       }

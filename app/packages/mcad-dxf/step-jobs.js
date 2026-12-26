@@ -39,10 +39,10 @@ globalThis.WaffleSTEPJobs = (() => {
   // Only a worker does this work. One at a time: a large model takes about 26 bytes of memory per byte of STEP.
   J.work({id: "step.read", owner: "step"});
   J.kind({id: "step.read", owner: "step", name: "STEP reader", record: "3d", run: function* (assets) { return yield {work: "step.read", input: assets}; }, worker: Object.freeze({
-    source: () => '"use strict";self.onmessage=(' + readBodies + ")((" + I.core + ")()," + I.decodeAsset + ")" + READY, most: 1, idleMs: 10000, silenceMs: 20000})});
+    source: () => '"use strict";self.onmessage=(' + readBodies + ")(" + I.coreSource + "," + I.decodeAsset + ")" + READY, most: 1, idleMs: 10000, silenceMs: 20000})});
   J.work({id: "step.export", owner: "step"});
   J.kind({id: "step.export", owner: "step", name: "STEP export", record: "3d", run: function* (input) { return yield {work: "step.export", input}; }, worker: Object.freeze({
-    source: () => '"use strict";globalThis.WaffleGeometryCurves=' + WaffleGeometryCurves.source() + ";const F=" + I.core + ";self.onmessage=(" + writeModel + ")(F," + S.source("F") + "," + I.decodeAsset + ")" + READY,
+    source: () => '"use strict";globalThis.WaffleGeometryCurves=' + WaffleGeometryCurves.source() + ";const F=()=>" + I.coreSource + ";self.onmessage=(" + writeModel + ")(F," + S.source("F") + "," + I.decodeAsset + ")" + READY,
     most: 1, silenceMs: 90000})});
 
   const key = asset => asset.zlib || asset.stepText || "";
@@ -134,6 +134,10 @@ globalThis.WaffleSTEPJobs = (() => {
     return result;
   }
   async function build(project, doc, options = {}, signal) {
+    const check = () => { if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"}); };
+    check();
+    await S.loadArtwork(project, doc, options);
+    check();
     const m = S.model(project, doc, {...options, deferBodyModels: true});
     if (!m.parts.some(p => p.model?.asset)) return S.buildModel(m, options);
     const plain = values => Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== "geometryView" && typeof value !== "function"));

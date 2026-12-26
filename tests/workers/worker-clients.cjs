@@ -139,8 +139,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await J.loadAsset(packed(text))).error, undefined);
     const {error} = await J.loadAsset(damaged); assert.equal(error, "The compressed data is truncated.");
     const p = A.clone(boards.p), b = p.documents.find(d => d.kind === "pcb"); Object.assign(p.library.find(d => d.id === "tray1").footprint.model3d, damaged);
-    assert.deepEqual((await J.build(p, b, {deterministic: true})).notes, ["STEP body tray.step was omitted. " + error]);
+    assert.deepEqual((await J.build(p, b, {deterministic: true})).notes, ["A component model could not be read (" + error + "); the component was omitted."]);
     globalThis.DecompressionStream = DecompressionStream; await quiet("no DecompressionStream");
+  }
+  { // copper: the page loads what draws it before the model is made, and a cancel meanwhile asks no worker
+    const {WaffleFabOutputs: F, WaffleGeometryReceipts: G} = globalThis, {need} = WaffleLazy, options = {deterministic: true, copper: true}; let asked = [];
+    const absent = () => { delete globalThis.WaffleFabOutputs; globalThis.WaffleGeometryReceipts = {...G, requiresRuleQuery: () => true}; asked = []; };
+    WaffleLazy.need = async names => { asked.push(names); if (names === "WaffleFabOutputs") globalThis.WaffleFabOutputs = F; else globalThis.WaffleGeometryReceipts = G; };
+    absent(); const made = await J.build(boards.p, boards.b, options);
+    assert.deepEqual(asked, ["WaffleFabOutputs", ["WaffleDesignQuery", "WaffleQueryExchange"]]); assert.equal(made.data, WaffleSTEP.build(boards.p, boards.b, options).data);
+    absent(); const abort = new AbortController(), from = page.started.length, stopped = J.build(boards.p, boards.b, options, abort.signal); abort.abort();
+    await assert.rejects(stopped, {name: "AbortError"}); assert.equal(starts(from), 0); assert.equal(asked.length, 2);
+    WaffleLazy.need = need; await quiet("copper");
   }
   { // chosen files: handed over, and read again for a worker that was lost, all of them or none
     const files = () => kicad.map(({name, bytes}) => ({name, size: bytes.length, lastModified: 1, reads: 0, async arrayBuffer() { this.reads++; if (this.gone) throw Error("NotReadableError"); return this.now || new Uint8Array(bytes).buffer; }}));
