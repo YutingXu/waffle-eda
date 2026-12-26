@@ -28,10 +28,12 @@ assert.match(F.APPROX,/approximate/i);
 {
   const narrow=board([track("p","USB_P",[[5,5],[20,5]],.105),track("n","USB_N",[[5,5.3],[20,5.3]],.105),track("s","S",[[5,15],[20,15]],.105),track("w","W",[[5,20],[20,20]],.2)]),own={name:"P",library:[],documents:[narrow]};
   const rules=R.migrate(R.stored(narrow,own));rules.diffPairs=[{name:"USB",positive:"USB_P",negative:"USB_N"}];
-  const pair=change=>{Object.assign(rules.list.find(r=>r.type==="diffPairsRouting"),change);R.store(narrow,own,rules);};
+  // Also on a board with a pair rule from Altium, which holds the pair's width in place of the board's own Width rule.
+  const row=rules.list.find(r=>r.type==="diffPairsRouting"),altium={kind:"import",tool:"Altium",board:narrow.id,record:1};
+  const pair=(change,origin)=>{Object.assign(row,change);R.store(narrow,own,rules,new Map([[row.id,{boards:[narrow.id],...(origin&&{origin})}]]));};
   const widths=out=>out.violations.filter(v=>v.type==="width").map(v=>[v.id,v.required]).sort(),all=["n","p","s"].map(id=>[id,.127]);
-  for(const change of [{},{widthMin:.08,widthPreferred:.1,widthMax:.15}]){
-    pair(change);
+  for(const [change,origin] of [[{}],[{widthMin:.08,widthPreferred:.1,widthMax:.15}],[{},altium]]){
+    pair(change,origin);
     assert.deepEqual(widths(F.compare(narrow,"pcbway-standard",{project:own}).drc),all);
     for(const mode of ["replace","merge"])assert.deepEqual(widths(R.drc(narrow,new Map(),F.applyProfile(narrow,"pcbway-standard",{mode,project:own}).rules,{project:own})),all,mode);
   }

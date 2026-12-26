@@ -743,10 +743,12 @@ globalThis.WaffleDRCOnline = (() => {
       for (const t of changed) if (!SELF.has(t)) return null;
       const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
       if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
+      // The pair check leaves to Clearance the gap of a pair that no Clearance rule governs.
+      const pairNeed = [compiled, state.compiled].some(c => c && R().pairClearance(c, doc));
+      if (changed.has("clearance") && pairNeed) changed.add("diffPairsRouting");
       const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
-      const pairNeed = [compiled, state.compiled].some(c => c && R().pairClearance(c, doc, project));
       if (run.has("clearance") && pairNeed) state.certs = store = null;
       if (run.has("clearance") && store && !compiled.diagnostics.some(d => d.type === "clearance")) {
         const s = store.setRules(rules), kept = !s.rebuild && store.relabel(list.filter(v => v.type === "clearance" && !CERTS().isPair(v)));
@@ -1068,7 +1070,7 @@ globalThis.WaffleDRCOnline = (() => {
       const store = state.certs, local = all.filter(t => t !== "polygonConnect" && !(copperChanged && COPPER_TYPES.has(t)) && !state.capped.has(t) && !(whole && t === "short"));
       const noClear = store ? local.filter(t => t !== "clearance") : local;
       if (store && dirty.size) store.update(dirty, changedItems);
-      const pairNeed = !!store && !!R().pairClearance(state.compiled, doc, hint?.project);
+      const pairNeed = !!store && !!R().pairClearance(state.compiled, doc);
       const time = typeof opts?.timeRemaining === "function" ? opts.timeRemaining : null;
       for (; k < parts.length; k++) {
         const tp = now();

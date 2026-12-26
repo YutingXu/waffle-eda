@@ -570,11 +570,9 @@ test("version 2 rules from rules.js: net clearance, preferred width, via style a
     assert.ok(audit(items.filter(i => i.id !== "hv"), .2).worst >= -1e-6, "0.2 mm to LV");
     const dp = R.core.rulesFor(board).diffPair("D+", "D-", "USB", "Top");
     assert.equal(dp.width, .12); assert.equal(dp.gap, .18);
-    // A track of a pair takes the width limits the check holds it to: Width's, and with a pair rule of the board's own that rule's.
-    const pair = set.list.find(r => r.type === "diffPairsRouting"), widths = net => { const {min, preferred, max} = R.core.rulesFor(board).width(net, "Top"); return [min, preferred, max]; };
-    assert.deepEqual([widths("D+"), widths("SIG")], [[.1, .12, .3], [.1, .3, 2]]);
-    board.rules = {...set, list:set.list.map(r => r === pair ? Rules.create().list.find(x => x.type === "diffPairsRouting") : r)};
-    assert.deepEqual(widths("D+"), [.1, .3, 2], "Waffle's unchanged default pair rule");
+    // A track of a pair takes the width limits the check holds it to: Width's, as no rule of this board came from Altium.
+    const widths = net => { const {min, preferred, max} = R.core.rulesFor(board).width(net, "Top"); return [min, preferred, max]; };
+    assert.deepEqual([widths("D+"), widths("SIG")], [[.1, .3, 2], [.1, .3, 2]]);
   } finally { globalThis.WaffleRules = saved; }
 });
 

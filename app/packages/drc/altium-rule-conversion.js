@@ -8,6 +8,7 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 //   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
 //   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types, defaults, fallback?: the rule for what no converted Clearance rule holds}
 //   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off for what only Waffle's default rules of the kind govern; defaultsNote(defaults) -> what the user is told
+//   followRenamedLayers(records, lines, board, rules, layerName) -> the board to read records with after a layer got another name
 //   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
   const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, stockRule, WHILE_DEFAULT} = globalThis.WaffleRules;
@@ -100,6 +101,15 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   };
   const notMapped=reason=>({rule:null,reason});
   const altiumBool=v=>/^(?:true|t|1)$/i.test(v)?true:/^(?:false|f|0)$/i.test(v)?false:null;
+  // The hole and land of a via template by its name, and how far the name rounds them (mm), or null. A rule record holds no
+  // sizes. Altium's own names count hundredths of a millimetre (v41h20m0mx0); authored ones read hole/land, in mil without a unit.
+  function templateSize(name){
+    const auto=/^\s*v(\d{1,4})h(\d{1,4})(?!\d)/i.exec(name||""),stated=!auto&&/^\s*(\d+(?:\.\d+)?)\s*(um?|µm?|mm|mils?)?\s*\/\s*(\d+(?:\.\d+)?)\s*(um?|µm?|mm|mils?)?(?![\d.a-z])/i.exec(name||"");
+    if(!auto&&!stated)return null;
+    const unit=u=>/^mm/i.test(u)?1:/^[uµ]/i.test(u)?.001:MIL,v=(n,u)=>+(Number(n)*unit(u)).toFixed(6);
+    const [hole,diameter]=auto?[Number(auto[2])/100,Number(auto[1])/100]:[v(stated[1],stated[2]||stated[4]||"mil"),v(stated[3],stated[4]||stated[2]||"mil")];
+    return hole>0&&diameter>hole?{hole,diameter,within:auto?.005:.0005}:null;
+  }
   function connectFields(p,prefix){
     const style={direct:"direct",relief:"relief",noconnect:"none",none:"none"}[String(p[prefix+"CONNECTSTYLE"]||"").toLowerCase()];
     // A direct connection has no relief, and some records then leave its fields out.
@@ -233,8 +243,13 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       else props[key]=null;
     }
     if(type==="viaStyle"&&altiumBool(p.USEVIATEMPLATES||"FALSE")!==false){
+      const sizes=Object.keys(p).filter(k=>/^VIATEMPLATE(?:GUID|NAME)#\d+$/.test(k)).map(k=>templateSize(p[k.replace("GUID","NAME")])),round=v=>+v.toFixed(6);
       for(const key of ["diameterMin","diameterMax","holeMin","holeMax"])props[key]=null;
-      warnings.push("The source allows the vias of named templates. The preferred size places vias, and via sizes are not checked.");
+      if(sizes.length&&sizes.every(Boolean)){
+        const least=k=>round(Math.min(...sizes.map(s=>s[k]-s.within))),most=k=>round(Math.max(...sizes.map(s=>s[k]+s.within)));
+        Object.assign(props,{diameterMin:least("diameter"),diameterPreferred:sizes[0].diameter,diameterMax:most("diameter"),holeMin:least("hole"),holePreferred:sizes[0].hole,holeMax:most("hole")});
+        warnings.push("The source allows the vias of named templates. The limits are the sizes in the names of these templates.");
+      }else warnings.push("The source allows the vias of named templates, and the names do not give their sizes. The preferred size places vias, and via sizes are not checked.");
     }
     if(type==="silkToSilk"&&props.gap>0)warnings.push("Checks overlay lines between different owners. Text and additional legend geometry are retained in the source rule.");
     if(type==="componentClearance"&&!(props.gap>0&&props.vertical>0))return notMapped("A zero-gap or zero-height contact requires an exact face intersection test.");
@@ -461,6 +476,18 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     for(const [name,key] of found)if(!board.stackup?.layers?.some(l=>l.key===key))found.delete(name);
     return found;
   }
+  // The board to read source records with after its stack-up gave layers other names: a scope of a record is read by the name the
+  // layer had, and gets the one an export gives it (layerName(key)). records: the fields of each source record, changed in place.
+  function followRenamedLayers(records,sources,board,rules,layerName){
+    const renamed=renamedLayers(sources,board,rules);if(!renamed.size)return board;
+    const was=new Map([...renamed].map(([name,key])=>[key,name]));
+    for(const f of records)for(const key of ["SCOPE1EXPRESSION","SCOPE2EXPRESSION"])if(f.has(key))
+      f.set(key,f.get(key).replace(/\bOnLayer\s*\((?:\s*'(?:[^']|'')*'\s*,?)+\)/gi,call=>call.replace(/'((?:[^']|'')*)'/g,(text,name)=>{
+        const layer=renamed.get(name.replace(/''/g,"'").trim().toLowerCase());
+        return layer?"'"+layerName(layer).replace(/'/g,"''")+"'":text;
+      })));
+    return {...board,stackup:{...board.stackup,layers:board.stackup.layers.map(l=>was.has(l.key)?{...l,name:was.get(l.key)}:l)}};
+  }
   function reportRows(rows){
     return rows.map(({index,name,kind,first,second,enabled,priority,line,rule,reason,warning,scopeDiagnostics,checks})=>({
       record:index+1,name,kind,scope:first,scope2:second,enabled,priority,status:rule?(warning?"partial":"supported"):"source-only",
@@ -471,14 +498,15 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   // Altium makes these checks only where the board has a rule for them. Clearance, short circuits and unrouted nets are
   // checked in any case.
   const BY_RULE=["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"];
-  // The kinds of a set that only Waffle's unchanged default rules hold after its source rules are in: {type, record?}, with the
-  // name of the enabled source rule that was not converted. Limits the board was not made to are not its rules.
+  // The kinds of a set that no enabled source rule holds after its source rules are in, only Waffle's unchanged default rules or
+  // none: {type, record?, disabled?}, with the name of the enabled source rule that was not converted, or that the source rules
+  // are disabled. Limits the board was not made to are not its rules.
   function defaultsLeft(set,rows,types){
     return ["clearance",...BY_RULE].flatMap(type=>{
-      const rules=set.list.filter(r=>r.type===type&&r.enabled);
-      if(types.has(type)||!rules.length||!rules.every(stockRule))return [];
+      const rules=set.list.filter(r=>r.type===type&&r.enabled),disabled=type!=="clearance"&&types.has(type);
+      if(disabled?rows.some(r=>r.rule?.type===type&&r.enabled):types.has(type)||!rules.length||!rules.every(stockRule))return [];
       const kind=TYPES[type].altium.toLowerCase(),record=rows.filter(r=>r.enabled&&r.kind.toLowerCase()===kind).sort((a,b)=>a.priority-b.priority)[0];
-      return [{type,...(record&&{record:record.name})}];
+      return [{type,...(record?{record:record.name}:disabled&&{disabled})}];
     });
   }
   function withoutDefaults(selection,defaults){
@@ -488,7 +516,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     return {batch:add(selection?.batch),online:add(selection?.online)};
   }
   function defaultsNote(defaults){
-    const say=d=>TYPES[d.type].title+" ("+(d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
+    const say=d=>TYPES[d.type].title+" ("+(d.disabled?"disabled in the source":d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
     const off=defaults.filter(d=>BY_RULE.includes(d.type)),kept=defaults.filter(d=>!BY_RULE.includes(d.type)&&!d.note);
     return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". What another rule of the kind governs is checked. Design › Rules › Check Selection turns the whole check on.",
       kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+".",...defaults.map(d=>d.note)].filter(Boolean).join(" ");
@@ -511,6 +539,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   }
   function replaceWithSource(set,sources,board,adopted){
     const rows=sourceConversions(sources,board,adopted),converted=rows.filter(x=>x.rule),types=new Set(converted.map(x=>x.rule.type)),origins=new Map(),priorities=new Map();
+    /** @type {{type:string,record?:string,disabled?:boolean,note?:string}[]} */
     const defaults=converted.length?defaultsLeft(set,rows,types):[],{rule:fallback,note:clearance}=converted.length?clearanceLeft(set,rows):{};
     if(clearance){const at=defaults.findIndex(d=>d.type==="clearance");if(at>=0)defaults.splice(at,1);defaults.push({type:"clearance",note:clearance});}
     set.list=set.list.filter(r=>!types.has(r.type)&&!(fallback&&r.type==="clearance"));
@@ -533,5 +562,5 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     return {kept:0,repoured:0};
   }
 
-  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions, renamedLayers, withoutDefaults, defaultsNote});
+  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions, followRenamedLayers, withoutDefaults, defaultsNote});
 })();

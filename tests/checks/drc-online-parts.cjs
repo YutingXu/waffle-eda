@@ -205,8 +205,8 @@ test("the space inside an ungoverned pair follows edits", () => {
   let at = 1, rules = R.stored(d, p);
   o.update(d, defs, rules, {project: p, from: null, to: at, ids: null, items: null, outer: "a", pours: 0});
   if (o.wantsStore()) for (const step = o.buildStore(); !step.next().done;);
-  const seen = v => v.type === "clearance", check = (r, what) => { const want = R.drc(d, defs, rules, {project: p, checkMode: "online"}).violations.filter(seen);
-    assert.deepEqual(set2(r.violations.filter(seen)), set2(want), what); return want.map(v => v.what || "").sort().join(); };
+  const seen = v => v.type === "clearance" || v.what === "Pair gap", check = (r, what) => { const want = R.drc(d, defs, rules, {project: p, checkMode: "online"}).violations.filter(seen);
+    assert.deepEqual(set2([...r.violations, ...r.netWide || []].filter(seen)), set2(want), what); return want.map(v => v.what || "").sort().join(); };
   const set2 = list => list.map(v => [v.id, v.otherId, v.what, v.actual, v.required].join()).sort();
   const edit = (id, change) => { change(d.items.find(i => i.id === id)); const item = d.items.find(i => i.id === id);
     const r = o.update(d, defs, rules, {project: p, from: at, to: ++at, ids: new Set([id]), items: new Map(item ? [[id, item]] : []), outer: "a", pours: 0}); assert.equal(r.mode, "incremental"); return check(r, id); };
@@ -218,7 +218,7 @@ test("the space inside an ungoverned pair follows edits", () => {
   assert.equal(edit("p", () => { d.items = d.items.filter(i => i.id !== "p"); }), "");
   assert.equal(edit("p2", () => { d.items.push(T("p2", "D_P", .6)); }), ",Pair clearance");
   set = R.migrate(rules); set.list.find(r => r.type === "clearance").scope = S.selector("all"); rules = set;
-  assert.equal(check(o.update(d, defs, rules, {project: p, from: at, to: ++at, ids: new Set(), items: new Map(), outer: "b", pours: 0}), "a rule for every object"), ",");
+  assert.equal(check(o.update(d, defs, rules, {project: p, from: at, to: ++at, ids: new Set(), items: new Map(), outer: "b", pours: 0}), "a rule for every object"), ",,Pair gap", "the pair check has its gap back");
 });
 
 // What the openings leave of a region's coverlay depends on all of them, also those far from the edit and from the mark.

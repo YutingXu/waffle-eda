@@ -419,6 +419,9 @@ globalThis.WaffleAltiumExport = (() => {
   const altiumReal = n => " " + n.toExponential(14).replace(/e([+-])(\d+)$/, (_, sign, power) => "E" + sign + power.padStart(4, "0"));
   // The fields every rule record has beside its values.
   const HEADER = new Set(["RULEKIND","NAME","ENABLED","PRIORITY","COMMENT","UNIQUEID","SCOPE1EXPRESSION","SCOPE2EXPRESSION","LAYERKIND","NETSCOPE","DEFINEDBYLOGICALDOCUMENT"]);
+  // Names Waffle wrote for a rule's values before it wrote Altium's own. A record that has one gets all its values anew when
+  // one changes, so that no earlier name keeps an old value.
+  const EARLIER = {DiffPairsRouting: ["MINWIDTH","PREFEREDWIDTH","PREFERREDWIDTH","MAXWIDTH","MINGAP","PREFEREDGAP","PREFERREDGAP","MAXGAP"], AcuteAngle: ["MINIMUMANGLE","MINANGLE","ANGLE"]};
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
   function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField, layerName) {
@@ -453,15 +456,7 @@ globalThis.WaffleAltiumExport = (() => {
       if (set) for (const [id,n] of projectRules?.originRecords(doc,project.rules?.list || []) || []) {
         origins.set(id,n); controlled.add(n);
       }
-      // A scope names a layer as the source's stack-up did: a layer renamed since is read by that name and written by its own.
-      const renamed = conversion.renamedLayers(sources, doc, new Map(current.filter(r => origins.has(r.id)).map(r => [origins.get(r.id),r])));
-      const was = new Map([...renamed].map(([name,key]) => [key,name]));
-      const board = renamed.size ? {...doc, stackup:{...doc.stackup, layers:doc.stackup.layers.map(l => was.has(l.key) ? {...l, name:was.get(l.key)} : l)}} : doc;
-      if (renamed.size) for (const f of records) for (const key of ["SCOPE1EXPRESSION","SCOPE2EXPRESSION"]) if (f.has(key))
-        f.set(key, f.get(key).replace(/\bOnLayer\s*\((?:\s*'(?:[^']|'')*'\s*,?)+\)/gi, call => call.replace(/'((?:[^']|'')*)'/g, (text,name) => {
-          const layer = renamed.get(name.replace(/''/g,"'").trim().toLowerCase());
-          return layer ? "'" + layerName(layer).replace(/'/g,"''") + "'" : text;
-        })));
+      const board = conversion.followRenamedLayers(records, sources, doc, new Map(current.filter(r => origins.has(r.id)).map(r => [origins.get(r.id),r])), layerName);
       const baseline = conversion.replaceWithSource(defaults, sources, board, doc.appliedSourceRuleRecords?.length ? new Set(doc.appliedSourceRuleRecords) : undefined);
       fallback = baseline.fallback && encode(baseline.fallback);
       for (const rule of baseline.set.list) {
@@ -481,9 +476,6 @@ globalThis.WaffleAltiumExport = (() => {
       });
     }
     const updated = new Set(), appended = [];
-    // Names Waffle wrote for a rule's values before it wrote Altium's own. A record that has one gets all its values anew when
-    // one changes, so that no earlier name keeps an old value.
-    const EARLIER = {DiffPairsRouting: ["MINWIDTH","PREFEREDWIDTH","PREFERREDWIDTH","MAXWIDTH","MINGAP","PREFEREDGAP","PREFERREDGAP","MAXGAP"], AcuteAngle: ["MINIMUMANGLE","MINANGLE","ANGLE"]};
     function mergeChanges(target, before, after) {
       const keys = [...new Set([...before.keys(),...after.keys()])].filter(k => k !== "UNIQUEID" && before.get(k) !== after.get(k));
       const earlier = (EARLIER[after.get("RULEKIND")] || []).filter(k => target.has(k));

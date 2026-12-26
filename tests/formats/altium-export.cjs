@@ -541,6 +541,32 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     " pads, " + b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours, " + rules.length + " rules (" + out.files.map(f => f.name + " " + f.bytes.length + " B").join(", ") + ")");
 }
 
+// A disabled source rule of any kind arrives disabled from both file forms and stays so in an export. It is no rule of its
+// kind for the checks: they stay off, and the user is told.
+{
+  const made=A.project("Kinds"),sheet=made.documents.find(d=>d.kind==="pcb");
+  R.store(sheet,made,{...R.create(),list:Object.keys(R.types).map((type,i)=>({...R.make(type,"Source "+type),id:"k"+i}))});
+  const kinds=new Set(),ascii=X.exportBoard(made,sheet).content.replace(/^\|RECORD=(DXPRule|Rule)\|.*$/gm,line=>line.replace(/ENABLED=TRUE/,"ENABLED=FALSE"));
+  const lines=WafflePCB.asciiRuleRecords(ascii),frames=lines.map(line=>{const body=Buffer.from("|"+line+"\0","latin1"),head=Buffer.alloc(6);head.writeUInt32LE(body.length,2);return Buffer.concat([head,body]);});
+  const forms={ascii:WaffleIO.read("Kinds.PcbDoc",new TextEncoder().encode(ascii)).documents[0].sourceRules,binary:WaffleAltiumRules.binary(new Uint8Array(Buffer.concat(frames)))};
+  for(const [form,sourceRules] of Object.entries(forms)){
+    const p=A.project("Off"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=sourceRules;
+    assert.ok(sourceRules.length>25&&sourceRules.every(l=>!WaffleAltiumRules.describe(l).enabled),form);
+    const done=WaffleImportRules.apply(board,p),origin=new Set(p.rules.list.filter(r=>r.origin?.kind==="import").map(r=>r.id)),rules=R.stored(board,p).list.filter(r=>origin.has(r.id));
+    assert.equal(rules.length,done.converted);for(const r of rules){kinds.add(r.type);assert.equal(r.enabled,false,form+" "+r.type);}
+    const back=WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe);
+    assert.deepEqual(back.map(r=>[r.kind,r.name,r.enabled]),sourceRules.map(WaffleAltiumRules.describe).map(r=>[r.kind,r.name,false]),form);
+    for(const type of ["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"]){
+      assert.ok(["batch","online"].every(m=>board.ruleCheckSelection[m].includes(type+"Defaults")),form+" "+type);
+      assert.ok(done.unchecked.includes(R.types[type].title+" (disabled in the source)"),form+" "+type);
+    }
+  }
+  assert.ok(kinds.size>20,"kinds that convert: "+kinds.size);
+  // Altium's own ASCII file repeats a rule with an expression scope as a disabled Protel rule. That record says nothing.
+  const twice=enabled=>WafflePCB.asciiRuleRecords(["DXPRule|INDEXFORSAVE=1","Rule|INDEXFORSAVE=1"].map((r,i)=>"|RECORD="+r+"|RULEKIND=SilkToSolderMaskClearance|NAME=Silk|ENABLED="+[enabled,"FALSE"][i]+"|PRIORITY=1|SCOPE1EXPRESSION=IsPad|SCOPE2EXPRESSION=All|MINSILKSCREENTOMASKGAP=4mil").join("\r\n")).map(l=>WaffleAltiumRuleConversion.fromAltium(l).rule.enabled);
+  assert.deepEqual([twice("TRUE"),twice("FALSE")],[[true],[false]]);
+}
+
 // Mixed source generations: keep sparse source priorities, then upgrade an
 // adopted Protel rule to modern scope syntax only when its scope is edited.
 {

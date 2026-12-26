@@ -367,12 +367,32 @@ for(const side of [1,2]){
   assert.deepEqual(again.b.ruleCheckSelection,plain.b.ruleCheckSelection);assert.deepEqual(types(again),[]);assert.ok(!online(again));
 }
 
+// A disabled source rule is no rule of its kind: an enabled one beside it that is not converted is still named.
+{
+  const p=Waffle.project("Disabled",[]),b=p.documents.find(d=>d.kind==="pcb"),off=good.replace("ENABLED=TRUE","ENABLED=FALSE");
+  const odd=src("Width","Odd","MINLIMIT=5mil|PREFEREDWIDTH=6mil|MAXLIMIT=20mil","Unknown(1)","All",2);
+  for(const [records,say] of [[[off,odd],/Width \(“Odd” was not converted\)/],[[off],/Width \(disabled in the source\)/]]){
+    b.sourceRules=records;const {defaults}=WaffleAltiumRuleConversion.replaceWithSource(R.create(),records,b);
+    assert.match(WaffleAltiumRuleConversion.defaultsNote(defaults),say);
+  }
+}
+
 // Settings that change what a record's numbers mean are read, or named in the report.
 {
   const report=line=>WaffleAltiumRuleConversion.sourceReport([line])[0],read=line=>WaffleAltiumRuleConversion.fromAltium(line).rule;
   const via=src("RoutingVias","Templates","MINWIDTH=50mil|WIDTH=50mil|MAXWIDTH=50mil|MINHOLEWIDTH=28mil|HOLEWIDTH=28mil|MAXHOLEWIDTH=28mil|USEVIATEMPLATES=TRUE");
   const {diameterMin,diameterPreferred,diameterMax,holeMin,holePreferred,holeMax}=read(via);
   assert.deepEqual([diameterMin,diameterPreferred,diameterMax,holeMin,holePreferred,holeMax],[null,1.27,null,null,.7112,null]);
+  // The names of the templates give their sizes: Altium's own in hundredths of a millimetre, others as hole/land.
+  const sizes=(...names)=>{const r=read(via+names.map((n,i)=>"|VIATEMPLATEGUID#"+(i+1)+"={"+i+"}"+(n?"|VIATEMPLATENAME#"+(i+1)+"="+n:"")).join(""));return [r.diameterMin,r.diameterPreferred,r.diameterMax,r.holeMin,r.holePreferred,r.holeMax];};
+  assert.deepEqual(sizes("70u/200u"),[.1995,.2,.2005,.0695,.07,.0705]);assert.deepEqual(sizes("4/10_TENTED"),[.2535,.254,.2545,.1011,.1016,.1021]);
+  assert.deepEqual(sizes("0.2/0.45mm","v61h30m0mx0"),[.4495,.45,.615,.1995,.2,.305]);
+  for(const names of [["Tented"],["70u/200u","Tented"],["70u/200u",""],["200u/70u"],["0/200u"],["4/10x"],["v20h41"]])assert.deepEqual(sizes(...names),[null,1.27,null,null,.7112,null],names.join());
+  {
+    const p=Waffle.project("Templates",[]),b=p.documents.find(d=>d.kind==="pcb"),V=(id,x,diameter,drill)=>({id,kind:"via",x,y:0,diameter,drill,layer:"Multi",net:"N"});
+    b.sourceRules=[via+"|VIATEMPLATEGUID#1={1}|VIATEMPLATENAME#1=70u/200u"];b.items=[V("good",0,.1999996,.0699999),V("bare",2,.0699999,.0699999),V("large",4,.4,.2)];I.apply(b,p,new Map());
+    for(const checkMode of ["batch","online","all"])assert.deepEqual(R.drc(b,new Map(),R.stored(b,p),{project:p,checkMode}).violations.filter(v=>v.type==="viaStyle").map(v=>[v.id,v.what]).sort(),[["bare","Via diameter"],["large","Via diameter"],["large","Via hole"]],checkMode);
+  }
   assert.match(report(via).reason,/templates/);assert.equal(report(via.replace("TEMPLATES=TRUE","TEMPLATES=FALSE")).status,"supported");
   for(const line of [src("Length","Delay","MINLIMIT=0mil|MAXLIMIT=100000mil|USEDELAYUNITS=TRUE|MINDELAY=120.0|MAXDELAY=150.0"),
     src("MatchedLengths","Skew","TOLERANCE=1000mil|USEDELAYUNITS=TRUE|DELAYTOLERANCE=5.0")]){
