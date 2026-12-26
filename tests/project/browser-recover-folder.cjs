@@ -174,14 +174,34 @@ require("../support/async-suite.cjs")(async () => {
     await answer(sixth, "Restore draft");
     await settled(sixth);
     assert.deepEqual([await has(sixth, "lost-1"), await has(sixth, "lost-2"), await has(sixth, "other")], [true, false, false]);
-    await sixth.evaluate(async () => { await WaffleNavHost.saveProject({all: true}); await WaffleNavHost.folderProject().flushDrafts(); });
-    assert.equal(await drafts(sixth), 1, "a save retires the draft it holds and no other");
+    const save = page => page.evaluate(async () => { await WaffleNavHost.saveProject({all: true}); await WaffleNavHost.folderProject().flushDrafts(); });
+    await sixth.evaluate(() => WaffleNavHost.historyGo(-1));
+    await edit(sixth, "after");
+    await save(sixth);
+    assert.equal(await drafts(sixth), 2, "a save retires no draft whose restoring was undone");
     d = await recover(sixth);
-    await rows.first().hover();
-    await rows.first().getByRole("button", {name: "Discard draft", exact: true}).click();
-    await dialog(sixth, "Discard draft").getByRole("button", {name: "Discard draft", exact: true}).click();
-    await rows.first().waitFor({state: "detached"});
-    assert.equal(await drafts(sixth), 0);
+    for (let left = 1; left >= 0; left--) {
+      await rows.first().hover();
+      await rows.first().getByRole("button", {name: "Discard draft", exact: true}).click();
+      await dialog(sixth, "Discard draft").getByRole("button", {name: "Discard draft", exact: true}).click();
+      await rows.nth(left).waitFor({state: "detached"});
+      assert.equal(await drafts(sixth), left);
+    }
+
+    // Lost, restored, lost again, restored and saved: the save retires both drafts.
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await edit(sixth, "lost-3");
+    await crash(sixth);
+    for (const id of ["lost-4", null]) {
+      const next = await start(context);
+      await open(next);
+      await answer(next, "Restore draft");
+      await settled(next);
+      if (id) { await edit(next, id); await crash(next); continue; }
+      assert.deepEqual([await drafts(next), await has(next, "lost-3"), await has(next, "lost-4")], [2, true, true]);
+      await save(next);
+      assert.equal(await drafts(next), 0, "a save retires the draft it holds and the one that draft had restored");
+    }
 
     // An ordinary project: its snapshots, as before.
     const plain = await start();
