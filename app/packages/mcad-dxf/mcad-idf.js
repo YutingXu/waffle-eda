@@ -233,7 +233,7 @@ globalThis.WaffleIDF = (() => {
           design.holes.push({ident: null, x: num(r[1], "x") * scale, y: -num(r[2], "y") * scale, d: num(r[0], "diameter") * scale, plated: !v2 && /^PTH$/i.test(r[3])});
         }
         // A hole behind an unreadable record is not a hole MCAD removed.
-        if (short) { design.scope = {...design.scope, holes: false}; design.notes.push(short + " incomplete .DRILLED_HOLES line(s) were skipped, so holes missing from the file are not proposed for removal."); }
+        if (short) { design.scope = {...design.scope, holes: false}; design.notes.push(short + (short === 1 ? " incomplete .DRILLED_HOLES line was" : " incomplete .DRILLED_HOLES lines were") + " skipped, so holes missing from the file are not proposed for removal."); }
       } else if (/^(PLACE_KEEPOUT|ROUTE_KEEPOUT|VIA_KEEPOUT|PLACE_REGION)$/.test(s.tag)) {
         const kind = s.tag === "ROUTE_KEEPOUT" ? "route" : s.tag === "VIA_KEEPOUT" ? "via" : s.tag === "PLACE_REGION" ? "keepin" : "component";
         const first = s.rows[0] || [], hasLayer = s.tag !== "VIA_KEEPOUT" && first.length && first.length < 4 && !/^-?\d/.test(first[0]);
