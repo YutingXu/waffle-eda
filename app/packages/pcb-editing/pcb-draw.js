@@ -557,7 +557,7 @@ globalThis.WafflePCBDraw = (() => {
         out.push({...f, net: WafflePCBAppearance.padNet(p, i), restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
       const frame = WaffleGeometryCurves.artworkFrame(i);
-      for (const s of fp?.shapes || []) if (!s.cutout && !isKeepout(s) && isCopper(s.layer))
+      for (const s of WaffleLandContours.partShapes(i, defs, doc)) if (!s.cutout && !isKeepout(s) && isCopper(s.layer))
         for (const f of graphicFeatures(s, [s.layer], frame)) out.push({...f, net: s.net, restriction: s.fill ? "copper" : "track"});
     } else if (i.kind === "label") {
       const b = globalThis.WafflePCBText?.hitBox?.(i);

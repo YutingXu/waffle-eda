@@ -283,6 +283,19 @@ test("checking the rules of one net finds a component's pads on it under every r
   assert.deepEqual(["A", "D", "B"].map(net => found(net).filter(t => /keep-out/.test(t))), [held, held, []]);
 });
 
+test("checking the rules of one net finds a component's own track in a keep-out by the net of the pad it leaves", () => {
+  const land = {y: 0, w: 1, h: 1, shape: "rect"}, line = (x, X) => ({kind: "path", layer: "Top", points: [[x, 0], [X, 0]], width: .3});
+  const tab = {id: "tab", name: "Tab", pins: [], footprint: {shapes: [line(0, 4), line(7, 9)], pads: [{...land, number: "1", x: 0}, {...land, number: "2", x: 0, y: 3}]}};
+  const part = (id, y) => ({id, kind: "part", def: "tab", ref: id.toUpperCase(), x: 5, y, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "B"}});
+  const keepout = (id, box) => ({id, kind: "graphic", layer: "Top", net: "", width: 0, fill: true, closed: true, keepout: true, points: rect(...box)});
+  const b = board([part("u1", 10), part("u2", 20), keepout("tab", [8, 9, 9, 11]), keepout("loose", [13, 19, 13.5, 21])], [], [], {defs: [tab]});
+  const seen = list => list.filter(v => v.what === "Keep-out").map(v => [v.id, v.otherId, v.subject.nets]);
+  const own = ["u1", "tab", ["A"]], loose = ["u2", "loose", []];
+  assert.deepEqual(seen(batch(b)), [own, loose], "the piece that reaches no pad has no net");
+  const found = net => seen(WaffleDRC.checkNets(b.d, b.defs, book(b), [net], {project: b.p}).violations);
+  assert.deepEqual([found("A"), found("B")], [[own], []]);
+});
+
 test("a region whose stored copper cannot be read is left out, and what is near it is checked", () => {
   const broken = region("B", [4, 4, 9, 9]);
   broken.data = "/////".padEnd(broken.data.length, "A");
