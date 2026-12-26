@@ -709,6 +709,13 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > .ui-split-foot-end {flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;margin-inline-start:auto}
 :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > :is(.ui-split-foot-start,.ui-split-foot-end) > :is(button,.ui-checkbox-row,select),
 :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > button {flex:none;white-space:nowrap}
+/* A long job in a footer (K.jobProgress): its row and Cancel lie over what the footer holds, which keeps its room, so
+   the footer keeps its height. The row's width does not follow its words. */
+:where(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot)[data-job] {position:relative}
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot)[data-job] > :not(.ui-foot-job,.visually-hidden) {visibility:hidden}
+.ui-foot-job {display:flex;align-items:center;justify-content:space-between;gap:var(--s-16);min-inline-size:0}
+[data-job] > .ui-foot-job {position:absolute;inset:0;padding:inherit}
+.ui-foot-job > .ui-progress-row {flex:0 1 calc(var(--s-16) * 20)}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);

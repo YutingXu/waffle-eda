@@ -75,8 +75,10 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // (altium-reports-reva.json) lists the Clearance rule with 0 violations.
 // The pour engine loads the text modules, so this set has them: its note now says what the legend's mask check still
 // lacks, not that glyphs were missing. Every violation stands (before: 30fd5e70bce13501, f0a51eb8bc281645).
-const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "859fb67604eddebd", connectivity: "7c701882ebcd83c1"},
-  altium: {violations: 54, total: 54, drc: "9d06a7472bf8d1aa", connectivity: "78066be112fa0ae6"}};
+// A finding at a part names the pads it is at (within), for its waiver; every other field stands
+// (before: 859fb67604eddebd, 9d06a7472bf8d1aa).
+const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "d70772c0bbfe3001", connectivity: "7c701882ebcd83c1"},
+  altium: {violations: 54, total: 54, drc: "f7eb6ea9f2395e48", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }
 else assert.deepEqual(got, EXPECTED);
 console.log("drc-equivalence (" + (WaffleEngine.available ? "Rust/WebAssembly kernels" : "JS") + "): dense " + got.dense.total + " violations, Altium fixture " + got.altium.total + " violations; digests match");

@@ -28,7 +28,7 @@ globalThis.WafflePrefs = (() => {
     "general.updateCheck": "Check for updates (contacts github.com)"});
   const heldBack = (k, v, allow) => k in GUARDED && (v === true || v === "true" || v === 1) && get(k) !== true && !(allow || []).includes(k);
   const DEFAULTS = Object.freeze({
-    "general.language": "system", "general.units": "mm", "general.autosave": true, "general.autosaveMinutes": 5, "general.autoIncrement": true, "general.startPage": "auto",
+    "general.language": "system", "general.units": "mm", "general.autosave": true, "general.autosaveMinutes": .5, "general.autoIncrement": true, "general.startPage": "auto",
     "schematic.grid": 1.27, "schematic.visibleGrid": 0, "schematic.visibleGridStyle": "lines", "schematic.electricalGrid": 1.016, "schematic.electricalGridOn": true, "schematic.autoJunctions": true, "schematic.autoSplitWire": true, "schematic.hopOvers": false, "schematic.convertSpecialStrings": true, "schematic.sheetSize": "Altium A4", "schematic.orientation": "landscape", "schematic.titleBlock": "standard",
     "schematic.afterUpdatePcb": "show", "schematic.singleNegation": true,
     "pcb.grid": .25, "pcb.snapGrid": true, "pcb.snapObjects": true, "pcb.snapRadius": 8, "pcb.rerouteOnDrag": true, "pcb.smartGuides": true, "pcb.hud": false, "pcb.showRatsnest": true,
@@ -49,7 +49,7 @@ globalThis.WafflePrefs = (() => {
     "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
     "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
     "routing.glossEffort": ["weak", "strong", "off"]};
-  const RANGES = {"general.autosaveMinutes": [1, 120], "schematic.grid": [.0254, 25.4], "schematic.visibleGrid": [.0254, 50.8], "schematic.electricalGrid": [.0254, 12.7], "pcb.grid": [.001, 10], "pcb.snapRadius": [2, 40],
+  const RANGES = {"general.autosaveMinutes": [.5, 120], "schematic.grid": [.0254, 25.4], "schematic.visibleGrid": [.0254, 50.8], "schematic.electricalGrid": [.0254, 12.7], "pcb.grid": [.001, 10], "pcb.snapRadius": [2, 40],
     "pcb.trackWidth": [.01, 20], "pcb.viaDiameter": [.05, 20], "pcb.viaDrill": [.02, 10], "routing.dragRerouteCap": [0, 256], "routing.dragRerouteDepth": [.1, 50], "routing.jitterTolerance": [0, 300]};
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
   const listeners = new Set();
@@ -337,7 +337,7 @@ globalThis.WafflePrefs = (() => {
     const e = group(c, "Editing");
     row(e, "general.autoIncrement", "Auto-increment designators and labels when placing repeatedly");
     row(e, "general.autosave", "Autosave recovery snapshots while editing", "Keep a private recovery draft between saves.");
-    row(e, "general.autosaveMinutes", "Autosave interval", "Time between recovery drafts after the first draft.", {unit: "min", step: 1});
+    row(e, "general.autosaveMinutes", "Autosave interval", "Time between drafts. Large projects can wait up to 5 minutes.", {unit: "min", step: .5});
     const w = group(c, "Workspace");
     row(w, "general.layoutByKind", "Switch the workspace layout by document kind", "Keep separate panel layouts for sheets and boards.");
     const file = el("input"); file.type = "file"; file.accept = "application/json,.json"; file.hidden = true;

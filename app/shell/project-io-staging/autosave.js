@@ -719,16 +719,19 @@ globalThis.WaffleAutosave = (() => {
       try { for (let i=0;i<ls?.length;i++) if (ls.key(i)?.startsWith("waffle-foreign-draft:")) return true; return !ls; }
       catch { return true; }
     }
-    async function foreignHeads() {
-      if (!idbFactory || !G.WaffleLazy) return [];
+    // The folder and import drafts (folder-drafts.js), or nothing when this profile has none.
+    async function draftStore() {
+      if (!idbFactory || !G.WaffleLazy) return null;
       // Local storage can be cleared without removing IndexedDB. Inspect only its small
       // header index. Cold profiles never load the foreign converter or open source bodies.
       if (!foreignHint() && typeof idbFactory.databases==="function") {
-        try { if (!(await idbFactory.databases()).some(db=>db.name==="waffle-folder-drafts")) return []; }
+        try { if (!(await idbFactory.databases()).some(db=>db.name==="waffle-folder-drafts")) return null; }
         catch { /* Some profiles can open their own databases but cannot enumerate them. */ }
       }
-      const store=G.WaffleFolderDrafts || await G.WaffleLazy.need("WaffleFolderDrafts");
-      const rows=await store.storage.list(store.foreignScope);
+      return G.WaffleFolderDrafts || G.WaffleLazy.need("WaffleFolderDrafts");
+    }
+    async function foreignHeads() {
+      const store=await draftStore(), rows=store ? await store.storage.list(store.foreignScope) : [];
       if (!rows.length) return [];
       const manager=G.WaffleForeignDrafts || await G.WaffleLazy.need("WaffleForeignDrafts");
       return manager.available(host,rows);
@@ -776,7 +779,7 @@ globalThis.WaffleAutosave = (() => {
       // Stable API: one snapshot's metadata and project text, whatever the storage layout (chunks
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),
-      foreignHeads, list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
+      foreignHeads, folderDrafts: async () => (await draftStore())?.left(), list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
       slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => { const f = facts(m); return [fmtTime(m.ts, now()), fmtSize(m.size), f.objects, f.reason, f.state].join(" · "); },
       // One snapshot as a list row: its time; its age and size; why it was taken, what it holds and its state.
       parts: m => { const {age, clock} = when(m.ts, now()), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");

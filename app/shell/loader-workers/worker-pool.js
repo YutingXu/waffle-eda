@@ -80,7 +80,7 @@ globalThis.WaffleWorkerPool = (() => {
     catch { /* Blob workers blocked here: the file itself */ }
     finally { const u = url; if (u) setTimeout(() => URL.revokeObjectURL(u), 30000)?.unref?.(); } // never keeps a CLI process alive
   }
-  // A worker for a script file beside the app (release-worker.js, diff-worker.js, ...). WKWebView and
+  // A worker for a script file beside the app (diff-worker.js, ...). WKWebView and
   // WebKitGTK never start a worker from a file:// URL (the page's origin is opaque; the error event
   // fires and nothing runs), but they start Blob workers, and a Blob worker may importScripts() an
   // absolute file URL under the app folder. So the worker is a small Blob bootstrap that resolves
@@ -126,6 +126,8 @@ globalThis.WaffleWorkerPool = (() => {
       job.started = true;
       job.span.start();
     }
+    // In the trace an attempt belongs to its own request, whoever's work or withdrawal lets it begin.
+    function attempt(job, how, operation) { job.attempt = job.span?.turn(() => job.recorder[how](component, operation)); }
     function finishAttempt(job, outcome, replied = false) {
       if (!job.attempt) return;
       if (replied) job.attempt.ready();
@@ -164,7 +166,7 @@ globalThis.WaffleWorkerPool = (() => {
       if (!local) { finishRequest(job, "failed"); job.reject(Error("No worker is available for " + name + ".")); return; }
       stat.local++;
       localJobs.add(job);
-      job.attempt = job.recorder?.queue(component, "fallback");
+      attempt(job, "queue", "fallback");
       const finish = (ok, value) => {
         localJobs.delete(job);
         if (!job.cancelled) {
@@ -248,7 +250,7 @@ globalThis.WaffleWorkerPool = (() => {
         if (slot.idle) { clearTimeout(slot.idle); slot.idle = 0; }
         guard(slot);
         startRequest(job);
-        job.attempt = job.recorder?.begin(component, job.retried ? "retry" : "compute");
+        attempt(job, "begin", job.retried ? "retry" : "compute");
         try { slot.w.postMessage({id: job.id, task: job.task}, job.transfer || []); }
         catch { slot.job = null; finishAttempt(job, "failed"); runLocal(job); rest(slot); }
       }

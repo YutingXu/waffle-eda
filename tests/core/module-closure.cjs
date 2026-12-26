@@ -158,13 +158,13 @@ assert.deepEqual(stale, [], "ELSEWHERE entries the check now sees, or that no lo
 {
   // Read only by code that no output reaches: dialogs and commands, the editor's own steps, and jobs the page makes.
   const PAGE = new Set(["WafflePCB", "WaffleCanvas", "WaffleCamera", "WaffleKeymap", "WaffleNavCommon", "WaffleShell", "WaffleLazy", "WaffleEngine",
-    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleDRCWaivers", "WaffleImport", "WaffleImportFormats"]);
-  const at = "packages/fab-outputs/release-worker-modules.js";
-  require("../../app/" + at);
-  const listed = globalThis.WaffleReleaseWorkerModules.map(([, file]) => path.posix.join(path.posix.dirname(at), file));
+    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleImport", "WaffleImportFormats",
+    "WaffleUI", "WaffleUIKit", "WaffleLayer", "WafflePointerDrag", "WaffleNavHost", "WaffleIdle", "WaffleIDX"]);
+  require("../../app/translator-worker-modules.js");
+  const listed = globalThis.WaffleTranslatorWorkerModules.release;
   const loaded = new Set(listed.flatMap(f => [...definedBy(f)]));
   const absent = listed.flatMap(f => readsIn(f).list.filter(r => r.use === "deref" && !loaded.has(r.name) && !PAGE.has(r.name)).map(r => "app/" + f + ":" + r.line + " dereferences " + r.name));
-  assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to app/" + at + ", or its global to PAGE if no output reaches the line.");
+  assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to the dependencies of release-jobs or its modules in mcp/board_runner.py, or its global to PAGE if no output reaches the line.");
 }
 
 // ---- Suites that load app scripts by hand (a report) --------------------------------------------

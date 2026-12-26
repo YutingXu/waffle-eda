@@ -568,10 +568,10 @@ globalThis.WaffleContextMenu = (() => {
   function open(host, x, y, opts = {}) {
     const doc=host.doc();
     if (opts.hit?.doc && opts.hit.doc !== doc) return null;
-    // What a drawing, a panel or Board Planning keeps outside the document's items is picked by its own editor,
+    // What a drawing, a panel or Board Planning keeps outside the document's items is picked by its own tool,
     // which loads WaffleCanvasInput.
     const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
-    const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
+    const local=opts.hit?.pick?opts.hit:input&&host.toolAt(opts.hit?.point,view.scale());
     if(local?.pick){
       local.pick();
       const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
@@ -1034,8 +1034,8 @@ globalThis.WaffleContextMenu = (() => {
   }
   // Waive…: a persistent waiver (drc-waivers.js, lazy) with an optional note.
   async function drcWaive(host) {
-    const v = markerNow(host);
-    if (!v || !(globalThis.WaffleDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
+    const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId()) || [];
+    if (!v || !list.includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
     if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return;}
     const current = canvasTarget(host);
     if (!globalThis.WaffleDRCWaivers && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCWaivers")) await WaffleLazy.need("WaffleDRCWaivers");
@@ -1043,7 +1043,7 @@ globalThis.WaffleContextMenu = (() => {
     const W = globalThis.WaffleDRCWaivers;
     if (!W) {host.info("Waivers are unavailable in this build."); return;}
     lastCtx = null;
-    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.());
+    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.(), list);
   }
   function attach(host) {
     host.registerAction("drc-waive", () => drcWaive(host));

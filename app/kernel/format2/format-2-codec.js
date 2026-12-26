@@ -457,7 +457,7 @@ globalThis.WaffleFormat2 = (() => {
     return {value, left, right, height: 1 + Math.max(height(left), height(right)),
       size: 1 + size(left) + size(right), bytes: value.bytes + bytesBelow(left) + bytesBelow(right), tailOrder,
       retainsSyntax: !!(value.retained || left?.retainsSyntax || right?.retainsSyntax),
-      crlf: !!(value.crlf || left?.crlf || right?.crlf)};
+      crlf: Number(value.crlf) + (left?.crlf ?? 0) + (right?.crlf ?? 0)}; // how many of its rows end in CRLF
   }
   function rotateLeft(root) {
     const pivot = root.right;
@@ -482,15 +482,16 @@ globalThis.WaffleFormat2 = (() => {
     const middle = start + Math.floor((end - start) / 2);
     return node(rows[middle], treeFromSorted(rows, start, middle), treeFromSorted(rows, middle + 1, end));
   }
+  const physicalBytes = row => row ? row.bytes + Number(row.crlf) : 0;
   function locate(root, id) {
-    let offset = 0;
+    let offset = 0; // of the row in the file as it is on disk
     while (root) {
       const order = compare(id, root.value.id);
       if (order < 0) root = root.left;
       else {
-        offset += bytesBelow(root.left);
+        offset += bytesBelow(root.left) + (root.left?.crlf ?? 0);
         if (order === 0) return {offset, row: root.value};
-        offset += root.value.bytes;
+        offset += physicalBytes(root.value);
         root = root.right;
       }
     }
@@ -729,22 +730,23 @@ globalThis.WaffleFormat2 = (() => {
     }
     const headerChanged = head.text !== base.header.text;
     const splices = [];
-    if (headerChanged) addSplice(splices, 0, base.header.bytes, head.line);
+    if (headerChanged) addSplice(splices, 0, physicalBytes(base.header), head.physical);
     let root = base.root, changedRows = 0;
     for (const id of Array.from(replacements.keys()).sort(compare)) {
       if (base.opaque.has(id)) readonly("This record requires a newer reader.");
       const before = locate(base.root, id), after = replacements.get(id);
       if (before.row?.text === after?.text) continue;
       root = setRow(root, id, after);
-      addSplice(splices, base.header.bytes + before.offset, before.row?.bytes ?? 0, after?.line ?? "");
+      addSplice(splices, physicalBytes(base.header) + before.offset, physicalBytes(before.row), after?.physical ?? "");
       changedRows++;
     }
     if (changedFeature && !head.record.requires?.includes(tableFeature) && head.record.kind === "schematic")
       for (const row of rows(root)) if (tableKinds.has(row.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
-    if (!headerChanged && changedRows === 0) return {file, splices: [], changedRows, headerChanged};
+    if (!headerChanged && changedRows === 0) return {file, splices: [], physicalSplices: [], changedRows, headerChanged};
     return {
       file: handle(head, root, base.options, policy, base.opaque),
-      splices: file.transport === "lf" ? splices : null,
+      splices: file.transport === "lf" ? splices : null, // for a save, which writes a CRLF file whole
+      physicalSplices: splices,
       changedRows,
       headerChanged,
     };

@@ -56,7 +56,7 @@ async function rename(env) {
   await netProject(env);
   const {page,repeat,measure}=env;
   await page.evaluate(async()=>{await WaffleLazy.need("WaffleChecks");await WaffleLazy.need("WaffleERC");WaffleChecks.scheduler.plan("erc",{now:true});});
-  await page.waitForFunction(()=>WaffleERCLive.live().result?.hierarchy.nets.some(n=>n.name==="FANOUT_A" && n.pins.length===256));
+  await page.waitForFunction(()=>WaffleERCLive.live().result?.graphs.some(g=>g.nets.some(n=>n.name==="FANOUT_A")));
   await page.evaluate(()=>WaffleNavHost.act("find-replace"));
   const dialog=page.locator('[data-tool-surface="find-replace"]'),find=dialog.locator(".fr-find"),replace=dialog.locator(".fr-replace");
   await dialog.getByLabel("Scope",{exact:true}).selectOption("project");
@@ -71,8 +71,8 @@ async function rename(env) {
         const row=document.querySelector('.navp-row[data-type=net] .navp-label');
         const renamed=row?.textContent===after;
         if(navMs===undefined && renamed) navMs=performance.mark("waffle.navigator-row-ready").startTime-start;
-        const nets=WaffleERCLive.live().result?.hierarchy.nets || [];
-        if(ercMs===undefined && nets.some(n=>n.name===after && n.pins.length===256) && !nets.some(n=>n.name===before)) ercMs=performance.now()-start;
+        const nets=WaffleERCLive.live().result?.graphs.flatMap(g=>g.nets) || [];
+        if(ercMs===undefined && nets.some(n=>n.name===after) && !nets.some(n=>n.name===before)) ercMs=performance.now()-start;
         return renamed && ercMs!==undefined && (!visible || row.getClientRects().length) && {net:after,navMs,ercMs,pins:256};
       };
     },{before,after},()=>dialog.getByRole("button",{name:"Replace all",exact:true}).click());

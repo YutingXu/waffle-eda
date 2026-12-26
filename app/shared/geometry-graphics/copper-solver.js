@@ -131,12 +131,18 @@ function WaffleCopperRasterCore() {
   function dot(n, a, b) { let s = 0; for (let i = 0; i < n; i++) s += a[i] * b[i]; return s; }
   function axpy2(n, alpha, p, q, x, r) { let rr = 0; for (let i = 0; i < n; i++) { x[i] += alpha * p[i]; const v = r[i] - alpha * q[i]; r[i] = v; rr += v * v; } return rr; }
   function xpby(n, z, beta, p) { for (let i = 0; i < n; i++) p[i] = z[i] + beta * p[i]; }
-  // Preconditioned conjugate gradients; stops at |r|/|b| < tol.
-  function pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress) {
-    const x = new Float64Array(n), r = b.slice(), z = new Float64Array(n), p = new Float64Array(n), q = new Float64Array(n);
+  // Preconditioned conjugate gradients; stops at |r|/|b| < tol. from: an x near the answer to start at, else 0.
+  function pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress, from = null) {
+    const x = from || new Float64Array(n), r = b.slice(), z = new Float64Array(n), p = new Float64Array(n), q = new Float64Array(n);
     const bn = Math.sqrt(dot(n, b, b));
     let it = 0, res = 0;
-    if (!n || !(bn > 0)) return {x, it, res, bn};
+    if (!n || !(bn > 0)) return {x: x.fill(0), it, res, bn};
+    if (from) {
+      matvec(n, urow, col, val, x, q);
+      for (let i = 0; i < n; i++) r[i] -= q[i];
+      res = Math.sqrt(dot(n, r, r)) / bn;
+      if (res < tol) return {x, it, res, bn};
+    }
     precond(n, urow, col, dp, f, r, z); p.set(z);
     let rz = dot(n, r, z);
     for (it = 1; it <= maxIter; it++) {
@@ -170,17 +176,18 @@ function WaffleCopperRasterCore() {
   return {I32, F64, push, raster, inside, ringBox, ringArea, capsuleRing, micFactor, pcg, platedBarrelArea, sampleTempField};
 }
 
-// Worker entry: answers {type:"solve", id, job} with progress and one result. Serialised into a
-// Blob together with the solver core, so it must not close over anything outside itself.
-function WaffleSolverServe(scope, core) {
+// Worker entry: answers {type:"solve", id, work, job} with progress and one result; cores holds a solver core
+// per work. Serialised into a Blob together with the cores, so it must not close over anything outside itself.
+function WaffleSolverServe(scope, cores) {
   "use strict";
   scope.onmessage = event => {
     const msg = event.data || {};
     if (msg.type !== "solve") return;
     try {
+      const core = cores[msg.work];
       let last = 0;
       const value = core.compute(msg.job, v => { const t = Date.now(); if (t - last > 80) { last = t; scope.postMessage({type: "progress", id: msg.id, value: v}); } });
-      scope.postMessage({type: "result", id: msg.id, value}, core.transfers(value));
+      scope.postMessage({type: "result", id: msg.id, value}); // copied: taking a buffer away makes every later solve in this worker slower
     } catch (error) {
       scope.postMessage({type: "error", id: msg.id, message: String(error && error.message || error)});
     }
@@ -188,91 +195,8 @@ function WaffleSolverServe(scope, core) {
   scope.postMessage({type: "ready"});
 }
 
-// One worker or one foreground solve, with a single terminal transition.
-function WaffleSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
-  const perf = globalThis.WaffleDiagnostics?.performance;
-  const span = perf?.queue("analysis", "compute");
-  let cancel, timer, worker, fallbackSpan, settled = false;
-  const meta = job.meta;
-  const promise = new Promise((resolve, reject) => {
-    function release() {
-      clearTimeout(timer);
-      const active = worker;
-      worker = null;
-      if (active) {
-        active.onmessage = active.onerror = null;
-        active.terminate();
-      }
-    }
-    function finish(error, result, cancelled = false) {
-      if (settled) return;
-      settled = true;
-      try {
-        release();
-        if (error) {
-          const outcome = cancelled ? "cancelled" : "failed";
-          fallbackSpan?.end(outcome);
-          span?.end(outcome);
-          reject(error);
-        } else {
-          const value = Object.assign(result, {meta});
-          fallbackSpan?.end();
-          span?.ready();
-          span?.end();
-          resolve(value);
-        }
-      } catch (failure) {
-        fallbackSpan?.end("failed");
-        span?.end("failed");
-        reject(error || failure);
-      }
-    }
-    cancel = () => finish(Error("Cancelled."), null, true);
-    const progress = value => { if (!settled) onProgress?.(value); };
-    const fore = () => {
-      timer = setTimeout(() => {
-        if (settled) return;
-        span?.start();
-        if (!foreground) fallbackSpan = perf?.begin("analysis", "fallback");
-        try { finish(null, adapt.compute(job, progress)); } catch (error) { finish(error); }
-      }, 0);
-    };
-    let active;
-    try { active = foreground ? null : adapt.makeWorker(); }
-    catch (error) { finish(error); return; }
-    if (!active) { fore(); return; }
-    worker = active;
-    let ready = false;
-    function fallback() {
-      if (worker !== active || ready) return;
-      release();
-      adapt.markBroken();
-      fore();
-    }
-    timer = setTimeout(fallback, 4000);
-    active.onmessage = ({data}) => {
-      if (worker !== active) return;
-      if (data.type === "ready" && !ready) {
-        ready = true;
-        clearTimeout(timer);
-        span?.start();
-        const {meta: _meta, ...plain} = job, message = {type: "solve", id: 1, job: plain};
-        try {
-          const transfers = adapt.transfers?.(plain);
-          if (transfers) active.postMessage(message, transfers); else active.postMessage(message);
-        } catch (error) { finish(error); }
-      } else if (data.type === "progress") progress(data.value);
-      else if (data.type === "result") finish(null, data.value);
-      else if (data.type === "error") finish(Error(data.message));
-    };
-    active.onerror = event => {
-      event.preventDefault?.();
-      if (worker !== active) return;
-      if (ready) finish(Error(event.message || adapt.failed)); else fallback();
-    };
-  });
-  return {promise, cancel};
-}
+// One solve of a job body (WaffleJobs). job.meta is for the page: it stays here and goes back on the result.
+function* WaffleSolverStep(work, {meta, ...input}) { return Object.assign(yield {work, input}, {meta}); }
 
 globalThis.WaffleCopperSolver = (() => {
   const {RHO20, ALPHA, rhoAt} = globalThis.WaffleElectricalMaterial;
@@ -300,6 +224,10 @@ globalThis.WaffleCopperSolver = (() => {
     return list.map((key, i) => ({key, t: .035, zMid: 1.6 * i / Math.max(1, list.length - 1), type: "Signal"}));
   }
 
+  // What a job's progress says: its label and the phase of the solve under way.
+  const PHASE = {raster: "rasterising copper", mesh: "meshing", assemble: "assembling", factor: "factorising", solve: "solving", post: "finishing"};
+  const progressText = ({label, detail: v}) => label + (v ? ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · iteration " + v.done : v.unknowns ? " · unknowns: " + v.unknowns.toLocaleString() : "") : "");
+
   function paletteRamp(stops) {
     const ramp = t => {
       t = !(t > 0) ? 0 : t >= 1 ? 1 : t;
@@ -311,6 +239,6 @@ globalThis.WaffleCopperSolver = (() => {
     return {ramp, rgb, gradient};
   }
 
-  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, sampleTempField: core.sampleTempField, core,
-    coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, runSolver: WaffleSolverClient});
+  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, progressText, sampleTempField: core.sampleTempField, core,
+    coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, step: WaffleSolverStep});
 })();

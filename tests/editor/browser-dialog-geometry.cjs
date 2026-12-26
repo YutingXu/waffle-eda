@@ -292,15 +292,15 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   assert.equal(await unit.textContent(), "min");
   assert.ok((await number.getAttribute("aria-describedby"))?.split(/\s+/).includes(await unit.getAttribute("id")));
   await number.press("ArrowUp");
-  assert.equal(Number(await number.inputValue()), original + 1);
+  assert.equal(Number(await number.inputValue()), original + .5);
   await number.press("ArrowDown");
   assert.equal(Number(await number.inputValue()), original);
   await number.press("Shift+Equal");
-  assert.equal(Number(await number.inputValue()), original + 1);
+  assert.equal(Number(await number.inputValue()), original + .5);
   await number.press("Minus");
   assert.equal(Number(await number.inputValue()), original);
   await stepper.getByRole("button", {name:"Increase Autosave interval", exact:true}).click();
-  assert.equal(Number(await number.inputValue()), original + 1);
+  assert.equal(Number(await number.inputValue()), original + .5);
   await stepper.getByRole("button", {name:"Decrease Autosave interval", exact:true}).click();
   assert.equal(Number(await number.inputValue()), original);
   await number.click();

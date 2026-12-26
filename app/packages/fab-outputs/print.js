@@ -591,7 +591,8 @@ globalThis.WafflePrint = (() => {
   function fab(ctx) {
     const F = globalThis.WaffleFabOutputs;
     if (!F) throw Error("Assembly and drill drawings need the fabrication outputs module.");
-    if (!ctx.models.has(ctx.doc.id)) ctx.models.set(ctx.doc.id, F.analyse(ctx.project, ctx.doc.id));
+    // These pages show parts, holes and the outline, no poured copper: no pour is solved or checked for them.
+    if (!ctx.models.has(ctx.doc.id)) ctx.models.set(ctx.doc.id, F.analyse(ctx.project, ctx.doc.id, {pourFill: "stored", pourCheck: false}));
     return [F, ctx.models.get(ctx.doc.id)];
   }
   function assemblyPage(job, ctx) {
@@ -1178,9 +1179,19 @@ globalThis.WafflePrint = (() => {
       finally { restoreSchematic(original); }
     } finally { try { await assets?.release?.(); } finally { await lease?.release?.(); } }
   }
+  async function paced(work, signal) {
+    for (let from = performance.now(); ;) {
+      const {done, value} = work.next();
+      if (done) return value;
+      if (performance.now() - from < 12) continue; // ms of drawing between two turns of the page
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (signal?.aborted) throw Error("PDF export cancelled.");
+      from = performance.now();
+    }
+  }
   const prepareDocument=(project, options, providers, consume)=>
-    withPreparedDocument(project, options, providers, (preparedProject, o) => consume(build(preparedProject, o)));
-  const preparePDF=(project,options={},providers={})=>prepareDocument(project,options,providers,result=>result.bytes());
+    withPreparedDocument(project, options, providers, async (preparedProject, o) => consume(await paced(building(preparedProject, o), o.signal), o));
+  const preparePDF=(project,options={},providers={})=>prepareDocument(project,options,providers,(result, o)=>paced(result.writing(), o.signal));
 
   function extractWidgetTable(v, item) {
     const title = String(v.title || item.text || "Table");
@@ -1362,7 +1373,10 @@ globalThis.WafflePrint = (() => {
     }
     return links;
   }
-  function build(project, options = {}) {
+  const build = (project, options) => PDF.finish(building(project, options));
+  // The same with a stop after each page. The renderer draws the project that it is told, and the editor's own sheets in
+  // between: each page sets it and puts it back.
+  function* building(project, options = {}) {
     if(!PDF.embeddedFont)globalThis.WafflePDFFonts?.install();
     const o = settle(options), Ah = A();
     globalThis.WaffleNotebookFonts?.registerPDF?.(PDF);
@@ -1374,11 +1388,13 @@ globalThis.WafflePrint = (() => {
     const jobs = plan(project, o, defs);
     if (!jobs.length) throw Error("Choose at least one document (and, for boards, a layer set) to print.");
     const S = SCH(), started = Date.now();
-    S?.setProject?.({...project, parameters: parametersFor(project, o.parameters,o.date)});
-    const pages = [], metadata = jobs.some(j=>j.kind==="schematic") && (o.links || o.bookmarks || o.searchable) ?
-      electrical(project,defs) : {names:new WeakMap(),targets:()=>[]};
-    try {
-      for (const job of jobs) {
+    const shown = {...project, parameters: parametersFor(project, o.parameters,o.date)}, pages = [];
+    let metadata;
+    for (const job of jobs) {
+      try {
+        S?.setProject?.(shown);
+        metadata ??= jobs.some(j=>j.kind==="schematic") && (o.links || o.bookmarks || o.searchable) ?
+          electrical(project,defs) : {names:new WeakMap(),targets:()=>[]};
         const pageOptions = job.infinite ? {...o, scale: o.infiniteLayout === "tile" ? o.infiniteScale : "fit", tile: o.infiniteLayout === "tile"} : o;
         const ctx = {project, doc: job.doc, defs, o: pageOptions, models, geometry, calculations, note};
         let made;
@@ -1394,8 +1410,9 @@ globalThis.WafflePrint = (() => {
           delete page.rendered;
           pages.push(page);
         }
-      }
-    } finally { restoreSchematic(project); }
+      } finally { restoreSchematic(project); }
+      yield;
+    }
     if (!pages.length) throw Error(notes[0] || "Nothing to print.");
     const destination = (k,m) => ({page:k,x:Math.max(0,m.at[0]-72),y:Math.max(0,m.at[1]-72)});
     const endpointKey = (doc,id,entry) => JSON.stringify([doc,id,entry ?? null]);
@@ -1455,19 +1472,20 @@ globalThis.WafflePrint = (() => {
     }
     const elapsed = Date.now() - started;
     return {pages, notes, links: links.length, elapsed, options: o,
-      bytes(extra = {}) {
-        const pdf = PDF.document({title: o.title || project.name, subject: "Waffle print", date: o.date instanceof Date ? o.date : null, compress: o.compress});
-        for (const p of pages) pdf.page(p.w, p.h, o.searchable ? p.list.concat(searchable(p,o.viewerLayers)) : p.list);
-        for (const [n, rect, target] of links) pdf.link(n, rect, target);
-        if (o.properties ?? o.links) pages.forEach((p,n)=>{
-          for (const m of p.marks) if (m.kind==="part") {
-            pdf.note(n,linkedParts.has(m) ? m.noteRect : m.rect,partNote(m.item,defs.get(m.item.def),p.kind));
-          }
-        });
-        attachData(pdf,project,o);
-        if (outline.length) pdf.outline(outline);
-        return pdf.bytes(extra);
-      }};
+      bytes: extra => written().bytes(extra), writing: extra => written().writing(extra)};
+    function written() {
+      const pdf = PDF.document({title: o.title || project.name, subject: "Waffle print", date: o.date instanceof Date ? o.date : null, compress: o.compress});
+      for (const p of pages) pdf.page(p.w, p.h, o.searchable ? p.list.concat(searchable(p,o.viewerLayers)) : p.list);
+      for (const [n, rect, target] of links) pdf.link(n, rect, target);
+      if (o.properties ?? o.links) pages.forEach((p,n)=>{
+        for (const m of p.marks) if (m.kind==="part") {
+          pdf.note(n,linkedParts.has(m) ? m.noteRect : m.rect,partNote(m.item,defs.get(m.item.def),p.kind));
+        }
+      });
+      attachData(pdf,project,o);
+      if (outline.length) pdf.outline(outline);
+      return pdf;
+    }
   }
   function exportPDF(project, options={}) {
     const pending=prepareNotebook(project,options.documents,options.resolveAsset);

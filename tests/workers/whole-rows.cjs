@@ -77,9 +77,9 @@ const lists = JSON.parse(execFileSync("python3", ["-B", "-c",
 const files = [...new Set(Object.values(lists).flat())].filter(f => !f.includes("/vendor/")).sort(), found = new Map(files.map(f => [f, wholeRows(source(f))]).filter(([, list]) => list.length));
 if (process.argv.includes("--list")) for (const [f, list] of found) for (const x of list) console.log(f + ":" + x.line + ": " + x.what);
 // Readers of rows ask the module without asking whether it is there: whoever lists model.js lists it before.
-const hosts = [["index.html", fs.readFileSync(path.join(root, "app/index.html"), "utf8")], ...files.concat("packages/fab-outputs/release-worker-modules.js", "packages/history-diff-merge/diff-worker.js", "packages/library/library-scan-worker.js", "packages/pcb-routing/route-suggest-worker.js").map(f => [f, source(f)])]
+const hosts = [["index.html", fs.readFileSync(path.join(root, "app/index.html"), "utf8")], ...files.concat("packages/history-diff-merge/diff-worker.js", "packages/library/library-scan-worker.js", "packages/pcb-routing/route-suggest-worker.js").map(f => [f, source(f)])]
   .filter(([, text]) => /^(?!.*\brequire\().*kernel\/model\/model\.js"/m.test(text));
-assert.equal(hosts.length, 6);
+assert.equal(hosts.length, 5);
 for (const [f, text] of hosts) { const at = text.indexOf("kernel/model/packed-board.js"); assert.ok(at >= 0 && at < text.indexOf("kernel/model/model.js\""), f + " loads model.js without packed-board.js before it"); }
 for (const [name, list] of Object.entries(lists)) assert.ok(list.includes("kernel/model/packed-board.js") && list.indexOf("kernel/model/packed-board.js") < list.indexOf("kernel/model/model.js"), name + " loads the module");
 require("../../app/translator-worker-modules.js");

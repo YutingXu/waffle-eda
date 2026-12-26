@@ -157,20 +157,11 @@ require("../support/async-suite.cjs")(async () => {
   route.onmessage({data: {type: "ping"}});
   assert.equal(routeReply?.type, "ready", routeReply?.message);
 
-  const release = coldWorker("packages/fab-outputs/release-worker.js");
-  let releaseReply;
-  release.postMessage = reply => { releaseReply = reply; };
-  const core = ["WaffleUUID", "WaffleRevisionRecord", "Waffle"];
-  await release.onmessage({data: {type: "init", globals: [...core, "WaffleDesignQueryContext", "WaffleDesignQueryIndex"]}});
-  assert.ok(releaseReply.globals.includes("WaffleDesignQueryIndex"), "Release can load the query index used by the editor");
-
   const queryModules = cold.WaffleDesignQueryWorkerModules;
   assert.ok(queryModules?.length, "cold DRC loads the shared query modules");
   const names = Array.from(queryModules, ([name]) => name);
-  for (const scope of [route, release]) assert.equal(JSON.stringify(scope.WaffleDesignQueryWorkerModules), JSON.stringify(queryModules));
+  assert.equal(JSON.stringify(route.WaffleDesignQueryWorkerModules), JSON.stringify(queryModules));
   assert.ok(names.every(name => cold[name] && route[name]), "DRC and route suggestions load every query global");
-  await release.onmessage({data: {type: "init", globals: [...core, ...names]}});
-  assert.deepEqual([...releaseReply.globals], [...core, ...names], "Release loads the same query modules in dependency order");
 
   // The native Git worker reads one verified folder per revision.
   const fixtures = path.join(__dirname, "../fixtures"), manifest = "Sensor Board.waffle";

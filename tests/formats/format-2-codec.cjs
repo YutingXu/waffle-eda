@@ -97,8 +97,7 @@ const preciseBoard = F.create({kind:"pcb",formatVersion:F.FORMAT,id:"board"},[
 ]);
 assert.deepEqual(F.parse(text(preciseBoard)).get("geometry").value, contour);
 
-function patch(base, changes) {
-  const input = F.serialize(base);
+function patch(base, changes, input = F.serialize(base)) {
   const parts = [];
   let at = 0, length = 0;
   for (const {offset, remove, insert} of changes) {
@@ -151,6 +150,15 @@ assert.equal(text(writeFile), writeInput.replace(/\r\n/g, "\n"));
 assert.equal(physicalText(writeEdit), editedInput);
 assert.equal(text(writeEdit), editedInput.replace(/\r\n/g, "\n"));
 assert.equal(physicalText(F.parse(writeHeader)), writeHeader);
+// The same change as splices of the file as it is on disk, whatever its line endings (a private draft keeps those).
+for (const input of [writeInput, writeInput.replace(/\r\n/g, "\n"), writeInput.replace(/\r?\n/g, "\r\n")]) {
+  const rows = F.parse(encoder.encode(input), {knownKinds:["track"]});
+  for (const change of [{put:[{...rows.get("\ue000"),width:250000}]}, {remove:["a"]}, {remove:["\ue000"],put:[{kind:"track",id:"c",width:5},{...rows.get("a"),width:7}]},
+    {header:{...rows.header,name:"Renamed ξ"},put:[{kind:"track",id:"\ue001",width:5}]}, {}]) {
+    const {file, physicalSplices} = F.applyDelta(rows, change);
+    assert.equal(patch(rows, physicalSplices, encoder.encode(input)), physicalText(file));
+  }
+}
 
 const future = F.parse(text(F.create({...sheet.header, formatVersion: "2.1"}, [
   {...sheet.get("n1"), unknownValue: {z: [0, "preserved"]}}, {id: "new", kind: "future"}])), {knownKinds: ["netlabel"]});

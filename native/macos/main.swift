@@ -1789,6 +1789,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         (webView as? EditorWebView)?.inputLog.stop()
         let pendingDetachedLaunch = isWorkspacePeer && revealTimer != nil
         if !pendingDetachedLaunch { revealWindow() }
+        // A project's main window that was closed while its other windows stay open (windowShouldClose).
+        if workspaceGroup != nil, !window.isVisible, !window.isMiniaturized { window.orderFront(nil) }
         lan.stop()
         webProcessAvailable = false
         initialPageReady = false
@@ -1799,7 +1801,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let requested = restartRequested
         restartRequested = false
         CrashHistory.noteTermination(reason: requested ? "unresponsive" : "terminated")
-        crashedFolder = visibleFolder?.manifest
+        crashedFolder = visibleFolder?.manifest ?? openingProjectPath
         gitSource = nil
         pickedHistory = nil
         closeAllFolders()
@@ -1821,7 +1823,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let alert = NSAlert()
         alert.messageText = restartedRenderer ? "The editor closed unexpectedly again." : "The editor closed unexpectedly."
         alert.informativeText = restartedRenderer
-            ? "Open Waffle again and choose File › Recover to see autosaved work. Help › Crash Diagnostics shows the failure history."
+            ? "Open Waffle again and choose File › Recover to see autosaved work. Help › Troubleshooting › Crash diagnostics… shows the failure history."
             : "Restart the editor to review your autosaved work."
         if !restartedRenderer { alert.addButton(withTitle: "Restart Editor") }
         alert.addButton(withTitle: "Close Window")

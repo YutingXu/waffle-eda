@@ -265,8 +265,10 @@ const cases = {
     assert.deepEqual(evidence(new Map([["", saved.bytes]])), [null, null], "nothing has checked it");
   },
   async "a private draft"() {
-    const given = written();
-    for (const wrong of [false, true]) {
+    // (The draft of a large file is that file and what changes in it.)
+    const large = E.project();
+    for (let k = 0; k < 900; k++) boardOf(large).items.push({id: "note" + k, kind: "label", layer: "Top Overlay", x: 100, y: k, text: "Note " + k, size: 1, angle: 0});
+    for (const [given, whole] of [[written(), true], [written("pcb", large), false]]) for (const wrong of [false, true]) {
       const store = shelf(), window = async () => {
         let S;
         const host = {project: () => S.project, info() {}, markUnsaved() {}, revision: () => 1, replaceProject: async () => true, touchedAll() {}, edit(fn) { fn(); S.whole({restored: true}); return true; }};
@@ -277,8 +279,9 @@ const cases = {
       assert.deepEqual(S.stale(), []);
       if (wrong) S.move(12); else S.grid(.5);
       await S.session.flushDrafts({required: true});
-      const [{members}] = store.data.values(), {owner} = members.get(S.id);
-      assert.deepEqual(E.inputs(owner), [wrong ? null : "5:", "5:"], "an earlier build can recover the draft");
+      const [{members}] = store.data.values(), {owner, edits} = members.get(S.id);
+      assert.deepEqual([!!owner, !!edits], [whole, !whole]);
+      if (whole) assert.deepEqual(E.inputs(owner), [wrong ? null : "5:", "5:"], "an earlier build can recover the draft");
       const T = await window(), [offer] = await T.session.listDrafts();
       await T.session.resolveDraft(offer, "restore");
       assert.deepEqual(T.stale(), wrong ? ["top"] : []);

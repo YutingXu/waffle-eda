@@ -282,6 +282,8 @@ import WebKit
             """, ["doc":document,"item":item])
         let pid = try rendererPID(author)
         let replayAt = Date()
+        guard let hiddenWriter = author.window else { throw CocoaError(.fileReadUnknown) }
+        try check(!authority.windowShouldClose(hiddenWriter) && !hiddenWriter.isVisible, "The writer must be hidden before it ends")
         try check(Darwin.kill(pid,SIGKILL) == 0, "Could not interrupt the isolated writer WebContent process")
         let previous = author
         do {
@@ -310,6 +312,7 @@ import WebKit
             throw error
         }
         guard let recovered = authority.workspaceFixtureView else { throw CocoaError(.fileReadUnknown) }
+        try check(hiddenWriter.isVisible, "A writer that restarts must show its recovery question")
         author = recovered
         try await until("The second native window did not reconnect to the recovered writer") {
             guard let peer = Desktop.workspaceFixtureMirrors.first else { return false }

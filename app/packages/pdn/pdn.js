@@ -1,8 +1,8 @@
 "use strict";
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
+if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
-if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../../shell/loader-workers/worker-pool.js");
 if (!globalThis.WaffleVariants && typeof require === "function") require("../../packages/editor-tools/variants.js");
 // PDN Analyzer (Tools › PDN analyser…): DC voltage drop and current density on power nets.
 //
@@ -47,8 +47,9 @@ if (!globalThis.WaffleVariants && typeof require === "function") require("../../
 //   WafflePDN.guess(doc, defs, net?)         -> a net setup with a likely source, loads and return net
 //   WafflePDN.job(doc, defs, netSetup, setup, "supply"|"return") -> worker job (plain + typed arrays)
 //   WafflePDN.solve(job)                     -> raw result (synchronous; WafflePDNCore)
-//   WafflePDN.run(job, {onProgress})         -> {promise, cancel} (Web Worker; without one, on the UI thread)
-//   WafflePDN.analyze(doc, defs, netSetup, setup) -> report (both solves, synchronous)
+//   WafflePDN.analyze(doc, defs, netSetup, setup) -> report (both solves, here and now); analyzeSystem: all rails
+//   Jobs "pdn.rail" {doc, defs, net, setup, opts} and "pdn.system" {doc, defs, setup, opts}: the same runs for
+//   WaffleJobHost, which solves them in a worker (the panel)
 //   WafflePDN.report(...)                    -> loads, densities, vias, violations, notes
 //   WafflePDN.headless(args, host)           -> MCP pdn_analyze
 // Units: mm, V, A, A/mm², °C.
@@ -71,10 +72,34 @@ function WafflePDNCore(cu) {
   //   pads:[{layers:[li], ring, x, y, lead, barrel, drill, term, via}],
   //   series?:[{ref, padA, padB, r, kind?, netA?, netB?, at?}],
   //   terms:[{kind:"source"|"sink", i}]}
+  //   again?: the next job has the same copper and other terms, so this one's mesh is kept for it
   // Calls progress({phase, done?, unknowns?}); returns the result. A plain function, not a
   // generator: V8 does not optimise long loops inside generators (no on-stack replacement).
+  let kept = null; // {job, solve}: between two solves of the same copper only
   function compute(job, progress = () => {}) {
-    const T = {start: now()}, notes = [];
+    const start = now(), last = kept;
+    kept = null;
+    const solve = last && sameCopper(last.job, job) ? last.solve : meshed(job, progress);
+    const result = solve(job, progress, start);
+    if (job.again) kept = {job, solve}; // (not after a solve that fails: another may not follow)
+    return result;
+  }
+  // Whether a mesh made for a fits b: all a mesh is made of is the same, by value. Terms are not in it.
+  const TERMS = new Set(["terms", "term", "again"]);
+  function sameCopper(a, b) {
+    if (a === b || (a !== a && b !== b)) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || a.constructor !== b.constructor) return false;
+    if (Array.isArray(a) || ArrayBuffer.isView(a)) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !sameCopper(a[i], b[i])) return false;
+      return true;
+    }
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!TERMS.has(k) && !sameCopper(a[k], b[k])) return false;
+    return true;
+  }
+  // The copper of a job as a network of conductances (steps 1 to 6), and from it the solve for a job's terms
+  // (steps 7 to 9). The mesh does not depend on the terms.
+  function meshed(job, progress) {
     const rho = job.rho, L = job.layers, nl = L.length;
     if (!(rho > 0) || !nl) throw Error("No copper layers.");
     // Optional spatially varying copper temperature field T(x, y, cuLayer) -> ρ(T) for electro-thermal coupling.
@@ -404,7 +429,7 @@ function WafflePDNCore(cu) {
       seriesEdges.push({index: k, a: nA, b: nB, g: gSer, r: 1 / gSer});
       push(EA, find(nA)); push(EB, find(nB)); push(EG, gSer);
     }
-    // ---- 7. compact numbering, terminals, reachability
+    // Compact numbering.
     const total = nodes, cid = new Int32Array(total).fill(-1);
     let N = 0;
     const used = new Uint8Array(total);
@@ -414,173 +439,177 @@ function WafflePDNCore(cu) {
     (() => { for (let i = 0; i < total; i++) if (used[i] && parent[i] === i) cid[i] = N++; })();
     const ne = EA.n, ea = new Int32Array(ne), eb = new Int32Array(ne), eg = EG.a.subarray(0, ne);
     (() => { for (let i = 0; i < ne; i++) { ea[i] = cid[find(EA.a[i])]; eb[i] = cid[find(EB.a[i])]; } })();
-    const fixed = new Uint8Array(N), sink = new Float64Array(N), termNode = new Int32Array(job.terms.length).fill(-1);
-    for (let k = 0; k < job.pads.length; k++) {
-      const p = job.pads[k];
-      if (p.term == null || p.term < 0) continue;
-      const nd = cid[find(lumpNode[k][p.layers[0]])];
-      termNode[p.term] = nd;
-      const t = job.terms[p.term];
-      if (t.kind === "source") fixed[nd] = 1; else sink[nd] += t.i;
-    }
-    if (!fixed.some(v => v)) throw Error("No source pin carries copper of this net.");
+    // From here on cid holds every node's number, not only a root's. Vertices that hang are marked, for the reading below.
+    (() => { for (let i = 0; i < total; i++) cid[i] = cid[find(i)]; })();
+    const hangs = new Uint8Array(verts);
+    for (const v of hang.keys()) hangs[v] = 1;
     // Full adjacency (CSR, merged duplicates).
     const deg = new Int32Array(N + 1);
     (() => { for (let i = 0; i < ne; i++) if (ea[i] !== eb[i]) { deg[ea[i] + 1]++; deg[eb[i] + 1]++; } })();
     for (let i = 0; i < N; i++) deg[i + 1] += deg[i];
     const ac = new Int32Array(deg[N]), av = new Float64Array(deg[N]), fillp = deg.slice(0, N);
     (() => { for (let i = 0; i < ne; i++) { const a = ea[i], b = eb[i]; if (a === b) continue; ac[fillp[a]] = b; av[fillp[a]++] = eg[i]; ac[fillp[b]] = a; av[fillp[b]++] = eg[i]; } })();
-    // Reachable from a source.
-    const seen = new Uint8Array(N), queue = new Int32Array(N);
-    let qh = 0, qt = 0;
-    for (let i = 0; i < N; i++) if (fixed[i]) { seen[i] = 1; queue[qt++] = i; }
-    while (qh < qt) { const i = queue[qh++]; for (let k = deg[i]; k < deg[i + 1]; k++) { const j = ac[k]; if (!seen[j]) { seen[j] = 1; queue[qt++] = j; } } }
-    const unreached = [];
-    job.terms.forEach((t, k) => { if (t.kind !== "source" && (termNode[k] < 0 || !seen[termNode[k]])) unreached.push(k); });
-    let floating = 0;
-    for (let i = 0; i < N; i++) if (!seen[i]) floating++;
-    // Unknowns: reachable and not fixed.
-    const uid = new Int32Array(N).fill(-1);
-    let n = 0;
-    for (let i = 0; i < N; i++) if (seen[i] && !fixed[i]) uid[i] = n++;
-    const urow = new Int32Array(n + 1), mark = new Int32Array(n).fill(-1);
-    let nnz = 0;
-    (() => { for (let i = 0; i < N; i++) { const u = uid[i]; if (u < 0) continue; let c = 1; for (let k = deg[i]; k < deg[i + 1]; k++) { const v = uid[ac[k]]; if (v >= 0 && mark[v] !== u) { mark[v] = u; c++; } } urow[u + 1] = c; nnz += c; } })();
-    for (let u = 0; u < n; u++) urow[u + 1] += urow[u];
-    const col = new Int32Array(nnz), val = new Float64Array(nnz), dp = new Int32Array(n), b = new Float64Array(n), at = new Int32Array(n).fill(-1);
-    (() => { for (let i = 0; i < N; i++) {
-      const u = uid[i];
-      if (u < 0) continue;
-      let p = urow[u], diag = 0;
-      const s = p; col[p] = u; val[p] = 0; at[u] = p; p++;
-      for (let k = deg[i]; k < deg[i + 1]; k++) {
-        const gk = av[k], v = uid[ac[k]];
-        diag += gk;
-        if (v < 0) continue;
-        if (at[v] >= s && at[v] < p && col[at[v]] === v) val[at[v]] -= gk;
-        else { col[p] = v; val[p] = -gk; at[v] = p; p++; }
+    // ---- 7. terminals, reachability
+    const reach = job => {
+      const fixed = new Uint8Array(N), sink = new Float64Array(N), termNode = new Int32Array(job.terms.length).fill(-1);
+      for (let k = 0; k < job.pads.length; k++) {
+        const p = job.pads[k];
+        if (p.term == null || p.term < 0) continue;
+        const nd = cid[lumpNode[k][p.layers[0]]];
+        termNode[p.term] = nd;
+        const t = job.terms[p.term];
+        if (t.kind === "source") fixed[nd] = 1; else sink[nd] += t.i;
       }
-      val[s] = diag; b[u] = sink[i];
-      // Sort the row by column (insertion sort; rows are short except big blocks).
-      for (let q = s + 1; q < p; q++) { const cq = col[q], vq = val[q]; let r = q - 1; while (r >= s && col[r] > cq) { col[r + 1] = col[r]; val[r + 1] = val[r]; r--; } col[r + 1] = cq; val[r + 1] = vq; }
-      for (let q = s; q < p; q++) if (col[q] === u) dp[u] = q;
-    } })();
-    T.assembled = now();
-    // ---- 8. MIC(0) factorisation and PCG
-    progress({phase: "factor", unknowns: n});
-    const f = micFactor(n, urow, col, val, dp);
-    T.factored = now();
-    progress({phase: "solve", done: 0, unknowns: n});
-    const tol = job.tol > 0 ? job.tol : 1e-10, maxIter = job.maxIter > 0 ? job.maxIter : 20000;
-    const {x, it, res, bn} = pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress);
-    if (n && bn > 0 && !(res < Math.max(tol, 1e-6))) notes.push("The solver stopped at a relative residual of " + res.toExponential(1) + ".");
-    T.solved = now();
-    progress({phase: "post"});
-    // ---- 9. results. u = V0 − V (a drop, ≥ 0 on a supply net with loads).
-    const U = new Float64Array(N).fill(NaN);
-    for (let i = 0; i < N; i++) if (fixed[i]) U[i] = 0; else if (uid[i] >= 0) U[i] = x[uid[i]];
-    const power = (() => { let s = 0; for (let i = 0; i < copperEdges; i++) { const a = ea[i], c = eb[i]; if (a !== c && U[a] === U[a] && U[c] === U[c]) s += eg[i] * (U[a] - U[c]) ** 2; } return s; })();
-    const seriesOut = [];
-    let seriesPower = 0;
-    for (const se of seriesEdges) {
-      const a = cid[find(se.a)], c = cid[find(se.b)], ua = a >= 0 ? U[a] : NaN, ub = c >= 0 ? U[c] : NaN;
-      const ok = ua === ua && ub === ub, dv = ok ? ub - ua : NaN, cur = ok ? se.g * dv : NaN, pw = ok ? se.g * dv * dv : 0;
-      if (ok) seriesPower += pw;
-      const spec = job.series[se.index];
-      seriesOut.push({ref: spec.ref, kind: spec.kind || "series", netA: spec.netA || "", netB: spec.netB || "", r: se.r, ua, ub, drop: ok ? Math.abs(dv) : NaN, current: cur, power: pw, at: spec.at || null, reached: ok});
-    }
-    // Vertex potentials (hanging vertices interpolated), then per cell: the bilinear field at
-    // the cell centre and its current density vector J = -∇V/ρ = (+∇u)/ρ.
-    const vU = v => { const hg = hang.get(v); if (hg) return vU(hg[0]) * (1 - hg[2]) + vU(hg[1]) * hg[2]; const id = cid[find(v)]; return id >= 0 ? U[id] : NaN; };
-    const layersOut = [];
-    let jMaxAll = 0;
-    (() => { for (let l = 0; l < nl; l++) {
-      const g = grids[l], out = {key: L[l].key, ...(L[l].net ? {net: L[l].net} : {}), ...(L[l].cuLayer != null ? {cuLayer: L[l].cuLayer} : {}), grid: null, jMax: 0, jMaxAt: null, uMin: Infinity, uMax: -Infinity};
-      if (g) {
-        const {nx, cov} = g, v = new Float32Array(g.n).fill(NaN), j = new Float32Array(g.n), jx = new Float32Array(g.n), jy = new Float32Array(g.n), cv = new Uint8Array(g.n), B = blk[l], R = rep[l], vx = g.vx;
-        let bc = -1, b00 = 0, b10 = 0, b01 = 0, b11 = 0;
-        for (let c = 0; c < g.n; c++) {
-          if (cov[c] < COPPER) continue;
-          cv[c] = Math.max(1, Math.round(cov[c] * 255));
-          let s0, t0, size, q00, q10, q01, q11;
-          const r = R[c], k = B[r];
-          if (k) {
-            size = 1 << k;
-            if (r !== bc) { bc = r; const v00 = g.vbase + Math.floor(r / nx) * vx + r % nx; b00 = vU(v00); b10 = vU(v00 + size); b01 = vU(v00 + size * vx); b11 = vU(v00 + size * vx + size); }
-            q00 = b00; q10 = b10; q01 = b01; q11 = b11;
-            s0 = ((c % nx) - (r % nx) + .5) / size; t0 = (Math.floor(c / nx) - Math.floor(r / nx) + .5) / size;
-          } else {
-            size = 1; s0 = .5; t0 = .5;
-            const v00 = corner(g, c, 0);
-            q00 = vU(v00); q10 = vU(v00 + 1); q01 = vU(v00 + vx); q11 = vU(v00 + vx + 1);
-          }
-          if (!(q00 === q00 && q10 === q10 && q01 === q01 && q11 === q11)) continue;     // floating copper: shown, no value
-          const u = q00 * (1 - s0) * (1 - t0) + q10 * s0 * (1 - t0) + q01 * (1 - s0) * t0 + q11 * s0 * t0;
-          const gx = ((q10 - q00) * (1 - t0) + (q11 - q01) * t0) / (size * h), gy = ((q01 - q00) * (1 - s0) + (q11 - q10) * s0) / (size * h);
-          const cx = g.x0 + ((c % nx) + .5) * h, cy = g.y0 + (Math.floor(c / nx) + .5) * h;
-          const rLoc = tf ? localRho(l, cx, cy) : rho;
-          const vxj = gx / rLoc, vyj = gy / rLoc, jj = Math.hypot(vxj, vyj);
-          v[c] = u; j[c] = jj; jx[c] = vxj; jy[c] = vyj;
-          if (u < out.uMin) out.uMin = u;
-          if (u > out.uMax) out.uMax = u;
-          if (jj > out.jMax) { out.jMax = jj; out.jMaxAt = [cx, cy]; }
+      if (!fixed.some(v => v)) throw Error("No source pin carries copper of this net.");
+      // Reachable from a source.
+      const seen = new Uint8Array(N), queue = new Int32Array(N);
+      let qh = 0, qt = 0;
+      for (let i = 0; i < N; i++) if (fixed[i]) { seen[i] = 1; queue[qt++] = i; }
+      while (qh < qt) { const i = queue[qh++]; for (let k = deg[i]; k < deg[i + 1]; k++) { const j = ac[k]; if (!seen[j]) { seen[j] = 1; queue[qt++] = j; } } }
+      const unreached = [];
+      job.terms.forEach((t, k) => { if (t.kind !== "source" && (termNode[k] < 0 || !seen[termNode[k]])) unreached.push(k); });
+      let floating = 0;
+      for (let i = 0; i < N; i++) if (!seen[i]) floating++;
+      return {fixed, sink, termNode, seen, unreached, floating};
+    };
+    return (job, progress, start) => {
+      const T = {start}, notes = [], {fixed, sink, termNode, seen, unreached, floating} = reach(job);
+      // Unknowns: reachable and not fixed.
+      const uid = new Int32Array(N).fill(-1);
+      let n = 0;
+      for (let i = 0; i < N; i++) if (seen[i] && !fixed[i]) uid[i] = n++;
+      const urow = new Int32Array(n + 1), mark = new Int32Array(n).fill(-1);
+      let nnz = 0;
+      (() => { for (let i = 0; i < N; i++) { const u = uid[i]; if (u < 0) continue; let c = 1; for (let k = deg[i]; k < deg[i + 1]; k++) { const v = uid[ac[k]]; if (v >= 0 && mark[v] !== u) { mark[v] = u; c++; } } urow[u + 1] = c; nnz += c; } })();
+      for (let u = 0; u < n; u++) urow[u + 1] += urow[u];
+      const col = new Int32Array(nnz), val = new Float64Array(nnz), dp = new Int32Array(n), b = new Float64Array(n), at = new Int32Array(n).fill(-1);
+      (() => { for (let i = 0; i < N; i++) {
+        const u = uid[i];
+        if (u < 0) continue;
+        let p = urow[u], diag = 0;
+        const s = p; col[p] = u; val[p] = 0; at[u] = p; p++;
+        for (let k = deg[i]; k < deg[i + 1]; k++) {
+          const gk = av[k], v = uid[ac[k]];
+          diag += gk;
+          if (v < 0) continue;
+          if (at[v] >= s && at[v] < p && col[at[v]] === v) val[at[v]] -= gk;
+          else { col[p] = v; val[p] = -gk; at[v] = p; p++; }
         }
-        out.grid = {x0: g.x0, y0: g.y0, nx, ny: g.ny, h, cov: cv, u: v, j, jx, jy};
+        val[s] = diag; b[u] = sink[i];
+        // Sort the row by column (insertion sort; rows are short except big blocks).
+        for (let q = s + 1; q < p; q++) { const cq = col[q], vq = val[q]; let r = q - 1; while (r >= s && col[r] > cq) { col[r + 1] = col[r]; val[r + 1] = val[r]; r--; } col[r + 1] = cq; val[r + 1] = vq; }
+        for (let q = s; q < p; q++) if (col[q] === u) dp[u] = q;
+      } })();
+      T.assembled = now();
+      // ---- 8. MIC(0) factorisation and PCG
+      progress({phase: "factor", unknowns: n});
+      const f = micFactor(n, urow, col, val, dp);
+      T.factored = now();
+      progress({phase: "solve", done: 0, unknowns: n});
+      const tol = job.tol > 0 ? job.tol : 1e-10, maxIter = job.maxIter > 0 ? job.maxIter : 20000;
+      const {x, it, res, bn} = pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress);
+      if (n && bn > 0 && !(res < Math.max(tol, 1e-6))) notes.push("The solver stopped at a relative residual of " + res.toExponential(1) + ".");
+      T.solved = now();
+      progress({phase: "post"});
+      // ---- 9. results. u = V0 − V (a drop, ≥ 0 on a supply net with loads).
+      const U = new Float64Array(N).fill(NaN);
+      for (let i = 0; i < N; i++) if (fixed[i]) U[i] = 0; else if (uid[i] >= 0) U[i] = x[uid[i]];
+      const power = (() => { let s = 0; for (let i = 0; i < copperEdges; i++) { const a = ea[i], c = eb[i]; if (a !== c && U[a] === U[a] && U[c] === U[c]) s += eg[i] * (U[a] - U[c]) ** 2; } return s; })();
+      const seriesOut = [];
+      let seriesPower = 0;
+      for (const se of seriesEdges) {
+        const a = cid[se.a], c = cid[se.b], ua = a >= 0 ? U[a] : NaN, ub = c >= 0 ? U[c] : NaN;
+        const ok = ua === ua && ub === ub, dv = ok ? ub - ua : NaN, cur = ok ? se.g * dv : NaN, pw = ok ? se.g * dv * dv : 0;
+        if (ok) seriesPower += pw;
+        const spec = job.series[se.index];
+        seriesOut.push({ref: spec.ref, kind: spec.kind || "series", netA: spec.netA || "", netB: spec.netB || "", r: se.r, ua, ub, drop: ok ? Math.abs(dv) : NaN, current: cur, power: pw, at: spec.at || null, reached: ok});
       }
-      layersOut.push(out);
-    } })();
-    // Chains: current and density per piece.
-    const nc = CA.n, chain = {n: nc, layer: new Uint8Array(nc), track: new Int32Array(nc), geo: new Float32Array(nc * 4), ua: new Float32Array(nc), ub: new Float32Array(nc), i: new Float32Array(nc), j: new Float32Array(nc)};
-    for (let k = 0; k < nc; k++) {
-      const a = cid[find(CA.a[k])], c = cid[find(CB.a[k])], l = CX.a[5 * k + 4], t = job.tracks[CT.a[k]];
-      chain.layer[k] = l; chain.track[k] = CT.a[k];
-      for (let q2 = 0; q2 < 4; q2++) chain.geo[4 * k + q2] = CX.a[5 * k + q2];
-      chain.ua[k] = U[a]; chain.ub[k] = U[c];
-      const cur = CG.a[k] * (U[a] - U[c]);
-      chain.i[k] = cur === cur ? cur : NaN;
-      chain.j[k] = cur === cur ? Math.abs(cur) / (t.w * L[l].t) : NaN;
-      const out = layersOut[l];
-      for (const u of [U[a], U[c]]) if (u === u) { if (u < out.uMin) out.uMin = u; if (u > out.uMax) out.uMax = u; }
-      if (chain.j[k] > out.jMax) { out.jMax = chain.j[k]; out.jMaxAt = [(CX.a[5 * k] + CX.a[5 * k + 2]) / 2, (CX.a[5 * k + 1] + CX.a[5 * k + 3]) / 2]; }
-    }
-    for (const o of layersOut) if (o.jMax > jMaxAll) jMaxAll = o.jMax;
-    // Pads and vias: potential per layer, barrel currents.
-    const pads = job.pads.map((p, k) => ({u: p.layers.map(l => { const id = lumpNode[k][l] >= 0 ? cid[find(lumpNode[k][l])] : -1; return id >= 0 ? U[id] : NaN; }), i: 0, sections: []}));
-    for (const br of barrels) {
-      const a = cid[find(br.a)], c = cid[find(br.b)], cur = br.g * (U[a] - U[c]);
-      const o = pads[br.pad];
-      o.sections.push({from: br.la, to: br.lb, i: cur === cur ? cur : NaN, power: cur === cur ? cur * cur / br.g : 0});
-      if (Math.abs(cur) > Math.abs(o.i)) o.i = cur;
-    }
-    // Terminals: potential and current (a source's current from its neighbours).
-    const terms = job.terms.map((t, k) => {
-      const nd = termNode[k];
-      if (nd < 0) return {u: NaN, i: 0, reached: false};
-      let cur = t.kind === "source" ? 0 : t.i;
-      if (t.kind === "source") for (let e = deg[nd]; e < deg[nd + 1]; e++) { const u = U[ac[e]]; if (u === u) cur -= av[e] * (0 - u); }
-      return {u: U[nd], i: cur, reached: !!seen[nd]};
-    });
-    // A source node shared by several source pins: split its current equally.
-    const share = new Map();
-    job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) share.set(termNode[k], (share.get(termNode[k]) || 0) + 1); });
-    job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) terms[k].i = terms[k].i / share.get(termNode[k]); });
-    let uMin = Infinity, uMax = -Infinity;
-    for (const o of layersOut) { if (o.uMin < uMin) uMin = o.uMin; if (o.uMax > uMax) uMax = o.uMax; }
-    for (const p of pads) for (const u of p.u) if (u === u) { if (u < uMin) uMin = u; if (u > uMax) uMax = u; }
-    T.done = now();
-    return {ok: true, pitch: h, layers: layersOut, chain, pads, terms, series: seriesOut, unreached, power, seriesPower, totalPower: power + seriesPower, jMax: jMaxAll, uMin: uMin === Infinity ? 0 : uMin, uMax: uMax === -Infinity ? 0 : uMax, notes,
-      stats: {cells, nodes: N, unknowns: n, nnz, edges: ne, gridEdges, chainPieces: nc, barrels: barrels.length, series: seriesOut.length, floating, iterations: it, residual: res,
-        ms: {mesh: T.assembled - T.start, factor: T.factored - T.assembled, solve: T.solved - T.factored, post: T.done - T.solved, total: T.done - T.start}}};
+      // Vertex potentials (hanging vertices interpolated), then per cell: the bilinear field at
+      // the cell centre and its current density vector J = -∇V/ρ = (+∇u)/ρ.
+      const vU = v => { if (hangs[v]) { const hg = hang.get(v); return vU(hg[0]) * (1 - hg[2]) + vU(hg[1]) * hg[2]; } const id = cid[v]; return id >= 0 ? U[id] : NaN; };
+      const layersOut = [];
+      let jMaxAll = 0;
+      (() => { for (let l = 0; l < nl; l++) {
+        const g = grids[l], out = {key: L[l].key, ...(L[l].net ? {net: L[l].net} : {}), ...(L[l].cuLayer != null ? {cuLayer: L[l].cuLayer} : {}), grid: null, jMax: 0, jMaxAt: null, uMin: Infinity, uMax: -Infinity};
+        if (g) {
+          const {nx, cov} = g, v = new Float32Array(g.n).fill(NaN), j = new Float32Array(g.n), jx = new Float32Array(g.n), jy = new Float32Array(g.n), cv = new Uint8Array(g.n), B = blk[l], R = rep[l], vx = g.vx;
+          let bc = -1, b00 = 0, b10 = 0, b01 = 0, b11 = 0;
+          for (let c = 0; c < g.n; c++) {
+            if (cov[c] < COPPER) continue;
+            cv[c] = Math.max(1, Math.round(cov[c] * 255));
+            let s0, t0, size, q00, q10, q01, q11;
+            const r = R[c], k = B[r];
+            if (k) {
+              size = 1 << k;
+              if (r !== bc) { bc = r; const v00 = g.vbase + Math.floor(r / nx) * vx + r % nx; b00 = vU(v00); b10 = vU(v00 + size); b01 = vU(v00 + size * vx); b11 = vU(v00 + size * vx + size); }
+              q00 = b00; q10 = b10; q01 = b01; q11 = b11;
+              s0 = ((c % nx) - (r % nx) + .5) / size; t0 = (Math.floor(c / nx) - Math.floor(r / nx) + .5) / size;
+            } else {
+              size = 1; s0 = .5; t0 = .5;
+              const v00 = corner(g, c, 0);
+              q00 = vU(v00); q10 = vU(v00 + 1); q01 = vU(v00 + vx); q11 = vU(v00 + vx + 1);
+            }
+            if (!(q00 === q00 && q10 === q10 && q01 === q01 && q11 === q11)) continue;     // floating copper: shown, no value
+            const u = q00 * (1 - s0) * (1 - t0) + q10 * s0 * (1 - t0) + q01 * (1 - s0) * t0 + q11 * s0 * t0;
+            const gx = ((q10 - q00) * (1 - t0) + (q11 - q01) * t0) / (size * h), gy = ((q01 - q00) * (1 - s0) + (q11 - q10) * s0) / (size * h);
+            const cx = g.x0 + ((c % nx) + .5) * h, cy = g.y0 + (Math.floor(c / nx) + .5) * h;
+            const rLoc = tf ? localRho(l, cx, cy) : rho;
+            const vxj = gx / rLoc, vyj = gy / rLoc, jj = Math.hypot(vxj, vyj);
+            v[c] = u; j[c] = jj; jx[c] = vxj; jy[c] = vyj;
+            if (u < out.uMin) out.uMin = u;
+            if (u > out.uMax) out.uMax = u;
+            if (jj > out.jMax) { out.jMax = jj; out.jMaxAt = [cx, cy]; }
+          }
+          out.grid = {x0: g.x0, y0: g.y0, nx, ny: g.ny, h, cov: cv, u: v, j, jx, jy};
+        }
+        layersOut.push(out);
+      } })();
+      // Chains: current and density per piece.
+      const nc = CA.n, chain = {n: nc, layer: new Uint8Array(nc), track: new Int32Array(nc), geo: new Float32Array(nc * 4), ua: new Float32Array(nc), ub: new Float32Array(nc), i: new Float32Array(nc), j: new Float32Array(nc)};
+      for (let k = 0; k < nc; k++) {
+        const a = cid[CA.a[k]], c = cid[CB.a[k]], l = CX.a[5 * k + 4], t = job.tracks[CT.a[k]];
+        chain.layer[k] = l; chain.track[k] = CT.a[k];
+        for (let q2 = 0; q2 < 4; q2++) chain.geo[4 * k + q2] = CX.a[5 * k + q2];
+        chain.ua[k] = U[a]; chain.ub[k] = U[c];
+        const cur = CG.a[k] * (U[a] - U[c]);
+        chain.i[k] = cur === cur ? cur : NaN;
+        chain.j[k] = cur === cur ? Math.abs(cur) / (t.w * L[l].t) : NaN;
+        const out = layersOut[l];
+        for (const u of [U[a], U[c]]) if (u === u) { if (u < out.uMin) out.uMin = u; if (u > out.uMax) out.uMax = u; }
+        if (chain.j[k] > out.jMax) { out.jMax = chain.j[k]; out.jMaxAt = [(CX.a[5 * k] + CX.a[5 * k + 2]) / 2, (CX.a[5 * k + 1] + CX.a[5 * k + 3]) / 2]; }
+      }
+      for (const o of layersOut) if (o.jMax > jMaxAll) jMaxAll = o.jMax;
+      // Pads and vias: potential per layer, barrel currents.
+      const pads = job.pads.map((p, k) => ({u: p.layers.map(l => { const id = lumpNode[k][l] >= 0 ? cid[lumpNode[k][l]] : -1; return id >= 0 ? U[id] : NaN; }), i: 0, sections: []}));
+      for (const br of barrels) {
+        const a = cid[br.a], c = cid[br.b], cur = br.g * (U[a] - U[c]);
+        const o = pads[br.pad];
+        o.sections.push({from: br.la, to: br.lb, i: cur === cur ? cur : NaN, power: cur === cur ? cur * cur / br.g : 0});
+        if (Math.abs(cur) > Math.abs(o.i)) o.i = cur;
+      }
+      // Terminals: potential and current (a source's current from its neighbours).
+      const terms = job.terms.map((t, k) => {
+        const nd = termNode[k];
+        if (nd < 0) return {u: NaN, i: 0, reached: false};
+        let cur = t.kind === "source" ? 0 : t.i;
+        if (t.kind === "source") for (let e = deg[nd]; e < deg[nd + 1]; e++) { const u = U[ac[e]]; if (u === u) cur -= av[e] * (0 - u); }
+        return {u: U[nd], i: cur, reached: !!seen[nd]};
+      });
+      // A source node shared by several source pins: split its current equally.
+      const share = new Map();
+      job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) share.set(termNode[k], (share.get(termNode[k]) || 0) + 1); });
+      job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) terms[k].i = terms[k].i / share.get(termNode[k]); });
+      let uMin = Infinity, uMax = -Infinity;
+      for (const o of layersOut) { if (o.uMin < uMin) uMin = o.uMin; if (o.uMax > uMax) uMax = o.uMax; }
+      for (const p of pads) for (const u of p.u) if (u === u) { if (u < uMin) uMin = u; if (u > uMax) uMax = u; }
+      T.done = now();
+      return {ok: true, pitch: h, layers: layersOut, chain, pads, terms, series: seriesOut, unreached, power, seriesPower, totalPower: power + seriesPower, jMax: jMaxAll, uMin: uMin === Infinity ? 0 : uMin, uMax: uMax === -Infinity ? 0 : uMax, notes,
+        stats: {cells, nodes: N, unknowns: n, nnz, edges: ne, gridEdges, chainPieces: nc, barrels: barrels.length, series: seriesOut.length, floating, iterations: it, residual: res,
+          ms: {mesh: T.assembled - T.start, factor: T.factored - T.assembled, solve: T.solved - T.factored, post: T.done - T.solved, total: T.done - T.start}}};
+    };
   }
   function solve(job) { return compute(job); }
-  // Transferable buffers of a result (worker → page).
-  function transfers(res) {
-    const out = [];
-    for (const l of res.layers || []) if (l.grid) out.push(l.grid.cov.buffer, l.grid.u.buffer, l.grid.j.buffer, l.grid.jx.buffer, l.grid.jy.buffer);
-    if (res.chain) for (const k of ["layer", "track", "geo", "ua", "ub", "i", "j"]) out.push(res.chain[k].buffer);
-    return out;
-  }
-  return {compute, solve, transfers, raster, capsuleRing, inside, micFactor, pcg, platedBarrelArea};
+  return {compute, solve, raster, capsuleRing, inside, micFactor, pcg, platedBarrelArea};
 }
 
 globalThis.WafflePDN = (() => {
@@ -652,12 +681,27 @@ globalThis.WafflePDN = (() => {
       ...(up ? {upstream: up} : {}),
       ...(ac ? {ac} : {})};
   }
+  // Results and plans are kept by a setup's id, so no two of a board have the same one. The first keeps its id.
+  function uniqueIds(nets) {
+    const taken = new Set(nets.map(n => n.id)), used = new Set();
+    for (const n of nets) {
+      if (used.has(n.id)) {
+        const base = n.id.slice(0, 60);
+        let k = 2;
+        while (taken.has(base + "-" + k)) k++;
+        n.id = base + "-" + k; taken.add(n.id);
+      }
+      used.add(n.id);
+    }
+    return nets;
+  }
   function normalize(raw) {
-    const o = raw && typeof raw === "object" ? raw : {};
+    const o = raw && typeof raw === "object" ? raw : {}, saved = (Array.isArray(o.nets) ? o.nets : []).slice(0, 64), nets = saved.map(normalizeNet);
+    uniqueIds([...nets.filter((n, k) => saved[k]?.id), ...nets.filter((n, k) => !saved[k]?.id)]); // an id made here gives way to a saved one
     return {version: VERSION, temperature: num(o.temperature, -55, 250, DEFAULTS.temperature), plating: num(o.plating, .001, .2, DEFAULTS.plating),
       minPitch: num(o.minPitch, .005, 5, DEFAULTS.minPitch), maxCells: Math.round(num(o.maxCells, 1e4, 2e7, DEFAULTS.maxCells)),
       pitch: o.pitch == null || o.pitch === "" ? null : num(o.pitch, .005, 10, null), viaRise: num(o.viaRise, 1, 100, DEFAULTS.viaRise),
-      nets: (Array.isArray(o.nets) ? o.nets : []).slice(0, 64).map(normalizeNet)};
+      nets};
   }
   const read = doc => normalize(doc?.pdn);
   function write(doc, setup) { doc.pdn = normalize(setup); return doc.pdn; }
@@ -936,9 +980,12 @@ globalThis.WafflePDN = (() => {
     }
     return {nets, parts};
   }
-  // Auto-detect upstream regulator links between rails in setup.nets.
+  // The rail that an upstream link to a net means: its first enabled setup, else its first.
+  const feeder = (nets, net) => nets.find(n => n.net === net && n.enabled) || nets.find(n => n.net === net);
+  // Auto-detect upstream regulator links between rails in setup.nets (assumed: not the user's choice). A part that is
+  // the source of a setup of the other net too, such as a connector with both supplies, does not make one from the other.
   function detectTree(doc, defs, setup, opts = {}) {
-    const S = normalize(setup), byNet = new Map(S.nets.map(n => [n.net, n]));
+    const S = normalize(setup);
     const variantState = resolveVariants(doc, opts), fitOpts = {...opts, defs, variantState};
     return S.nets.map(n => {
       if (n.upstream) return n;
@@ -948,11 +995,11 @@ globalThis.WafflePDN = (() => {
       if (!part?.pinNets) return n;
       const fit = partVariantState(part, defs?.get?.(part.def), fitOpts);
       if (!fit.fitted) return n;
-      const parentNet = Object.values(part.pinNets).find(pn => pn && pn !== n.net && pn !== n.returnNet && byNet.has(pn) && byNet.get(pn).voltage > n.voltage);
+      const parentNet = Object.values(part.pinNets).find(pn => pn && pn !== n.net && pn !== n.returnNet && feeder(S.nets, pn)?.voltage > n.voltage && !S.nets.some(x => x.net === pn && x.source?.ref === srcRef));
       if (!parentNet) return n;
       const label = [fit.value, part.def, fit.def?.name, fit.def?.description].filter(Boolean).join(" ");
       const isLdo = /ldo|ams1117|lm1117|mic5|ap2112|tps7/i.test(label);
-      return {...n, upstream: {net: parentNet, ref: srcRef, topology: isLdo ? "ldo" : "buck", efficiency: isLdo ? 1 : .88, iq: 0}};
+      return {...n, upstream: {net: parentNet, ref: srcRef, topology: isLdo ? "ldo" : "buck", efficiency: isLdo ? 1 : .88, iq: 0, assumed: true}};
     });
   }
 
@@ -1144,6 +1191,7 @@ globalThis.WafflePDN = (() => {
 
   // Shared-ground return job: superposes return currents from ALL rails sharing `returnNet` in one solve.
   // `railEntries`: [{setup: N, loads: [...], supplyNets?: Set, isRoot: boolean, regReturnCurrent?: number (I_out - I_in)}]
+  // An entry's sign (1 when absent) is the direction of its load current: a rail below 0 V returns the other way.
   function jobSharedReturn(doc, defs, returnNet, railEntries, setup = {}, opts = {}) {
     if (doc?.kind !== "pcb") fail("Choose a PCB layout for the PDN analysis.");
     if (!returnNet) fail("No shared return net.");
@@ -1169,11 +1217,12 @@ globalThis.WafflePDN = (() => {
       railStop.delete(N.net);
       const supplyNets = entry.supplyNets instanceof Set ? entry.supplyNets : new Set(discoverSeries(doc, defs, N, railStop, opts).nets);
       (entry.loads || []).forEach((ld, li) => {
-        if (ld.derivedFrom) return; // Upstream regulator input current is handled by its KCL node above, not double-injected.
+        // A regulator's input current is in its KCL node above, unless its output returns on another net.
+        if (ld.derivedFrom && railEntries.some(e => !e.isRoot && e.setup.id === ld.rail)) return;
         const gPins = matchedLoadPins(doc, ld.ref, [], rootSet).pins;
         if (!gPins.length) { notes.push(ld.ref + " has no pin on shared return net " + returnNet + "."); return; }
         const totalI = loadCurrent(doc, ld, supplyNets);
-        bindLoadPins(termOf, bindTerm, loadBindings, N.id, ld, li, gPins, totalI, -1);
+        bindLoadPins(termOf, bindTerm, loadBindings, N.id, ld, li, gPins, totalI, -(entry.sign || 1));
       });
     }
     if (!hasSource) fail("No root source pin carries copper of shared return net " + returnNet + ".");
@@ -1186,33 +1235,13 @@ globalThis.WafflePDN = (() => {
   const solve = j => core.solve(j);
 
   // ---------------------------------------------------------------- worker
-  let scriptURL = null;
-  try { scriptURL = globalThis.document?.currentScript?.src || null; } catch { scriptURL = null; }
-  let workerBroken = false;
-  function makeWorker() {
-    if (workerBroken || typeof Worker !== "function") return null;
-    try {
-      if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + CS.coreFactory.toString() + "\n" + WafflePDNCore.toString() + "\n" + CS.serve.toString() + "\nWaffleSolverServe(self, WafflePDNCore(WaffleCopperRasterCore()));\n";
-        const worker = WaffleWorkerPool.blobWorker(src);
-        if (worker) return worker;
-      }
-    } catch { /* blob workers may be blocked */ }
-    try { if (scriptURL) return new Worker(new URL("./pdn-worker.js", scriptURL).href); } catch { /* fall back */ }
-    return null;
-  }
-  // Solves a job off the UI thread: {promise, cancel}. Without workers the generator is
-  // time-sliced on the UI thread.
-  function run(j, options) {
-    return CS.runSolver(j, options, {
-      compute: (job, onProgress) => core.compute(job, onProgress),
-      makeWorker, markBroken() { workerBroken = true; },
-      failed: "The PDN worker failed."});
-  }
-
+  // How a page starts the PDN's solver: its source as text, which runs from any origin, and the packaged file.
+  const worker = Object.freeze({
+    source: () => ['"use strict";', CS.coreFactory, WafflePDNCore, CS.serve, 'WaffleSolverServe(self, {"pdn.solve": WafflePDNCore(WaffleCopperRasterCore())});'].join("\n"),
+    file: "packages/pdn/pdn-worker.js"});
   // ---------------------------------------------------------------- report
   // supply and ret are solver results (ret may be null). Voltages are absolute.
-  function report(doc, netSetup, setup, supply, ret, opts = {}) {
+  function report(netSetup, setup, supply, ret, opts = {}) {
     const N = normalizeNet(netSetup), S = normalize(setup), V0 = N.voltage;
     const notes = [...(supply.meta?.notes || []), ...(ret?.meta?.notes || []), ...(supply.notes || []), ...(ret?.notes || [])];
     const sj = supply.meta || {}, rj = ret?.meta || {};
@@ -1526,8 +1555,10 @@ globalThis.WafflePDN = (() => {
     }
     return {re: x_re, im: x_im};
   }
-  // AC PDN target impedance analysis Z(f) across VRM, decoupling caps, inter-plane C and series parts.
-  function analyzeAC(doc, defs, netSetup, setup = {}, opts = {}) {
+  // AC PDN target impedance analysis Z(f) across VRM, decoupling caps, inter-plane C and series parts:
+  // readAC() takes all it needs of the board, sweepAC() adds the solved DC path of the rail.
+  const analyzeAC = (doc, defs, netSetup, setup = {}, opts = {}) => sweepAC(readAC(doc, defs, netSetup, setup, opts), opts.dcResistance ?? 0);
+  function readAC(doc, defs, netSetup, setup = {}, opts = {}) {
     if (doc?.kind !== "pcb") fail("Choose a PCB layout for the AC PDN analysis.");
     const S = normalize(setup), N = normalizeNet(netSetup);
     const cfg = {...AC_DEFAULTS, ...(N.ac || {}), ...(opts.ac || {})};
@@ -1575,7 +1606,9 @@ globalThis.WafflePDN = (() => {
         if (ln != null && nodeOf.has(ln) && nodeOf.get(ln) > probeNode) probeNode = nodeOf.get(ln);
       }
     }
-    const dcPathR = opts.dcResistance ?? 0;
+    return {N, cfg, disc, retNet, decaps, plane, totalI, iTrans, zTarget, nodeOf, M, probeNode};
+  }
+  function sweepAC({N, cfg, disc, retNet, decaps, plane, iTrans, zTarget, nodeOf, M, probeNode}, dcPathR) {
     const fMin = Math.max(10, cfg.fMin), fMax = Math.max(fMin * 10, cfg.fMax), pts = Math.max(20, Math.min(400, cfg.points));
     const freqs = [], zMag = [], zPhase = [];
     const logMin = Math.log10(fMin), logMax = Math.log10(fMax);
@@ -1640,58 +1673,117 @@ globalThis.WafflePDN = (() => {
       peaks: peaks.slice(0, 8), worst: worst ? {freqHz: Math.round(worst.freqHz), zOhm: r6(worst.zOhm), overTarget: worst.overTarget} : null, pass};
   }
 
-  function dcPathResistance(doc, defs, netSetup, supply, loads, stopNets, opts = {}) {
-    if (!supply || !(supply.power > 0)) return 0;
-    const N = normalizeNet(netSetup);
-    const supplyNets = new Set(supply.meta?.nets || discoverSeries(doc, defs, N, stopNets, opts).nets);
-    const totalI = (loads || N.loads).reduce((s, l) => s + loadCurrent(doc, l, supplyNets), 0);
-    return totalI > 0 ? supply.power / Math.max(1e-6, totalI * totalI) : 0;
+  // The AC part of a rail. The board is read here, before the solve; the function returned takes the solved supply.
+  // A failure is a note on the rail, and the DC result stands.
+  function planAC(doc, defs, N, setup, opts) {
+    const guarded = (notes, f) => { try { return f(); } catch (e) { notes.push("AC analysis not completed: " + e.message); return null; } };
+    const late = [], input = guarded(late, () => readAC(doc, defs, N, setup, opts));
+    return supply => {
+      supply.meta.notes.push(...late);
+      return input && guarded(supply.meta.notes, () => sweepAC(input, supply.power > 0 && input.totalI > 0 ? supply.power / Math.max(1e-6, input.totalI * input.totalI) : 0));
+    };
   }
 
-  // Both solves, synchronously (headless, tests).
-  function analyze(doc, defs, netSetup, setup = {}, opts = {}) {
-    const variantState = resolveVariants(doc, opts), runOpts = {...opts, variantState};
-    const N = normalizeNet(netSetup), sj = decorate(job(doc, defs, N, setup, "supply", runOpts)), supply = Object.assign(core.solve(sj), {meta: sj.meta});
+  // ---------------------------------------------------------------- runs (WaffleJobs)
+  // A plan holds every job and all else a run needs of the board, which may be edited while a worker solves. The
+  // same plan can be solved again with another temperature field, so each solve gets its own notes.
+  // again: the next solve has the same copper, so the solver keeps this one's mesh for it.
+  const solvePlanned = (j, tempField, again) => CS.step("pdn.solve", {...j, ...(tempField ? {tempField} : {}), ...(again ? {again} : {}), meta: {...j.meta, notes: [...j.meta.notes]}});
+  // Progress of a run by itself: its solves, counted. A larger run passes its own tell(label).
+  const counted = total => { let done = 0; return label => ({progress: {label, done: done++, total}}); };
+  const cutNote = (rails, net) => rails.map(n => n.net).join(", ") + ": part of the return current has no copper path on " + net + " to its supply and is not counted.";
+  const returnNote = (net, message) => "Return net " + net + " not analysed: " + message;
+
+  // One rail: its supply net, its return net and the AC impedance.
+  function planRail(doc, defs, netSetup, setup = {}, opts = {}) {
+    const runOpts = {...opts, variantState: resolveVariants(doc, opts)}, N = normalizeNet(netSetup);
+    const supply = decorate(job(doc, defs, N, setup, "supply", runOpts));
     let ret = null;
     if (N.returnNet) {
-      try { const rj = decorate(job(doc, defs, N, setup, "return", runOpts)); ret = Object.assign(core.solve(rj), {meta: rj.meta}); }
-      catch (e) { supply.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); }
+      try { ret = decorate(job(doc, defs, N, setup, "return", runOpts)); }
+      catch (e) { supply.meta.notes.push(returnNote(N.returnNet, e.message)); }
     }
-    const dcResistance = dcPathResistance(doc, defs, N, supply, N.loads, undefined, runOpts);
-    const ac = opts.includeAC ? analyzeAC(doc, defs, N, setup, {...runOpts, dcResistance}) : null;
-    return {supply, ret, ac, report: report(doc, N, setup, supply, ret, {ac})};
+    return {N, setup, supply, ret, solves: ret ? 2 : 1, ac: opts.includeAC ? planAC(doc, defs, N, setup, runOpts) : null};
+  }
+  function* solveRail(plan, {tempField, tell = counted(plan.solves)} = {}) {
+    const {N, setup} = plan;
+    yield tell(N.net);
+    const supply = yield* solvePlanned(plan.supply, tempField);
+    let ret = null;
+    if (plan.ret) {
+      yield tell(N.returnNet);
+      try { ret = yield* solvePlanned(plan.ret, tempField); }
+      catch (e) { supply.meta.notes.push(returnNote(N.returnNet, e.message)); }
+    }
+    const ac = plan.ac ? plan.ac(supply) : null;
+    return {supply, ret, ac, report: report(N, setup, supply, ret, {ac}), sjPads: plan.supply.pads, rjPads: plan.ret?.pads || null};
+  }
+
+  // The loads of a rail with the regulators it feeds: drawn is regulator -> its input currents, one for each rail fed.
+  function withRegulators(doc, n, drawn, supplyNets) {
+    let loads = n.loads.map(l => ({...l}));
+    const texts = [], amps = list => list.reduce((s, l) => s + loadCurrent(doc, l, supplyNets), 0);
+    for (const [ref, derived] of drawn) {
+      // A regulator listed as a load too is one part that draws one current: the larger of the two. What the list has
+      // above the current worked out stays with the listed loads.
+      const listed = loads.filter(l => l.ref === ref), own = amps(listed), fed = amps(derived);
+      loads = loads.filter(l => l.ref !== ref);
+      if (own > fed) loads.push(...listed.map(l => ({...l, current: l.current * (own - fed) / own})));
+      else if (listed.length && listed.every(l => l.pins.length)) for (const l of derived) l.pins = matchedLoadPins(doc, ref, [...new Set(listed.flatMap(x => x.pins))], supplyNets).pins;
+      if (own > 0) texts.push(ref + " is listed as a load of " + n.net + " and feeds " + derived.map(l => l.derivedFrom).join(", ") + ": it is counted once, at the larger current (" + r4(own) + " A listed, " + r4(fed) + " A worked out).");
+      loads.push(...derived);
+    }
+    return {loads, texts};
+  }
+  // What to say of nets with more than one setup: [{rails, text}].
+  function linkNotes(enabled, parentOf) {
+    const out = [];
+    for (const n of enabled) {
+      const same = enabled.filter(x => x.net === n.net), up = parentOf.get(n.id);
+      if (up && n.upstream.assumed) out.push({rails: [n], text: "No upstream net is chosen for " + n.net + ". Its source " + n.upstream.ref + " also has a pin on " + up.net + ", so " + n.upstream.ref + " is assumed to make " + n.net + " from " + up.net + ", and its input current is counted in " + up.net + "."});
+      if (same.length > 1 && same[0] === n) out.push({rails: same, text: n.net + " has more than one setup: their currents are added in the copper they share, and each drop in " + n.net + " counts the loads of its own setup."});
+      if (up && enabled.some(x => x.net === up.net && x !== up)) out.push({rails: [n, up], text: n.net + " is fed by " + up.net + ", which has more than one setup: its input current is counted in the first, with source " + up.source.ref + "."});
+    }
+    return out;
   }
 
   // Prepare multi-stage system jobs (upstream current propagation, supply jobs, shared-return jobs).
-  // Used by both synchronous analyzeSystem() and asynchronous worker-based analyseSystem() in pdn-view.js.
+  // onFail(rail, error): a rail that cannot be solved is left out and the rest planned without it, so that it adds no
+  // current to the rail that feeds it or to a shared return either (null when none is left). Without onFail the
+  // plan fails.
+  // opts.currents: the plan is for the current in the copper (currentsOf), so each return net also has its flows.
   function prepareSystem(doc, defs, setup, opts = {}) {
     const rawSetup = normalize(setup);
     const variantState = resolveVariants(doc, opts), runOpts = {...opts, variantState};
     const enabled = (opts.autoUpstream ? detectTree(doc, defs, rawSetup, runOpts) : rawSetup.nets).filter(n => n.enabled && n.net);
+    if (!enabled.length && opts.onFail) return null;
     if (!enabled.length) fail("No enabled power rails in PDN setup.");
-    const byNet = new Map(enabled.map(n => [n.net, n]));
-    const stopNets = new Set(enabled.map(n => n.net));
-    const childrenOf = new Map(enabled.map(n => [n.net, []]));
-    for (const n of enabled) if (n.upstream?.net && byNet.has(n.upstream.net) && n.upstream.net !== n.net) childrenOf.get(n.upstream.net).push(n);
+    const stopNets = opts.stopNets || new Set(enabled.map(n => n.net));
+    // All by id: a net may have more than one setup.
+    const childrenOf = new Map(enabled.map(n => [n.id, []])), parentOf = new Map();
+    for (const n of enabled) {
+      const up = n.upstream?.net && n.upstream.net !== n.net && feeder(enabled, n.upstream.net);
+      if (up) { parentOf.set(n.id, up); childrenOf.get(up.id).push(n); }
+    }
     const order = [], visiting = new Set(), visited = new Set();
     const visit = n => {
-      if (visited.has(n.net) || visiting.has(n.net)) return;
-      visiting.add(n.net);
-      for (const ch of childrenOf.get(n.net) || []) visit(ch);
-      visiting.delete(n.net); visited.add(n.net);
+      if (visited.has(n.id) || visiting.has(n.id)) return;
+      visiting.add(n.id);
+      for (const ch of childrenOf.get(n.id)) visit(ch);
+      visiting.delete(n.id); visited.add(n.id);
       order.push(n);
     };
     for (const n of enabled) visit(n);
-    const effectiveLoads = new Map(), stageInfo = new Map(), discByRail = new Map();
+    const effectiveLoads = new Map(), stageInfo = new Map(), discByRail = new Map(), remarks = [];
     for (const n of order) {
       const railStop = new Set(stopNets);
       railStop.delete(n.net);
       const disc = discoverSeries(doc, defs, n, railStop, runOpts);
       discByRail.set(n.id, disc);
       const supplyNets = new Set(disc.nets);
-      const baseLoads = n.loads.map(l => ({...l}));
-      for (const ch of childrenOf.get(n.net) || []) {
-        const chInfo = stageInfo.get(ch.net);
+      const drawn = new Map(); // regulator -> its input currents, one for each rail it feeds
+      for (const ch of childrenOf.get(n.id)) {
+        const chInfo = stageInfo.get(ch.id);
         const iOut = chInfo?.totalCurrent || 0;
         if (!(iOut > 0)) continue;
         const up = ch.upstream;
@@ -1700,54 +1792,108 @@ globalThis.WafflePDN = (() => {
           : (Math.abs(ch.voltage) * iOut) / (Math.max(.05, up.efficiency || .88) * Math.max(.1, Math.abs(n.voltage || 5)));
         const regRef = up.ref || ch.source.ref;
         if (regRef) {
-          // Keep derived regulator input current as its own mode:"total" load entry so manual
-          // per-pin currents and manual GND return currents are never distorted or dropped.
-          baseLoads.push({ref: regRef, pins: [], current: r6(iIn), mode: "total", derivedFrom: ch.net});
+          // Its own load, in total and not per pin.
+          drawn.set(regRef, [...drawn.get(regRef) || [], {ref: regRef, pins: [], current: r6(iIn), mode: "total", derivedFrom: ch.net, rail: ch.id}]);
         }
         chInfo.inputCurrent = r6(iIn);
         chInfo.regReturnCurrent = r6(iOut - iIn); // KCL at regulator GND pin
       }
+      const {loads: baseLoads, texts} = withRegulators(doc, n, drawn, supplyNets);
+      remarks.push(...texts.map(text => ({rails: [n], text})));
       const totalI = baseLoads.reduce((s, l) => s + loadCurrent(doc, l, supplyNets), 0);
       effectiveLoads.set(n.id, baseLoads);
-      stageInfo.set(n.net, {net: n.net, voltage: n.voltage, upstream: n.upstream?.net || null, regulator: n.upstream?.ref || null, topology: n.upstream?.topology || null, efficiency: n.upstream?.efficiency || null, totalCurrent: r6(totalI), inputCurrent: null, regReturnCurrent: 0});
+      stageInfo.set(n.id, {net: n.net, voltage: n.voltage, upstream: n.upstream?.net || null, regulator: n.upstream?.ref || null, topology: n.upstream?.topology || null, efficiency: n.upstream?.efficiency || null, totalCurrent: r6(totalI), inputCurrent: null, regReturnCurrent: 0});
     }
     const railsOrder = [...order].reverse();
     const supplyJobs = new Map();
     for (const n of railsOrder) {
       const loads = effectiveLoads.get(n.id), disc = discByRail.get(n.id);
-      const sj = decorate(job(doc, defs, n, rawSetup, "supply", {...runOpts, stopNets, loads}));
-      supplyJobs.set(n.id, {setup: n, job: sj, loads, disc});
+      let sj;
+      try {
+        sj = decorate(job(doc, defs, n, rawSetup, "supply", {...runOpts, stopNets, loads}));
+        if (opts.onFail && !sj.terms.some(t => t.kind === "source")) fail("No source pin carries copper of this net."); // as the solver would, but later
+      } catch (e) {
+        if (!opts.onFail) throw e;
+        opts.onFail(n, e);
+        return prepareSystem(doc, defs, {...rawSetup, nets: rawSetup.nets.filter(x => x.id !== n.id)}, {...opts, stopNets});
+      }
+      supplyJobs.set(n.id, {setup: n, job: sj, loads, disc, ac: opts.includeAC ? planAC(doc, defs, n, rawSetup, {...runOpts, stopNets, loads}) : null});
     }
+    remarks.push(...linkNotes(enabled, parentOf));
+    for (const {rails, text} of remarks) for (const n of rails) supplyJobs.get(n.id).job.meta.notes.push(text);
     const byRet = new Map();
     for (const n of railsOrder) {
       if (!n.returnNet) continue;
       if (!byRet.has(n.returnNet)) byRet.set(n.returnNet, []);
       byRet.get(n.returnNet).push(n);
     }
-    const returnJobs = [];
+    const returnJobs = [], notes = remarks.map(r => r.text);
     for (const [rNet, list] of byRet) {
+      const entry = n => ({
+        setup: n,
+        loads: effectiveLoads.get(n.id),
+        supplyNets: new Set(discByRail.get(n.id).nets),
+        isRoot: !list.includes(parentOf.get(n.id)),
+        regReturnCurrent: stageInfo.get(n.id).regReturnCurrent
+      });
       try {
         let rj;
         if (list.length === 1) {
           const n = list[0];
           rj = decorate(job(doc, defs, n, rawSetup, "return", {...runOpts, stopNets, loads: effectiveLoads.get(n.id)}));
         } else {
-          const groupNets = new Set(list.map(x => x.net));
-          const entries = list.map(n => ({
-            setup: n,
-            loads: effectiveLoads.get(n.id),
-            supplyNets: new Set(discByRail.get(n.id).nets),
-            isRoot: !n.upstream?.net || !groupNets.has(n.upstream.net),
-            regReturnCurrent: stageInfo.get(n.net)?.regReturnCurrent || 0
-          }));
-          rj = decorate(jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets}));
+          rj = decorate(jobSharedReturn(doc, defs, rNet, list.map(entry), rawSetup, {...runOpts, stopNets}));
         }
-        returnJobs.push({rNet, rails: list, job: rj, error: null});
+        returnJobs.push({rNet, rails: list, job: rj, error: null, ...(opts.currents ? {flows: planFlows(rNet, list, rj, entry)} : {})});
       } catch (e) {
         returnJobs.push({rNet, rails: list, job: null, error: e.message});
       }
     }
-    return {rawSetup, runOpts, stopNets, railsOrder, effectiveLoads, stageInfo, supplyJobs, returnJobs};
+    if (opts.currents) for (const {setup: n, disc} of supplyJobs.values()) for (const {rNet} of returnJobs) if (disc.nets.length > 1 && disc.nets.includes(rNet)) {
+      notes.push(rNet + " is a supply of " + n.net + " through series parts and a return net too: the two currents in it are not added.");
+    }
+    if (opts.currents) {
+      const carried = new Map();
+      for (const {setup: n, job: j} of supplyJobs.values()) for (const net of j.meta.nets) {
+        const first = carried.get(net);
+        if (!first) carried.set(net, {n, key: copperKey(j)});
+        else if (first.key !== copperKey(j)) notes.push(net + " is reached by " + first.n.net + " and by " + n.net + " through different series parts: the two currents in it are not added.");
+      }
+    }
+    // The solves whose signed sum is the current in a return net with all rails on: one for each supply, with the
+    // return of all that it feeds. [{rails, job, sign}]. One supply is the return job as it is.
+    function planFlows(rNet, list, whole, entry) {
+      const bySupply = new Map(), sign = n => n.voltage < 0 ? -1 : 1, onNet = ref => whole.terms.some(t => t.kind === "source" && t.ref === ref);
+      for (const n of list) {
+        let root = n;
+        const seen = new Set();
+        while (!entry(root).isRoot && !seen.has(root)) { seen.add(root); root = parentOf.get(root.id); }
+        const ref = root.source.ref;
+        if (!bySupply.has(ref)) bySupply.set(ref, {root, rails: []});
+        bySupply.get(ref).rails.push(n);
+      }
+      const supplies = [...bySupply.values()], others = supplies.filter(s => onNet(s.root.source.ref));
+      return supplies.map(({root, rails}) => {
+        const mixed = rails.some(n => sign(n) !== sign(rails[0])), own = onNet(root.source.ref);
+        if (supplies.length === 1 && !mixed) return {rails, job: whole, sign: sign(rails[0])};
+        const entries = rails.map(entry);
+        if (mixed) for (const e of entries) {
+          const st = stageInfo.get(e.setup.id), up = parentOf.get(e.setup.id);
+          e.sign = sign(e.setup);
+          if (up) e.regReturnCurrent = r6(e.sign * (st.totalCurrent || 0) - sign(up) * (st.inputCurrent || 0));
+        }
+        // Nothing says which supply takes a return whose own supply has no pin on the net.
+        if (!own) {
+          const to = [...new Set(others.map(s => s.root.source.ref))].sort(natural).join(", ");
+          entries.push(...others.map(s => ({setup: s.root, loads: [], isRoot: true})));
+          notes.push(rails.map(n => n.net).join(", ") + ": " + root.source.ref + " has no pin on " + rNet + ", so the return current is assumed to go to " + to + ".");
+        }
+        const job1 = own && rails.length === 1 ? job(doc, defs, rails[0], rawSetup, "return", {...runOpts, stopNets, loads: effectiveLoads.get(rails[0].id)})
+          : jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets});
+        return {rails, job: decorate(job1), sign: mixed ? 1 : sign(rails[0])};
+      });
+    }
+    return {rawSetup, railsOrder, stageInfo, supplyJobs, returnJobs, notes, solves: supplyJobs.size + returnJobs.filter(r => r.job).length};
   }
 
   function trackSharedViolation(seen, rep, v) {
@@ -1758,14 +1904,103 @@ globalThis.WafflePDN = (() => {
     return false;
   }
 
-  function finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts = {}) {
+  // Solves with the same key are of the same copper and series parts, so their currents can be added.
+  const copperKey = job => [...job.meta.nets || [job.meta.net], ...(job.series || []).map(s => [s.ref, s.padA, s.padB, s.r].join("\u0002"))].join("\u0001");
+  // The current in the copper with all rails of a plan on (opts.currents), for every reader of it: the current capacity
+  // check and the temperature maps. The copper is a linear network, so the current in a net is the signed sum of a solve
+  // for each supply, in which its return goes to that supply alone. (The return job of solveSystem holds the return
+  // points of all supplies at 0 V, which is what the drops are measured from; there one supply can take another's current.)
+  // jobs: the solves needed. add(job, result, notes) gives a net's field once its last solve is in, else null; the result
+  // null says that the job failed, for the reason given, and its net has no field. The field of a single solve is its result; of more, the
+  // parts of a result that say where current flows and what it heats: meta, layers, chain, pads and series.
+  // left: the return nets whose current is not in any field, [{net, reason}], from the plan and from the solves.
+  function currentsOf(plan) {
+    const nets = new Map(), of = new Map(), left = (plan?.returnJobs || []).filter(r => r.error).map(r => ({net: r.rNet, reason: r.error}));
+    const join = (job, sign, rails) => {
+      const key = copperKey(job), net = nets.get(key) || {open: 0, sum: null, lost: false};
+      net.open++; nets.set(key, net); of.set(job, {net, sign, rails});
+    };
+    for (const s of plan?.supplyJobs.values() || []) join(s.job, s.setup.voltage < 0 ? -1 : 1, [s.setup]);
+    for (const r of plan?.returnJobs || []) for (const f of r.flows || []) join(f.job, f.sign, f.rails);
+    const add = (job, res, notes, reason) => {
+      const {net, sign, rails} = of.get(job), single = !net.sum && net.open === 1;
+      net.open--;
+      if (!res && !net.lost) { net.lost = true; if (job.meta.which === "return") left.push({net: job.meta.net, reason}); }
+      if (net.lost) { net.sum = null; return null; }
+      if (job.meta.which === "return" && res.unreached.length) notes?.push(cutNote(rails, job.meta.net));
+      if (single) return res;
+      net.sum = addSolve(net.sum, res, sign);
+      return net.open ? null : finishSum(net.sum);
+    };
+    return {jobs: [...of.keys()], add, left, notes: plan?.notes || []};
+  }
+  // Copper that a solve's supply does not reach has no potential in it (NaN) and none of its current.
+  function plus(a, b, sign) { for (let k = 0; k < a.length; k++) { const v = b[k]; if (v === v) a[k] = a[k] === a[k] ? a[k] + sign * v : sign * v; } }
+  function addSolve(sum, res, sign) {
+    const nan = n => new Float32Array(n).fill(NaN), {chain} = res;
+    sum ||= {meta: res.meta, series: (res.series || []).map(s => ({...s, current: 0})),
+      layers: res.layers.map(l => ({key: l.key, grid: l.grid && {...l.grid, u: null, j: null, jx: new Float32Array(l.grid.jx.length), jy: new Float32Array(l.grid.jy.length)}})),
+      chain: {n: chain.n, layer: chain.layer, track: chain.track, geo: chain.geo, i: nan(chain.n), ua: nan(chain.n), ub: nan(chain.n)},
+      pads: res.pads.map(p => ({u: p.u.map(() => NaN), i: 0, sections: p.sections.map(s => ({from: s.from, to: s.to, i: NaN, ohms: 0}))}))};
+    sum.layers.forEach(({grid}, l) => { if (grid) { plus(grid.jx, res.layers[l].grid.jx, sign); plus(grid.jy, res.layers[l].grid.jy, sign); } });
+    for (const k of ["i", "ua", "ub"]) plus(sum.chain[k], chain[k], sign);
+    sum.series.forEach((s, k) => { s.current += sign * (res.series[k].current || 0); });
+    sum.pads.forEach((p, k) => {
+      const from = res.pads[k];
+      plus(p.u, from.u, sign);
+      p.sections.forEach((s, q) => { const {i, power} = from.sections[q]; if (i) s.ohms ||= power / (i * i); if (i === i) s.i = (s.i === s.i ? s.i : 0) + sign * i; });
+    });
+    return sum;
+  }
+  function finishSum(sum) {
+    for (const {grid} of sum.layers) if (grid) grid.j = grid.jx.map((x, c) => Math.hypot(x, grid.jy[c]));
+    for (const s of sum.series) { s.drop = s.current * s.r; s.power = s.current * s.drop; }
+    for (const p of sum.pads) {
+      for (const s of p.sections) { s.power = s.i === s.i ? s.i * s.i * s.ohms : 0; if (Math.abs(s.i) > Math.abs(p.i)) p.i = s.i; }
+    }
+    return sum;
+  }
+  // The fields of a plan, solved. With drops, the rails' reports as solveSystem gives them too.
+  function* solveCurrents(plan, {tempField, tell, drops}) {
+    const sum = currentsOf(plan), fields = [], notes = [...sum.notes], wanted = new Set(sum.jobs), got = new Map();
+    // The solves of one net follow each other: they differ in where current enters and leaves, not in the copper.
+    const jobs = [...drops ? new Set([...plan.supplyJobs.values()].map(s => s.job).concat(plan.returnJobs.flatMap(r => [...(r.flows || []).map(f => f.job), ...(r.job ? [r.job] : [])]))) : sum.jobs];
+    for (const [k, j] of jobs.entries()) {
+      yield tell(j.meta.net);
+      let res = null, error = null;
+      try { res = yield* solvePlanned(j, tempField, k + 1 < jobs.length && copperKey(jobs[k + 1]) === copperKey(j)); }
+      catch (e) { if (j.meta.which === "supply") throw e; error = e.message; } // the others' currents include this supply's
+      if (drops) got.set(j, res ? {res} : {error});
+      const field = wanted.has(j) ? sum.add(j, res, notes, error) : null;
+      if (field) fields.push(field);
+    }
+    const reports = drops ? finalizeSystem(plan, new Map([...plan.supplyJobs].map(([id, s]) => [id, got.get(s.job).res])), new Map(plan.returnJobs.map(r => [r.rNet, got.get(r.job)]))).rails.map(r => r.report) : [];
+    return {fields, reports, notes: [...notes, ...sum.left.map(x => returnNote(x.net, x.reason))], left: sum.left};
+  }
+
+  // All rails of a plan. A supply the solver refuses ends the run: the others' currents include its own.
+  function* solveSystem(plan, {tempField, tell = counted(plan.solves)} = {}) {
+    const supplies = new Map(), returns = new Map();
+    for (const [id, s] of plan.supplyJobs) {
+      yield tell(s.setup.net);
+      supplies.set(id, yield* solvePlanned(s.job, tempField));
+    }
+    for (const {rNet, job: j} of plan.returnJobs) {
+      if (!j) continue;
+      yield tell(rNet);
+      try { returns.set(rNet, {res: yield* solvePlanned(j, tempField)}); }
+      catch (e) { returns.set(rNet, {error: e.message}); }
+    }
+    return finalizeSystem(plan, supplies, returns);
+  }
+  function finalizeSystem(plan, suppliesRes, returnsRes) {
     const returns = new Map(), sharedGrounds = [];
     for (const rItem of plan.returnJobs) {
       const resEntry = returnsRes.get(rItem.rNet);
       const err = rItem.error || resEntry?.error;
       const rRes = resEntry?.res || null;
       if (err || !rRes) {
-        for (const n of rItem.rails) suppliesRes.get(n.id)?.meta?.notes?.push("Return net " + rItem.rNet + " not analysed: " + (err || "Cancelled."));
+        for (const n of rItem.rails) suppliesRes.get(n.id).meta.notes.push(returnNote(rItem.rNet, err));
         continue;
       }
       returns.set(rItem.rNet, {job: rItem.job, res: rRes, rails: rItem.rails.map(x => x.net)});
@@ -1774,16 +2009,11 @@ globalThis.WafflePDN = (() => {
     }
     const railResults = [], allViolations = [], seenRetViol = new Set();
     let totalSupplyPower = 0, totalSeriesPower = 0;
-    const acOpts = {...(plan.runOpts || {}), ...opts};
     for (const n of plan.railsOrder) {
-      const sObj = plan.supplyJobs.get(n.id), sRes = suppliesRes.get(n.id), rObj = n.returnNet ? returns.get(n.returnNet) : null;
-      const dcResistance = dcPathResistance(doc, defs, n, sRes, sObj.loads, plan.stopNets, acOpts);
-      let ac = null;
-      if (acOpts.includeAC) {
-        try { ac = analyzeAC(doc, defs, n, plan.rawSetup, {...acOpts, stopNets: plan.stopNets, loads: sObj.loads, dcResistance}); }
-        catch (e) { sRes.meta?.notes?.push("AC analysis not completed: " + e.message); }
-      }
-      const rep = report(doc, n, plan.rawSetup, sRes, rObj?.res || null, {loads: sObj.loads, ac});
+      const sObj = plan.supplyJobs.get(n.id), sRes = suppliesRes.get(n.id);
+      const rObj = n.returnNet ? returns.get(n.returnNet) : null;
+      const ac = sObj.ac ? sObj.ac(sRes) : null;
+      const rep = report(n, plan.rawSetup, sRes, rObj?.res || null, {loads: sObj.loads, ac});
       totalSupplyPower += (rep.power.supply || 0);
       totalSeriesPower += (rep.power.series || 0);
       for (const v of rep.violations) {
@@ -1794,7 +2024,7 @@ globalThis.WafflePDN = (() => {
     const totalRetPower = sharedGrounds.reduce((s, g) => s + (g.powerW || 0), 0);
     return {
       rails: railResults,
-      stages: plan.railsOrder.map(n => plan.stageInfo.get(n.net)),
+      stages: plan.railsOrder.map(n => plan.stageInfo.get(n.id)),
       sharedGrounds,
       returns,
       power: {supply: r6(totalSupplyPower), series: r6(totalSeriesPower), ret: r6(totalRetPower), total: r6(totalSupplyPower + totalSeriesPower + totalRetPower)},
@@ -1802,20 +2032,14 @@ globalThis.WafflePDN = (() => {
     };
   }
 
-  // Multi-stage PDN analysis across ALL enabled rails in setup.nets (synchronous).
-  function analyzeSystem(doc, defs, setup, opts = {}) {
-    const plan = prepareSystem(doc, defs, setup, opts);
-    const suppliesRes = new Map(), returnsRes = new Map();
-    for (const [id, sObj] of plan.supplyJobs) {
-      suppliesRes.set(id, Object.assign(core.solve(sObj.job), {meta: sObj.job.meta}));
-    }
-    for (const rItem of plan.returnJobs) {
-      if (!rItem.job) { returnsRes.set(rItem.rNet, {error: rItem.error}); continue; }
-      try { returnsRes.set(rItem.rNet, {res: Object.assign(core.solve(rItem.job), {meta: rItem.job.meta})}); }
-      catch (e) { returnsRes.set(rItem.rNet, {error: e.message}); }
-    }
-    return finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts);
-  }
+  // The solver and the runs, for a page's workers (WaffleJobHost) and for here and now (MCP, tests).
+  const J = globalThis.WaffleJobs;
+  J.work({id: "pdn.solve", owner: "pdn", compute: core.compute});
+  J.kind({id: "pdn.rail", owner: "pdn", name: "analysis", record: "analysis", worker, run: function* ({doc, defs, net, setup, opts}) { return yield* solveRail(planRail(doc, defs, net, setup, opts)); }});
+  // Multi-stage analysis across all enabled rails of the setup: upstream currents and shared grounds.
+  J.kind({id: "pdn.system", owner: "pdn", name: "analysis", record: "analysis", worker, run: function* ({doc, defs, setup, opts}) { return yield* solveSystem(prepareSystem(doc, defs, setup, opts)); }});
+  const analyze = (doc, defs, net, setup, opts) => J.runNow("pdn.rail", {doc, defs, net, setup, opts});
+  const analyzeSystem = (doc, defs, setup, opts) => J.runNow("pdn.system", {doc, defs, setup, opts});
 
   // ---------------------------------------------------------------- MCP pdn_analyze
   function headless(a, host) {
@@ -1890,7 +2114,7 @@ globalThis.WafflePDN = (() => {
   const RAMP = [[68, 1, 84], [72, 36, 117], [65, 68, 135], [53, 95, 141], [42, 120, 142], [33, 145, 140], [34, 168, 132], [68, 191, 112], [122, 209, 81], [189, 223, 38], [253, 231, 37]];
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
-  return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, prepareSystem, finalizeSystem, analyzeSystem, analyzeAC, dcPathResistance, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
-    coreFactory: CS.coreFactory, serve: CS.serve, runSolver: CS.runSolver});
+  return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, uniqueIds, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, prepareSystem, returnNote, cutNote, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    worker, coreFactory: WafflePDNCore});
 })();

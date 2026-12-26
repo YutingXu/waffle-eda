@@ -35,6 +35,8 @@ globalThis.WafflePDNView = (() => {
   const fmtJ = v => v == null || !Number.isFinite(v) ? "—" : (v < 10 ? v.toFixed(2) : v.toFixed(1)) + " A/mm²";
   const board = () => { const d = H?.doc?.(); return d?.kind === "pcb" ? d : null; };
   const netSetup = () => setup?.nets[cur] || null;
+  // The result of the rail shown. Setup ids repeat from board to board, so it must be this board's.
+  const resultShown = () => { const res = results.get(netSetup()?.id); return res?.docId === docId ? res : null; };
 
   // ---------------------------------------------------------------- data
   function load(doc) {
@@ -111,7 +113,7 @@ globalThis.WafflePDNView = (() => {
         ui = {tDoc, tWin, strip, headBadge, status, setupBox, resultBox, run, runAll, msgs, readout: null, canvas: null};
         paintSetup(); paintResults();
         (tWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
-        if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
+        if (resultShown()) say("Showing last result for " + netSetup().net + ".");
         else say("Check setup, then click Analyse.");
 
         const content = tDoc().createDocumentFragment();
@@ -133,8 +135,7 @@ globalThis.WafflePDNView = (() => {
         (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
       },
       onClose() {
-        stamp++;
-        job?.cancel(); job = null;
+        const running = job; job = null; running?.cancel();
         save();
         isOpen = false;
         ui = null;
@@ -160,7 +161,7 @@ globalThis.WafflePDNView = (() => {
   const quiet = (text, run, title) => WaffleUIKit.button(text, {variant: "quiet", size: "sm", run, title});
   function updateHeadSummary() {
     if (!ui) return;
-    const N = netSetup(), res = N && results.get(N.id);
+    const res = resultShown();
     if (!res) { ui.headBadge.textContent = "Ready"; delete ui.headBadge.dataset.tone; return; }
     const v = res.report.violations.length;
     ui.headBadge.textContent = v ? v + " finding" + (v === 1 ? "" : "s") : "Within limits";
@@ -180,7 +181,7 @@ globalThis.WafflePDNView = (() => {
     pick.onchange = () => { cur = +pick.value; paintSetup(); paintResults(); H.invalidate(); };
     const add = quiet("Add net", () => {
       const used = new Set(S.nets.map(n => n.net)), next = nets.find(n => P().isSupply(n) && !used.has(n)) || nets.find(n => !P().isGround(n) && !used.has(n)) || nets[0];
-      S.nets.push(P().guess(doc, defs, next, {project: H.project()})); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
+      S.nets.push(P().guess(doc, defs, next, {project: H.project()})); P().uniqueIds(S.nets); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
     }, "Add a setup for another power net");
     const del = quiet("Remove", () => {
       if (S.nets.length <= 1) return;
@@ -323,7 +324,7 @@ globalThis.WafflePDNView = (() => {
     }
     const g = canvas.getContext("2d");
     if (!g) return;
-    const N = netSetup(), res = N && results.get(N.id), defs = H.defs();
+    const N = netSetup(), res = resultShown(), defs = H.defs();
     g.save();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = "#15191f";
@@ -449,10 +450,6 @@ globalThis.WafflePDNView = (() => {
   }
 
   // ---------------------------------------------------------------- analysis
-  const PHASE = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Computing currents"};
-  const makeProgress = (my, label) => v => {
-    if (my === stamp) say(label + ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…");
-  };
   const setRunBusy = busy => { if (!ui) return; ui.run.disabled = busy; if (ui.runAll) ui.runAll.disabled = busy; };
   function finishSolve(statusText, hasViolations) {
     images.clear(); vectorCache.clear();
@@ -461,95 +458,49 @@ globalThis.WafflePDNView = (() => {
     updateHeadSummary();
     paintResults(); H.invalidate();
   }
-  async function analyse() {
-    const doc = board(), N = netSetup();
-    if (!doc || !N) return;
-    if (job) { job.cancel(); job = null; }
+  // Solves in a worker (WaffleJobHost). The answer is of the board as it is now, whatever is edited meanwhile.
+  // done(value, common) stores what it brought, with the fields common to every result, and returns the message.
+  async function solve(kind, input, done) {
     save(true);
-    const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp, runOpts = {project: H.project()};
-    let sj, rj = null;
-    try { sj = P().job(doc, defs, N, S, "supply", runOpts); } catch (e) { say(e.message, "error"); return; }
-    if (N.returnNet) { try { rj = P().job(doc, defs, N, S, "return", runOpts); } catch (e) { sj.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); } }
+    const doc = board(), t0 = now(), handle = WaffleJobHost.run(kind, {doc, defs: H.defs(), setup: P().normalize(setup), ...input}, {key: "pdn", revision: H.revision()});
+    job = handle;
+    const ofBoard = () => doc.id === docId ? "" : doc.name + ": "; // the user may have gone to another board meanwhile
+    const from = ui && [ui.run, ui.runAll].find(b => b === activeDoc().activeElement);
+    const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, from);
     setRunBusy(true);
     try {
-      job = P().run(sj, {onProgress: makeProgress(my, N.net)});
-      const supply = await job.promise;
-      let ret = null;
-      if (rj && my === stamp) { job = P().run(rj, {onProgress: makeProgress(my, N.returnNet)}); try { ret = await job.promise; } catch (e) { if (my !== stamp) return; supply.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); } }
-      job = null;
-      if (my !== stamp) return;
-      const dcResistance = P().dcPathResistance(doc, defs, N, supply, N.loads, undefined, runOpts);
-      const ac = (() => {
-        try { return P().analyzeAC(doc, defs, N, S, {...runOpts, dcResistance}); }
-        catch (e) { supply.meta.notes.push("AC analysis not completed: " + e.message); return null; }
-      })();
-      const report = P().report(doc, N, S, supply, ret, {ac});
-      results.set(N.id, {railId: N.id, report, supply, ret, ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: sj.pads, rjPads: rj?.pads || null, loadsKey: JSON.stringify(P().normalizeNet(N).loads)});
-      const v = report.violations.length, st = supply.stats;
-      finishSolve(N.net + " solved in " + Math.round(now() - t0) + " ms · " + st.unknowns.toLocaleString() + " unknowns · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
+      const {value, revision} = await handle.done;
+      const {text, findings: v} = done(value, {docId: doc.id, revision, stamp: ++stamp, ms: now() - t0});
+      finishSolve(ofBoard() + text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
     } catch (e) {
-      job = null;
-      if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (my === stamp) setRunBusy(false); }
+      if (job === handle) say(e.cancelled ? "Analysis cancelled." : ofBoard() + e.message, e.cancelled ? "" : "error");
+    } finally { if (job === handle) { job = null; setRunBusy(false); back?.(from); } }
+  }
+  async function analyse() {
+    const N = netSetup();
+    if (!board() || !N) return;
+    await solve("pdn.rail", {net: N, opts: {includeAC: true, project: H.project()}}, ({supply, ret, ac, report, sjPads, rjPads}, common) => {
+      results.set(N.id, {railId: N.id, report, supply, ret, ac, ...common, sjPads, rjPads});
+      return {text: N.net + " solved in " + Math.round(common.ms) + " ms · " + supply.stats.unknowns.toLocaleString() + " unknowns", findings: report.violations.length};
+    });
   }
   async function analyseSystem() {
-    const doc = board();
-    if (!doc || !setup) return;
-    if (job) { job.cancel(); job = null; }
-    save(true);
-    const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
-    const opts = {includeAC: true, autoUpstream: true, project: H.project()};
-    let plan;
-    try { plan = P().prepareSystem(doc, defs, S, opts); } catch (e) { say(e.message, "error"); return; }
-    setRunBusy(true);
-    say("Solving multi-stage PDN across " + plan.railsOrder.length + " rail" + (plan.railsOrder.length === 1 ? "" : "s") + "…");
-    try {
-      const suppliesRes = new Map(), returnsRes = new Map();
-      for (const [id, sObj] of plan.supplyJobs) {
-        if (my !== stamp) return;
-        say(sObj.setup.net + ": starting…");
-        job = P().run(sObj.job, {onProgress: makeProgress(my, sObj.setup.net)});
-        const sup = await job.promise;
-        if (my !== stamp) return;
-        suppliesRes.set(id, sup);
-      }
-      for (const rItem of plan.returnJobs) {
-        if (my !== stamp) return;
-        if (!rItem.job) { returnsRes.set(rItem.rNet, {error: rItem.error}); continue; }
-        say(rItem.rNet + ": starting…");
-        job = P().run(rItem.job, {onProgress: makeProgress(my, rItem.rNet)});
-        try {
-          const rRes = await job.promise;
-          if (my !== stamp) return;
-          returnsRes.set(rItem.rNet, {res: rRes});
-        } catch (e) {
-          if (my !== stamp || e.message === "Cancelled.") return;
-          returnsRes.set(rItem.rNet, {error: e.message});
-        }
-      }
-      job = null;
-      if (my !== stamp) return;
-      const sys = P().finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts);
-      for (const rr of sys.rails) {
-        results.set(rr.id, {railId: rr.id, report: rr.report, supply: rr.supply, ret: rr.ret, ac: rr.ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: rr.sjPads, rjPads: rr.rjPads, system: sys, loadsKey: JSON.stringify(P().normalizeNet(rr.setup).loads)});
-      }
-      const v = sys.violations.length;
-      const gndNote = sys.sharedGrounds.some(g => g.shared) ? " · shared GND solved" : "";
-      finishSolve(sys.rails.length + " rail" + (sys.rails.length === 1 ? "" : "s") + " solved in " + Math.round(now() - t0) + " ms" + gndNote + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
-    } catch (e) {
-      job = null;
-      if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (my === stamp) setRunBusy(false); }
+    if (!board() || !setup) return;
+    await solve("pdn.system", {opts: {includeAC: true, autoUpstream: true, project: H.project()}}, (sys, common) => {
+      for (const rr of sys.rails) results.set(rr.id, {railId: rr.id, report: rr.report, supply: rr.supply, ret: rr.ret, ac: rr.ac, ...common, sjPads: rr.sjPads, rjPads: rr.rjPads});
+      return {text: sys.rails.length + " rail" + (sys.rails.length === 1 ? "" : "s") + " solved in " + Math.round(common.ms) + " ms" + (sys.sharedGrounds.some(g => g.shared) ? " · shared GND solved" : ""), findings: sys.violations.length};
+    });
   }
   function toMessages(showPanel) {
     const M = globalThis.WaffleMessages;
     if (!M) { if (showPanel) H.info("Messages are not available."); return; }
     const all = [], seenRetViol = new Set();
-    const name = H.project().documents.find(x => x.id === docId)?.name || "";
-    for (const [, res] of results) {
+    for (const res of results.values()) {
+      const doc = H.project().documents.find(x => x.id === res.docId), name = doc?.name || "";
+      if (!doc) continue;
       for (const v of res.report.violations) {
         if (P().trackSharedViolation(seenRetViol, res.report, v)) continue;
-        const part = v.ref ? board()?.items.find(i => i.kind === "part" && i.ref === v.ref) : null;
+        const part = v.ref ? doc.items.find(i => i.kind === "part" && i.ref === v.ref) : null;
         all.push({class: v.severity, source: "PDN", text: v.title + ": " + v.detail, document: name, documentId: res.docId, objectId: v.id || part?.id || null, point: v.at || null});
       }
       const rp = res.report;
@@ -567,7 +518,7 @@ globalThis.WafflePDNView = (() => {
     const activeGroup = activeDoc().activeElement?.closest(".pdn-seg, .pdn-tabs");
     const focusGroup = box.contains(activeGroup) ? activeGroup.classList.contains("pdn-tabs") ? "tab" : "radio" : null;
     box.replaceChildren();
-    const N = netSetup(), res = N && results.get(N.id);
+    const N = netSetup(), res = resultShown();
     if (ui.msgs) ui.msgs.disabled = !results.size;
     updateHeadSummary();
 
@@ -650,7 +601,7 @@ globalThis.WafflePDNView = (() => {
     }
 
     const R = res.report;
-    ui.readout = el("p", "Hover over the board canvas for live voltage and density readings.", "pdn-readout", {"aria-live": "off"});
+    ui.readout = el("p", (res.revision !== H.revision() ? "Board changed since the analysis; analyse again · " : "") + "Hover over the board canvas for live voltage and density readings.", "pdn-readout", {"aria-live": "off"});
     box.append(ui.readout);
 
     const tabs = el("div", null, "pdn-tabs ui-tabs pdn-res-tabs", {role: "tablist", "aria-label": "Analysis results", "data-strip": ""});
@@ -758,7 +709,7 @@ globalThis.WafflePDNView = (() => {
     return c;
   }
   function current() {
-    const doc = board(), N = netSetup(), res = N && results.get(N.id);
+    const doc = board(), res = resultShown();
     return doc && res && res.docId === doc.id ? res : null;
   }
   // Draw current-density flow vectors on a solved layer (canvas overlay & preview map).
@@ -955,5 +906,5 @@ globalThis.WafflePDNView = (() => {
     });
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
-  return Object.freeze({open: () => open(H), install, analyse, state: () => ({open: isOpen, setup, cur, view: {...view}, result: results.get(netSetup()?.id)?.report || null}), _results: results});
+  return Object.freeze({open: () => open(H), install, analyse, state: () => ({open: isOpen, setup, cur, view: {...view}, result: resultShown()?.report || null})});
 })();

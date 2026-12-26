@@ -144,7 +144,7 @@ globalThis.WafflePanelUI = (() => {
     else if(hit.kind==="tab"){state.tab={key:hit.tab.key,t:hit.tab.t};state.sel=null;}
     refreshInspector(); syncDialog(); H.redraw();
   }
-  function inputAt(point,scale) {
+  function at(point,scale,e) {
     const doc=liveDoc(),G=doc&&layoutOf(doc);
     if(!G)return null;
     let hit;
@@ -161,7 +161,7 @@ globalThis.WafflePanelUI = (() => {
     const box=hit.inst?.box||hit.tab?.rect||[...hit.at,...hit.at];
     const label={cell:"Board cell",tab:"Board tab",gapx:"Column spacing",gapy:"Row spacing",rail:"Panel rail"}[hit.kind];
     // Spacing and rail handles are always-on grips: a finger drags them like a grip of a selection.
-    return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab",pick:()=>pick(hit)};
+    return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab"&&!e?.ctrlKey&&!e?.metaKey,pick:()=>pick(hit)};
   }
 
   // Tab fractions along one edge: the dragged set, or the even spacing perEdge gives.
@@ -232,7 +232,7 @@ globalThis.WafflePanelUI = (() => {
   }
   function clearHover() { if (!state.hover) return; state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); }
   function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.clearCursor?.("panel-ui-drag"); H.redraw(); }
-  const held = {name: "panel edit", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => docById(state.drag.doc)?.panel); }, press, move: dragTo, drop: endDrag, cancel() { cancel(); return H.info("Panel edit cancelled."); }, // editor.js liveTools
+  const held = {name: "panel edit", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => docById(state.drag.doc)?.panel); }, press, move: dragTo, drop: endDrag, double, at, cancel() { cancel(); return H.info("Panel edit cancelled."); }, // editor.js liveTools
     get commands() { return !liveDoc() ? null : !state.drag && state.tab ? {delete: () => removeTab(liveDoc(), state.tab)} : null; }};
   function onMove(e) {
     if (!H || !liveDoc() || state.drag || e.buttons) return;
@@ -243,15 +243,14 @@ globalThis.WafflePanelUI = (() => {
     H.setCursor?.("panel-ui", cursorFor(hit));
     if (!sameHit(hit, state.hover)) { state.hover = hit; H.redraw(); }
   }
-  function onDbl(e) {
-    if (!H || !liveDoc() || e.target !== H.canvas?.()) return;
-    const doc = liveDoc(), G = layoutOf(doc), {p, tol} = world(e), hit = G && hitAt(G, p, tol);
-    if (hit?.kind !== "tab") return;
-    e.preventDefault(); e.stopPropagation();
+  function double(p) {
+    const doc = liveDoc(), G = doc && layoutOf(doc), hit = G && hitAt(G, p, reach());
+    if (hit?.kind !== "tab") return false;
     const key = hit.tab.key;
-    if (!PN().normalize(doc.panel).tabs.manual?.[key]) { H.info?.("This edge already uses automatic tabs."); return; }
+    if (!PN().normalize(doc.panel).tabs.manual?.[key]) { H.info?.("This edge already uses automatic tabs."); return true; }
     commit(doc.id, next => { delete next.tabs.manual[key]; if (!Object.keys(next.tabs.manual).length) delete next.tabs.manual; }, "Tabs on that edge are automatic again.");
     syncDialog();
+    return true;
   }
   function removeTab(doc, tab) {
     const P = PN().normalize(doc.panel), list = fractions(P, tab.key);
@@ -759,10 +758,9 @@ globalThis.WafflePanelUI = (() => {
     host.on?.("document", resetPanel);
     host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
     document.addEventListener("pointermove", onMove, true);
-    document.addEventListener("dblclick", onDbl, true);
     if (liveDoc()) host.redraw?.();
   }
   if (typeof document !== "undefined" && document.createElement) globalThis.WaffleNavCommon?.ready?.(attach);
 
-  return Object.freeze({open, inspect, preview, handles, hitAt, inputAt, state});
+  return Object.freeze({open, inspect, preview, handles, hitAt, state});
 })();

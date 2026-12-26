@@ -3813,20 +3813,29 @@ globalThis.WafflePolygonPour=(()=>{
   function ruleReach(doc,rules,options={}){
     let minimum=0;
     for(const p of polygonRows(doc))if(p.clearanceMode==="minimum"&&p.clearance>minimum)minimum=p.clearance;
-    let gap=Math.max(.2,rules?.defaults?.clearance||0),relief=0;
+    let gap=Math.max(.2,rules?.defaults?.clearance||0),relief=0,hole=0;
     for(const r of Object.values(rules?.nets||{}))gap=Math.max(gap,r?.clearance||0);
     for(const r of activeCopperRules(rules)){
       if(r.type==="clearance"){
         gap=Math.max(gap,r.gap||0);
-        for(const [key,value] of Object.entries(r.objects||{}))if(key.split("-").includes("poly"))gap=Math.max(gap,value);
+        for(const [key,value] of Object.entries(r.objects||{})){
+          const kinds=key.split("-");
+          if(kinds.includes("poly")){gap=Math.max(gap,value);if(kinds.includes("hole"))hole=Math.max(hole,value);}
+        }
       }else if(r.type==="polygonConnect"){
         for(const g of [r,...Object.values(r.kinds||{})])relief=Math.max(relief,(g.airGap||0)+(g.conductorWidth||0));
       }
     }
-    return {gap:typeof options.clearanceFor==="function"?Infinity:gap,override:finite(options.clearance)?options.clearance:null,relief,minimum};
+    return {gap:typeof options.clearanceFor==="function"?Infinity:gap,override:finite(options.clearance)?options.clearance:null,relief,minimum,hole};
   }
-  // How far a pour with settings s can keep from copper. Two minimum clearances: the larger counts for both pours.
-  const clearanceReach=(s,reach)=>reach.override??replacingClearance(s)??(s.clearanceMode?Math.max(reach.minimum,reach.gap):reach.gap);
+  // How far a pour with settings s can keep from copper or a hole. Its own clearance does not replace a rule's hole
+  // cell, but for a power plane (clearanceFor). Two minimum clearances: the larger counts for both pours.
+  function clearanceReach(s,reach){
+    const own=replacingClearance(s);
+    return reach.override??(keepsHoleCell(s,reach)?reach.hole:own??(s.clearanceMode?Math.max(reach.minimum,reach.gap):reach.gap));
+  }
+  // Whether a rule's hole cell is larger than the pour's own clearance and holds beside it.
+  const keepsHoleCell=(s,reach)=>reach.override==null&&!s.powerPlane&&reach.hole>(replacingClearance(s)??Infinity);
   function reliefReach(p,reach){
     let m=Math.max(reach.relief,p.reliefAirGap+p.reliefConductorWidth);
     for(const g of Object.values(p.powerPlane||{}))if(g&&typeof g==="object")
@@ -3840,8 +3849,8 @@ globalThis.WafflePolygonPour=(()=>{
   // As rules.js clearanceLimit and Altium: a hole keeps a clearance of its own only where the
   // winning rule names the Hole cell (Altium has no Hole object before AD20, and its single-value
   // rules never put a barrel farther out than its land). The polygon's own clearance replaces the
-  // rule's gaps, not its hole cell. A minimum clearance (replacingClearance) only raises them, but for a rule
-  // that goes below another (rules.js replaces).
+  // rule's gaps, not its hole cell (a power plane's replaces both, as in drc-pours.js pair). A minimum clearance
+  // (replacingClearance) only raises them, but for a rule that goes below another (rules.js replaces).
   const noHoleCell=()=>null;
   // The board's pours by id: once a job (with the rule set it holds, which is the job's), not once a pour.
   function pourOwners(doc,options){
@@ -3864,7 +3873,7 @@ globalThis.WafflePolygonPour=(()=>{
     const unknown=native?unanswered(compiled,["clearance"]):null;if(unknown)throw unknown;
     const winner=(a,b)=>{try{return compiled.clearanceRule(a,b);}catch(e){throw ruleError(e);}};
     // (An object's outline and box are made only for a scope that can read them.)
-    const outlined=!compiled?.byKey?.("clearance"),cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!(K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
+    const outlined=!compiled?.byKey?.("clearance"),cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!((fixed==null||!poly.powerPlane)&&K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
     const subject=hasHoleCell||fixed==null&&list.length>0?K.copperSubject(options.owner||poly,null,"polygon",undefined,outlined):null;
     let owners;
     const otherSub=(ck,net,item,parent,at,core,radius,physicalKind)=>{
@@ -3880,7 +3889,7 @@ globalThis.WafflePolygonPour=(()=>{
     const minimumOf=p=>p?.clearanceMode==="minimum"?p.clearance||0:0,least=minimumOf(poly);
     const raised=poly.clearanceMode!=="minimum"?gap=>gap:(gap,kind,item)=>Math.max(gap,least,
       kind==="poly"&&item?minimumOf(item.kind==="polygon"?item:(owners??=pourOwners(doc,options)).get(item.polygon)):0);
-    if(fixed!=null)gapFn=()=>fixed;
+    if(fixed!=null)gapFn=hasHoleCell?(net,kind,...at)=>kind==="hole"?Math.max(fixed,holeCell(net,...at)??0):fixed:()=>fixed;
     else if(!compiled?.clearanceReady&&!native){
       const base=ruleValue(rules,poly.net)??.2;
       gapFn=(net,kind,item)=>raised(Math.max(base,ruleValue(rules,net)??base),kind,item);
@@ -4231,7 +4240,7 @@ globalThis.WafflePolygonPour=(()=>{
           const gap=at(e+d.airGap/2),beyond=at(e+d.airGap+Math.max(.05,d.spokeWidth/2));
           if(inside(gap[0],gap[1],regs)&&inside(beyond[0],beyond[1],regs))connected++;
         }
-        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
+        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
       },null,memo);
     }
     return out;
@@ -7775,13 +7784,13 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return fps.get(g);
   }
-  // The drills a row brings that may be without a land on some copper layer (WaffleResolvedLand.mayBeBare): {row, index,
-  // layer, box}, the pad's place in its footprint, the layer of its one land (oneLand; null for any other) and the box
-  // of the hole on the board. null for none.
+  // The drills a row brings that are unplated, or may be without a land on some copper layer
+  // (WaffleResolvedLand.mayBeBare): {row, index, layer, box}, the pad's place in its footprint, the layer of its one
+  // land (oneLand; null for any other) and the box of the hole on the board. null for none.
   function landlessHoles(i,defs){
     const part=i.kind==="part"?i:null;let out=null;
     (part?partFp(defs,i)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]).forEach((p,index)=>{
-      if(!WaffleResolvedLand.mayBeBare(p))return;
+      if(!(p.drill>0&&p.plated===false)&&!WaffleResolvedLand.mayBeBare(p))return;
       const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=WafflePCBAppearance.padCenter({x:+p.x||0,y:+p.y||0},part);
       (out||=[]).push({row:i,index,layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
     });
@@ -8253,6 +8262,10 @@ globalThis.WafflePolygonPour=(()=>{
     Object.assign(basis,{version,changed:changedIds,holes,measured:WafflePCBPours.measuredCopper(rules),byRow});
     const cutouts=boardCutouts(doc);
     if(cutouts.list.length)/** @type {any} */(basis).beside=new Set(list.filter(p=>cutoutBeside(doc,settings(p),cutouts)).map(p=>p.id));
+    if(holes.size&&reach.hole)/** @type {any} */(basis).holed=new Set(list.filter(p=>{
+      const s=settings(p),area=keepsHoleCell(s,reach)&&signatureArea(s,reach);
+      return area&&[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area)));
+    }).map(p=>p.id));
     if(splitBoard(doc))/** @type {any} */(basis).ends=new Map(list.map(p=>[p.id,signedEnds(layerEnds(doc,defs,settings(p)))]));
     if(version>4)return yield* sumBasisSteps({version,doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
@@ -8535,6 +8548,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
       // A pour used to keep no board clearance from a cutout outside the box it works in.
       if(here&&stored?.length&&basis.beside?.has(p.id))h.value("clearance from cutouts beside the pour");
+      // A pour's own clearance used to replace a rule's hole cell at a hole without a land.
+      if(here&&stored?.length&&basis.holed?.has(p.id))h.value("hole cell beside own clearance");
       // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
       const ends=basis.ends?.get(p.id);
       if(ends){h.value("layer ends");h.value(ends);}
@@ -11352,6 +11367,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
   }
   async function run(doc=live.host?.doc?.()){
+    const land=globalThis.WaffleDiagnostics?.performance?.carry(publishLiveCopper)??publishLiveCopper;
     if(storedReads.has(doc))await waitingReader(doc);
     const H=live.host;
     if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before){
@@ -11454,7 +11470,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(storedReads.has(doc))await waitingReader(doc);
         if(!still())return;
         const start=now();
-        publishLiveCopper(H,doc,()=>{
+        land(H,doc,()=>{
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});
@@ -11852,7 +11868,9 @@ globalThis.WafflePolygonPour=(()=>{
   // Editor: resolves once the stored copper of `doc` is the exact fill (outputCopper "current" or "none"),
   // waiting for the live repour or a Repour All in flight, else starting Repour All itself (its progress
   // display on the board; one undo step). options: project, signal (an abort stops a Repour All this call
-  // started, commits nothing and rejects with an AbortError), onProgress({done, total}). Resolves
+  // started, commits nothing and rejects with an AbortError), onProgress({done, total}), dueOnly (wait
+  // for the live repour that is due or in flight and start no Repour All), landing(edit) (makes the edit of a
+  // Repour All this call started). Resolves
   // outputCopper(..., {solve: false}). Away from the editor (no live host showing `doc`) it resolves at
   // once and outputCopper fills on a copy.
   const SETTLE={wake:new Set(),progress:new Set()};
@@ -11866,6 +11884,8 @@ globalThis.WafflePolygonPour=(()=>{
       const done=()=>{clearTimeout(t);SETTLE.wake.delete(done);signal?.removeEventListener?.("abort",done);resolve();};
       const t=setTimeout(done,100);SETTLE.wake.add(done);signal?.addEventListener?.("abort",done,{once:true});
     });
+    let told=false;
+    const waits=()=>{if(!told)progress(doc,{done:0,total:polygons(doc).length});told=true;};
     SETTLE.progress.add(progress);
     let started=false;
     try{
@@ -11875,13 +11895,13 @@ globalThis.WafflePolygonPour=(()=>{
           await queryReady(doc,o);
           if(signal?.aborted)throw abort();
         }
-        if(H?.doc?.()===doc&&scopedWorkerSnapshot(doc,H.project?.())&&!globalThis.WaffleDFA){
+        if(!options.dueOnly&&H?.doc?.()===doc&&scopedWorkerSnapshot(doc,H.project?.())&&!globalThis.WaffleDFA){
           await globalThis.WaffleLazy?.need?.("WaffleDFA");
           if(signal?.aborted)throw abort();
         }
         const project=H?.project?.(), owned=!!H?.folderProject?.()&&project?.documents?.includes(doc);
         const here=!!H&&H.doc?.()===doc,d=here||owned?H.defs?.()||defs:defs;
-        if(owned&&awaitsMembers(doc,project)){
+        if(!options.dueOnly&&owned&&awaitsMembers(doc,project)){
           // Explicit outputs can read dependencies, and a save of copper that an earlier build signed. Background edits
           // and other saves never expand the folder's resident document set.
           await readMembers(doc,project,signal);
@@ -11891,17 +11911,19 @@ globalThis.WafflePolygonPour=(()=>{
         }
         // A staged live job whose revision has passed never runs (schedule() drops it): not waited for.
         const staged=!!live.timer&&live.timer.current?.()!==false;
-        if(here&&(pooled!=null||live.running||staged)){await nap();continue;}
-        if(here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
+        if(here&&(pooled!=null||live.running||staged)){waits();await nap();continue;}
+        if(!options.dueOnly&&here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
         // Live pours repour what edits made stale; a pour they leave (a failed run, never poured) gets Repour All.
         if(liveEnabled()&&!(live.failed&&live.failed.doc===doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
-          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){await nap();continue;}
+          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await nap();continue;}
         }
+        if(options.dueOnly)return out;
         started=true;
-        try{options.onProgress?.({done:0,total:polygons(doc).length});}catch{/* display only */}
-        await repour(doc,d,{...o,signal},fn=>H.edit(fn,undefined,()=>repourHint(doc,o.only)),m=>H.info?.(m));
+        waits();
+        const land=options.landing||(edit=>edit());
+        await repour(doc,d,{...o,signal},fn=>land(()=>H.edit(fn,undefined,()=>repourHint(doc,o.only))),m=>H.info?.(m));
       }
     }finally{SETTLE.progress.delete(progress);}
   }
@@ -12749,7 +12771,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const tDiff=only?now()-t0:tScan,tr=[];for(const x of d.diffs)tr.push(x.pack.data.buffer);
       let shown=false;
-      const publish=r=>{
+      const publish=(globalThis.WaffleDiagnostics?.performance?.carry??(f=>f))(r=>{
         if(tiles.state!==st)return false;
         if(H.doc?.()!==doc||revisionOf(H)!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return false;}
         const t1=now(),reveal=(!only||!!record)&&!shown;
@@ -12760,7 +12782,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
         tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
         return true;
-      };
+      });
       // The mirror reveals patches as one revision. Reconcile any outstanding
       // patches together before exposing them under a newer revision.
       const pending=st.unshown?.size||st.mirror&&tiles.patches.size;

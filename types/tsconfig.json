@@ -168,7 +168,6 @@
     "../app/packages/query/query.js",
     "../app/packages/query/query-view.js",
     "../app/shell/project-io-staging/recover.js",
-    "../app/packages/fab-outputs/release-worker.js",
     "../app/packages/review/revision-geometry.js",
     "../app/packages/review/revision-panel.js",
     "../app/packages/review/revision-present.js",

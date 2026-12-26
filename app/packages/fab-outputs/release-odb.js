@@ -27,7 +27,7 @@ globalThis.WaffleODBCard = (() => {
   }
   function stop(entry) { clearInterval(timers.get(entry)); timers.delete(entry); }
 
-  // Generation in progress. The output worker reports start and done only, so the bar is indeterminate
+  // Generation in progress. The background job reports start and done only, so the bar is indeterminate
   // and the value counts elapsed seconds once the wait passes a second.
   function busy(entry, {panel} = {}) {
     if (!K) return;

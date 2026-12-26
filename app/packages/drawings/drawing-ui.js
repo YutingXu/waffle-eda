@@ -2,7 +2,7 @@
 // The drawing editor in the browser: sheets on the canvas, selection, the drawing tools, the Properties panel and the
 // dialogs (drawing.css). The document, its operations and its output are drawing.js (WaffleDrawing), which loads first;
 // workers, the MCP server and print load only that file.
-//   open(host) -> the Add drawing dialog; inspect(panel, host); inputAt(point, scale); selection(); selectIds(doc, ids);
+//   open(host) -> the Add drawing dialog; inspect(panel, host); selection(); selectIds(doc, ids);
 //   placeAt(kind, op, point); toolGroups; openTitleBlockEditor(host); openTemplatesDialog(host)
 globalThis.WaffleDrawingUI = (() => {
   const {VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, drawingData, syncSheet, boardsOf, boardOf, contextFor, uniqueName, create, kindOf,
@@ -443,10 +443,10 @@ globalThis.WaffleDrawingUI = (() => {
     state.sel = selectionEntries(drawingData(doc),ids)[0] ?? null;
     refreshInspector();
   }
-  function inputAt(point,scale) {
+  function at(point,scale) {
     const d=liveDoc();if(!d)return null;
-    const D=d.drawing,ctx=ctxNow(),at=point&&locate(D,point);
-    const item=point?(at&&hitTest(ctx,at.sheet,at.p,Math.max(.8,6/scale))):state.sel;
+    const D=d.drawing,ctx=ctxNow(),spot=point&&locate(D,point);
+    const item=point?(spot&&hitTest(ctx,spot.sheet,spot.p,Math.max(.8,6/scale))):state.sel;
     const tool=state.tool&&"drawing-"+state.tool;
     if(!item)return {tool};
     const sheetId=sheetOfObject(D,item.kind,item.id);
@@ -511,7 +511,15 @@ globalThis.WaffleDrawingUI = (() => {
     if (cancelled || !d?.drawing[list].some(o => o.id === g.hit.id)) { H.redraw(); return; }
     if (!update(list, g.hit.id, g.preview)) H.redraw();
   }
-  const held = {name: "move", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => liveDoc()?.drawing[drawingLists[state.drag.hit.kind]].find(o => o.id === state.drag.hit.id)); }, press, move: dragTo, drop() { endDrag(); }, cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
+  const held = {name: "move", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => liveDoc()?.drawing[drawingLists[state.drag.hit.kind]].find(o => o.id === state.drag.hit.id)); }, press, move: dragTo, drop() { endDrag(); }, double, at, cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
+  function double() {
+    const P = state.pending;
+    if (state.tool === "ordinate" && P?.points.length > 1) { P.ready = true; H.info("Click where the ordinate line goes."); return true; }
+    if (state.tool === "line") { if (P?.points.length >= 2) { commitLine(); H.redraw(); } return true; }
+    const text = !state.tool && state.sel?.kind === "text" && liveDoc()?.drawing.texts.find(x => x.id === state.sel.id);
+    if (text) textDialog(H, null, text);
+    return !!text;
+  }
   function removeSelection() {
     const s = state.sel; if (!s) return false;
     state.sel = null;
@@ -927,22 +935,16 @@ globalThis.WaffleDrawingUI = (() => {
       shell();
     });
     document.addEventListener("pointermove", e => {
-      const d = state.tool && liveDoc(), c = d && e.target === H.canvas() && e.target;
-      if (!c) return;
+      const d = state.tool && liveDoc(), c = d && H.canvas();
+      if (!c || e.target !== c) return;
       const r = c.getBoundingClientRect();
       hover(sheetAt(H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]), d), e); H.redraw();
-    }, true);
-    document.addEventListener("dblclick", e => {
-      if (e.target !== H?.canvas?.()) return;
-      if (state.tool === "ordinate" && state.pending?.points.length > 1) { e.preventDefault(); e.stopPropagation(); state.pending.ready = true; H.info("Click where the ordinate line goes."); }
-      else if (state.tool === "line") { e.preventDefault(); e.stopPropagation(); if (state.pending?.points.length >= 2) { commitLine(); H.redraw(); } }
-      else if (!state.tool && state.sel?.kind === "text") { const t = liveDoc()?.drawing.texts.find(x => x.id === state.sel.id); if (t) { e.preventDefault(); e.stopPropagation(); textDialog(H, null, t); } }
     }, true);
     document.addEventListener("keydown", onKey, true);
   }
   if (hasDOM()) install();
 
-  return Object.freeze({inspect, inputAt, selectIds, selection:() => state.sel ? [state.sel.id] : [], placeAt(kind, op, point) {
+  return Object.freeze({inspect, selectIds, selection:() => state.sel ? [state.sel.id] : [], placeAt(kind, op, point) {
       const doc = liveDoc(), at = doc && locate(doc.drawing, point);
       if (!at) { H?.info("Choose a point on a drawing sheet."); return; }
       if (TOOLS[op]) {

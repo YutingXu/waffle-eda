@@ -793,7 +793,7 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
 
 // 7.11 Pass-2 Finding #2: layout.componentClearance waivers stay non-stale on Online DRC!
 {
-  assert.equal(WaffleFindings.check("layout.componentClearance")?.incremental, "net",
+  assert.equal(WaffleFindings.check("layout.componentClearance")?.netWide, true,
     "layout.componentClearance is registered as net-wide (batch-only)");
   const LID_ENC = makeStepSolids("OnlineWaiverEnc", [
     {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}

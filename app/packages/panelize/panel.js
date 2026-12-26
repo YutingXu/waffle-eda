@@ -1750,7 +1750,7 @@ globalThis.WafflePanel = (() => {
   // The dialog, the canvas handles and the Properties panel live in panel-ui.js so headless runners
   // (MCP, output jobs) never load them. WaffleLazy loads it with panel.css.
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  // The UI module's global, read by name so headless loaders (release worker, MCP) see no dependency on it.
+  // The UI module's global, read by name so headless loaders (the import worker, MCP) see no dependency on it.
   const UI_GLOBAL = "WafflePanel" + "UI", panelUI = () => globalThis[UI_GLOBAL] || null;
   function ui() {
     if (panelUI()) return Promise.resolve(panelUI());

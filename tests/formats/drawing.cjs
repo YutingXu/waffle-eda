@@ -445,6 +445,41 @@ if (owner) {
   assert.equal(fit.length, 2, "tile off: one page per sheet");
 }
 
+// A small raised plate near the far corner can be nearer at every point of
+// overlap even though its centroid is farther away than the larger plate's.
+{
+  const p = A.project("Layered plates"), pcb = p.documents.find(doc => doc.kind === "pcb");
+  pcb.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
+  const plate = (color, z, ring, height = 1) => ({type: "extruded", side: "Top", ownerSide: "Top", sourceRecord: "plate-" + z,
+    minZ: z, maxZ: z + height, color, rings: [ring]});
+  p.library.push({id: "plates", name: "Plates", footprint: {pads: [], bodies3d: [
+    plate(0x0000ff, 0, [[-18, -14], [18, -14], [18, 14], [-18, 14]]),
+    plate(0x00ff00, 1, [[-16, -12], [-4, -12], [-4, 0], [-16, 0]]),
+    plate(0xff0000, .5, [[4, -5], [9, -5], [9, 2], [4, 2]], 5)
+  ]}});
+  pcb.items.push({id: "p1", kind: "part", ref: "U1", def: "plates", x: 25, y: 20, layer: "Top", angle: 0});
+  const d = DR.create(p, {name: "Stack", date}), view = d.drawing.views.find(v => v.type === "isometric");
+  Object.assign(view, {x: 30, y: 30, scale: 1, options: {caption: false}});
+  d.drawing.views = [view];
+  p.documents.push(d);
+  const iso = DR.contextFor(p, d).iso(view);
+  const ink = DR.build(p, {date}).pages.at(-1).list.filter(op => op.k === "p" && op.fill);
+  // Probe the vector fills in paint order, in projected millimetres.
+  function colorAt(x, y) {
+    const point = [(x - iso.box[0] + view.x) * 72 / 25.4, (y - iso.box[1] + view.y) * 72 / 25.4];
+    return ink.filter(({d}) => {
+      const ring = [];
+      for (let i = 0; i < d.length && d[i] <= 1; i += 3) ring.push([d[i + 1], d[i + 2]]);
+      return WaffleGeometry.inRing(point, ring);
+    }).at(-1).c.slice(0, 3).map(v => v > 0);
+  }
+  assert.deepEqual(colorAt(1, 10), [false, true, false], "upper plate hides board and lower plate");
+  // The blue post starts halfway through the red plate. Its side is visible
+  // just above the intersection and hidden immediately below it.
+  assert.deepEqual(colorAt(9, 20.1), [false, false, true], "protruding side of post");
+  assert.deepEqual(colorAt(9, 20.75), [true, false, false], "plate hides buried part of post");
+}
+
 // The isometric drawing shows the laminate. External foil and mask contribute
 // to finished stack thickness but do not thicken the green PCB body.
 {

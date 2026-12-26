@@ -613,11 +613,10 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
 if (typeof URL === "undefined") console.log("SKIP the Release worker's scripts: JavaScriptCore alone has no worker globals");
 else {
   // The Release worker has only the scripts of its list, no require: a sheet whose symbol holds an arc is written there.
-  const vm = require("node:vm"), outputs = path.dirname(require("../support/app-source-paths.cjs").appFile("release-worker-modules.js"));
+  const vm = require("node:vm"), app = path.join(__dirname, "../../app");
   const worker = vm.createContext({console, TextEncoder, TextDecoder, URL, performance, crypto: globalThis.crypto, setTimeout, clearTimeout, structuredClone, atob, btoa});
-  worker.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.resolve(outputs, f), "utf8"), worker, {filename: f}); };
-  worker.importScripts("../query/design-query-worker-modules.js", "./release-worker-modules.js");
-  vm.runInContext("for (const [name, file] of WaffleReleaseWorkerModules) if (!globalThis[name]) importScripts(file)", worker);
+  const load = f => vm.runInContext(fs.readFileSync(path.join(app, f), "utf8"), worker, {filename: f});
+  load("translator-worker-modules.js"); vm.runInContext("WaffleTranslatorWorkerModules.release", worker).forEach(load); load("packages/library/parts.js");   // the example
   const written = vm.runInContext(`(() => {
     const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
     project.library.find(d => d.symbol?.shapes?.length).symbol.shapes.push({kind: "path", style: "body", points: [[0, 0], [1, -1], [2, 0]], closed: false, width: .2, arc: {x: 1, y: 0, r: 1, start: 180, end: 360}});
