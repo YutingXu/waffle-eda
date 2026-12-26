@@ -178,7 +178,10 @@ function cylinderModel(r=2,h=5){
   {
     const P=Math.PI,area=r=>{let sum=0;for(const {positions:Q,indices:I} of r.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>Q.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]);sum+=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0])/2;}return sum;};
     const ring=(f,r,...axes)=>{const [o=[0,0,0],,x=[1,0,0]]=axes,v=f.vertex(o.map((c,k)=>c+r*x[k]));return f.edge(v,v,f.circle(r,...axes));};
-    const drawn=make=>{const f=new StepModel();f.shape([f.sheet([make(f)])]);const r=SI.tessellate(f.text());assert.equal(r.stats.skipped,0);return r;};
+    const drawn=make=>{const f=new StepModel();f.shape([f.sheet([make(f)])]);const r=SI.tessellate(f.text());assert.equal(r.stats.skipped,0);
+      // The box is that of the triangles: a point none of them uses would hide a face drawn flat.
+      const box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];for(const {positions:Q,indices:I} of r.parts)for(const i of I)for(let k=0;k<3;k++){box[k]=Math.min(box[k],Q[3*i+k]);box[k+3]=Math.max(box[k+3],Q[3*i+k]);}
+      box.forEach((v,k)=>near(r.bbox[k],v,1e-4,"box"));return r;};
     // A tube bent round 200 degrees: two end circles.
     const tube=f=>{const end=t=>ring(f,1,[5*Math.cos(t),5*Math.sin(t),0],[-Math.sin(t),Math.cos(t),0],[Math.cos(t),Math.sin(t),0]);return f.face(f.add(`TOROIDAL_SURFACE('',${f.axes()},5.,1.)`),[f.loop([end(0)]),f.loop(["-"+end(200*P/180)])]);};
     near(area(drawn(tube)),2*P*5*200*P/180,1,"bent tube");
@@ -192,6 +195,36 @@ function cylinderModel(r=2,h=5){
     // A cone down to its tip, bounded by the one circle where its radius is given.
     const cone=drawn(f=>f.face(f.add(`CONICAL_SURFACE('',${f.axes()},3.,${Math.atan(3/4)})`),[f.loop(["-"+ring(f,3)])]));
     near(cone.bbox[2],-4,1e-3,"the tip of a cone");near(area(cone),P*3*5,1.5,"cone");
+    // Half a ball as a circle and a seam to the pole and back, either half, large and as small as a solder ball.
+    for(const [r,off] of [[2,.6],[.25,.03]])for(const up of [1,-1]){
+      const ball=drawn(f=>{const v=f.vertex([r,0,0]),pole=f.vertex([0,0,up*r]),seam=f.edge(v,pole,f.circle(r,[0,0,0],[0,-up,0])),c=f.edge(v,v,f.circle(r));
+        return f.face(f.add(`SPHERICAL_SURFACE('',${f.axes()},${r}${r<1?"":"."})`),[f.loop([up>0?c:"-"+c,seam,"-"+seam])]);});
+      near(area(ball),2*P*r*r,off,"half a ball of "+r);near(ball.bbox[up>0?5:2],up*r,1e-6,"its pole");
+    }
+    // More than half a ball, at a place where rounding leaves the seam a sliver wide: it was drawn as a flat disc.
+    const most=drawn(f=>{const v=f.vertex([9.2,0,2.1]),seam=f.edge(f.vertex([8,0,-1.5]),v,f.circle(2,[8,0,.5],[-2.5e-16,-1,0],[1,-2.5e-16,0]));
+      return f.face(f.add(`SPHERICAL_SURFACE('',${f.axes([8,0,.5])},2.)`),[f.loop(["-"+f.edge(v,v,f.circle(1.2,[8,0,2.1])),"-"+seam,seam])]);});
+    near(area(most),2*P*2*3.6,1,"most of a ball");
+    // A ball flattened at two sides, and a bent tube with a window across the line where its angle starts over.
+    const sides=drawn(f=>{const c=Math.sqrt(4-1.8**2);return f.face(f.add(`SPHERICAL_SURFACE('',${f.axes()},2.)`),[f.loop(["-"+ring(f,c,[1.8,0,0],[1,0,0],[0,1,0])]),f.loop([ring(f,c,[-1.8,0,0],[1,0,0],[0,1,0])])]);});
+    near(area(sides),2*P*2*3.6,1.5,"a ball without its sides");
+    const patch=drawn(f=>{
+      const at=(u,v)=>[(5+Math.cos(v))*Math.cos(u),(5+Math.cos(v))*Math.sin(u),Math.sin(v)],box=(a,b,c,d)=>{
+        const v=[[a,c],[b,c],[b,d],[a,d]].map(q=>f.vertex(at(...q))),along=t=>f.circle(5+Math.cos(t),[0,0,Math.sin(t)]),round=u=>f.circle(1,[5*Math.cos(u),5*Math.sin(u),0],[Math.sin(u),-Math.cos(u),0],[Math.cos(u),Math.sin(u),0]);
+        const low=f.edge(v[0],v[1],along(c)),right=f.edge(v[1],v[2],round(b)),top=f.edge(v[3],v[2],along(d)),left=f.edge(v[0],v[3],round(a));return [low,right,"-"+top,"-"+left];};
+      const [left,top,right,low]=box(.8,1.2,2.8,3.6).reverse().map(e=>e[0]==="-"?e.slice(1):"-"+e); // the window starts past the line, its frame before it
+      return f.face(f.add(`TOROIDAL_SURFACE('',${f.axes()},5.,1.)`),[f.loop(box(.2,1.8,1.5,5)),f.loop([top,right,low,left])]);
+    });
+    const part=(du,a,b)=>du*(5*(b-a)+Math.sin(b)-Math.sin(a));
+    near(area(patch),part(1.6,1.5,5)-part(.4,2.8,3.6),.6,"a bent patch with a window");
+    // A barrel as a spline surface, its two ends and the seam in one bound: no plane shows it, though its ends do not cross there.
+    const barrel=drawn(f=>{
+      const n=48,at=(i,r,z)=>[r*Math.cos(2*P*i/n),r*Math.sin(2*P*i/n),z],rim=(r,z)=>Array.from({length:n+1},(_,i)=>f.point(at(i%n,r,z)));
+      const net=[rim(20.6,0),rim(22,6),rim(21,12)],ones=Array.from({length:n+1},(_,i)=>i&&i<n?1:2),s=f.add(`B_SPLINE_SURFACE_WITH_KNOTS('',2,1,(${net.map(r=>`(${r})`)}),.UNSPECIFIED.,.F.,.T.,.F.,(3,3),(${ones}),(0.,1.),(${ones.map((_,i)=>i+".")}),.UNSPECIFIED.)`);
+      const [low,high]=[[20.6,0],[21,12]].map(q=>f.vertex(at(0,...q))),end=(v,r)=>f.edge(v,v,f.add(`POLYLINE('',(${r}))`)),seam=f.edge(low,high,f.add(`POLYLINE('',(${Array.from({length:25},(_,i)=>{const t=i/24;return f.point([20.6*(1-t)**2+44*t*(1-t)+21*t*t,0,12*t]);})}))`));
+      return f.face(s,[f.loop([end(low,net[0]),seam,"-"+end(high,net[2]),"-"+seam])]);
+    });
+    near(area(barrel),1608.6,6,"a barrel");
     // A wall of radius 50 with one end cut askew: every chord within the tolerance.
     const wall=drawn(f=>{const v=f.vertex([50,0,60]),k=Math.hypot(50,10);return f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},50.)`),[f.loop([ring(f,50)]),f.loop(["-"+f.edge(v,v,f.add(`ELLIPSE('',${f.axes([0,0,50],[-10/k,0,50/k],[50/k,0,10/k])},${k},50.)`))])]);});
     let off=0;for(const {positions:Q,indices:I} of wall.parts)for(let i=0;i<I.length;i+=3)for(let k=0;k<3;k++){const a=3*I[i+k],b=3*I[i+(k+1)%3];off=Math.max(off,50-Math.hypot(Q[a]+Q[b],Q[a+1]+Q[b+1])/2);}
@@ -298,6 +331,16 @@ for(const products of [true,false]){
   f.shape([f.sheet(Array(200).fill(face))]);
   const text=f.text(),read=visits=>SI.tessellate(text,{limits:{visits}});
   assert.equal(read(40000).stats.faces,200);assert.throws(()=>read(9000),/repeats its parts too often/);
+}
+// A point of a surface counts by its degree: the same boundary, off a surface of degree 3 and one of degree 25.
+{
+  const read=(d,visits)=>{
+    const f=new StepModel(),net=Array.from({length:d+1},(_,i)=>`(${Array.from({length:d+1},(_,j)=>f.point([10*i/d,10*j/d,3*Math.sin(9*i/d)*Math.cos(7*j/d)]))})`),k=d+1;
+    const s=f.add(`B_SPLINE_SURFACE_WITH_KNOTS('',${d},${d},(${net}),.UNSPECIFIED.,.F.,.F.,.F.,(${k},${k}),(${k},${k}),(0.,1.),(0.,1.),.UNSPECIFIED.)`);
+    const eight=Array.from({length:300},(_,i)=>{const t=i/300*2*Math.PI;return [5+4*Math.sin(t),5+4*Math.sin(2*t),20+i%2];});
+    f.shape([f.sheet([f.face(s,[f.add(`POLY_LOOP('',(${eight.map(p=>f.point(p))}))`)])])]);return SI.tessellate(f.text(),{limits:{visits}});
+  };
+  assert.equal(read(3,40000).stats.faces,1);assert.throws(()=>read(25,40000),/repeats its parts too often/);
 }
 // Holes that touch at their corners like a chequerboard, more than a thousand: the region between them is still found.
 {
