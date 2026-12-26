@@ -628,4 +628,55 @@ let saved;
   assert.ok(out.every(x => x.kind === "place" && Math.abs(x.after.x - x.before.x - .01) < 1e-9), "each part takes the one beside it");
   assert.ok(calls < 60 * N, "distance checks: " + calls);
 }
+// ---- a change file without identifiers, read again -----------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], square = [[2, 2], [4, 2], [4, 4], [2, 4]];
+  const send = (o = {}) => MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [{ident: null, ref: "R1", x: 12, y: 10, angle: 0, side: "Top"}],
+    holes: [{ident: null, x: 30, y: 5, d: 2, plated: false}], keepouts: [{ident: null, kind: "component", points: square, z0: 0, z1: null}], ...o});
+  const waiting = () => MC.pending(d).map(x => x.kind);
+  for (let i = 0; i < 3; i++) send();
+  assert.deepEqual(waiting(), ["place", "hole-add", "keepout-add"]);
+  send({parts: [], keepouts: [], holes: [{ident: null, x: 30, y: 9, d: 2, plated: false}]});
+  assert.deepEqual(waiting(), ["place", "hole-add", "keepout-add", "hole-add"], "another hole leaves the first waiting");
+  send({parts: [{ident: null, ref: "R1", x: 10, y: 10, angle: 0, side: "Top"}], holes: [], keepouts: []});
+  assert.deepEqual(waiting(), ["hole-add", "keepout-add", "hole-add"], "the part is back in place");
+}
+// ---- a baseline recorded before it said which holes it has ------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], now = () => { const c = MC.status(p, d).changes_since_baseline; return [c.added, c.changed, c.removed]; };
+  d.items.push({id: "v1", kind: "via", x: 25, y: 35, diameter: .6, drill: .3, net: "GND"});
+  const old = o => { I.baseline(p, d, {date: DATE, ...o}); d.mcad.baseline = {...d.mcad.baseline}; delete d.mcad.baseline.pinHoles; delete d.mcad.baseline.vias; };
+  old({pinHoles: true, vias: true});
+  assert.deepEqual(now(), [0, 0, 0]);
+  assert.deepEqual([I.changes(p, d, {date: DATE}).stats.removed, d.mcad.baseline.pinHoles, d.mcad.baseline.vias], [0, true, true]);
+  old({});
+  assert.deepEqual(now(), [0, 0, 0]);
+  // A non-plated footprint hole was always sent. Plated since then, it does not mean that pin holes were.
+  const pads = p.library.find(x => x.id === "conn").footprint.pads, bare = {number: "M", x: 3, y: 0, w: 1, h: 1, drill: 1, shape: "round", plated: false};
+  pads.push(bare); old({}); delete bare.plated;
+  assert.deepEqual(now(), [0, 0, 1]);
+}
+// ---- pin and via holes missing from a full file are counted, never proposed ---------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  for (const x of [25, 27]) d.items.push({id: "v" + x, kind: "via", x, y: 35, diameter: .6, drill: .3, net: "GND"});
+  const said = (all, change) => { const des = I.read(I.baseline(p, d, {date: DATE, pinHoles: all, vias: all}).text); change(des); return MC.compare(p, d, des).map(x => x.kind + ": " + x.label).filter(x => !/nothing to propose/.test(x)); };
+  assert.deepEqual(said(true, () => {}), []);
+  assert.deepEqual(said(true, x => { x.vias?.pop(); x.holes = x.holes.filter(h => h.ident.number !== "pJ1/1"); }), ["info: MCAD's file does not have 2 footprint or via holes sent before (not applied; edit the board if intended)."]);
+  assert.deepEqual(said(false, () => {}), [], "holes that were never sent are not missed");
+}
+// ---- equal designators far from all of the file's components, or all in one place ----------------------
+{
+  const N = 3000, p = mcadBoard(), d = p.documents[0], hypot = Math.hypot;
+  for (const [name, on, at] of [["far", i => [1 + (i % 100) * .5, 1 + Math.floor(i / 100) * .4], i => [1e6 + i, 1e6]], ["one place", () => [1, 1], () => [1, 1]]]) {
+    d.items = Array.from({length: N}, (_, i) => ({id: "r" + i, kind: "part", def: "res", ref: "REF**", x: on(i)[0], y: on(i)[1], angle: 0}));
+    const parts = d.items.map((_, i) => ({ident: null, ref: "REF**", x: at(i)[0], y: at(i)[1], angle: 0, side: "Top"}));
+    let calls = 0;
+    Math.hypot = (...a) => { calls++; return hypot(...a); };
+    const out = MC.compare(p, d, {source: "idf", parts, holes: []});
+    Math.hypot = hypot;
+    assert.equal(new Set(out.map(x => x.key)).size, name === "far" ? N : 0);
+    assert.ok(calls < 300 * N, name + ": " + calls);
+  }
+}
 console.log("SHIM-OK");

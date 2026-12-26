@@ -197,7 +197,7 @@ globalThis.WaffleIDF = (() => {
       board: null, header: {system: head.rows[0]?.[2] || "", creator: "", transaction: head.rows[1]?.[0] || ""}};
     // IDF 2.0 records are shorter: a hole has neither plating nor owner and names its type before its component, and a
     // placement has no height above the board (KiCad 8's utils/idftools reader, idf_common.cpp and idf_parser.cpp).
-    const version = head.rows[0]?.[1] || "3.0", v2 = /^2(\.0*)?$/.test(version);
+    const version = (head.rows[0]?.[1] || "3.0").replace(/^v/i, "").replace(",", "."), v2 = /^2(\.0*)?$/.test(version);
     if (!v2 && !/^3(\.|$)/.test(version)) throw Error("IDF version " + version.slice(0, 20) + " can't be read. Export IDF 3.0 or 2.0 from the mechanical tool.");
     if (v2) design.compare = {ignorePlating: true};
     const unread = new Map();

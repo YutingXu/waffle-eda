@@ -534,6 +534,7 @@ globalThis.WaffleIDX = (() => {
             ...(t === "BEND" ? {angle: number(pl.props.BEND_ANGLE), radius: number(pl.props.BEND_RADIUS), line: l.length === 4 && l.every(Number.isFinite) ? down([[l[0], l[1]], [l[2], l[3]]]) : null}
               : t === "BOARD_AREA_STIFFENER" ? {} : {flex: t === "BOARD_AREA_FLEXIBLE"})});
         } else {
+          if (/^(FILLED_)?VIA$/.test(t)) { const c = apply(pl.T, sh[0]?.circle?.c || [0, 0]); (design.vias ||= []).push({ident: id0, x: c[0], y: -c[1]}); }
           skipped++;
           opts.trace?.omitted("IDX geometry", source, "The " + String(t).slice(0, 80) + " geometry has no mechanical change proposal.");
         }

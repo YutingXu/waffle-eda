@@ -169,7 +169,37 @@ globalThis.WaffleMCAD = (() => {
     if (opts.variant !== undefined)
       checkVariant(base, opts.variant === null || opts.variant === "" ? null : V.find(project, opts.variant)?.id);
     // Pin and via holes sent once stay part of the exchange: without them the next change set would delete them.
-    return {...opts, variant: id, pinHoles: !!(base.pinHoles || opts.pinHoles), vias: !!(base.vias || opts.vias)};
+    const sent = sentHoles(project, doc, base);
+    return {...opts, variant: id, pinHoles: sent.pinHoles || !!opts.pinHoles, vias: sent.vias || !!opts.vias};
+  }
+  // Whether a baseline carries pin and via holes. One recorded before it said so shows it by the objects it lists. Its
+  // non-plated footprint holes were always sent: one plated since then still has the hash of its old state.
+  const sentKinds = new WeakMap();
+  function sentHoles(project, doc, base) {
+    let sent = sentKinds.get(base);
+    if (sent) return sent;
+    sentKinds.set(base, sent = {pinHoles: base.pinHoles === true, vias: base.vias === true});
+    const has = key => Object.hasOwn(base.objects || {}, key), owners = new Set();
+    if (!sent.vias) sent.vias = (doc.items || []).some(i => i.kind === "via" && has(i.id));
+    if (!sent.pinHoles) for (const key of Object.keys(base.objects || {})) if (key.includes("/")) owners.add(key.slice(0, key.indexOf("/")));
+    if (owners.size) {
+      const defs = new Map((project.library || []).map(d => [d.id, d])), datum = G.WaffleGeometryMaterial.datum(doc, defs);
+      sent.pinHoles = doc.items.some(i => i.kind === "part" && owners.has(i.id) &&
+        footprintHoles(i, G.WafflePCBAppearance.readDefinition(defs, i.def, doc, i), datum).some(({hole: h}) => h.plated && has(h.key) && base.objects[h.key] !== hashOf({...h, plated: false})));
+    }
+    return sent;
+  }
+  // A footprint's drilled holes. Footprints repeat pad numbers (shield tabs, mounting holes): the second hole of a number is "<part>/<number>#2".
+  function footprintHoles(part, def, datum) {
+    const repeats = new Map(), out = [];
+    for (const pad of def?.footprint?.pads || []) {
+      const h = holeOf(pad, part, datum);
+      if (!h) continue;
+      const k = (repeats.get(pad.number) || 0) + 1;
+      repeats.set(pad.number, k);
+      out.push({pad, hole: {key: part.id + "/" + pad.number + (k > 1 ? "#" + k : ""), id: null, owner: part.id, ...h}});
+    }
+    return out;
   }
   const variantOf = (project, requested) => (project.variantApplied ?? A().variants.current(project, requested))?.id ?? null;
   // opts.pinHoles: also every plated footprint hole (default: free holes and non-plated footprint holes only).
@@ -216,15 +246,9 @@ globalThis.WaffleMCAD = (() => {
             get body() { return packageBody(this); }, model: modelName(modelItem, body), locked: i.locked === true, ...(i.mirror === true && {mirror: true}), ...seatOf(i, i.layer === "Bottom" ? "Bottom" : "Top")});
         }
         // Assembly variants never change the board's drilled holes.
-        // Footprints repeat pad numbers (shield tabs, mounting holes): the second hole of a number is "<part>/<number>#2".
-        const repeats = new Map();
-        for (const p of def.footprint.pads || []) {
-          const h = holeOf(p, i, datum);
-          if (!h) continue;
-          const k = (repeats.get(p.number) || 0) + 1;
-          repeats.set(p.number, k);
-          opts.mechanicalHole?.(p, i, !h.plated || !!opts.pinHoles);
-          if (!h.plated || opts.pinHoles) holes.push({key: i.id + "/" + p.number + (k > 1 ? "#" + k : ""), id: null, owner: i.id, ...h});
+        for (const {pad, hole} of footprintHoles(i, def, datum)) {
+          opts.mechanicalHole?.(pad, i, !hole.plated || !!opts.pinHoles);
+          if (!hole.plated || opts.pinHoles) holes.push(hole);
         }
       } else if (i.kind === "pad") {
         const h = holeOf(i, null, datum);
@@ -349,27 +373,58 @@ globalThis.WaffleMCAD = (() => {
   }
   // A designator the board repeats (REF**, or none) names the nearest of its parts not yet matched; an empty one only a part in place.
   function nearestByRef(parts, seen) {
-    const refs = new Map();
+    const refs = new Map(), trees = new Map();
     for (const p of parts) { const l = refs.get(p.ref); if (l) l.push(p); else refs.set(p.ref, [p]); }
-    // Boxes growing round the component find it: a board of REF** parts is not scanned once per part.
-    const grids = new Map();
     return c => {
       const list = refs.get(c.ref);
       if (!list) return;
-      let best = null, d = c.ref ? Infinity : EPS;
-      const nearest = parts => { for (const p of parts) { const e = Math.hypot(c.x - p.x, c.y - p.y); if (!seen.has(p.key) && e <= d) { best = p; d = e; } } };
-      if (list.length <= 32) { nearest(list); return best?.key; }
-      let grid = grids.get(c.ref);
-      if (!grid) grids.set(c.ref, grid = G.WaffleSpatial.create(list, p => [p.x, p.y, p.x, p.y], 4));
-      for (const r of c.ref ? [1, 4, 16, 64, 256, 1024, 1e9] : [EPS]) {
-        const hits = grid.query([c.x - r, c.y - r, c.x + r, c.y + r]);
-        for (const p of hits) if (seen.has(p.key)) grid.remove(p);
-        nearest(hits);
-        if (d <= r) break;
-        // Found only in the box's corner: a nearer one may lie just outside it.
-        if (r < 1e9) { best = null; d = Infinity; }
+      const limit = c.ref ? Infinity : EPS;
+      if (list.length > 32) {
+        let tree = trees.get(c.ref);
+        if (!tree) trees.set(c.ref, tree = nearestTree(list));
+        return tree(c, limit, p => seen.has(p.key))?.key;
       }
+      let best, d = limit;
+      for (const p of list) { const e = Math.hypot(c.x - p.x, c.y - p.y); if (!seen.has(p.key) && e <= d) { best = p; d = e; } }
       return best?.key;
+    };
+  }
+  // The same search over many parts: a k-d tree (Bentley 1975) whose nodes keep the bounds of the parts still in them, so
+  // it stays fast however far off the point is and wherever the parts lie. Of equally near parts the last listed wins, as above.
+  function nearestTree(parts) {
+    const leaves = [];
+    const refresh = n => {
+      const from = n.kids || n.ranks.map(r => ({x0: parts[r].x, y0: parts[r].y, x1: parts[r].x, y1: parts[r].y, last: r}));
+      n.x0 = n.y0 = Infinity; n.x1 = n.y1 = -Infinity; n.last = -1;
+      for (const k of from) { n.x0 = Math.min(n.x0, k.x0); n.y0 = Math.min(n.y0, k.y0); n.x1 = Math.max(n.x1, k.x1); n.y1 = Math.max(n.y1, k.y1); n.last = Math.max(n.last, k.last); }
+      return n;
+    };
+    const build = (ranks, up) => {
+      const n = refresh({ranks, up, kids: null});
+      if (ranks.length > 8) {
+        const axis = n.x1 - n.x0 > n.y1 - n.y0 ? "x" : "y", half = ranks.length >> 1;
+        ranks.sort((a, b) => parts[a][axis] - parts[b][axis] || a - b);
+        n.kids = [build(ranks.slice(0, half), n), build(ranks.slice(half), n)]; n.ranks = null;
+      } else for (const r of ranks) leaves[r] = n;
+      return n;
+    };
+    const root = build(parts.map((_, i) => i), null);
+    const drop = r => { let n = leaves[r]; n.ranks = n.ranks.filter(x => x !== r); for (; n; n = n.up) refresh(n); };
+    return (c, limit, gone) => {
+      const away = n => n.last < 0 ? Infinity : Math.hypot(Math.max(n.x0 - c.x, 0, c.x - n.x1), Math.max(n.y0 - c.y, 0, c.y - n.y1));
+      for (;;) {
+        let best = -1, d = limit;
+        const visit = (n, e) => {
+          if (n.last < 0 || e > d || e === d && n.last < best) return;
+          if (n.ranks) { for (const r of n.ranks) { const f = Math.hypot(c.x - parts[r].x, c.y - parts[r].y); if (f < d || f === d && r > best) { best = r; d = f; } } return; }
+          const [a, b] = n.kids, p = away(a), q = away(b);
+          if (p < q || p === q && a.last > b.last) { visit(a, p); visit(b, q); } else { visit(b, q); visit(a, p); }
+        };
+        visit(root, away(root));
+        if (best < 0) return;
+        if (!gone(parts[best])) return parts[best];
+        drop(best);
+      }
     };
   }
   // Board outline, cutouts and thickness.
@@ -409,7 +464,7 @@ globalThis.WaffleMCAD = (() => {
     // can state (a section through single-precision STEP triangles, rounded to 0.1 um, then fitted, is good to about 1 um).
     // Pin and via holes always take part in matching, so a file that carries them never proposes them as new holes.
     const snap = snapshot(project, doc, {...opts, pinHoles: true, vias: true}), out = [], tol = opts.tolerance ?? 0.01, same = Math.max(EPS, opts.precision ?? 0);
-    const seen = new Set();
+    const seen = opts.seen || new Set(); // the keys of the board objects the design speaks of
     const add = (kind, key, ident, label, before, after, extra) => out.push({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra});
     const byRef = nearestByRef(snap.parts, seen);
     const heights = [];
@@ -498,6 +553,8 @@ globalThis.WaffleMCAD = (() => {
         + (Math.hypot(h.x - cur.x, h.y - cur.y) > same ? ", moved" : slotChanged ? ", changed" : "");
       add("hole-change", key, h.ident, label, holePayload(cur), holePayload(h));
     }
+    // Vias the file has are never proposed: they only tell which it has.
+    for (const v of design.vias || []) { const key = keyOf(doc, v.ident, snap) || unseenNear(v, posTol)[0]?.key; if (key) seen.add(key); }
     // Keep-outs and keep-ins.
     for (const k of design.keepouts || []) {
       let key = keyOf(doc, k.ident, snap);
@@ -528,6 +585,9 @@ globalThis.WaffleMCAD = (() => {
       const reach = snap.holes.reduce((m, o) => Math.max(m, o.d / 2), 0);
       const within = h => holeGrid.query([h.x - reach, h.y - reach, h.x + reach, h.y + reach]).some(o => o !== h && o.d >= h.d && seen.has(o.key) && Math.hypot(o.x - h.x, o.y - h.y) + h.d / 2 <= o.d / 2 + same);
       if (design.scope?.holes !== false && design.holes) for (const h of freeHoles) if (!seen.has(h.key) && !within(h)) gone.add(h.key);
+      // A pin or via hole was in the file sent (its key is in the baseline) and is not in this one. The IDX reader leaves it to the board.
+      const lost = design.source !== "idx" || !design.holes ? 0 : snap.holes.filter(h => (h.owner || h.via) && !seen.has(h.key) && !gone.has(h.key) && Object.hasOwn(peek(doc)?.baseline?.objects || {}, h.key) && !within(h)).length;
+      if (lost) add("info", null, null, "MCAD's file does not have " + lost + (lost === 1 ? " footprint or via hole" : " footprint or via holes") + " sent before (not applied; edit the board if intended).", null, null);
       if (design.scope?.keepouts !== false && design.keepouts) for (const k of snap.keepouts) if (!seen.has(k.key)) gone.add(k.key);
     }
     for (const key of gone) {
@@ -550,16 +610,20 @@ globalThis.WaffleMCAD = (() => {
   const objectsOf = design => [design.board, ...["parts", "holes", "keepouts", "flex"].flatMap(k => design[k] || [])].map(o => o?.ident).concat(design.removed || []).filter(Boolean);
 
   // ---------------------------------------------------------------- inbox
+  const sameNew = (a, b) => a.points ? a.kind === b.kind && samePoly(a.points, b.points) : Math.hypot(a.x - b.x, a.y - b.y) <= 0.02 && Math.abs(a.d - b.d) <= 0.01;
   // Store a received design's proposals (call inside edit()). meta: {file, at, source}.
   function receive(project, doc, design, meta = {}) {
-    const list = compare(project, doc, design, meta), m = store(doc);
+    const seen = new Set(), list = compare(project, doc, design, {...meta, seen}), m = store(doc);
     m.inbox ||= []; m.received ||= [];
     const batch = "b" + (m.received.reduce((n, r) => Math.max(n, +String(r.batch).slice(1) || 0), 0) + 1);
     let n = m.inbox.reduce((k, p) => Math.max(k, +String(p.id).replace(/^\D+/, "") || 0), 0);
     // A newer file supersedes the pending proposals of earlier files from the same source: all of them when it
-    // states the whole board, else only those of the objects it speaks of (a response speaks of none).
-    const id = i => identKey(i.scope || "", i.number), spoken = new Set(objectsOf(design).map(id)), keys = new Set(list.map(p => p.key).filter(Boolean));
-    const superseded = p => design.source === "idx" && !design.full ? keys.has(p.key) || p.ident?.number && spoken.has(id(p.ident)) : true;
+    // states the whole board, else only those of the objects it speaks of (a response speaks of none). A new object
+    // without an identifier is known by its kind and place.
+    const id = i => identKey(i.scope || "", i.number), spoken = new Set(objectsOf(design).map(id));
+    for (const p of list) if (p.key) seen.add(p.key);
+    const again = p => list.some(q => q.kind === p.kind && !q.key && !(p.ident?.number && q.ident?.number) && sameNew(p.after, q.after));
+    const superseded = p => design.source === "idx" && !design.full ? (p.key ? seen.has(p.key) : again(p)) || p.ident?.number && spoken.has(id(p.ident)) : true;
     for (const p of m.inbox) if (p.status === "pending" && p.source === (design.source || meta.source) && superseded(p)) p.status = "superseded";
     m.inbox = m.inbox.filter(p => p.status !== "superseded");
     const proposals = list.map(p => ({id: "p" + (++n), batch, source: design.source || meta.source || "idx", ...p, status: p.kind === "info" ? "info" : "pending"}));
@@ -576,12 +640,22 @@ globalThis.WaffleMCAD = (() => {
 
   // ---------------------------------------------------------------- apply
   const newId = () => A()?.id ? A().id() : "m" + Math.random().toString(36).slice(2, 12);
+  // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
+  function fitRuns(contour) {
+    const B = BS(), at = contour.findIndex(s => s.kind === "arc"), out = [];
+    if (at < 0) return B.polySegments(contour.map(s => s.a), true, {fitArcs: true});
+    let run = [];
+    const flush = () => { out.push(...B.polySegments(run, false, {fitArcs: true})); run = []; };
+    for (const s of [...contour.slice(at), ...contour.slice(0, at)]) if (s.kind === "arc") { flush(); out.push(s); } else run.push(...run.length ? [s.b] : [s.a, s.b]);
+    flush();
+    return out;
+  }
   function setOutline(doc, after) {
     const B = BS();
     if (!B) { doc.outline = after.outline.map(p => [p[0], p[1]]); return; }
     // A contour the proposal leaves alone keeps the board's own segments, points and voids, untouched.
     const own = B.current(doc), outline = doc.outline, used = new Set(), flat = c => B.flattenContour(c);
-    const segments = (points, exact) => exact?.length ? exact : B.polySegments(points, true, {fitArcs: true});
+    const segments = (points, exact) => exact?.length ? fitRuns(exact) : B.polySegments(points, true, {fitArcs: true});
     const keep = own && samePoly(flat(own.contour), after.outline), mine = (own?.cutouts || []).map(flat);
     const exact = after.cutoutContours?.length === (after.cutouts || []).length ? after.cutoutContours : [];
     const kept = (after.cutouts || []).map(c => { const k = mine.findIndex((q, i) => !used.has(i) && samePoly(q, c)); used.add(k); return k; });

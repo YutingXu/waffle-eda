@@ -262,4 +262,27 @@ const DATE = "2026-11-19T12:00:00Z";
   p.library.find(x => x.id === "conn").footprint.pads.push({number: "3", x: 0, y: -1.5, w: 2, h: 1, drill: .6, slotLength: 1.6, shape: "oval"});
   for (const o of [{}, {pinHoles: true, vias: true}]) { const w = F.write(p, d, {date: DATE, ...o}); assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), []); }
 }
+// A tool that writes curves as short lines, or some as arcs and some as lines: runs of lines are fitted, the file's arcs stay.
+{
+  const BS = WaffleBoardShape, p = mcadBoard(), d = p.documents[0], q = mcadBoard(), e = q.documents[0];
+  const corner = (c, a) => BS.arc(c, 5, a + 90, a, false), short = g => BS.polySegments(BS.arcPoints(g, .005), false);
+  const fillets = [corner([57, 5], 0), corner([57, 35], 270), corner([5, 35], 180), corner([5, 5], 90)];
+  const ring = parts => parts.flatMap((g, i) => [...g, BS.line(BS.ends(g.at(-1))[1], BS.ends(parts[(i + 1) % 4][0])[0])]);
+  const round = g => Math.round(g.r * 1e3) / 1e3;
+  for (const lines of [[0, 1, 2, 3], [1, 2]]) {
+    BS.apply(e, {contour: ring(fillets.map((g, i) => lines.includes(i) ? short(g) : [g])), cutouts: [BS.polySegments(BS.flattenContour([BS.arc([22, 20], 6, 0, 360, true)], .005), true)]}, "test");
+    for (const des of [F.read(F.write(q, e, {date: DATE}).emn.text), WaffleIDX.read(WaffleIDX.baseline(q, e, {date: DATE, record: false}).text)]) {
+      const copy = JSON.parse(JSON.stringify(p)), doc = copy.documents[0];
+      MC.apply(copy, doc, MC.compare(copy, doc, des).find(x => x.kind === "outline"));
+      const {contour, cutouts} = doc.boardShape;
+      assert.deepEqual([contour.length, contour.filter(g => g.kind === "arc").map(round)], [8, [5, 5, 5, 5]], des.source + " " + lines);
+      assert.deepEqual(cutouts.map(c => c.map(g => g.kind + round(g))), [["arc6", "arc6"]]);
+      assert.ok(contour.every((g, i) => Math.hypot(...BS.ends(g)[1].map((v, k) => v - BS.ends(contour[(i + 1) % 8])[0][k])) < .01), "closed");
+    }
+  }
+}
+{
+  const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE}).emn.text;
+  for (const v of ["V3.0", "3,0"]) assert.equal(MC.compare(p, d, F.read(w.replace("BOARD_FILE 3.0", "BOARD_FILE " + v))).length, 0);
+}
 console.log("SHIM-OK");
