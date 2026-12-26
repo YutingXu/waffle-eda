@@ -533,5 +533,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly:Waffle.offsetPoly,placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly:(points,by)=>Waffle.offsetPoly(points,by),placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();
