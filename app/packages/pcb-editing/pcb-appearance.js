@@ -246,7 +246,7 @@ globalThis.WafflePCBAppearance = (() => {
     for(const [field,film] of [["maskExpansion"," mask"],["pasteExpansion"," paste"]]){
       if(!Number.isFinite(shape[field]))continue;
       const width=shape.width+2*shape[field];
-      if(width>0)openings.push({...shape,kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""});
+      if(width>0)openings.push({...globalThis.WafflePackedBoard.plain(shape),kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""});
     }
     return openings;
   }
@@ -478,7 +478,8 @@ globalThis.WafflePCBAppearance = (() => {
     const at=[item.x||0,item.y||0], [x,y]=frame?Waffle.world(at,frame):at;
     // The footprint frame places the anchor. Glyph reflection belongs to the text row.
     const pose=textPose(item,(frame?.angle||0)+(item.angle||0),layer);
-    if(!frame)return {__proto__:globalThis.WafflePackedBoard.plain(item),...pose,x,y,upright:false};
+    item=globalThis.WafflePackedBoard.plain(item);
+    if(!frame)return {__proto__:item,...pose,x,y,upright:false};
     // Resolved fields and native lettering can inherit their authored text properties.
     return {__proto__:Object.getPrototypeOf(item),...item,...pose,x,y,upright:false};
   }

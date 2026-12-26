@@ -1,6 +1,7 @@
 "use strict";
 // What the workers that hold a board packed (app/kernel/model/packed-board.js) are checked with: the design
-// worker (app/shell/loader-workers/design-worker.js) and the refill worker (app/packages/pcb-pours/live-pour-worker.js).
+// worker (app/shell/loader-workers/design-worker.js), and the refill and design rule workers, which share
+// app/packages/pcb-pours/live-pour-worker.js.
 //   guard(G)      from then on every packed row of the global G throws on a whole-row expression ({...row},
 //                 Object.keys and the rest, Object.create, JSON.stringify, structuredClone), and its nested values and points
 //                 cannot be written. Every test that runs a packed mirror calls it: a worker shipped without
@@ -8,13 +9,14 @@
 //                 tests/workers/whole-rows.cjs counts those in the source.) A row with a symbol key, which the
 //                 board would not keep, is refused as it is added. Every shape of row gets a table, as if all
 //                 were common (make's many); a row is loose only where a caller asks for that. releaseLater
-//                 releases at once, so a row read after its mirror let it go throws too.
+//                 releases at once, so a row read after its mirror let it go throws too (but see later).
 //   prelude       the same as a script, run before a worker's own (playwright.cjs, browser-app-server.cjs)
-//   thread(script, options) -> a Node Worker of a refill worker's bootstrap script, with the prelude. A row
-//                 refused or read after its release fails the process, whatever the worker or its client caught.
-//                 options.journal: the steps the mirror's journal keeps (2,048 in the shipped worker);
-//                 options.plain: its rows as they came, as the design rule worker holds them; options.many: below
-//   refillSource(text, {journal, plain}) -> live-pour-worker.js's source so changed
+//   thread(script, options) -> a Node Worker of a refill or design rule worker's bootstrap script, with the
+//                 prelude. A row refused or read after its release fails the process, whatever the worker or its
+//                 client caught. options.journal: the steps the mirror's journal keeps (2,048 in the shipped
+//                 worker); options.plain: its rows as they came; options.many: below; options.later: releaseLater
+//                 as shipped, for the design rule worker, whose checks hold a replaced row until they next run
+//   refillSource(text, {journal, plain}) -> the source of live-pour-worker.js, or of a bundle with it, so changed
 //   worker({plain, many, historyLimit}) -> {G, open(project), edit(...), send, settle, ask(operation, args), errors, boards}
 //                 the design worker in its own global under Node, its boards packed or (plain) as they were before.
 //                 many: the rows a shape needs for a table (packed-board.js make): 1, or "undefined", the shipped number
@@ -76,7 +78,8 @@ const plainBoard = `globalThis.WafflePackedBoard = {
     release() {}
   }),
   is: () => false, has: (row, key) => Object.hasOwn(row, key), plain: row => row,
-  pointCount: row => Array.isArray(row.points) ? row.points.length : 0, readPoints: () => -1
+  pointCount: row => Array.isArray(row.points) ? row.points.length : 0, readPoints: () => -1,
+  ofKind: (items, kind) => items.filter(row => row.kind === kind)
 };`;
 
 function worker({plain = false, many = 1, historyLimit, app = appFile, source = text => text} = {}) {
@@ -136,18 +139,19 @@ function worker({plain = false, many = 1, historyLimit, app = appFile, source = 
 }
 // The guard as a script to run before a worker's own; both are strict.
 const prelude = '"use strict";\n(' + guard + ")();\n";
-const preludeOf = many => many === 1 ? prelude : prelude.replace("(many = 1)", "(many = " + many + ")");
+const preludeOf = (many, later = false) => (later ? prelude.replace("releaseLater: b.release, ", "") : prelude).replace("(many = 1)", "(many = " + many + ")");
 const refillSource = (text, {journal, plain}) => {
-  if (!text.includes("KEEP = 2048") || !text.includes("ready = packs = true")) throw Error("The refill mirror's journal length or its packed flag is written differently.");
+  const tables = "tables = G.WafflePackedBoard.make()";
+  if (!text.includes("KEEP = 2048") || !text.includes(tables)) throw Error("The mirror's journal length or its tables are written differently.");
   if (journal) text = text.replace("KEEP = 2048", "KEEP = " + journal);
-  return plain ? text.replace("ready = packs = true", "ready = true") : text;
+  return plain ? text.replace(tables, "tables = {add: row => row, releaseLater() {}}") : text;
 };
-function thread(script, {journal = 0, plain = false, many = 1, ...options} = {}) {
+function thread(script, {journal = 0, plain = false, many = 1, later = false, ...options} = {}) {
   const {Worker} = require("node:worker_threads");
   const change = journal || plain ? `{ const fs = require("node:fs"), read = fs.readFileSync, change = ${refillSource};
     fs.readFileSync = (file, ...rest) => { const text = read(file, ...rest); return /live-pour-worker\\.js$/.test(file) ? change(text, ${JSON.stringify({journal, plain})}) : text; }; }\n` : "";
-  const w = new Worker(preludeOf(many) + change + script, {...options, eval: true});
-  const check = error => { if (/packed row/i.test(error?.message ?? error ?? "")) setImmediate(() => { throw Error("The refill worker: " + (error.stack || error)); }); };
+  const w = new Worker(preludeOf(many, later) + change + script, {...options, eval: true});
+  const check = error => { if (/packed row/i.test(error?.message ?? error ?? "")) setImmediate(() => { throw Error("The board mirror's worker: " + (error.stack || error)); }); };
   w.on("error", check); w.on("message", data => check(data?.error));
   return w;
 }

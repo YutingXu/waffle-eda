@@ -12,14 +12,13 @@
 //   a count that rose    pass the row through WafflePackedBoard.plain(row), or test a key with has(row, key).
 //                        When the operand is never a mirrored board's row, raise the count and say why.
 //   a count that fell    lower it (node tests/workers/whole-rows.cjs --update lowers counts, never raises one).
-// whole-rows.json: {mirrors: {design: "packed", ...}, files: {file: {count, why}}}. The design rule worker's
-// files are counted before its mirror is packed, so that step starts from a known number.
+// whole-rows.json: {mirrors: {design: "packed", ...}, files: {file: {count, why}}}.
 // Node: node tests/workers/whole-rows.cjs [--update] [--list]
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {execFileSync} = require("node:child_process");
 const {scan, appScripts} = require("../support/app-scripts.cjs");
 
-const ROW = /^(?:item|i|it|row|part|track|via|pad|polygon|region|graphic|was|before|now|after|old|previous|current|live|source|next|p|v|o|a|b|g|x|tr|bp|rec|src|first|object|parent|copy)$/;
+const ROW = /^(?:item|i|it|row|part|track|via|pad|polygon|region|graphic|was|before|now|after|old|previous|current|live|source|next|p|v|o|a|b|g|x|tr|bp|rec|src|first|object|parent|copy|shape)$/;
 const OWN = new Set(["keys", "values", "entries", "hasOwn", "getOwnPropertyNames", "getOwnPropertyDescriptors", "assign", "create"]);
 const OPEN = {"(": ")", "[": "]", "{": "}"};
 
@@ -64,8 +63,8 @@ function wholeRows(src) {
   const of = src => wholeRows(src).map(x => x.what);
   assert.deepEqual(of("f({...item, x: 1}); g([...item]); h(...item); ({a, ...row}); ({...record.item}); ({...doc.items[k + f(1)]}); ({...options});"),
     ["{...} item", "{...} row", "{...} item", "{...} item"]);
-  assert.deepEqual(of('Object.keys(item); Object.assign({}, row); Object.assign(row, o); Object.keys(item.parameters); JSON.stringify(i, null); structuredClone(part); for (const k in track) {} "x" in via; own.hasOwnProperty.call(pad, k); Reflect.ownKeys(was)'),
-    ["Object.keys item", "Object.assign row", "Object.assign row", "JSON.stringify i", "structuredClone part", "in track", "in via", "hasOwnProperty.call pad", "Reflect.ownKeys was"]);
+  assert.deepEqual(of('Object.keys(item); Object.assign({}, row); Object.assign(row, o); Object.keys(item.parameters); JSON.stringify(i, null); structuredClone(part); for (const k in track) {} "x" in via; own.hasOwnProperty.call(pad, k); Reflect.ownKeys(was); Object.create(item, {})'),
+    ["Object.keys item", "Object.assign row", "Object.assign row", "JSON.stringify i", "structuredClone part", "in track", "in via", "hasOwnProperty.call pad", "Reflect.ownKeys was", "Object.create item"]);
   assert.deepEqual(of("const {x, ...rest} = item; const {...o} = options; ({x, ...p}); f({y, ...p} = a)"), ["...rest of item", "{...} p", "...rest of a"]);
   assert.deepEqual(of("Object.create(item); Object.assign(Object.create(part), {text}); ({__proto__: row, x}); ({__proto__: null}); Object.create(plain(item)); ({__proto__: plain(item)})"),
     ["Object.create item", "Object.create part", "__proto__ row"]);

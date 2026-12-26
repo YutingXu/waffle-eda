@@ -30,6 +30,8 @@
 //   is(row), has(row, key), plain(row), pointCount(row): a view or a plain row alike
 //   readPoints(row, out): a view's points as x, y, x, y… into out, and how many. -1 where no table holds them (a
 //     plain or loose row, points that are no list of number pairs): row.points is then the list itself
+//   ofKind(items, kind): the rows of one kind, in order, of a list of views, plain rows or both. For a pass that looks
+//     over the whole board: a getter called for every row costs JavaScriptCore more than the rest of such a loop
 globalThis.WafflePackedBoard = (() => {
   const GRID = 1e6, LIMIT = 2147483647;
   // What a table costs before its rows, and each of its columns, in bytes of V8's heap (measured by
@@ -95,6 +97,11 @@ globalThis.WafflePackedBoard = (() => {
     static is = v => typeof v === "object" && v !== null && #table in v;
     static table = view => view.#table ?? released();
     static slot = view => view.#slot;
+    // Its kind, which a table has for all its rows; place: the kind's in every table's `at`.
+    static kind(view, place) {
+      const table = view.#table ?? released(), column = table.at[place];
+      return column?.type === SAME ? column.data : view.kind;
+    }
     static move(view, table, slot) { view.#table = table; view.#slot = slot; }
     static field(key, place) {
       const absent = Object.prototype[key];
@@ -157,12 +164,7 @@ globalThis.WafflePackedBoard = (() => {
         case FLOAT: return c.data[slot];
         case STRING: return this.board.strings.list[c.data[slot]];
         case FLAG: return c.data[slot] === 1;
-        case POINTS: {
-          const flat = [], out = [];
-          this.board.points.read(c.data[slot], c.count[slot], this.exact, flat);
-          for (let i = 0; i < flat.length; i += 2) out.push([flat[i], flat[i + 1]]);
-          return out;
-        }
+        case POINTS: return this.board.points.list(c.data[slot], c.count[slot], this.exact);
         case SAME: return c.data;
         default: return c.data[slot];
       }
@@ -242,6 +244,12 @@ globalThis.WafflePackedBoard = (() => {
       return start;
     }
     drop(count, exact) { this.garbage += exact ? count : 2 * count; }
+    list(start, count, exact) {
+      const out = [];
+      if (exact) for (let k = 2 * start; count > 0; count--, k += 2) out.push([this.grid[k] / GRID, this.grid[k + 1] / GRID]);
+      else for (let k = start; count > 0; count--, k += 2) out.push([this.wide[k], this.wide[k + 1]]);
+      return out;
+    }
     read(start, count, exact, out) {
       if (exact) for (let i = 0, k = 2 * start; i < 2 * count; i++, k++) out[i] = this.grid[k] / GRID;
       else for (let i = 0; i < 2 * count; i++) out[i] = this.wide[start + i];
@@ -327,6 +335,16 @@ globalThis.WafflePackedBoard = (() => {
     table.board.points.read(c.data[slot], n, table.exact, out);
     return n;
   }
-  return {make, is: Row.is, has, plain, pointCount, readPoints};
+  function ofKind(items, kind) {
+    const out = [], place = placeOf("kind");
+    // The page's rows are plain. There row.kind alone costs less than asking each row whether it is a view.
+    if (!Row.is(items[0])) {
+      for (const row of items) if (row.kind === kind) out.push(row);
+      return out;
+    }
+    for (const row of items) if ((Row.is(row) ? Row.kind(row, place) : row.kind) === kind) out.push(row);
+    return out;
+  }
+  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedBoard;

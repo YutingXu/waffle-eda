@@ -13,10 +13,11 @@
   // checker) keeps its own position in it.
   const history = [], KEEP = 2048;
   let position = 0, floor = 0, wasPos = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
-  // The refill worker (load) holds the board's rows packed (WafflePackedBoard): packs, and tables, what
-  // holds them. The design rule worker, which shares this file, holds them as they came: its checks read
-  // whole rows. open: the plain row that sliced data is being added to, not packed yet.
-  let packs = false, tables = null, open = null;
+  // The board's rows are packed (WafflePackedBoard), in this worker and in the design rule worker, which
+  // shares this file. tables: what holds them. open: the plain row that sliced data is being added to, not
+  // packed yet. A row as it was may be held long after its journal step is dropped, by a check that has not
+  // read that edit yet: its slot is given back once nothing holds it (releaseLater).
+  let tables = null, open = null;
   const mirrored = doc => !!doc && doc === project?.documents[board];
   // The first step after a position (steps are in order).
   function stepAfter(since) {
@@ -109,9 +110,9 @@
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
     importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
-    ready = packs = true;
+    ready = true;
   }
-  const held = row => packs ? tables.add(row) : row;
+  const held = row => tables.add(row);
   // Sliced data is on its way for the last row: it is plain until the next message of another type.
   function unseal() {
     const {items} = project.documents[board], at = items.lastIndexOf(lastRow);
@@ -124,7 +125,7 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    if (packs) tables = G.WafflePackedBoard.make();
+    tables = G.WafflePackedBoard.make();
     board = message.board; defs = new Map(); positions = null; order++; pending = specPending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
@@ -152,7 +153,7 @@
     if (history.length > 2 * KEEP) {
       const dropped = history.splice(0, KEEP);
       floor = dropped.at(-1).at;
-      if (packs) for (const {was} of dropped) if (was) tables.releaseLater(was);
+      for (const {was} of dropped) if (was) tables.releaseLater(was);
     }
     const meta = docMeta.get(project.documents[board]);
     if (meta) meta.items++;
