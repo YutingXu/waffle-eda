@@ -16,7 +16,7 @@ const BOARD = [part("j1", "J1", 10, 10), part("j2", "J2", 45, 10), ...[3, 4, 5].
 
 module.exports = async function liveTools(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
-  const errors = [], failures = []; let checks = 0;
+  const errors = [], failures = []; let checks = 0, units = "mm";
   page.on("pageerror", e => { if (!/document is sandboxed/.test(e.message)) errors.push(e.message); });  // (a script's own frame)
   const only = process.env.LIVE_TOOLS_ONLY && new RegExp(process.env.LIVE_TOOLS_ONLY);
   const check = async (name, run) => {
@@ -43,7 +43,7 @@ module.exports = async function liveTools(browser) {
   const live = () => page.evaluate(() => !!WaffleNavHost.editInProgress());
   async function setup(items, select = [], kind = "pcb") {
     await page.evaluate(async a => {
-      const h = WaffleNavHost, p = Waffle.project("Live", [a.DEF]), d = p.documents.find(d => d.kind === a.kind);
+      const h = WaffleNavHost, p = Waffle.project("Live", [a.DEF]), d = p.documents.find(d => d.kind === a.kind); p.units = a.units;
       const board = p.documents.find(d => d.kind === "pcb");
       board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.grid = .5;
       d.items = a.items;
@@ -52,7 +52,7 @@ module.exports = async function liveTools(browser) {
       h.setLayer("Top"); h.act("select");
       if (a.kind === "pcb") h.view().fit(h.doc(), h.defs(), "board"); else h.view().restoreCamera({...h.view().camera(), cx:15, cy:15, scale:14});
       h.redraw();
-    }, {items, kind, DEF});
+    }, {items, kind, units, DEF});
     for (let k = 0; k < 20; k++) {
       await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), select); await wait(40);
       if (await page.evaluate(() => WaffleNavHost.selection().length) === select.length && k) break;
@@ -1281,6 +1281,55 @@ module.exports = async function liveTools(browser) {
     await inPage(() => WaffleNavHost.canvas().focus()); await key("Escape"); assert.equal(await open(), 0, "the next press closes them");
   });
   await inPage(() => { WaffleAdaptive.setTestEnabled(false); });
+
+  // ------------------------------------------------------------ what an operation reads out, in the board's unit (last: undo history, which the checks above count, holds 500 steps)
+  const tune = (action, from, to, more = async () => {}) => async () => {
+    await setup([track("a", "D0", [[10, 5], [40, 5]]), track("p", "USB_P", [[10, 20], [40, 20]]), track("n", "USB_N", [[10, 20.4], [30, 20.4], [31, 21.4], [32, 20.4], [40, 20.4]])]);
+    await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.lengthTuning = {version:1, groups:[{name:"G", members:["D0", "USB_P", "USB_N"], tolerance:.1, target:45}], targets:{"group:G":45}}; }, undefined, [{doc:d, items:[], fields:true}]); });
+    await act(action, 200); await click(from); await move(to); await more();
+  };
+  // A placed meander, selected; its outline's handles are where meanderGrips says.
+  const meander = more => tune("length-tune", [12, 5], [30, 5.5], async () => {
+    await click([30, 5.5]); await act("select");
+    await page.evaluate(() => { const h = WaffleNavHost, L = WaffleLength, m = L.meanders(h.doc())[0], ids = L.meanderItems(h.doc(), m).map(i => i.id); h.select(ids, ids[0]); }); await wait(100);
+    await more();
+  });
+  const grip = (name, by) => meander(async () => {
+    const p = await page.evaluate(name => WaffleLength.meanderGrips(WaffleNavHost.doc(), WaffleLength.meanders(WaffleNavHost.doc())[0].id).handles.find(h => h.name === name).at, name);
+    await move(p); await page.mouse.down(); await move([p[0] + by[0], p[1] + by[1]]);
+  });
+  const READS = {
+    ...Object.fromEntries(Object.entries(OPS).filter(([op]) => !/wire|schematic/.test(op)).map(([op, o]) => [op, () => o.start(true)])),
+    "length tuning":tune("length-tune", [12, 5], [22, 5.5]), "pair tuning":tune("length-tune-pair", [12, 20], [20, 20.5]), "skew tuning":tune("length-tune-skew", [12, 20], [20, 20.5]),
+    "phase tuning":tune("length-tune-phase", [12, 20.4], [38, 20.4]), "meander span":grip("end", [-6, 0]), "meander amplitude":grip("amplitude", [0, .6]),
+    "meander regenerated with no room":meander(async () => {
+      await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), walls = [5.7, 4.3].map(y => ({id:"w" + y, kind:"track", layer:"Top", width:.2, net:"X", points:[[9, y], [41, y]]})); h.edit(() => { d.items.push(...walls); }, undefined, walls); });
+      await act("meander-regenerate", 300);
+    }),
+    // Beside the last of a row: the smart guides give the gaps, then the assembly spacing rule what is left.
+    "a part moved":async () => {
+      await setup([part("j1", "J1", 8, 10), part("j2", "J2", 17, 10), part("j3", "J3", 34, 10)], ["j3"]);
+      await page.evaluate(async () => { await WaffleLazy.need(["WaffleDFA", "WaffleGuides", "WaffleRules"]); const h = WaffleNavHost, d = h.doc();
+        h.edit(() => WaffleRules.store(d, h.project(), {...WaffleRules.migrate(WaffleRules.defaults()), list:[WaffleDFA.defaultRule({defaultGap:3, matrix:[]})]}), undefined, h.touchedAll); });
+      await move([34, 10]); await page.mouse.down(); await move([26, 10]); await wait(60); await move([18.5, 10]);
+    }
+  };
+  await check("what is drawn and said during an operation has its lengths in the board's unit", async () => {
+    const said = {};
+    try {
+      for (units of ["mm", "mil"]) for (const [op, start] of Object.entries(READS)) {
+        await inPage(() => { const P = CanvasRenderingContext2D.prototype, draw = globalThis.__fillText ||= P.fillText; globalThis.__drawn = []; P.fillText = function (text, ...at) { __drawn.push(String(text)); return draw.call(this, text, ...at); }; });
+        await start(); await wait(120);
+        (said[op] ||= {})[units] = [...await inPage(() => __drawn), await status(), ...await page.locator(".timing-hud-line").filter({visible:true}).allTextContents()];
+        await page.mouse.up(); await key("Escape"); await key("Escape");
+      }
+    } finally { units = "mm"; await inPage(() => { if (globalThis.__fillText) CanvasRenderingContext2D.prototype.fillText = __fillText; }); }
+    // A fraction read on both boards was not converted. (Zero is the same in both; picoseconds, degrees and ohms are no lengths.)
+    const lengths = texts => new Set(texts.flatMap(t => t.match(/(?<![\w.])\d+\.\d+(?!\d| ?(?:ps|°|Ω))/g) || []).filter(Number));
+    const wrong = Object.entries(said).flatMap(([op, {mm, mil}]) => { const before = lengths(mm); return [...new Set(mil)].filter(t => /\d ?mm\b/.test(t) || [...lengths([t])].some(n => before.has(n))).map(t => op + ": " + t); });
+    assert.deepEqual(wrong, []);
+    for (const [op, {mil}] of Object.entries(said)) assert.ok(mil.some(t => /\d mil\b/.test(t)), "control: " + op + " reads out a length: " + [...new Set(mil)].join(" | "));
+  });
 
   await page.close();
   if (failures.length) { console.error(failures.join("\n")); throw Error(failures.length + " of " + checks + " live-tool checks failed"); }

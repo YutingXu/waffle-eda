@@ -2406,7 +2406,7 @@ globalThis.WaffleLength = (() => {
       const gauge = {kind: "phase", at: [...p], length: err, target: 0, tolerance, min: -tolerance, max: tolerance, ratio: 1, status,
         fraction: Math.max(0, Math.min(1, (err + hi) / (2 * hi))), windowFrom: (hi - tolerance) / (2 * hi), windowTo: (hi + tolerance) / (2 * hi),
         text: "Phase " + (err >= 0 ? "+" : "") + readout(err, o.unit) + " · max " + reading(maxE, o.unit) + " (±" + reading(tolerance, o.unit) + ")" + (ph.bumps ? " · " + ph.bumps + " bump" + (ph.bumps > 1 ? "s" : "") : "") + (ph.leads ? " · " + ph.leads + " on " + partner : ""),
-        delta: err, style: "Phase", amplitude: null, gap: null, miter: null, rounding: params.rounding, maxError: maxE, bumps: ph.bumps, leads: ph.leads};
+        delta: err, unit: o.unit, style: "Phase", amplitude: null, gap: null, miter: null, rounding: params.rounding, maxError: maxE, bumps: ph.bumps, leads: ph.leads};
       const plan = {add: [], remove: [], modify: ph.modify};
       last = {preview, length: err, target: 0, tolerance, progressRatio: 1, gauge, plan, result: ph, window: [], mode: "phase",
         sites: prof.map(s => ({at: s.at, error: s.error * (net === P ? 1 : -1), ok: Math.abs(s.error) <= tolerance + 1e-9, done: s.s <= upTo + 1e-9}))};
@@ -2610,7 +2610,7 @@ globalThis.WaffleLength = (() => {
       const delay = timed ? timed.startDelay + (length - startLength) * timed.delayPerMm : null;
       const gauge = {at: [...p], length: length + off, target: target + off, tolerance, min: target + off - tolerance, max: target + off + tolerance, ratio, status,
         fraction: Math.min(1, length / hi), windowFrom: (target - tolerance) / hi, windowTo: Math.min(1, (target + tolerance) / hi), xSignal: rules.xSignal || null,
-        text: reading(length + off, o.unit) + " / " + readout(target + off, o.unit) + (rules.xSignal ? " (xSignal)" : "") + (o.targetDelay != null ? " · target " + o.targetDelay.toFixed(1) + " ps" : ""), delta: length - target, style: STYLE_NAMES[params.style] || params.style,
+        text: reading(length + off, o.unit) + " / " + readout(target + off, o.unit) + (rules.xSignal ? " (xSignal)" : "") + (o.targetDelay != null ? " · target " + o.targetDelay.toFixed(1) + " ps" : ""), delta: length - target, unit: o.unit, style: STYLE_NAMES[params.style] || params.style,
         amplitude: result.amplitude, gap: result.gap ?? params.gap ?? gapGuess, miter: params.miter, rounding: params.rounding, delay};
       // Tuning sleeve: the band along the segment the pattern may grow into (its current and largest
       // amplitude), and the part of it already used, coloured by the target status as it is dragged.
@@ -2740,7 +2740,7 @@ globalThis.WaffleLength = (() => {
     g.fillStyle = "rgba(127,209,143,.35)"; g.fillRect(x + W * ga.windowFrom, y - 2, Math.max(2, W * (ga.windowTo - ga.windowFrom)), H + 4);
     g.fillStyle = ga.status === "within" ? "#7fd18f" : ga.status === "long" ? "#e8956e" : "#f0a32e"; g.fillRect(x, y, W * ga.fraction, H);
     g.font = "500 11px ui-monospace, Menlo, monospace"; g.fillStyle = "#e2e2e2"; g.textBaseline = "alphabetic";
-    g.fillText(ga.text + "  " + (ga.delta >= 0 ? "+" : "") + ga.delta.toFixed(3), x, y - 5);
+    g.fillText(ga.text + "  " + (ga.delta >= 0 ? "+" : "") + reading(ga.delta, ga.unit), x, y - 5);
     g.restore();
   }
   // Post-placement editable meander geometry: bounding sleeve + start/end/amplitude handles.
@@ -2867,7 +2867,7 @@ globalThis.WaffleLength = (() => {
       lastPlan = plan;
       const shortNote = !r.ok ? " · no room" : isShort ? " (" + readout(r.shortfall, opts.unit) + " short)" : "";
       const gauge = {
-        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, delta: -(r.shortfall || 0), ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
+        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, delta: -(r.shortfall || 0), unit: opts.unit, ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
         text: (handle === "amplitude" ? "Amplitude " + readout(curAmp, opts.unit, 2) : "Span " + readout(curWin[1] - curWin[0], opts.unit, 2)) + " · +" + readout(added, opts.unit) + shortNote
       };
       lastOverlay = {
