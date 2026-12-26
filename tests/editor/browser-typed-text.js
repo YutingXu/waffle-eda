@@ -7,6 +7,7 @@
 // the project in front. A name field that was only opened creates nothing.
 // "numbers" leaves a number for the next field while the module that reads numbers is still loading, so that the number is
 // given under what is typed next. "units" changes the units after each length was given: none is read in the other unit.
+// "forms" leaves each field that keeps its text for a button of its own, and asks for it after the same updates.
 // Run: node tests/editor/browser-typed-text.js [group ...]; the groups are below, each fixture group (fixtures: all of them) and "<kind> dialogs".
 const assert = require("node:assert/strict");
 const {chromium} = require("../support/playwright.cjs");
@@ -29,7 +30,7 @@ function inPage() {
   globalThis.Typed = {
     fields: within => [...new Set(fields(within).map(id))],
     numbers: (within, yes = true) => [...new Set(fields(within).filter(n => isNumber(n) === yes && n.type !== "search").map(id))],
-    length(within, field) { const n = fields(within).find(n => id(n) === field); return n && {text:n.value, unit:unit(n)}; },
+    length(within, field) { const n = fields(within).find(n => id(n) === field); return n && {text:n.value, unit:unit(n), refused:n.getAttribute("aria-invalid") === "true"}; },
     // Points at a field, and says what to type in it: a value the design does not hold yet.
     aim(within, field) {
       const n = fields(within).find(n => id(n) === field); if (!n) return null;
@@ -239,13 +240,36 @@ async function units(page, faults) {
   }
 }
 
-const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences", "numbers", "units"];
+// An empty field that gives the design nothing when it is left waits for the button of its form: it keeps its text, with
+// the keyboard in another field or nowhere.
+async function forms(page, faults) {
+  for (const [name, within, open] of await surfaces(page)) {
+    const shown = field => page.evaluate(([within, field]) => Typed.length(within, field) || {}, [within, field]), waits = [];
+    await open(page); await settle(page);
+    const empty = await page.evaluate(within => [...Typed.numbers(within), ...Typed.numbers(within, false)].filter(field => !Typed.length(within, field).text), within);
+    for (const field of empty) for (const [update, next] of [["held", "Tab"], ["refreshed", "Tab"], ["held", "nowhere"], ["other units", "Tab"]]) {
+      if ((await shown(field)).text === undefined) await open(page);
+      const typed = await type(page, within, field); if (!typed || typed.before.text !== typed.text || typed.given) break;
+      if (next === "Tab") await page.keyboard.press("Tab"); else await page.evaluate(() => { document.activeElement.blur(); });
+      await settle(page);
+      const left = await shown(field); if (left.text !== typed.text || left.refused || update === "other units" && left.unit || await page.evaluate(mark => Typed.holds(mark), typed.mark)) break;
+      count.fields++; if (!waits.includes(field)) waits.push(field);
+      await page.evaluate(update => Typed.update(update), update); await settle(page); await settle(page);
+      const now = (await shown(field)).text; if (!now?.includes(typed.mark)) faults.push(`${name} / ${field.split("|")[1]}: ${update}, the keyboard ${next === "Tab" ? "in the next field" : "nowhere"}, "${typed.text}" is "${now}"`);
+    }
+    if (show) console.log(`  ${name}: ${waits.map(field => field.split("|")[1]).join(", ") || "none waits"}`);
+    await geometry.dismiss(page);
+  }
+}
+
+const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences", "numbers", "units", "forms"];
 const groups = {
   ...Object.fromEntries(kinds.slice(0, 3).map(kind => [kind + " properties", (page, session, faults) => properties(page, faults, kind)])),
   panels: async (page, session, faults) => panels(page, faults),
   preferences: async (page, session, faults) => preferences(page, faults),
   numbers: (page, session, faults, fresh) => numbers(page, faults, fresh),
   units: (page, session, faults) => units(page, faults),
+  forms: (page, session, faults) => forms(page, faults),
   ...Object.fromEntries(["every panel", ...Object.keys(seeded)].map(name => [name, async (page, session, faults) => panels(page, faults, name)]))
 };
 // Dialogs and tools by the geometry fixtures. (Enter may press a dialog's button: what it gives is the panels' check.)

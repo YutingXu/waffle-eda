@@ -500,7 +500,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       table.append(show,heading,value,remove);
     }
     s.append(table);
-    const add = el("div", null, "sch-param-add");
+    const add = el("form", null, "sch-param-add");
     const nameIn = el("input"); nameIn.placeholder = "Name"; nameIn.setAttribute("aria-label", "New parameter name");
     const valueIn = el("input"); valueIn.placeholder = "Value"; valueIn.setAttribute("aria-label", "New parameter value");
     const quick = el("select"); quick.setAttribute("aria-label", "Common parameters");
@@ -508,7 +508,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     quick.onchange = () => {if (quick.value) {nameIn.value = quick.value; valueIn.focus();} quick.value = "";};
     add.append(quick, nameIn, valueIn, button("Add", () => {
       const k = nameIn.value.trim(); if (!k) {nameIn.focus(); return;}
-      c.edit(() => {setValue(k,valueIn.value);}, undefined, [part]);
+      if (c.edit(() => {setValue(k,valueIn.value);}, undefined, [part]) !== false) add.reset();
     }));
     s.append(add);
   }

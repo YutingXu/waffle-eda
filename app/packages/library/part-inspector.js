@@ -287,9 +287,9 @@ globalThis.WafflePartInspector = (() => {
                 // (Another edit is none of these fields' business unless it changed the choices they add to.)
                 if (!same() || JSON.stringify(PC.resolve(part, def)) !== drawn) throw Error("The component changed. Reopen Part choices.");
                 const target = hasPartOverride ? part : primary;
-                ctx.edit(() => PC.set(target, next, {syncPrimary: true}), "Update part choices: " + what, hasPartOverride ? [part] : [{library: true}]);
+                if (ctx.edit(() => PC.set(target, next, {syncPrimary: true}), "Update part choices: " + what, hasPartOverride ? [part] : [{library: true}]) === false) return false;
                 ctx.info?.("Updated part choices (" + what + ")");
-              } catch (err) { ctx.info?.(err?.message || String(err)); }
+              } catch (err) { ctx.info?.(err?.message || String(err)); return false; }
             }
           });
         });

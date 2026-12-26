@@ -127,7 +127,7 @@ globalThis.WaffleInspectorHost = (() => {
       // Until something is typed in a field the keyboard was brought back to, Undo there is the design's (editor-keys.js).
       panel.addEventListener("focusin", e => { given = null; if (moved) e.target.dataset.editorHistory = "field"; moved = false; });
       panel.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
-      panel.addEventListener("change", e => { given = e.target; }, true);
+      panel.addEventListener("change", e => { given = e.target.form ? null : e.target; }, true); // (A form gives at its button.)
     }
     // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
     // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
