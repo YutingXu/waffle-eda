@@ -764,6 +764,15 @@ globalThis.WaffleCommandsHeadless = (() => {
     release_revision: revisionCommand("release_revision"),
     set_revision_status: revisionCommand("set_revision_status"),
     variant_edit: revisionCommand("variant_edit"),
+    // One interface of a board, for the products that use it (packages/assemblies/assembly.js). One of that name is changed.
+    publish_interface: {run(p, a) {
+      const S = need("WaffleAssembly", "packages/assemblies/assembly.js"), doc = docOf(p, a, "pcb"), own = [...S.read(p).interfaces.values()].filter(f => f.pcb === doc.id && f.project === undefined);
+      const old = a.interface == null ? own.find(f => f.name === a.name) : own.find(f => f.id === a.interface) || own.find(f => f.name === a.interface) ||
+        fail("interface: " + doc.name + " has no interface " + JSON.stringify(a.interface) + (own.length ? ". It has " + own.map(f => f.name).join(", ") : "") + ".");
+      S.edit(p, {op: "publish", id: old?.id, name: a.name, pcb: doc.id, contacts: S.named(p, doc.id, a.contacts, old?.contacts)});
+      const {id, name, contacts} = [...S.read(p).interfaces.values()].find(f => f.name === a.name && f.pcb === doc.id && f.project === undefined);
+      return {document_id: doc.id, interface: id, name, contacts};
+    }},
     related_components: {run(p, a) { return need("WaffleRelated", "packages/library/related-parts.js").headless(p, a, docOf); }},
     board_rule_sets: {run(p, a) {
       const G = need("WaffleRuleGroups", "packages/drc/rule-groups.js"), doc = docOf(p, a, "pcb");

@@ -136,7 +136,7 @@ STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered trans
 STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/packages/library/symbol-wizard.js)
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/packages/library/generic-parts.js)
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
-STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
+STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status", "assembly_report", "edit_assembly")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
 STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
@@ -1434,12 +1434,14 @@ class Automation:
                   document_id=DOC,
                   mode={"enum": ["read", "plan", "proposal", "write"] if self.allow_write else ["read", "plan", "proposal"]},
                   source_sha256=SHA), ["command"], "edit")
-        T.extend(__import__("commands").tools(edit))  # headless-parity: run_command, list_commands
+        T.extend(__import__("commands").tools(edit, self))  # headless-parity: run_command, list_commands
         T.extend(__import__("diff_designs").tools(page))  # design diff: diff_designs (diff_designs.py, app/packages/history-diff-merge/diff.js)
         T.extend(__import__("review").tools(edit, page))  # review comments: list_comments, add_comment, resolve_comment (review.py)
         T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
+        if "assemblies" in self.butter_enabled:
+            __import__("assembly").tools(T, edit, page)  # product assemblies: assembly_report, edit_assembly, release_assembly (assembly.py)
         T.extend(__import__("round_trip").tools())  # Altium/KiCad round-trip safety boundary
         T.extend(__import__("layout_transplant").tools(edit, plan_mode, OUTPUT))  # cross-project eval-kit layout block extract & transplant
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
@@ -1633,7 +1635,7 @@ class Automation:
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
-                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
+                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120, "assembly_release": 300, "assembly_plan": 300,
                 "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):
@@ -3336,6 +3338,16 @@ class Automation:
 
     def tool_export_idx(self, a):
         return __import__("mcad").run(self, "export_idx", a)
+
+    # Product assemblies (assembly.py, assembly.js).
+    def tool_assembly_report(self, a):
+        return __import__("assembly").run(self, "assembly_report", a)
+
+    def tool_edit_assembly(self, a):
+        return __import__("assembly").run(self, "edit_assembly", a)
+
+    def tool_release_assembly(self, a):
+        return __import__("assembly").run(self, "release_assembly", a)
 
     def tool_import_netlist(self, a):
         return __import__("authoring").run(self, "import_netlist", a)

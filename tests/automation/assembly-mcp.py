@@ -1,0 +1,372 @@
+"""A product made of boards of other projects, through the live MCP server and its command line.
+
+A host with two bays of three springs and a card with three bare lands are made, publish their interfaces and are
+released, all through the server. A product project then installs one host and two cards, connects the bays, is
+reported on, edited, moved to newer revisions and released. The boards' own folders never change.
+
+Run: python3 -B tests/automation/assembly-mcp.py
+"""
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from mcp_stdio import Client, SERVER  # noqa: E402
+from native_sample import authored_files, ensure_native_host, read_design, write_design  # noqa: E402
+
+PINS, ROLES = ("P1", "P2", "P3"), ("signal", "return", "identification")
+SPRING = {"id": "spring", "name": "Spring", "prefix": "X", "value": "Spring",
+          "symbol": {"pins": [{"number": "1", "name": "P1", "x": 0, "y": 0, "length": 2.54, "orientation": 0, "electrical": 4}], "shapes": []},
+          "footprint": {"name": "Spring", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 2, "shape": "rect", "angle": 0, "drill": 0, "layer": "Top"}], "shapes": []}}
+
+
+ASSEMBLY = {"assembly_report", "edit_assembly", "release_assembly"}
+HOST, CARD = "../Host/Host.waffle", "../Card/Card.waffle"
+BUILD = [
+    {"op": "add_board", "name": "Host", "project": HOST, "revision": "A", "variant": None},
+    *({"op": "add_board", "name": name, "project": CARD, "revision": "A"} for name in ("Left", "Right")),
+    {"op": "connect", "name": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left"], "pins": [{"from": "P1", "to": "P1"}, {"from": "P2", "to": "P2"}, {"from": "P3", "to": "P3", "via": "r"}],
+     "harness": {"name": "Lead", "parts": [{"id": "r", "comment": "1k", "footprint": "0603", "mpn": "RC0603FR-071KL", "manufacturer": "Yageo", "quantity": 1}]}},
+    {"op": "copy_pairing", "id": "Bay 1", "copies": [{"name": "Bay 2", "from": ["Host", "Bay 2"], "to": ["Right", "Edge"]}]}]
+
+
+def spring(n, net):
+    return {"id": "x%d" % n, "kind": "part", "def": "spring", "ref": "X%d" % n, "x": n * 5, "y": 10, "angle": 0, "value": "Spring", "pinNets": {"1": net}}
+
+
+def land(n, net):
+    return {"id": "l%d" % n, "kind": "pad", "number": str(n), "x": n * 5, "y": 10, "w": 1, "h": 2, "shape": "rect", "angle": 0, "layer": "Bottom", "net": net}
+
+
+def model(name, items, library=()):
+    board = {"id": name.lower() + "-pcb", "kind": "pcb", "name": name + " board", "grid": 0.1, "outline": [[0, 0], [40, 0], [40, 20], [0, 20]], "notes": [], "items": list(items)}
+    return {"format": "atrium", "version": 1, "name": name, "library": list(library), "documents": [board]}
+
+
+class Assembly(Client, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """The boards and the product as every test starts with them."""
+        ensure_native_host()
+        cls.made = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.made.cleanup)
+        cls("prepare").prepare(Path(cls.made.name))
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "Work"
+        shutil.copytree(self.made.name, self.root)
+        self.path = self.root / "Product/Instrument.waffle"
+
+    @contextmanager
+    def product(self, *flags, roots=True, **options):
+        """The server on the product. Whatever is asked of it, the folders of the boards stay as they are."""
+        folders = lambda: {name: {p: p.read_bytes() for p in (self.root / name).rglob("*") if p.is_file()} for name in ("Host", "Card")}  # noqa: E731
+        before = folders()
+        with self.server(self.path, *(("--workspace-root", str(self.root)) if roots else ()), *flags, **options):
+            yield
+        self.assertEqual(folders(), before, "a board's own project is never written")
+
+    def report(self, **args):
+        """A report, with the design text beside the rest."""
+        out = self.call("assembly_report", args)
+        return dict(out, **out["untrusted_design_text"])
+
+    def prepare(self, root):
+        write_design(root / "Host/Host.waffle", model("Host", [spring(n + 1, ("SIG%d", "GND", "ID%d")[n % 3].replace("%d", str(n // 3 + 1))) for n in range(6)], [SPRING]))
+        write_design(root / "Card/Card.waffle", model("Card", [land(n + 1, net) for n, net in enumerate(("SIG", "GND", "ID"))]))
+        write_design(root / "Product/Instrument.waffle", model("Instrument", []))
+        with self.server(root / "Host/Host.waffle", "--allow-write"):
+            self.command("variant_edit", {"op": "create", "name": "No ID"})
+            self.command("variant_edit", {"op": "set_parts", "variant": "No ID", "designators": ["X6"], "fitted": False})
+            for bay in (1, 2):
+                self.command("publish_interface", {"name": "Bay %d" % bay, "contacts": [
+                    {"object": "X%d" % (bay * 3 - 2 + k), "pad": "1", "name": PINS[k], "role": ROLES[k]} for k in range(3)]})
+            self.command("release_revision", {"letter": "A", "overrides": [{"check": "drc", "reason": "Nets are joined on the bench"}]})
+        with self.server(root / "Card/Card.waffle", "--allow-write"):
+            self.command("publish_interface", {"name": "Edge", "contacts": [{"object": "l%d" % (k + 1), "name": PINS[k], "role": ROLES[k]} for k in range(3)]})
+            self.command("release_revision", {"letter": "A"})
+        with self.server(root / "Product/Instrument.waffle", "--allow-write", "--workspace-root", str(root)):
+            self.edit(BUILD, "write")
+
+    def edit(self, edits, mode="proposal", error=False):
+        return self.call("edit_assembly", {"edits": edits, "mode": mode}, error)
+
+    def command(self, name, args, mode="write", error=False):
+        return self.call("run_command", {"command": name, "args": args, "mode": mode}, error)
+
+    def call(self, name, args=None, error=False):
+        return self.tool(name, args, error=error, timeout=60)
+
+    @contextmanager
+    def server(self, path, *flags, butter=("--enable-butter", "assemblies")):
+        self.seq = 0
+        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *butter, *flags],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        try:
+            self.initialize()
+            yield
+        finally:
+            self.stop_server()
+
+    def test_report(self):
+        with self.product():
+            out = self.report()
+            self.assertEqual((out["complete"], out["blocking"], out["items"]), (True, 0, []))
+            self.assertEqual((out["examined"]["objects"], out["examined"]["instances"], out["examined"]["not_checked"]), (6, 3, ["placement and clearance"]))
+            boards = self.report(section="instances")["items"]
+            self.assertEqual([(b["name"], b["source_name"], b["letter"], b["status"], b["variant"], b["read"]) for b in boards],
+                             [("Host", "Host", "A", "released", None, True), ("Left", "Card", "A", "released", None, True), ("Right", "Card", "A", "released", None, True)])
+            for child in ("Card", boards[1]["source"], boards[1]["project"]):
+                self.assertEqual([b["name"] for b in self.report(uses=child)["items"]], ["Left", "Right"], "which boards use a child")
+            self.assertEqual({f["name"]: [c["name"] for c in f["contacts"]] for f in self.report(section="interfaces")["items"]}, {"Bay 1": list(PINS), "Bay 2": list(PINS), "Edge": list(PINS)})
+            wires = self.report(section="connections", offset=2, limit=1)
+            self.assertEqual((wires["total"], wires["next_offset"]), (6, 3))
+            wire, = wires["items"]
+            self.assertEqual((wire["connection"], wire["state"], wire["from"]["ref"], wire["from"]["net"], wire["to"]["net"]), ("Bay 1", "through", "X3", "ID1", "ID"))
+            path = self.report(trace=["Left", "P3"])
+            self.assertEqual(([r["from"]["ref"] for r in path["rows"]], [t["comment"] for t in path["through"]]), (["X3"], ["1k"]))
+            self.assertEqual([r["from"]["ref"] for r in self.report(trace=["Host", "Bay 2", "P1"])["rows"]], ["X4"])
+            for args, why in (({"trace": ["Host", "P1"]}, "trace: Name the interface of the board"), ({"trace": ["Left", "P9"]}, 'There is no contact "P9". Edge has P1, P2, P3'),
+                              ({"trace": ["Rear", "P1"]}, 'trace: There is no installed board "Rear"'), ({"uses": "Rear"}, 'uses: No board source has the ID, project ID or name "Rear"'),
+                              ({"uses": "Card", "section": "findings"}, "uses: It lists the installed boards"), ({"try": {"id": "Host"}}, "needs exactly one of revision or variant"),
+                              ({"try": {"id": "Host", "variant": "Full"}}, 'There is no variant "Full". It has No ID'), ({"try": {"id": "Card", "revision": "C"}}, 'Card has no revision "C". It has A (released)')):
+                self.assertIn(why, self.call("assembly_report", args, error=True))
+
+    def test_try_compares_without_changing(self):
+        with self.product("--allow-write"):
+            before = authored_files(self.root / "Product")
+            out = self.report(**{"try": {"id": "Host", "variant": "No ID"}})
+            self.assertEqual((out["complete"], out["blocking"]), (True, 0))
+            self.assertEqual([f["kind"] for f in out["findings"]["new"]], ["contact-open"])
+            self.assertEqual(out["total"], len(out["changes"]))
+            self.assertGreater(out["total"], 0)
+            self.assertEqual([f["kind"] for f in self.report(**{"try": {"id": "Card", "revision": "working"}})["findings"]["new"]], ["child-unreleased"])
+            self.assertEqual(self.report()["items"], [])
+            self.assertEqual(authored_files(self.root / "Product"), before)
+
+    def test_edits(self):
+        # Every edit, one after another, each on what the last one wrote. The children are read before each write.
+        with self.product("--allow-write"):
+            self.assertIn("proposal_file", self.edit([{"op": "set", "id": "Left", "name": "Port"}]))
+            self.assertEqual({b["name"] for b in self.report(section="instances")["items"]}, {"Host", "Left", "Right"}, "a proposal changes nothing")
+            self.edit([{"op": "set", "id": "Left", "name": "Port"}, {"op": "set", "id": "Host", "variant": "No ID"}], "write")
+            self.assertEqual({b["name"]: b["variant_name"] for b in self.report(uses="Host")["items"]}, {"Host": "No ID"})
+            finding, = self.report()["items"]
+            self.assertEqual(finding["kind"], "contact-open")
+            self.edit([{"op": "set", "id": "Host", "variant": None}], "write")
+            self.edit([{"op": "place", "id": "Host", "pose": {}}, {"op": "place", "id": "Port", "pose": {"on": ["Host", "Bay 1", "P1"], "datum": ["Edge", "P1"], "at": [0, 0, 2], "turn": [180, 0, 0]}}], "write")
+            self.assertEqual({b["name"]: b["placed"] for b in self.report(section="instances")["items"]}, {"Host": True, "Port": True, "Right": False})
+            # One card at the saved design: its source is split, and the connection keeps its contacts.
+            self.edit([{"op": "update_revision", "id": "Card", "revision": "working", "instances": ["Right"]}], "write")
+            self.assertEqual({b["name"]: b["letter"] for b in self.report(section="instances")["items"] if b["name"] != "Host"}, {"Port": "A", "Right": None})
+            out = self.report()
+            self.assertEqual((out["complete"], [f["kind"] for f in out["items"]]), (True, ["child-unreleased"]))
+            # An interface kept here for a board without one, which only the working design shows.
+            self.edit([{"op": "publish", "id": "Host", "name": "Test", "contacts": [{"object": "X6", "role": "probe", "required": False}]}], "write")
+            kept, = [f for f in self.report(section="interfaces")["items"] if f["kept_in"] == "product"]
+            self.assertEqual((kept["name"], [(c["name"], c["role"], c["required"]) for c in kept["contacts"]]), ("Test", [("1", "probe", False)]))
+            self.edit([{"op": "publish", "id": "Host", "interface": "Test", "name": "Probe", "contacts": [{"object": "X6"}, {"object": "X5", "pad": "1", "name": "GND"}]}], "write")
+            again, = [f for f in self.report(section="interfaces")["items"] if f["kept_in"] == "product"]
+            self.assertEqual((again["interface"], again["name"], again["contacts"][0]["contact"]), (kept["interface"], "Probe", kept["contacts"][0]["contact"]), "a contact keeps its ID by name")
+            # A connection made again without the harness, by equal names, then taken away with its board.
+            mate = self.report(section="connections")["items"][0]["mate"]
+            self.edit([{"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Port", "Edge"]}], "write")
+            wires = [w for w in self.report(section="connections")["items"] if w["mate"] == mate]
+            self.assertEqual([(w["state"], w["from"]["name"], w["to"]["name"]) for w in wires], [("joined", p, p) for p in PINS])
+            self.edit([{"op": "remove", "id": "Port"}], "write")
+            self.assertEqual({w["connection"] for w in self.report(section="connections")["items"]}, {"Bay 2"})
+            rows = [r for k, r in read_design(self.path).items() if k.startswith("assembly.")]
+            self.assertEqual(sorted((r["type"], r["name"]) for r in rows), [("instance", "Host"), ("instance", "Right"), ("mate", "Bay 2"), ("source", "Card"), ("source", "Host")])
+
+    def test_edits_refused(self):
+        connect = {"op": "connect", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}
+        with self.product("--allow-write"):
+            before = authored_files(self.root / "Product")
+            for entry, why in (
+                    ({"op": "place", "id": "Left"}, "pose"),
+                    ({"op": "remove", "id": "Left", "name": "x"}, "edits[0].name: remove does not take it. It takes id."),
+                    ({"op": "remove", "id": "Host"}, "Several rows are called \"Host\". Give the ID of one"),
+                    ({"op": "remove", "id": "Rear"}, "edits[0].id: There is no row \"Rear\""),
+                    ({"op": "set", "id": "Left", "variant": "Full"}, "edits[0].variant: There is no variant \"Full\". It has no variants"),
+                    ({"op": "set", "id": "Left", "path": "../Card/Card.waffle"}, "edits[0].id: There is no board source \"Left\""),
+                    ({"op": "add_board", "name": "Rear", "project": HOST, "revision": "A"}, "edits[0].variant: Choose the variant that is installed. It has No ID"),
+                    ({"op": "add_board", "name": "Rear", "project": CARD, "revision": "B"}, "edits[0].revision: Card has no revision \"B\". It has A (released)"),
+                    ({"op": "add_board", "name": "Rear", "project": CARD, "revision": "A", "board": "Main"}, "edits[0].board: There is no board \"Main\". It has Card board"),
+                    ({"op": "add_board", "name": "Rear", "project": "../Rear/Rear.waffle", "revision": "A"}, "There is nothing at ../Rear/Rear.waffle"),
+                    ({"op": "add_board", "name": "Rear", "project": "Instrument.waffle", "revision": "working"}, "cannot contain itself"),
+                    ({"op": "add_board", "name": "Rear", "project": str(self.root / "Card/Card.waffle"), "revision": "A"}, "is not relative to this project's folder"),
+                    ({"op": "update_revision", "id": "Card", "revision": "A", "instances": ["Host"]}, "edits[0]"),
+                    ({"op": "publish", "id": "Host", "name": "T", "contacts": [{"object": "X9"}]}, "contacts[0].object: There is no component or free pad \"X9\""),
+                    ({"op": "publish", "id": "Host", "name": "T", "contacts": [{"object": "X1", "pad": "7"}]}, "contacts[0].pad: X1 has no pad \"7\". Its pads are 1."),
+                    ({"op": "publish", "id": "Host", "name": "T", "interface": "U", "contacts": [{"object": "X1"}]}, "edits[0].interface: There is no interface kept in this product \"U\""),
+                    (dict(connect, pins=[{"from": "P1", "to": "P7"}]), "edits[0].pins[0].to: There is no contact \"P7\""),
+                    (dict(connect, to=["Left", "Rim"]), "edits[0].to: There is no interface \"Rim\". It has Edge."),
+                    (dict(connect, **{"from": ["Host"]}), "edits[0].from: Name the interface of the board after the board. It has Bay 1, Bay 2.")):
+                self.assertIn(why, self.edit([entry], "write", error=True), entry)
+            # All or none: the first edit alone would do.
+            self.assertIn("edits[1].id", self.edit([{"op": "set", "id": "Left", "name": "Port"}, {"op": "remove", "id": "Left"}], "write", error=True))
+            self.assertEqual(authored_files(self.root / "Product"), before)
+            stale = self.call("edit_assembly", {"edits": [{"op": "remove", "id": "Left"}], "mode": "write", "source_sha256": "0" * 64}, error=True)
+            self.assertIn("changed since revision", stale)
+        with self.product():
+            self.assertIn("--allow-write", self.edit([{"op": "remove", "id": "Left"}], "write", error=True))
+
+    def test_a_child_that_cannot_be_read_makes_the_answer_incomplete(self):
+        def reasons(**options):
+            with self.product(**options):
+                out = self.report()
+                self.assertFalse(out["complete"])
+                self.assertGreater(out["blocking"], 0)
+                self.assertFalse(self.report(section="quantities")["complete"])
+                self.assertIn("Not released", self.call("release_assembly", {"build": 1}, error=True))
+                return {s["name"]: s.get("reason") for s in out["sources"]}, " ".join(f["text"] for f in out["items"])
+        why, text = reasons(roots=False)
+        self.assertEqual(why, {"Host": "no-access", "Card": "no-access"})
+        self.assertIn("--workspace-root", text)
+        card = self.root / "Card"
+        card.rename(self.root / "Moved")
+        try:
+            before = authored_files(self.root / "Moved")
+            (self.root / "Card").mkdir()
+            why, text = reasons()
+            self.assertEqual(why, {"Host": None, "Card": "not-found"})
+            with self.product("--allow-write"):
+                self.edit([{"op": "set", "id": "Card", "path": "../Moved/Card.waffle"}], "write")
+                self.assertTrue(self.report()["complete"], "a project that moved is found again by its new path")
+                self.assertEqual(authored_files(self.root / "Moved"), before)
+                self.edit([{"op": "set", "id": "Card", "path": HOST}], "write")
+            self.assertEqual(reasons()[0]["Card"], "wrong-project")
+        finally:
+            shutil.rmtree(card)
+            (self.root / "Moved").rename(card)
+        with self.product("--allow-write"):
+            self.edit([{"op": "set", "id": "Card", "path": CARD}], "write")
+        packs = [p for p in card.rglob("*") if p.is_file() and p.parent.name == "assets"]
+        self.assertTrue(packs, "the card's released revision is stored")
+        for pack in packs:
+            pack.unlink()
+        self.assertEqual(reasons()[0]["Card"], "damaged")
+        manifest = card / "Card.waffle"
+        whole = manifest.read_text(encoding="utf-8")
+        manifest.write_text(whole.replace('"formatVersion":"2.0"', '"formatVersion":"9.0"', 1), encoding="utf-8")
+        self.assertEqual(reasons()[0]["Card"], "newer-format")
+        manifest.write_text(whole[:len(whole) // 2], encoding="utf-8")
+        self.assertEqual(reasons()[0]["Card"], "damaged")
+        (card / "Card.kicad_pcb").write_text("(kicad_pcb)", encoding="utf-8")
+        with self.product("--allow-write"):
+            self.edit([{"op": "set", "id": "Card", "path": "../Card/Card.kicad_pcb"}], "write")
+        why, text = reasons()
+        self.assertEqual(why["Card"], "not-found")
+        self.assertIn("Import a design of another tool", text)
+
+    def test_release(self):
+        with self.product():
+            plan = self.call("release_assembly", {"build": 5, "dry_run": True})
+            self.assertEqual((plan["complete"], plan["ready"], plan["blocking"], plan["written"]), (True, True, [], False))
+            self.assertEqual({j["folder"]: j["quantity"] for j in plan["untrusted_design_text"]["jobs"]}, {"Host-A": 5, "Card-A": 10})
+            carried, = [c["carried"] for c in plan["untrusted_design_text"]["checks"] if "carried" in c]
+            self.assertEqual(carried["reason"], "Nets are joined on the bench", "a reason recorded with the revision still holds")
+            self.assertFalse((self.root / "Product/Instrument-outputs").exists())
+            out = self.report(section="quantities", build=5)
+            self.assertEqual(({p["comment"]: p["quantity"] for p in out["items"]}, {b["name"]: b["quantity"] for b in out["boards"]}), ({"1k": 10, "Spring": 30}, {"Host": 5, "Card": 10}))
+            self.assertEqual([j["folder"] for j in self.report(section="outputs", build=5, offset=1)["items"]], [j["folder"] for j in plan["untrusted_design_text"]["jobs"]][1:])
+            made = self.call("release_assembly", {"build": 5, "date": "2026-12-26T12:00:00Z"})
+            self.assertEqual((made["written"], made["recorded"]), (True, False))
+            self.assertIn("without --allow-write", made["note"])
+        with self.product("--allow-write"):
+            made = self.call("release_assembly", {"build": 5, "date": "2026-12-26T12:00:00Z", "output_dir": "builds"})
+            self.assertEqual((made["ok"], made["recorded"]), (True, True))
+            folder = Path(made["output_dir"]) / made["name"]
+            self.assertLessEqual({"Host-A", "Card-A", "Connections.csv", "Quantities.csv", "assembly.json"}, {p.name for p in folder.iterdir()})
+            for f in made["files"]:
+                self.assertEqual(hashlib.sha256(Path(f["path"]).read_bytes()).hexdigest(), f["sha256"])
+            self.assertEqual([r["id"] for r in self.call("list_releases")["recorded"]], [made["release"]])
+            record, = read_design(self.path)["releases"]
+            self.assertEqual((record["build"]["quantity"], [(i["name"], i["revision"]["letter"]) for i in record["build"]["instances"]]), (5, [("Host", "A"), ("Left", "A"), ("Right", "A")]))
+            # A failed check needs a reason, and an unreleased board is never released.
+            self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
+            stopped = self.call("release_assembly", {"build": 1}, error=True)
+            self.assertIn("Not released", stopped)
+            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["blocking"], ["contact-open"])
+            overrides = [{"check": "contact-open", "reason": "The card has no ID here"}]
+            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": overrides})["blocking"], [])
+            self.assertTrue(self.call("release_assembly", {"build": 1, "overrides": overrides})["ok"])
+            self.edit([{"op": "update_revision", "id": "Card", "revision": "working"}], "write")
+            plan = self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": [*overrides, {"check": "child-unreleased", "reason": "Not asked"}]})
+            self.assertEqual((plan["ready"], plan["blocking"]), (False, ["child-unreleased"]))
+            self.assertIn("Not released", self.call("release_assembly", {"build": 1, "overrides": overrides}, error=True))
+            self.assertEqual(len(read_design(self.path)["releases"]), 2)
+
+    def test_nothing_is_written_when_a_board_changes_during_the_release(self):
+        from server import Server
+        server = Server(self.path, allow_write=True, workspace_roots=[str(self.root)], butter_enabled=["assemblies"])
+        self.addCleanup(server.close)
+        automation, card = server.automation, self.root / "Card/Card.waffle"
+        ask, before = automation.js, authored_files(self.root / "Product")
+
+        def js(op, *args, **options):
+            if op == "release_file" and args[0]["index"] == 0:
+                card.write_text(card.read_text(encoding="utf-8").replace('"name":"Edge"', '"name":"Rim"'), encoding="utf-8")
+            return ask(op, *args, **options)
+        automation.js = js
+        with self.assertRaisesRegex(ValueError, "Nothing was written"):
+            automation.call("release_assembly", {"build": 1})
+        self.assertFalse((self.root / "Product/Instrument-outputs").exists())
+        self.assertEqual(authored_files(self.root / "Product"), before, "the product has no record of it")
+
+    def test_a_product_with_revisions_is_still_saved_after_its_children_were_read(self):
+        # The reader of the product must not be the one that last read a child: the next save is planned against it.
+        with self.product("--allow-write"):
+            self.command("release_revision", {"letter": "A", "overrides": []})
+            self.assertTrue(self.report()["complete"])
+            self.assertIn("released", self.edit([{"op": "set", "id": "Left", "name": "Port"}], "write", error=True))
+            self.command("new_revision", {"letter": "B"})
+            self.assertTrue(self.report()["complete"])
+            self.edit([{"op": "set", "id": "Left", "name": "Port"}], "write")
+            self.assertTrue(self.report()["complete"])
+            self.command("release_revision", {"letter": "B", "overrides": []})
+        letters = [r["letter"] for r in read_design(self.path)["revisions"]]
+        self.assertEqual(letters, ["A", "B"])
+
+    def test_publish_interface(self):
+        host = self.root / "Host/Host.waffle"
+        with self.server(host, "--allow-write"):
+            self.assertIn("released", self.command("publish_interface", {"name": "Bay 3", "contacts": [{"object": "X1"}]}, error=True), "a released revision is frozen")
+            self.command("new_revision", {"letter": "B"})
+            first = self.command("publish_interface", {"name": "Bay 1", "contacts": [{"object": "x1", "name": "P1", "role": "signal"}]})["untrusted_design_text"]
+            for args, why in (({"name": "Bay 3", "interface": "Bay 9", "contacts": [{"object": "X1"}]}, "interface: Host board has no interface \"Bay 9\". It has Bay 1, Bay 2."),
+                              ({"name": "Bay 3", "contacts": [{"object": "X99"}]}, "contacts[0].object: There is no component or free pad \"X99\"")):
+                self.assertIn(why, self.command("publish_interface", args, error=True))
+            again = self.command("publish_interface", {"interface": "Bay 1", "name": "Port", "contacts": [{"object": "X1", "name": "P1"}]})["untrusted_design_text"]
+            self.assertEqual((again["interface"], again["contacts"][0]["id"]), (first["interface"], first["contacts"][0]["id"]))
+        faces = [v["name"] for k, v in read_design(host).items() if k.startswith("interface.")]
+        self.assertEqual(sorted(faces), ["Bay 2", "Port"])
+
+    def test_the_tools_are_a_beta_feature(self):
+        with self.product(butter=()):
+            self.assertEqual(ASSEMBLY & {t["name"] for t in self.request("tools/list", {}, 30)["result"]["tools"]}, set())
+            self.assertNotIn("publish_interface", json.dumps(self.call("list_commands")))
+        with self.product():
+            self.assertLessEqual(ASSEMBLY, {t["name"] for t in self.request("tools/list", {}, 30)["result"]["tools"]})
+            self.assertIn("publish_interface", json.dumps(self.call("list_commands")))
+
+    def test_command_line(self):
+        def run(tool, args):
+            return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--enable-butter", "assemblies", "--cli", tool, "--args", json.dumps(args)],
+                                  capture_output=True, text=True, timeout=60)
+        out = run("assembly_report", {"section": "findings"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual((json.loads(out.stdout)["complete"], json.loads(out.stdout)["blocking"]), (True, 0))
+        self.assertNotEqual(run("assembly_report", {"uses": "Rear"}).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

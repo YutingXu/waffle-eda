@@ -133,6 +133,25 @@ globalThis.WaffleAssembly = (() => {
   }
   const contacts = (project, pcb, variant) => boardContacts(project, pcb, variant).all();
 
+  // Contacts as a user names them, for the publish edit: [{object, pad?, name?, role?, required?, land?}]. object is a
+  // component (ID or designator) or a free pad (ID). Without pad, every pad of the object. old: the contacts the
+  // interface had, whose IDs stay with their names, so that the connections hold.
+  function named(project, pcb, list, old = []) {
+    const pads = [...new Map(contacts(project, pcb, null).map(c => [place(c.ownerId, c.terminal ?? null), c])).values()], ids = new Map(old.map(c => [c.name, c.id]));
+    return list.flatMap(({object, pad, name, role, required = true, land}, at) => {
+      const where = "contacts[" + at + "]", key = object.trim().toUpperCase(), own = pads.filter(c => c.ownerId === object);
+      const all = own.length ? own : pads.filter(c => c.ref?.trim().toUpperCase() === key), hits = all.filter(c => pad === undefined || c.terminal === pad);
+      if (!all.length) fail(where + ".object: There is no component or free pad " + JSON.stringify(object) + " with a contact on this board.");
+      if (new Set(all.map(c => c.ownerId)).size > 1) fail(where + ".object: Several components are called " + JSON.stringify(object) + ". Give the ID of one.");
+      if (!hits.length) fail(where + ".pad: " + object + " has no pad " + JSON.stringify(pad) + ". Its pads are " + all.slice(0, 40).map(c => c.terminal).join(", ") + ".");
+      if (name !== undefined && hits.length > 1) fail(where + ".name: " + object + " has several pads. Give the pad called " + JSON.stringify(name) + ".");
+      return hits.map(({ownerId, terminal}) => {
+        const label = name ?? terminal ?? object;
+        return {...(ids.has(label) && {id: ids.get(label)}), name: label, ...(role && {role}), required, ownerId, ...(terminal !== undefined && {terminal}), ...(land && {land})};
+      });
+    });
+  }
+
   // ------------------------------------------------------------------ the chosen boards
   const REASON = {
     "not-read": "has not been read", "not-found": "was not found", "no-access": "is in a folder that is not open here", "wrong-project": "is another project than the one chosen",
@@ -156,7 +175,8 @@ globalThis.WaffleAssembly = (() => {
     if (entry.root !== revision.root) return {reason: "revision-changed"};
     return release && entry.status !== "released" ? {reason: "unreleased"} : null;
   }
-  // One read of a product with its loaded children: selected: Map(instance ID -> a selection of WaffleProjectSelection),
+  // One read of a product with its loaded children: selected: Map(instance ID -> a selection of WaffleProjectSelection
+  // with the interfaces of its board),
   // missing: [{source, instance?, reason, text}], contact(instance, contact, interface?) below.
   function open(product, children, {release = false} = {}) {
     const model = read(product), selected = new Map(), missing = [], faces = new Map(), boards = new Map();
@@ -183,7 +203,7 @@ globalThis.WaffleAssembly = (() => {
         faces.set(source.id, {own, mine});
         for (const s of choose(placed)) {
           const views = add(boards, s.project, () => new Map());
-          selected.set(s.path[0], {...s, board: source.pcb, contacts: add(views, source.pcb, () => boardContacts(s.project, source.pcb, s.variant?.id ?? null))});
+          selected.set(s.path[0], {...s, board: source.pcb, interfaces: [...mine.values()], contacts: add(views, source.pcb, () => boardContacts(s.project, source.pcb, s.variant?.id ?? null))});
         }
       } catch (error) { reject({reason: reasonOf(error), detail: error.message}); }
     }
@@ -486,6 +506,6 @@ globalThis.WaffleAssembly = (() => {
     for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
     return {keys, label};
   }
-  return Object.freeze({ROW, FACE, LIMIT, read, contacts, select, report, changes, trace, edit});
+  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, select, report, changes, trace, edit});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssembly;

@@ -1,0 +1,234 @@
+"""Product assembly tools of the Waffle MCP server (the JavaScript side is mcp/assembly.js over app/packages/assemblies/):
+
+  assembly_report   read-only: the boards of a product, how their contacts meet, findings, quantities, board orders
+  edit_assembly     change the rows of the product: boards, revisions, connections, positions
+  release_assembly  the release packages of every board of a build, in <project>-outputs/releases/
+
+A product is an ordinary project whose rows name boards of other projects, its children. A child is found by the path
+its row holds, resolved against the product's folder and confined to the workspace roots like open_project, and it
+counts only when the project there has the ID and the revision the row names. It is read and never written.
+The tools are a beta feature: --enable-butter assemblies.
+"""
+import os
+from pathlib import Path, PurePosixPath
+import re
+import time
+
+from board_runner import APP, HERE, MODULES, ToolLimit
+import commands
+from folder_design import FolderProject
+from folder_files import FolderError, FolderFiles, is_folder_selection
+from foreign_design import resolve_workspace_path
+
+MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "folder-project-mcp", "revision-store"), False)
+MODULES["assembly-release"] = (APP / "packages/assemblies/assembly-release.js", ("assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom"), False)
+ENGINE = ("assembly-mcp",)
+
+
+def release_engine(au):
+    """What the release of a board needs, for each child."""
+    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", *(("odb",) if "odb" in au.butter_enabled else ()))
+
+
+class Unread(ValueError):
+    """Why a child cannot be read: a reason of WaffleAssembly's child-unavailable finding, and what to do about it."""
+    def __init__(self, reason, text):
+        super().__init__(text)
+        self.reason = reason
+
+
+# ---------------------------------------------------------------- tools
+S, BOOL = commands.S, commands.BOOL
+XYZ = {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}
+END = {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 2}
+REVISION = S(80, minLength=1, description="Revision letter or ID, or working for the saved design.")
+CHILD_VARIANT = {"type": ["string", "null"], "maxLength": 300, "description": "Variant of the child by ID or name; null is the base design."}
+CONTACT = {"type": "array", "items": S(160, minLength=1), "minItems": 2, "maxItems": 3}
+PART = {"type": "object", "additionalProperties": False, "required": ["id", "quantity"], "properties": {
+    "id": S(160, minLength=1, description="Any ID that is unique in this harness; a pin's via names it."), "comment": S(1024), "footprint": S(1024),
+    "mpn": S(1024), "manufacturer": S(1024), "quantity": {"type": "integer", "minimum": 1, "maximum": 100000}}}
+# What each edit needs and what else it takes.
+EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant")), "set": (("id",), ("name", "variant", "path")), "remove": (("id",), ()),
+         "connect": (("from", "to"), ("id", "name", "pins", "harness")), "copy_pairing": (("id", "copies"), ()),
+         "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "publish": (("id", "name", "contacts"), ("interface",))}
+
+
+def tools(T, edit, page):
+    import automation as AU
+    entry = {"type": "object", "additionalProperties": False, "required": ["op"], **AU.needs(*(({"op": op}, *required) if required else {"op": op} for op, (required, _) in EDITS.items())), "properties": {
+        "op": {"enum": list(EDITS)},
+        "id": S(160, minLength=1, description="ID or name of the row to change (assembly_report lists them)."),
+        "name": S(160, minLength=1),
+        "project": S(1024, minLength=1, description="add_board: path of the other Waffle project, relative to this project's folder. It is only read, and must be inside the workspace roots."),
+        "path": S(1024, minLength=1, description="set, on a board source: where its project is now, relative to this project's folder."),
+        "board": S(256, minLength=1, description="add_board: PCB name or ID in that project. Omitted: its only board."),
+        "revision": REVISION, "variant": CHILD_VARIANT,
+        "instances": {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 200, "uniqueItems": True, "description": "update_revision: only these installed boards. Omitted: all of the source."},
+        "from": dict(END, description="[installed board, interface]; the interface may be left out when the board has one."), "to": dict(END, description="As from."),
+        "pins": {"type": "array", "minItems": 1, "maxItems": 2000, "description": "Contact pairs by name or ID. Omitted: the contacts with equal names.",
+                 "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {
+                     "from": S(160, minLength=1), "to": S(160, minLength=1), "via": S(160, minLength=1, description="ID of the harness part the wire runs through; the nets on both sides stay apart.")}}},
+        "harness": {"type": "object", "additionalProperties": False, "required": ["name", "parts"], "description": "Given for a cable or lead between the boards. Without it the boards touch, and a contact is used once.",
+                    "properties": {"name": S(160, minLength=1), "parts": {"type": "array", "maxItems": 2000, "items": PART}}},
+        "copies": {"type": "array", "minItems": 1, "maxItems": 500, "description": "copy_pairing: the other places that get the same wires, matched by contact name.",
+                   "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {"name": S(160, minLength=1), "from": END, "to": END}}},
+        "pose": {"type": ["object", "null"], "additionalProperties": False, "description": "Position of an installed board, or null to take it away.", "properties": {
+            "on": dict(CONTACT, description="[installed board, interface, contact] it stands on. Omitted: the origin of the product."),
+            "datum": {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 2, "description": "[interface, contact] of this board that is put there. Omitted: its own origin."},
+            "at": dict(XYZ, description="Offset in mm [x, y, z]."), "turn": dict(XYZ, description="Degrees about X, then Y, then Z.")}},
+        "interface": S(160, minLength=1, description="publish: the interface kept in this product to change, by ID or name, when name is a new name for it."),
+        "contacts": commands.CONTACTS}}
+    T.append(("assembly_report", "Report on a product made of boards of other Waffle projects (read-only; the other projects are only read). section: findings (default: open, missing or "
+              "mismatched contacts, joined nets, unreadable or unreleased children), instances (installed boards with revision and variant), interfaces (the contacts each board offers), "
+              "connections (every wire with net, role and state), quantities (parts for a build) or outputs (the PCB orders for it). uses lists the installed boards of one child, trace follows "
+              "one contact through the product, and try compares the product with another revision or variant without changing it. complete is false when a row or a child could not be read: "
+              "then no finding does not mean that all is well." + AU.UNTRUSTED_NOTE,
+              dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs"]},
+                   uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
+                   trace=dict(CONTACT, description="[installed board, interface, contact], by name or ID; the interface may be left out when the board has one."),
+                   **{"try": {"type": "object", "additionalProperties": False, "required": ["id"], **AU.needs("revision", "variant", only=True), "properties": {
+                       "id": S(160, minLength=1, description="A board source, or one installed board, by ID or name."), "revision": REVISION, "variant": CHILD_VARIANT}}},
+                   build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products, for quantities and outputs (default 1)."}, **page), [], "read"))
+    T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. The edits run in order, all or none, and later ones can name what "
+              "earlier ones added. add_board installs a board at one revision and variant; set renames a row, changes a variant or the path of a source; remove takes a row away with what "
+              "depends on it; connect joins two interfaces, or replaces the connection id; copy_pairing repeats its wires for other boards; update_revision moves a source, or some of its "
+              "boards, to another revision; place sets a position; publish keeps an interface here for a board that was released without one (run_command publish_interface makes one in the "
+              "board's own project). The other projects are never changed." + AU.UNTRUSTED_NOTE,
+              dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
+    T.append(("release_assembly", "Make the release packages of every board a product needs, for a number of products, in <project>-outputs/releases/: one folder for each PCB order, "
+              "Connections.csv, Quantities.csv and assembly.json. Every board must be used at a released revision, and the findings of the product and the checks of each board must pass "
+              "or have an override with a reason. dry_run returns the board orders and the checks and writes nothing. With --allow-write the release is also recorded in the product. "
+              "The boards' own projects are never changed." + AU.UNTRUSTED_NOTE,
+              dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product, for the package name."),
+                   notes=S(4000), date=AU.DATE, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
+                   overrides={"type": "array", "maxItems": 1000, "description": "Failed checks to accept, each with a recorded reason. dry_run lists the check IDs.", "items": {
+                       "type": "object", "additionalProperties": False, "required": ["check", "reason"], "properties": {
+                           "check": S(512, minLength=1), "reason": S(500, minLength=3, pattern=r"\S")}}}), ["build"], "output"))
+
+
+# ---------------------------------------------------------------- children
+def locate(au, path):
+    """The project a row's path names, inside the workspace roots. A path in a file is a hint and grants no access."""
+    server = au.server
+    if not path:
+        raise Unread("not-found", "Its row holds no path. Give one with edit_assembly set and path.")
+    if PurePosixPath(path).is_absolute() or "\\" in path or ":" in path:
+        raise Unread("not-found", "Its path " + path[:200] + " is not relative to this project's folder.")
+    target = Path(os.path.normpath(server.path.parent / path))
+    roots = server.effective_workspace_roots()
+    if not any(target == root or root in target.parents for root in roots):
+        raise Unread("no-access", "Start the server with --workspace-root for the folder that holds " + path[:200] + ".")
+    if not target.exists():
+        raise Unread("not-found", "There is nothing at " + path[:200] + ".")
+    try:
+        real = resolve_workspace_path(str(target), roots)
+    except ValueError as error:
+        raise Unread("no-access", str(error)) from None
+    if not is_folder_selection(real):
+        raise Unread("not-found", path[:200] + " is not a Waffle project. Import a design of another tool into one first (import_design).")
+    return real
+
+
+def read_children(au, **ask):
+    """Read every child the call needs into the engine, beside the bound project. One that cannot be read is kept as
+    missing with the reason, so the answer is incomplete, not refused. Returns {manifest path: its SHA-256}."""
+    groups, versions = {}, {}
+
+    def miss(rows, reason, text):
+        au.js("assembly_missing", {"keys": [r["key"] for r in rows], "reason": reason, "text": text}, modules=ENGINE)
+    for row in au.js("assembly_sources", ask, modules=ENGINE)[0]["sources"]:
+        try:
+            groups.setdefault(locate(au, row["path"]), []).append(row)
+        except Unread as error:
+            miss([row], error.reason, str(error))
+    for path, rows in groups.items():
+        try:
+            manifest, digest = read_child(au, path, rows)
+            versions[manifest] = digest
+        except ToolLimit:
+            raise
+        except ValueError as error:
+            if isinstance(error, FolderError) and error.state == "conflict":
+                raise  # The child is being saved: read again.
+            text = str(error)
+            miss(rows, "newer-format" if re.search(r"newer Waffle|Unsupported required feature|unsupported.*format", text, re.I) else "damaged", text)
+    return versions
+
+
+def read_child(au, path, rows):
+    files = FolderFiles(path)
+    try:
+        child = FolderProject(files, au.runner, beside=True)
+        with files.snapshot() as (read, seen):
+            manifest = read(files.path.name)
+            child.run("start", manifest)
+            working = any(r["working"] for r in rows)
+            if working:
+                child.read_members(manifest, lambda ref: child.member(read, ref))
+            need = child.run("revision_needs", revisions=[ref for r in rows for ref in r["revisions"]])[0]
+            child.read_packs(read, need["packs"], need["assets"])
+            au.js("assembly_child", {"keys": [r["key"] for r in rows], "working": working}, modules=ENGINE)
+        return files.path, seen[files.path.name]
+    finally:
+        files.close()
+
+
+def unchanged(au, path, digest):
+    files = FolderFiles(path)
+    try:
+        return FolderProject(files, au.runner, beside=True).same({path.name: digest})
+    finally:
+        files.close()
+
+
+# ---------------------------------------------------------------- the tools' calls
+def assembly_report(au, a):
+    args = {("attempt" if k == "try" else k): v for k, v in a.items()}
+    read_children(au, **({"attempt": a["try"]} if "try" in a else {}))
+    modules = release_engine(au) if a.get("section") in ("quantities", "outputs") else ENGINE
+    return dict(au.js("assembly_report", args, modules=modules)[0], file_revision=au.server.digest)
+
+
+def edit_assembly(au, a):
+    from automation import ToolError
+    for i, entry in enumerate(a["edits"]):
+        required, optional = EDITS[entry["op"]]
+        extra = sorted(entry.keys() - {"op", *required, *optional})
+        if extra:
+            raise ToolError("edits[%d].%s: %s does not take it. It takes %s." % (i, extra[0], entry["op"], ", ".join((*required, *optional))), "invalid_arguments")
+    read_children(au, edits=a["edits"])
+    result = au.js("assembly_edit", {"edits": a["edits"]}, modules=ENGINE)[0]
+    return au.edited("edit_assembly", dict(a, mode=a.get("mode", "proposal")), result)
+
+
+def release_assembly(au, a):
+    from automation import ToolError
+    args = {k: v for k, v in a.items() if k not in ("dry_run", "output_dir", "source_sha256")}
+    args.update(odbEnabled="odb" in au.butter_enabled, toolVersion=au.app_version())
+    versions, modules = read_children(au), release_engine(au)
+    if a.get("dry_run"):
+        return dict(au.js("assembly_plan", args, modules=modules)[0], written=False, output_dir=str(au.output_base() / "releases"), file_revision=au.server.digest)
+    started = time.perf_counter()
+    made = au.js("assembly_release", args, modules=modules)[0]
+    try:
+        contents = [(head["name"], au.payload(head, body)) for head, body in (au.js("release_file", {"index": i}) for i in range(made.pop("files")))]
+        product = au.server.folder
+        if not product.same(product.last["read_set"]) or not all(unchanged(au, path, digest) for path, digest in versions.items()):
+            raise ToolError("The product or one of its boards changed while the release was made. Nothing was written. Release it again.", "stale_source")
+        folder = au.output_dir(a, "releases")
+        files = [au.save_tree(folder, name, data) for name, data in contents]
+        out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
+        if not au.allow_write:
+            return dict(out, recorded=False, note="The files are written. The product has no record of this release, because the server runs without --allow-write.", file_revision=au.server.digest)
+        result = au.js("assembly_record", {}, modules=modules)[0]
+        saved = au.finish("release_assembly", {"mode": "write"}, result)
+        return dict(saved, **out, recorded=True, release=result["release"])
+    finally:
+        au.js("release_done")
+
+
+RUN = {"assembly_report": assembly_report, "edit_assembly": edit_assembly, "release_assembly": release_assembly}
+
+
+def run(au, name, a):
+    return RUN[name](au, a)

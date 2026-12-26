@@ -1,0 +1,254 @@
+"use strict";
+// Product assemblies for the MCP server (mcp/assembly.py), over app/packages/assemblies/.
+//   op assembly_sources  {edits, attempt}          -> the projects a call needs: {sources: [{key, path, revisions, working}]}
+//   op assembly_child    {keys, working}           takes the project folder-project.js read beside the bound one
+//   op assembly_missing  {keys, reason, text}      or why it could not be read
+//   op assembly_report   {section, uses, trace, attempt, build, offset, limit}
+//   op assembly_edit     {edits}                   on the working copy
+//   op assembly_plan     {build, date, overrides, ...}  the checks and board orders of a release
+//   op assembly_release  the same                       its files, fetched with release_file; assembly_record adds the record
+// The children wait here from one op to the next, as WaffleAssembly takes them. A user names rows, interfaces and
+// contacts by ID or name; the stored rows hold IDs only.
+globalThis.WaffleAssemblyHeadless = (() => {
+  const G = globalThis, S = G.WaffleAssembly;
+  const fail = m => { throw Error(m); };
+  const quote = v => JSON.stringify(v);
+  const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
+  const added = path => "add:" + path; // the key of a child an add_board edit names by its path
+  let children = new Map();
+
+  // ------------------------------------------------------------------ names
+  // One row of a list by its ID or name. A name that several have is refused.
+  function one(rows, ref, arg, what, hint) {
+    const list = [...rows], key = String(ref).trim().toLowerCase(), hit = list.find(r => r.id === ref);
+    if (hit) return hit;
+    const exact = list.filter(r => r.name === ref), found = exact.length ? exact : list.filter(r => r.name.toLowerCase() === key);
+    if (found.length > 1) fail(arg + ": Several rows are called " + quote(ref) + ". Give the ID of one: " + found.map(r => r.id + (r.type ? " (" + r.type + ")" : "")).join(", ") + ".");
+    return found[0] || fail(arg + ": There is no " + what + " " + quote(ref) + ". " + hint);
+  }
+  const LISTED = "assembly_report lists the rows of this product with their IDs and names.";
+  const source = (model, ref, arg) => one(model.sources.values(), ref, arg, "board source", LISTED);
+  const instance = (model, ref, arg) => one(model.instances.values(), ref, arg, "installed board", LISTED);
+  const mate = (model, ref, arg) => one(model.mates.values(), ref, arg, "connection", LISTED);
+  const anyRow = (model, ref, arg) => model.interfaces.get(ref) || model.problems.find(p => p.id === ref) ||
+    one([...model.sources.values(), ...model.instances.values(), ...model.mates.values()], ref, arg, "row", LISTED);
+  // The selection of an installed board, for its interfaces, or why it cannot be read.
+  function chosen(p, ref, arg) {
+    const {id, name} = instance(S.read(p), ref, arg), {selected, missing} = S.select(p, children), hit = selected.find(s => s.path[0] === id);
+    const why = missing.find(m => m.instance === id) || missing.find(m => m.source === S.read(p).instances.get(id).source);
+    return hit || fail(arg + ": The contacts of " + name + " cannot be read. " + (why?.text || ""));
+  }
+  function face(selection, ref, arg) {
+    const list = selection.interfaces, have = list.length ? "It has " + list.map(f => f.name).sort(text).join(", ") + "." : "Publish one first: run_command publish_interface in its project, or the publish edit here.";
+    if (ref === undefined && list.length !== 1) fail(arg + ": Name the interface of the board after the board. " + have);
+    return ref === undefined ? list[0] : one(list, ref, arg, "interface", have);
+  }
+  const contact = (row, ref, arg) => one(row.contacts, ref, arg, "contact", row.name + " has " + row.contacts.slice(0, 40).map(c => c.name).join(", ") + ".");
+  // [board, interface?] -> the end of a connection
+  function endOf(p, [board, name], arg) {
+    const selection = chosen(p, board, arg), row = face(selection, name, arg);
+    return {ids: [selection.path[0], row.id], row};
+  }
+  // [board, interface?, contact] -> {instance, contact}
+  function contactOf(p, path, arg) {
+    const {ids, row} = endOf(p, path.slice(0, -1), arg);
+    return {instance: ids[0], contact: contact(row, path.at(-1), arg).id};
+  }
+  // What a product stores of a revision the user names: a letter, an ID, or "working" for the saved design.
+  function revisionOf(child, ref, arg) {
+    const {owner} = child, R = G.WaffleRevisionStore, found = ref === "working" ? null : R.find(owner, ref);
+    if (ref === "working") return ref;
+    if (!found) fail(arg + ": " + owner.name + " has no revision " + quote(ref) + ". " + (owner.revisions?.length ? "It has " + owner.revisions.map(r => r.letter + " (" + r.status + ")").join(", ") + "." : "It has none yet.") +
+      " \"working\" uses its saved design.");
+    const away = R.unavailable(owner).find(x => x.id === found.id);
+    if (away) fail(arg + ": Rev " + found.letter + " of " + owner.name + " cannot be used: " + away.reason);
+    return {id: found.id, root: found.root, letter: found.letter};
+  }
+  const loaded = (key, arg) => { const child = children.get(key); return child?.owner ? child : fail(arg + ": The project cannot be read. " + (child?.text || "")); };
+  const designAt = ({owner}, revision) => revision === "working" ? owner : G.WaffleRevisionStore.designOf(owner, G.WaffleRevisionStore.find(owner, revision.id));
+  function variantOf(design, ref, arg) {
+    const all = G.Waffle.variants.list(design), have = all.length ? "It has " + all.map(v => v.name).join(", ") + ", or null for the base design." : "It has no variants: give null for the base design.";
+    if (ref === undefined && all.length) fail(arg + ": Choose the variant that is installed. " + have);
+    return ref == null ? null : one(all, ref, arg, "variant", have).id;
+  }
+
+  // ------------------------------------------------------------------ the projects to read
+  // key: the ID of a source row, or the path an add_board edit gives. revisions: the ones to read, by ID or letter.
+  function sources({edits = [], attempt}, ctx) {
+    const p = ctx.project(), model = S.read(p), rows = new Map();
+    children = new Map();
+    const ask = (row, revision) => { if (revision === "working") row.working = true; else if (revision !== undefined) row.revisions.push(revision.id ?? revision); };
+    if (!edits.length || edits.some(e => !["add_board", "remove"].includes(e.op))) for (const s of model.sources.values()) if (s.project.id !== p.id) {
+      const row = {key: s.id, path: s.project.path || "", revisions: [], working: false};
+      ask(row, s.revision);
+      rows.set(s.id, row);
+    }
+    for (const {op, id, project, revision} of [...edits, ...(attempt ? [attempt] : [])]) {
+      if (op === "add_board") {
+        const key = added(project), row = rows.get(key) || {key, path: project, revisions: [], working: false};
+        rows.set(key, row);
+        ask(row, revision);
+      } else if (revision !== undefined) { // A name nothing has is refused by the edit itself.
+        const named = [...model.sources.values(), ...model.instances.values()].filter(r => r.id === id || r.name.toLowerCase() === String(id).trim().toLowerCase());
+        for (const r of named) { const row = rows.get(r.source ?? r.id); if (row) ask(row, revision); }
+      }
+    }
+    return {sources: [...rows.values()]};
+  }
+  const keep = (keys, child) => { for (const key of keys) children.set(key, child); return {}; };
+
+  // ------------------------------------------------------------------ the report
+  const RANK = ["Error", "Warning", "Hint"];
+  const countOf = findings => Object.fromEntries(RANK.map(s => [s.toLowerCase() + "s", findings.filter(f => f.severity === s).length]));
+  const CHECKS = ["rows", "children", "revisions", "contacts", "fitted parts", "nets", "roles", "pin types"];
+  function table(p, model, report, section, uses) {
+    const state = new Map(report.sources.map(s => [s.source, s])), {selected} = S.select(p, children), at = new Map(selected.map(s => [s.path[0], s]));
+    const used = uses === undefined ? null : new Set([...model.sources.values()].filter(s => [s.id, s.project.id].includes(uses) || s.name.toLowerCase() === uses.trim().toLowerCase()).map(s => s.id));
+    if (used && !used.size) fail("uses: No board source has the ID, project ID or name " + quote(uses) + ". " + LISTED);
+    const installed = () => [...model.instances.values()].filter(i => !used || used.has(i.source)).sort(byName);
+    if (section === "instances") return installed().map(({id, name, source: from, variant, pose}) => {
+      const s = model.sources.get(from), chosen = at.get(id);
+      return {instance: id, name, source: from, source_name: s?.name ?? null, project: s?.project.id ?? null, pcb: s?.pcb ?? null, ...(({letter, status, newer, reason}) => ({letter, status, newer, reason}))(state.get(from) || {}),
+        variant, variant_name: chosen?.variant?.name ?? null, read: !!chosen, placed: !!pose};
+    });
+    if (section === "interfaces") {
+      const seen = new Set();
+      return installed().filter(i => at.has(i.id) && !seen.has(i.source) && seen.add(i.source)).flatMap(i => at.get(i.id).interfaces.map(f => ({source: i.source, source_name: model.sources.get(i.source).name, interface: f.id, name: f.name,
+        kept_in: f.project === undefined ? "child" : "product", contacts: f.contacts.map(({id, name, role = "", required}) => ({contact: id, name, role, required: required === true}))})));
+    }
+    return report.rows.map(r => ({connection: model.mates.get(r.mate).name, ...r}));
+  }
+  // The same product with another revision or variant, compared with it as it is. Nothing is kept.
+  function tried(p, before, {id, revision, variant}) {
+    const copy = {...p}, model = S.read(p), sources = [...model.sources.values()];
+    // A child's only board often has the child's name. A revision then means the source, as in update_revision.
+    const row = variant !== undefined ? instance(model, id, "try.id") : anyRow({...model, instances: new Map(sources.some(s => s.name === id) ? [] : model.instances)}, id, "try.id");
+    if (row.type === "mate") fail("try.id: " + quote(id) + " is a connection. Name a board source or an installed board.");
+    apply(copy, {op: variant !== undefined ? "set" : "update_revision", id: row.type === "instance" && revision !== undefined ? row.source : row.id,
+      ...(revision !== undefined && {revision, ...(row.type === "instance" && {instances: [row.id]})}), ...(variant !== undefined && {variant})}, "try");
+    const after = S.report(copy, children), has = list => new Set(list.map(f => f.key)), was = has(before.findings), now = has(after.findings);
+    return {complete: before.complete && after.complete, changes: S.changes(before, after),
+      findings: {new: after.findings.filter(f => !was.has(f.key)), gone: before.findings.filter(f => !now.has(f.key))}};
+  }
+  function report(a, ctx) {
+    const p = ctx.project(), model = S.read(p), section = a.section || (a.uses !== undefined ? "instances" : "findings"), r = S.report(p, children);
+    if (a.uses !== undefined && section !== "instances") fail("uses: It lists the installed boards of one child, in section instances, not in " + section + ".");
+    const names = new Map([...model.sources.values()].map(s => [s.id, s.name])), design = {sources: r.sources.map(s => ({...s, name: names.get(s.source)}))};
+    const head = {complete: r.complete, blocking: countOf(r.findings).errors, findings: countOf(r.findings),
+      examined: {...G.Waffle.examined([], CHECKS, r.rows.length), sources: model.sources.size, instances: model.instances.size, connections: model.mates.size, not_checked: ["placement and clearance"]}};
+    if (a.attempt) {
+      const {complete, changes, findings} = tried(p, r, a.attempt), {items, total, next_offset} = ctx.page(changes, a);
+      return {...head, complete, total, next_offset, untrusted_design_text: {...design, changes: items, findings}};
+    }
+    if (a.trace) {
+      const at = contactOf(p, a.trace, "trace"), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));
+      return {...head, ...at, untrusted_design_text: {...design, net: path.group?.members ?? null, rows: path.rows, through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
+    }
+    let items = r.findings;
+    if (section === "quantities" || section === "outputs") {
+      const D = G.WaffleAssemblyRelease, out = section === "outputs" ? D.plan(p, children, a.build ?? 1) : D.quantities(p, children, a.build ?? 1);
+      head.complete &&= out.complete;
+      head.build = a.build ?? 1;
+      items = section === "outputs" ? out.jobs : out.parts;
+      if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness});
+    } else if (section !== "findings") items = table(p, model, r, section, a.uses);
+    const shown = ctx.page(items, a);
+    return {section, ...head, total: shown.total, next_offset: shown.next_offset, untrusted_design_text: {...design, items: shown.items}};
+  }
+
+  // ------------------------------------------------------------------ edits
+  // Each turns the names of one edit into IDs and hands it to WaffleAssembly.edit, which checks and applies it.
+  const EDITS = {
+    add_board(p, {name, project, board, revision, variant}, at) {
+      const child = loaded(added(project), at + ".project"), {owner} = child, pin = revisionOf(child, revision, at + ".revision");
+      const design = designAt(child, pin), boards = design.documents.filter(d => d.kind === "pcb"), have = "It has " + boards.map(d => d.name).join(", ") + ".";
+      if (board === undefined && boards.length !== 1) fail(at + ".board: " + (boards.length ? "Choose one board of " + owner.name + ". " + have : owner.name + " has no board."));
+      const {id: pcb} = board === undefined ? boards[0] : one(boards, board, at + ".board", "board", have);
+      const before = new Set(S.read(p).sources.keys());
+      const out = S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant")});
+      for (const id of S.read(p).sources.keys()) if (!before.has(id)) children.set(id, child);
+      return out;
+    },
+    set(p, {id, name, variant, path}, at) {
+      const model = S.read(p), row = (variant !== undefined ? instance : path !== undefined ? source : anyRow)(model, id, at + ".id"), values = {...(name !== undefined && {name})};
+      if (variant !== undefined) {
+        if (path !== undefined) fail(at + ".path: Only a board source has a path, and " + quote(id) + " is an installed board, which has the variant. Use two edits.");
+        values.variant = variant && variantOf(designAt(loaded(row.source, at + ".variant"), model.sources.get(row.source).revision), variant, at + ".variant");
+      }
+      if (path !== undefined) values.project = {...row.project, path};
+      return S.edit(p, {op: "set", id: row.id, values});
+    },
+    remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),
+    connect(p, {id, name, from, to, pins, harness}, at) {
+      const a = endOf(p, from, at + ".from"), b = endOf(p, to, at + ".to"), other = new Map(b.row.contacts.map(c => [c.name, c.id]));
+      const wires = pins ? pins.map((w, k) => ({from: contact(a.row, w.from, at + ".pins[" + k + "].from").id, to: contact(b.row, w.to, at + ".pins[" + k + "].to").id, ...(w.via !== undefined && {via: w.via})})) :
+        a.row.contacts.filter(c => other.has(c.name)).map(c => ({from: c.id, to: other.get(c.name)}));
+      if (!wires.length) fail(at + ".pins: " + a.row.name + " and " + b.row.name + " have no contact name in common. Give the pairs.");
+      return S.edit(p, {op: "connect", ...(id !== undefined && {id: mate(S.read(p), id, at + ".id").id}), name, from: a.ids, to: b.ids, pins: wires, harness});
+    },
+    copy_pairing: (p, {id, copies}, at) => S.edit(p, {op: "copy_pairing", mate: mate(S.read(p), id, at + ".id").id,
+      to: copies.map(({name, from, to}, k) => ({name, from: endOf(p, from, at + ".copies[" + k + "].from").ids, to: endOf(p, to, at + ".copies[" + k + "].to").ids}))}, children),
+    update_revision(p, {id, revision, instances}, at) {
+      const model = S.read(p), row = source(model, id, at + ".id"), before = new Set(model.sources.keys()), child = loaded(row.id, at + ".id");
+      const out = S.edit(p, {op: "update_revision", source: row.id, revision: revisionOf(child, revision, at + ".revision"), instances: instances?.map((ref, k) => instance(model, ref, at + ".instances[" + k + "]").id)});
+      for (const key of S.read(p).sources.keys()) if (!before.has(key)) children.set(key, child);
+      return out;
+    },
+    place(p, {id, pose}, at) {
+      const row = instance(S.read(p), id, at + ".id"), on = pose?.on && contactOf(p, pose.on, at + ".pose.on");
+      return S.edit(p, {op: "place", instance: row.id, pose: pose && {datum: pose.datum ? contactOf(p, [row.id, ...pose.datum], at + ".pose.datum").contact : null, on: on || null, at: pose.at || [0, 0, 0], turn: pose.turn || [0, 0, 0]}});
+    },
+    publish(p, {id, name, interface: which, contacts}, at) {
+      const model = S.read(p), row = source(model, id, at + ".id"), {selected} = S.select(p, children), hit = selected.find(s => model.instances.get(s.path[0]).source === row.id);
+      if (!hit) fail(at + ".id: The board of " + row.name + " cannot be read. " + (children.get(row.id)?.text || ""));
+      const own = [...model.interfaces.values()].filter(f => f.project === row.project.id && f.pcb === row.pcb);
+      const old = which === undefined ? own.find(f => f.name === name) : one(own, which, at + ".interface", "interface kept in this product", "It keeps " + (own.map(f => f.name).join(", ") || "none") + " for this board.");
+      return S.edit(p, {op: "publish", id: old?.id, name, pcb: row.pcb, project: row.project.id, contacts: S.named(hit.source, row.pcb, contacts, old?.contacts)});
+    }
+  };
+  function apply(p, {op, ...args}, at) {
+    try { return EDITS[op](p, args, at); }
+    catch (error) { fail(error.message.startsWith(at) ? error.message : at + ": " + error.message); }
+  }
+  function edit({edits}, ctx) {
+    const p = ctx.mutable(), keys = new Set(edits.flatMap((e, k) => apply(p, e, "edits[" + k + "]").keys));
+    ctx.touched();
+    const rows = [...keys].sort(text).map(key => ({id: key.slice(key.indexOf(".") + 1), type: p[key] ? p[key].type || "interface" : "removed", ...(p[key] && {name: p[key].name})}));
+    return {rows: rows.length, untrusted_design_text: {rows}};
+  }
+
+  // ------------------------------------------------------------------ quantities, board orders and release
+  // The checks and board orders of a release, which is not made.
+  function plan(a, ctx) {
+    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build), checks = D.gate(p, children, a);
+    const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blocking = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]).map(c => c.id);
+    return {complete, ready: complete && !blocking.length, blocking, untrusted_design_text: {jobs, checks}};
+  }
+  // The files wait in ctx.state for release_file, as those of a board's release do.
+  function release(a, ctx) {
+    let out;
+    try { out = G.WaffleAssemblyRelease.release(ctx.project(), children, a); }
+    catch (error) { throw error.gates ? Error(error.message + " With dry_run, the same build lists every check with its ID.") : error; }
+    ctx.state.release = out;
+    return {name: out.name, ok: out.ok, files: out.files.length, untrusted_design_text: {notes: out.notes, instances: out.record.build.instances}};
+  }
+  function record(_, ctx) {
+    const {record} = ctx.state.release || fail("Make the release first.");
+    G.WaffleRelease.add(ctx.mutable(), record);
+    ctx.touched();
+    return {release: record.id, name: record.name};
+  }
+  const OPS = {
+    assembly_sources: sources,
+    assembly_child: ({keys, working}) => keep(keys, {owner: G.WaffleMCPFolder.child(working)}),
+    assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
+    assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
+  };
+  // The decoded children are let go once the call that read them has its answer.
+  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing"]);
+  return Object.freeze({headless(op, a, ctx) {
+    const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
+    try { return run(a, ctx); }
+    finally { if (!READING.has(op)) children = new Map(); }
+  }});
+})();

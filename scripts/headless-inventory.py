@@ -256,7 +256,8 @@ def markdown(rows):
         args = ", ".join(("**%s**" % k if k in spec.get("required", ()) else k) for k in spec["props"]) or "—"
         need = needed(C.schema(name, None))
         args += "; needs " + need if need else ""
-        out.append("| `%s` | %s | %s | %s |" % (name, spec["kind"], args, spec["description"].replace("|", "\\|")))
+        beta = " Beta: needs `--enable-butter %s`." % spec["feature"] if spec["feature"] else ""
+        out.append("| `%s` | %s | %s | %s |" % (name, spec["kind"], args, spec["description"].replace("|", "\\|") + beta))
     for name, tool in C.ALIASES.items():
         out.append("| `%s` | alias | arguments of `%s` | Runs the `%s` tool. |" % (name, tool, tool))
     out += ["", "## Actions", "", "| Action | Label | Where | Headless path |", "| --- | --- | --- | --- |"]
