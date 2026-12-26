@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 NATIVE = Path(__file__).resolve().parents[1]
-EXPORT_TYPES = NATIVE.parent / "app/shell/project-io-staging/export-types.json"
+EXPORT_TYPES, IMPORT_TYPES = (NATIVE.parent / "app/shell/project-io-staging" / name for name in ("export-types.json", "import-types.json"))
 
 
 def load_linux():
@@ -62,6 +62,7 @@ def linux_tests(tmp):
     app = load_linux()
     app.TRANSLATORS = app.TranslatorFiles(tmp / "translators.json")
     assert app.EXPORT_TYPES == set(json.loads(EXPORT_TYPES.read_text())), "every type of the shared list is saved"
+    assert app.IMPORT_TYPES == set(json.loads(IMPORT_TYPES.read_text())), "every type of the shared list is picked"
 
     capability = "window-test:"
     command = json.dumps({"action": "dirty", "dirty": False})
@@ -299,8 +300,10 @@ let work = URL(fileURLWithPath: args[1]), outside = URL(fileURLWithPath: args[2]
 HostFiles.supportDirectory = URL(fileURLWithPath: args[3])
 let fm = FileManager.default
 let translators = TranslatorFiles(URL(fileURLWithPath: args[4]))
-let exportList = URL(fileURLWithPath: args[5]), shared = try! JSONSerialization.jsonObject(with: Data(contentsOf: exportList)) as! [String]
-expect(!shared.isEmpty && Set(TranslatorFiles.exportTypes(exportList).map { "." + $0 }) == Set(shared), "every type of the shared list is saved")
+for list in args[5...6].map({ URL(fileURLWithPath: $0) }) {
+    let shared = try! JSONSerialization.jsonObject(with: Data(contentsOf: list)) as! [String]
+    expect(!shared.isEmpty && Set(TranslatorFiles.sharedTypes(list).map { "." + $0 }) == Set(shared), "every type of " + list.lastPathComponent + " is taken")
+}
 expect(translators.accepts(work.appendingPathComponent("Test.KICAD_SCH")) && translators.libraries.contains("kicad_sym"), "registered design and library")
 expect(try! translators.openTypes([".KICAD_SCH"]) == ["kicad_sch"], "narrowed design filter")
 fails("read-only Open filters", "Unrecognised import") { _ = try translators.openTypes([".gbr"]) }
@@ -426,7 +429,7 @@ def swift_tests(tmp):
     for name in ("work", "outside"):
         (tmp / ("s-" + name)).mkdir()
     altium_fixture(tmp / "s-work", tmp / "s-outside")
-    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json"), str(EXPORT_TYPES)],
+    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json"), str(EXPORT_TYPES), str(IMPORT_TYPES)],
                             capture_output=True, text=True)
     assert result.returncode == 0 and "PASS" in result.stdout, result.stdout + result.stderr
     print("macos: selection filters, read-only imports, paths, recent list and libraries passed")

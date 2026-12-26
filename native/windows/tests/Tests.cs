@@ -329,7 +329,7 @@ namespace Waffle.Windows.Tests
             Check(string.Join(",", Policy.Extensions(new List<object> { ".SchDoc", "atrium" })) == "schdoc,atrium", "normalised extension list");
             Check(Policy.Extensions(new List<object> { 3 }) == null && Policy.Extensions("x") == null, "malformed extension lists");
             Check(Policy.ExportTypes.Contains("g30") && Policy.ExportTypes.Contains("dxf") && !Policy.ExportTypes.Contains("atrium") && !Policy.ExportTypes.Contains("exe"), "outputs");
-            Check(!Policy.ExchangeInputs.Contains("exe") && Policy.ExchangeInputs.Contains("atrlib"), "inputs");
+            Check(!Policy.ImportTypes.Contains("exe") && Policy.ImportTypes.Contains("atrlib") && Policy.ImportTypes.Contains("net"), "inputs");
             Check(Policy.IsFullCommit(new string('a', 40)) && Policy.IsFullCommit(new string('0', 64)) && !Policy.IsFullCommit("HEAD") && !Policy.IsFullCommit(new string('A', 40)), "commits");
         }
 
@@ -592,7 +592,7 @@ namespace Waffle.Windows.Tests
             host.Receive(page, Msg("id", 15, "action", "export", "name", "x.csv", "data", "!!notbase64"));
             Check((string)ui.Last["error"] == "Project data is missing.", "bad base64");
 
-            Check(Policy.ExchangeInputs.Contains("atrgroup") && Policy.ExportTypes.Contains("atrgroup") && !Policy.LibraryTypes.Contains("atrgroup"),
+            Check(Policy.ImportTypes.Contains("atrgroup") && Policy.ExportTypes.Contains("atrgroup") && !Policy.LibraryTypes.Contains("atrgroup"),
                 "group bundles are chosen in a dialog and do not grant subsequent path access");
 
             // Pick: listed exchange types only; the chosen file must match.

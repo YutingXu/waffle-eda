@@ -192,8 +192,9 @@ class TranslatorFiles:
 
 
 TRANSLATORS = TranslatorFiles(ROOT / "app" / "translators.json")
-# The types page code may save through a save dialog: one list for the three desktop hosts.
+# The types page code may save through a save dialog, and ask the user to pick (read-only): one list each for the three desktop hosts.
 EXPORT_TYPES = TranslatorFiles.extensions(json.loads((ROOT / "app/shell/project-io-staging/export-types.json").read_text(encoding="utf-8")))
+IMPORT_TYPES = TranslatorFiles.extensions(json.loads((ROOT / "app/shell/project-io-staging/import-types.json").read_text(encoding="utf-8")))
 
 
 class AltiumCopySource:
@@ -2525,12 +2526,11 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         panel.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.ACCEPT)
         return panel
 
-    exchange_inputs = {".waffle-block", ".waffle-rules", ".waffle-eco", ".waffle-ai", ".atrgroup", ".rul"} | SOURCE_EXTENSIONS | PROJECT_EXTENSIONS | LIBRARY_TYPES
     def open_files(picking=False, requested=None, detached=False):
         nonlocal selected_source
         if picking:
             extensions = TranslatorFiles.extensions(requested)
-            if not extensions or not extensions <= exchange_inputs:
+            if not extensions or not extensions <= IMPORT_TYPES:
                 raise HostError("Unrecognised exchange file type.")
         else:
             extensions = TRANSLATORS.open_types(requested)

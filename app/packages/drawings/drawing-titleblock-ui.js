@@ -347,7 +347,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         if (!pick) { status("File picker is unavailable."); return; }
         try {
           const scope = scopeSel.value;
-          const f = await pick([".json", ".waffle-template.json"], {doc: targetDoc});
+          const f = await pick([".json"], {doc: targetDoc});
           if (!f || !dialog.open || !cmd.isCurrent()) return;
           const limit = DT.MAX_TEMPLATE_BYTES || 512 * 1024;
           if (typeof f === "object" && typeof f.size === "number" && f.size > limit) {
