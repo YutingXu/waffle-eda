@@ -369,7 +369,7 @@ globalThis.WaffleQueryUI = (() => {
       if (r.duplicateName) meta.append(K.badge("Duplicate name", "warning"));
       if (code === "language" || code === "version") meta.append(K.badge("Newer language", "warning"));
       else if (code) meta.append(K.badge("Needs repair", "danger"));
-      if (r.columns?.length) meta.append(K.badge(r.columns.length + " columns"));
+      if (r.columns?.length) meta.append(K.badge(WaffleI18n.plural(r.columns.length, "column")));
       const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => current() && openSaved(r)})];
       if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => current() && saveDialog(r)}, {label:"Delete…", run:() => current() && deleteSaved(r)}]));
       const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
