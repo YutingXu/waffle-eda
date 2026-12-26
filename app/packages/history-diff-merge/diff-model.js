@@ -99,7 +99,7 @@ globalThis.WaffleDiffModel = (() => {
     if (v === "") return "empty";
     if (typeof v === "boolean") return v ? "yes" : "no";
     if (typeof v === "number") return fmt(v) + (LENGTH.has(key) ? " mm" : key === "angle" ? "°" : "");
-    if (Array.isArray(v) && key === "points") return v.length + " points";
+    if (Array.isArray(v) && key === "points") return v.length + (v.length === 1 ? " point" : " points");
     if (Array.isArray(v) && v.length === 2 && v.every(num)) return "(" + fmt(v[0]) + ", " + fmt(v[1]) + ")";
     if (Array.isArray(v) && v.every(x => typeof x === "string" || num(x))) return cut(v.join(", ")) || "none";
     if (typeof v === "string") return cut(v);

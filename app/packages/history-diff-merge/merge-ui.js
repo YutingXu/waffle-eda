@@ -178,7 +178,7 @@ globalThis.WaffleMergeUI = (() => {
     function paintDetail() {
       const c = result.conflicts[selected];
       if (!c) {
-        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + result.stats.changes + " changes came from both sides without conflict."));
+        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + WaffleI18n.plural(result.stats.changes, "change came from one side without conflict.", "changes came from both sides without conflict.")));
         return;
       }
       const title = el("h3", [noun(c), c.name].filter(Boolean).join(" "), "ui-section-title");

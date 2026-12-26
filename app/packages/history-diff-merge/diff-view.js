@@ -72,11 +72,11 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.cap_before": "Before · {rev}",
     "diff.view.cap_after": "After · {rev}",
     "diff.view.not_in": "Not in {rev}.",
-    "diff.view.new_board": "New board · {name} · {count} objects · in {rev}",
-    "diff.view.new_sheet": "New sheet · {name} · {count} objects · in {rev}",
-    "diff.view.removed_board": "Board removed · {name} · {count} objects · was in {rev}",
-    "diff.view.removed_sheet": "Sheet removed · {name} · {count} objects · was in {rev}",
-    "diff.view.changes_here": "{count} changes here",
+    "diff.view.new_board_one": "New board · {name} · {count} object · in {rev}", "diff.view.new_board": "New board · {name} · {count} objects · in {rev}",
+    "diff.view.new_sheet_one": "New sheet · {name} · {count} object · in {rev}", "diff.view.new_sheet": "New sheet · {name} · {count} objects · in {rev}",
+    "diff.view.removed_board_one": "Board removed · {name} · {count} object · was in {rev}", "diff.view.removed_board": "Board removed · {name} · {count} objects · was in {rev}",
+    "diff.view.removed_sheet_one": "Sheet removed · {name} · {count} object · was in {rev}", "diff.view.removed_sheet": "Sheet removed · {name} · {count} objects · was in {rev}",
+    "diff.view.changes_here_one": "{count} change here", "diff.view.changes_here": "{count} changes here",
     "diff.view.sum_electrical": "{count} electrical",
     "diff.view.sum_layout": "{count} layout",
     "diff.view.sum_cosmetic": "{count} cosmetic",
@@ -89,9 +89,9 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.routing_nets": "Routing Δ {count} nets",
     "diff.view.drc": "DRC +{added} new · {fixed} fixed",
     "diff.view.identical": "Identical: 0 electrical, 0 layout, 0 cosmetic changes.",
-    "diff.view.ignored": "{count} differences that do not change the design (float noise, reordering, regenerated pour fill) were ignored.",
+    "diff.view.ignored_one": "{count} difference that does not change the design (float noise, reordering, regenerated pour fill) was ignored.", "diff.view.ignored": "{count} differences that do not change the design (float noise, reordering, regenerated pour fill) were ignored.",
     "diff.view.ignored_short": "{count} non-design differences ignored",
-    "diff.view.ignored_one": "1 non-design difference ignored",
+    "diff.view.ignored_short_one": "1 non-design difference ignored",
     "diff.view.doc_new_board": "new board",
     "diff.view.doc_new_sheet": "new sheet",
     "diff.view.doc_removed": "removed",
@@ -108,8 +108,8 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.group": "{label} · {count}",
     "diff.view.group_aria": "{label}, {count}",
     "diff.view.more_rows": "{count} more {kind} · narrow the filters or search to see them",
-    "diff.view.hide_objects": "Hide its {count} objects",
-    "diff.view.show_objects": "Show its {count} objects",
+    "diff.view.hide_objects_one": "Hide its {count} object", "diff.view.hide_objects": "Hide its {count} objects",
+    "diff.view.show_objects_one": "Show its {count} object", "diff.view.show_objects": "Show its {count} objects",
     "diff.view.also_on": "Also changed on {doc}; press G.",
     "diff.view.field_changed": "{field} changed from {before} to {after}",
     "diff.view.nothing": "nothing",
@@ -130,9 +130,9 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.printing": "Preparing the review report for printing…",
     "diff.view.printed": "Sent {file} to the printer",
     "diff.view.print_failed": "Printing failed: {error}",
-    "diff.view.progress": "Comparing… {pct}% · {count} changes so far",
+    "diff.view.progress_one": "Comparing… {pct}% · {count} change so far", "diff.view.progress": "Comparing… {pct}% · {count} changes so far",
     "diff.view.opacity": "Before opacity {pct}%",
-    "diff.view.doc_count": "{name}, {count} changes",
+    "diff.view.doc_count_one": "{name}, {count} change", "diff.view.doc_count": "{name}, {count} changes",
     "diff.view.read_failed": "Could not read the last saved copy: {error}"
   });
   const tx = s => G.WaffleI18n?.text ? G.WaffleI18n.text(s, "diff") : s;
@@ -726,8 +726,8 @@ globalThis.WaffleDiffView = (() => {
       else if (now() - p.palAt > 1500) { p.pal = paletteFor(p.bg, doc.kind); p.palAt = now(); }
       if (whole) {
         const n = S.model.wholeCount?.(whole.id) || doc.items.length, what = whole.kind === "pcb" ? "board" : "sheet";
-        p.cap.textContent = whole.side === "added" ? T(whole.kind === "pcb" ? "diff.view.new_board" : "diff.view.new_sheet", {name: whole.name, count: n, rev: S.model.to})
-          : T(whole.kind === "pcb" ? "diff.view.removed_board" : "diff.view.removed_sheet", {name: whole.name, count: n, rev: S.model.from});
+        p.cap.textContent = whole.side === "added" ? T(whole.kind === "pcb" ? n === 1 ? "diff.view.new_board_one" : "diff.view.new_board" : n === 1 ? "diff.view.new_sheet_one" : "diff.view.new_sheet", {name: whole.name, count: n, rev: S.model.to})
+          : T(whole.kind === "pcb" ? n === 1 ? "diff.view.removed_board_one" : "diff.view.removed_board" : n === 1 ? "diff.view.removed_sheet_one" : "diff.view.removed_sheet", {name: whole.name, count: n, rev: S.model.from});
       } else if (p.side === "before") p.cap.textContent = T("diff.view.cap_before", {rev: S.model.from});
       else if (S.mode !== "blink") p.cap.textContent = T("diff.view.cap_after", {rev: S.model.to});
     }
@@ -1083,7 +1083,7 @@ globalThis.WaffleDiffView = (() => {
         if (!d.moved && e.type === "pointerup" && d.button === 0) {
           const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
           const cl = (p.clusters || []).find(k => Math.hypot(k.x - x, k.y - y) <= k.r + 2);
-          if (cl?.box) { flyTo(cl.box); announce(T("diff.view.changes_here", {count: cl.n})); return; }
+          if (cl?.box) { flyTo(cl.box); announce(T(cl.n === 1 ? "diff.view.changes_here_one" : "diff.view.changes_here", {count: cl.n})); return; }
           const w = p.view.screenToWorld([x, y]), hit = hitChange(p, w);
           if (hit) select(hit, {fly: false});
         } else renderSoon();
@@ -1187,8 +1187,8 @@ globalThis.WaffleDiffView = (() => {
     const ignored = Object.values(m.suppressed || {}).reduce((a, v) => a + (+v || 0), 0);
     S.headline.hidden = !head.length;
     if (head.length) {
-      S.headline.textContent = head.join(" · ") + (s.total > head.length ? " · " + T("diff.view.plus_more", {count: s.total - head.length}) : "") + (ignored ? " · " + T(ignored === 1 ? "diff.view.ignored_one" : "diff.view.ignored_short", {count: ignored}) : "");
-      S.headline.title = ignored ? T("diff.view.ignored", {count: ignored}) : "";
+      S.headline.textContent = head.join(" · ") + (s.total > head.length ? " · " + T("diff.view.plus_more", {count: s.total - head.length}) : "") + (ignored ? " · " + T(ignored === 1 ? "diff.view.ignored_short_one" : "diff.view.ignored_short", {count: ignored}) : "");
+      S.headline.title = ignored ? T(ignored === 1 ? "diff.view.ignored_one" : "diff.view.ignored", {count: ignored}) : "";
     }
     S.matchBtn.hidden = !m.components?.length;
     const review = (m.stats?.components?.review || 0) + (m.stats?.components?.unpairedReview || 0);
@@ -1212,7 +1212,7 @@ globalThis.WaffleDiffView = (() => {
       let note = S.stage.querySelector(".dv-identical");
       if (!note) { note = el("div", null, "dv-identical"); note.setAttribute("role", "status"); S.stage.append(note); }
       const sup = m.suppressed || {}, n = Object.values(sup).reduce((a, v) => a + (+v || 0), 0);
-      note.textContent = T("diff.view.identical") + (n ? " " + T("diff.view.ignored", {count: n}) : "");
+      note.textContent = T("diff.view.identical") + (n ? " " + T(n === 1 ? "diff.view.ignored_one" : "diff.view.ignored", {count: n}) : "");
     }
   }
   function paintDocs() {
@@ -1325,7 +1325,7 @@ globalThis.WaffleDiffView = (() => {
     if (c.objectKind === "document" && c.doc) {
       // A whole sheet or board: its objects stay folded under this row.
       const n = S.model.wholeCount?.(c.doc) || 0, open = S.expanded.has(c.doc);
-      if (n) text.append(btn(T(open ? "diff.view.hide_objects" : "diff.view.show_objects", {count: n}), e => { e.stopPropagation(); open ? S.expanded.delete(c.doc) : S.expanded.add(c.doc); refresh(); }, "dv-link-btn dv-expand"));
+      if (n) text.append(btn(T(open ? n === 1 ? "diff.view.hide_objects_one" : "diff.view.hide_objects" : n === 1 ? "diff.view.show_objects_one" : "diff.view.show_objects", {count: n}), e => { e.stopPropagation(); open ? S.expanded.delete(c.doc) : S.expanded.add(c.doc); refresh(); }, "dv-link-btn dv-expand"));
     }
     const tools = el("span", null, "dv-row-tools");
     const cm = btn(null, e => { e.stopPropagation(); comment(c); }, "dv-tool", "Add comment on this change (C)"), ln = btn(null, e => { e.stopPropagation(); copyLink(c); }, "dv-tool", "Copy link to this change (L)");
@@ -1687,7 +1687,7 @@ globalThis.WaffleDiffView = (() => {
     if (p == null) { n.hidden = true; return; }
     n.hidden = false; n.firstChild.style.setProperty("--ui-progress", Math.max(.03, Math.min(1, p)).toFixed(3));
     if (text) n.lastChild.textContent = text;
-    else n.lastChild.textContent = T("diff.view.progress", {pct: Math.round(p * 100), count: S.model.changes.length});
+    else n.lastChild.textContent = T(S.model.changes.length === 1 ? "diff.view.progress_one" : "diff.view.progress", {pct: Math.round(p * 100), count: S.model.changes.length});
   }
 
   // ------------------------------------------------------------------ keys
@@ -1747,7 +1747,7 @@ globalThis.WaffleDiffView = (() => {
     const docs = docList(), i = docs.findIndex(d => d.id === S.doc);
     if (docs.length < 2) return;
     const d = docs[(i + dir + docs.length) % docs.length];
-    switchDoc(d.id, true); announce(T("diff.view.doc_count", {name: d.name, count: S.model.docCounts().get(d.id)?.total || 0}));
+    switchDoc(d.id, true); announce(T(S.model.docCounts().get(d.id)?.total === 1 ? "diff.view.doc_count_one" : "diff.view.doc_count", {name: d.name, count: S.model.docCounts().get(d.id)?.total || 0}));
   }
   function zoomBy(f) { const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1]; p.view.restoreCamera(S.cam); p.view.zoom(f); S.cam = p.view.camera(); renderSoon(); }
   function panBy(dx, dy) { const p = S.panes[1]; p.view.restoreCamera(S.cam); p.view.pan(dx, dy); S.cam = p.view.camera(); renderSoon(); }
