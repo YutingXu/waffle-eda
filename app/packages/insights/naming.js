@@ -259,7 +259,7 @@ globalThis.WaffleNaming = (() => {
     if (!root || !x) return;
     let st = view.get(root);
     if (!st?.current() || st.host !== host) {
-      st = {declinedOpen: false, tryText: "", host, current: G.WaffleProjectSession.capture(host)};
+      st = {declinedOpen: false, tryText: "", host, current: G.WaffleProjectSession.capture(host, {object: false})};
       view.set(root, st);
     }
     const current = () => view.get(root) === st && st.current();
@@ -269,7 +269,7 @@ globalThis.WaffleNaming = (() => {
     // Every edit of this view goes through WaffleSignals.edit, which writes project.signals and nothing else.
     const act = (fn, focus) => {
       let msg = "";
-      const go = () => { if (!current()) return; try { host.edit(() => { msg = fn(project); }, undefined, [{fields: ["signals"]}]); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
+      const go = () => { if (!current()) return; try { host.edit(() => { msg = fn(host.project()); }, undefined, [{fields: ["signals"]}]); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
       if (G.WaffleSignals || !G.WaffleLazy) go(); else G.WaffleLazy.need("WaffleSignals").then(go, e => host.info?.(e.message));
     };
     const edits = x.conventionEdits;
