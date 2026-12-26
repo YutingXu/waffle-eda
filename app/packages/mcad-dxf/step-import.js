@@ -918,10 +918,11 @@ globalThis.WaffleSTEPImport = (() => {
   }
   // Completed geometry is shared across views. Each request can cancel its own pending decoding.
   const assetCache = new Map();
-  let assetBytes = 0;
+  let assetBytes = 0, assetChanges = 0;
   function rememberAsset(asset, result) {
     const key = asset.zlib || asset.stepText;
     if (!key) return result; // Folder geometry is retained by the owning viewer's board cache.
+    assetChanges++;
     const old = assetCache.get(key);
     if (old) { assetBytes -= old.size; assetCache.delete(key); }
     const size = key.length * 2 + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
@@ -933,6 +934,8 @@ globalThis.WaffleSTEPImport = (() => {
     return result;
   }
   const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText)?.result || null;
+  // Moves whenever what cachedAsset answers can have changed.
+  const assetsLoaded = () => assetChanges;
   async function decodeAsset(asset, limit) {
     if (typeof asset?.stepText === "string" && asset.stepText.length <= limit) return asset.stepText;
     if (asset?.bytes instanceof Uint8Array && asset.bytes.byteLength <= limit) return new TextDecoder().decode(asset.bytes);
@@ -1066,5 +1069,5 @@ globalThis.WaffleSTEPImport = (() => {
     return s.faces + " faces (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
-  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, load, cached, remember, ensure, loadAsset, readAssets, cachedAsset, decodeAsset, summary, core: STEPCore});
+  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, load, cached, remember, ensure, loadAsset, readAssets, cachedAsset, assetsLoaded, decodeAsset, summary, core: STEPCore});
 })();

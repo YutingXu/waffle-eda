@@ -340,7 +340,7 @@ globalThis.WaffleHistoryPanel = (() => {
     } else controls?.remove();
     paintBranches();
     ui.foot.textContent = G.WaffleCollabLive?.active() ? "Undo and redo apply to your edits in this session."
-      : plural(s.list.length-1,"step")+" · "+mb(st.bytes)+" of "+mb(st.budget)+(st.branches?" · "+plural(st.branches,"branch"):"");
+      : plural(s.list.length-1,"step")+" · "+mb(st.history)+" of "+mb(st.budget)+(st.branches?" · "+plural(st.branches,"branch"):"");
   }
   function paintBranches() {
     const list = U().branches();

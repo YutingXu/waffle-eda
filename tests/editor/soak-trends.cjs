@@ -11,11 +11,13 @@ const failures = values => assess(values, 300, "schematic", 500).failures;
 assert.deepEqual(failures(rows), [], "warm-up growth is outside the final half");
 
 for (const [metric, perSample] of Object.entries({
-  heapMiB: 1, domNodes: 10, detachedNodes: 2, undoBytes: 20000, workers: 1, frameP95: .5
+  heapMiB: 1, domNodes: 10, detachedNodes: 2, undoBytes: 20000, shadowBytes: 20000, workers: 1, frameP95: .5
 })) {
   const growing = rows.map((s, i) => ({...s, [metric]: s[metric] + Math.max(0, i - 12) * perSample}));
   assert.ok(failures(growing).some(message => message.startsWith(metric + " increased")), metric);
 }
+const trimmed = rows.map((s, i) => ({...s, steps: 40, undoBytes: .96 * s.undoBudget + i * 20000}));
+assert.ok(failures(trimmed).some(message => message.startsWith("undoBytes increased")), "a history at its budget may not grow");
 const buildingHistory = rows.map((s, i) => ({...s, steps: i + 1, undoBytes: s.undoBytes + i * 20000}));
 assert.deepEqual(failures(buildingHistory), [], "normal undo history grows until a limit");
 assert.ok(failures(rows.map(s => ({...s, undoBytes: s.undoBudget + 1}))).some(message => message.includes("bounds")));

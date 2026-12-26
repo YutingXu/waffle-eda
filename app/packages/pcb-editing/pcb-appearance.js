@@ -291,6 +291,15 @@ globalThis.WafflePCBAppearance = (() => {
   // A display cue can keep the drill while the physical row suppresses copper.
   // Cache the resolved scalar values so in-place edits and active-layer changes are visible.
   const padGeometries=new WeakMap();
+  // Whether the hole leaves nothing of a land no wider than itself: it reaches the middle of both the land's ends. A
+  // land that is longer is copper there; an unplated hole's only where its file plots it.
+  function holeTakes(p,land,w=land.w??land.diameter,h=land.h??land.diameter){
+    if(land.holeOnly===true)return true;
+    if(!(land.drill>=Math.min(w,h)-.00001))return false;
+    if((p.plated===false||p.plated!==true&&!p.number&&!p.net)&&p.plotLand!==true)return true;
+    const core=Waffle.drillCore(p,[0,0],p.angle||0),end=Waffle.rotate(w>h?[w/2,0]:[0,h/2],land.angle||0),x=(land.x??0)-(p.x??0),y=(land.y??0)-(p.y??0);
+    return [1,-1].every(s=>Waffle.nearSegment([x+s*end[0],y+s*end[1]],core[0],core.at(-1))<=land.drill/2+.00001);
+  }
   function geometry(p,source){
     const w=source.w??source.diameter,h=source.h??source.diameter;
     if(!(w>0&&h>0))return null;
@@ -298,7 +307,7 @@ globalThis.WafflePCBAppearance = (() => {
     const slotLength=drill>0&&source.slotLength>drill?source.slotLength:0;
     const slotAngle=slotLength?source.slotAngle||0:0;
     const plated=source.plated!==false;
-    const holeOnly=source.holeOnly===true||drill>=Math.min(w,h)-.00001;
+    const holeOnly=holeTakes(p,source,w,h);
     const prior=padGeometries.get(p);
     if(prior?.w===w&&prior.h===h&&prior.raw===raw&&prior.ratio===ratio&&prior.drill===drill&&prior.poly===poly&&
         prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly&&
@@ -370,7 +379,7 @@ globalThis.WafflePCBAppearance = (() => {
   const landRadius=g=>g.poly?g.poly.reduce((r,[x,y])=>Math.max(r,Math.hypot(x,y)),0):Math.hypot(g.w,g.h)/2;
   function filmLand(p,layer,copperLayers){
     const land=landGeometry(p,layer,copperLayers);
-    return land&&(!(p.drill>0)||p.drill<land.min-1e-6||p.plotLand===true)?land:null;
+    return land&&(!land.holeOnly||p.plotLand===true)?land:null;
   }
   // The spine of a pad, in its part's frame or its own: the largest circles inside the land have their centres on it. A
   // point for a round, square or free-form land, else a line along the longer side. {axis: [a, b], r}, or null without a land.
@@ -380,7 +389,7 @@ globalThis.WafflePCBAppearance = (() => {
     const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
     return {axis:[core[0],core.at(-1)],r};
   }
-  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,
+  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,
     shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
   const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
   const footprintPlacement=part=>Waffle.placement(part,true);

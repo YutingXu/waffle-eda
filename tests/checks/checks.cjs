@@ -485,6 +485,11 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     for (const f of powerFns) f({visible:true, efficient:false});
     panes.value = [sheet, board]; emit("panes"); drain();
 
+    // An edit of one sheet makes no new findings of the others.
+    const kept = K.violations({source: "erc"}).filter(v => v.doc === "loaded" && v.check === "schematic.unconnectedPins");
+    sheet.items[0].x += 200; U.record(project.value, {doc: sheet, items: [sheet.items[0]]}); emit("change"); drain();
+    assert.ok(kept.length && kept.every(v => K.violations({source: "erc"}).includes(v)), "the findings of an unchanged sheet stay the same objects");
+
     // An import swaps the project with a "change" alone, and Compile can finish before the scheduler sees it.
     const imported = A.clone(project.value);
     project.value = imported; panes.value = [imported.documents[0], imported.documents[1]];

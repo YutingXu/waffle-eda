@@ -95,7 +95,7 @@
 		(property "Reference" "U2" (at 0 -3 0) (layer "F.SilkS") (uuid "60000000-0000-4000-8000-000000000002") (effects (font (size 1 1) (thickness 0.15))))
 		(property "Value" "Shapes" (at 0 3 0) (layer "F.Fab") (uuid "60000000-0000-4000-8000-000000000003") (effects (font (size 1 1) (thickness 0.15))))
 		(attr smd)
-		(pad "1" smd chamfered_rect (at -3 0) (size 1.2 1.2) (layers "F.Cu" "F.Paste" "F.Mask") (chamfer_ratio 0.25) (chamfer top_left) (net 1 "GND") (uuid "60000000-0000-4000-8000-000000000004"))
+		(pad "1" smd roundrect (at -3 0) (size 1.2 1.2) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0) (chamfer_ratio 0.25) (chamfer top_left) (net 1 "GND") (uuid "60000000-0000-4000-8000-000000000004"))
 		(pad "2" smd trapezoid (at -1 0) (size 1 1.4) (rect_delta 0 0.4) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND") (uuid "60000000-0000-4000-8000-000000000005"))
 		(pad "3" smd custom (at 1 0) (size 0.5 0.5) (layers "F.Cu" "F.Paste" "F.Mask")
 			(options (clearance outline) (anchor rect))

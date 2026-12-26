@@ -14,7 +14,8 @@
 //   blocking(checks, overrides)     -> the failed checks no override covers
 //   release(project, set, opts)     -> Promise<{name, ok, packages, files, record}>: one package per variant,
 //       each with release.json (files, SHA-256, tool version, git commit, rules hash, waivers, gates,
-//       overrides) and RELEASE.md. opts: date, revision, variants, overrides [{check, reason}], notes,
+//       overrides) and RELEASE.md. opts: preflight (a preflightAsync result, refused when the design, job, git
+//       state or anything else the checks read changed since; recheck: true checks again instead), date, revision, variants, overrides [{check, reason}], notes,
 //       git, unsaved, cache (createCache()), worker (true: DOM-free outputs in release-worker.js),
 //       signal (AbortSignal), progress(e), files (false: names only).
 //   list(project) / add(project, record)   project.releases (newest last, at most 200)
@@ -235,14 +236,16 @@ globalThis.WaffleRelease = (() => {
 
   // ---------------------------------------------------------------- pre-flight
   const check = (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items: items.slice(0, 50), more: Math.max(0, items.length - 50), fix});
-  function drcCheck(project, boards) {
+  // keep: the findings per rule the job's DRC reports list. measured(board, raw) takes each check they can use.
+  function drcCheck(project, boards, keep, measured) {
     if (!boards.length) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
     const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
     const items = [], summaries = [];
     let total = 0;
     for (const board of boards) {
-      const {result, waived} = R.reportInput(board, {project, limit: 200});
+      const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep});
+      measured(board, raw);
       total += result.total;
       for (const v of result.violations) items.push({
         text: (boards.length > 1 ? board.name + ": " : "") + (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type),
@@ -352,12 +355,20 @@ globalThis.WaffleRelease = (() => {
   const reviewed = new WeakMap();
   // Normalization assigns fresh IDs to outputs for which the caller supplied none.
   const jobInputs = set => ({...set, outputs: set.outputs.map(({id, ...output}) => output)});
+  // The editor that has this design open: as its project, or as a copy of the project that shares its documents and
+  // everything else but the revision record (Board revisions releases such a copy, with the record it will freeze).
+  function openIn(project) {
+    const host = globalThis.WaffleNavHost, live = host?.project?.();
+    if (!live) return null;
+    const same = live === project || [...new Set([...Object.keys(live), ...Object.keys(project)])].every(k => k === "revision" || live[k] === project[k]);
+    return same ? host : null;
+  }
   function checkKey(project, set, opts) {
-    const host = globalThis.WaffleNavHost;
+    const host = openIn(project);
     // A local approval only needs to detect edits to this object. The stable,
     // sorted design hash is needed once, when writing the release manifest.
-    const state = host?.project?.() === project && host.authoredRevision
-      ? [host.projectEpoch?.(), host.authoredRevision()] : hash(JSON.stringify(designInputs(project)));
+    const state = host?.authoredRevision
+      ? [host.projectEpoch?.(), host.authoredRevision(), project.revision] : hash(JSON.stringify(designInputs(project)));
     // Loading a gate (or enabling an ODB++ output) changes what was reviewed.
     const gates = [!!globalThis.WaffleRules, !!globalThis.WaffleERC, !!globalThis.WaffleBOM,
       !!globalThis.WaffleVariants, !!globalThis.WaffleDFM?.releaseGate];
@@ -365,22 +376,49 @@ globalThis.WaffleRelease = (() => {
     return hash({state, gates, odb, set: jobInputs(set), active: project.activeVariant, variants: opts.variants, git: opts.git, unsaved: !!opts.unsaved});
   }
   function review(project, set, opts) {
-    const host = globalThis.WaffleNavHost;
-    const current = host?.project?.() === project ? WaffleProjectSession.capture(host, {revision:true}) : null;
+    const host = openIn(project);
+    const current = host ? WaffleProjectSession.capture(host, {revision:true}) : null;
     return {current, key:checkKey(project, set, opts)};
   }
-  // History may retain a result after the project closes. Keep the session
-  // predicate and its project alive only while both inputs are reachable.
+  // History may retain a result after the project closes. Keep the session predicate, what the
+  // checks read and their project alive only while both inputs are reachable.
+  const reviewedProject = project => openIn(project)?.project() ?? project;
   function remember(checks, project, approval) {
-    reviewed.set(checks, new WeakMap([[project, approval]]));
+    reviewed.set(checks, new WeakMap([[reviewedProject(project), approval]]));
+  }
+  // The approval of these checks for this release, while they would read what they read then. source: the project
+  // the caller released; project: the one being released, a private copy of source when no editor has it open.
+  function approval(checks, project, set, opts, source) {
+    const prior = reviewed.get(checks)?.get(reviewedProject(source));
+    return prior && prior.current?.() !== false && prior.key === checkKey(openIn(source)?.authoredRevision ? source : project, set, opts) && prior.reading.stands() ? prior : null;
+  }
+  // The lazy modules the ERC, BOM, variant and DFM gates use when present, besides those of the rule check
+  // (WaffleRules.readModules).
+  const GATE_MODULES = Object.freeze(["WaffleSchHarness", "WaffleCalculations", "WaffleCalculationChecks", "WaffleFindings", "WaffleWaivers", "WaffleQuery", "WaffleQueryFilter",
+    "WafflePanel", "WaffleFabOutputs"]);
+  // What the checks are about to read, and the one judge of whether they would read it again.
+  // drc: the check of each board, for the DRC reports of the same release. stands(): no module that a gate uses
+  // loaded, and nothing else the rule check read changed without an edit (WaffleRules.surroundings; copper that waited
+  // for verification still does). same(): the rule check would also give the same result: no derived pour landed (it is
+  // no authored edit, and a release settles pours itself, so it refuses none), and no copper waits.
+  function readingOf(project, boards) {
+    const host = openIn(project), held = host && WaffleProjectSession.capture(host), view = host?.revision?.(), drc = new Map();
+    const surroundings = b => globalThis.WaffleRules?.surroundings(b), before = new Map(boards.map(b => [b, surroundings(b)]));
+    const checked = () => boards.filter(b => drc.has(b.id)), waiting = b => drc.get(b.id).all.stats?.copperPending;
+    const copper = b => WafflePolygonPour.inspectCopper(b, new Map(project.library.map(d => [d.id, d])), {project}).state;
+    const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join(), modules = loaded();
+    const ruled = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
+    // Without a host: a private copy, or a project whose content hash is compared (checkKey).
+    const unmoved = () => !host || view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
+    return {drc, stands: () => loaded() === modules && ruled(), same: () => unmoved() && !checked().some(waiting) && ruled()};
   }
   function preflight(project, ref, opts = {}) {
-    const selected = plan(project, ref, opts);
-    const result = evaluate(project, selected, opts);
-    if (!opts.reportOnly) remember(result.checks, project, review(project, selected.set, opts));
+    const selected = plan(project, ref, opts), reading = readingOf(project, selected.sourceBoards);
+    const result = evaluate(project, selected, opts, reading);
+    if (!opts.reportOnly) remember(result.checks, project, {...review(project, selected.set, opts), reading});
     return result;
   }
-  function evaluate(project, selected, opts) {
+  function evaluate(project, selected, opts, {drc} = readingOf(project, selected.sourceBoards)) {
     const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
     const off = set.gates || {}, choice = opts.variants ?? set.variants;
     let tgts, checked, selectionError;
@@ -394,7 +432,7 @@ globalThis.WaffleRelease = (() => {
       if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
       try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const checks = [run("drc", () => drcCheck(project, sourceBoards)), run("erc", () => ercCheck(project, about, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
+    const checks = [run("drc", () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => drc.set(board.id, raw))), run("erc", () => ercCheck(project, about, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
       selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set, about)), run("git", () => gitCheck(opts)),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
       ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
@@ -406,8 +444,8 @@ globalThis.WaffleRelease = (() => {
     const selected = plan(project, ref, opts), prior = review(project, selected.set, opts);
     const calculationSnapshot = await prepareChecks(project, selected, opts);
     if (prior.current?.() === false || prior.key !== checkKey(project, selected.set, opts)) fail("The design changed during pre-flight. Run the checks again.");
-    const result = evaluate(project, selected, {...opts, calculationSnapshot});
-    remember(result.checks, project, prior);
+    const reading = readingOf(project, selected.sourceBoards), result = evaluate(project, selected, {...opts, calculationSnapshot}, reading);
+    remember(result.checks, project, {...prior, reading});
     return result;
   }
   async function prepareChecks(project, {set, sourceBoards}, opts) {
@@ -585,7 +623,7 @@ globalThis.WaffleRelease = (() => {
     const current = capture(true);
     let inputs, cache, workers;
     const stats = {cached: 0, worker: 0, page: 0};
-    async function run(set, {date, revision, progress, changed, design}) {
+    async function run(set, {date, revision, progress, changed, design, ruleChecks}) {
       if (!workers) {
         cache = opts.cache || createCache();
         inputs = fingerprints(project, design);
@@ -593,7 +631,7 @@ globalThis.WaffleRelease = (() => {
       }
       const intercept = interceptor({inputs, cache, workers, stats, set, date, revision, current, signal: opts.signal, provenance: opts.provenance});
       try {
-        const produced = await J().runAsync(project, set, {date, revision, intercept, signal: opts.signal, settle: false,
+        const produced = await J().runAsync(project, set, {date, revision, intercept, ruleChecks, signal: opts.signal, settle: false,
           odbEnabled: opts.odbEnabled, provenance: opts.provenance}, progress);
         if (!current()) fail(changed);
         return produced;
@@ -642,7 +680,7 @@ globalThis.WaffleRelease = (() => {
     if (head.includes(0) && !/^%PDF/.test(latin1(b.subarray(0, 5)))) return J().sha256(b);
     return J().sha256(latin1(b).replace(DATES, "#"));
   }
-  // Stored (uncompressed) entries only. ZIP limits as WaffleSexpr.unzip (sexpr.js): at most 10000
+  // Stored (uncompressed) entries only. ZIP limits as WaffleImportFormats.unzip (sexpr.js): at most 10000
   // entries and 512 MB in all (entries may overlap, so the sum is capped), each inside the file.
   function storedEntries(b) {
     const v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [], floor = Math.max(0, b.length - 65557);
@@ -722,11 +760,13 @@ globalThis.WaffleRelease = (() => {
   function* steps(project, selected, opts, source = project) {
     const Jo = J(), {set: base, board, sourceBoards} = selected, date = dateOf(opts.date);
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
-    const owners = reviewed.get(opts.preflight?.checks), prior = owners?.get(source);
-    if (owners && (!prior || prior.current?.() === false || prior.key !== checkKey(project, base, opts)))
-      fail("The design or job changed since pre-flight. Run the checks again.");
+    const prior = approval(opts.preflight?.checks, project, base, opts, source);
+    if (!prior && reviewed.has(opts.preflight?.checks))
+      fail("Something the checks read has changed since pre-flight. Run the checks again.");
     const designH = designHash(project);
-    const pf = prior ? opts.preflight : evaluate(project, selected, opts);
+    const reading = prior?.reading ?? readingOf(project, sourceBoards), pf = prior ? opts.preflight : evaluate(project, selected, opts, reading);
+    // The DRC report reads the check the gate made. Not for a variant's copy of the design, which that check did not read.
+    const ruleChecks = (p, doc) => p === project && reading.same() ? reading.drc.get(doc.id) : undefined;
     const overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
     const blocked = blocking(pf.checks, overrides);
     if (str(opts.toolVersion) && /^[\w.+-]{1,40}$/.test(opts.toolVersion)) hostVersion = opts.toolVersion;
@@ -745,7 +785,7 @@ globalThis.WaffleRelease = (() => {
         // The job's own folder becomes the package; outputs run on this variant unless they pin one.
         const set = {...base, folder: name, zip: false, package: zip ? {mode: "folder"} : base.package,
           outputs: outputsFor(project, base.outputs, tg)};
-        const run = yield {set, tg, t, date, revision, designH, count: tgts.length};
+        const run = yield {set, tg, t, date, revision, designH, ruleChecks, count: tgts.length};
         if (opts.signal?.aborted) fail("Cancelled.");
         const r = run.report;
         // The runner already hashed the exact bytes shipped in folder packages.
@@ -800,14 +840,16 @@ globalThis.WaffleRelease = (() => {
     if (opts.signal?.aborted) throw Object.assign(Error("Cancelled."), {name:"AbortError"});
     const changed = "The design changed while preparing the release.";
     return captureRun(source, ref, opts, {changed}, async ({project, selected, current, run, stats}) => {
+      const checks = opts.preflight?.checks;
+      if (opts.recheck && reviewed.has(checks) && !approval(checks, project, selected.set, opts, source)?.reading.same()) opts = {...opts, preflight: null};
       if (!reviewed.has(opts.preflight?.checks)) opts = {...opts, calculationSnapshot: await prepareChecks(project, selected, opts)};
       if (!current()) fail(changed);
       const g = steps(project, selected, opts, source);
       let step = g.next();
       while (!step.done) {
-        const {set, tg, t, date, revision, designH, count} = step.value;
+        const {set, tg, t, date, revision, designH, ruleChecks, count} = step.value;
         const n = set.outputs.length, progress = opts.progress && (e => opts.progress({...e, variant: tg.name, index: t * n + e.index, total: n * count}));
-        step = g.next(await run(set, {date, revision, progress, changed: "The design changed while making the release.", design: designH}));
+        step = g.next(await run(set, {date, revision, progress, changed: "The design changed while making the release.", design: designH, ruleChecks}));
       }
       return {...step.value, stats};
     });
@@ -817,8 +859,8 @@ globalThis.WaffleRelease = (() => {
     const g = steps(project, plan(project, ref, opts), opts);
     let step = g.next();
     while (!step.done) {
-      const {set,date,revision}=step.value;
-      step=g.next(J().run(project,set,{date,revision,odbEnabled:opts.odbEnabled,provenance:opts.provenance}));
+      const {set,date,revision,ruleChecks}=step.value;
+      step=g.next(J().run(project,set,{date,revision,ruleChecks,odbEnabled:opts.odbEnabled,provenance:opts.provenance}));
     }
     return step.value;
   }
@@ -986,6 +1028,6 @@ globalThis.WaffleRelease = (() => {
     fail("Unknown release operation " + op + ".");
   }
 
-  return Object.freeze({VERSION, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
+  return Object.freeze({VERSION, GATE_MODULES, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
     preflight, preflightAsync, blocking, blockingMessage, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

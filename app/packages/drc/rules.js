@@ -728,12 +728,12 @@ globalThis.WaffleRules = (() => {
   const needsMeasurement = plan => plan?.dependencies?.some(k=>k.startsWith("geometry:")||k.startsWith("rule:")||k==="field:length");
   // What a scope reads of its subject, by its plan's dependencies. netRead: the net alone (its name,
   // class, pair, signal or tag; a bound name, reference:, reads nothing of the subject). keyRead: what
-  // a rule subject's key holds (compile() subjectKey): also its kind, layer, designator and component
-  // class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
+  // a rule subject's key holds (compile() subjectKey): also its kind, layer, designator, pad number and
+  // component class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
   // value, an xSignal, a room, a pad, a polygon, a sheet, any other field, a part type) reads more.
   const NET_READS = new Set(["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"]);
   const KEY_READS = new Set([...NET_READS,"field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
-    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref"]);
+    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref","field:pin","field:pin.number"]);
   const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
   const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
   const keyRead = k => netRead(k) || KEY_READS.has(k) || k.startsWith("kind:") && !PART_TYPE_KINDS.has(k);
@@ -845,6 +845,15 @@ globalThis.WaffleRules = (() => {
       byType[r.type].push({...r,m1:single(r,"scope",a.plan),m2:b?single(r,"scope2",b.plan):null,scopePlan:a.plan,scope2Plan:b?.plan,measured:needsMeasurement(a.plan)||needsMeasurement(b?.plan)});
     }
     for(const t of ORDER)byType[t].sort((a,b)=>a.priority-b.priority);
+    // replaces: a Clearance rule above one with a larger gap was put there to go below it, and so also goes below the least
+    // clearance of a pour (a KiCad zone's; polygon-pour.js). A rule between net classes that is only below the board's own
+    // rule says a class's clearance, and that never does.
+    let most=0,scoped=0;
+    for(const r of [...byType.clearance].reverse()){
+      const classes=[r.scopePlan,r.scope2Plan].every(p=>p?.dependencies.includes("relation:netclass")&&p.dependencies.every(k=>k==="relation:netclass"||k==="kind:object"));
+      if(r.gap<(classes?scoped:most)-1e-9)r.replaces=true;
+      most=Math.max(most,r.gap);if(!allScope(r.scope)||!allScope(r.scope2))scoped=Math.max(scoped,r.gap);
+    }
     const extra=(r,o)=>r.type!=="fanoutControl"||r.package==="default"||r.package===(o.package||"default");
     // A type whose every scope reads only what a subject key holds (keyRead: never a measurement)
     // answers once per key, or per pair of keys, for as long as the compile stands: what the scopes
@@ -855,16 +864,21 @@ globalThis.WaffleRules = (() => {
     // (its layers come from its hole or its layer pair).
     // Each question (first, either, pair) keeps its own answers: either() tries both scopes both ways
     // round and pair() the scopes in order, so one pair key can have a different answer for each.
+    // The pad number is in the keys once a keyed scope reads one: the pads of a net share a key otherwise.
     const answers=new Map();
+    let byPin=false;
     function keyed(type,question){
       let m=answers.get(type);
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
         const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
         answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
+        if(m&&!byPin)byPin=plans.some(p=>p.dependencies.some(k=>k==="field:pin"||k==="field:pin.number"));
       }
       return m&&m[question];
     }
+    // Whether every scope of a type reads only what a subject key holds: none reads an outline, a place or a measurement.
+    const byKey=type=>byType[type].every(r=>[r.scopePlan,r.scope2Plan].every(p=>!p||p.dependencies.every(keyRead)));
     // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
     // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
     // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
@@ -875,7 +889,7 @@ globalThis.WaffleRules = (() => {
       const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
       // JSON keeps "" apart from an absent field (null and undefined are one: every reader takes both as absent).
       return JSON.stringify([queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
-        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package]);
+        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package,byPin?o.pin??o.number??item.number:null]);
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
     function remember(type,question,key,ask){
@@ -922,8 +936,21 @@ globalThis.WaffleRules = (() => {
       if(u!==false&&v!==false){if(u===null)missing(r,"scope",p,b);if(v===null)missing(r,"scope2",q,a);}
       return false;
     }
+    // Where every scope of a type is for all objects or names pads or vias (kinds), a pair of other objects has the
+    // first rule for all objects (rule), whatever else the two are: most pairs of a board, asked without a key.
+    const byKind=new Map();
+    function kindsRead(type){
+      let m=byKind.get(type);
+      if(m===undefined){
+        const all=r=>allScope(r.scope)&&allScope(r.scope2),named=byType[type].flatMap(r=>[[r.scope,r.scopePlan],[r.scope2,r.scope2Plan]]).filter(([s])=>!allScope(s)).map(([,plan])=>plan.kind);
+        byKind.set(type,m=named.length&&named.every(k=>k==="pad"||k==="via")&&!byType[type].some(r=>r.measured)?{kinds:new Set(named),rule:byType[type].find(all)??null}:null);
+      }
+      return m;
+    }
     function pair(type,a,b){
-      const r=remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      const k=kindsRead(type);
+      const r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
+        remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
       return r;
     }
@@ -1085,7 +1112,7 @@ globalThis.WaffleRules = (() => {
       for(const r of rows){
         const sides=[side(r,"scope",r.scope,r.scopePlan)];
         if(r.scope2Plan)sides.push(side(r,"scope2",r.scope2,r.scope2Plan));
-        rules.push({id:r.id,type:r.type,sides,json:JSON.stringify(r,(k,v)=>k==="m1"||k==="m2"||k==="scopePlan"||k==="scope2Plan"?undefined:v)});
+        rules.push({id:r.id,type:r.type,sides,json:JSON.stringify(r,(k,v)=>k==="m1"||k==="m2"||k==="scopePlan"||k==="scope2Plan"||k==="replaces"?undefined:v),replaces:!!r.replaces});
       }
       const SEP="\u0001";
       const marks=(sets,row)=>{
@@ -1130,7 +1157,7 @@ globalThis.WaffleRules = (() => {
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1348,18 +1375,42 @@ globalThis.WaffleRules = (() => {
     if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
   }
+  // What can change a check without an edit: the day (=CurrentDate in board text), the language of its findings, imported
+  // copper becoming Waffle's own (polygon-pour.js adopt, in place), the 3D models and the enclosure loaded for the board, and
+  // which of the lazy modules below are loaded: those drc() and the modules it calls use when present.
+  // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
+  // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
+  const READ_MODULES=Object.freeze([...new Set([...Object.values(RULE_MODULES),"WaffleXSignals","WaffleRooms","WaffleRigidFlex","WaffleImpedance","WaffleStackup","WaffleStackupMaterials",
+    "WaffleViaStack","WaffleConnectivity","WafflePolygonPour","WafflePCBPours","WafflePCBDraw","WafflePCBText","WafflePCBTextRich","WaffleStrokeFont","WaffleVectorize","WaffleNoteFields",
+    "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
+    "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
+    "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
+    "WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
+  const surroundings=doc=>JSON.stringify([new Date().toISOString().slice(0,10),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
+    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,...READ_MODULES.filter(name=>globalThis[name])]);
+  // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
+  function firstOfEach(all,limit){
+    const listed=new Map();
+    return {...all,violations:all.violations.filter(v=>{const n=(listed.get(v.ruleId)||0)+1;listed.set(v.ruleId,n);return n<=limit;})};
+  }
   // One raw physical DRC for the release gate and the Output Jobs report.
   // The gate counts active findings and the report retains the waived findings separately.
+  // raw is the check itself, for a second reader of the same board (kept: its owner, release.js, has proved that it would
+  // be the same now). keep: the most findings per rule a later reader lists. A kept check that listed fewer is not used.
   function reportInput(doc,options={}){
-    const project=options.project,defs=new Map(project.library.map(d=>[d.id,d]));
-    const rules=stored(doc,project)||defaults();
-    const host=options.cache;let cached,conn=null;
-    if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
-    const all=(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
+    const project=options.project,limit=options.limit??2000;
+    let raw=options.kept;
+    if(!(raw?.limit>=limit)){
+      const defs=new Map(project.library.map(d=>[d.id,d])),rules=stored(doc,project)||defaults(),host=options.cache;let cached,conn=null;
+      if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
+      const most=options.keep>limit?options.keep:limit;
+      raw={limit:most,all:(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:most,checkMode:"all"})};
+    }
+    const all=raw.limit===limit?raw.all:firstOfEach(raw.all,limit);
     const W=globalThis.WaffleDRCWaivers,hasWaivers=Array.isArray(doc.drcWaivers)&&doc.drcWaivers.length>0;
     const split=hasWaivers&&W?.apply?W.apply(doc,all):null;
     const warnings=hasWaivers&&!W?.apply?["DRC waivers are not loaded: waived violations are counted."]:[];
-    return {all,result:split?split.result:all,waived:split?.waived||[],warnings};
+    return {raw,all,result:split?split.result:all,waived:split?.waived||[],warnings};
   }
   function resolver(board,options={}){
     const R=options.compiled||compiledRules(board,options);
@@ -1767,7 +1818,8 @@ globalThis.WaffleRules = (() => {
   }
   const copperNet=(i,parent)=>parent&&i.kind==="pad"&&parent.pinNets&&own(parent.pinNets,i.number)?parent.pinNets[i.number]:i.net||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
-  function copperSubject(i,parent,kind,at){
+  // (outlined false: without a pour's box, for scopes that do not read it.)
+  function copperSubject(i,parent,kind,at,outlined=true){
     const net=copperNet(i,parent);
     kind=kind||(i.kind==="polygon"?"polygon":i.kind==="pad"||i.kind==="via"?i.kind:i.fill?i.fillRect?"fill":"region":i.arc?"arc":"track");
     const ck=kind==="pad"?i.drill>0?"th":"smd":kind==="polygon"?"poly":kind;
@@ -1777,8 +1829,8 @@ globalThis.WaffleRules = (() => {
     else if(kind==="via")Object.assign(o,{drill:i.drill||0,diameter:i.diameter});
     else if(kind==="polygon"){
       o.polygon=i.name||"";
-      const points=i.points||i.outline;if(points?.length){o.box=A.bounds(points);o.at=points[0];}
-      else if(i.bounds)o.box=i.bounds;
+      const points=outlined&&(i.points||i.outline);if(points?.length){o.box=A.bounds(points);o.at=points[0];}
+      else if(outlined&&i.bounds)o.box=i.bounds;
     }
     else if(kind==="track"||kind==="arc")o.width=i.width;
     else if(i.teardrop||String(i.groupId).startsWith("teardrop:"))o.teardrop=true;
@@ -1885,7 +1937,7 @@ globalThis.WaffleRules = (() => {
         geo.holes.push(feature({...base,span:WaffleLayers.holeSpan(i,parent)??sp,ck:"hole",item:i,ring,
           what:"Pad",...(parent?{padIndex:slot,padCount}:null)},axis,i.drill/2));
       }
-      if(!net&&widths.some(w=>!i.drill||i.drill<w-EPS))geo.unassigned++;
+      if(!net&&lands.some(p=>p.w>0&&p.h>0&&!WaffleResolvedLand.taken(i,p)))geo.unassigned++;
       if(holesOnly)return;
       // The drill (round or slotted) is void in every land, as for a via's bore. An unplated land is
       // copper of the pad's net (none when the pad has none), as connectivity.js sees it, so a track of
@@ -1897,7 +1949,7 @@ globalThis.WaffleRules = (() => {
           if(!copperOnly&&i.drill>0)geo.pads.push(feature({...face,parent,item:land,maskOnly:true},[center],0));
           continue;
         }
-        if(i.drill>=Math.min(land.w,land.h)-EPS)continue;
+        if(WaffleResolvedLand.taken(i,land))continue;
         const {at,angle:turn,mirror}=WaffleResolvedLand.place(land,parent);
         const shape=padCore(land,at,turn,0,mirror);
         const pad={...face,at,parent,item:land};
@@ -2133,7 +2185,7 @@ globalThis.WaffleRules = (() => {
         if(!mask)continue;
         const expansion=mask.ownExpansion??mask.ruleExpansion??policy.maskExpansion;
         const opening=padFeature(subject,M.aperture(mask,land,policy));
-        const copper=drill<Math.min(land.w,land.h)-EPS||pad.plotLand===true?padFeature(subject,land):null;
+        const copper=pad.plotLand===true||!WaffleResolvedLand.taken(pad,effective)?padFeature(subject,land):null;
         // Native rules offset the copper outline by the authored expansion.
         // Explicit mask rules measure to the opening's actual flashed shape.
         const legacy=(mask.open||mask.ownExpansion!=null||!mask.ruleTent)&&M.expandPad(land,expansion)?copper:null;
@@ -2477,6 +2529,7 @@ globalThis.WaffleRules = (() => {
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
+  // stats.copperPending: the state of poured copper still waiting for verification: the same board can give another result later.
   function drc(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
@@ -2537,11 +2590,29 @@ globalThis.WaffleRules = (() => {
     const pairedClearance=active("clearance")&&needsClearancePairs(R.byType.clearance);
     if(active("clearance")){
       const CR=R.byType.clearance;
+      // The Clearance rules that name each object: in a scope that is not every object, or one that must measure. A pair
+      // of which neither object is named has the first of the other rules.
+      const sides=CR.map(r=>[r,...!allScope(r.scope)?[r.m1]:[],...!allScope(r.scope2)?[r.m2]:[]]),named=new Map();
+      const everyone=sides.filter(s=>s.length===1).map(([r])=>r),some=sides.filter(s=>s.length>1);
+      const namedBy=o=>{
+        let l=some.length?named.get(o):some;
+        if(!l)named.set(o,l=some.filter(([r,...tests])=>r.measured||tests.some(test=>test(o))).map(([r])=>r));
+        return l;
+      };
+      const ruleOf=(a,b)=>namedBy(a).length||namedBy(b).length||everyone[0]?.ignoreFootprintPadPairs?R.clearanceRule(a,b):everyone[0];
+      // The pairs of a list that a rule can hold apart, at most most(rule). Each box grows by what the rules can ask of its
+      // object beyond the least they ask of any, so that one wide rule does not widen the search around every object.
+      const within=(list,most,visit,split)=>{
+        const rest=Math.max(0,...everyone.map(most)),asked=some.length?list.map(o=>{const l=namedBy(o);return l.length?l.reduce((v,r)=>Math.max(v,most(r)),rest):rest;}):null;
+        const reach=asked?asked.reduce((a,b)=>Math.min(a,b),Infinity):rest;
+        const grown=asked?list.map((o,i)=>{const e=asked[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;}):list;
+        stats.candidates+=pairs(grown,reach,(a,b,i,j)=>visit(list[i],list[j],i,j),split);
+      };
       if(pairedClearance){
-        const F=geo.copper,found=new Map(),reach=Math.max(...CR.map(clearanceMax));
-        stats.candidates+=pairs(F,reach,(a,b,i,j)=>{
+        const F=geo.copper,found=new Map();
+        within(F,clearanceMax,(a,b,i,j)=>{
           if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
-          const r=R.clearanceRule(a,b);if(!r)return;
+          const r=ruleOf(a,b);if(!r)return;
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
           const g=pairGap(a,b,need);if(g.d+EPS>=need)return;
@@ -2550,10 +2621,9 @@ globalThis.WaffleRules = (() => {
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
         if(geo.holes.length&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
-          const H=F.concat(geo.holes),hreach=Math.max(0,...CR.map(r=>Math.max(0,...Object.keys(r.objects||{}).filter(k=>k.endsWith("-hole")).map(k=>r.objects[k]))));
-          stats.candidates+=pairs(H,hreach,(c,h,i,j)=>{
+          within(F.concat(geo.holes),r=>Math.max(0,...Object.keys(r.objects||{}).filter(k=>k.endsWith("-hole")).map(k=>r.objects[k])),(c,h,i,j)=>{
             if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
-            const r=R.clearanceRule(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
+            const r=ruleOf(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
             best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
@@ -2670,8 +2740,10 @@ globalThis.WaffleRules = (() => {
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
       else{
         copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
-        if(copperReport.state==="pending"||copperReport.state==="unknown")
+        if(copperReport.state==="pending"||copperReport.state==="unknown"){
+          stats.copperPending=copperReport.state;
           notes.push("Modified Polygon checks are waiting for copper verification.");
+        }
         const changed=new Set(copperReport.stale);
         for(const i of doc.items)if(i.kind==="polygon"&&!i.cutout&&i.points?.length){
           const r=R.first("modifiedPolygon",{id:i.id,item:i,kind:"polygon",polygon:i.name||"",net:i.net||"",layer:i.layer,at:i.points[0],box:A.bounds(i.points)});
@@ -2789,7 +2861,7 @@ globalThis.WaffleRules = (() => {
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
         const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
-        else if(checked.state!=="current")notes.push("Thermal relief checks are waiting for copper verification.");
+        else if(checked.state!=="current"){stats.copperPending=checked.state;notes.push("Thermal relief checks are waiting for copper verification.");}
         else{
           // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
@@ -3286,7 +3358,7 @@ globalThis.WaffleRules = (() => {
       const a=new Map(old.rules.map(r=>[r.id,r])),b=new Map(now.rules.map(r=>[r.id,r]));
       if(a.size!==old.rules.length||b.size!==now.rules.length)return null;
       const ids=new Set();
-      for(const [id,r] of a)if(b.get(id)?.json!==r.json)ids.add(id);
+      for(const [id,r] of a)if(b.get(id)?.json!==r.json||b.get(id).replaces!==r.replaces)ids.add(id);
       for(const id of b.keys())if(!a.has(id))ids.add(id);
       for(const type of new Set([...old.rules,...now.rules].map(r=>r.type))){
         const order=list=>list.filter(r=>r.type===type&&!ids.has(r.id)).map(r=>r.id).join("\u0001");
@@ -3488,7 +3560,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,

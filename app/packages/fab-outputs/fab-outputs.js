@@ -675,8 +675,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     // Split-plane artwork includes direct connections and thermal lands. Other
     // drilled objects appear as antipads. A separate flash would fill each void.
-    // A shelved plane or a plane cutout is no copper, so its layer keeps its lands.
-    const planeLayers = new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane && !i.shelved && !i.cutout).map(i => i.layer));
+    const planeLayers = WaffleCopper.planeLayers(doc);
     const pinNames = new Map();
     function pinNameOf(defId, number) {
       if (!pinNames.has(defId)) {

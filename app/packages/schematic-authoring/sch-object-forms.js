@@ -62,7 +62,7 @@ globalThis.WaffleSchObjectForms = (() => {
     if (!r) return;
     let child = A.childSheet(project, doc, {sheet:r.sheet});
     if (r.sheet === "*new" || !child) {
-      child = A.sheet("schematic", r.newName || "Sheet");
+      child = A.projectSheet(project, r.newName || "Sheet", doc);
       if (c.edit(() => project.documents.push(child), undefined, [{doc:child, items:[], fields:true}]) === false) return;
     }
     begin("sheetsymbol", {name:r.name || "U_" + child.name, sheet:child.id}, "Click to place the sheet symbol for " + child.name + ".");

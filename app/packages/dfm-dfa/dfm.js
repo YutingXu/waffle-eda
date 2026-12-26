@@ -139,7 +139,7 @@ globalThis.WaffleDFM = (() => {
       const L=WaffleResolvedLand;
       for(const key of PCB.padPlanes(p,layer,()=>copperKeys)){
         const land=L.geometry(p,key);
-        if(!land||land.holeOnly||p.drill>0&&!plated&&p.drill>=Math.min(land.w,land.h)-EPS)continue;
+        if(!land||land.holeOnly)continue;
         const {at,angle,mirror}=L.place(land,parent),{core,r}=L.core(land,at,angle,mirror);
         const k=key?copperIndex(key):null;
         cu({...base,at,span:k!=null?[k,k]:span,nonConvex:land.shape==="custom"},core,r);

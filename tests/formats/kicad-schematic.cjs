@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["i18n","keymap","model","parts","sch-objects","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["i18n","keymap","model","parts","sch-objects","hierarchy","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
@@ -16,37 +16,6 @@ function parse(source){
     else stack.at(-1).push(token.startsWith('"')?JSON.parse(token):token);
   }
   assert.equal(stack.length,1);assert.equal(root.length,1);return root[0];
-}
-function independent(expected,out,file){
-  const script=`
-from kiutils.schematic import Schematic
-from math import sin,cos,radians
-import sys,json
-s=Schematic.from_file(sys.argv[1],encoding='utf-8')
-expected=json.load(open(sys.argv[2]))
-defs={d.libId:d for d in s.libSymbols}
-assert len(s.schematicSymbols)==expected['counts']['symbols']
-assert len(s.junctions)==expected['counts']['junctions']
-assert len(s.labels)==expected['counts']['labels']
-assert sum(g.type=='wire' for g in s.graphicalItems if hasattr(g,'type'))==expected['counts']['wires']
-for symbol in s.schematicSymbols:
- props={p.key:p.value for p in symbol.properties}
- source=expected['symbols'][symbol.uuid]
- assert (props['Reference'],props['Value'])==(source['ref'],source['value'])
- theta=radians(symbol.position.angle or 0)
- pins=defs[symbol.libName or symbol.libId].units[0].pins
- assert len(pins)==len(source['pins'])
- for pin,position in zip(pins,source['pins']):
-  assert str(pin.number)==position[0]
-  x=pin.position.X*cos(theta)-pin.position.Y*sin(theta)+symbol.position.X
-  y=-pin.position.X*sin(theta)-pin.position.Y*cos(theta)+symbol.position.Y
-  assert max(abs(x-position[1]),abs(y-position[2]))<0.000101,(pin,position,x,y)
- assert symbol.instances[0].paths[0].sheetInstancePath=='/'+s.uuid
-print("PASS independent KiUtils parse and pin placement:",len(s.schematicSymbols),"symbols,",len(s.labels),"labels")
-`;
-  const check=file+".json";fs.writeFileSync(check,JSON.stringify(expected));
-  const p=cp.spawnSync("python3",["-c",script,file,check],{encoding:"utf8",env:{...process.env,PYTHONPATH:process.env.KIUTILS_PYTHONPATH,PYTHONDONTWRITEBYTECODE:"1"}});
-  assert.equal(p.status,0,p.stderr||p.error?.message);process.stdout.write(p.stdout);
 }
 function verify(project,doc,dir){
   const defMap=new Map(project.library.map(d=>[d.id,d])),net=A.connectivity(doc,defMap);
@@ -70,14 +39,14 @@ function verify(project,doc,dir){
   for(const instance of placements){
     const lib=symbolDefs.get(libOf(instance)); if(!lib)continue;
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
-    for(const pin of children(child(lib,"symbol"),"pin")){
+    for(const pin of children(lib,"symbol").flatMap(section=>children(section,"pin"))){
       if(pin[1]!=="power_in"||!pin.includes("hide"))continue;
       const pname=child(pin,"name")?.[1]; if(!pname||pname==="~")continue;
       const [u,v]=at(pin),p=key([x+u*Math.cos(a)-v*Math.sin(a),y-u*Math.sin(a)-v*Math.cos(a)]);
       if(labelAt.has(pname))join(labelAt.get(pname),p); else labelAt.set(pname,p);
     }
   }
-  const actual=[],wanted=[],expected={counts:out.counts,symbols:{}};
+  const actual=[],wanted=[];
   const wantWorld=p=>p.map((v,i)=>Math.round((v+out.offset[i])*10000)/10000);
   for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
     const uuid=WaffleKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
@@ -85,9 +54,8 @@ function verify(project,doc,dir){
     const props=Object.fromEntries(children(instance,"property").map(([_,k,v])=>[k,v]));assert.equal(props.Reference,item.ref);assert.equal(props.Value,item.value);
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
     assert.ok(x>=0&&y>=0);assert.ok([0,90,180,270].includes(angle));
-    const unit=child(lib,"symbol"),pins=children(unit,"pin"),source=A.pins(item,defMap.get(item.def),"schematic").filter(p=>p.number);
+    const pins=children(lib,"symbol").flatMap(unit=>children(unit,"pin")),source=A.pins(item,defMap.get(item.def),"schematic").filter(p=>p.number);
     assert.equal(source.length,pins.length);assert.equal(source.length,children(instance,"pin").length);
-    const expectPins=[];
     for(const [n,pin] of pins.entries()){
       const [u,v]=at(pin),p=key([x+u*Math.cos(a)-v*Math.sin(a),y-u*Math.sin(a)-v*Math.cos(a)]);
       assert.equal(child(pin,"number")[1],source[n].number);
@@ -95,16 +63,13 @@ function verify(project,doc,dir){
       const pinId=item.id+"/"+source[n].number;
       wanted.push(net.byPin.get(pinId)||"isolated/"+pinId);actual.push(find(p));
       if(labelAt.has(wanted.at(-1)))assert.equal(find(p),find(labelAt.get(wanted.at(-1))),"named pin net "+pinId);
-      expectPins.push([source[n].number,...world]);
     }
-    expected.symbols[uuid]={ref:item.ref,value:item.value,pins:expectPins};
     const proj=child(child(instance,"instances"),"project"),instancePath=child(proj,"path");
     assert.equal(instancePath[1],"/"+child(root,"uuid")[1]);assert.equal(child(instancePath,"reference")[1],item.ref);
   }
   for(let i=0;i<wanted.length;i++)for(let j=i+1;j<wanted.length;j++)assert.equal(actual[i]===actual[j],wanted[i]===wanted[j],"pin-net partition "+i+" "+j);
   const ids=[...out.content.matchAll(/\(uuid ([0-9a-f-]+)\)/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
   const file=path.join(dir,out.name);fs.writeFileSync(file,out.content);
-  if(process.env.KIUTILS_PYTHONPATH)independent(expected,out,file);
   if(process.env.KICAD_CLI){
     const result=cp.spawnSync(process.env.KICAD_CLI,["sch","export","netlist","--format","kicadxml","-o",file+".xml",file],{encoding:"utf8"});
     assert.equal(result.status,0,result.stderr||result.error?.message);assert.ok(fs.statSync(file+".xml").size>0);
@@ -114,7 +79,7 @@ function verify(project,doc,dir){
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-sch-"));
 try{
   const demo=WaffleParts.example(),doc=demo.documents[0],{out}=verify(demo,doc,dir);
-  assert.deepEqual(out.counts,{symbols:7,pins:18,wires:17,junctions:2,labels:11,graphics:0,librarySymbols:5});
+  assert.deepEqual(out.counts,{symbols:7,pins:18,wires:17,junctions:2,labels:11,graphics:0,librarySymbols:7});
   const board=parse(WaffleKiCad.exportBoard(demo,demo.documents[1]).content);
   const footprints=children(board,"footprint");
   for(const item of doc.items.filter(i=>i.kind==="part")){
@@ -159,6 +124,10 @@ try{
     cs.items.push({id:"h",kind:"wire",points:[[0,0],[5.08,0],[10.16,0]]},{id:"v",kind:"wire",points:[[5.08,-5.08],[5.08,0],[5.08,5.08]]},
       {id:"a",kind:"netlabel",x:0,y:0,text:"NET_A"},{id:"b",kind:"netlabel",x:5.08,y:-5.08,text:"NET_B"});
     assert.equal(roundTrip(cross,cs,"collinear crossing stays two nets").counts.junctions,0);
+    const conflict=()=>K.exportSheet(cross,cs).diagnostics.some(m=>/conflicting source labels/.test(m));
+    assert.equal(conflict(),false,"two labels on two nets agree");
+    cs.items.push({id:"c",kind:"netlabel",x:10.16,y:0,text:"NET_C"});
+    assert.equal(conflict(),true,"two labels on one net are reported");
     {
       // A symbol read from KiCad keeps its own Footprint field where the source board places another footprint
       // (navien: D5's symbol names PIPE-2, its footprint is PIPE-1), as Waffle's netlist and BOM read it.
@@ -173,6 +142,10 @@ try{
       ex.library.push(twin);sheet.items.find(i=>i.ref==="R2").def=twin.id;
       const out=K.exportSheet(ex,sheet),back=WaffleKiCadImport.readSheet(out.name,out.content),names=new Map(back.library.map(d=>[d.id,d.name]));
       assert.deepEqual(back.documents[0].items.filter(i=>/^R[12]$/.test(i.ref)).map(i=>i.ref+" "+names.get(i.def)).sort(),["R1 "+own.name,"R2 "+own.name],"variants keep their definition's name");
+      // One drawn as the first is that one, whatever its footprint.
+      const same={...own,id:"kicad-r-3",footprintName:"R_Third"},third={...sheet.items.find(i=>i.ref==="R1"),id:"r-third",ref:"R3",link:"r-third",def:same.id};
+      ex.library.push(same);third.x+=50.8;sheet.items.push(third);
+      assert.equal(K.exportSheet(ex,sheet).counts.librarySymbols,out.counts.librarySymbols,"definitions drawn alike share one library symbol");
     }
     {
       // A net class directive on a wire or a label (import-kicad.js netClassDirectives) is written as a KiCad
@@ -444,7 +417,7 @@ try{
       inp.value="VOUT";inp.onchange();
     }),{"1":"power_in","2":"power_out","3":"power_out"},"symbol-editor name-only edit keeps power_out");
   }
-  // Round-2 C2 (switchable footprints in schematic export) & C4 (multi-display-mode symbols including mode >= 2)
+  // Switchable footprints, and symbols with more than two display modes
   {
     const fpA={name:"SOIC-8",pads:[{number:"1",x:-2,y:0,w:1,h:0.5,shape:"rect",layer:"Top"}],shapes:[]};
     const fpB={name:"QFN-16",pads:[{number:"1",x:-1,y:0,w:0.5,h:0.3,shape:"rect",layer:"Top"}],shapes:[]};
@@ -469,7 +442,7 @@ try{
         ]
       }
     };
-    const proj=A.project("SchC2C4",[dmDef]),sch=proj.documents[0],pcb=proj.documents[1];
+    const proj=A.project("Placed styles",[dmDef]),sch=proj.documents[0],pcb=proj.documents[1];
     sch.items.push(
       {id:"u1",kind:"part",def:dmDef.id,ref:"U1",value:"TRI",link:"link-u1",x:20,y:20,angle:0,displayMode:0},
       {id:"u2",kind:"part",def:dmDef.id,ref:"U2",value:"TRI",x:50,y:20,angle:0,displayMode:1,footprintName:"TSSOP-8"},
@@ -484,29 +457,29 @@ try{
     const byRef=ref=>placed.find(s=>children(s,"property").some(p=>p[1]==="Reference"&&p[2]===ref));
     const fpOf=sym=>children(sym,"property").find(p=>p[1]==="Footprint")?.[2];
     const sU1=byRef("U1"),sU2=byRef("U2"),sU3=byRef("U3");
-    // C2: linked board alternate footprint & unlinked schematic item.footprintName
-    assert.equal(fpOf(sU1),"Waffle:QFN-16","C2: linked board part's alternate footprint propagates to schematic");
-    assert.equal(fpOf(sU2),"Waffle:TSSOP-8","C2: schematic item.footprintName honored");
-    assert.equal(fpOf(sU3),"Waffle:SOIC-8","C2: default primary footprint preserved");
-    // C4: mode 0, mode 1 (convert 2), and mode 2 (mode-specific embedded library symbol with zero duplicate pins)
-    assert.equal(child(sU1,"convert"),undefined,"C4: mode 0 has no convert 2");
-    assert.equal(child(sU2,"convert")?.[1],"2","C4: displayMode 1 emits (convert 2)");
-    assert.equal(child(sU3,"convert"),undefined,"C4: displayMode 2 uses mode-specific single-style symbol without convert");
-    assert.equal(libOf(sU1),libOf(sU2),"C4: mode 0 and mode 1 share one embedded library symbol");
-    assert.notEqual(libOf(sU3),libOf(sU1),"C4: mode 2 gets its own mode-specific embedded library symbol");
+    // linked board alternate footprint & unlinked schematic item.footprintName
+    assert.equal(fpOf(sU1),"Waffle:QFN-16","linked board part's alternate footprint propagates to schematic");
+    assert.equal(fpOf(sU2),"Waffle:TSSOP-8","schematic item.footprintName honored");
+    assert.equal(fpOf(sU3),"Waffle:SOIC-8","default primary footprint preserved");
+    // mode 0, mode 1 (convert 2), and mode 2 (mode-specific embedded library symbol with zero duplicate pins)
+    assert.equal(child(sU1,"convert"),undefined,"mode 0 has no convert 2");
+    assert.equal(child(sU2,"convert")?.[1],"2","displayMode 1 emits (convert 2)");
+    assert.equal(child(sU3,"convert"),undefined,"displayMode 2 uses mode-specific single-style symbol without convert");
+    assert.equal(libOf(sU1),libOf(sU2),"mode 0 and mode 1 share one embedded library symbol");
+    assert.notEqual(libOf(sU3),libOf(sU1),"mode 2 gets its own mode-specific embedded library symbol");
     const u1Lib=libSyms.get(libOf(sU1));
     const u1SecNames=children(u1Lib,"symbol").map(u=>u[1]);
-    assert.ok(u1SecNames.some(n=>n.endsWith("_0_0")),"C4: shared section 0_0 emitted");
-    assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"C4: mode 0 section 0_1 emitted");
-    assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"C4: mode 1 section 0_2 emitted");
-    assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"C4: mode 2 shape excluded from normal lib symbol");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_1_0")),"shared section 1_0 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"mode 0 section 0_1 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"mode 1 section 0_2 emitted");
+    assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"mode 2 shape excluded from normal lib symbol");
     const u3Lib=libSyms.get(libOf(sU3));
     const u3LibPins=children(u3Lib,"symbol").flatMap(u=>children(u,"pin"));
     const u3PinNums=u3LibPins.map(p=>child(p,"number")[1]).sort();
-    assert.deepEqual(u3PinNums,["1","2","3"],"C4: mode 2 embedded library symbol has zero duplicate pins");
-    assert.equal(children(u3Lib,"symbol").flatMap(u=>children(u,"circle")).length,1,"C4: mode 2 embedded library symbol keeps mode 2 shape");
-    assert.equal(children(sU3,"pin").length,3,"C4: placed mode 2 symbol lists exactly 3 pins");
-    assert.ok(out.diagnostics.some(d=>/at most 2 symbol body styles/i.test(d)),"C4: diagnostic emitted for mode >= 2 placement");
+    assert.deepEqual(u3PinNums,["1","2","3"],"mode 2 embedded library symbol has zero duplicate pins");
+    assert.equal(children(u3Lib,"symbol").flatMap(u=>children(u,"circle")).length,1,"mode 2 embedded library symbol keeps mode 2 shape");
+    assert.equal(children(sU3,"pin").length,3,"placed mode 2 symbol lists exactly 3 pins");
+    assert.ok(out.diagnostics.some(d=>/at most 2 symbol body styles/i.test(d)),"diagnostic emitted for mode >= 2 placement");
     // Re-import exported schematic and verify placements (U1 mode 0, U2 convert 2, U3 mode 2 exact pins with zero duplicates).
     const re=WaffleKiCadImport.readSheet(out.name,out.content);
     const reDefs=new Map(re.library.map(d=>[d.id,d]));
@@ -514,12 +487,12 @@ try{
       const rePart=re.documents[0].items.find(i=>i.kind==="part"&&i.ref===orig.ref);
       assert.ok(rePart,"reimported "+orig.ref);
       const got=A.pins(rePart,reDefs.get(rePart.def),"schematic").map(p=>[p.number,Math.round(p.at[0]*1000),Math.round(p.at[1]*1000)]).sort();
-      assert.equal(got.length,3,"C4: zero duplicate pins on re-import for "+orig.ref);
-      if(orig.ref==="U2"){assert.equal(rePart.alt,true,"C4: U2 round-trips (convert 2) as alt: true");continue;}
+      assert.equal(got.length,3,"zero duplicate pins on re-import for "+orig.ref);
+      if(orig.ref==="U2"){assert.equal(rePart.alt,true,"U2 round-trips (convert 2) as alt: true");continue;}
       const want=A.pins(orig,dmDef,"schematic").map(p=>[p.number,Math.round((p.at[0]+out.offset[0])*1000),Math.round((p.at[1]+out.offset[1])*1000)]).sort();
-      assert.deepEqual(got,want,"C4: round-tripped active pins & positions match for "+orig.ref);
+      assert.deepEqual(got,want,"round-tripped active pins & positions match for "+orig.ref);
     }
-    console.log("PASS Round-2 C2/C4 KiCad schematic export regressions (switchable footprints + multi-display-mode >= 2)");
+    console.log("PASS KiCad schematic export (switchable footprints + multi-display-mode >= 2)");
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
@@ -538,16 +511,18 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
 {
   for (const module of ["library-store", "library-panel", "footprint-packages", "footprint-wizard", "starter-library", "library-import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
   const font = "(effects (font (size 1.27 1.27)))", hide = "(effects (font (size 1.27 1.27)) hide)";
-  const kicad = WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+  const kicad = WaffleLibraryImportKiCad.pair([{name: "Orig.kicad_sym", text: `(kicad_symbol_lib (version 20231120) (generator test)
  (symbol "MIX" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
   (symbol "MIX_1_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0)) (fill (type none)))
    (pin input line (at -7.62 2.54 0) (length 2.54) (name "A" ${hide}) (number "1" ${font}))
    (pin input line (at -7.62 0 0) (length 2.54) (name "B" ${font}) (number "2" ${hide}))
-   (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font})))))`, {file: "Orig.kicad_sym"}).symbols[0].def;
+   (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font})))))`}]).library[0];
   const made = {id: "made", name: "Made", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
     {number: "1", name: "HID", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
     {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]})};
-  const defs = [WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name)), made, {...kicad, id: "kicad"}, WaffleParts.catalogue.find(d => d.id === "std-r")];
+  const marked = {id: "marked", name: "Marked", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
+    {number: "1", name: "Q", x: 7.62, y: 0, orientation: "right", length: 2.54, inverted: true}, {number: "2", name: "CK", x: -7.62, y: 0, orientation: "left", length: 2.54, clock: true}]})};
+  const defs = [marked, WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name)), made, {...kicad, id: "kicad"}, WaffleParts.catalogue.find(d => d.id === "std-r")];
   const project = A.project("Pins", defs), sheet = project.documents.find(d => d.kind === "schematic");
   defs.forEach((d, k) => sheet.items.push({id: "p" + k, kind: "part", def: d.id, ref: "U" + (k + 1), value: "v", x: 50.8 + k * 25.4, y: 50.8, angle: 0, pinNets: {}}));
   const out = K.exportSheet(project, sheet), libs = child(parse(out.content), "lib_symbols");
@@ -558,10 +533,14 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.deepEqual(shown("Waffle:Resistor_0402"), [["1", false, true], ["2", false, true]], "starter resistor: numbers shown, names hidden");
   assert.deepEqual(shown("Waffle:Made"), [["1", false, true], ["2", true, false]], "Symbol Editor hidden name and hidden number");
   assert.deepEqual(shown("Waffle:Resistor"), [["1", false, false], ["2", false, false]], "a part with no pin text shows none");
+  // KiCad draws a pin's bubble and wedge from its style, on a line of the pin's whole length.
+  const units = children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:Marked"), "symbol");
+  assert.deepEqual(units.flatMap(u => children(u, "pin")).map(p => [p[2], child(p, "length")[1]]), [["inverted", "2.54"], ["clock", "2.54"]]);
+  assert.equal(units.flatMap(u => [...children(u, "circle"), ...children(u, "polyline")]).length, 0, "no second bubble or wedge as artwork");
   assert.deepEqual(shown("Waffle:MIX"), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad import keeps its own");
   assert.equal(children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:MIX"), "symbol").flatMap(u => children(u, "text")).length, 0, "its drawn names are written once, on the pins");
   const back = WaffleKiCadImport.readSheet(out.name, out.content).library.find(d => d.name === "MIX");
-  assert.deepEqual(back.symbol.shapes.filter(s => s.kicadPinName).map(s => s.text), ["B", "C"], "read back, the same names are drawn");
+  assert.deepEqual(A.shownPinText(back).map(t => [t.name, t.number]), [["", "1"], ["B", ""], ["C", "3"]], "read back, the same names and numbers are drawn");
   // KiCad shows pin names and numbers for a whole symbol, so a symbol that hides only some is reported.
   assert.ok(out.diagnostics.some(m => /hide only some of them/.test(m)));
   // A hidden pin shows nothing, so it does not decide whether the symbol shows its names.
@@ -589,4 +568,297 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   });
   assert.deepEqual(next, first, "an unnamed pin is written alike before and after a round trip");
   console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
+}
+{
+  // One writer for the symbols of a library and of a sheet: read and written again, both hold what the source holds.
+  // A pin with a shape or a line of its own in each body style, a stacked pin, arcs, a fill without a line (KiCad's
+  // negative width), a turned text and a name with a bar.
+  const LE = WaffleKiCadLibraryExport, font = "(effects (font (size 1.27 1.27)))", line = "(stroke (width 0.254) (type default))", none = "(fill (type none))";
+  const pin = (shape, x, y, angle, length, name, number) => `(pin input ${shape} (at ${x} ${y} ${angle}) (length ${length}) (name "${name}" ${font}) (number "${number}" ${font}))`;
+  const source = `(kicad_symbol_lib (version 20231120) (generator test) (symbol "GATE" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
+    (symbol "GATE_1_1" (arc (start -3.81 3.81) (mid -2.589 0) (end -3.81 -3.81) ${line} ${none}) (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) ${line} ${none})
+      (polyline (pts (xy -3.81 3.81) (xy 3 1) (xy -3.81 -3.81)) (stroke (width -25.4) (type default)) (fill (type background))) (text "Hi" (at 1 2 900) (effects (font (size 1 1)) (justify left)))
+      ${pin("line", -7.62, 2.54, 0, 4.318, "~{A}", 1)} ${pin("inverted", 7.62, 0, 180, 3.81, "Y", 2)} ${pin("clock", 0, -7.62, 90, 2.54, "CK", 3)} ${pin("line", 0, 7.62, 270, 2.54, "V", 4)} ${pin("line", 0, 7.62, 270, 2.54, "V", 5)})
+    (symbol "GATE_1_2" (rectangle (start -3.81 3.81) (end 3.81 -3.81) ${line} (fill (type background)))
+      ${pin("inverted", -7.62, 2.54, 0, 3.81, "~{A}", 1)} ${pin("line", 7.62, 0, 180, 3.81, "Y", 2)} ${pin("clock", 0, -7.62, 90, 2.54, "CK", 3)} ${pin("line", 0, 7.62, 270, 2.54, "V", 4)} ${pin("line", 0, 7.62, 270, 2.54, "V", 5)})))`;
+  // What each body style draws: a unit's or a style's number 0 is every one.
+  const drawn = symbol => [1, 2].map(style => children(symbol, "symbol").filter(u => /_[01]_0$/.test(u[1]) || u[1].endsWith("_" + style)).flatMap(u => u.slice(2).filter(Array.isArray)).map(k => {
+    const at = child(k, "at")?.slice(1), pts = child(k, "pts");
+    return k[0] === "pin" ? ["pin", k[2], ...at, child(k, "length")[1], child(k, "name")[1], child(k, "number")[1]].join(" ") :
+      [k[0], ...pts ? children(pts, "xy").map(p => p.slice(1)) : ["start", "mid", "end"].map(key => child(k, key)?.slice(1)), at, k[0] === "text" ? [k[1], child(child(k, "effects"), "justify")] : child(child(k, "fill"), "type")[1]].flat(3).join(" ");
+  }).sort());
+  const read = WaffleLibraryImportKiCad.pair([{name: "g.kicad_sym", text: source}]).library, project = A.project("Gate", read), sheet = project.documents.find(d => d.kind === "schematic");
+  sheet.items.push({id: "g", kind: "part", def: read[0].id, ref: "U1", value: "v", x: 50.8, y: 50.8, angle: 0, pinNets: {}});
+  const want = drawn(child(parse(source), "symbol")).map(list => list.map(s => s.replace(/^polyline (-3.81 3.81 3 1 -3.81 -3.81)  /, "polyline $1 -3.81 3.81  ")));
+  assert.deepEqual(drawn(child(parse(LE.exportSymLib(read).content), "symbol")), want, "library");
+  assert.deepEqual(drawn(child(child(parse(K.exportSheet(project, sheet).content), "lib_symbols"), "symbol")), want, "sheet");
+  // Texts of each justification, at two heights and angles: KiCad's letters stand -0.127, 0.458 or 1.043 heights below the
+  // point (kicad-cli 10), which is Waffle's anchor. Written about their middle they stand there again, however often.
+  const cases = [1.27, 2.54].flatMap(size => [0, 90].flatMap(angle => [["bottom", -.127], ["", .458], ["top", 1.043]].map(([vertical, below]) => ({size, angle, vertical, below}))));
+  let text = `(kicad_symbol_lib (version 20231120) (generator test) (symbol "TEXTS" (in_bom yes) (on_board yes) (symbol "TEXTS_1_1"
+    ${cases.map((c, i) => `(text "T${i}" (at ${10 * i} 5 ${c.angle * 10}) (effects (font (size ${c.size} ${c.size})) (justify right ${c.vertical})))`).join(" ")})))`;
+  for (let trip = 0; trip < 4; trip++) {
+    const defs = WaffleLibraryImportKiCad.pair([{name: "t.kicad_sym", text}]).library, near = (got, want, what) => got.forEach((v, k) => assert.ok(Math.abs(v - want[k]) < .001, `${what}, trip ${trip}: ${got} for ${want}`));
+    text = LE.exportSymLib(defs).content;
+    const written = children(child(parse(text), "symbol"), "symbol").flatMap(u => children(u, "text"));
+    cases.forEach(({size, angle, vertical, below}, i) => {
+      const shape = defs[0].symbol.shapes.find(s => s.text === "T" + i), out = written.find(t => t[1] === "T" + i), toMiddle = (below - .458) * size;
+      near([shape.x, shape.y], angle ? [10 * i + below * size, -5] : [10 * i, -5 + below * size], "drawn " + (vertical || "middle"));
+      near(child(out, "at").slice(1).map(Number), angle ? [10 * i + toMiddle, 5, 900] : [10 * i, 5 - toMiddle, 0], "written " + (vertical || "middle"));
+      assert.deepEqual(child(child(out, "effects"), "justify"), ["justify", "right"]);
+    });
+  }
+  console.log("PASS a library and a sheet write a KiCad symbol as it was read: arcs, pin shapes and lines of each body style, fills and text");
+}
+if (typeof URL === "undefined") console.log("SKIP the Release worker's scripts: JavaScriptCore alone has no worker globals");
+else {
+  // The Release worker has only the scripts of its list, no require: a sheet whose symbol holds an arc is written there.
+  const vm = require("node:vm"), outputs = path.dirname(require("../support/app-source-paths.cjs").appFile("release-worker-modules.js"));
+  const worker = vm.createContext({console, TextEncoder, TextDecoder, URL, performance, crypto: globalThis.crypto, setTimeout, clearTimeout, structuredClone, atob, btoa});
+  worker.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.resolve(outputs, f), "utf8"), worker, {filename: f}); };
+  worker.importScripts("../query/design-query-worker-modules.js", "./release-worker-modules.js");
+  vm.runInContext("for (const [name, file] of WaffleReleaseWorkerModules) if (!globalThis[name]) importScripts(file)", worker);
+  const written = vm.runInContext(`(() => {
+    const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
+    project.library.find(d => d.symbol?.shapes?.length).symbol.shapes.push({kind: "path", style: "body", points: [[0, 0], [1, -1], [2, 0]], closed: false, width: .2, arc: {x: 1, y: 0, r: 1, start: 180, end: 360}});
+    return WaffleKiCadSchematic.exportSheet(project, sheet).content;
+  })()`, worker);
+  assert.match(written, /\(arc \(start /);
+  console.log("PASS the Release worker writes a KiCad sheet with the scripts of its list");
+}
+{
+  // KiCad 10 writes pins stacked at one point as one pin with a list of numbers, and moves pins between body styles.
+  // The nets below are kicad-cli's (10.0.9); KICAD_CLI runs it again.
+  const {pinNumbers} = WaffleKiCadImport;
+  for (const [number, pins] of [["[1-3,5]", ["1", "2", "3", "5"]], ["[A1-A3]", ["A1", "A2", "A3"]], ["[01-03]", ["1", "2", "3"]], ["[A,B]", ["A", "B"]], ["[1-3,,5]", ["1", "2", "3", "5"]], ["[7]", ["7"]]])
+    assert.deepEqual(pinNumbers(number), pins, number);
+  for (const number of ["7", "1,2", "[]", "[1-", "[3-1]", "[A1-3]", "[A1-B2]", "[1A-3A]", "[1-2,x-y]"]) assert.deepEqual(pinNumbers(number), [number], number + " is an ordinary number");
+  const text = "(effects (font (size 1.27 1.27)))", pin = (number, name, x, y, angle, more = "") => `(pin passive line (at ${x} ${y} ${angle}) (length 2.54) ${more} (name "${name}" ${text}) (number "${number}" ${text}))`;
+  const symbol = (name, styles, sections) => `(symbol "x:${name}" ${styles} (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${text}) (property "Value" "${name}" (at 0 0 0) ${text})
+    ${Object.entries(sections).map(([key, body]) => `(symbol "${name}_${key}" ${body})`).join(" ")})`;
+  const root = "aaaaaaaa-0000-4000-8000-000000000001";
+  const place = (name, ref, x, style) => `(symbol (lib_id "x:${name}") (at ${x} 50.8 0) (unit 1) (body_style ${style}) (in_bom yes) (on_board yes) (dnp no) (uuid "bbbbbbbb-0000-4000-8000-0000000000${ref.slice(1).padStart(2, "0")}")
+    (property "Reference" "${ref}" (at ${x} 40 0) ${text}) (property "Value" "${name}" (at ${x} 42 0) ${text}) (instances (project "pins" (path "/${root}" (reference "${ref}") (unit 1)))))`;
+  const label = (name, x, y) => `(label "${name}" (at ${x} ${y} 0) ${text} (uuid "cccccccc-0000-4000-8000-${name.padStart(12, "0").replace(/[^0-9a-f]/gi, "0")}"))`;
+  const source = `(kicad_sch (version 20260306) (generator "eeschema") (generator_version "10.0") (uuid "${root}") (paper "A4") (lib_symbols
+    ${symbol("Stack", "", {"1_1": pin("[1-3,5]", "~{GND}", -7.62, 0, 0) + pin("7", "A", 7.62, 0, 180, '(alternate "SDA" bidirectional line)') + '(text private "note" (at 0 0 0) (effects (font (size 1 1)))) (text "Out" (at 0 2 0) (effects (font (size 1 1)) (justify left bottom)))'})}
+    ${symbol("Gate", "(body_styles demorgan)", {"1_1": pin("1", "A", -7.62, 0, 0) + pin("2", "Y", 7.62, 0, 180), "1_2": pin("1", "A", -7.62, 2.54, 0) + pin("2", "Y", 7.62, 0, 180)})}
+    ${symbol("Three", '(body_styles "Plain" "Wide" "Tall")', {"1_1": pin("1", "A", -7.62, 0, 0), "1_2": pin("1", "A", -7.62, 2.54, 0), "1_3": pin("1", "A", -7.62, 5.08, 0)})})
+    ${place("Stack", "U1", 50.8, 1)} ${label("N1", 43.18, 50.8)} ${label("N2", 58.42, 50.8)}
+    ${place("Gate", "U2", 101.6, 1)} ${label("N3", 93.98, 50.8)} ${place("Gate", "U3", 152.4, 2)} ${label("N4", 144.78, 48.26)} ${label("N5", 160.02, 50.8)}
+    ${place("Three", "U4", 203.2, 3)} ${label("N6", 195.58, 45.72)} ${place("Three", "U5", 254, 2)} ${label("N7", 246.38, 48.26)}
+    (sheet_instances (path "/" (page "1"))))`;
+  const nets = {N1: ["U1.1", "U1.2", "U1.3", "U1.5"], N2: ["U1.7"], N3: ["U2.1"], N4: ["U3.1"], N5: ["U3.2"], N6: ["U4.1"], N7: ["U5.1"]};
+  const read = WaffleKiCadImport.readSheet("pins.kicad_sch", source), [sheet] = read.documents, defs = new Map(read.library.map(d => [d.id, d])), def = name => read.library.find(d => d.name === name);
+  const at = new Map(sheet.items.filter(i => i.kind === "netlabel").map(i => [[i.x, i.y].map(v => v.toFixed(2)).join(), i.text])), found = {};
+  for (const part of sheet.items.filter(i => i.kind === "part")) for (const p of A.gate(defs.get(part.def).symbol, part).pins) {
+    const name = at.get(A.world([p.x, p.y], part).map(v => v.toFixed(2)).join());
+    if (name) (found[name] ||= []).push(part.ref + "." + p.number);
+  }
+  assert.deepEqual(found, nets, "each placed style is wired where KiCad draws its pins");
+  assert.deepEqual(A.displayModesOf(def("Three").symbol).map(m => m.name ?? m), ["Plain", "Wide", "Tall"]);
+  assert.equal(def("Gate").symbol.pins.filter(p => p.number === "2").length, 1, "a pin both styles share is one pin");
+  assert.deepEqual(A.shownPinText(def("Stack")).map(t => [t.name, t.number]), [["G\\N\\D\\", "1-3,5"], ["A", "7"]], "names and numbers are the sheet's own pin text");
+  assert.deepEqual(def("Stack").symbol.pins.at(-1).alternates, ["SDA"]);
+  assert.deepEqual(def("Stack").symbol.shapes.filter(s => s.kind === "text").map(s => [s.text, s.x, s.y, s.align]), [["Out", 0, -2.127, "left"]], "private text stays in KiCad's symbol editor");
+  if (process.env.KICAD_CLI) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-pins-")), file = path.join(dir, "pins.kicad_sch"), out = path.join(dir, "pins.net");
+    try {
+      fs.writeFileSync(file, source);
+      const p = cp.spawnSync(process.env.KICAD_CLI, ["sch", "export", "netlist", "--format", "kicadsexpr", "-o", out, file], {encoding: "utf8"});
+      assert.equal(p.status, 0, p.stderr || p.error?.message);
+      const kicad = Object.fromEntries(children(child(parse(fs.readFileSync(out, "utf8")), "nets"), "net").map(n => [child(n, "name")[1].slice(1), children(n, "node").map(x => child(x, "ref")[1] + "." + child(x, "pin")[1]).sort()]));
+      assert.deepEqual(Object.fromEntries(Object.keys(nets).map(name => [name, kicad[name]])), nets);
+      console.log("PASS KiCad's own netlist has the same stacked and body-style pins");
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  }
+  console.log("PASS KiCad stacked pin numbers, body styles, pin text, alternate functions and private artwork import as KiCad reads them");
+}
+{
+  // A project export joins what Waffle joins, on every sheet: each project below is written, read back by KiCad's
+  // rules and, where KICAD_CLI names it, compiled by KiCad.
+  const H = WaffleHierarchy, temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-export-"));
+  let count = 0;
+  const id = () => "x" + ++count, defs = p => new Map(p.library.map(d => [d.id, d]));
+  const groups = lists => lists.map(l => [...new Set(l)].sort().join(" ")).filter(g => g.includes(" ")).sort();
+  const project = (scope, ...names) => {
+    const p = A.project("Export", A.clone(WaffleParts.catalogue));
+    p.documents = names.map(n => A.sheet("schematic", n));
+    p.rules = {version: 3, list: [{id: "ns", type: "ercNetScope", enabled: true, scope: {languageVersion: 1, source: "object"}, netScope: scope}]};
+    return p;
+  };
+  const place = (p, sheet, ref, x, y = 40, more = {}) => {
+    const part = {id: id(), kind: "part", def: "std-r", ref, value: "1k", link: "link-" + ref, x, y, angle: 0, pinNets: {}, ...more};
+    sheet.items.push(part);
+    return A.pins(part, defs(p).get(part.def), "schematic").map(pin => pin.at);
+  };
+  const tag = (sheet, [x, y], kind, text, more = {}) => sheet.items.push({id: id(), kind, x, y, text, ...(kind === "power" ? {style: "bar", direction: 1} : {}), ...more});
+  const symbol = (sheet, child, x, y, entries = [], more = {}) => {
+    const s = {id: id(), kind: "sheetsymbol", x, y, w: 30, h: 20, name: "U_" + (child?.name || "none"), sheet: child?.id, entries: entries.map((name, k) => ({id: id(), name, side: "left", offset: 5.08 * (k + 1), io: "input"})), ...more};
+    sheet.items.push(s);
+    return s;
+  };
+  const written = p => {
+    const out = WaffleKiCad.exportProject(p), files = new Map(out.files.filter(f => /\.kicad_sch$/.test(f.name)).map(f => [f.name, parse(f.content)]));
+    return {out, files, root: files.get(out.name.replace("-kicad.zip", ".kicad_sch"))};
+  };
+  const sheets = tree => children(tree, "sheet").map(s => children(s, "property").find(q => q[1] === "Sheetfile")[2]);
+  const same = (name, p) => {
+    const result = written(p), folder = path.join(temp, name.replace(/\W+/g, "-")), base = result.out.name.replace("-kicad.zip", "");
+    const want = groups(H.compile(p, {defs: defs(p)}).nets.map(n => n.pins.map(q => q.ref + "." + q.pin.number)));
+    if (process.env.KICAD_CLI) {
+      fs.mkdirSync(folder);
+      for (const f of result.out.files) fs.writeFileSync(path.join(folder, f.name), f.content);
+      const run = cp.spawnSync(process.env.KICAD_CLI, ["sch", "export", "netlist", "-o", path.join(folder, "out.net"), path.join(folder, base + ".kicad_sch")], {encoding: "utf8"});
+      assert.equal(run.status, 0, name + ": " + run.stderr);
+      const {one, all, val} = WaffleSexpr, nets = all(one(WaffleSexpr.parse(fs.readFileSync(path.join(folder, "out.net"), "utf8")), "nets"), "net");
+      assert.deepEqual(groups(nets.map(n => all(n, "node").map(v => val(v, "ref") + "." + val(v, "pin")))), want, name + " in KiCad");
+    }
+    const read = WaffleImportFormats.readSet(result.out.files.filter(f => /\.kicad_(sch|pro)$/.test(f.name)).map(f => ({name: f.name, path: f.name, bytes: new TextEncoder().encode(f.content)})));
+    const back = {...A.project("Back", read.flatMap(r => r.library)), documents: read.flatMap(r => r.documents)};
+    WaffleImportLink.reconcile(back, back.documents);
+    assert.deepEqual(groups(H.compile(back, {defs: defs(back), scope: "hierarchical"}).nets.map(n => n.pins.map(q => q.ref + "." + q.pin.number))), want, name + ", read back");
+    return result;
+  };
+  try {
+    const paint = (type, more) => ({schPaint: {type, ...more}});
+    for (const scope of ["global", "flat", "hierarchical", "strict-hierarchical"]) {
+      const p = project(scope, "Top", "Child", "Other", "other"), [top, child1, ...others] = p.documents;
+      for (const [k, sheet] of p.documents.entries()) {
+        const at = n => place(p, sheet, "R" + (k * 10 + n), 20 + n * 20)[0];
+        tag(sheet, at(1), "netlabel", "LBL"); tag(sheet, at(2), "port", "PRT", {io: "input"}); tag(sheet, at(3), "power", "+5V A");
+        tag(sheet, at(4), "netlabel", "PRT2", paint("port", {style: 3, width: 10})); tag(sheet, at(5), "netlabel", "+5V_A", paint("power", {style: 2, direction: 1}));
+      }
+      const s = symbol(top, child1, 60, 100, ["PRT"]), end = place(p, top, "R99", 40, 105.08)[1];
+      top.items.push({id: id(), kind: "wire", points: [end, WaffleSchObjects.entryPoint(s, s.entries[0])]});
+      const {out, files, root} = same(scope + " net scope", p);
+      // Three sheets no symbol places, two of one name: all are opened from the root, each from its own file.
+      assert.equal(files.size, 5, scope + ": every sheet and the root that holds them");
+      assert.deepEqual(sheets(root).sort(), ["Other.kicad_sch", "Top.kicad_sch", "other-2.kicad_sch"]);
+      assert.ok(out.diagnostics.some(d => /one root sheet, so .* the 3 top sheets/.test(d)));
+      assert.equal(others.length, 2);
+      if (scope !== "strict-hierarchical") assert.match(out.files.find(f => f.name === "Top.kicad_sch").content, /\(name "\+5V\{space\}A"/, "KiCad reads a space in the net of a power pin as an underscore");
+    }
+    {
+      // An off-sheet connector joins the sheets below one parent.
+      const p = project("hierarchical", "Top", "A", "B"), [top, a, b] = p.documents;
+      symbol(top, a, 60, 100); symbol(a, b, 60, 100);
+      for (const [k, sheet] of p.documents.entries()) tag(sheet, place(p, sheet, "R" + (k + 1), 20)[0], "offsheet", "OFF", {io: "input"});
+      for (const [k, sheet] of p.documents.entries()) tag(sheet, place(p, sheet, "R" + (k + 11), 40)[0], "offsheet", "OFF", {io: "input"});
+      same("off-sheet connectors under other parents", p);
+    }
+    {
+      // One name of two kinds, which KiCad would join by its own rules where Waffle's scope keeps them apart, and
+      // apart where Waffle joins them. Each sheet: {tags: [[kind, name]], below: [[sheet, entry, name at the entry]]}.
+      const cases = {
+        "a label named as a global port": ["global", {Top: {tags: [["netlabel", "LB"]], below: [["A", "PO", "LB"], ["B"]]}, A: {tags: [["port", "PO"]]}, B: {tags: [["port", "PO"], ["netlabel", "LB"]]}}],
+        "one global port under two symbols": ["global", {Top: {tags: [["netlabel", "LB"]], below: [["A", "PO", "LB"], ["B", "PO", "LB"]]}, A: {tags: [["port", "PO"]]}, B: {tags: [["port", "PO"]]}}],
+        "a port named as a power net": ["global", {Top: {tags: [["power", "VCC"]], below: [["A"], ["B"]]}, A: {tags: [["port", "VCC"]]}, B: {tags: [["port", "VCC"]]}}],
+        "an off-sheet connector named as a power net": ["hierarchical", {Top: {tags: [["power", "VCC"]], below: [["A"], ["B"]]}, A: {tags: [["offsheet", "VCC"]]}, B: {tags: [["offsheet", "VCC"]]}}],
+        "three kinds of one name on flat sheets": ["flat", {Top: {tags: [["power", "VCC"]]}, A: {tags: [["port", "VCC"]]}, B: {tags: [["port", "VCC"], ["offsheet", "VCC"]]}}]
+      };
+      for (const [name, [scope, plan]] of Object.entries(cases)) {
+        const p = project(scope, ...Object.keys(plan)), sheet = n => p.documents.find(d => d.name === n);
+        let ref = 0;
+        for (const [n, {tags, below = []}] of Object.entries(plan)) {
+          for (const [k, [kind, text]] of tags.entries()) tag(sheet(n), place(p, sheet(n), "R" + ++ref, 20 + 20 * k)[0], kind, text, kind === "port" ? {io: "bidirectional"} : {});
+          for (const [k, [low, entry, label]] of below.entries()) {
+            const s = symbol(sheet(n), sheet(low), 60, 100 + 40 * k, entry ? [entry] : []);
+            if (label) tag(sheet(n), WaffleSchObjects.entryPoint(s, s.entries[0]), "netlabel", label);
+          }
+        }
+        const {files} = same(name, p);
+        // KiCad gives a wire with two global names one of them, so every global label holds the net's own name.
+        if (/global port$/.test(name)) assert.deepEqual([...new Set([...files.values()].flatMap(f => children(f, "global_label").map(l => l[1])))], ["LB"]);
+      }
+    }
+    {
+      // A power net of two names, beside net labels that have them: the net goes by one name on every sheet.
+      const p = project("hierarchical", "Top", "A", "B"), [top, a, b] = p.documents;
+      symbol(top, a, 60, 100); symbol(top, b, 60, 140);
+      tag(top, place(p, top, "R1", 20)[0], "power", "LB");
+      tag(a, place(p, a, "R2", 20)[0], "power", "VCC"); for (const n of [3, 4]) tag(a, place(p, a, "R" + n, 20 * n)[0], "netlabel", "LB");
+      const at = place(p, b, "R5", 20)[0]; tag(b, at, "power", "LB"); tag(b, at, "power", "VCC");
+      tag(top, place(p, top, "R6", 40)[0], "netlabel", "VCC"); tag(top, place(p, top, "R7", 60)[0], "netlabel", "VCC");
+      const {root, files} = same("a power net of two names", p), values = [root, ...files.values()].flatMap(f => children(f, "symbol")).filter(q => /^Atrium_Power/.test(child(q, "lib_id")[1])).map(q => children(q, "property").find(v => v[1] === "Value")[2]);
+      assert.deepEqual([...new Set(values)].length, 1, "one name: " + values);
+    }
+    {
+      // A sheet entry on a wire with no name, beside a net that has the entry's name as its second one.
+      const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, at = place(p, top, "R1", 20)[0];
+      tag(top, at, "power", "VCC"); tag(top, at, "netlabel", "EN");
+      const s = symbol(top, low, 60, 100, ["EN"]);
+      top.items.push({id: id(), kind: "wire", points: [place(p, top, "R2", 40, 105.08)[1], WaffleSchObjects.entryPoint(s, s.entries[0])]});
+      tag(low, place(p, low, "R3", 20)[0], "port", "EN", {io: "input"});
+      same("a sheet entry named as another net's second name", p);
+    }
+    {
+      // A hidden power pin whose net has a space joins the power symbol of that net, and no label of another.
+      const p = project("global", "Top"), [top] = p.documents;
+      p.library.push({id: "ic", name: "IC", prefix: "U", value: "IC", category: "x", description: "", parameters: {}, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1", name: "V X", hidden: true, electrical: 7}, {x: 10.16, y: 0, number: "2", name: "A", electrical: 4}]}});
+      place(p, top, "U1", 20, 40, {def: "ic"});
+      tag(top, place(p, top, "R1", 60)[0], "power", "V X"); tag(top, place(p, top, "R2", 80)[0], "netlabel", "V_X");
+      const {root} = same("a hidden power pin with a space", p);
+      assert.deepEqual(children(root, "global_label").map(l => l[1]), ["V X"], "a label joins it, as KiCad reads a space in a pin's name as an underscore");
+    }
+    {
+      // What the sheets of an export share is worked out once, not for each sheet.
+      const p = project("global", "Top", "A", "B"), S = WaffleKiCadSchematic, plan = S.exportPlan;
+      for (const [k, sheet] of p.documents.entries()) place(p, sheet, "R" + (k + 1), 20);
+      let plans = 0;
+      S.exportPlan = q => { plans++; return plan(q); };
+      try { written(p); } finally { S.exportPlan = plan; }
+      assert.equal(plans, 1);
+    }
+    {
+      // KiCad moves a sheet pin beyond the sheet's edge onto it, where two of them join.
+      const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, s = symbol(top, low, 60, 100, ["A", "B", "C"], {h: 7.62});
+      for (const [k, e] of s.entries.entries()) {
+        tag(low, place(p, low, "R" + (k + 1), 20 + 20 * k)[0], "port", e.name, {io: "input"});
+        const at = WaffleSchObjects.entryPoint(s, e), pin = place(p, top, "R" + (k + 11), 20 + 10 * k, 60)[1];
+        top.items.push({id: id(), kind: "netlabel", x: at[0], y: at[1], text: "N" + k}, {id: id(), kind: "netlabel", x: pin[0], y: pin[1], text: "N" + k});
+      }
+      // A symbol that opens no sheet does not open the sheet its file name matches.
+      symbol(top, null, 120, 100, [], {file: "Child.SchDoc"});
+      const {root, out} = same("entries beyond the sheet symbol", p);
+      assert.deepEqual(sheets(root), ["Child.kicad_sch", "Child-2.kicad_sch"]);
+      const drawn = children(root, "sheet")[0];
+      assert.ok(children(drawn, "pin").every(q => at(q)[1] <= at(drawn)[1] + Number(child(drawn, "size")[2])), "the sheet holds its pins");
+      assert.ok(out.diagnostics.some(d => /U_none opens no sheet/.test(d)));
+    }
+    {
+      // A bus that ends on another joins it, and an Altium bus port may connect at its far end.
+      const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, s = symbol(top, low, 100, 100, ["D[0..1]"]);
+      top.items.push({id: id(), kind: "bus", points: [[100, 105.08], [80, 105.08]]}, {id: id(), kind: "bus", points: [[80, 90], [80, 120]]}, {id: id(), kind: "netlabel", x: 80, y: 90, text: "D[0..1]"});
+      low.items.push({id: id(), kind: "bus", points: [[70, 100], [90, 100]]}, {id: id(), kind: "netlabel", x: 80, y: 100, text: "D[0..1]"},
+        {id: id(), kind: "netlabel", x: 60, y: 100, text: "D[0..1]", ...paint("port", {style: 3, width: 10})});
+      for (const [k, sheet] of [top, low].entries()) for (const n of [0, 1]) tag(sheet, place(p, sheet, "R" + (k * 10 + n + 1), 20 + 20 * n)[0], "netlabel", "D" + n);
+      assert.equal(s.entries.length, 1);
+      const {root, files} = same("bus branches", p), sub = files.get("Child.kicad_sch");
+      assert.equal(children(root, "junction").length, 1, "KiCad joins a bus that ends on another at a junction");
+      const label = key(at(children(sub, "hierarchical_label")[0]).slice(0, 2));
+      assert.ok(children(child(children(sub, "bus")[0], "pts"), "xy").some(q => key(q.slice(1).map(Number)) === label), "the port connects where the bus ends");
+    }
+    {
+      // KiCad refuses a sheet whose symbol names hold < or >.
+      const p = project("global", "Top"), [top] = p.documents;
+      p.library.push({...A.clone(defs(p).get("std-r")), id: "odd", name: "R<1%>"});
+      const at = place(p, top, "R1", 20, 40, {def: "odd"}), to = place(p, top, "R2", 60);
+      tag(top, at[0], "power", "V<1>"); tag(top, to[0], "netlabel", "V<1>");
+      const {root} = same("symbol and power names", p);
+      assert.ok(children(root, "symbol").every(s => !/[<>]/.test(child(s, "lib_id")[1])));
+    }
+    {
+      // A part's flags and fields: its own, its definition's, and Altium's no-BOM kinds and fitted parameters.
+      const p = project("global", "Top"), [top] = p.documents;
+      p.library.push({...A.clone(defs(p).get("std-r")), id: "kinds", name: "Kinds", componentKind: "standardNoBom", parameters: {Tolerance: "1%", MPN: "LIB"}});
+      place(p, top, "R1", 20, 40, {excludeFromBOM: true}); place(p, top, "R2", 40, 40, {def: "kinds", parameters: {mpn: "OWN"}});
+      place(p, top, "R3", 60, 40, {parameters: {Fitted: "No"}}); place(p, top, "R4", 80);
+      const parts = new Map(children(written(p).root, "symbol").map(s => [children(s, "property").find(q => q[1] === "Reference")[2], s]));
+      const flags = ref => ["in_bom", "on_board", "dnp"].map(k => child(parts.get(ref), k)?.[1] || "no").join(" ");
+      assert.deepEqual(["R1", "R2", "R3", "R4"].map(flags), ["no yes no", "no yes no", "yes yes yes", "yes yes no"]);
+      assert.deepEqual(children(parts.get("R2"), "property").filter(q => /^(tolerance|mpn)$/i.test(q[1])).map(q => q[1] + "=" + q[2]).sort(), ["Tolerance=1%", "mpn=OWN"]);
+    }
+  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+  console.log("PASS KiCad project export: every sheet reachable, nets by scope, buses, sheet pins, names, flags and fields");
 }

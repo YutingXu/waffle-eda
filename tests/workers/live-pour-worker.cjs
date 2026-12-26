@@ -110,10 +110,11 @@ P.apply(board, defs, {project,reuse:false});
 let activeDoc = board;
 let revision = 0, commits = 0, messages = [], previous = [], future = [], firstAcceptedCopper;
 const emit = source => {revision++;for (const fn of listeners) fn({source});};
-const listeners = new Set();
+const listeners = new Set(), viewers = new Set();
 const host = {
   project:() => project, doc:() => activeDoc, defs:() => defs, revision:() => revision,
-  on(name, fn) {if (name === "change") listeners.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  on(name, fn) {({change:listeners,document:viewers})[name]?.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  show(doc) {activeDoc = doc;for (const fn of viewers) fn();},
   info(message) {messages.push(message);},
   edit(fn) {
     U.checkpoint(previous,future,U.mark(project));fn();U.record(project);emit();
@@ -346,6 +347,49 @@ async function main() {
     await settle("a Repour All that stored nothing", true);
     move(11);
     await settle("after a Repour All that stored nothing", true);
+  }
+
+  // An edit told while a sheet is already in view and the board still has its tile sessions, as adding a
+  // sheet from the board does: the tile pass has no board to run on, and the board's next edit is poured.
+  await P.tiles.rebuild();
+  await until(() => P.tiles.state && !P.tiles.busy, "the board has its tile sessions");
+  {
+    const sheet = project.documents.find(d => d.kind === "schematic");
+    host.edit(() => {activeDoc = sheet;sheet.items.push({id:"note",kind:"label",x:1,y:1,text:"N"});});
+    host.show(sheet);
+    await wait(20);
+    host.show(board);
+    move(11.1);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts after a sheet was added from the board");
+    await settle("the board's first edit after a sheet was added");
+
+    // The refill stops when its board is left, and starts again when the board is back, with no edit between.
+    const asked = requests;
+    move(11.3);
+    await until(() => requests > asked, "the refill is under way");
+    host.show(sheet);
+    await until(() => !P.live.busy, "the refill stops when its board is left");
+    assert.ok(P.stale(board,defs,{project}).length, "and leaves the board stale");
+    host.show(board);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts again when the board is back");
+    await settle("a board left during its refill");
+
+    host.show(sheet);
+    await wait(20);
+    move(11.4);
+    host.show(board);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts for a board edited under a sheet and shown at once");
+    await settle("a board edited while a sheet was shown");
+
+    // The revision moves with no change to the board (a project shown again): its copper is known to be current.
+    await until(() => P.tiles.state && !P.tiles.busy, "the board's tiles are ready again");
+    globalThis.WaffleNavHost = host;
+    try {
+      assert.equal(P.inspectCopper(board,defs,{project}).state,"current");
+      revision++;
+      host.show(board);
+      assert.equal(P.live.busy,false,"a board whose copper is current is not sent again");
+    } finally { delete globalThis.WaffleNavHost; }
   }
 
   // Online DRC asks tiles.previewing before it sends an edit to its worker (drc-view.js yields):
