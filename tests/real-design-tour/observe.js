@@ -64,7 +64,7 @@
           e.stopImmediatePropagation();
           if (m.type === "ready") workerCounts.listening++;
           else emit(m.type, m.text);
-        } else if (m && (m.type === "parse-error" || m.type === "unavailable" || m.error && typeof m.error === "string")) {
+        } else if (m && (m.type === "error" || m.error && typeof m.error === "string")) {
           emit("worker-reply", m.message || m.error || m.type);
         }
       }, true);

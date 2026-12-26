@@ -3,7 +3,7 @@ require("../support/import-worker.cjs")();
 // Synthetic browser selections: folder permission belongs to the chosen directory, and the
 // manifest determines which of its documents the editor opens.
 const assert = require("node:assert/strict");
-for (const name of ["model","io","import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["model","io","import-worker-client","translator-jobs"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const file = (name, contents, relative = "") => ({
   name, webkitRelativePath:relative, async arrayBuffer() { return new TextEncoder().encode(contents).buffer; }
 });

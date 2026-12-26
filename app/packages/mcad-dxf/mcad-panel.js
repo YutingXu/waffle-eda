@@ -51,9 +51,9 @@ globalThis.WaffleMCADPanel = (() => {
     const f = await pick(exts);
     if (!f) return null;
     if (f.size > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
-    const bytes = f.arrayBuffer ? new Uint8Array(await f.arrayBuffer()) : new TextEncoder().encode(await f.text());
-    if (bytes.byteLength > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
-    return {name: String(f.name || what), bytes};
+    const file = f.arrayBuffer ? await (await translator()).open(f) : {bytes: new TextEncoder().encode(await f.text())};
+    if (file.bytes.byteLength > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
+    return {...file, name: String(f.name || what)};
   }
 
   // ---------------------------------------------------------------- exports

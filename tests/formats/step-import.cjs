@@ -319,11 +319,10 @@ function cylinderModel(r=2,h=5){
     deep.add(`STYLED_ITEM('',(${style}),${cube})`);
     assert.equal(SI.tessellate(deep.text()).stats.faces,6);
   }
-  // load() never throws: errors come back as a result for the bounding-box fallback.
-  let got=null;SI.load("not a step").then(x=>{got=x;});
-  setTimeout(()=>{assert.ok(got&&got.error,"load reports the error");},0);
+  // ensure() never throws: errors come back as a result for the bounding-box fallback.
+  assert.match(SI.ensure("not a step").error,/not an ISO 10303-21/i);
   // The export's own model reader is capped too.
-  assert.throws(()=>S.readModel("garbage"),/not an ISO 10303-21/);
+  assert.throws(()=>S.readModel("garbage"),/not an ISO 10303-21/i);
 }
 // Duplicate STEP instance numbers must not change the source geometry.
 {

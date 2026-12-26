@@ -183,6 +183,28 @@ module.exports = async function outputDialogs(browser) {
     assert.match((await written()).exports[0], /-altium-ascii\.zip$/);
     console.log("PASS Export Altium project (ASCII): counts pluralise and Export… writes the ZIP");
 
+    // The design is copied when the worker is free. An edit meanwhile: neither dialog writes files under the old review.
+    const editWhile = async (action, opened) => {
+      await page.evaluate(() => { const free = new Promise(resolve => { window.__free = resolve; }); window.__asked = false;
+        window.__gesture = WaffleNavHost.afterWorkspaceGesture; WaffleNavHost.afterWorkspaceGesture = async copy => { window.__asked = true; await free; return copy(); }; });
+      await run(action); await opened?.();
+      await page.waitForFunction(() => window.__asked);
+      await page.evaluate(() => { const part = WaffleNavHost.doc().items.find(i => i.kind === "part"); WaffleNavHost.edit(() => { part.x += 1; }); WaffleNavHost.afterWorkspaceGesture = window.__gesture; window.__free(); });
+    };
+    await editWhile("export-altium");
+    d = top();
+    await foot(d).locator("button:not([disabled])", {hasText: "Export…"}).click();
+    await d.getByText("The project changed. Open Export Altium Project again.").waitFor();
+    assert.deepEqual((await written()).exports, []);
+    await page.keyboard.press("Escape"); await closed();
+    await editWhile("export", () => top().getByRole("combobox", {name: "Format"}).selectOption("kicad-project"));
+    d = top();
+    await d.getByText("The design changed during export. Select the format again.").waitFor();
+    assert.ok(await foot(d).getByRole("button", {name: "Export", exact: true}).isDisabled());
+    assert.deepEqual((await written()).exports, []);
+    await page.keyboard.press("Escape"); await closed();
+    console.log("PASS an edit while an export waits for its worker: nothing is written");
+
     // Apply fab profile: Enter and Space pick a row and keep the focus on it; Cancel applies nothing; Apply profile applies.
     const revision = () => page.evaluate(() => WaffleNavHost.revision());
     await run("fab-preset");
