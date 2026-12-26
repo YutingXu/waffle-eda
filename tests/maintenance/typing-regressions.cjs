@@ -146,7 +146,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // (the board is live()), so the import options vanished behind a ReferenceError.
 async function importDXF() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const f of ["model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
+  for (const f of ["i18n-core.js", "model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
   globalThis.WaffleNavHost = {watchFocus: () => () => false, units: () => "mm"};
   const registered = new Map();
   globalThis.WaffleDock = {

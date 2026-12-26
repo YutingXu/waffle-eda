@@ -199,7 +199,7 @@ globalThis.WaffleSheetSync = (() => {
       const touched = []; let counts;
       // (A refused change leaves the rows as the user set them, to adjust and try again.)
       try { A().editOrThrow(ctx, () => { counts = apply(ctx.project(), todo, {defs: ctx.defs?.(), touched}); }, "Synchronise sheet entries and ports", () => touched); }
-      catch (e) { updateSummary(e.message); return false; }
+      catch (e) { ctx.info?.(e.message); updateSummary(e.message); return false; }
       const msg = summaryText(counts);
       ctx.info?.(msg);
       refresh(msg);
