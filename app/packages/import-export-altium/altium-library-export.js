@@ -346,11 +346,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const linkName = k => String(k).replace(/^componentlink(\d+)(url|description)$/i, (_, n, f) => "ComponentLink" + n + (f.length === 3 ? "URL" : "Description"))
       .replace(/^helpurl$/i, "HelpURL");
 
-    const streams = [];
+    const streams = [], {strokeFields: stroke, fillFields: fill} = AR, fonts = AR.fontTable();
     const headerFields = [
       ["HEADER", "Protel for Windows - Schematic Library Editor Binary File Version 5.0"],
       ["WEIGHT", 0], ["MINORVERSION", 9], ["UNIQUEID", uniqueId("schlib/" + libName)],
-      ["FONTIDCOUNT", 1], ["SIZE1", 10], ["FONTNAME1", "Times New Roman"],
       ["USEMBCS", "T"], ["ISBOC", "T"], ["SHEETSTYLE", 9], ["BORDERON", "T"], ["SHEETNUMBERSPACESIZE", 4],
       ["AREACOLOR", 16317695], ["SNAPGRIDON", "T"], ["SNAPGRIDSIZE", 10], ["VISIBLEGRIDON", "T"], ["VISIBLEGRIDSIZE", 10],
       ["CUSTOMX", 2000], ["CUSTOMY", 2000], ["USECUSTOMSHEET", "T"], ["DISPLAY_UNIT", 4],
@@ -365,7 +364,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const modeOf = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : (x?.alt === true ? 1 : x?.alt === false ? 0 : null);
       const key = keys[idx];
       headerFields.push(["LIBREF" + idx, ref]);
-      if (def.description) headerFields.push(["COMPDESCR" + idx, clean(def.description)]);
+      if (def.description) headerFields.push(["COMPDESCR" + idx, String(def.description)]);
       headerFields.push(["PARTCOUNT" + idx, partCount]);
 
       const frames = [];
@@ -378,7 +377,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const kindCode = AR.COMPONENT_KIND_TO_CODE[def.componentKind] || (sym.netTie ? 3 : 0);
       pushText([
         ["RECORD", 1], ["LIBREFERENCE", ref],
-        ...(def.description ? [["COMPONENTDESCRIPTION", clean(def.description)]] : []),
+        ...(def.description ? [["COMPONENTDESCRIPTION", String(def.description)]] : []),
         ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", modeCount],
         ["OWNERPARTID", -1], ["CURRENTPARTID", 1], ["SHOWHIDDENFIELDS", "F"], ["SHOWHIDDENPINS", "F"],
         ...(kindCode ? [["COMPONENTKIND", kindCode]] : []),
@@ -387,10 +386,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       counts.components++;
       onFeature?.("Library symbol", "kept", def.id || ref);
 
-      function curveRec(partId, mode, s, ink) {
+      function curveRec(partId, mode, s) {
         let c, a, b, sweep;
         const C = globalThis.WaffleSchCurves, arc = Atr.pathArc(s), bezier = !arc && C?.bezier(s);
-        if (bezier) return owned(0, partId, mode, [["RECORD", 5], ["LINEWIDTH", 1], ["COLOR", ink], ...pts(bezier)]);
+        if (bezier) return owned(0, partId, mode, [["RECORD", 5], ...stroke(s.schPaint), ...pts(bezier)]);
         const symArc = !arc && C?.arc(s), el = !arc && !symArc && C?.ellipse(s);
         if (arc) { const t = Atr.rad(arc.start); c = arc.c; a = [arc.r * Math.cos(t), -arc.r * Math.sin(t)]; b = [-arc.r * Math.sin(t), -arc.r * Math.cos(t)]; sweep = Atr.arcSweep(arc); }
         else if (symArc) { const t = Atr.rad(symArc.start); c = [symArc.x, symArc.y]; a = [symArc.r * Math.cos(t), symArc.r * Math.sin(t)]; b = [-symArc.r * Math.sin(t), symArc.r * Math.cos(t)]; sweep = symArc.end - symArc.start; }
@@ -404,12 +403,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const [from, to] = full ? [0, 360] : ccw ? [deg(angle(0)), deg(angle(sweep))] : [deg(angle(sweep)), deg(angle(0))];
         const round = Math.abs(rx - ry) <= 1e-6 * scale + 2e-6, centre = P(c);
         if (full && (s.closed || s.fill)) return owned(0, partId, mode, [["RECORD", 8], ...dxp("LOCATION.X", centre[0]), ...dxp("LOCATION.Y", centre[1]), ...dxp("RADIUS", rx), ...dxp("SECONDARYRADIUS", ry),
-          ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]]);
+          ...stroke(s.schPaint), ...fill(s)]);
         return owned(0, partId, mode, [["RECORD", round ? 12 : 11], ...dxp("LOCATION.X", centre[0]), ...dxp("LOCATION.Y", centre[1]), ...dxp("RADIUS", rx),
-          ...(round ? [] : dxp("SECONDARYRADIUS", ry)), ["LINEWIDTH", 1], ["STARTANGLE", from], ["ENDANGLE", to], ["COLOR", ink]]);
+          ...(round ? [] : dxp("SECONDARYRADIUS", ry)), ...stroke(s.schPaint), ["STARTANGLE", from], ["ENDANGLE", to]]);
       }
-      function shapeRec(partId, mode, s, ink = 128) {
-        const exact = s.kind === "path" ? curveRec(partId, mode, s, ink) : -1;
+      function shapeRec(partId, mode, s) {
+        const exact = s.kind === "path" ? curveRec(partId, mode, s) : -1;
         if (exact >= 0) { counts.shapes++; return exact; }
         if (s.kind === "path" && s.points?.length >= 2) {
           let ps = s.points;
@@ -418,21 +417,21 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (closed && ps.length >= 3) {
             if (Atr.same(ps[0], ps.at(-1))) ps = ps.slice(0, -1);
             counts.shapes++;
-            return owned(0, partId, mode, [["RECORD", 7], ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)], ...pts(ps)]);
+            return owned(0, partId, mode, [["RECORD", 7], ...stroke(s.schPaint), ...fill(s), ...pts(ps)]);
           }
           counts.shapes++;
-          return owned(0, partId, mode, [["RECORD", 6], ["LINEWIDTH", 1], ["COLOR", ink], ...pts(ps)]);
+          return owned(0, partId, mode, [["RECORD", 6], ...stroke(s.schPaint), ...pts(ps)]);
         }
         if (s.kind === "circle") {
           const q = P([s.x, s.y]);
           counts.shapes++;
           return owned(0, partId, mode, [["RECORD", 8], ...dxp("LOCATION.X", q[0]), ...dxp("LOCATION.Y", q[1]), ...dxp("RADIUS", s.r), ...dxp("SECONDARYRADIUS", s.r),
-            ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]]);
+            ...stroke(s.schPaint), ...fill(s)]);
         }
         if (s.kind === "text" && s.text) {
           if (Atr.isPinText(s)) return -1;
           counts.shapes++;
-          return owned(0, partId, mode, [["RECORD", 4], ...at("LOCATION", [s.x, s.y]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", clean(s.text)]]);
+          return owned(0, partId, mode, [["RECORD", 4], ...at("LOCATION", [s.x, s.y]), ...fonts.text(s.schPaint), ["TEXT", String(s.text)]]);
         }
         return -1;
       }
@@ -545,6 +544,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     });
 
     headerFields[1][1] = totalWeight;
+    headerFields.splice(4, 0, ...fonts.fields());
     const allStreams = [
       ["FileHeader", textBlock(record(headerFields, report))],
       ["Storage", textBlock(record([["HEADER", "Icon storage"], ["WEIGHT", 0]], report))],

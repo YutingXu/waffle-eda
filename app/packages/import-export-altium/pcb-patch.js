@@ -2325,5 +2325,74 @@ globalThis.WafflePCBPatch = (() => {
     }
     return result;
   }
-  return {plan,describeItem};
+  const CANONICAL_PCB_SECTIONS = {
+    arcs6: "Arcs6", board6: "Board6", classes6: "Classes6", componentbodies6: "ComponentBodies6",
+    components6: "Components6", dimensions6: "Dimensions6", fills6: "Fills6", lettersgeometry: "LettersGeometry",
+    models: "Models", nets6: "Nets6", pads6: "Pads6", polygons6: "Polygons6",
+    primitiveguids: "PrimitiveGuids", primitiveparameters: "PrimitiveParameters",
+    regions6: "Regions6", rules6: "Rules6", shapebasedcomponentbodies6: "ShapeBasedComponentBodies6",
+    shapebasedregions6: "ShapeBasedRegions6", texts6: "Texts6", tracks6: "Tracks6",
+    uniqueidprimitiveinformation: "UniqueIDPrimitiveInformation", vias6: "Vias6", widestrings6: "WideStrings6"
+  };
+  const CANONICAL_PCB_LEAVES = {data: "Data", header: "Header"};
+  function writeStreams(file, replacements) {
+    const existing = new Map(), added = [];
+    for (const [k, v] of replacements) {
+      if (file.has(k)) existing.set(k, v);
+      else added.push([k, v]);
+    }
+    let out = file.write(existing);
+    if (!added.length) return out;
+    const CFB = globalThis.CFB;
+    if (!CFB?.read || !CFB?.utils?.cfb_add) throw Error("Compound file writer is unavailable for new streams.");
+    const cfb = CFB.read(out, {type: "array"});
+    const storageByLower = new Map(), fullByLower = new Map();
+    for (const fp of cfb.FullPaths || []) {
+      const rel = fp.replace(/^Root Entry\//i, "");
+      if (!rel) continue;
+      if (rel.endsWith("/")) {
+        const clean = rel.slice(0, -1);
+        storageByLower.set(clean.toLowerCase(), clean);
+      } else {
+        fullByLower.set(rel.toLowerCase(), rel);
+        const parts = rel.split("/");
+        for (let d = 1; d < parts.length; d++) {
+          const prefix = parts.slice(0, d).join("/");
+          if (!storageByLower.has(prefix.toLowerCase())) storageByLower.set(prefix.toLowerCase(), prefix);
+        }
+      }
+    }
+    for (const [k, v] of added) {
+      const clean = k.replace(/^\/+/, "");
+      const existingFull = fullByLower.get(clean.toLowerCase());
+      let target;
+      if (existingFull) {
+        target = "/" + existingFull;
+      } else {
+        const parts = clean.split("/"), resolved = [];
+        for (let idx = 0; idx < parts.length; idx++) {
+          const seg = parts[idx], isLeaf = idx === parts.length - 1;
+          if (!isLeaf) {
+            const lowerPrefix = [...resolved, seg].join("/").toLowerCase();
+            if (storageByLower.has(lowerPrefix)) {
+              resolved.length = 0;
+              resolved.push(...storageByLower.get(lowerPrefix).split("/"));
+            } else {
+              const canon = idx === 0 ? (CANONICAL_PCB_SECTIONS[seg.toLowerCase()] || seg) : seg;
+              resolved.push(canon);
+              storageByLower.set(lowerPrefix, resolved.join("/"));
+            }
+          } else {
+            resolved.push(CANONICAL_PCB_LEAVES[seg.toLowerCase()] || seg);
+          }
+        }
+        target = "/" + resolved.join("/");
+        fullByLower.set(clean.toLowerCase(), resolved.join("/"));
+      }
+      CFB.utils.cfb_add(cfb, target, v instanceof Uint8Array ? v : new Uint8Array(v));
+    }
+    const written = CFB.write(cfb, {type: "array"});
+    return written instanceof Uint8Array ? written : new Uint8Array(written);
+  }
+  return {plan,describeItem,writeStreams};
 })();

@@ -37,7 +37,10 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
       if(this.fatal&&!/1252|latin|ascii/.test(this.encoding))strictUtf8(u);
       if(/1252|latin|ascii/.test(this.encoding)){let s="";for(const c of u)s+=String.fromCharCode(cp1252[c]||c);return s;}
       return utf8Decode(u);}};
-  G.TextEncoder=class{encode(s){return utf8Encode(s,true);}};
+  G.TextEncoder=class{
+    encode(s){return utf8Encode(s,true);}
+    encodeInto(s,out){let read=0,written=0;for(const ch of s){const b=utf8Encode(ch,true);if(written+b.length>out.length)break;out.set(b,written);written+=b.length;read+=ch.length;}return {read,written};}
+  };
   // ---- Buffer ----
   class Buffer extends Uint8Array{
     static alloc(n,fill=0){const b=new Buffer(n);if(fill)b.fill(fill);return b;}

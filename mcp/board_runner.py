@@ -121,7 +121,8 @@ MODULES = ModuleTable({
     "calculation-checks": _app("packages/calculations/calculation-checks", "calculation-graph", "design-query-record"),
     "calculations": _app("packages/calculations/calculations", "calculation-intent", "calculation-checks"),
     "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "pcb-edit", "sch-place"),
-    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
+    # Both name the nets of a sheet, and a signal harness on it joins them (WaffleSchHarness).
+    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "sch-harness", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
@@ -181,8 +182,8 @@ MODULES = ModuleTable({
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
     "auto-wire": _app("packages/schematic-authoring/auto-wire", "model", "sch-objects", optional=True),
-    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy", optional=True),
-    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", optional=True),
+    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects"),
+    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", "hierarchy", optional=True),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
@@ -291,7 +292,7 @@ MODULES = ModuleTable({
     "sha256": _app("shared/encoding-crypto/sha256"),
     "source-file": _app("kernel/format2/source-file", "sha256"),
     "altium-ids": _app("shared/parsers/altium-ids"),  # stable ids of imported Altium objects
-    "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
+    "sch-import": _app("packages/import-export-altium/sch-import", "model", "spatial", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "pdf-fonts"),
     "altium-stackup": _app("packages/import-export-altium/altium-stackup", "altium-records", "flex-transfer"),
     "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-stackup", "altium-ids"),
@@ -299,9 +300,9 @@ MODULES = ModuleTable({
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
     "release-preview": _app("shell/project-io-staging/release-preview"),
     "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
-    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records"),
+    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records", "hierarchy"),
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
-    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch"),
+    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "sch-harness", "import-link"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
     "import-formats": (None, ("sexpr", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),

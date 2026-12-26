@@ -122,27 +122,39 @@ globalThis.WaffleSchHarness = (() => {
     const root = k => { let r = make(k); while (parent.get(r) !== r) r = parent.get(r); while (k !== r) { const n = parent.get(k); parent.set(k, r); k = n; } return r; };
     return {parent, make, root, join: (x, y) => { const rx = root(x), ry = root(y); if (rx !== ry) parent.set(ry, rx); }};
   }
+  // Tells whether a point is on one of the signal harnesses, or at the harness point of a connector.
+  function touching(harnesses, connectors) {
+    if (!harnesses.length && !connectors.length) return () => false;
+    const a = A(), keys = new Set([...harnesses.flatMap(h => h.points), ...connectors.map(pinPoint)].map(a.pointKey));
+    return p => keys.has(a.pointKey(p)) || harnesses.some(h => h.points.some((q, n) => n > 0 && a.nearSegment(p, h.points[n - 1], q) < 1e-4));
+  }
   function harnessNetworks(doc, {masked} = {}) {
     const a = A(), so = SO();
     if (!doc?.items?.length) return [];
-    const harnesses = [], connectors = [], ports = [], sheetEntries = [];
+    const harnesses = [], connectors = [], ports = [], sheetEntries = [], untyped = [];
     for (const i of doc.items) {
       if (masked?.has(i.id)) continue;
       if (i.kind === "signalharness" && i.points?.length > 1) harnesses.push(i);
       else if (i.kind === "harnessconnector") connectors.push(i);
-      else if ((so.isPort(i) || i.kind === "offsheet" || a.isOffsheet?.(i)) && cleanType(i.harnessType)) ports.push(i);
-      else if (i.kind === "sheetsymbol") for (const e of i.entries || []) if (cleanType(e.harnessType)) sheetEntries.push({symbol: i, entry: e});
+      else if (so.isPort(i) || i.kind === "offsheet" || a.isOffsheet?.(i)) (cleanType(i.harnessType) ? ports : untyped).push(i);
+      else if (i.kind === "sheetsymbol") for (const e of i.entries || []) (cleanType(e.harnessType) ? sheetEntries : untyped).push({symbol: i, entry: e});
     }
     if (!harnesses.length && !connectors.length && !ports.length && !sheetEntries.length) return [];
 
     const {parent, make, root, join} = makeDsu(), coords = new Map();
     const node = p => { const k = a.pointKey(p); if (!parent.has(k)) { make(k); coords.set(k, p); } return k; };
+    const portAt = p => [p.x, p.y], sheetAt = ({symbol, entry}) => so?.entryPoint ? so.entryPoint(symbol, entry) : [symbol.x, symbol.y + entry.offset];
+    // A port, sheet entry or connector entry without a harness type of its own is still a harness one where a
+    // signal harness (or a connector's own point) meets it: the harness there gives the type, as in Altium.
+    const onHarness = touching(harnesses, connectors);
+    for (const u of untyped) if (onHarness(u.symbol ? sheetAt(u) : portAt(u))) (u.symbol ? sheetEntries : ports).push(u);
+    const nested = (c, e) => !!cleanType(e.harnessType) || onHarness(entryPoint(c, e));
     const hKeys = harnesses.map(h => { const keys = h.points.map(node); for (let n = 1; n < keys.length; n++) join(keys[0], keys[n]); return [h, keys[0]]; });
     const cNodes = connectors.map(c => ({item: c, pinAt: pinPoint(c), key: node(pinPoint(c))}));
-    const pNodes = ports.map(p => ({item: p, type: (p.kind === "offsheet" || a.isOffsheet?.(p)) ? "offsheet" : "port", name: p.text, harnessType: cleanType(p.harnessType), key: node([p.x, p.y])}));
-    const sNodes = sheetEntries.map(({symbol, entry}) => ({symbol, entry, name: entry.name, harnessType: cleanType(entry.harnessType), key: node(so?.entryPoint ? so.entryPoint(symbol, entry) : [symbol.x, symbol.y + entry.offset])}));
+    const pNodes = ports.map(p => ({item: p, type: (p.kind === "offsheet" || a.isOffsheet?.(p)) ? "offsheet" : "port", name: p.text, harnessType: cleanType(p.harnessType), key: node(portAt(p))}));
+    const sNodes = sheetEntries.map(({symbol, entry}) => ({symbol, entry, name: entry.name, harnessType: cleanType(entry.harnessType), key: node(sheetAt({symbol, entry}))}));
     const nestedEntries = [];
-    for (const c of connectors) for (const e of c.entries || []) if (cleanType(e.harnessType)) nestedEntries.push({connector: c, entry: e, at: entryPoint(c, e), key: node(entryPoint(c, e))});
+    for (const c of connectors) for (const e of c.entries || []) if (nested(c, e)) nestedEntries.push({connector: c, entry: e, at: entryPoint(c, e), key: node(entryPoint(c, e))});
 
     if (H()?.joinSegments) H().joinSegments(coords, hKeys, 1e-4, join);
     else for (const [h, hk] of hKeys) for (let n = 1; n < h.points.length; n++) for (const [k, pt] of coords) if (a.nearSegment(pt, h.points[n - 1], h.points[n]) < 1e-4) join(hk, k);
@@ -163,11 +175,12 @@ globalThis.WaffleSchHarness = (() => {
     for (const g of list) {
       g.types = [...new Set([...g.connectors.map(c => cleanType(c.item.harnessType)), ...g.ports.map(p => p.harnessType), ...g.sheetEntries.map(s => s.harnessType), ...g.nestedSources.map(ne => cleanType(ne.entry.harnessType))].filter(Boolean))];
       g.type = g.types[0] || ""; g.mismatch = g.types.length > 1;
+      for (const n of [...g.ports, ...g.sheetEntries]) n.harnessType ||= g.type;
     }
 
     const netByRoot = new Map(list.map(g => [g.root, g]));
     const gEntries = new Map(list.map(g => [g, g.connectors.flatMap(({item: c}) => (c.entries || []).map(e => {
-      const at = entryPoint(c, e), subType = cleanType(e.harnessType), subNet = subType ? netByRoot.get(root(node(at))) : null;
+      const at = entryPoint(c, e), subType = cleanType(e.harnessType), subNet = nested(c, e) ? netByRoot.get(root(node(at))) : null;
       return {c, e, at, subType, subNet: subNet && subNet !== g ? subNet : null};
     }))]));
     for (let pass = 0; pass < 8; pass++) {
@@ -237,8 +250,30 @@ globalThis.WaffleSchHarness = (() => {
     return byType;
   }
 
+  // The members of every harness network, with those of the networks its ports, sheet entries and off-sheet
+  // connectors lead to: they are linked by name, whatever harness type each end is given.
+  function linkedMembers(insts, netsOf, {portKeys, offKey, flat, children, repeatEntry}, byType) {
+    const {root, join} = makeDsu(), id = (inst, hnId) => "G:" + inst.id + ":" + hnId, sets = new Map(), all = [];
+    for (const inst of insts) for (const hn of netsOf(inst)) {
+      const g = id(inst, hn.id);
+      root(g); all.push([inst, hn]);
+      for (const p of hn.ports) for (const k of p.type === "port" ? portKeys(inst, p.name) : [offKey(inst, p.name)]) join(k, g);
+      if (!flat) for (const se of hn.sheetEntries) if (!repeatEntry(se.name)) for (const c of children(inst, se.symbol)) join("H:" + c.id + ":" + se.name, g);
+    }
+    const of = (inst, hnId) => { const r = root(id(inst, hnId)); if (!sets.has(r)) sets.set(r, new Set()); return sets.get(r); };
+    for (const [inst, hn] of all) for (const m of [...hn.members, ...hn.types.flatMap(t => [...byType.get(t.toUpperCase()) || []])]) of(inst, hn.id).add(m);
+    for (let pass = 0, changed = true; pass < 8 && changed; pass++) {
+      changed = false;
+      for (const [inst, hn] of all) for (const {prefix, subNetId} of hn.nestedLinks) {
+        const set = of(inst, hn.id);
+        for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+      }
+    }
+    return of;
+  }
+
   function linkHierarchy(inst, loc, ctx) {
-    const {make, J, key, named, portKeys, offKey, flat, children, repeatEntry, harnessTypeMembers, harnessFallbackNames, busLinks, issues, reportedMismatch} = ctx;
+    const {make, J, key, named, portKeys, offKey, flat, children, repeatEntry, harnessMembers, harnessFallbackNames, busLinks, issues, reportedMismatch} = ctx;
     const hmKey = (hnId, m) => make("HN:" + inst.id + ":" + hnId + ":" + m);
     const addFallback = (k, name) => { if (!harnessFallbackNames.has(k)) harnessFallbackNames.set(k, {name, depth: inst.depth, inst, order: inst.order}); };
     for (const hn of loc.harnessNets) {
@@ -248,12 +283,11 @@ globalThis.WaffleSchHarness = (() => {
         const item = hn.harnesses[0] || hn.connectors[0]?.item || hn.ports[0]?.item || hn.sheetEntries[0]?.symbol;
         issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item, text: "Signal harness combines different harness types: " + hn.types.join(", ")});
       }
-      const memberSet = new Set(hn.members);
-      for (const t of hn.types) for (const m of harnessTypeMembers.get(t.toUpperCase()) || []) memberSet.add(m);
+      const memberSet = harnessMembers(inst, hn.id);
       const labelPrefix = hn.ports[0]?.name || hn.sheetEntries[0]?.name || hn.type || "HARNESS";
-      for (const nl of hn.nestedLinks || []) for (const m of harnessTypeMembers.get(nl.subType.toUpperCase()) || []) {
+      for (const nl of hn.nestedLinks) for (const m of harnessMembers(inst, nl.subNetId)) {
         const full = nl.prefix + "." + m, mk = hmKey(hn.id, full);
-        memberSet.add(full); J(mk, hmKey(nl.subNetId, m)); addFallback(mk, labelPrefix + "." + full);
+        J(mk, hmKey(nl.subNetId, m)); addFallback(mk, labelPrefix + "." + full);
       }
       const allMembers = [...memberSet];
       for (const b of hn.bindings) {
@@ -331,6 +365,6 @@ globalThis.WaffleSchHarness = (() => {
     SIDES, OPPOSITE, GRID, INK, PRESETS,
     cleanType, oppositeSide, pinSide, pinOffset, pinPoint, entryPoint, entryAngle,
     hotspots, netSources, box, hit, edgeAt, minSize, reflow, fitConnector, connectorWires,
-    make, validateItem, expandEntry, harnessNetworks, bindLocal, typeMembers, linkHierarchy, draw
+    make, validateItem, expandEntry, harnessNetworks, bindLocal, typeMembers, linkedMembers, linkHierarchy, draw
   };
 })();

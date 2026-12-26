@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
   "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "board-edit",
-  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text"
+  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text", "hierarchy"
 ]) require(appFile(mod));
 
 const clone = structuredClone;
@@ -1291,6 +1291,131 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.ok(close(rFp.pads[1].drill, 0.8, 1e-3), "TH custom pad preserves drill");
     console.log("PASS B7b: W3 custom polygon pads (SMD + TH, rotated) round-trip cleanly through binary PcbDoc addFootprints");
   }
+}
+
+// ============================================================================
+// Schematic sheets with harnesses, long wires and ports, and sheets imported before doc.sourceSheetVersion
+// ============================================================================
+{
+  for (const mod of ["altium-ids", "sch-harness", "hierarchy", "import-link"]) require(appFile(mod));
+  const R = WaffleAltiumRecords, line = o => Object.entries(o).map(([k, v]) => k + "=" + v).join("|");
+  const HEADER = {HEADER: "Protel for Windows - Schematic Capture Binary File Version 5.0"};
+  const file = (main, more) => {
+    const cfb = CFB.utils.cfb_new(), put = (name, list) => CFB.utils.cfb_add(cfb, "/" + name, Buffer.from(R.concatBytes([HEADER, ...list].map(o => R.textBlock(line(o))))));
+    put("FileHeader", [{RECORD: 31, FONTIDCOUNT: 1, SIZE1: 10, FONTNAME1: "Arial"}, ...main]);
+    if (more) put("Additional", more);
+    return new Uint8Array(CFB.write(cfb, {type: "buffer"}));
+  };
+  const records = (bytes, stream = "fileheader") => Buffer.from(WaffleIO.streams(bytes).get(stream)).toString("latin1").split("\0").map(t => Object.fromEntries(t.split("|").filter(f => f.includes("=")).map(f => { const n = f.indexOf("="); return [f.slice(0, n).toUpperCase(), f.slice(n + 1)]; })));
+  const older = (name, bytes) => {
+    const r = WaffleSCH.read(name, WaffleIO.streams(bytes), null, {legacySheet: true}), p = Waffle.project(name, r.library);
+    p.documents = r.documents; p.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); return p;
+  };
+  const copy = (p, bytes) => WaffleSourceCopy.prepare(p.documents[0], p.library, bytes, {project: p});
+  const at = (x, y) => ({"LOCATION.X": x, "LOCATION.Y": y});
+  const label = (text, x, y) => ({RECORD: 25, TEXT: text, ...at(x, y)});
+  const wire = (...pts) => ({RECORD: 27, LOCATIONCOUNT: pts.length, ...Object.fromEntries(pts.flatMap(([x, y], k) => [["X" + (k + 1), x], ["Y" + (k + 1), y]]))});
+
+  // An older import opens and copies as it was read: no harness, the entry where it was, a long wire in two.
+  const track = Array.from({length: 60}, (_, k) => [100 + 10 * k, 100 + (k & 1) * 10]);
+  const long = [{...wire(...track.slice(0, 50)), EXTRALOCATIONCOUNT: 10, ...Object.fromEntries(track.slice(50).flatMap(([x, y], k) => [["EX" + (k + 51), x], ["EY" + (k + 51), y]])), UNIQUEID: "LONGWIRE"},
+    {...wire(...track.slice(49)), IGNOREONLOAD: "T", UNIQUEID: "LONGWIRE"}];
+  const bytes = file([label("N", 10, 10), {RECORD: 15, ...at(300, 600), XSIZE: 100, YSIZE: 100}, {RECORD: 16, OWNERINDEX: 2, SIDE: 0, DISTANCEFROMTOP: 2, DISTANCEFROMTOP_FRAC1: 500000, NAME: "E"}, ...long],
+    [{RECORD: 215, ...at(100, 600), XSIZE: 60, YSIZE: 60, PRIMARYCONNECTIONPOSITION: 30}, {RECORD: 218, LOCATIONCOUNT: 2, X1: 40, Y1: 570, X2: 100, Y2: 570}]);
+  const old = older("Old.SchDoc", bytes), now = readSch("Old.SchDoc", bytes);
+  assert.deepEqual([old, now].map(p => [p.documents[0].items.length, p.documents[0].sourceSheetVersion]), [[4, undefined], [5, 1]]);
+  for (const p of [old, now]) {
+    p.documents[0].items.find(i => i.kind === "netlabel").text = "M";
+    const out = records(copy(p, bytes).bytes);
+    assert.ok(out.some(r => r.RECORD === "25" && r.TEXT === "M"));
+    assert.equal(out.find(r => r.RECORD === "16").DISTANCEFROMTOP_FRAC1, "500000");
+  }
+  assert.deepEqual(Buffer.from(WaffleIO.streams(copy(now, bytes).bytes).get("additional")), Buffer.from(WaffleIO.streams(bytes).get("additional")), "the harness stream is kept as it is");
+  const harness = clone(now); harness.documents[0].items.find(i => i.kind === "harnessconnector").x += 2.54;
+  assert.throws(() => copy(harness, bytes), /Signal harnesses and blankets cannot be changed/);
+
+  // Both records of a long wire follow an edit.
+  const check = p => {
+    const [a, b] = records(copy(p, bytes).bytes).filter(r => r.RECORD === "27");
+    assert.deepEqual([a.Y50, a.EY51, a.EY60, b.Y1, b.Y2, b.Y11], ["210", "200", "210", "210", "200", "210"]);
+    assert.deepEqual([a.LOCATIONCOUNT, a.EXTRALOCATIONCOUNT, b.LOCATIONCOUNT], ["50", "10", "11"]);
+  };
+  for (const [p, n] of [[now, 1], [old, 2]]) {
+    const wires = p.documents[0].items.filter(i => i.kind === "wire"); assert.equal(wires.length, n);
+    for (const i of wires) i.points = i.points.map(([x, y]) => [x, y - 25.4]);
+    check(p);
+  }
+  old.documents[0].items.find(i => i.kind === "wire").points[0][1] -= 2.54;
+  old.documents[0].items.filter(i => i.kind === "wire")[1].points[0][1] -= 2.54;
+  assert.throws(() => copy(old, bytes), /in two parts/);
+
+  // The reader puts a port on the end that a wire is on, and joins its ends when both are. The copy is judged by
+  // the nets: a wire may leave an end, but not come to one that Waffle does not join.
+  const ported = file([wire([100, 100], [200, 100]), {RECORD: 18, STYLE: 3, ...at(200, 100), WIDTH: 50, HEIGHT: 10, NAME: "P"}, wire([250, 100], [300, 100])]);
+  const moveWire = (bytes, record, dx, dy) => {
+    const p = readSch("Port.SchDoc", bytes), i = p.documents[0].items.find(i => i.kind === "wire" && i.schSource.role === "wire" && i.schSource.record === record);
+    i.points = i.points.map(([x, y]) => [x + dx * .254, y - dy * .254]); return p;
+  };
+  assert.ok(readSch("Port.SchDoc", ported).documents[0].items.some(i => i.schSource.role === "portBridge"));
+  const left = readSch("Port.SchDoc", copy(moveWire(ported, 1, 0, 50), ported).bytes).documents[0].items;
+  assert.ok(close(left.find(i => i.kind === "netlabel").x, 250 * .254) && !left.some(i => i.schSource.role === "portBridge"));
+  const apart = file([wire([100, 100], [200, 100]), {RECORD: 18, STYLE: 3, ...at(200, 100), WIDTH: 50, HEIGHT: 10, NAME: "P"}, wire([260, 100], [300, 100])]);
+  assert.throws(() => copy(moveWire(apart, 3, -10, 0), apart), /change the nets/);
+  // The port's own net counts, and every name of a net: a sheet that is not open can meet either.
+  const P = {RECORD: 18, STYLE: 3, ...at(200, 100), WIDTH: 50, HEIGHT: 10, NAME: "P"};
+  const free = file([label("Y", 280, 100), P, wire([260, 100], [300, 100])]), swapped = file([wire([100, 100], [200, 100]), label("X", 150, 100), P, wire([260, 100], [300, 100]), label("Y", 280, 100)]);
+  const shift = (p, record, dx, dy) => { const i = p.documents[0].items.find(i => i.schSource.record === record); if (i.points) i.points = i.points.map(([x, y]) => [x + dx * .254, y - dy * .254]); else { i.x += dx * .254; i.y -= dy * .254; } };
+  const both = (bytes, ...moves) => { const p = readSch("Port.SchDoc", bytes); for (const m of moves) shift(p, ...m); return p; };
+  assert.throws(() => copy(both(free, [3, -10, 0], [1, -10, 0]), free), /change the nets/);
+  assert.throws(() => copy(both(swapped, [1, 0, 50], [2, 0, 50], [4, -10, 0], [5, -10, 0]), swapped), /change the nets/);
+
+  // One spelling in Waffle, the file's own in the copy.
+  const cased = file([label("NRST", 10, 10), label("nRST", 20, 20), label("CLK", 30, 30)]), project = readSch("Case.SchDoc", cased);
+  assert.match(WaffleImportLink.reconcile(project, project.documents).notes.join(" "), /NRST, nRST → NRST/);
+  const names = p => p.documents[0].items.map(i => i.text);
+  assert.deepEqual(names(project), ["NRST", "NRST", "CLK"]);
+  Waffle.validate(project);
+  project.documents[0].items[2].text = "CLOCK";
+  assert.deepEqual(names(readSch("Copy.SchDoc", copy(project, cased).bytes)), ["NRST", "nRST", "CLOCK"]);
+  project.documents[0].items[1].text = "RESET";
+  assert.deepEqual(names(readSch("Copy.SchDoc", copy(project, cased).bytes)), ["NRST", "RESET", "CLOCK"]);
+  // Nets are compared with the names as the project spells them.
+  const freed = file([label("NRST", 10, 10), label("nRST", 150, 250), wire([100, 100], [200, 100]), P, wire([250, 100], [300, 100]), wire([100, 250], [200, 250])]), respelled = readSch("Free.SchDoc", freed);
+  WaffleImportLink.reconcile(respelled, respelled.documents);
+  shift(respelled, 3, 0, 50);
+  assert.deepEqual(names(readSch("Copy.SchDoc", copy(respelled, freed).bytes)).filter(Boolean), ["NRST", "nRST", "P"]);
+
+  // Altium joins names that differ only in letter case: an edit that makes two nets such a pair is refused, on one
+  // sheet and across sheets that share their nets, and a pair that the original has is named.
+  const pair = (a, b) => file([label(a, 150, 100), wire([100, 100], [200, 100]), label(b, 150, 250), wire([100, 250], [200, 250])]);
+  const relabel = (p, from, to) => { p.documents[0].items.find(i => i.text === from).text = to; return p; };
+  const clocks = pair("RST", "CLK"), clock = relabel(readSch("Case.SchDoc", clocks), "CLK", "rst");
+  assert.throws(() => copy(clock, clocks), /RST and rst/);
+  assert.deepEqual(names(readSch("Copy.SchDoc", copy(relabel(readSch("Case.SchDoc", clocks), "CLK", "RST"), clocks).bytes)).filter(Boolean), ["RST", "RST"]);
+  const resets = pair("RST", "rst"), reset = readSch("Case.SchDoc", resets);
+  assert.deepEqual(copy(reset, resets).diagnostics, []);
+  shift(reset, 1, 10, 0);
+  assert.match(copy(reset, resets).diagnostics.join(" "), /in the original as in the copy: RST and rst\./);
+  const far = relabel(readSch("Case.SchDoc", clocks), "CLK", "en");
+  far.documents.push(...readSch("Other.SchDoc", file([label("EN", 150, 100), wire([100, 100], [200, 100])])).documents);
+  assert.throws(() => copy(far, clocks), /EN and en/);
+  far.rules = {version: 4, list: [{id: "scope", type: "ercNetScope", scope: {languageVersion: 1, source: "object"}, netScope: "hierarchical"}]}; assert.equal(copy(far, clocks).diagnostics.join(" ").includes("EN and en"), false);
+
+  // A hidden pin that took another spelling, and a symbol linked to its child sheet, are no edits.
+  for (const child of ["Child", "Child.SchDoc"]) {
+    const parent = file([label("Vcc", 10, 10), {RECORD: 1, LIBREFERENCE: "U", ...at(100, 700), CURRENTPARTID: 1, PARTCOUNT: 2},
+      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: "1", NAME: "VCC", ...at(100, 700), PINLENGTH: 0, ELECTRICAL: 7, PINCONGLOMERATE: 4}, {RECORD: 34, OWNERINDEX: 2, NAME: "Designator", TEXT: "U1", ...at(100, 700)},
+      {RECORD: 15, ...at(300, 600), XSIZE: 100, YSIZE: 100}, {RECORD: 33, OWNERINDEX: 5, TEXT: child}]);
+    const p = readSch("Parent.SchDoc", parent), other = readSch("Child.SchDoc", file([label("N", 10, 10)]));
+    p.documents.push(...other.documents, {...Waffle.sheet("pcb", "B"), sourceName: "B.PcbDoc", items: [{id: "t", kind: "track", net: "Vcc", layer: "Top", width: .2, points: [[0, 0], [1, 0]]}]});
+    WaffleImportLink.reconcile(p, p.documents);
+    const symbol = p.documents[0].items.find(i => i.kind === "sheetsymbol");
+    assert.equal(symbol.sheet, p.documents[1].id);
+    assert.equal(p.library.find(d => d.symbol).symbol.pins[0].connectTo, "Vcc");
+    assert.deepEqual(Buffer.from(copy(p, parent).bytes), Buffer.from(parent), child);
+    symbol.sheet = "another"; assert.throws(() => copy(p, parent), /Sheet symbol/);
+  }
+  console.log("PASS Altium sheets with harnesses, long wires, ports and mixed letter case copy, and older imports are read as they were");
 }
 
 // ============================================================================

@@ -1081,6 +1081,59 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
   assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
 }
+// Styles, long wires, entry offsets, harnesses and changed text of a new sheet file.
+{
+  require("../../app/packages/schematic-authoring/sch-harness.js");
+  const sheet = items => { const p = A.project("Styles"); p.documents[0].items = items; return p; };
+  const write = p => X.exportSchematic(p, p.documents[0]);
+  const read = out => WaffleSCH.read("Styles.SchDoc", null, out.content).documents[0].items;
+  const lines = (out, type) => out.content.split("\r\n").filter(l => l.startsWith("|RECORD=" + type + "|"));
+  const line = o => "|" + Object.entries(o).map(([k, v]) => k + "=" + v).join("|");
+  const styled = WaffleSCH.read("Styles.SchDoc", null, [
+    {RECORD:31, FONTIDCOUNT:2, SIZE1:10, FONTNAME1:"Arial", SIZE2:14, FONTNAME2:"Courier New", BOLD2:"T"},
+    {RECORD:27, LOCATIONCOUNT:2, X1:100, Y1:500, X2:200, Y2:500, LINEWIDTH:2, COLOR:255},
+    {RECORD:25, "LOCATION.X":150, "LOCATION.Y":500, TEXT:"N", COLOR:255, JUSTIFICATION:2, ORIENTATION:3, FONTID:2},
+    {RECORD:4, "LOCATION.X":10, "LOCATION.Y":10, FONTID:2, TEXT:"T", COLOR:255, JUSTIFICATION:5, ORIENTATION:1},
+    {RECORD:14, "LOCATION.X":10, "LOCATION.Y":10, "CORNER.X":50, "CORNER.Y":50, COLOR:255, AREACOLOR:65280, ISSOLID:"T", LINEWIDTH:2},
+    {RECORD:18, STYLE:3, WIDTH:50, HEIGHT:10, "LOCATION.X":300, "LOCATION.Y":500, NAME:"P", IOTYPE:1, ALIGNMENT:2, COLOR:255, AREACOLOR:65280, TEXTCOLOR:16711680, FONTID:1}
+  ].map(line).join("\r\n"));
+  const look = i => [i.kind, i.angle, i.fill, i.schPaint], items = styled.documents[0].items;
+  assert.deepEqual(read(write(sheet(items))).map(look), items.map(look), "colours, line widths, fonts, turns and alignment are written back");
+
+  const points = Array.from({length:60}, (_, k) => [2.54 * k, (k & 1) * 2.54]), long = write(sheet([{id:"w", kind:"wire", points}]));
+  assert.match(lines(long, 27)[0], /\|LOCATIONCOUNT=50\|.*\|EXTRALOCATIONCOUNT=10\|EX51=\d+\|/);
+  assert.match(lines(long, 27)[1], /\|IGNOREONLOAD=T\|LOCATIONCOUNT=11\|/);
+  assert.deepEqual(read(long).map(i => i.points.length), [60]);
+
+  // 250 mil is 2 and 500000. An import from before sourceSheetVersion read it ten times too long, and keeps what its file said.
+  const block = {id:"s", kind:"sheetsymbol", name:"S", file:"C.SchDoc", x:0, y:0, w:20, h:30, entries:[{id:"e", name:"E", side:"left", offset:6.35}]};
+  const fraction = o => { const q = sheet([block]); Object.assign(q.documents[0], o); return /\|DISTANCEFROMTOP=2\|DISTANCEFROMTOP_FRAC1=(\d+)/.exec(lines(write(q), 16)[0])[1]; };
+  assert.deepEqual([{}, {sourceName:"S.SchDoc", sourceSheetVersion:1}, {sourceName:"S.SchDoc"}].map(fraction), ["500000", "500000", "50000"]);
+  // Written as Altium writes an entry; in the older way it has the mark by which the reader knows it. Each item tells
+  // which it is, as a merge can bring items of two imports to one sheet.
+  for (const [schSource, frac, mark] of [[undefined, "500000", false], [{record:1, role:"sheetsymbol", entries:1}, "500000", false], [{record:1, role:"sheetsymbol"}, "50000", true]]) {
+    const q = sheet([{...block, ...(schSource ? {schSource} : {})}]); Object.assign(q.documents[0], {sourceName:"S.SchDoc", sourceSheetVersion:1});
+    const out = write(q), [entry] = lines(out, 16);
+    assert.deepEqual([/FRAC1=(\d+)/.exec(entry)[1], /\|ISNOTACCESIBLE=T/.test(entry), /\|TEXTFONTID=1(\||$)/.test(entry), /\|TEXTSTYLE=Full/.test(entry)], [frac, mark, true, !mark]);
+    assert.ok(Math.abs(read(out)[0].entries[0].offset - 6.35) < 1e-6, "either way the entry stays in its place");
+  }
+
+  const harness = write(sheet([{id:"h", kind:"harnessconnector", x:25.4, y:-50.8, w:15.24, h:15.24, side:"left", offset:7.62, harnessType:"I2C", entries:[{id:"a", name:"SDA", side:"right", offset:2.54}]},
+    {id:"l", kind:"signalharness", points:[[0, -43.18], [25.4, -43.18]]}]));
+  const [box, end] = read(harness);
+  assert.deepEqual([box.kind, box.side, box.offset, box.harnessType, box.entries.map(e => [e.name, e.side, e.offset]), end.kind],
+    ["harnessconnector", "left", 7.62, "I2C", [["SDA", "right", 2.54]], "signalharness"]);
+  assert.ok(nearP(end.points[1], [box.x, box.y + 7.62]), "the harness line still meets the connector");
+  assert.match(harness.diagnostics.join(" "), /Signal harnesses are written/);
+  // A connector without an offset of its own connects where Waffle draws its point.
+  const plain = {id:"h", kind:"harnessconnector", x:25.4, y:-50.8, w:15.24, h:12.7, side:"left", harnessType:"I2C", entries:[]}, [back] = read(write(sheet([plain])));
+  assert.equal(back.offset, WaffleSchHarness.pinOffset(plain));
+
+  const note = /line break, a tab or a \| was changed/;
+  assert.match(write(sheet([{id:"t", kind:"label", text:"A|B", x:0, y:0}])).diagnostics.join(" "), note);
+  assert.doesNotMatch(write(sheet([{id:"t", kind:"label", text:"A=B", x:0, y:0}])).diagnostics.join(" "), note);
+  console.log("PASS Altium schematic export writes back styles, long wires, entry offsets and harnesses, and says when it changed text");
+}
 
 // A text board's component parameters (ParamItem records) are read as a binary board's are.
 {

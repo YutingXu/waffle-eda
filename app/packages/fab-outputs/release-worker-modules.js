@@ -16,7 +16,7 @@ globalThis.WaffleReleaseWorkerModules = Object.freeze((/** @type {[string, strin
   ["WafflePCBTextRich", "../pcb-editing/pcb-text-rich.js"], ["WafflePCBDraw", "../pcb-editing/pcb-draw.js"],
   ["WaffleBoardShape", "../../kernel/geometry/board-shape-core.js"], ["WaffleBoardShapeAuthoring", "../pcb-editing/board-shape.js"], ["WaffleBoardShapeSources", "../translator-worker/board-shape-sources.js"],
   ["WaffleRigidFlex", "../pcb-stackup/rigid-flex.js"], ["WaffleFlexFold", "../view3d/flex-fold.js"], ["WaffleFlexTransfer", "../pcb-stackup/flex-transfer.js"],
-  ["WaffleHDI", "../pcb-stackup/hdi.js"], ["WaffleSchObjects", "../schematic-authoring/sch-objects.js"], ["WaffleHierarchy", "../../kernel/model/hierarchy.js"],
+  ["WaffleHDI", "../pcb-stackup/hdi.js"], ["WaffleSchObjects", "../schematic-authoring/sch-objects.js"], ["WaffleSchHarness", "../schematic-authoring/sch-harness.js"], ["WaffleHierarchy", "../../kernel/model/hierarchy.js"],
   ["WaffleMultichannel", "../schematic-authoring/multichannel.js"], ["WaffleVariants", "../editor-tools/variants.js"], ["WaffleDesignators", "../pcb-placement/designator-place.js"],
   ["WaffleZip", "../../shared/encoding-crypto/zip.js"], ["WaffleFabPresets", "./fab-presets.js"], ["WaffleFabPresetsJLCPCB", "./presets/jlcpcb.js"],
   ["WaffleFabProfiles", "./fab-profiles.js"], ["WaffleMaskOpenings", "../../kernel/geometry/mask-openings.js"],

@@ -121,7 +121,7 @@ The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle and
 
 ## What is not imported yet
 
-- Altium harnesses and some sheet-entry details. No-ERC markers and `COMPONENTKIND` are not yet kept exactly.
+- Altium pin symbols (the inversion dot and clock mark), pin descriptions and some sheet-entry details. The import says how many pins have them.
 - Cadence® Allegro®/OrCAD®, PADS, CADSTAR and gEDA.
 - ODB++ import (ODB++ Design 8.1 and IPC-2581 rev C/B outputs are available).
 
