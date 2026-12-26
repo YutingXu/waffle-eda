@@ -202,8 +202,16 @@ globalThis.WaffleFolderProjectUI = (() => {
       const saved = session.savedRevisions?.() ?? [], open = R && await parkedOpen(R,session,saved,bundle.header.settings?.value);
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
+      // Undo takes the draft's work out again, and Redo puts it back (folder-drafts.js: what this window's own draft holds).
+      let installed = false, record, applied = true;
+      (session.restoredDrafts ||= []).push((records,dir) => {
+        if (installed) record ??= records.at(-1);
+        if (record && records.includes(record)) applied = dir > 0;
+      });
+      bundle.applied = () => applied;
       return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
+        installed = true;
         say(recoverRevisions(R,session.project,saved,undefined,open));
       }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
@@ -228,24 +236,26 @@ globalThis.WaffleFolderProjectUI = (() => {
     const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
     return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
   };
+  // True: a draft was offered.
   async function offerDrafts(session,ctx) {
-    const offers = await session.listDrafts();
-    for (let i=0; i<offers.length; i++) {
-      if (ctx.session() !== session) return;
-      const offer = i ? (await session.listDrafts()).find(o => o.head.writer === offers[i].head.writer) : offers[0];
-      if (!offer) continue;
+    // Listed again after each answer: a draft that a discarded or damaged one had taken in is offered then.
+    for (const asked = new Set();;) {
+      const offers = await session.listDrafts(), offer = offers.find(o => !asked.has(o.head.writer));
+      if (!offer || ctx.session() !== session) return asked.size > 0;
+      asked.add(offer.head.writer);
       const changed = offer.state === "changed", unsupported = offer.state === "unsupported";
       const names = offer.head.rows?.filter(r => !r.used).map(r => r.name || r.id).join(", ") || "Project settings";
       const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
-      if (!changed && !unsupported && offers.length > 1) options.push({label:"Open as separate copy",value:"separate"});
+      if (!changed && !unsupported && (offers.length > 1 || asked.size > 1)) options.push({label:"Open as separate copy",value:"separate"});
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
       options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
       const message = unsupported ? "A newer Waffle version created this private draft." :
         names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
-        " has unsaved changes from another window. Restore them to continue editing.");
+        " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
       const written = offer.head.written && recorded(new Date(offer.head.written));
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
-      if (answer && ctx.session() === session) await session.resolveDraft(offer,answer);
+      // (One that cannot be restored is kept, and the drafts it had taken in are offered.)
+      if (answer && ctx.session() === session) await session.resolveDraft(offer,answer).catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
     }
   }
   // A folder open is one leave-project transaction (shell/project-io-staging/leave-project.js): asked first, asked again before the
@@ -390,6 +400,7 @@ globalThis.WaffleFolderProjectUI = (() => {
 
     function publish(editor) {
       off = U.onAuthored((records, dir, project, action, restored) => {
+        for (const seen of session.restoredDrafts || []) seen(records,dir);
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
         const sheetStructure = changes.some(change => change.kind === "schematic" && (change.owner || change.deleted));
@@ -422,16 +433,21 @@ globalThis.WaffleFolderProjectUI = (() => {
         }).catch(error => { if (error.name !== "AbortError" && ctx.session() === session) ctx.info(label(error)); });
       });
       let restoredSplit = false, recoveryChecked = false, explorerQueued = false;
+      let offering, firstOffer;
+      const opened = new Promise(resolve => { firstOffer = resolve; }), offer = () => offering ??= offerDrafts(session,ctx).finally(() => { offering = null; });
       const checkRecovery = () => {
         if (recoveryChecked || ctx.session() !== session) return;
         recoveryChecked = true;
-        offerDrafts(session,ctx).catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
+        firstOffer();
+        offer().catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
           if (ctx.session() !== session) return;
           session.workspaceRecoveryReady = true;
           if (globalThis.WafflePrefs?.get("butter.windows") === true)
             globalThis.dispatchEvent?.(new Event("atrium-window-workspace-ready"));
         });
       };
+      // (File › Recover asks again about a draft kept for later, or joins the offer of a project that is just opening.)
+      session.reviewDrafts = () => opened.then(offer);
       session.onPaint = () => {
         if (explorers.has(session)) ctx.explorer();
         else if (!explorerQueued) {

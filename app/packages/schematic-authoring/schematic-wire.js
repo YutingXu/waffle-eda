@@ -177,9 +177,9 @@ globalThis.WaffleSchematicWire = (() => {
     })}))};
   }
   // from: the list the changes are to. The result then says what went and what came (change, as WaffleChecks.publish takes it).
-  function restoreERC(project, wire, compiled, from) {
+  function restoreERC(project, wire, from) {
     const docs = new Map(project.documents.map(doc => [doc.id, doc])), {changes, ...rest} = wire;
-    const result = {...rest, hierarchy: compiled, graphs: wire.graphs.map(g => ({...g, doc: docs.get(g.doc)}))};
+    const result = {...rest, graphs: wire.graphs.map(g => ({...g, doc: docs.get(g.doc)}))};
     if (!changes) return result;
     const added = [], gone = new Set(from);
     result.messages = changes.flatMap(row => {

@@ -333,14 +333,17 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
 // The two lazy loads must keep their initiating document, including when the next project is a copy.
 require("../support/async-suite.cjs")(async () => {
   const p = WaffleParts.example(), q = A.clone(p), board = boardOf(p);
-  let project = p, active = board.id, edits = 0;
+  let project = p, active = board.id, edits = 0, tool;
   const host = {project:()=>project, doc:()=>project.documents.find(d=>d.id===active), revision:()=>0,
     activeProjectId:()=>"p", session:id=>({id, projectEpoch:1, project}),
-    selectDocument:id=>{active=id;}, info(){}, edit:fn=>{edits++;fn();}};
+    selectDocument:id=>{active=id;}, info(){}, edit:fn=>{edits++;fn();}, addLiveTool:t=>{tool=t;}};
   globalThis.WaffleShell = {openTool:spec=>spec.args.docId};
   globalThis.WaffleLazy = {async need(name) {
-    if (name === "WafflePanelUI") require(require("../support/app-source-paths.cjs").appFile("panel-ui.js"));
-    else assert.equal(name,"WaffleUIKit");
+    if (name === "WafflePanelUI") {
+      globalThis.document = {createElement(){}, addEventListener(){}};globalThis.WaffleNavCommon = {ready:attach=>attach(host)};
+      require(require("../support/app-source-paths.cjs").appFile("panel-ui.js"));
+      delete globalThis.document;delete globalThis.WaffleNavCommon;
+    } else assert.equal(name,"WaffleUIKit");
   }};
   for (const copy of [q,p]) {
     const pending = P.open(host);
@@ -355,7 +358,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(host.doc().panel.board,board.id);
   assert.equal(await P.open(host,{docId:board.id}),panel);
   assert.equal(edits,1);
-  const hit = () => WafflePanelUI.inputAt([12,12],10).box;
+  const hit = () => tool.at([12,12],10).box;
   const before = hit();
   project = A.clone(p);
   boardOf(project).outline = [[0,0],[80,0],[80,50],[0,50]];

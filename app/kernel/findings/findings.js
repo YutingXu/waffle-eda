@@ -11,8 +11,8 @@
 //   key = check + ":" + hash(rule name | sorted object ids | meaning signature). Keys are saved in projects
 //   (waivers): the same finding must always give the same key. `keys`: others it had before.
 //
-// A check is {id, source (its engine), ruleTypes, domains, tiers, module, incremental, cost, origin?, title?} and,
-// when it asks the same physical question as another engine's check:
+// A check is {id, source (its engine), title?, netWide? (about whole nets, so live checking reports it apart)} and, when
+// it asks the same physical question as another engine's check:
 //   into   the check it merges into (its own id stays valid in filters and MCP)
 //   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several (it
 //          also says which hints a reported finding hides)
@@ -70,8 +70,7 @@ globalThis.WaffleFindings = (() => {
   const MERGES = new Map(), INTO = new Map(); // a check → the ids merged into it; one of those → the check
   let ordered = [];
   function own(engine, spec) {
-    CHECKS.set(spec.id, Object.freeze({domains: [spec.id.split(".")[0]], incremental: "doc", cost: "cheap", ...spec, source: engine.id,
-      ruleTypes: Object.freeze([...(spec.ruleTypes || [])]), tiers: Object.freeze([...(spec.tiers || ["error", "warning"])])}));
+    CHECKS.set(spec.id, Object.freeze({...spec, source: engine.id}));
     if (spec.into) { INTO.set(spec.id, spec.into); MERGES.set(spec.into, [...(MERGES.get(spec.into) || []), spec.id]); }
   }
   function provide(spec) {
@@ -95,7 +94,7 @@ globalThis.WaffleFindings = (() => {
     for (const e of ordered) if (e.grows && (id === undefined || e.grows.test(id))) for (const c of e.checks()) if (!CHECKS.has(c.id) && ID.test(c.id)) own(e, c);
   }
   const check = id => CHECKS.get(id) || (late(id), CHECKS.get(id)) || null;
-  const checks = f => (late(), [...CHECKS.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain)));
+  const checks = f => (late(), [...CHECKS.values()]).filter(e => !f?.source || e.source === f.source);
   // Display title of a check: the engine's own when it is loaded.
   function title(id) {
     const e = check(id), rest = id.slice(id.indexOf(".") + 1);

@@ -224,7 +224,7 @@ test("rule: Creepage Distance checks confirmed voltages in DRC (unified violatio
   assert.equal(u.check, "layout.creepage"); assert.equal(u.severity, "error"); assert.equal(u.domain, "layout");
   assert.deepEqual(u.measure, {actual: 1, required: 4, limit: "min", unit: "mm"});
   assert.equal(u.objects.length, 2, "both tracks, for cross-probe"); assert.ok(u.at[0].point.every(Number.isFinite));
-  assert.equal(WaffleFindings.check("layout.creepage").ruleTypes[0], "creepage", "in the check registry");
+  assert.equal(WaffleFindings.check("layout.creepage")?.source, "drc", "in the check registry");
   // Unknown nets not checked: the SDA pair goes.
   const S = withRule(project(items(), {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}), {unknown: "skip"});
   assert.deepEqual(drc(S).map(x => x.title), ["Track (Top Layer) DCLINK ↔ Track (Top Layer) GND"]);
