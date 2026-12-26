@@ -18,7 +18,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   };
   const curves = () => module("WaffleGeometryCurves");
   const material = () => module("WaffleGeometryMaterial");
-  const clone = value => G.Waffle.clone(value);
+  const clone = value => G.Waffle.clone(G.WafflePackedBoard.plain(value));
   const immutable = value => {
     if (value && typeof value === "object" && !Object.isFrozen(value)) {
       for (const child of Array.isArray(value) ? value : Object.values(value)) immutable(child);
@@ -445,7 +445,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       while (used.has(id)) id += ":";
       used.add(id);
       aliases.set(original.items[index], id);
-      return {...item, id};
+      return {...G.WafflePackedBoard.plain(item), id};
     });
     binding.collisions ??= new Map();
     binding.collisions.set(doc.id, {items, aliases, counts});
@@ -531,9 +531,10 @@ globalThis.WaffleResolvedGeometry = (() => {
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {
+    const P = G.WafflePackedBoard;
     if (before.kind !== "polygon" || after.kind !== "polygon" ||
-        !Object.hasOwn(before, "copperBasis") && !Object.hasOwn(after, "copperBasis")) return false;
-    const {copperBasis: oldProof, ...oldGeometry} = before, {copperBasis: newProof, ...newGeometry} = after;
+        !P.has(before, "copperBasis") && !P.has(after, "copperBasis")) return false;
+    const {copperBasis: oldProof, ...oldGeometry} = P.plain(before), {copperBasis: newProof, ...newGeometry} = P.plain(after);
     return oldProof !== newProof && JSON.stringify(oldGeometry) === JSON.stringify(newGeometry);
   }
   function remember(changes, before, after) {
