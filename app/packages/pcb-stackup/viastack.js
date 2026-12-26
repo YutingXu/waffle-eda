@@ -36,7 +36,7 @@ if (typeof require === "function") {
 //   {version:1, list:[template...], defaults:{via:id|null, diffPair:id|null, netClasses:{Class:id}}}
 // A template holds the stack fields above plus {id, name, comment?}.
 globalThis.WaffleViaStack = (() => {
-  const EPS = 1e-9, MICRO_DRILL = 0.15, BACKDRILL_OVERSIZE = 0.2;
+  const EPS = 1e-9, MICRO_DRILL = 0.15, {BACKDRILL_OVERSIZE, backdrillOn} = WaffleLayers;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
@@ -106,41 +106,6 @@ globalThis.WaffleViaStack = (() => {
     const next = {toLayer:cur.toLayer || fallbackStop, stubMax:cur.stubMax ?? 0.2, ...(cur.diameter != null ? {diameter:cur.diameter} : {}), ...patch};
     if (next.diameter == null) delete next.diameter;
     return setBackdrillSide(via, side, next);
-  }
-  function matchBackdrillLayer(via, raw, vd, side, layerIdx) {
-    if (!plain(raw) || !isCopper(raw.toLayer) || !inSpan(via, raw.toLayer)) return null;
-    const stop = copperIndex(raw.toLayer);
-    if (side === "bottom" ? layerIdx <= stop : layerIdx >= stop) return null;
-    return {
-      side, stopLayer:raw.toLayer,
-      drill:finite(raw.diameter) && raw.diameter > 0 ? round(raw.diameter) : round(vd + BACKDRILL_OVERSIZE),
-      stubMax:finite(raw.stubMax) && raw.stubMax >= 0 ? round(raw.stubMax) : 0.2
-    };
-  }
-  // Effective backdrill operation hitting `layer` of `via` without allocating arrays/Sets.
-  function backdrillOn(via, layer) {
-    const bd = via?.backdrill;
-    if (!bd || !isCopper(layer) || !inSpan(via, layer)) return null;
-    const i = copperIndex(layer), vd = via.drill || 0;
-    if (!Array.isArray(bd)) {
-      if (!plain(bd)) return null;
-      if (!plain(bd.top) && !plain(bd.bottom)) {
-        return matchBackdrillLayer(via, bd, vd, bd.from === "bottom" ? "bottom" : "top", i);
-      }
-      const t = bd.top ? matchBackdrillLayer(via, bd.top, vd, "top", i) : null;
-      const b = bd.bottom ? matchBackdrillLayer(via, bd.bottom, vd, "bottom", i) : null;
-      return t && b ? (b.drill > t.drill ? b : t) : (t || b);
-    }
-    let best = null, seenT = false, seenB = false;
-    for (const raw of bd) {
-      if (!plain(raw)) continue;
-      const s = (raw.side ?? raw.from) === "bottom" ? "bottom" : "top";
-      if (s === "bottom" ? seenB : seenT) continue;
-      if (isCopper(raw.toLayer)) {if (s === "bottom") seenB = true; else seenT = true;}
-      const m = matchBackdrillLayer(via, raw, vd, s, i);
-      if (m && (!best || m.drill > best.drill)) best = m;
-    }
-    return best;
   }
 
   // ---------------------------------------------------------------- pads per layer
@@ -1344,7 +1309,7 @@ globalThis.WaffleViaStack = (() => {
   const maskWord = m => m.diameter === 0 && m.source === "inner" ? "none" : m.open === null ? "per output" : m.open ? "open" : "tented";
 
   return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, spanKind, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
-    display, sync, setMode, backdrillsOf, setBackdrillSide, patchBackdrillSide, defaultBackdrillStop, backdrillOn, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
+    display, sync, setMode, backdrillsOf, setBackdrillSide, patchBackdrillSide, defaultBackdrillStop, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
     cleanTemplate, applyTemplate, fromVia, cleanLibrary, readLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section,
     hdi:Object.freeze({cleanConfig:cleanHdi, config:hdiConfig, set:setHdi, name:hdiName, stages, laminations, spanStatus, recommendedPairs, applyPairs,
