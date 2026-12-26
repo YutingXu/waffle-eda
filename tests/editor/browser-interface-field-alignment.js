@@ -297,8 +297,8 @@ async function narrowSurfaces(page, sample) {
     await openAction(page,"multichannel");
     await sample("Narrow · Multichannel",page.getByRole("dialog",{name:"Multichannel",exact:true}),["Channel naming"]);
     await closeDialogs();
-    // The Rules form (packages/drc/rules-editor.css) stacks at 720 px.
-    await page.setViewportSize({width:700,height:900});
+    // The Rules form (packages/drc/rules-editor.css) stacks in a pane under 280 px: between the docks of the smallest window.
+    await page.setViewportSize({width:770,height:900});
     await changeDocument(page,"pcb");
     await openAction(page,"rules");
     const rules = page.locator("dialog.rules-editor[open]");
@@ -353,8 +353,8 @@ async function run(browser) {
       assert.equal(await page.evaluate(() => matchMedia("(any-pointer:coarse)").matches),touch);
       const probes = [], failures = [];
       const read = scope => geometry.measureFieldText(page,session,scope);
-      const cuts = async (title, scope) => {
-        const measurements = [...geometry.fieldClipResults(await geometry.fields(page,session,scope)), ...await geometry.cutText(scope)];
+      const cuts = async (title, scope, measured) => {
+        const measurements = measured || [...geometry.fieldClipResults(await geometry.fields(page,session,scope)), ...await geometry.cutText(scope)];
         cutRows.push({name:title, measurements});
         failures.push(...geometry.failures(measurements).filter(metric => !geometry.allowedCut("docks",title,metric)).map(item => ({surface:title, ...item})));
       };
@@ -384,6 +384,8 @@ async function run(browser) {
           await cuts(title + " at 1024",scope);
           await resize({width,height});
         }
+        // The smallest window: whether the surface can still be used in it.
+        if (name === "light") await cuts(title,scope,await geometry.fitMinimum(page,session,scope));
         const row = async expected => (await read(scope)).find(item => item.control === expected || item.label === expected);
         if (title === "PCB · placed component") {
           // Properties rows are library .ui-prop-row grids that centre their cells, so the caption sits on the
