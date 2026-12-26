@@ -485,7 +485,7 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     }
     fill(body, clearBtn, key, getCounts?.() || {}, refresh, onlyFacet);
     document.body.append(pop);
-    position(pop, trigger);
+    globalThis.WaffleLayer.placed(pop, () => position(pop, trigger));
     trigger.setAttribute("aria-expanded", "true");
     const onDown = e => { if (!pop.contains(e.target) && !trigger.contains(e.target)) close(); };
     // (With the keyboard in a dialog or a field elsewhere the key is theirs.)

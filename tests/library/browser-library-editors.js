@@ -263,7 +263,7 @@ module.exports = async function libraryEditors(browser) {
 
     // Delay lazy tools and numeric validation while activating a second copy with identical IDs.
     const outcomes = await page.evaluate(async () => {
-      const H = WaffleNavHost, lazy = WaffleLazy, fields = globalThis.WaffleNumericFields, spice = globalThis.WaffleSpiceImportUI;
+      const H = WaffleNavHost, lazy = WaffleLazy, fields = await lazy.need("WaffleNumericFields"), spice = globalThis.WaffleSpiceImportUI;
       await lazy.need("WafflePartInspector");
       const p = H.project(), owner = H.activeProjectId(), sheet = p.documents.find(d => d.kind === "schematic");
       await H.openProject(Waffle.clone(p), {forceNewSlot: true, dirty: false});

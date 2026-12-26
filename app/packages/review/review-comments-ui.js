@@ -186,12 +186,14 @@ globalThis.WaffleReviewCommentsUI = (() => {
     c.append(box, actions);
     return c;
   }
-  // Select a thread: show its document, zoom to its pin and expand it in the panel.
+  // Select a thread: show its document, zoom to its pin and expand it in the panel, which comes to the front of its tabs.
+  // A second press on its pin lets it go, once the panel shows it.
   function focus(id, zoom) {
     const p = host.project(), t = thread(p, id);
     if (!t) return;
-    selected = selected === id && !zoom ? null : id;
+    selected = selected === id && !zoom && panel?.checkVisibility() ? null : id;
     if (!panel || panel.hidden) toggle(true, false);
+    if (selected && !panel.checkVisibility()) globalThis.WaffleWorkbench.revealPanel("comments");
     if (t.doc !== host.currentId?.()) host.selectDocument?.(t.doc);
     const doc = host.doc(), at = locate(doc, host.defs(), t);
     if (zoom) {

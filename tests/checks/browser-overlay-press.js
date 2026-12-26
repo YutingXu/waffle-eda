@@ -23,9 +23,10 @@ const MARKERS = {
   "cross badge": {kind: "drc", at: "WaffleChecksCross.badgeAt(h, pane, x, y) && !WaffleDRCView.markerAt(pane, x, y) && !WaffleInsightsUI.markerAt(pane, x, y)", opened: 'h.doc().kind === "schematic"'},
 };
 // The others lie on a design of three small parts: p1 carries the overlay, p0 is the object under it.
+const OPEN_THREAD = `!!document.querySelector('.rc-thread[aria-selected="true"]')?.checkVisibility()`;
 const CARRIED = {
-  "comment pin on a board": {doc: "pcb", opened: `!!document.querySelector('.rc-thread[aria-selected="true"]')`},
-  "comment pin on a sheet": {doc: "schematic", opened: `!!document.querySelector('.rc-thread[aria-selected="true"]')`},
+  "comment pin on a board": {doc: "pcb", opened: OPEN_THREAD, panel: "comments"},
+  "comment pin on a sheet": {doc: "schematic", opened: OPEN_THREAD, panel: "comments"},
   "room tab": {doc: "pcb", drags: true, only: "drag", opened: "h.doc().rooms[0].points[0].join() !== '20,16'"},
   "group label": {doc: "pcb", drags: true, opened: "h.selection().join() === 'p1'"},
   "channel pill": {doc: "schematic", opened: `[...document.querySelectorAll(".ui-popover:not([hidden])")].some(n => /channel/i.test(n.textContent))`},
@@ -181,6 +182,12 @@ module.exports = async function overlayPress(browser) {
       await attempt("a hold and drag", true, s => finger(s.at, 600), {opened: false, moved: true});
       if (clicks) await attempt("a click", false, s => page.mouse.click(...s.at), {opened: true});
       if (clicks) await attempt("a tap", false, s => tap(s.at), {opened: true});
+      // What it opens shows in a dock panel: another tab in front of that panel gives way.
+      if (row.panel) for (const what of ["a click", "a click on what is open already"]) await attempt(what + " with another tab in front of its panel", false, async s => {
+        if (what !== "a click") { await page.mouse.click(...s.at); await wait(page, 520); }
+        assert.ok(await page.evaluate(() => { WaffleWorkbench.revealPanel("properties"); return !document.querySelector('[data-dock="comments"]').checkVisibility(); }), "another tab is in front");
+        await page.mouse.click(...s.at);
+      }, {opened: true});
       if (row.drags) await attempt("a drag", false, s => drag(s.at), {opened: true});
       if (row.drags) await attempt("a hold and drag", false, s => finger(s.at, 600), {opened: true});
       await attempt("a finger's drag", false, s => finger(s.at), {opened: false, panned: true});

@@ -51,8 +51,9 @@ td .rules-query { display: inline; }
 .rules-table tr.is-muted td { color: var(--muted); }
 .rules-table .rules-col-center { text-align: center; }
 /* The rule list keeps one line a row: name, priority, enabled, type and scope have fixed widths, the attributes take
-   the rest; the attributes' cell holds the whole text as its tooltip. */
-.rules-list { table-layout: fixed; }
+   the rest, 64 px at least (a narrower pane scrolls the table); the attributes' cell holds the whole text as its tooltip. */
+.rules-list { table-layout: fixed; min-inline-size: 526px; }
+.rules-list:has(.rules-type-col) { min-inline-size: 604px; }
 .rules-list .rules-name-col { inline-size: 158px; }
 .rules-list .rules-priority-col { inline-size: 56px; }
 .rules-list .rules-enabled-col { inline-size: 64px; }
@@ -109,10 +110,8 @@ td .rules-query { display: inline; }
   .rules-nav { border-bottom: 1px solid var(--line); }
   .rules-splitter { display: none; }
 }
-/* A narrow pane, as between the docks of the smallest window. The table scrolls there, so its attributes keep 64 px. */
+/* A narrow pane, as between the docks of the smallest window. */
 @container (max-width: 279px) {
-  .rules-list { min-inline-size: 526px; }
-  .rules-list:has(.rules-type-col) { min-inline-size: 604px; }
   .rules-form { grid-template-columns: minmax(0, 1fr); }
   .rules-note { grid-column: 1; }
 }

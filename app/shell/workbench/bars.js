@@ -375,15 +375,17 @@ globalThis.WaffleBars = (() => {
     if (!bar?.isConnected) return;
     rendering = true;
     for (const n of bar.querySelectorAll(":scope > [data-overflow]")) delete n.dataset.overflow;
-    more?.remove();
+    // Measured without More tools, which keeps its place: a button that comes and goes restyles the page.
+    if (more) more.dataset.overflow = "";
     if (bar.getClientRects().length && bar.scrollWidth > bar.clientWidth + 1) {
       more ||= overflowButton();
-      bar.append(more);
+      delete more.dataset.overflow;
+      if (bar.lastChild !== more) bar.append(more);
       const items = [...bar.children].filter(n => n !== more && n.getClientRects().length);
       while (items.length && bar.scrollWidth > bar.clientWidth + 1) items.pop().dataset.overflow = "";
       while (items.length && isDivider(items.at(-1))) items.pop().dataset.overflow = "";
       bar.scrollLeft = 0;
-    }
+    } else more?.remove();
     watcher?.takeRecords();
     rendering = false;
     // A flyout whose button left the bar (parked, moved into More tools, More tools gone) closes.

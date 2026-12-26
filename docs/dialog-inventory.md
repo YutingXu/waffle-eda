@@ -54,7 +54,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/drc/constraints-view.js | tool | 1 | Constraint manager |
 | app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
-| app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
+| app/packages/panelize/panel-ui.js | tool | 1 | Panelize |
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
 | app/packages/pcb-editing/component-classes-ui.js | tool | 1 | Component classes |
 | app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |

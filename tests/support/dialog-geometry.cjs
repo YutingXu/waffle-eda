@@ -740,9 +740,10 @@ async function viewportGeometry(scope) {
   });
 }
 
-// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py), and one between it
-// and the 1024 px that the walks use: a layout made for the smallest window must also hold just above it.
-const MINIMUM_WINDOW = {width:770, height:500}, SMALL_WINDOWS = [MINIMUM_WINDOW, {width:850, height:600}];
+// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py), a common laptop's
+// 1024 px, where both side bars are open beside the surface, and one between them: a layout made for the smallest window
+// must also hold above it. (At 1024 px a table or a strip of tabs may end a few px past its box: at some width each does.)
+const MINIMUM_WINDOW = {width:770, height:500}, SMALL_WINDOWS = [MINIMUM_WINDOW, {width:850, height:600}, {width:1024, height:720}];
 
 // Whether a surface can be used in the room it has:
 // - every control lies inside each box that clips it, or inside one that scrolls to it, and inside the window;
@@ -837,28 +838,45 @@ async function fit(page, session, scope) {
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
+// Gives the window another size, and waits until the page has heard of it and placed its surfaces again: Playwright returns
+// before the resize event, and what is sized by an observer follows it a frame later.
+async function resizeWindow(page, size) {
+  const now = page.viewportSize();
+  if (now.width === size.width && now.height === size.height) return;
+  await page.evaluate(() => { globalThis.windowResized = new Promise(resolve => addEventListener("resize", resolve, {once:true})); });
+  await page.setViewportSize(size);
+  await page.evaluate(() => globalThis.windowResized);
+  await settle(page);
+  await settle(page);
+}
+
 // Both walks measure every surface in the small windows as well, after opening it in their own, so a surface that
-// keeps the size or the place it had there fails too. A popover or menu belongs to the control it opened from and is
-// measured where it opened: open it in the smallest window (inMinimumWindow) to have it measured there.
+// keeps the size or the place it had there fails too. That holds for popovers and menus as well: they are placed again
+// with the window (WaffleLayer.placed), and stand where they opened once it has its size back, wherever the pointer
+// went. One that closes with a resize (an option list) is measured where it opened.
 async function fitMinimum(page, session, scope) {
   const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW, result = [];
   // A dialog or tool (not a panel's content, which its dock scrolls) also lies inside the window itself.
   const own = await scope.evaluate(node => node.hasAttribute("data-geometry-surface"));
   const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope)].map(metric => ({...metric, smallest:true}));
   if (size.width < width) return [];
-  if (size.width === width && size.height === height ||
-    await scope.evaluate(node => !!node.closest(".ui-popover,.work-menu,.clip-picker,[popover]"))) return measure();
+  if (size.width === width && size.height === height) return measure();
+  const place = () => scope.evaluate(node => { const {left, top} = node.getBoundingClientRect(); return node.matches("[data-placed]") ? {left, top} : {}; });
+  const opened = await place();
   try {
     for (const small of SMALL_WINDOWS) {
-      await page.setViewportSize(small);
-      await settle(page);
-      if (await scope.isVisible()) result.push(...(await measure()).map(metric => ({...metric, window:small.width})));
+      await resizeWindow(page, small);
+      if (await scope.isVisible()) result.push(...(await measure()).filter(metric => small.width < 1024 || metric.kind !== "scrolls sideways by a sliver")
+        .map(metric => ({...metric, window:small.width})));
     }
-    return result;
+    // The hand on the window's corner.
+    if ("left" in opened) await page.mouse.move(MINIMUM_WINDOW.width - 2, MINIMUM_WINDOW.height - 2);
   } finally {
-    await page.setViewportSize(size);
-    await settle(page);
+    await resizeWindow(page, size);
   }
+  if (await scope.isVisible()) for (const [edge, actual] of Object.entries(await place()))
+    result.push({kind:"surface not back in its place", label:await scope.getAttribute("class"), edge, actual, expected:opened[edge], tolerance:1});
+  return result;
 }
 
 // A walk's fixture once more, opened in the smallest window.
@@ -929,4 +947,4 @@ module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldText
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
   sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
-  fitMinimum, inMinimumWindow};
+  fitMinimum, inMinimumWindow, resizeWindow};

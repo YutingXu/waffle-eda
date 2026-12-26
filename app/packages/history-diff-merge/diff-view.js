@@ -1500,12 +1500,16 @@ globalThis.WaffleDiffView = (() => {
     const K = kit;
     const anchor = kind === "matches" ? S.matchBtn : kind === "drc" ? S.drcBtn : kind === "warnings" ? S.warnBtn : S.routeBtn;
     const show = (title, body, table) => {
-      const switching = !S.pop.hidden, r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
+      const switching = !S.pop.hidden;
       const pop = K.popover({title, body, table, onClose: hidePop});
       pop.classList.add("dv-pop"); pop.dataset.kind = kind; pop.hidden = true;
-      pop.style.left = Math.round(Math.max(8, r.left - rr.left)) + "px"; pop.style.top = Math.round(r.bottom - rr.top + 4) + "px";
       S.pop.replaceWith(pop); S.pop = pop; S.popAnchor = anchor;
       setPop(true, switching);
+      G.WaffleLayer.placed(pop, () => {
+        const r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
+        pop.style.left = Math.round(Math.max(8, r.left - rr.left)) + "px"; pop.style.top = Math.round(r.bottom - rr.top + 4) + "px";
+        fitPop();
+      });
       (pop.querySelector(":scope > :not(.ui-popover-head) button") || pop.querySelector("button")).focus();
     };
     const cell = (text, cls) => el("td", text, cls);
@@ -1673,10 +1677,9 @@ globalThis.WaffleDiffView = (() => {
     const surface = G.WaffleSurfaceMotion;
     if (surface) surface.popover(S.pop, open, {instant});
     else S.pop.hidden = !open;
-    if (open) fitPop();
   }
-  // Keep the placed popover inside the window (the shared menu fit). Its left comes fresh from the anchor.
-  function fitPop() { delete S.pop.dataset.fitX; G.WaffleWorkbench?.fitMenu?.(S.pop); }
+  // Keep the placed popover inside the window (the shared menu fit).
+  function fitPop() { G.WaffleWorkbench?.fitMenu?.(S.pop); }
   function hidePop() {
     setPop(false);
     S.popAnchor?.focus({preventScroll: true});

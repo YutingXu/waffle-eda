@@ -506,7 +506,7 @@ globalThis.WaffleInsightsUI = (() => {
     cardFor = ins; pinned = pin; cardCanvas = pane?.canvas || host.canvas?.(); cardPane = pane || null;
     fillCard(ins);
     card.hidden = false;
-    place(ins, pane);
+    globalThis.WaffleLayer.placed(card, () => place(cardFor, cardPane));
     globalThis.WaffleSurfaceMotion?.popover(card, true);
     if (focus) (card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
     host.invalidate?.();
@@ -565,8 +565,8 @@ globalThis.WaffleInsightsUI = (() => {
     const b = c.getBoundingClientRect(), view = p?.view || host.view?.(), s = view ? view.worldToScreen(ins.at) : [b.width / 2, b.height / 2];
     const x = b.left + s[0], y = b.top + s[1], r = card.getBoundingClientRect(), W = innerWidth, H = innerHeight;
     let left = x + 14, top = y + 12;
-    if (left + r.width > W - 8) left = Math.max(8, x - 14 - r.width);
-    if (top + r.height > H - 8) top = Math.max(8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), y - 12 - r.height); // below the title bar
+    if (left + r.width > W - 8) left = Math.max(8, Math.min(x - 14, W - 8) - r.width);
+    if (top + r.height > H - 8) top = Math.max(8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(y - 12, H - 8) - r.height); // below the title bar
     card.style.left = Math.round(left) + "px"; card.style.top = Math.round(top) + "px";
   }
   let hideLater = null;

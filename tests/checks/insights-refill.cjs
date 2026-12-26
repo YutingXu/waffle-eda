@@ -19,6 +19,7 @@ const body = element("body");
 const page = {...element("document"), body, getElementById: () => null, querySelector: () => null, documentElement: element("html"), activeElement: null, createElement: tag => element(tag), querySelectorAll: () => []};
 globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
 globalThis.innerWidth = globalThis.innerHeight = 800;
+globalThis.WaffleLayer = {placed: (node, put) => put()};
 const sheet = {kind: "schematic", id: "s", name: "Sheet", items: [{kind: "text", id: "a", text: "A", x: 0, y: 0}]};
 const board = {kind: "pcb", id: "b", name: "Board", items: [{kind: "track", id: "t", layer: "Top", net: "A", width: 1, points: [[0, 0], [5, 0]]}], pcbDrawing: {annotations: {}, pours: [], pourSignatures: {}}};
 const project = {format: "atrium", name: "Refill", library: [], documents: [sheet, board]};

@@ -147,7 +147,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     prepend(...n) { this.children.unshift(...n); }
     replaceChildren(...n) { this.children = []; this.append(...n); }
     querySelector() { return null; } querySelectorAll() { return []; }
-    addEventListener() {} removeEventListener() {} focus() {} scrollIntoView() {} remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
+    addEventListener() {} removeEventListener() {} focus() {} scrollIntoView() {} checkVisibility() { return !this.hidden; } remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
     add(o) { this.children.push(o); }
     getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600}; }
   }

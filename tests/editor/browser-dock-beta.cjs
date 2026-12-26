@@ -15,6 +15,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {resizeWindow} = require("../support/dialog-geometry.cjs");
 const {pathToFileURL} = require("node:url");
 
 async function dockBeta(browser) {
@@ -116,6 +117,13 @@ async function dockBeta(browser) {
       return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
     });
     assert.equal(exportFits, true, "the wide Messages Export menu fits inside the viewport");
+    // A window made smaller hides its button behind ⋯, and the menu with it; both come back together.
+    const exportAt = () => page.locator(".msg-export-items").evaluate(menu => { const r = menu.getBoundingClientRect(); return [r.left, r.top].map(Math.round); });
+    const exportOpened = await exportAt();
+    const size = page.viewportSize();
+    await resizeWindow(page, {width: 770, height: 500});
+    await resizeWindow(page, size);
+    assert.deepEqual(await exportAt(), exportOpened, "the Export menu comes back beside its button");
     await exportSummary.click();
     // Columns: drag a divider, double-click to fit, hide and show from the header's context menu; kept per user.
     const widths = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll(".msg-grid thead th")].map(t => [t.className.replace("msg-col-", ""), Math.round(t.getBoundingClientRect().width)])));
@@ -537,7 +545,8 @@ async function dockEdges(browser) {
         for (let i = 1; i <= 8; i++) {await page.mouse.move(x + dx * i / 8, y + dy * i / 8); await page.waitForTimeout(20);}
         const styled = JSON.parse((await browser.stopTracing()).toString()).traceEvents.filter(e => e.name === "UpdateLayoutTree").map(e => e.args.elementCount || 0);
         await page.mouse.up();
-        assert.ok(styled.length >= 4 && Math.max(...styled) <= 100, "a step of the " + edge + " edge restyles the page: " + styled.join(" "));
+        // (One step may bring the active bar's More tools button.)
+        assert.ok(styled.length >= 4 && styled.filter(n => n > 100).length <= 1, "a step of the " + edge + " edge restyles the page: " + styled.join(" "));
         assert.equal((await sizes())[index], before + 40, "the " + edge + " edge follows the pointer");
       }
       const saved = await sizes();
