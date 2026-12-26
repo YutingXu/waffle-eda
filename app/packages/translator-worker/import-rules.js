@@ -95,7 +95,7 @@ globalThis.WaffleImportRules = (() => {
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
       (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") + unfilled(done));
-    return row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
+    return row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + plural(x.types, "rule type") + " replaced)" +
       (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : "."));
   }
   async function review(host, x, project) {
@@ -213,7 +213,7 @@ globalThis.WaffleImportRules = (() => {
     }
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     const rows = [
-      ...row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
+      ...row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + plural(x.types, "rule type") + " replaced)" +
         (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
       ...row(host, project, failed, "Error", x => "Source rules could not be opened: " + (x.error?.message || "unknown error"))
     ];
