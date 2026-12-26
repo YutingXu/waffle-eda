@@ -8,6 +8,7 @@
 //   order      shuffling the items changes no signature and no stored byte of a full repour
 //   version 4  a board saved with version 4 opens current; an edit stales its pour; a refill
 //              writes version 5; a pour whose saved signature no longer holds reads stale
+//   edge rule  so does copper of version 4 that lies nearer to the edge than its rule allows
 //   cutout     copper filled before a board cutout beside a pour was kept clear reads stale, in either
 //              version; with the cutout out of reach it stays current
 //   record     the words fastHasher.record keeps for a value (rowTerms), mixed later, are value() of it
@@ -73,6 +74,23 @@ test("version 4: an old board opens current, an edit stales its pour, a refill w
   assert.ok(Object.values(saved.pcbDrawing.pourSignatures).every(v => v.startsWith("5:")), "every stored signature is version 5");
   assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 5");
   assert.ok(!P.stale(saved, null).includes("supply"), "the refilled pour is current");
+});
+
+// Fills once kept a pour's own Board edge distance, also where the Board Outline Clearance rule asks for more. The
+// signatures below are those such a fill was saved with, as version 4, under a rule it keeps and under one it does not.
+test("version 4: a pour nearer to the edge than its Board Outline Clearance rule allows reads stale", () => {
+  const saved = (gap, signature) => {
+    const doc = Waffle.sheet("pcb", "Edge");
+    doc.outline = box(0, 0, 60, 40);
+    doc.items = [P.make(box(1, 1, 20, 39), {id: "pour", net: "GND", removeDeadCopper: false})];
+    P.apply(doc, null, {reuse: false});
+    const rules = {...WaffleRules.create(), list: [{type: "boardOutlineClearance", id: "edge", name: "Edge", enabled: true, priority: 1, gap, scope: {languageVersion: 1, source: "object"}}]};
+    doc.pcbDrawing.pourSignatures = {pour: signature}; doc.pcbDrawing.pourSignatureVersion = 4;
+    doc.items[0].copperBasis.inputs = signature;
+    return P.stale(doc, null, {rules});
+  };
+  assert.deepEqual(saved(.5, "4:2b5f5923b9249e75"), []);
+  assert.deepEqual(saved(2, "4:2adf5923bae49e75"), ["pour"]);
 });
 
 // Fills once took the Board edge distance from a board cutout only where the cutout met the pour's box. The

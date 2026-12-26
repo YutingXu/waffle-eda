@@ -335,6 +335,22 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   assert.ok(Math.abs(fill(make([edge(.5)], {layer: "Inner 1", boardClearance: .2, powerPlane: {sourceLayer: "PLANE1"}})).d.pcbDrawing.pours[0].bounds[0] - .2) < .01, "a plane's pullback stands");
 });
 
+test("Repour All fills by the Board Outline Clearance rule that holds now, also where a part came near and went again", () => {
+  const near = {languageVersion: 1, source: "polygon near U1 within 3 mm"};
+  const b = board([{id: "u1", kind: "part", def: "std-r", ref: "U1", value: "", x: -20, y: 15, angle: 0, layer: "Bottom", pinNets: {}}, pour("p", "GND", [.1, .1, 39.9, 29.9])], [], [["boardOutlineClearance", {gap: 2, scope: near}]], {defs: [structuredClone(WaffleParts.catalogue.find(d => d.id === "std-r"))]});
+  U.reset(); U.mark(b.p); U.record(b.p);
+  const left = [];
+  for (const x of [-20, -1.5, -20, -1.5]) {
+    b.d.items[0].x = x; U.touch(b.p); U.record(b.p);
+    const kept = PP.repourAll(b.d, b.defs, {project: b.p}), whole = PP.repourAll(b.d, b.defs, {project: b.p, reuse: false});
+    assert.deepEqual([kept.failed, whole.failed], [[], []]);
+    assert.deepEqual(kept.regions.map(r => r.data), whole.regions.map(r => r.data), "U1 at " + x);
+    left.push(+whole.regions[0].bounds[0].toFixed(2)); PP.apply(b.d, b.defs, {project: b.p});
+  }
+  assert.equal(left[0], left[2]); assert.deepEqual([left[1], left[3]], [2, 2]); assert.ok(left[0] < 1);
+  U.reset();
+});
+
 test("of equally close places the one of the least x, then y, is reported, whatever the lists, an outline's first corner and the other rules", () => {
   const turn = (ring, n) => ring.slice(n).concat(ring.slice(0, n));
   // Two teeth end at one distance from the copper below them, the first at x 4 to 5.
