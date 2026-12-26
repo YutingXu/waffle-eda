@@ -129,6 +129,30 @@ function cylinderModel(r=2,h=5){
     assert.deepEqual(shown(f=>{const part=f.shape([f.cube()]),[a,b]=f.mapped(part,[0,0,0],[5,0,0]);styled(f,style(f,rgb(f,0,0,1)),a);styled(f,style(f,named(f,"yellow")),b);f.shape([a,b]);}),[[0,0,1],[1,1,0]]);
     assert.deepEqual(shown(f=>{const c=f.cube(),s=styled(f,style(f,rgb(f,1,0,0)),c);f.add(`OVER_RIDING_STYLED_ITEM('',(${style(f,rgb(f,0,1,0))}),${c},${s})`);f.shape([c]);}),[[0,1,0]]);
   }
+  // The box of a curved face is its surface's, not its boundary's.
+  {
+    const box=f=>SI.tessellate(f.text()).bbox,close=(got,want,name)=>got.forEach((v,i)=>assert.ok(Math.abs(v-want[i])<.03,name+": "+got+" != "+want));
+    // A dome of r=2 on a circle, and the same circle run backwards: the rest of a sphere, below it, does not reach 2.
+    for(const [edges,bounds] of [[["#e"],[-2,-2,0,2,2,2]],[["-#e"],[-2,-2,-2,2,2,0]]]){
+      const f=new StepModel(),v=f.vertex([2,0,0]),e=f.edge(v,v,f.circle(2));
+      f.shape([f.sheet([f.face(f.add(`SPHERICAL_SURFACE('',${f.axes()},2.)`),[f.loop(edges.map(x=>x.replace("#e",e)))])])]);
+      close(box(f),bounds,"dome");
+    }
+    // Half a torus standing on its ends, with its seam: the top is at R+r.
+    {
+      const f=new StepModel(),ends=[-4,4].map(x=>f.vertex([x,0,0])),ring=[-3,3].map((x,i)=>f.edge(ends[i],ends[i],f.circle(1,[x,0,0],[0,0,1],[Math.sign(x),0,0])));
+      const seam=f.edge(ends[0],ends[1],f.circle(4,[0,0,0],[0,1,0],[-1,0,0]));
+      f.shape([f.sheet([f.face(f.add(`TOROIDAL_SURFACE('',${f.axes([0,0,0],[0,1,0],[1,0,0])},3.,1.)`),[f.loop([ring[0],seam,"-"+ring[1],"-"+seam])])])]);
+      assert.ok(Math.abs(box(f)[5]-4)<.03,"torus top "+box(f));
+    }
+    // A bent patch: control points reach z=2, the surface z=1; a trim that leaves its middle out does not reach it.
+    for(const x of [4,.4]){
+      const f=new StepModel(),net=[[0,0],[2,2],[4,0]].map(([x,z])=>`(${[0,3].map(y=>f.point([x,y,z]))})`),z=x=>x-x*x/4;
+      const s=f.add(`B_SPLINE_SURFACE_WITH_KNOTS('',2,1,(${net}),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.)`);
+      f.shape([f.sheet([f.face(s,[f.polygon([[0,0,0],[x,0,z(x)],[x,3,z(x)],[0,3,0]])])])]);
+      assert.ok(Math.abs(box(f)[5]-(x===4?1:z(x)))<.05,"patch to "+x+": "+box(f));
+    }
+  }
   // Shapes in shapes in shapes, and styles that share styles: a few kB that stand for billions of steps.
   {
     const nest=new StepModel();let shape=nest.shape([nest.axes()]);

@@ -20,6 +20,8 @@
 //   units    millimetre, metre, inch
 // Approximated: faces on any other surface (B-spline, cone, sphere, torus, revolution ...) are
 // drawn as their boundary polygon, triangulated on its best-fit plane; the result counts them.
+// Where a sphere, torus, cone or B-spline surface goes past its boundary along an axis, the triangles
+// go through its furthest point there, so the bounding box is that of the surface. A whole one is drawn as it is.
 // When nothing can be tessellated the caller falls back to the model's bounding box.
 //
 //   WaffleSTEPImport.LIMITS
@@ -344,9 +346,10 @@ globalThis.WaffleSTEPImport = (() => {
       }
       function digits(end = n) {
         const s = i;
-        while (i < end && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57) i++;
+        let v = 0;
+        for (let c; i < end && (c = text.charCodeAt(i)) >= 48 && c <= 57; i++) v = 10 * v + c - 48;
         if (writer && i === s) throw Error("Bad reference near offset " + i);
-        return +text.slice(s, i);
+        return i - s > 15 ? +text.slice(s, i) : v;
       }
       function value(depth) {
         ws();
@@ -376,7 +379,7 @@ globalThis.WaffleSTEPImport = (() => {
             i += number[0].length; return +number[0];
           }
           const s = i++;
-          while (i < n && /[0-9.eE+-]/.test(text[i])) i++;
+          for (; i < n; i++) { const c = text.charCodeAt(i); if (!(c >= 48 && c <= 57 || c === 46 || c === 45 || c === 69 || c === 43 || c === 101)) break; } // 0-9 . - E + e
           const number = +text.slice(s, i);
           if (!Number.isFinite(number)) throw Error("Bad number");
           return number;
@@ -666,12 +669,11 @@ globalThis.WaffleSTEPImport = (() => {
           const w = args(c, "RATIONAL_B_SPLINE_CURVE")?.[0];
           const P = ctrl.map(point);
           if (P.some(p => !p) || !(deg >= 1) || deg > 12 || !Array.isArray(mults) || !Array.isArray(knots0)) return [a, b];
-          const U = [];
-          for (let i = 0; i < knots0.length; i++) for (let m = 0; m < Math.min(64, +mults[i] || 0); m++) U.push(+knots0[i]);
+          const U = knotVector(knots0, mults);
           if (U.length !== P.length + deg + 1 || P.length > 4096) return [a, b];
           const W = Array.isArray(w) && w.length === P.length ? w.map(Number) : null;
-          const u0 = U[deg], u1 = U[U.length - deg - 1], N = Math.min(L.curvePoints, Math.max(8, (P.length - deg) * 6)), out = [];
-          for (let s = 0; s <= N; s++) out.push(deBoor(deg, U, P, W, u0 + (u1 - u0) * s / N));
+          const u0 = U[deg], u1 = U[U.length - deg - 1], N = Math.min(L.curvePoints, Math.max(8, (P.length - deg) * Math.max(6, 2 * deg))), out = [];
+          for (let s = 0; s <= N; s++) out.push(deBoor(deg, U, P, W, u0 + (u1 - u0) * s / N).slice(0, 3));
           return slice(out, a, b, same);
         }
         return [a, b];
@@ -685,7 +687,12 @@ globalThis.WaffleSTEPImport = (() => {
           for (let c = 0; c < 4; c++) d[j][c] = (1 - al) * d[j - 1][c] + al * d[j][c];
         }
         const h = d[p][3] || 1;
-        return [d[p][0] / h, d[p][1] / h, d[p][2] / h];
+        return [d[p][0] / h, d[p][1] / h, d[p][2] / h, h];
+      }
+      function knotVector(knots, mults) {
+        const U = [];
+        for (let i = 0; i < knots.length; i++) for (let m = 0; m < Math.min(64, +mults[i] || 0); m++) U.push(+knots[i]);
+        return U;
       }
       // The run of sampled points between the vertices nearest a and b.
       function slice(S, a, b, same) {
@@ -779,16 +786,154 @@ globalThis.WaffleSTEPImport = (() => {
         if (stats.triangles > L.triangles) throw new Limit("The STEP model needs more than " + L.triangles + " triangles.");
       }
       function newell(R) { let n = [0, 0, 0]; for (let i = 0; i < R.length; i++) { const a = R[i], b = R[(i + 1) % R.length]; n = add(n, [(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])]); } return n; }
-      function planar(loops, o, x, y, z, M, g) {
+      // reach: for a curved face, points of its surface the triangles have to go through, each {p, n}.
+      function planar(loops, o, x, y, z, M, g, reach = null) {
         const flat = [], rings = [];
         for (const l of loops) { const ring = []; for (const p of l) { const d = sub(p, o); ring.push([dot(d, x), dot(d, y), flat.length]); flat.push(p); } if (ring.length >= 3) rings.push(ring); }
         if (!rings.length) return false;
         rings.sort((a, b) => Math.abs(area2(b)) - Math.abs(area2(a)));
-        const T = triangulateFace(rings);
+        const T = [...triangulateFace(rings)], wn = norm(xd(M, z)), N = flat.map(() => wn);
+        // A curved face can have a boundary with no area on any plane (a bent tube): a fan over each loop.
+        if (!T.length && reach) { let i = 0; for (const l of loops) { for (let k = 1; k + 1 < l.length; k++) T.push(i, i + k, i + k + 1); i += l.length; } }
+        for (const {p, n} of reach || []) {
+          const id = flat.length, d = sub(p, o), q = [dot(d, x), dot(d, y)];
+          flat.push(p); N.push(norm(xd(M, n)));
+          // The nearest triangle, one under the point before any other, becomes three.
+          let at = 0, best = Infinity;
+          for (let t = 0; t < T.length; t += 3) {
+            const [a, b, c] = [0, 1, 2].map(k => flat[T[t + k]]), [A, B, C] = [a, b, c].map(v => { const w = sub(v, o); return [dot(w, x) - q[0], dot(w, y) - q[1]]; });
+            const under = [[A, B], [B, C], [C, A]].every(([u, v]) => u[0] * v[1] - u[1] * v[0] >= 0);
+            const far = Math.hypot(...sub(p, [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3))) + (under ? 0 : 1e9);
+            if (far < best) { best = far; at = t; }
+          }
+          const [a, b, c] = T.splice(at, 3); T.push(a, b, id, b, c, id, c, a, id);
+        }
         if (!T.length) return false;
-        const wn = norm(xd(M, z));
-        emit(g, flat.map(p => xp(M, p)), flat.map(() => wn), T);
+        emit(g, flat.map(p => xp(M, p)), N, T);
         return true;
+      }
+      // What the bounds of a trimmed face need of its curved surface, by kind: the normal at a point on it; the points where it can reach
+      // furthest in a direction, furthest first; whether the bounds go round one of them, where it can tell; and a grid over all of it, for a face drawn whole. Null for a surface whose
+      // faces reach no further than their boundary, or that is not read.
+      function surface(surf, loops) {
+        let s;
+        const around = (F, p) => { const d = sub(p, F.o); return add(d, F.z, -dot(d, F.z)); };
+        if ((s = args(surf, "SPHERICAL_SURFACE")) && s[2] > 0) {
+          const F = frame(s[1]), r = s[2] * scale;
+          return {normal: p => norm(sub(p, F.o)), tops: d => [{p: add(F.o, d, r), n: d}]};
+        }
+        if ((s = args(surf, "TOROIDAL_SURFACE")) && s[3] > 0 && s[2] > s[3]) {
+          const F = frame(s[1]), R = s[2] * scale, r = s[3] * scale;
+          // In the direction of its axis a torus is highest on a whole circle: a boundary that crosses it is as high, so one point stands for all.
+          const spoke = d => { const e = add(d, F.z, -dot(d, F.z)); return Math.hypot(...e) > 1e-6 ? norm(e) : F.x; };
+          return {normal: p => norm(sub(p, add(F.o, norm(around(F, p)), R))), tops: d => [{p: add(add(F.o, spoke(d), R), d, r), n: d}],
+            grid: () => {
+              const steps = q => Math.max(8, Math.min(64, Math.ceil(TAU / (2 * Math.acos(Math.max(-1, 1 - tol / q)))))), nu = steps(R + r), nv = steps(r), out = [];
+              for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+                const u = TAU * (i % nu) / nu, v = TAU * (j % nv) / nv, e = add(add([0, 0, 0], F.x, Math.cos(u)), F.y, Math.sin(u)), n = add(add([0, 0, 0], e, Math.cos(v)), F.z, Math.sin(v));
+                out.push({p: add(add(F.o, e, R), n, r), n});
+              }
+              return {out, nu, nv};
+            }};
+        }
+        if ((s = args(surf, "CONICAL_SURFACE"))) {
+          // The slope from the boundary, which needs no unit of angle.
+          const F = frame(s[1]), r = (+s[2] || 0) * scale, height = p => dot(sub(p, F.o), F.z);
+          const far = loops.flat().reduce((a, p) => Math.abs(height(p)) > Math.abs(height(a)) ? p : a, loops[0][0]), slope = (Math.hypot(...around(F, far)) - r) / height(far);
+          if (!Number.isFinite(slope) || Math.abs(slope) < 1e-6) return null;
+          const apex = {p: add(F.o, F.z, -r / slope), n: F.z.map(v => -v * Math.sign(slope))};
+          return {normal: p => norm(add(norm(around(F, p)), F.z, -slope)), tops: () => [apex]};
+        }
+        const k = args(surf, "B_SPLINE_SURFACE_WITH_KNOTS"), b = args(surf, "B_SPLINE_SURFACE");
+        if (!k) return null;
+        const [du, dv, net] = b || k.slice(1), [mu, mv, ku, kv] = b ? k : k.slice(8), w = args(surf, "RATIONAL_B_SPLINE_SURFACE")?.[0];
+        if (![net, mu, mv, ku, kv].every(Array.isArray) || !net.every(Array.isArray) || ![du, dv].every(d => d >= 1 && d <= 12)) return null;
+        const C = net.map(row => row.map(point)), U = knotVector(ku, mu), V = knotVector(kv, mv), cols = C[0].length;
+        if (U.length !== C.length + du + 1 || V.length !== cols + dv + 1 || C.some(row => row.length !== cols || row.some(p => !p))) return null;
+        let made = null;
+        const grid = () => {
+          if (made) return made;
+          const steps = (X, d) => Math.max(6, Math.min(32, 2 * d * (new Set(X).size - 1))), nu = steps(U, du), nv = steps(V, dv), out = [];
+          visit((nu + 1) * (cols + nv + 1));
+          const along = (X, d, t) => X[d] + (X[X.length - d - 1] - X[d]) * t;
+          for (let i = 0; i <= nu; i++) {
+            const row = C[0].map((_, j) => deBoor(du, U, C.map(c => c[j]), w ? w.map(c => c[j]) : null, along(U, du, i / nu))), W = row.map(q => q[3]);
+            for (let j = 0; j <= nv; j++) out.push({p: deBoor(dv, V, row, W, along(V, dv, j / nv)).slice(0, 3)});
+          }
+          const at = (i, j) => out[Math.max(0, Math.min(nu, i)) * (nv + 1) + Math.max(0, Math.min(nv, j))].p;
+          for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) out[i * (nv + 1) + j].n = norm(cross(sub(at(i + 1, j), at(i - 1, j)), sub(at(i, j + 1), at(i, j - 1))));
+          // The length across the middle, and whether the surface closes on itself there.
+          const span = (n, f) => { let l = 0; for (let i = 0; i < n; i++) l += Math.hypot(...sub(f(i + 1), f(i))); return {l, closed: Math.hypot(...sub(f(n), f(0))) < tol}; };
+          const spans = [span(nu, i => at(i, nv >> 1)), span(nv, j => at(nu >> 1, j))];
+          out.forEach((q, i) => { q.at = [spans[0].l * Math.floor(i / (nv + 1)) / nu, spans[1].l * (i % (nv + 1)) / nv]; });
+          return made = {out, nu, nv, spans, flat: Float64Array.from(out.flatMap(q => q.p))};
+        };
+        const hull = C.flat();
+        // A point's place on the surface: between the nearest sample and its neighbours on the side of the point.
+        const place = p => {
+          const {out, nu, nv, spans, flat} = grid(), [px, py, pz] = p;
+          let best = Infinity, at = 0;
+          for (let i = 0; i < flat.length; i += 3) { const x = flat[i] - px, y = flat[i + 1] - py, z = flat[i + 2] - pz, d = x * x + y * y + z * z; if (d < best) { best = d; at = i / 3; } }
+          const i = Math.floor(at / (nv + 1)), j = at % (nv + 1), d = sub(p, out[at].p);
+          const side = (n, i, step) => [1, -1].filter(k => i + k >= 0 && i + k <= n).map(k => ({k, e: sub(out[at + k * step].p, out[at].p)})).reduce((a, b) => dot(b.e, d) > dot(a.e, d) ? b : a);
+          const u = side(nu, i, nv + 1), v = side(nv, j, 1), A = dot(u.e, u.e), B = dot(u.e, v.e), D = dot(v.e, v.e), E = dot(d, u.e), F = dot(d, v.e), det = A * D - B * B, part = x => det > 1e-18 ? Math.max(0, Math.min(1, x / det)) : 0;
+          return [spans[0].l * (i + u.k * part(E * D - F * B)) / nu, spans[1].l * (j + v.k * part(F * A - E * B)) / nv];
+        };
+        let rings = null;
+        // Whether the boundary goes round a sample: crossings of a line on the surface, along the direction it does not close in.
+        const contains = ({at: q}) => {
+          const {spans} = grid(), x = spans[1].closed ? 1 : 0, y = 1 - x, turn = spans[x].closed ? spans[x].l : 0, near = (v, to) => turn ? v + turn * Math.round((to - v) / turn) : v;
+          if (spans[y].closed) return false;
+          rings ||= loops.map(l => l.map(place));
+          let odd = false;
+          for (const r of rings) for (let i = 0; i < r.length; i++) {
+            const a = r[i], b = r[(i + 1) % r.length], x0 = near(a[x] - q[x], 0), x1 = near(b[x] - q[x], x0);
+            if (x0 > 0 !== x1 > 0 && a[y] + (b[y] - a[y]) * x0 / (x0 - x1) > q[y]) odd = !odd;
+          }
+          return odd;
+        };
+        return {grid, contains, tops: (d, above) => hull.some(p => dot(p, d) > above) ? grid().out.filter(q => dot(q.p, d) > above).sort((a, b) => dot(b.p, d) - dot(a.p, d)) : []};
+      }
+      // Where a trimmed face goes past its boundary along the axes of the part: the points of its surface that are furthest out, {p, n}.
+      function reaching(S, loops, same, M) {
+        const out = [];
+        let edges = null;
+        for (let k = 0; k < 6; k++) {
+          const d = [0, 1, 2].map(i => M[4 * (k >> 1) + i] * (k & 1 ? -1 : 1));
+          let above = -Infinity;
+          for (const l of loops) for (const p of l) above = Math.max(above, dot(p, d));
+          const list = S.tops(d, above += tol).filter(q => dot(q.p, d) > above), every = Math.ceil(list.length / 64);
+          if (list.length && !S.contains) edges ||= inward();
+          const top = list.find((q, i) => i % every === 0 && (S.contains ? S.contains(q) : inside(q.p, edges)));
+          if (top && !out.some(q => Math.hypot(...sub(q.p, top.p)) < tol)) out.push(top);
+        }
+        return out;
+        // The boundary's edges, each with the direction into the face: to its left, seen against the normal. A seam, run
+        // both ways, bounds nothing; it lies in the face, which tells when a file runs its bounds the wrong way round.
+        function inward() {
+          const key = p => p.map(v => v.toFixed(6)).join(), runs = new Map(), seam = [], middle = (a, b) => [0, 1, 2].map(i => (a[i] + b[i]) / 2);
+          for (const l of loops) l.forEach((a, i) => {
+            const b = l[(i + 1) % l.length];
+            if (runs.delete(key(b) + ">" + key(a))) seam.push(middle(a, b)); else runs.set(key(a) + ">" + key(b), [a, b]);
+          });
+          const list = [...runs.values()].map(([a, b]) => { const along = norm(sub(b, a)); return {a, b, along, to: norm(cross(S.normal(middle(a, b)), along)).map(v => same ? v : -v)}; });
+          if (list.length && seam.filter(p => inside(p, list)).length * 2 < seam.length) for (const e of list) e.to = e.to.map(v => -v);
+          return list;
+        }
+        // On the inner side of the nearest edge. Nearest to a sharp corner: inside when the corner points into the face.
+        function inside(p, edges) {
+          let best = Infinity, near = [];
+          for (const e of edges) {
+            const ab = sub(e.b, e.a), t = Math.max(0, Math.min(1, dot(sub(p, e.a), ab) / dot(ab, ab))), c = add(e.a, ab, t), d = Math.hypot(...sub(p, c));
+            if (d < best - 1e-9) { best = d; near = []; }
+            if (d < best + 1e-9) near.push({e, c, t});
+          }
+          if (near.length === 2) {
+            const [i, o] = near[0].t === 1 ? near : [near[1], near[0]];
+            if (i.t === 1 && o.t === 0 && dot(i.e.along, o.e.along) < 0.9) return dot(i.e.to, o.e.along) < 0;
+          }
+          return !near.length || near.reduce((sum, {e, c}) => sum + dot(sub(p, c), e.to), 0) > 0;
+        }
       }
       // Whether a bound cuts a face out of its surface. A vertex loop does not, nor a loop that runs every edge both
       // ways: the seam of a whole sphere.
@@ -831,7 +976,13 @@ globalThis.WaffleSTEPImport = (() => {
           emit(g, P, N, T); stats.spherical++; opts.faceResult?.(fr.r, "spherical"); return;
         }
         if (!loops.length) { stats.skipped++; opts.faceResult?.(fr.r, "skipped"); return; }
-        const g = groupFor(colour);
+        const g = groupFor(colour), S = surface(surf, loops);
+        if (S?.grid && !bounds.some(cuts)) {
+          const {out, nu, nv} = S.grid(), T = [];
+          for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = i * (nv + 1) + j, q = p + nv + 1; T.push(...(same ? [p, q, q + 1, p, q + 1, p + 1] : [p, q + 1, q, p, p + 1, q + 1])); }
+          emit(g, out.map(q => xp(M, q.p)), out.map(q => norm(xd(M, same ? q.n : q.n.map(v => -v)))), T);
+          stats.approximated++; opts.faceResult?.(fr.r, "approximated"); return;
+        }
         const record = (drawn, kind, label = kind) => {
           stats[drawn ? kind : "skipped"]++;
           opts.faceResult?.(fr.r, drawn ? label : "skipped");
@@ -846,7 +997,7 @@ globalThis.WaffleSTEPImport = (() => {
         }
         // Facets and unsupported surfaces use the boundary polygon on its best-fit plane.
         const n = norm(newell(loops[0])), x = norm(Math.abs(n[0]) < 0.9 ? cross(n, [1, 0, 0]) : cross(n, [0, 1, 0]));
-        record(planar(loops, loops[0][0], x, cross(n, x), n, M, g), plain ? "faceted" : "approximated");
+        record(planar(loops, loops[0][0], x, cross(n, x), n, M, g, S ? reaching(S, loops, same, M).map(q => same ? q : {p: q.p, n: q.n.map(v => -v)}) : null), plain ? "faceted" : "approximated");
       }
       function cylinder(loops, F, r, same, M, g) {
         // Unwrapped (u = r*theta, v = height) per loop; a loop that winds once is a full circle.
