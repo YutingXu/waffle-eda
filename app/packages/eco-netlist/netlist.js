@@ -432,7 +432,7 @@ globalThis.WaffleNetlist = (() => {
     const name = footprintDef ? footprintDef.footprint.name : String(c.footprint || "").replace(/^.*:/, "");
     const key = up(name) + "\u0000" + [...pins].sort(cmp).join(",");
     if (cache.has(key)) return {def: cache.get(key), how: "generic"};
-    const def = {id: A.id(), name: "Netlist part " + (name || prefixOf(c.ref)) + " (" + pins.size + " pins)", category: "Netlist import", prefix: prefixOf(c.ref),
+    const def = {id: A.id(), name: "Netlist part " + (name || prefixOf(c.ref)) + " (" + pins.size + (pins.size === 1 ? " pin" : " pins") + ")", category: "Netlist import", prefix: prefixOf(c.ref),
       value: c.value || "", symbol: boxSymbol(c.pins.length ? c.pins : [{number: "1"}]), source: "netlist-import"};
     if (name) def.footprintName = name;
     if (footprintDef && !p.library.some(d => d.id === footprintDef.id)) p.library.push(A.clone(footprintDef));
@@ -515,7 +515,7 @@ globalThis.WaffleNetlist = (() => {
       const file = r.files[0];
       if (await host.exportFile(file.name,file.text) === false) return;
       const issues = r.details.diagnostics;
-      host.info("Exported " + components + " components and " + nets + " nets from the " + (r.details.source === "pcb" ? "board" : "schematics") + " to " + file.name +
+      host.info("Exported " + components + (components === 1 ? " component" : " components") + " and " + nets + (nets === 1 ? " net" : " nets") + " from the " + (r.details.source === "pcb" ? "board" : "schematics") + " to " + file.name +
         (issues.length ? " · " + issues.length + " note" + (issues.length === 1 ? "" : "s") + ": " + issues[0] : "") + ".");
       return r;
     } catch (e) { host.info(e.message); }
@@ -544,7 +544,7 @@ globalThis.WaffleNetlist = (() => {
       p.documents.push(...added);
     }, undefined, [{library: defs}, ...added.map(doc => ({doc, items: [], fields: true}))]);
     if (host.project() !== p) return r;
-    host.info("Imported " + summary.components + " components and " + summary.nets + " nets into sheet " + summary.sheet_name +
+    host.info("Imported " + summary.components + (summary.components === 1 ? " component" : " components") + " and " + summary.nets + (summary.nets === 1 ? " net" : " nets") + " into sheet " + summary.sheet_name +
       (summary.issues.length ? " · " + summary.issues[0] : "") + ". Review the change order to add them to the board.");
     const imported = WaffleProjectSession.capture(host, {revision:true});
     await host.selectDocument?.(summary.board_id);

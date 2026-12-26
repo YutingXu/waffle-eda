@@ -351,7 +351,7 @@ globalThis.WaffleECOView = (() => {
     let validate=null,run2=null,footStart=null,footEnd=null;
     const doValidate=()=>{
       try{runValidate();render();
-        say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":"All "+checked.applied+" ticked changes can be executed."));
+        say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":checked.applied===1?"The ticked change can be executed.":"All "+checked.applied+" ticked changes can be executed."));
       }catch(e){say(e.message);}
     };
     let confirmArmed=false;
