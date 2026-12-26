@@ -1214,7 +1214,8 @@ globalThis.WaffleBOMUI = (() => {
           Waffle.editOrThrow(ctx, run, "Update part choices: " + what, touched);
           say("Saved part choices (" + what + ").");
           recollect();
-        } catch (err) { say(err.message || String(err)); }
+          return true;
+        } catch (err) { say(err.message || String(err)); return false; }
       };
       // The head counts the ranked choices; with none, the editor's own sentence says so.
       const pcHost = el("div", null, "bom-pc-host");

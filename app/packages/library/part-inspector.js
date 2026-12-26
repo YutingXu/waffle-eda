@@ -289,6 +289,7 @@ globalThis.WafflePartInspector = (() => {
                 const target = hasPartOverride ? part : primary;
                 if (ctx.edit(() => PC.set(target, next, {syncPrimary: true}), "Update part choices: " + what, hasPartOverride ? [part] : [{library: true}]) === false) return false;
                 ctx.info?.("Updated part choices (" + what + ")");
+                return true;
               } catch (err) { ctx.info?.(err?.message || String(err)); return false; }
             }
           });
