@@ -102,8 +102,8 @@
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/drc/flex-drc.js": {
-   "count": 1,
-   "why": "A coverlay opening made by coverlayOpenings, not a board row."
+   "count": 2,
+   "why": "Coverlay openings made by coverlayOpenings and the fields of a finding, not board rows."
   },
   "packages/drc/more-rules.js": {
    "count": 7,
@@ -206,7 +206,7 @@
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },
   "packages/pcb-pours/polygon-pour.js": {
-   "count": 32,
+   "count": 31,
    "why": "Regions, islands, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
   },
   "packages/pcb-routing/length-tuning.js": {
@@ -226,8 +226,8 @@
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/pcb-stackup/rigid-flex.js": {
-   "count": 4,
-   "why": "hasOwnProperty.call(o, k) is the module's own helper for stack layers; the others copy bend lines and stiffeners of doc.stackup, which are never board rows."
+   "count": 7,
+   "why": "hasOwnProperty.call(o, k) is asked of the settings given for a region; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
    "count": 6,

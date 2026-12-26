@@ -142,7 +142,7 @@ function cylinderModel(r=2,h=5){
     {
       const f=new StepModel(),ends=[-4,4].map(x=>f.vertex([x,0,0])),ring=[-3,3].map((x,i)=>f.edge(ends[i],ends[i],f.circle(1,[x,0,0],[0,0,1],[Math.sign(x),0,0])));
       const seam=f.edge(ends[0],ends[1],f.circle(4,[0,0,0],[0,1,0],[-1,0,0]));
-      f.shape([f.sheet([f.face(f.add(`TOROIDAL_SURFACE('',${f.axes([0,0,0],[0,1,0],[1,0,0])},3.,1.)`),[f.loop([ring[0],seam,"-"+ring[1],"-"+seam])])])]);
+      f.shape([f.sheet([f.face(f.add(`TOROIDAL_SURFACE('',${f.axes([0,0,0],[0,1,0],[1,0,0])},3.,1.)`),[f.loop([ring[0],seam,ring[1],"-"+seam])])])]);
       assert.ok(Math.abs(box(f)[5]-4)<.03,"torus top "+box(f));
     }
     // A bent patch: control points reach z=2, the surface z=1; a trim that leaves its middle out does not reach it.
@@ -159,9 +159,9 @@ function cylinderModel(r=2,h=5){
       const f=new StepModel(),low=f.vertex([2,0,0]),loops=[f.loop([f.edge(low,low,f.circle(2))])];
       const high=f.vertex(top==="slope"?[2,0,7]:[2,0,10]);
       loops.push(f.loop(["-"+f.edge(high,high,top==="slope"?f.add(`ELLIPSE('',${f.axes([0,0,5],[-Math.SQRT1_2,0,Math.SQRT1_2],[Math.SQRT1_2,0,Math.SQRT1_2])},${2*Math.SQRT2},2.)`):f.circle(2,[0,0,10]))]));
-      if(window){
-        const at=(d,z)=>[2*Math.cos(d*Math.PI/180),2*Math.sin(d*Math.PI/180),z],v=[[150,3],[210,3],[210,6],[150,6]].map(([d,z])=>f.vertex(at(d,z)));
-        const lines=[[1,2],[0,3]].map(([a,b])=>f.edge(v[a],v[b],f.line(at(a?210:150,3),at(a?210:150,6)))),arcs=[[0,1,3],[3,2,6]].map(([a,b,z])=>f.edge(v[a],v[b],f.circle(2,[0,0,z])));
+      if(window!==undefined){
+        const at=(d,z)=>[2*Math.cos(d*Math.PI/180),2*Math.sin(d*Math.PI/180),z],v=[[window-30,3],[window+30,3],[window+30,6],[window-30,6]].map(([d,z])=>f.vertex(at(d,z)));
+        const lines=[[1,2],[0,3]].map(([a,b])=>f.edge(v[a],v[b],f.line(at(window+(a?30:-30),3),at(window+(a?30:-30),6)))),arcs=[[0,1,3],[3,2,6]].map(([a,b,z])=>f.edge(v[a],v[b],f.circle(2,[0,0,z])));
         loops.push(f.loop([lines[1],arcs[1],"-"+lines[0],"-"+arcs[0]]));
       }
       f.shape([f.sheet([f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},2.)`),loops)])]);
@@ -169,9 +169,39 @@ function cylinderModel(r=2,h=5){
       let area=0;for(const {positions:P,indices:I} of r.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>P.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]);area+=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0])/2;}
       return {area,top:r.bbox[5]};
     };
-    const slope=wall("slope"),window=wall("flat",true);
+    const slope=wall("slope");
     assert.ok(Math.abs(slope.top-7)<.01&&Math.abs(slope.area-20*Math.PI)<1,"sloping end "+JSON.stringify(slope));
-    assert.ok(Math.abs(window.area-(40*Math.PI-2*Math.PI))<2,"window "+JSON.stringify(window));
+    // Away from the line where the angle starts over, across it, and with a corner on it.
+    for(const middle of [180,0,10,30,-30]){const window=wall("flat",middle);assert.ok(Math.abs(window.area-(40*Math.PI-2*Math.PI))<1,"window at "+middle+" "+JSON.stringify(window));}
+  }
+  // Curved faces that no plane shows: [name, face, area]. Drawn to the tolerance, none of them a flat hull or left out.
+  {
+    const P=Math.PI,area=r=>{let sum=0;for(const {positions:Q,indices:I} of r.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>Q.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]);sum+=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0])/2;}return sum;};
+    const ring=(f,r,...axes)=>{const [o=[0,0,0],,x=[1,0,0]]=axes,v=f.vertex(o.map((c,k)=>c+r*x[k]));return f.edge(v,v,f.circle(r,...axes));};
+    const drawn=make=>{const f=new StepModel();f.shape([f.sheet([make(f)])]);const r=SI.tessellate(f.text());assert.equal(r.stats.skipped,0);return r;};
+    // A tube bent round 200 degrees: two end circles.
+    const tube=f=>{const end=t=>ring(f,1,[5*Math.cos(t),5*Math.sin(t),0],[-Math.sin(t),Math.cos(t),0],[Math.cos(t),Math.sin(t),0]);return f.face(f.add(`TOROIDAL_SURFACE('',${f.axes()},5.,1.)`),[f.loop([end(0)]),f.loop(["-"+end(200*P/180)])]);};
+    near(area(drawn(tube)),2*P*5*200*P/180,1,"bent tube");
+    // A flat wire wound three times round a cylinder: a helix, up the end and back.
+    const coil=f=>{
+      const at=(t,z)=>[3*Math.cos(t),3*Math.sin(t),z],turn=2*P,line=(z,n=36*3)=>f.add(`POLYLINE('',(${Array.from({length:n+1},(_,i)=>f.point(at(turn*3*i/n,z+3*i/n)))}))`);
+      const v=[at(0,0),at(turn*3,3),at(turn*3,3.4),at(0,.4)].map(p=>f.vertex(p)),low=f.edge(v[0],v[1],line(0)),top=f.edge(v[3],v[2],line(.4));
+      return f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},3.)`),[f.loop([low,f.edge(v[1],v[2],f.line(at(0,3),at(0,3.4))),"-"+top,"-"+f.edge(v[0],v[3],f.line(at(0,0),at(0,.4)))])]);
+    };
+    near(area(drawn(coil)),3*2*P*3*.4,.2,"coil");
+    // A cone down to its tip, bounded by the one circle where its radius is given.
+    const cone=drawn(f=>f.face(f.add(`CONICAL_SURFACE('',${f.axes()},3.,${Math.atan(3/4)})`),[f.loop(["-"+ring(f,3)])]));
+    near(cone.bbox[2],-4,1e-3,"the tip of a cone");near(area(cone),P*3*5,1.5,"cone");
+    // A wall of radius 50 with one end cut askew: every chord within the tolerance.
+    const wall=drawn(f=>{const v=f.vertex([50,0,60]),k=Math.hypot(50,10);return f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},50.)`),[f.loop([ring(f,50)]),f.loop(["-"+f.edge(v,v,f.add(`ELLIPSE('',${f.axes([0,0,50],[-10/k,0,50/k],[50/k,0,10/k])},${k},50.)`))])]);});
+    let off=0;for(const {positions:Q,indices:I} of wall.parts)for(let i=0;i<I.length;i+=3)for(let k=0;k<3;k++){const a=3*I[i+k],b=3*I[i+(k+1)%3];off=Math.max(off,50-Math.hypot(Q[a]+Q[b],Q[a+1]+Q[b+1])/2);}
+    assert.ok(off<.025,"chord error "+off);
+    // An arc that the file runs the wrong way round in its loop.
+    const half=drawn(f=>{
+      const v=[[2,0,0],[-2,0,0],[-2,0,3],[2,0,3]].map(p=>f.vertex(p)),low=f.edge(v[1],v[0],f.circle(2,[0,0,0],[0,0,-1])),top=f.edge(v[2],v[3],f.circle(2,[0,0,3],[0,0,-1]));
+      return f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},2.)`),[f.loop([f.edge(v[3],v[0],f.line([2,0,3],[2,0,0])),low,f.edge(v[1],v[2],f.line([-2,0,0],[-2,0,3])),top])]);
+    });
+    near(area(half),2*P*3,.2,"half a wall");
   }
   // A trimmed curve that runs against its basis, an unknown curve, and a shape joined by the plain kind of relationship.
   {
@@ -192,6 +222,10 @@ function cylinderModel(r=2,h=5){
     const text=f.text(),split=text.indexOf("#2=("),S=WaffleSTEP;
     for(const [name,t] of Object.entries({comment:"\ufeff/* made; by 'hand */ "+text,string:text.replace("FILE_NAME(''","FILE_NAME('it''s; DATA; here'"),
       sections:(text.slice(0,split)+"ENDSEC;\nDATA('b',('AUTOMOTIVE_DESIGN'));\n"+text.slice(split)).replace("DATA;","DATA /* a */ ('a',('AUTOMOTIVE_DESIGN'));")})){
+      assert.equal(SI.tessellate(t).stats.faces,6,name);assert.equal(S.readModel(t).tops.length,1,name);
+    }
+    // A slip in the header does not hide the data: an apostrophe that is not doubled, an ENDSEC without its semicolon.
+    for(const [name,t] of Object.entries({apostrophe:text.replace("FILE_NAME(''","FILE_NAME('Bob's part.step'"),semicolon:text.replace("ENDSEC;\nDATA;","ENDSEC\nDATA;")})){
       assert.equal(SI.tessellate(t).stats.faces,6,name);assert.equal(S.readModel(t).tops.length,1,name);
     }
     assert.throws(()=>SI.tessellate("/* ISO-10303-21; */ DATA;"),/Not an ISO 10303-21/);
@@ -248,6 +282,30 @@ for(const products of [true,false]){
   if(products){f.product(top,"assembly");f.product(part,"part");}
   const r=SI.tessellate(f.text());
   assert.equal(r.stats.solids,2);near(vol(r),2,1e-6,"two unit cubes");assert.deepEqual(r.bbox,[5,0,0,9,1,1]);
+}
+// The same when an assembly places the shape that maps the part: the part has no copy of its own at the origin.
+{
+  const f=new StepModel(),part=f.shape([f.cube()]);f.product(part,"part");
+  const pair=f.shape(f.mapped(part,[0,0,0],[5,0,0])),inner=f.product(pair,"pair"),from=f.axes(),to=f.axes([100,0,0]),top=f.shape([to],"SHAPE_REPRESENTATION"),use=f.add(`NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',${f.product(top,"top")},${inner},$)`);
+  const relation=f.add(`(REPRESENTATION_RELATIONSHIP('','',${pair},${top})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(${f.add(`ITEM_DEFINED_TRANSFORMATION('','',${from},${to})`)})SHAPE_REPRESENTATION_RELATIONSHIP())`);
+  f.add(`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(${relation},${f.add(`PRODUCT_DEFINITION_SHAPE('','',${use})`)})`);
+  const r=SI.tessellate(f.text());assert.equal(r.stats.solids,2);assert.deepEqual(r.bbox,[100,0,0,106,1,1]);
+}
+// The work on a surface counts against the budget once, however many faces share it: a net of 100 by 100 points under 200 faces.
+{
+  const f=new StepModel(),n=100,p=f.point([0,0,0]),row=`(${Array(n).fill(p)})`,ends=Array.from({length:n},(_,i)=>i&&i<n-1?1:2),at=ends.map((_,i)=>i+".");
+  const face=f.face(f.add(`B_SPLINE_SURFACE_WITH_KNOTS('',1,1,(${Array(n).fill(row)}),.UNSPECIFIED.,.F.,.F.,.F.,(${ends}),(${ends}),(${at}),(${at}),.UNSPECIFIED.)`),[f.polygon([[0,0,0],[1,0,0],[0,1,0]])]);
+  f.shape([f.sheet(Array(200).fill(face))]);
+  const text=f.text(),read=visits=>SI.tessellate(text,{limits:{visits}});
+  assert.equal(read(40000).stats.faces,200);assert.throws(()=>read(9000),/repeats its parts too often/);
+}
+// Holes that touch at their corners like a chequerboard, more than a thousand: the region between them is still found.
+{
+  const n=50,rings=[[-1,-1,n+1,-1,n+1,n+1,-1,n+1]];
+  for(let i=0;i<n;i++)for(let j=i%2;j<n;j+=2)rings.push([i,j,i,j+1,i+1,j+1,i+1,j]);
+  const Q=rings.flat(),T=SI.core().triangulate(rings);let area=0;
+  for(let i=0;i<T.length;i+=3){const [a,b,c]=[0,1,2].map(k=>2*T[i+k]);area+=((Q[b]-Q[a])*(Q[c+1]-Q[a+1])-(Q[b+1]-Q[a+1])*(Q[c]-Q[a]))/2;}
+  near(area,(n+2)**2-n*n/2,1e-3,"chequerboard");
 }
 // A model of several products (a body and its marking, no assembly over them) keeps all of them on its component.
 {

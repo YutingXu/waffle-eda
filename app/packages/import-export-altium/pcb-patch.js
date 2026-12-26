@@ -2325,174 +2325,74 @@ globalThis.WafflePCBPatch = (() => {
     }
     return result;
   }
-  // ------------------------------------------------------------------ checks of a written copy
-  // source-copy.js reads its copy again and asks these about the parts of a board. The first argument has its own
-  // comparisons: equal(a, b, tolerance), without(object, fields) and sourcePad(pad, peer, pinNets).
-  function projectBody(b, flipped, renamed) {
-    let out = b;
-    if (renamed?.size) {
-      const sr = renamed.get(out.sourceRecord), sh = out.shapeRecord && renamed.get(out.shapeRecord);
-      if (sr || sh) out = {...out, ...(sr && {sourceRecord: sr}), ...(sh && {shapeRecord: sh})};
+  const CANONICAL_PCB_SECTIONS = {
+    arcs6: "Arcs6", board6: "Board6", classes6: "Classes6", componentbodies6: "ComponentBodies6",
+    components6: "Components6", dimensions6: "Dimensions6", fills6: "Fills6", lettersgeometry: "LettersGeometry",
+    models: "Models", nets6: "Nets6", pads6: "Pads6", polygons6: "Polygons6",
+    primitiveguids: "PrimitiveGuids", primitiveparameters: "PrimitiveParameters",
+    regions6: "Regions6", rules6: "Rules6", shapebasedcomponentbodies6: "ShapeBasedComponentBodies6",
+    shapebasedregions6: "ShapeBasedRegions6", texts6: "Texts6", tracks6: "Tracks6",
+    uniqueidprimitiveinformation: "UniqueIDPrimitiveInformation", vias6: "Vias6", widestrings6: "WideStrings6"
+  };
+  const CANONICAL_PCB_LEAVES = {data: "Data", header: "Header"};
+  function writeStreams(file, replacements) {
+    const existing = new Map(), added = [];
+    for (const [k, v] of replacements) {
+      if (file.has(k)) existing.set(k, v);
+      else added.push([k, v]);
     }
-    return flipped ? Waffle.pcbMirror.body(out) : out;
-  }
-  // The 3D bodies of an added part as its copy has them: on the part's side, mirrored with it.
-  function addedBodies(item, bodies) {
-    const side = item.layer === "Bottom" ? "Bottom" : "Top";
-    return bodies.map(b => {
-      const sideFlipped = side !== (b.ownerSide || side);
-      if (sideFlipped !== !!item.mirror) {
-        const out = projectBody(b, true, null);
-        return sideFlipped ? out : {...out, side: b.side || side, ownerSide: side};
-      }
-      return sideFlipped ? {...b, side: b.side === "Bottom" ? "Top" : "Bottom", ownerSide: side} : b;
-    });
-  }
-  function equalBodies({equal, without}, expected, actual, tol, angleTol=1e-9, stripSource=false) {
-    if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length !== actual.length) return false;
-    const normAng = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180) <= angleTol;
-    return expected.every((e, k) => {
-      const a = actual[k];
-      if (!e || !a) return false;
-      // A body's turn on the board and its model's own turn about the same axis are one pose (R.bodyRotZ).
-      const skip = new Set([...(stripSource ? ["sourceRecord", "shapeRecord"] : []), "angle", "rotation"]);
-      const turn = b => R.bodyRotZ(b.type === "extruded", b.side, b.angle || 0, b.rotation?.[2] || 0);
-      return normAng(turn(e), turn(a)) && [0, 1].every(n => (e.rotation?.[n] || 0) === (a.rotation?.[n] || 0)) && equal(without(e, skip), without(a, skip), tol);
-    });
-  }
-  function normalizeAddedPcbShapes(shapes, side="Top", highLayers=true) {
-    const out = [];
-    for (const s of (shapes || []).flatMap(s => [s, ...R.edgeStrokes(s, globalThis.WaffleBoardShape)])) {
-      const own = s.layer || (s.style === "package" ? "Mechanical 13" : side === "Bottom" ? "Bottom silk" : "Silk");
-      // An import without `highLayers` (readOptions) reads Mechanical 17 to 32 as the layer byte they have, Mechanical 16.
-      const layer = highLayers || !R.highMechanical(own) ? own : "Mechanical 16";
-      const keepout = s.keepout === true || /^keep-?out/i.test(layer);
-      if (s.kind === "text" || s.kind === "label") {
-        if (s.kind === "text" && !s.text) continue;
-        const {mirrored, code, at} = R.textPlacement(s, /^Bottom/.test(layer), globalThis.WafflePCBText);
-        out.push({kind: "text", x: s.x, y: s.y, text: s.text || "", layer, size: s.size || 1, angle: s.angle || 0, mirrored, code, at});
-        continue;
-      }
-      if (s.kind === "circle") {
-        const r = s.r + (s.width > 0 ? s.width / 2 : 0);
-        if (s.fill) out.push({kind: "fill", layer, cutout: !!s.cutout, keepout, holes: 0, bounds: [s.x - r, s.y - r, s.x + r, s.y + r], circleFill: true});
-        else out.push({kind: "arc", c: [s.x, s.y], r: s.r, start: 0, end: 360, full: true, layer, width: s.width ?? 0.12, keepout});
-        continue;
-      }
-      const arc = Waffle.pathArc(s);
-      if (arc && !s.fill) {
-        const full = Math.abs(Waffle.arcSweep(arc)) >= 360 - 1e-6;
-        out.push({kind: "arc", c: arc.c, r: arc.r, start: arc.ccw ? arc.start : arc.end, end: arc.ccw ? arc.end : arc.start, full, layer, width: s.width ?? 0.1, keepout});
-        continue;
-      }
-      const pts = s.points || [];
-      if (pts.length < 2) continue;
-      if ((s.fill || s.cutout) && pts.length >= 3) {
-        const region = globalThis.WaffleBoardShape?.regionOf?.(s);
-        const outerPts = region ? globalThis.WaffleBoardShape.flattenContour(region.contour) : pts;
-        const verts = outerPts.length > 1 && Waffle.same(outerPts[0], outerPts.at(-1)) ? outerPts.slice(0, -1) : outerPts;
-        out.push({kind: "fill", layer, cutout: !!s.cutout, keepout, holes: region ? region.cutouts.length : 0, bounds: Waffle.bounds(outerPts), verts: region ? null : verts});
-        continue;
-      }
-      const closed = s.closed && pts.length >= 3 && !Waffle.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
-      for (let k = 1; k < closed.length; k++) {
-        if (closed.length > 2 && Waffle.same(closed[k - 1], closed[k])) continue;
-        out.push({kind: "seg", a: closed[k - 1], b: closed[k], layer, width: s.width ?? 0.1, keepout});
-      }
-    }
-    return out;
-  }
-  function sameRingVerts(equal, a, b, tol) {
-    if (!a || !b || a.length !== b.length) return false;
-    const n = a.length;
-    for (let s = 0; s < n; s++) {
-      if (a.every((p, i) => equal(p, b[(i + s) % n], tol))) return true;
-      if (a.every((p, i) => equal(p, b[(s - i + n) % n], tol))) return true;
-    }
-    return false;
-  }
-  // A text as an import without the source's exact texts (readOptions, fullRecords) has it: other characters than
-  // Windows-1252's read as question marks. The copy holds the exact text beside it, which verifyAddedTexts reads.
-  const readText = (text, exact) => exact ? text : R.plainText(text);
-  const readName = (name, exact) => exact ? name : R.plainName(name);
-  const addedTexts = (item, fp) => [item?.ref, item?.value, fp?.name, ...(fp?.shapes || []).filter(s => s.kind === "text").map(s => s.text).sort()].map(s => String(s ?? ""));
-  function equalAddedFootprint({equal, sourcePad}, expected, observed, side, tol, pinNets=null, highLayers=true, exactText=true) {
-    if (!expected || !observed) return false;
-    if (expected.name && observed.name !== expected.name && observed.name !== readName(expected.name, exactText)) return false;
-    // The file holds pads and vias apart, a corner as a whole percent, and no paste setting for a drilled pad, which
-    // has no paste opening.
-    const inKinds = pads => [...pads.filter(p => p.kind !== "via"), ...pads.filter(p => p.kind === "via")];
-    const corner = (pad, row) => R.isRoundRectShape(row.shape) ? {...row, roundrectRadiusRatio: R.padCornerPercent(pad, row) / 200} : row;
-    const via = (p, net) => ({x: p.x, y: p.y, diameter: p.diameter, drill: p.drill, fromLayer: p.fromLayer || "Top", toLayer: p.toLayer || "Bottom",
-      net: net || "", mask: p.maskExpansion ?? null, tent: [!!p.tent?.top, !!p.tent?.bottom], test: p.fabTestpoint || ""});
-    const written = p => {
-      if (p.kind === "via") return p;
-      const {pasteExpansion, ...pad} = corner(p, p);
-      if (pad.padStack) pad.padStack = Object.fromEntries(Object.entries(pad.padStack).map(([k, row]) => [k, corner(p, row)]));
-      return pasteExpansion == null || p.drill > 0 ? pad : {...pad, pasteExpansion};
-    };
-    const ep = inKinds(expected.pads || []).map(written), op = inKinds(observed.pads || []);
-    if (ep.length !== op.length) return false;
-    for (let k = 0; k < ep.length; k++) {
-      const isVia = ep[k].kind === "via";
-      const a = isVia ? via(op[k], op[k].net) : sourcePad(op[k], ep[k], pinNets);
-      const b = isVia ? via(ep[k], pinNets ? pinNets[ep[k].number] : ep[k].net) : ep[k];
-      if (!equal(b, a, tol)) return false;
-    }
-    const es = normalizeAddedPcbShapes(expected.shapes, side, highLayers), os = normalizeAddedPcbShapes(observed.shapes, side);
-    if (es.length !== os.length) return false;
-    const used = new Array(os.length).fill(false);
-    const normAng = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
-    const sameShape = (u, v) => {
-      if (u.kind !== v.kind || u.layer !== v.layer) return false;
-      if (u.kind === "fill") {
-        if (u.cutout !== v.cutout || u.keepout !== v.keepout || u.holes !== v.holes) return false;
-        const bTol = u.circleFill || v.circleFill ? Math.max(tol, 0.01 * Math.max((u.bounds?.[2] ?? 0) - (u.bounds?.[0] ?? 0), 0.1)) : Math.max(tol, 0.002);
-        if (!equal(u.bounds, v.bounds, bTol)) return false;
-        if (u.verts && v.verts && !u.circleFill && !v.circleFill && u.verts.length === v.verts.length) {
-          if (!sameRingVerts(equal, u.verts, v.verts, tol)) return false;
+    let out = file.write(existing);
+    if (!added.length) return out;
+    const CFB = globalThis.CFB;
+    if (!CFB?.read || !CFB?.utils?.cfb_add) throw Error("Compound file writer is unavailable for new streams.");
+    const cfb = CFB.read(out, {type: "array"});
+    const storageByLower = new Map(), fullByLower = new Map();
+    for (const fp of cfb.FullPaths || []) {
+      const rel = fp.replace(/^Root Entry\//i, "");
+      if (!rel) continue;
+      if (rel.endsWith("/")) {
+        const clean = rel.slice(0, -1);
+        storageByLower.set(clean.toLowerCase(), clean);
+      } else {
+        fullByLower.set(rel.toLowerCase(), rel);
+        const parts = rel.split("/");
+        for (let d = 1; d < parts.length; d++) {
+          const prefix = parts.slice(0, d).join("/");
+          if (!storageByLower.has(prefix.toLowerCase())) storageByLower.set(prefix.toLowerCase(), prefix);
         }
-        return true;
       }
-      if (u.kind === "seg") {
-        if (u.keepout !== v.keepout || Math.abs(u.width - v.width) > Math.max(tol, 1e-5)) return false;
-        return (equal(u.a, v.a, tol) && equal(u.b, v.b, tol)) || (equal(u.a, v.b, tol) && equal(u.b, v.a, tol));
-      }
-      if (u.kind === "text") {
-        // An earlier import (readOptions, textPlacement) has a justified text by its writing origin.
-        if (u.code !== v.code && v.code) return false;
-        const [x, y] = u.code === v.code ? [u.x, u.y] : u.at;
-        return (u.text === v.text || readText(u.text, exactText) === v.text) && Math.abs(x - v.x) <= tol && Math.abs(y - v.y) <= tol &&
-          Math.abs(u.size - v.size) <= Math.max(tol, 1e-5) && normAng(u.angle, v.angle) <= 1e-3 && !!u.mirrored === !!v.mirrored;
-      }
-      if (u.kind === "arc") {
-        if (u.keepout !== v.keepout || Math.abs(u.width - v.width) > Math.max(tol, 1e-5)) return false;
-        if (!equal(u.c, v.c, tol) || Math.abs(u.r - v.r) > tol) return false;
-        if (u.full || v.full) return u.full === v.full;
-        return normAng(u.start, v.start) <= 1e-3 && normAng(u.end, v.end) <= 1e-3;
-      }
-      return false;
-    };
-    for (const u of es) {
-      const idx = os.findIndex((v, j) => !used[j] && sameShape(u, v));
-      if (idx < 0) return false;
-      used[idx] = true;
     }
-    return true;
-  }
-  // The texts of the parts added to a board whose import has no exact texts: read again with them, where one has more than
-  // printable ASCII or a name is spelled another way.
-  function verifyAddedTexts({equal},doc,defs,addedParts,appended,exactDoc) {
-    if(doc.sourceRecordVersion===1)return;
-    const parts=doc.items.filter(i=>addedParts.has(i.id)).map(i=>({i,texts:addedTexts(i,Waffle.placedFootprint(defs,i,doc))}))
-      .filter(({texts})=>texts.some((s,k)=>/[^\x20-\x7e]/.test(s)||k===2&&readName(s,false)!==s));
-    if(!parts.length)return;
-    const exact=exactDoc(), byRecord=new Map(exact.doc.items.filter(i=>i.kind==="part").map(i=>[i.sourceRecord,i]));
-    for(const {i,texts} of parts){
-      const actual=byRecord.get(appended.get(i.id)), read=addedTexts(actual,exact.defs.get(actual?.def)?.footprint);
-      if(!i.value&&read[1]===texts[2])read[1]="";
-      if(!equal(texts,read))throw Error("Reopening the copy did not reproduce the texts of "+describeItem(i)+". No file was written.");
+    for (const [k, v] of added) {
+      const clean = k.replace(/^\/+/, "");
+      const existingFull = fullByLower.get(clean.toLowerCase());
+      let target;
+      if (existingFull) {
+        target = "/" + existingFull;
+      } else {
+        const parts = clean.split("/"), resolved = [];
+        for (let idx = 0; idx < parts.length; idx++) {
+          const seg = parts[idx], isLeaf = idx === parts.length - 1;
+          if (!isLeaf) {
+            const lowerPrefix = [...resolved, seg].join("/").toLowerCase();
+            if (storageByLower.has(lowerPrefix)) {
+              resolved.length = 0;
+              resolved.push(...storageByLower.get(lowerPrefix).split("/"));
+            } else {
+              const canon = idx === 0 ? (CANONICAL_PCB_SECTIONS[seg.toLowerCase()] || seg) : seg;
+              resolved.push(canon);
+              storageByLower.set(lowerPrefix, resolved.join("/"));
+            }
+          } else {
+            resolved.push(CANONICAL_PCB_LEAVES[seg.toLowerCase()] || seg);
+          }
+        }
+        target = "/" + resolved.join("/");
+        fullByLower.set(clean.toLowerCase(), resolved.join("/"));
+      }
+      CFB.utils.cfb_add(cfb, target, v instanceof Uint8Array ? v : new Uint8Array(v));
     }
+    const written = CFB.write(cfb, {type: "array"});
+    return written instanceof Uint8Array ? written : new Uint8Array(written);
   }
-  return {plan,describeItem,projectBody,addedBodies,equalBodies,readText,readName,equalAddedFootprint,verifyAddedTexts};
+  return {plan,describeItem,writeStreams};
 })();

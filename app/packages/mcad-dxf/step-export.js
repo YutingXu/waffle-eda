@@ -285,6 +285,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function flexRegions(doc, defs, datum, notes) {
     const none = {places: null, regions: null, stiffeners: [], cover: null};
     let places, R;
+    if (doc.stackNote) notes.push(doc.stackNote); // a flat panel (panel.js placedStack)
     try { R = globalThis.WaffleRigidFlex?.regionsResolved(doc, defs); places = placesOf(doc, defs, datum); }
     catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return none; }
     if (R?.unreadable) notes.push(R.unreadable + " The model uses a stack derived from the board.");
@@ -599,23 +600,23 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (regions) {
       // The board's material region by region: cutouts and drills across a region's edge cut each side of it.
       const depths = o.holes !== false && other.length ? material.cutterIndex(other) : null;
-      function addRegion(r, name, area, hs) {
-        const drilled = material.carve(area, drillLoops(hs).map(contourOf));
+      function addRegion(r, name, area, hs, bored) {
+        const drilled = material.carve(area, bored);
         const own = hs.filter(h => WaffleGeometry.inRingAt(h.x, -h.y, r.points)).length;
         addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex, cover: r.cover});
         for (const [j, st] of r.stiffeners.entries()) addBody(name + " stiffener " + (j + 1), areaPrisms(drilled, null, [st.z0, st.z1]), own, {stiffener: true, color: COLORS.grey});
       }
       // A region holds every piece of the board inside it; what stands in a cutout is added to it.
-      const contours = cuts.map(contourOf), drills = byBody.filter((hs, i) => !i || islands[i - 1].piece).flat();
+      const contours = cuts.map(contourOf), drills = byBody.filter((hs, i) => !i || islands[i - 1].piece).flat(), bored = drillLoops(drills).map(contourOf);
       for (const r of regions) {
         const area = material.simple(resolvedArea([r.loop]), builds);
-        if (area.length) addRegion(r, r.name, material.carve(area, contours), drills);
+        if (area.length) addRegion(r, r.name, material.carve(area, contours), drills, bored);
       }
       for (const [i, island] of islands.entries()) if (!island.piece) {
-        const area = resolvedArea([island.outer, ...island.cutouts]);
+        const area = resolvedArea([island.outer, ...island.cutouts]), hs = byBody[i + 1], bored = drillLoops(hs).map(contourOf);
         for (const r of regions) {
           const [part] = material.split(area, [r.points]);
-          if (part.length) addRegion(r, r.name + " island " + (i + 1), part, byBody[i + 1]);
+          if (part.length) addRegion(r, r.name + " island " + (i + 1), part, hs, bored);
         }
       }
     } else if (substrate) {
@@ -827,6 +828,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function prepareArtwork(project, doc, o, note) {
     if (!o.copper && !o.silk) return null;
     if (o.geometryView) return {view:o.geometryView};
+    const missing = why => note((o.copper && o.silk ? "Copper and silkscreen are" : o.copper ? "Copper is" : "Silkscreen is") + " missing from this file. " + why);
     try {
       if ((!globalThis.WaffleFabOutputs || !globalThis.WaffleResolvedGeometry) && typeof require === "function") {
         if (!globalThis.WaffleLazy) require("../../lazy.js");
@@ -838,8 +840,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       if (globalThis.WaffleFabOutputs && globalThis.WaffleResolvedGeometry)
         return globalThis.WaffleFabOutputs.stepArtwork(project, doc, o.fab);
-      note("Copper and silkscreen need the fabrication outputs module.");
-    } catch (error) { note("Copper and silkscreen could not be analysed: " + error.message); }
+      missing("The fabrication outputs module is not loaded.");
+    } catch (error) { missing("The board could not be analysed: " + error.message); }
     return null;
   }
   function* artworkLayers(datum, places, cover, bores, o, artwork, note, pause, coverlayOpenings) {
@@ -919,6 +921,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       if (datum.copper.size > 2) note(bare.length ? "Inner copper layers are exported only where they are the outside of a flex region." : "Inner copper layers are not exported.");
       if (copper?.state === "filled") note("Copper pours out of date in the design were filled again for this export; the design file still holds the older copper.");
+      if (copper?.warning) note(copper.warning);
       if (copper?.imported && !copper.imported.fresh) note("Imported copper without an editable pour is exported as stored, although the board has changed since import.");
     }
     if (o.silk) {
