@@ -267,6 +267,9 @@ globalThis.WafflePCBText = (() => {
   const projectValue = Symbol("resolved PCB project text");
   const sourceLetters=Symbol("saved PCB lettering"),letterKeys=new WeakMap(),sourceViews=new WeakMap();
   let nextLetterKey=0;
+  // What is drawn in place of item: fields, and the rest as item has them. A packed row (WafflePackedBoard) cannot be
+  // inherited from, so its plain copy is.
+  const shownAs=(item,fields)=>Object.assign(Object.create(globalThis.WafflePackedBoard.plain(item)),fields);
   function withLetters(item,doc){
     const index=item.sourceTextBox?.letterSet;
     if(!Number.isInteger(index))return item;
@@ -275,7 +278,7 @@ globalThis.WafflePCBText = (() => {
     const old=sourceViews.get(item);
     if(old?.[sourceLetters]===letters)return old;
     if(!letterKeys.has(letters))letterKeys.set(letters,++nextLetterKey);
-    const view=Object.assign(Object.create(globalThis.WafflePackedBoard.plain(item)),{[sourceLetters]:letters});
+    const view=shownAs(item,{[sourceLetters]:letters});
     sourceViews.set(item,view);return view;
   }
   function importedGrid(item,box,height) {
@@ -544,33 +547,40 @@ globalThis.WafflePCBText = (() => {
   const hasProjectText = item => typeof item?.text === "string" && /(?:^|[\s'"(\[{,;:=])\.[A-Za-z_]/.test(item.text);
   const hasInlineField = item => typeof item?.text === "string" && item.text.includes(".") && /(?:[A-Za-z0-9_]|["'])\.[A-Za-z_]/.test(item.text);
   const hasDynamicText = item => hasProjectText(item) || hasInlineField(item);
+  // The modules here that read an inline field: 1 for an object's own fields, 2 for the design queries' (C1.Layer).
+  const FIELD_READERS = 3, fieldReaders = () => (globalThis.WaffleNoteFields?.resolveInlineText ? 1 : 0) + (globalThis.WaffleQueryFields ? 2 : 0);
+  // What a board text written as this shows. A mention ({@C1.SDA}) belongs to notes and is printed as written: its module
+  // comes with a notebook, and what a film and a pour's copper hold cannot depend on that.
+  function shownText(text, project, doc) {
+    const own = project?.parameters && hasProjectText({text}) ? A().projectText(project, text) : text;
+    return hasInlineField({text}) ? globalThis.WaffleNoteFields?.resolveInlineText?.(own, project, doc, {mentions:false}) ?? own : own;
+  }
   // Only the display value changes. An inherited source box still belongs to the
   // expression it was saved with, not to an edited parameter value.
   function projectItem(item, project, revision=null, doc=null) {
     if (!project) return item;
     const projText = !!project.parameters && hasProjectText(item);
-    const inlineField = !!globalThis.WaffleNoteFields?.resolveInlineText && hasInlineField(item);
+    const inlineField = !!globalThis.WaffleNoteFields?.resolveInlineText && hasInlineField(item), readers = fieldReaders();
     if (!projText && !inlineField) return item;
     // Inline fields (C1.Value) depend on part items, library, and other sheets, not just project.parameters.
-    const hasNF = !!globalThis.WaffleNoteFields?.resolveInlineText;
-    let cacheKey = revision != null ? `${revision}:${hasNF ? 1 : 0}` : null;
+    let cacheKey = revision != null ? `${revision}:${readers}` : null;
     if (inlineField) {
       // (a board opened from a folder and not yet edited: its clean folder's verified versions)
       const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
-      cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
+      cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${readers}` : null;
     }
     const prior=projectViews.get(item);
     if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;
-    let text = projText ? A().projectText(project, item.text) : item.text;
-    if (inlineField) text = globalThis.WaffleNoteFields.resolveInlineText(text, project, doc);
+    const text = shownText(item.text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
-      Object.assign(Object.create(globalThis.WafflePackedBoard.plain(item)), {text,[projectValue]:true});
-    projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
+      shownAs(item, {text,[projectValue]:true});
+    if (!inlineField || !globalThis.WaffleUndoStore?.dragging?.()) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
-  // A number for what changes the lettering of every text at once: the glyph source, and the module that draws it.
+  // A number for what changes the lettering of every text at once: the glyph source, and the modules that draw it and
+  // read its fields.
   let glyphChanges = 0;
-  const lettering = () => glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0);
+  const lettering = () => (glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0)) * (FIELD_READERS + 1) + fieldReaders();
   function clearCache() { glyphChanges++; layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
   function layoutItem(item, layer) {
     const p = props(item, layer), text = String(item.text ?? ""), key = signature(text, p);
@@ -692,12 +702,26 @@ globalThis.WafflePCBText = (() => {
     for(const row of PCB.partText(doc,item,def))if(!on || on(row.text.layer))
       yield {source:row.text,member:row.member,layer:row.text.layer,role:"legend",authoredDegrees:row.authoredDegrees};
   }
-  // A placed text's lettering and plotted ink (keepHoles), or null where it prints nothing.
-  function placedInk(placed, doc, project) {
-    const {source,layer,frame,def}=placed;
+  // A placed text's lettering, or null where it prints nothing.
+  function placedText({source,layer,frame,def}, doc, project) {
     if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return null;
     const text=placedInscription(source,doc,project,{frame,layer,def});
-    return text.text ? {text,ink:toPrimitives(text,{layer,keepHoles:true})} : null;
+    return text.text ? text : null;
+  }
+  // The same with its plotted ink (keepHoles).
+  function placedInk(placed, doc, project) {
+    const text=placedText(placed,doc,project);
+    return text && {text,ink:toPrimitives(text,{layer:placed.layer,keepHoles:true})};
+  }
+  // The rectangle that ink fills, without making the ink: in the text's own frame, and its corners on the board. null
+  // where the text prints nothing. For copper, so a module still to load is refused, not read as other ink.
+  function placedBox(placed, doc, project) {
+    const text=placedText(placed,doc,project), l=text && layoutItem(text,placed.layer);
+    if(l && fieldReaders()<FIELD_READERS && hasInlineField(text))throw Error("The modules that read the field \""+text.text+"\" shows are not loaded.");
+    if(l?.pending)throw Error("The text module for TrueType, barcode and knockout text is not loaded.");
+    if(!l || !l.strokes.length && !l.polygons.length)return null;
+    const frame=frameOf(text);
+    return {box:l.box,corners:rect(...l.box).map(q=>world(q,frame))};
   }
   // What an object's texts on these layers print, read without making their ink: undefined where it prints none, ""
   // where its row and definition say it all, else each text's lettering (signature) and place. With the same key and
@@ -938,6 +962,6 @@ globalThis.WafflePCBText = (() => {
   }
 
   return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
-    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
+    props, layout, layoutItem, hasProjectText, hasDynamicText, shownText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
 })();

@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "zip", "fab-outputs",
-  "variants", "bom", "sch-objects", "hierarchy", "project-session", "waivers", "drc-waivers", "output-jobs", "release-worker-modules", "release"]) require(appFile(m));
+  "variants", "bom", "sch-objects", "hierarchy", "project-session", "waivers", "drc-waivers", "output-jobs", "release-worker-modules", "release", "sch-appearance"]) require(appFile(m));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12));
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 // The check of poured copper is the last part of every whole check (rules.js checkBoard): counted here, with what `during`
@@ -139,6 +139,7 @@ require("../support/async-suite.cjs")(async () => {
       "imported copper is adopted": [() => { delete board.pcbDrawing.sourceFill; }],
       "the day changes": [() => { globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + 864e5])); } }; }, () => { globalThis.Date = RealDate; }],
       "the language changes": [() => { language = "de"; }],
+      "the negation preference changes": [() => { WaffleSchAppearance.singleNegation(false, true); }, () => { WaffleSchAppearance.singleNegation(true, true); }],
       "waiting copper is verified": [() => { copper = "current"; }],
     };
     const opts = {date};

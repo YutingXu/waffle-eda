@@ -15,7 +15,7 @@ const {thread} = require("../support/packed-mirror.cjs");
 const app = path.join(__dirname, "../../app"), quick = process.argv.includes("--quick");
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
-for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "live-pour-client", "diagnostics"]) require(appFile(f + ".js"));
+for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit", "prefs"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
 const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
@@ -32,12 +32,13 @@ const bootstrap = `
   const watch = () => { const P = globalThis.WafflePackedBoard; if (P && P !== wrapped) { wrapped = P; const {make} = P; P.make = () => tables = make(); } };
   const load = globalThis.importScripts; globalThis.importScripts = (...files) => { load(...files); watch(); };
   parentPort.on("message", data => data.type === "test-bytes" ? parentPort.postMessage({type: "test-bytes", bytes: tables?.bytes() ?? null}) : globalThis.onmessage({data}));`;
-let sent = null, answers = null;
-G.document = {baseURI: "https://waffle.test/app/index.html"};
+let sent = null, answers = null, asked = null; // (asked: called once, when the next refill has been sent)
+// (no canvas, as in these workers: TrueType text without saved letters is in the stroke font on both sides)
+G.document = {baseURI: "https://waffle.test/app/index.html", createElement: () => ({getContext: () => null})};
 G.Worker = require("node:worker_threads").Worker;
 G.WaffleWorkerPool = {script() {
   const w = thread(bootstrap, {workerData: app});
-  const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); }, terminate: () => w.terminate()};
+  const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); if (data.type === "refill") { const then = asked; asked = null; then?.(); } }, terminate: () => w.terminate()};
   w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
   w.on("error", e => client.onerror?.(e));
   return client;
@@ -119,6 +120,27 @@ function imported() {
   board.pcbDrawing = {annotations: {}, pours: [artwork("Top", "", 3, 3, 4, 4), artwork("Top", "", 10, 7, 14, 11), artwork("Bottom", "FREE", 20, 5, 22, 7)]};
   return signed(project);
 }
+// Text on copper and a footprint's own copper, under a pour on each side: a label that shows a field of a part, one with
+// the letters its file saved (edited since, so its box is theirs), one kept upright, one with a leading backslash; a part's text and its imported note, its tab
+// over a pad and its line on Multi. "far", on a sheet, and "cap", on the board, are shown by labels that no edit of them
+// touches: the worker is sent that part's row, or that sheet, and keeps the label's row.
+function lettered() {
+  const project = dense(16), [board] = project.documents, x = 55, item = (kind, id, fields) => ({id, kind, angle: 0, ...fields}), label = (id, y, text, more) => item("label", id, {layer: "Top", x, y, size: 1.5, text, ...more});
+  const letter = Buffer.alloc(8 + 4 + 64); [1, 0, 4].forEach((n, k) => letter.writeUInt32LE(n, 4 * k)); [[0, 0], [5e5, 0], [5e5, 6e5], [0, 6e5]].flat().forEach((n, k) => letter.writeDoubleLE(n, 12 + 8 * k));
+  const pad = (number, px, layer) => ({number, x: px, y: 0, w: 1, h: 1, shape: "rect", layer});
+  project.library.push({id: "tabbed", name: "Tabbed", footprint: {name: "Tabbed", pads: [pad("1", 0, "Top"), pad("2", 8, "Top")], shapes: [
+    {kind: "path", layer: "Top", fill: true, closed: true, width: 0, points: rect(0, -.4, 3, .4)}, {kind: "path", layer: "Multi", width: .3, points: [[8, 0], [8, 3]]}, {kind: "text", layer: "Top", x: 0, y: 2.5, angle: 0, size: 1.2, text: ".Designator"}]}});
+  board.outline = rect(0, 0, 85, 40);
+  board.items.push(label("shows", 4, "=C1.Value"), label("far shown", 7, "{R9.Value}"), label("own field", 10, "{C1.X} {C1.Rotation} {C1.Layer} .Revision", {size: 1}), label("upright", 14, "gjpqy", {angle: 180, x: x + 10, upright: true}), label("bar", 17, "\\RESET"),
+    label("saved", 20, "AAAA", {size: 2, font: "truetype", family: "None", sourceTextBox: {letterSet: 0, text: "AAA", font: "truetype", mode: "baseline", family: "None", bold: false, italic: false, width: 4, height: 2, size: 2}}),
+    item("part", "cap", {def: "none", ref: "C1", value: "1u", x: 80, y: 36, layer: "Top", pinNets: {}}),
+    item("part", "tabbed", {def: "tabbed", ref: "J1", value: "", x: 57, y: 27, layer: "Top", pinNets: {1: "GND", 2: "GND"}, boardLabels: [{field: "ref", at: [0, 8], angle: 0, size: 1.6, layer: "Top"}]}),
+    ...["Top", "Bottom"].map((layer, k) => P.make(rect(52, 1, 83, 39), {id: "text " + layer, net: "GND", layer, pourIndex: 5 + k, removeDeadCopper: false})));
+  board.pcbDrawing = {annotations: {}, letterSets: [{65: [6e5, letter.toString("base64")]}]};
+  project.parameters = {Revision: "A"};
+  project.documents.push({...A.sheet("schematic", "Far"), id: "far", items: [item("part", "far part", {def: "std-r", ref: "R9", value: "1k", x: 0, y: 0})]});
+  return signed(project);
+}
 // A board with a clearance rule measured from one of its parts, and one measured from a hole. (edge: the board outline
 // clearance is measured from the part instead, and keeps the pours farther from the edge than they were drawn.)
 function measured(edge) {
@@ -130,7 +152,7 @@ function measured(edge) {
   WaffleRules.store(board, project, {...WaffleRules.create(), netClasses: {}, diffPairs: [], list: [first, near("MH1", 2, .5), {...of("clearance"), id: "gap", name: "Gap", enabled: true, priority: 3, scope: all, scope2: all, gap: .2}]});
   return signed(project);
 }
-const boards = [["generated", () => dense(24), 30], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["measured", () => measured(false), 20], ["edge", () => measured(true), 12], ["example", () => WaffleParts.example(), 14],
+const boards = [["generated", () => dense(24), 30], ["lettered", lettered, 34], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["measured", () => measured(false), 20], ["edge", () => measured(true), 12], ["example", () => WaffleParts.example(), 14],
   ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f)), 14]),
   ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f), 8]))];
 
@@ -141,16 +163,37 @@ async function session(name, project, steps) {
   if (!board.items.some(i => i.kind === "polygon" && !i.cutout)) board.items.push(P.make((board.outline?.length > 2 ? board.outline : rect(0, 0, 60, 40)).map(p => [...p]), {id: "gnd", net: "GND", layer: "Top"}));
   if (!board.pcbDrawing?.pourSignatures) P.apply(board, defs, {project, reuse: false});
   let revision = 0, fresh = 0;
-  let turn = 0;
+  let turn = 0, hand = null;
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
-  const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
+  const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
     edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); }, derive(fn) { fn(); U.record(project); emit("pours"); }};
+  // A drag's pause, and what is solved ahead at it (WaffleAdaptive, WaffleAdaptiveSensors).
+  let pause = null, ahead = null;
+  G.WaffleAdaptiveSensors = {onDragPause(fn) { pause = fn; return () => { pause = null; }; }};
+  G.WaffleAdaptive = {enabled: () => true, cancelSpeculation() {}, speculate({run}) { let value; ahead = Promise.resolve(run()).then(r => value = r); return {promise: ahead, status: () => value ? "resolved" : "pending", peek: () => value}; }};
   const go = n => { assert.ok(U.jump(previous, future, U.mark(project), n)); emit(); };
   const one = kinds => { const list = board.items.filter(i => kinds.includes(i.kind) && !i.cutout); return list[Math.floor(r() * list.length)]; };
   const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
   const live = () => board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved), size = p => { const [a, b, c, d] = A.bounds(p.points); return (c - a) * (d - b); };
   const copper = ["track", "via", "pad", "part"], nets = [...new Set(board.items.map(i => i.net).filter(Boolean)), "NEW"];
+  const prefer = (on = !WaffleSchAppearance.singleNegation()) => WafflePrefs.set("schematic.singleNegation", on), landed = async () => { const {live} = P._internal.keptState(); assert.ok(live.timer || live.running, name + ": a refill is asked for"); while (live.timer || live.running) await new Promise(setImmediate); };
+  const row = id => board.items.find(i => i.id === id), far = project.documents.find(d => d.id === "far")?.items[0];
   const edits = {
+    // What an object's text shows, and the net its copper has, without an edit of that object ("lettered").
+    ...(name === "lettered" && {
+      "a shown part's value": () => host.edit(() => { row("cap").value = "4.7u/25V"; }), "a shown part's side": () => host.edit(() => { row("cap").layer = "Bottom"; }),
+      "a sheet's shown value": () => host.edit(() => { far.value = "4.75k 1%"; }), "a project parameter": () => host.edit(() => { project.parameters = {Revision: "B27"}; }),
+      "a part's designator": () => host.edit(() => { row("tabbed").ref = "J1234"; }), "the net of a tab's pad": () => host.edit(() => { row("tabbed").pinNets = {1: "A", 2: "GND"}; }), "the net of a Multi line's pad": () => host.edit(() => { row("tabbed").pinNets = {1: "A", 2: "PWR"}; }),
+      // (switched as in Preferences, which is no edit: nothing but the preference asks for the refill)
+      "a preference": async () => { prefer(); await landed(); }, "a preference, the state asked before": async () => { assert.equal(P.state(board, defs), "source"); prefer(); await landed(); },
+      "a preference while the worker fills": async () => {
+        const from = sent.length;
+        asked = () => prefer(); host.edit(() => { row("bar").x += .5; }); P.live.schedule(); await landed();
+        assert.ok(sent.slice(from).filter(m => m.type === "refill").length > 1, "what was lettered the other way is not taken");
+      },
+      "saved letters": () => host.edit(() => { board.pcbDrawing = {...board.pcbDrawing, letterSets: [{65: [9e5, board.pcbDrawing.letterSets[0][65][1]]}]}; }),
+      "a value shown again": () => host.edit(() => { row("cap").value = "9"; }), upright: () => host.edit(() => { row("upright").upright = false; })
+    }),
     move: () => host.edit(() => shift(one(copper))),
     several: () => host.edit(() => { for (let k = 0; k < 6; k++) shift(one(copper)); }),
     add: () => host.edit(() => { const i = one(["via", "track"]) ?? one(copper), next = {...structuredClone(i), id: "new" + ++fresh}; board.items.push(next); shift(next); }),
@@ -201,6 +244,16 @@ async function session(name, project, steps) {
     if (!result.failed.length) assert.deepEqual(ahead.drawing.pourSignatures, full.pcbDrawing.pourSignatures, name + ": signed as the drop of " + id + " signs it");
     return result.failed.length;
   };
+  // An object is dragged, held still and dropped: the copper solved ahead at the pause is taken at the drop. The board the
+  // worker holds is then still the page's: the next refill reads nothing of the drag.
+  // switched: the negation preference is switched between the two, and what was solved ahead is not taken.
+  const drag = async (id, how, change, switched = false) => {
+    const item = row(id), was = structuredClone(item), what = "the drop of " + id + ", " + how, {hits} = P.live.speculativeStats(), put = to => { for (const k of Object.keys(item)) delete item[k]; Object.assign(item, structuredClone(to)); };
+    hand = {kind: "move", before: U.mark(project), items: [item], lastDelta: [1, 0]}; change(item); pause({type: "pause"}); assert.ok(await ahead, name + ": solved ahead of " + what);
+    put(was); if (switched) prefer(); hand = null; host.edit(() => change(item));
+    assert.equal((await P.settle(board, defs, {project})).state, "current", what); assert.equal(P.live.speculativeStats().hits, hits + !switched, name + (switched ? ": not taken at " : ": taken at ") + what); whole(what);
+    edits.move(); assert.equal((await P.settle(board, defs, {project})).state, "current", what); whole("an edit after " + what);
+  };
   // While two parts have the name a rule is measured from, the worker says which rule stopped the pours and they keep
   // their copper; edits made meanwhile, more than a short journal keeps, are in the copper once the rule can be asked.
   const stopped = async round => {
@@ -216,20 +269,30 @@ async function session(name, project, steps) {
     assert.notEqual(JSON.stringify(board.pcbDrawing.pours), before); whole("asked again, round " + round);
   };
   for (let k = 0; k < Math.max(steps, names.length); k++) {
-    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 7))];
-    edits[what]();
+    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 7))], from = sent.length, filled = answers.length;
+    await edits[what]();
     const out = await P.settle(board, defs, {project});
     assert.equal(out.state, "current", name + ": " + what);
     told.push(what);
     if (what === "rule") for (const id of ["own net", "nested"].filter(id => board.items.some(i => i.id === id))) assert.ok(answers.findLast(m => m.type === "result").result.ids.includes(id), name + ": the rule refills " + id);
-    if (["generated", "imported", "measured", "edge"].includes(name) && k % 5 === 0) whole(what);
+    if (name === "lettered" && k < names.indexOf("move")) {
+      assert.ok(answers.slice(filled).some(m => m.type === "result" && m.result?.ids.some(id => id.startsWith("text "))), "the worker fills again for " + what);
+      if (/^a (shown part|value)/.test(what) && k) assert.deepEqual(sent.slice(from).filter(m => m.rows).flatMap(m => m.rows.map(i => i.id)), ["cap"], what + ": that row alone is sent");
+    }
+    if (name === "lettered" || ["generated", "imported", "measured", "edge"].includes(name) && k % 5 === 0) whole(what);
+    if (name === "lettered" && !k) {
+      const by = (x, y) => i => { if (i.points) i.points = i.points.map(p => [p[0] + x, p[1] + y]); else { i.x += x; i.y += y; } }, near = kind => board.items.filter(i => i.kind === kind && !i.keepout).find(i => (i.x ?? i.points[0][0]) > 6 && (i.y ?? i.points[0][1]) > 6).id;
+      await drag("cap", "moved", by(-7.123, 0)); await drag("cap", "turned", i => { i.angle = 90; }); await drag("cap", "flipped", i => { i.layer = "Bottom"; }); await drag("cap", "flipped back", i => { i.layer = "Top"; });
+      for (const how of ["the preference switched", "the preference switched back"]) await drag("cap", how, by(.4, .3), true);
+      for (const id of ["tabbed", "shows", "own field", "void", "text Top", near("via"), near("pad"), near("track"), near("part"), board.items.find(i => i.keepout).id]) await drag(id, "moved", by(.4, .3));
+    }
     if (["measured", "edge"].includes(name) && [2, 8].includes(k)) {
       for (const id of [anchor.id, "hole"]) assert.equal(await held(id, i => { i.x += 1.5; i.y += .5; }), 0);
       assert.ok(await held(board.items.filter(i => i.kind === "part")[1].id, i => { i.ref = "U1"; }));
       await stopped(k === 8 ? 1 : 0);
     }
   }
-  P.live.reset();
+  P.live.reset(); delete G.WaffleAdaptive; delete G.WaffleAdaptiveSensors; prefer(true);
   return {sent, answers, told, rows: board.items.length};
 }
 
