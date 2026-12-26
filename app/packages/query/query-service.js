@@ -492,8 +492,9 @@ globalThis.WaffleQueryService = (() => {
       if (focus) {
         const geo = Rules.kit.extract(doc,defs,{padSlots:true,project});
         for (const list of Rules.kit.scopeObjects(doc,defs,DRC.set,geo)) for (const subject of list) {
-          if (focus.m1(subject)) remember(sides.scope,subject);
-          if (focus.m2?.(subject)) remember(sides.scope2,subject);
+          const read = stored.type === "clearance" ? Rules.kit.clearanceSubject(subject) : subject;
+          if (focus.m1(read)) remember(sides.scope,subject);
+          if (focus.m2?.(read)) remember(sides.scope2,subject);
         }
         const traced = {...DRC,
           first(type,subject) {

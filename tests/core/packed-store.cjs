@@ -90,7 +90,7 @@ function equivalent(store, project, doc, label) {
 // connectivity's features (connectivity.js) and the DRC's (rules.js extract, physical). Per item and copper
 // plane, the union of each one's boxes; they agree within the flattening tolerance but for differences of
 // five kinds, counted here: a land its drill removes whole (resolved geometry keeps its flash; the two
-// packages drop it), the wall of a plated drill where no land covers it (connectivity's alone), a copper stroke of zero width (an imported outline: resolved geometry keeps it), copper
+// packages drop it), the wall of a plated drill where no land covers it (the two packages'), a copper stroke of zero width (an imported outline: resolved geometry keeps it), copper
 // text (the DRC's, read from the same placed texts, WafflePCBText.placedTexts; connectivity does not read
 // it), and a filled copper shape with an outline width (the packages grow the fill by half the width;
 // resolved geometry keeps the fill alone). items: the items compared (all of the board's by default).
@@ -107,7 +107,7 @@ function agreement(store, project, doc, label, items = doc.items) {
       const p = WaffleLayers.index(f.layer), from = source(f.member);
       if (p < 0 || !["land", "track", "drawing", "text", "legend"].includes(f.role)) continue;
       const land = f.role === "land" && from ? WaffleResolvedLand.effective(from, f.layer) : from;
-      if (f.role === "land" && from?.drill >= Math.min(land.w, land.h) - 1e-5) { count("a land its drill removes"); continue; }
+      if (f.role === "land" && from?.drill > 0 && WaffleResolvedLand.taken(from, land)) { count("a land its drill removes"); continue; }
       if (f.ink.kind === "stroke" && f.ink.width === 0) { count("a zero-width copper stroke"); continue; }
       if (f.role === "text" || f.role === "legend") { count("copper text"); union(text, p, f.box.map(v => v / 1e6)); continue; }
       if (f.ink.kind === "region" && from?.fill && from.width > 0) { grown.add(p); count("a filled copper shape with a width"); }
@@ -117,12 +117,12 @@ function agreement(store, project, doc, label, items = doc.items) {
     B.item(item);
     for (const f of B.features) spanned(f.layerSpan || f.layers, p => union(connectivity, p, f.box));
     for (const f of WaffleRules.kit.extract({...doc, items: [item]}, defs, {physical: true, project}).copper) spanned(f.span, p => union(drc, p, f.box));
-    const inked = new Map(ours);
-    for (const [p, b] of text) union(inked, p, b);
     const walled = new Map(ours), parent = fp ? item : null;
     for (const pad of fp ? fp.pads || [] : ["pad", "via"].includes(item.kind) ? [item] : []) for (const layer of WaffleResolvedLand.bareLayers(pad, parent, () => WaffleStackup.copperLayers(doc, defs), doc)) {
       count("a bare barrel"); for (const [x, y] of WafflePCBAppearance.padDrillCore(pad, parent)) union(walled, WaffleLayers.index(layer), [x - pad.drill / 2, y - pad.drill / 2, x + pad.drill / 2, y + pad.drill / 2]);
     }
+    const inked = new Map(walled);
+    for (const [p, b] of text) union(inked, p, b);
     for (const [name, mine, theirs] of [["connectivity", walled, connectivity], ["the DRC", inked, drc]]) for (const p of new Set([...mine.keys(), ...theirs.keys()])) {
       const a = mine.get(p), b = theirs.get(p), at = label + ": " + (item.ref || item.kind + " " + item.id) + " on plane " + p;
       assert.ok(a && b, at + ": copper in both the store and " + name);

@@ -369,7 +369,8 @@ globalThis.WaffleDRCPours = (() => {
       // Copper of the feature inside the poured area, or the area inside the feature.
       copperPoint(p);
       const x = M[CX], y = M[CY];
-      if ((!p.bore || boreGap(p, x, y) >= p.bore) && (grid.inside ? grid.inside(x, y) : inside(x, y, rings))) return {d: 0, at: [x, y]};
+      // (The wall of a drill alone is the edge of its bore, which a point on it is at past rounding.)
+      if ((!p.bore || boreGap(p, x, y) >= p.bore - 1e-9) && (grid.inside ? grid.inside(x, y) : inside(x, y, rings))) return {d: 0, at: [x, y]};
       const core = p.core;
       if (core.length > 2 && outline) {
         Q[0] = outline[0]; Q[1] = outline[1];
@@ -413,14 +414,14 @@ globalThis.WaffleDRCPours = (() => {
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
   // unplated hole, or one that may have no land on a layer to carry it), each after its object's copper, in board order.
-  // A hole has the spans of its pad's lands (LANDS: extract keeps only lands wider than the drill; a via
-  // cleared as a hole has none), whose own finding covers it.
+  // A hole has the spans of its object's copper (LANDS: its lands, and its wall where it has none), whose own finding
+  // covers it.
   const LANDS = new WeakMap();
   function ordered(copper, all) {
     if (!all.length) return copper;
     const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map();
     for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
-    for (const f of copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
+    for (const f of copper) if (f.kind === "pad" || f.kind === "via") lands.get(f.obj)?.push(f.span);
     let k = 0;
     for (const f of copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
     while (k < holes.length) out.push(holes[k++]);
@@ -523,10 +524,30 @@ globalThis.WaffleDRCPours = (() => {
   const keyOf = ({region: r, rec, v}) => (rec.other ? [whose(r), whose(rec.other)].sort().join("|") : whose(r) + "|" + (rec.edge ? EDGE : rec.ref)) + (v?.what === "Hole clearance" ? "|hole" : "");
   const tooNear = (K, C, r, rule, other, title, what, g, need, more) => g.d + K.EPS >= C.least(need) ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name,
     ...G.Waffle.about({id: r.polygon}, other, what === "Hole clearance" ? "hole" : ""), title, what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: g.at, net: r.net, ...more};
-  // The gap a rule asks of a region from an object. A hole with no land on the layer (landless) keeps the gap the pour
-  // engine gives it (landlessGap), a footprint's via that of a via.
-  const pourGap = (K, C, rule, r, f, landless, row = f.row || f.item) =>
-    landless && WaffleLayers.holeOn(row, f.parent, r.layer) ? K.landlessGap(rule, C, row.kind) : K.clearanceGap(rule, "poly", f.ck);
+  // The gap a rule asks of a region from an object, as the pour engine keeps it: from the wall of a hole that no land covers
+  // and from an unplated hole without one (landless), the gap for such a wall (rules.js wallGap).
+  const wallNeed = (K, C, rule, f, plated) => K.wallGap(rule, C, K.clearanceSubject(f).kind, plated);
+  const pourGap = (K, C, rule, r, f, landless) =>
+    f.wall || landless && WaffleLayers.holeOn(f.row || f.item, f.parent, r.layer) ? wallNeed(K, C, rule, f, !!f.wall) : K.clearanceGap(rule, "poly", f.ck);
+  // The gap of an internal plane from a drill through it: its own clearance (Altium's Plane Clearance, imported as the
+  // polygon's), else the rule's from a hole; a clearance that is only a minimum raises that, but for a rule that replaces
+  // others (polygon-pour.js clearanceFor).
+  function planeNeed(K, rule, {clearance, clearanceMode}) {
+    const own = Number.isFinite(clearance) && clearance >= 0 ? clearance : null, least = clearanceMode === "minimum";
+    if (own != null && !least) return own;
+    const gap = K.clearanceGap(rule, "poly", "hole");
+    return least && !rule.replaces ? Math.max(gap, own ?? 0) : gap;
+  }
+  // The drill of an object as a rule's scopes are asked about it by the pour: through all its layers, whichever of them the
+  // land or the wall that was met is on.
+  const barrelOf = (K, f) => { const s = K.clearanceSubject(f), {span, core, radius, box} = f.planeHole; return {...s, ck: "hole", layer: s.item?.layer || null, pieces: undefined, span, core, radius, box}; };
+  // The object as the pour asks about it: a land of a drilled pad on all its pad's layers, whichever of a stack it is, and
+  // the hole that a back-drill left of a plated one (the copper of its net is gone there) as one of no net.
+  function askedAs(K, f) {
+    if (f.ck === "hole") return f.plated === false ? f : {...K.clearanceSubject(f), net: ""};
+    const layer = f.item?.layer || null;
+    return f.kind === "pad" && !f.asVia && f.item.drill > 0 && f.layer !== layer ? {...f, layer, span: K.layerSpan(f.item, f.parent)} : f;
+  }
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];
@@ -652,7 +673,7 @@ globalThis.WaffleDRCPours = (() => {
         if (f.keepout) continue;
         const plane = f.planeHole && planeOf(r);
         if (!plane) askOf(points, f);
-        if (f.planeHole && (plane || holes)) askOf(points, f.planeHole);
+        if (f.planeHole && (plane || holes || f.exposed)) askOf(points, f.planeHole);
         if (points.tired()) yield way;
       }
       for (const {first} of others) points.add(first[0], first[1]);
@@ -680,6 +701,7 @@ globalThis.WaffleDRCPours = (() => {
     const own = [...polygons.values()].filter(p => p.powerPlane).flatMap(p => [on.clearance && p.clearance, edges && p.boardClearance]).filter(Number.isFinite);
     const {reach, cell, gcell} = distances(K, [...on.clearance ? rules("clearance").map(r => [r, K.clearanceMax(r)]) : [], ...edges ? rules("boardOutlineClearance").map(r => [r, r.gap]) : []], own);
     const grown = (b, d = reach) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+    const scoped = rules("clearance").some(r => !K.allScope(r.scope) || !K.allScope(r.scope2));
     const ties = G.WaffleNetTies.drcTies(doc, defs), places = new Map(regions.map((r, k) => [r, k]));
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
@@ -699,25 +721,24 @@ globalThis.WaffleDRCPours = (() => {
       const landless = hole && !LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]);
       if (hole && !landless && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
-      const rule = on.clearance && rec.net !== net ? C.clearanceRule(pour, f) : null, touches = on.short && !hole;
+      // A drilled object passing through an internal plane has no land there: the plane keeps its clearance from the
+      // barrel, as the pour engine cuts it. The Clearance rule's cells for pads and vias govern positive pours, not planes.
+      const plane = f.planeHole ? planeOf(r) : null, foreign = on.clearance && rec.net !== net;
+      const drilled = foreign && f.planeHole && scoped ? C.clearanceRule(pour, barrelOf(K, f)) : null;
+      const rule = !foreign ? null : drilled && (plane || f.wall) ? drilled : C.clearanceRule(pour, scoped ? askedAs(K, f) : f), touches = on.short && !hole;
       if (!rule && !touches) return false;
-      // A drilled object passing through an internal plane has no land there: the plane keeps its own
-      // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
-      // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
-      const plane = f.planeHole ? planeOf(r) : null;
-      const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : pourGap(K, C, rule, r, f, landless && !plane);
-      const violation = (g, need, what) => tooNear(K, C, r, rule, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
+      const need = !rule ? 0 : plane ? planeNeed(K, rule, plane) : pourGap(K, C, rule, r, f, landless);
+      const violation = (g, need, what, by = rule) => tooNear(K, C, r, by, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
       const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
-      const v = rule && violation(g, need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance");
+      const v = rule && violation(g, need, plane ? "Plane clearance" : hole || f.wall ? "Hole clearance" : "Pour clearance");
       if (v) found({v});
       if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
-      if (v || hole || !rule) return true;
-      // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well,
-      // wherever that reaches past its land (as the pour engine cuts it), where the rule authors
-      // one (rules.js clearanceLimit: no Hole cell, no hole clearance).
-      const holeNeed = !plane && f.planeHole ? K.clearanceLimit(rule, "poly", "hole") ?? 0 : 0;
-      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, C.least(holeNeed)), holeNeed, "Hole clearance");
+      if (v || hole || f.wall || !rule) return true;
+      // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well, where the rule has one
+      // and it reaches past the land (as the pour engine cuts it). A wall with a part past its land keeps more.
+      const by = drilled || rule, holeNeed = plane || !f.planeHole ? 0 : f.exposed ? wallNeed(K, C, by, f, true) : K.clearanceLimit(by, "poly", "hole") ?? 0;
+      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, C.least(holeNeed)), holeNeed, "Hole clearance", by);
       if (w) found({v: w});
       return true;
     }

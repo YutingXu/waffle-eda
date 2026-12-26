@@ -3497,11 +3497,11 @@ globalThis.WafflePolygonPour=(()=>{
   const oneLand=p=>p.kind!=="via"&&WaffleLayers.index(p.layer)>=0&&WaffleLayers.holeSpan(p)!==null;
   // Whether a pad or via on the layer `named` (WaffleLayers.padLayer) has a land or a hole for a pour on `layer`.
   const reachesLayer=(p,named,layer)=>WaffleLayers.onLayer(named,layer,p)||oneLand(p);
-  // bare: the wall of its drill is all the copper it has there (WaffleResolvedLand.bare); unseen: of a via with no land at
-  // all, which an earlier pour ran over (options.asBefore).
+  // bare: the wall of its drill is all the copper it has there (WaffleResolvedLand.bare); wall: a part of that wall is past
+  // its land; unseen: of a via with no land at all, which an earlier pour ran over (options.asBefore).
   function padOnLayer(doc,p,parent,layer){
     const L=WaffleResolvedLand,source=oneLand(p)&&p.layer!==layer?null:L.geometry(p,layer),via=p.kind==="via";
-    const bare=(!source||source.holeOnly)&&L.bare(p,parent,layer,doc);
+    const open=L.bare(p,parent,layer,doc),bare=open&&(!source||source.holeOnly);
     const nominal=p.drill>0?L.place(p,parent):null;
     let land=source;
     if(!land){
@@ -3510,7 +3510,7 @@ globalThis.WafflePolygonPour=(()=>{
       land={...L.profile("circle",drill,drill,p.angle),x:p.x,y:p.y,drill,holeOnly:true};
     }
     const {at:center,angle,mirror}=L.place(land,parent),{core,r:radius}=L.core(land,center,angle,mirror);
-    return {center,angle,core,radius,w:land.w,h:land.h,drill:land.drill||0,holeOnly:land.holeOnly,nominal,bare,unseen:bare&&via&&!source};
+    return {center,angle,core,radius,w:land.w,h:land.h,drill:land.drill||0,holeOnly:land.holeOnly,nominal,bare,wall:open&&!bare,unseen:bare&&via&&!source};
   }
   // The bare barrel in place of a land, for a pour of its own net. (The spokes at a slot leave from its middle, as those
   // of a land of that shape do.)
@@ -3872,7 +3872,7 @@ globalThis.WafflePolygonPour=(()=>{
   // rules never put a barrel farther out than its land). The polygon's own clearance replaces the
   // rule's gaps, not its hole cell (a power plane's replaces both, as in drc-pours.js pair). A minimum clearance
   // (replacingClearance) only raises them, but for a rule that goes below another (rules.js replaces).
-  const noHoleCell=()=>null;
+  const noHoleCell=()=>null,HOLE=1,WALL=2;
   // The board's pours by id: once a job (with the rule set it holds, which is the job's), not once a pour.
   function pourOwners(doc,options){
     const held=rulesHeld(doc,options);
@@ -3917,9 +3917,10 @@ globalThis.WafflePolygonPour=(()=>{
     }else if(!list.length)gapFn=(net,kind,item)=>raised(.2,kind,item);
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
-      const gapOf=(rule,ck,landless)=>landless&&!options.asBefore?K.landlessGap(rule,compiled,landless):K.clearanceGap(rule,"poly",ck);
-      gapFn=(net,kind,item,parent,at,core,radius=0,landless="")=>{
-        if(unscoped)return raised(gapOf(unscoped,kind,landless),kind,item);
+      // wall: that of a drill no land covers (WALL, for an unplated one HOLE). Its gap is wallGap's (rules.js).
+      const before=options.asBefore,gapOf=(rule,ck,item,wall)=>wall&&!isBefore(before,BEFORE_LANDLESS)?K.wallGap(rule,compiled,item?.kind,wall===WALL&&!before):K.clearanceGap(rule,"poly",ck);
+      gapFn=(net,kind,item,parent,at,core,radius=0,wall=0)=>{
+        if(unscoped)return raised(gapOf(unscoped,kind,item,wall),kind,item);
         const ck=kind||"track";
         if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
         if(!item&&ck==="poly")item={kind:"polygon",layer:poly.layer,net};
@@ -3928,7 +3929,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(ck==="via"&&item&&(item.stackMode&&item.stackMode!=="simple"||item.backdrill||item.shape&&item.shape!=="round"))other.span=subject.span;
         const rule=winner(subject,other);
         // A polygon still cuts around mechanical holes using its normal gap when no hole cell is authored.
-        const gap=rule?gapOf(rule,ck,landless):.2;
+        const gap=rule?gapOf(rule,ck,item,wall):.2;
         return rule?.replaces?gap:raised(gap,kind,item);
       };
     }
@@ -4185,23 +4186,12 @@ globalThis.WafflePolygonPour=(()=>{
     if(!pc.slot)return pc.center;
     return pc.core.reduce((a,b)=>a[0]*dir[0]+a[1]*dir[1]>b[0]*dir[0]+b[1]*dir[1]?a:b);
   }
-  // Whether a barrel's hole clearance h reaches past its land's clearance c anywhere. The drill core
-  // grown by its radius + h lies within the land grown by c where radius + h <= c + the depth of the
-  // drill core inside the land (the least distance from it to the land's outline, along a slot too):
-  // from the land's real outline, so an offset drill or a narrow custom land is cut where it needs.
-  function holeReach(drill,h,pc,c){
-    const core=drill.core,a=core[0],b=core[core.length-1];let depth=Infinity;
-    for(let i=0;i<=(core.length>1?8:0);i++){const t=i/8;depth=Math.min(depth,landDepth(pc,[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]));}
-    return drill.radius+h>c+depth+1e-9;
-  }
-  // The distance from q to the outline of the land core ⊕ radius, negative outside it.
-  function landDepth(pc,q){
-    const core=pc.core,n=core.length;let d=Infinity;
-    const seg=(a,b)=>{const ex=b[0]-a[0],ey=b[1]-a[1],l=ex*ex+ey*ey,t=l>0?Math.max(0,Math.min(1,((q[0]-a[0])*ex+(q[1]-a[1])*ey)/l)):0;return Math.hypot(a[0]+t*ex-q[0],a[1]+t*ey-q[1]);};
-    if(n<3){d=seg(core[0],core[n-1]);return pc.radius-d;}
-    for(let i=0;i<n;i++)d=Math.min(d,seg(core[i],core[(i+1)%n]));
-    return ringHas(core.flatMap(v=>[+v[0],+v[1]]),q[0],q[1])?pc.radius+d:pc.radius-d;
-  }
+  // Whether a drill's clearance h reaches past its land's clearance c anywhere: by the least ring its land leaves around it.
+  const ringOf=(pc,drill)=>WaffleResolvedLand.wallRing({core:pc.core,r:pc.radius},drill.core,drill.radius);
+  const holeReach=(drill,h,pc,c)=>h>c+ringOf(pc,drill)+1e-9;
+  // Whether a land is all beside its drill (an offset one): it joins nothing at the wall, which a relief gives spokes of
+  // its own.
+  const besideDrill=(pc,drill)=>ringOf(pc,drill)<=-Math.max(drill.w,drill.h);
   // A rectangle (four corners, either winding) grown by d with square corners (flat), or null for
   // any other quadrilateral.
   function mitred(core,d){
@@ -4896,12 +4886,14 @@ globalThis.WafflePolygonPour=(()=>{
     // joins the land to that copper, and links copper to the land only through such a spoke: a
     // spoke cut on its way, or one the polygon outline clips short of the land, connects nothing.
     // Tiled pours (and options.earlySpokes) draw the spokes in the one overlay and link the land.
-    function relief(pc,d,link){
+    // drill: that of a land with a part of its wall past it: its air gap is cleared too, and the spokes run past both.
+    function relief(pc,d,link,drill=null){
       if(trace)return;
       const hatched=P.fillMode==="hatched",airGap=d.airGap,cw=d.spokeWidth/2,fallback=Math.hypot(pc.w,pc.h)/2+airGap+Math.max(d.spokeWidth,airGap)+.05;
       // A rectangular land's air gap keeps the land's square corners, as Altium cuts it.
       const gap=!P.powerPlane&&pc.core.length===4&&!(pc.radius>1e-9)&&mitred(pc.core,airGap)||rounded(pc.core,pc.radius+airGap,tol,"outer",arcSink);
       add(CLS.R,gap);
+      const around=drill&&rounded(drill.core,drill.radius+airGap,tol,"outer",arcSink);if(around)add(CLS.R,around);
       if(P.powerPlane){
         // A negative plane has no separate land flash. The inner contour of
         // its thermal aperture is copper, including the mouth of the barrel.
@@ -4913,7 +4905,7 @@ globalThis.WafflePolygonPour=(()=>{
       let landed=!deferSpokes,land=null;
       for(let k=0;k<4;k+=d.entries===2?2:1){
         const angle=base+k*90,dir=angle?Waffle.rotate([1,0],angle):[1,0],origin=spokeOrigin(pc,dir);
-        const frame={x:origin[0],y:origin[1],angle},far=P.powerPlane?null:spokeReach(gap,origin,dir,cw);
+        const frame={x:origin[0],y:origin[1],angle},past=P.powerPlane?null:spokeReach(gap,origin,dir,cw),far=past!=null&&around?Math.max(past,spokeReach(around,origin,dir,cw)??0):past;
         const reach=far==null?fallback:hatched?Math.max(far+.001,fallback):far+.001;
         const spoke=[[0,-cw],[reach,-cw],[reach,cw],[0,cw]].flatMap(q=>world(q[0],q[1],frame));
         if(far==null||!deferSpokes){add(CLS.S,spoke);landed=true;continue;}
@@ -4924,7 +4916,7 @@ globalThis.WafflePolygonPour=(()=>{
         anchors[at].land=land||=rounded(pc.core,pc.radius+.002,tol,"outer");
         if(spoke.length>=6&&near(boxOf(spoke)))spokes.push({flat:spoke,anchor:at});
       }
-      if(landed)anchor(pc.core,pc.radius,link);
+      if(landed){anchor(pc.core,pc.radius,link);if(drill)anchor(drill.core,drill.radius,link);}
     }
     // A land's clearance. Altium cuts a rectangular land's clearance with square corners (as its
     // relief air gap), seen in the stored fill of public boards; other lands grow with round corners.
@@ -4941,18 +4933,18 @@ globalThis.WafflePolygonPour=(()=>{
       if(!near(clipBox([...pc.center,...pc.center],extent)))return;
       const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
       // A bare barrel of the pour's net is joined as its land would be; of another net it is a hole of that net.
-      const bare=pc.bare&&!barrelsBefore,wall=bare&&samePolygonNet(itemNet);
+      const bare=pc.bare&&!barrelsBefore,wall=bare&&samePolygonNet(itemNet),part=pc.wall&&!asBefore;
       if(wall)pc=barrelLand(p,pc);
       const hole=pc.holeOnly;
-      // What has its hole here and no land, for the gap its rule asks (landlessGap).
-      const landless=(hole||wall)&&WaffleLayers.holeOn(p,parent,layer,doc)?p.kind==="via"?"via":"pad":"";
+      // Its drill here without a land, for the gap its rule asks (wallGap).
+      const open=(hole||wall)&&WaffleLayers.holeOn(p,parent,layer,doc)?pc.bare&&!P.powerPlane?WALL:HOLE:0;
       if(P.powerPlane&&pc.drill>0){
         const joined=!hole&&p.plated!==false&&samePolygonNet(itemNet);
         pc=drilledShape(p,pc,joined?P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0:0);
         if(!joined){obstacle(pc.core,pc.radius,clearance(itemNet||"","hole",p,parent,pc.center,pc.core,pc.radius));return;}
       }
       if(hole||(pc.drill>0&&p.plated===false)){
-        const drill=drilledShape(p,pc),c=clearance(bare?itemNet:"","hole",p,parent,pc.center,drill.core,drill.radius,landless);
+        const drill=drilledShape(p,pc),c=clearance(bare||p.plated===false&&!asBefore?itemNet:"","hole",p,parent,pc.center,drill.core,drill.radius,open);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
         // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
@@ -4970,9 +4962,16 @@ globalThis.WafflePolygonPour=(()=>{
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
-        if(d.style==="relief")relief(pc,d,link);
-        else if(d.style==="none")landObstacle(pc,clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius,wall&&landless));
-        else anchor(pc.core,pc.radius,link);
+        // (A wall with a part past its land is joined as its land is, and kept clear of as it is.)
+        const drill=part&&!P.powerPlane?barrelLand(p,pc):null;
+        if(d.style==="relief"){
+          const apart=drill&&besideDrill(pc,drill);
+          relief(pc,d,link,apart?null:drill);if(apart)relief(drill,d,link);
+        }
+        else if(d.style==="none"){
+          landObstacle(pc,clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius,open));
+          if(drill)obstacle(drill.core,drill.radius,clearance(itemNet,"hole",p,parent,drill.center,drill.core,drill.radius,WALL));
+        }else{anchor(pc.core,pc.radius,link);if(drill)anchor(drill.core,drill.radius,link);}
         return;
       }
       const c=clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius);
@@ -4980,7 +4979,10 @@ globalThis.WafflePolygonPour=(()=>{
       // A plated barrel of another net also keeps the rule's hole clearance (Altium's Poly-Hole
       // cell), measured from the drill, wherever that reaches past the land's own clearance. Only
       // a gap that shapes copper enters the clearance trace (pour signatures stay as they were).
-      if(pc.drill>0&&!P.powerPlane&&gapFor.holeCell!==noHoleCell){
+      if(part){
+        const drill=drilledShape(p,pc);
+        obstacle(drill.core,drill.radius,clearance(itemNet,"hole",p,parent,drill.center,drill.core,drill.radius,WALL));
+      }else if(pc.drill>0&&!P.powerPlane&&gapFor.holeCell!==noHoleCell){
         const drill=drilledShape(p,pc),h=gapFor.holeCell(itemNet,p,parent,drill.center,drill.core,drill.radius);
         if(h!=null&&h>c+1e-9&&holeReach(drill,h,pc,c)){trace?.(h);obstacle(drill.core,drill.radius,h);}
       }
@@ -7806,14 +7808,15 @@ globalThis.WafflePolygonPour=(()=>{
     return fps.get(g);
   }
   // The drills a row brings that are unplated, or may be without a land on some copper layer
-  // (WaffleResolvedLand.mayBeBare): {row, index, layer, box}, the pad's place in its footprint, the layer of its one
-  // land (oneLand; null for any other) and the box of the hole on the board. null for none.
+  // or with a part of the wall past it (WaffleResolvedLand.mayBeBare): {row, index, part, layer, box}, the pad's place in
+  // its footprint, whether it is the last of these at most, the layer of its one land (oneLand; null for any other) and
+  // the box of the hole on the board. null for none.
   function landlessHoles(i,defs){
     const part=i.kind==="part"?i:null;let out=null;
     (part?partFp(defs,i)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]).forEach((p,index)=>{
-      if(!(p.drill>0&&p.plated===false)&&!WaffleResolvedLand.mayBeBare(p))return;
+      const may=p.drill>0&&p.plated===false?"bare":WaffleResolvedLand.mayBeBare(p);if(!may)return;
       const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=WafflePCBAppearance.padCenter({x:+p.x||0,y:+p.y||0},part);
-      (out||=[]).push({row:i,index,layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
+      (out||=[]).push({row:i,index,part:may==="part",layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
     });
     return out;
   }
@@ -7977,8 +7980,9 @@ globalThis.WafflePolygonPour=(()=>{
   // Copper that this engine pours otherwise than an earlier build did signs a word of its own beside the others, which say
   // what that build read (options.asBefore): BEFORE_HOLES before the first of these changes, BEFORE_INK before the second,
   // BEFORE_BARRELS before the third, BEFORE_LANDLESS before the hole of a pad or via that has no land on its layer kept the
-  // greater of two gaps (landlessGap in rules.js). Each reads all that came after it as before too (isBefore).
-  const BEFORE_HOLES=1,BEFORE_INK=2,BEFORE_BARRELS=3,BEFORE_LANDLESS=4,isBefore=(asBefore,change)=>asBefore>0&&asBefore<=change;
+  // greater of two gaps under a rule from Altium, BEFORE_WALLS before the wall of any plated drill that no land covers did
+  // (wallGap in rules.js). Each reads all that came after it as before too (isBefore).
+  const BEFORE_HOLES=1,BEFORE_INK=2,BEFORE_BARRELS=3,BEFORE_LANDLESS=4,BEFORE_WALLS=5,isBefore=(asBefore,change)=>asBefore>0&&asBefore<=change;
   // The clearance gaps rows are given by the pour p (rowTerms' compute).
   const gapsOf=(doc,defs,p,options,chunk)=>function*(rows,emit){let row=null;yield* prepareSteps(doc,defs,p,{...options,items:rows,noGlobals:true,arcs:false,
     slices:chunk!==Infinity,stats:{},traceClearance:gap=>emit(row,gap),traceItem:i=>{row=i;}});};
@@ -7997,14 +8001,14 @@ globalThis.WafflePolygonPour=(()=>{
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const holes=[...basis.holes.values()].flat();if(!holes.length)return;
     const h=fastHasher(true),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
-    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.landlessGap(r,C,kind)>K.clearanceGap(r,"poly","hole")));}return asks;};
+    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.wallGap(r,C,kind,false)>K.clearanceGap(r,"poly","hole")));}return asks;};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(word===undefined){
         const reached=holes.filter(q=>!missesSignatureArea(q.box,0,b.area)),near=reached.filter(q=>q.layer!==null),S=sumOf();
         // (Text and footprint copper as before in these readings: b.words does not tell when they change.)
         if(b.regionGap&&near.length)yield* addGapChange(S,h,[...new Set(near.map(q=>q.row))],doc,defs,b.p,options,BEFORE_HOLES,BEFORE_INK,chunk);
-        if(reached.length&&padsAsk())yield* addGapChange(S,h,[...new Set(reached.map(q=>q.row))],doc,defs,b.p,options,BEFORE_LANDLESS,0,chunk);
+        if(reached.length&&padsAsk())yield* addGapChange(S,h,[...new Set(reached.map(q=>q.row))],doc,defs,b.p,options,BEFORE_LANDLESS,BEFORE_WALLS,chunk);
         holeWords.set(b.words,word={holes:S.n||near.some(q=>q.layer!==b.p.layer)?S:null,bare:yield* bareTerms(h,b.p,reached,doc,defs,options)});
         if(chunk!==Infinity)yield;
       }
@@ -8015,19 +8019,46 @@ globalThis.WafflePolygonPour=(()=>{
   // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net as that to
   // a hole of no net. A pour that does otherwise there now signs one more word, of what it reads at the barrels its
   // outline comes near enough to for that to change its copper or what it joins: how it connects to one of its net, how
-  // far it keeps from any other. null for every other pour.
+  // far it keeps from any other. So does one whose gap to such a wall, or to an unplated hole with a net, is another than
+  // before this engine asked for one there as copper of its net (BEFORE_WALLS), and one that meets a wall with a part past
+  // its land, which was read as that land alone. null for every other pour.
   function* bareTerms(h,polygon,reached,doc,defs,options){
     const holes=[];
     for(const {row,index} of reached){
       const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=padOnLayer(doc,p,parent,polygon.layer);
-      if(pc?.bare)holes.push({p,parent,index:parent?index:null,pc});
+      const net=pc&&WafflePCBAppearance.padNet(p,parent)||"";
+      if(pc?.bare||pc?.wall&&!polygon.powerPlane||net&&p.plated===false&&!polygon.powerPlane)holes.push({p,parent,index:parent?index:null,pc,net});
     }
     if(!holes.length)return null;
     const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf(),outline=P.outline.flatMap(q=>[+q[0],+q[1]]);
+    const gapWas=clearanceFor(doc,P,{...options,connect,defs,owner:polygon,asBefore:BEFORE_WALLS});
+    // (An obstacle's ring lies up to a tenth and the tolerance beyond its radius: obstacle, in prepareSteps.)
+    const meets=(core,far)=>ringHas(outline,...core[0])||lineNearPoly(P.outline,core.length>1?core:[core[0],core[0]],far);
+    // What a pour does at the wall past a land, or at a hole by its gap, where that is not what it did: [how far from the
+    // hole's axis it did something before, how far it does now, the word]. null where its copper is what it was.
+    const changed=({p,parent,pc,net},drill,d)=>{
+      const at=[p,parent,pc.center,drill.core,drill.radius],open=pc.bare||pc.wall?WALL:pc.holeOnly&&WaffleLayers.holeOn(p,parent,polygon.layer,doc)?HOLE:0;
+      let was,now=gap(net,"hole",...at,open),kind="wall";
+      if(!pc.wall){
+        if(d&&d.style!=="none"||P.powerPlane)return null;
+        if(!pc.bare)kind="unplated";
+        was=gapWas(pc.bare?net:"","hole",...at,open);if(now===was)return null;
+      }else{
+        const land=pc.core.length>1?[...pc.core,pc.core[0]]:pc.core,c=gap(net,p.kind==="via"?"via":"th",p,parent,pc.center,pc.core,pc.radius);
+        if(d?.style==="direct")return meets(drill.core,drill.radius+TOUCH)&&!meets(land,pc.radius)?[0,drill.radius+TOUCH,["joined"]]:null;
+        // (Where the land is all beside the drill its wall has spokes of its own, as long as a barrel's.)
+        if(d?.style==="relief")return [0,drill.radius+d.airGap+(besideDrill(pc,drill)?Math.hypot(drill.w,drill.h)/2+Math.max(d.spokeWidth,d.airGap)+.05:0),[kind,d.airGap]];
+        const h=d?null:gap.holeCell(net,...at);was=h!=null&&h>c+1e-9?h:0;
+        if(now<=was+1e-9||!holeReach(drill,now,pc,c))return null;
+      }
+      return [drill.radius+was,drill.radius+now,[kind,drill.radius+now]];
+    };
     const terms=yield* rowTerms(h,holes,function*(_,emit){
-      for(const {p,parent,index,pc} of holes){
-        const row=parent||p,net=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"",drill=drilledShape(p,pc);
-        const o=connectTarget(doc,P,p,parent,row.id,parent?"pad"+index:0,index,parent&&partFp(defs,parent,doc),parent&&defs?.get?.(parent.def),null),d=o&&connect.decide(o);
+      for(const hole of holes){
+        const {p,parent,index,pc,net}=hole,row=parent||p,drill=drilledShape(p,pc);
+        const o=connectTarget(doc,P,p,parent,row.id,parent?"pad"+index:0,index,parent&&partFp(defs,parent,doc),parent&&defs?.get?.(parent.def),null),d=o&&connect.decide(o),x=changed(hole,drill,d);
+        if(x&&meets(drill.core,1.1*Math.max(x[0],x[1])+P.arcApproximation))emit(row,[index,...x[2]]);
+        if(!pc.bare)continue;
         const {core}=drill,shape=o?o.pc:drill,kept=net=>drill.radius+gap(net,"hole",p,parent,pc.center,core,drill.radius);
         // How far from the hole's axis it did something before, and does now (relief: its air gap, and as far as a spoke
         // may be drawn where that is not at the gap's edge).
@@ -8038,7 +8069,6 @@ globalThis.WafflePolygonPour=(()=>{
           now=P.powerPlane||P.fillMode==="hatched"?Math.hypot(shape.w,shape.h)/2+d.airGap+Math.max(d.spokeWidth,d.airGap)+.05:shape.radius+d.airGap;
           word=[d.style,d.spokeWidth,d.entries,d.angle,d.airGap];
         }
-        // (An obstacle's ring lies up to a tenth and the tolerance beyond its radius: obstacle, in prepareSteps.)
         if(ringHas(outline,...pc.center)||lineNearPoly(P.outline,core.length>1?core:[core[0],core[0]],1.1*Math.max(before,now)+P.arcApproximation))emit(row,[index,...word]);
       }
     });
@@ -8281,7 +8311,7 @@ globalThis.WafflePolygonPour=(()=>{
     const cutouts=boardCutouts(doc),split=splitBoard(doc),beside=/** @type {any} */(basis).beside=new Set(),ends=/** @type {any} */(basis).ends=new Map(),holed=/** @type {any} */(basis).holed=new Set();
     const noteEnds=(p,s,area)=>{
       if(cutoutBeside(doc,s,cutouts))beside.add(p.id);if(split)ends.set(p.id,signedEnds(layerEnds(doc,defs,s)));
-      if(keepsHoleCell(s,reach)&&[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area))))holed.add(p.id);
+      if(keepsHoleCell(s,reach)&&[...holes.values()].some(own=>own.some(q=>!q.part&&!missesSignatureArea(q.box,0,area))))holed.add(p.id);
     };
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
@@ -10634,8 +10664,9 @@ globalThis.WafflePolygonPour=(()=>{
       for(const g of groups.values()){
         const layer=g[0].layer;
         if(g[0].net!==net||!reachesLayer(p,l,layer))continue;
-        let pc=padOnLayer(doc,p,parent,layer);if(pc?.bare)pc=barrelLand(p,pc);
-        if(pc&&(pc.bare||!pc.holeOnly&&pc.drill<Math.min(pc.w,pc.h)-1e-9))visit(g,pc.core,pc.radius,pc.center,link);
+        const pc=padOnLayer(doc,p,parent,layer),open=pc&&(pc.bare||pc.wall);if(!pc)continue;
+        if(!pc.holeOnly&&(open||pc.drill<Math.min(pc.w,pc.h)-1e-9))visit(g,pc.core,pc.radius,pc.center,link);
+        if(open){const drill=barrelLand(p,pc);visit(g,drill.core,drill.radius,drill.center,link);}
       }
     };
     const path=(item,net,link,parent,joined)=>{

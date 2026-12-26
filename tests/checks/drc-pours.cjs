@@ -556,10 +556,11 @@ test("every drilled hole keeps the Poly-Hole gap from poured copper the pour did
   const holes = [hole("npth", 6, {plated: false}), hole("npth-gnd", 10, {plated: false, net: "GND"}), hole("other", 14, {net: "SIG"}),
     hole("named", 18, {plated: false, layer: "Multi-Layer"}), hole("own", 22, {net: "GND"})];
   const found = d => P.verify(d, new Map(), rules(.2)).violations.filter(v => v.what === "Hole clearance").map(v => [v.otherId, v.actual, v.at, v.required]);
-  // Poured before the holes were drilled: unplated holes of any net and a plated hole of another net are in the copper.
+  // Poured before the holes were drilled: unplated holes of any net and a plated hole of another net, by its wall, are
+  // in the copper.
   const stale = pour(board(), .2);
   stale.items.push(...holes);
-  assert.deepEqual(found(stale), [["npth", 0, [6, 6], .2], ["npth-gnd", 0, [10, 6], .2], ["other", 0, [14, 6], .2], ["named", 0, [18, 6], .2]]);
+  assert.deepEqual(found(stale), [["npth", 0, [6, 6], .2], ["npth-gnd", 0, [10, 6], .2], ["other", 0, [14.6, 6], .2], ["named", 0, [18, 6], .2]]);
   // Poured around them: clean, but for the hole on a layer the pour does not know (it pours over it).
   const poured = board();
   poured.items.push(...holes);

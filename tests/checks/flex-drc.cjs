@@ -102,6 +102,15 @@ assert.ok(R.categories.includes("Rigid-Flex"));
   );
   assert.equal(R.drc(doc,new Map(),rules,{types:["flexRouting"]}).total,0,"back-drilled layer has no land needing a teardrop");
 }
+// A track in flex that ends on the wall of a drill without a land there has no land to take a teardrop; one on a via's
+// land no wider than its drill has.
+if(!globalThis.WaffleViaStack)require("../../app/packages/pcb-stackup/viastack.js");
+for(const [land,want] of [[0,0],[.4,1],[.8,1]]){
+  const doc=board();
+  doc.items.push({id:"bare",kind:"via",x:41,y:25,diameter:.8,drill:.4,net:"V",stackMode:"full",padStack:{Bottom:{diameter:land}}},
+    {id:"tBot",kind:"track",net:"V",points:[[38,25],[41,25]],width:.2,layer:"Bottom"});
+  assert.equal(R.drc(doc,new Map(),rules,{types:["flexRouting"]}).violations.filter(v=>v.check==="teardrop").length,want,"a land of "+land);
+}
 // The checks cut copper by region and by bend zone.
 const run=(doc,types,lib=new Map(),set=rules)=>R.drc(doc,lib,set,{types}).violations.map(v=>({...v,text:v.title+" | "+(v.detail||v.actual)}));
 const track=(id,points,layer="Top",net="S",width=.2)=>({id,kind:"track",net,points,width,layer});

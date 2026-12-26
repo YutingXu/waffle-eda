@@ -143,13 +143,14 @@ globalThis.WaffleRuleLint = (() => {
   }
   const subjectResult = (r, side, subject) => R().kit.allScope(r[side]) ? true : r[side + "Plan"]?.test?.(subject) ?? null;
   function localCoverage(rows, lists, project, board, add, budget) {
-    const tested = new Map(), scopeSides = ["scope", "scope2"];
+    const answers = new Map(), viaAnswers = new Map(), scopeSides = ["scope", "scope2"];
     const xSignal = plan => plan.dependencies?.some(k => k === "relation:xsignal" || k === "relation:xsignalclass");
     let paths, comparisons = 1200000;
     for (const r of rows) for (const [index, side] of scopeSides.entries()) {
       if (R().kit.allScope(r[side])) continue;
       const plan = r[side + "Plan"];
       if (!plan?.test) continue;
+      const clearance = r.type === "clearance", tested = clearance ? viaAnswers : answers, read = R().kit.clearanceSubject;
       if (!tested.has(plan)) {
         let groups = lists;
         if (xSignal(plan)) {
@@ -160,7 +161,7 @@ globalThis.WaffleRuleLint = (() => {
         let empty = true;
         outer: for (const group of groups) for (const subject of group) {
           if (--comparisons < 0) { budget.limited = true; empty = false; break outer; }
-          if (plan.test(subject) !== false) { empty = false; break outer; }
+          if (plan.test(clearance ? read(subject) : subject) !== false) { empty = false; break outer; }
         }
         tested.set(plan, empty);
       }
