@@ -81,9 +81,9 @@ globalThis.WaffleChecks = (() => {
     const d = typeof doc === "string" ? doc : doc?.id ?? null, check = "layout.fab." + i.check, q = F.point(i.at), idStr = F.pairIds(i.id, i.otherId);
     const idA = typeof i.id === "string" ? i.id : "", idB = typeof i.otherId === "string" ? i.otherId : "";
     const objects = !idA ? (idB ? [{doc: d, id: idB}] : []) : !idB || idA === idB ? [{doc: d, id: idA}] : idA < idB ? [{doc: d, id: idA}, {doc: d, id: idB}] : [{doc: d, id: idB}, {doc: d, id: idA}];
-    const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null;
-    const keys = pad ? F.padKeys(check, "", idStr, subject) : null;
-    return F.make({key: F.keyRaw(check, "", idStr, pad), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
+    const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null, sig = pad ?? (i.within ? "in:" + i.within : "");
+    const keys = pad ? F.padKeys(check, "", idStr, subject) : i.within ? [F.keyRaw(check, "", idStr)] : null;
+    return F.make({key: F.keyRaw(check, "", idStr, sig), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
       domain: "layout", doc: d, objects, at: q ? [{doc: d, point: q}] : [], subject, text: i.title + ": " + i.text,
       measure: i.actual != null && i.required != null ? {actual: i.actual, required: i.required, limit: i.limit || "min", unit: i.unit || "mm"} : null}, i);
   }
@@ -851,11 +851,17 @@ globalThis.WaffleChecks = (() => {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })();
       const p = env.mutable(), r = checkRun(p, {include_waived: true, merge: true}, env);
       // A merged problem answers to its own key and to each engine's (check with merge: false lists those).
-      const hit = r.list.find(x => x.key === a.violation_key || x.keys?.includes(a.violation_key)) || (() => { throw Error("No problem with key " + a.violation_key + ". Run check to list the current keys."); })();
-      const v = hit.members?.find(x => x.key === a.violation_key || x.keys?.includes(a.violation_key)) || hit;
-      const w = W.waive(p, v, {note: a.note || "", holds: a.holds, author: a.author});
+      const named = key => {
+        const is = x => x.key === key || x.keys?.includes(key), hit = r.list.find(is);
+        if (!hit) throw Error("No problem with key " + key + ". Run check to list the current keys.");
+        return hit.members?.find(is) || hit;
+      };
+      const done = (a.violation_keys || [a.violation_key]).map(named).map(v => {
+        const w = W.waive(p, v, {note: a.note || "", holds: a.holds, author: a.author});
+        return {key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", measure: w.measure || null}};
+      });
       env.touched();
-      return {waived: true, key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", measure: w.measure || null}};
+      return {waived: true, ...(a.violation_keys ? {waivers: done} : done[0])};
     }
     if (op === "waivers") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })(), action = a.action || "list";

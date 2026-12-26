@@ -143,11 +143,11 @@ globalThis.WaffleDRCInspector = (() => {
     if (!current()) return;
     const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell), N = L?.need?.(["WaffleUIKit", "WaffleDRCWaivers"]);
     if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
-    const commit = note => {
+    const commit = (note, chosen = [v]) => {
       if (!current()) return false;
-      try { Waffle.editOrThrow(host, () => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
+      try { Waffle.editOrThrow(host, () => { for (const x of chosen) W.waive(host.project(), x, {note}); }, undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
       host.invalidate?.(); after();
-      host.info?.("Waived: " + WaffleFindings.title(v.check) + ". Saved with the project; it is listed for review if its objects change.");
+      host.info?.("Waived: " + WaffleFindings.title(v.check) + (chosen.length > 1 ? " (" + chosen.length + ")" : "") + ". Saved with the project; it is listed for review if its objects change.");
       return true;
     };
     if (!S?.dialog || !N || typeof document === "undefined") { commit(""); return; }
@@ -155,10 +155,10 @@ globalThis.WaffleDRCInspector = (() => {
     // Messages too (messages.js), its sentence word for word (OWNER-DECISIONS 3c).
     const [UI, DW] = await N;
     if (!current()) return;
-    const {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose.");
+    const {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose."), apply = DW.applyTo(UI, host.doc(), v, navigable(host.doc().id));
     S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", WaffleFindings.title(v.check) + " · " + v.text),
-      el("p", DW.WAIVED_FACTS), row],
-      actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim())}]});
+      el("p", DW.WAIVED_FACTS), row, apply.row].filter(Boolean),
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim(), apply.chosen())}]});
   }
   function render() {
     if (!state) return;
@@ -245,7 +245,7 @@ globalThis.WaffleDRCInspector = (() => {
   async function waive(v) {
     const current = captureFinding(v), L = globalThis.WaffleLazy;
     if (!globalThis.WaffleDRCWaivers && L?.modules?.().includes("WaffleDRCWaivers")) { try { await L.need("WaffleDRCWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    if (current()) globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); });
+    if (current()) globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); }, V()?.violations?.(host.doc().id));
   }
   function unwaive(v) {
     const W = globalThis.WaffleDRCWaivers, d = host.doc();

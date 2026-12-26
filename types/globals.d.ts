@@ -231,6 +231,8 @@ interface WaffleModelAPI {
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };
+  inFootprint(feature: {parent?: any; item?: any; art?: any}): string;
+  about(a: any, b?: any): {id: string | null; otherId?: string | null; within?: string};
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
   /** A pin orientation's body-to-tip direction in the symbol's own axes. */
