@@ -330,6 +330,17 @@ globalThis.WaffleKeymap = (() => {
     "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line","add-stiffener",
     "(?:pin|gate)-swap","swap-optimise","route-(?:diffpair|bus|multi|corridor|gloss|retrace|tabs|tabs-trapezoid)","bus-(?:tune-group|reroute)",
     "diffpair-(?:retrace|gloss)","length-tune.*","phase-tune-static","autoroute(?:-.+)?","unroute-.+","delete-net-copper","fanout","logo","waffle-.+"].join("|")+")$");
+  // The commands about the whole project. all: it starts once every member of a folder project has been read
+  // (folder-project-ui.js). main: it runs in the main window, which has the project: a detached window, which has one
+  // document, hands it over (editor.js dispatchAction, project-window-client.js). here: with the document and the
+  // selection it was started on.
+  const PROJECT_COMMANDS=[
+    ["all main here","compare connectivity compile erc bom annotate annotate-quiet annotate-force annotate-reset mcp eco eco-reverse output-jobs"],
+    ["all","fab fab-outputs"],
+    ["main here","pcb-annotate board-channel-overrides sync-settings panelize multichannel mc-sync symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
+    ["main","new new-from-template open start-page tutorial recover close-project next-project prev-project reopen-document save-as save-project-zip discard-import-data import-altium import-report add-schematic add-pcb add-drawing add-existing collab-live changes-since-opened history history-working project-history compare-branches merge-files merge-conflicts git-commit git-merge-driver"]
+  ].map(([needs,actions])=>[needs.split(" "),new Set(actions.split(" "))]);
+  const wholeProject=(action,need)=>PROJECT_COMMANDS.some(([needs,actions])=>needs.includes(need)&&actions.has(action));
   const some=f=>f.items.length>0;
   const SELECTION={
     some:[f=>f.textOf?"This text belongs to "+f.textOf+". Drag it to move it, or hide it in Properties.":"Select an object first.",some],
@@ -1431,7 +1442,7 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    needs,refusal,
+    needs,refusal,wholeProject,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){for(const c of commands.values())if(c.edits&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,

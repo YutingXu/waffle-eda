@@ -145,22 +145,18 @@ globalThis.WaffleGenericPartsUI = (() => {
     host.selectDocument(sheet.id);
     return true;
   }
-  // Add the definition (no undo step of its own: an unused generic definition is pruned on the next
-  // generic edit) and start Place Component with the value and ratings as the placement template.
-  // A definition added here and still unused when placement ends (Escape) is taken out again.
+  // Start Place Component with the value and ratings as the placement template. A definition the library
+  // does not have yet comes with the first part placed (editor.js bringing).
   function startPlace(host, spec) {
     if (!needSheet(host)) return;
-    let def, added = false;
-    const project = host.project(), unused = () => !project.documents.some(d => (d.items || []).some(i => i.kind === "part" && i.def === def.id));
-    const made = [];
-    const drop = () => { if (added && host.project() === project && unused()) host.derive(() => { project.library = project.library.filter(d => d !== def); }, {touched: [{library: [def]}]}); };
-    try { host.derive(() => { def = GP().ensure(project, spec, made); added = made.length > 0; }, {touched: [{library: made}]}); } catch (e) { host.info(e.message); return; }
+    let def;
+    try { def = GP().make(spec, host.project()); } catch (e) { host.info(e.message); return; }
+    def = host.defs().get(def.id) || def;
     const value = spec.value != null ? (GP().valueText(def.generic.family, spec.value) ?? def.value) : def.value;
     const params = {...GP().defaults(def.generic), ...(spec.parameters || {})};
     const probe = {parameters: {}, value};
     GP().applyValues(probe, def, value, params);
-    if (!host.placeDef(def, "schematic")) { drop(); return; }
-    if (added) { const watch = () => host.tool?.() === "place" ? setTimeout(watch, 400) : drop(); setTimeout(watch, 400); }
+    if (!host.placeDef(def, "schematic")) return;
     // Schematic placement (sch-place.js) carries the value and ratings onto each placed copy.
     const template = () => globalThis.WaffleSchPlace?.setTemplate?.({value, parameters: probe.parameters});
     if (globalThis.WaffleSchPlace) template();

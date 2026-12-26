@@ -139,7 +139,7 @@ globalThis.WaffleRevisionsUI = (() => {
     if (!bar) return;
     chip = bar.querySelector(".revision-chip") || el("button", "", "revision-chip status-action", {type:"button", "data-sb-item":"revision"});
     if (!chip.isConnected) {
-      chip.onclick = () => open({});
+      chip.onclick = () => host.act("revisions");
       const anchor = bar.querySelector(".variant-switch") || bar.querySelector(".hv-status") || bar.querySelector(".status-sep-project") || bar.querySelector("#doc-kind");
       if (anchor) anchor.after(chip); else bar.append(chip);
     }
@@ -154,7 +154,9 @@ globalThis.WaffleRevisionsUI = (() => {
     }
     const text = el("div", null, "ui-notice-text"), actions = el("div", null, "ui-notice-actions");
     text.append(el("span", "Rev " + w.letter, "ui-notice-title"), " " + R.statusLabel(w.status) + " · read-only. Edits start in a new revision.");
-    actions.append(btn("New revision from " + w.letter, () => newFrom({}, null), "revision-banner-primary"), btn("Revisions…", () => open({}), "revision-banner-more"));
+    // (A detached window has no revisions of its own to start from: the main window asks.)
+    const fromHere = () => G.WaffleProjectWindowClient?.isMirror?.() ? host.act("revision-new") : newFrom({}, null);
+    actions.append(btn("New revision from " + w.letter, fromHere, "revision-banner-primary"), btn("Revisions…", () => host.act("revisions"), "revision-banner-more"));
     for (const b of actions.children) delete /** @type {HTMLElement} */ (b).dataset.size; // the notice sizes its actions
     banner.replaceChildren(el("span", null, "ui-dot", {"aria-hidden": "true", "data-tone": "success"}), text, actions);
   }

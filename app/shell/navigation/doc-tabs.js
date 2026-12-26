@@ -249,6 +249,9 @@ globalThis.WaffleDocTabs = (() => {
     const id = o.id || host.currentId(), list = strip(pane);
     const kindOf = x => host.docById(x)?.kind || "", ids = pick(cmd, id, list, kindOf, x => !modified(x));
     if (!ids.length) { if (cmd === "saved") host.info(t("tabs.none_saved")); return true; }
+    // A detached window closes with its tab, which goes back to the main window: nothing is left there, so nothing asks.
+    const windows = globalThis.WaffleProjectWindowClient;
+    if (windows?.isMirror?.()) { await windows.returnTabs({tab: ids[0]}); return true; }
     busy = true;
     try {
       const open = stillOpen(ids, pane), ask = ids.filter(x => !open.has(x) && modified(x));

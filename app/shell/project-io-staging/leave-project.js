@@ -11,6 +11,8 @@
 //   <the synchronous switch>; t.commit();  // destructive effects (delete a recovery copy, release drafts) run now
 //   finally t.cancel();                    // no-op after commit
 //
+// In a detached window every switch to another project is refused at once: ask() answers false.
+//
 // Prompts only record answers. An answer holds for the state it was given about: ready() calls every participant
 // again, and one whose work changed since (edits made while the destination loaded) asks again. ready() returns
 // only after a full pass that needed no prompt, so the caller commits in the same task as the last check. A
@@ -220,6 +222,12 @@ globalThis.WaffleLeaveProject = (() => {
     }
     t.ask = () => pass(false);
     t.ready = () => pass(true);
+    // A detached window shows one document of the main window's project (its first replace: "arrival"). Another project
+    // there could take no edit, and the next change in the main window would drop it.
+    if (!same(o.reason) && o.reason !== "arrival" && G.WaffleProjectWindowClient?.isMirror?.()) {
+      host?.info?.("Open, create and close projects in the main window.");
+      t.cancel();
+    }
     return t;
   }
 

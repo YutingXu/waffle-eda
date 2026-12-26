@@ -41,7 +41,7 @@ globalThis.WaffleSchPlace = (() => {
     const n = Math.max(0, +m[2] + step), digits = String(n);
     return m[1] + (m[2].length > 1 && m[2][0] === "0" ? digits.padStart(m[2].length, "0") : digits);
   }
-  const refsIn = project => new Set((project?.documents || []).flatMap(d => d.items.filter(i => i.kind === "part" && i.ref).map(i => i.ref.toUpperCase())));
+  const refsIn = project => new Set(Waffle.everyDocument(project).flatMap(d => d.items.filter(i => i.kind === "part" && i.ref).map(i => i.ref.toUpperCase())));
   // The first free name from `name`, stepping its trailing number (or appending 1).
   function nextFree(name, used, step = 1) {
     let n = String(name || "U1");
@@ -62,7 +62,7 @@ globalThis.WaffleSchPlace = (() => {
   }
   function scanProject(project, targetKey) {
     const used = new Set(), same = [];
-    for (const d of project?.documents || []) {
+    for (const d of Waffle.everyDocument(project)) {
       const sch = d.kind === "schematic";
       for (const i of d.items) {
         if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;

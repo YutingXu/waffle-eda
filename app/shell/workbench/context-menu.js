@@ -703,10 +703,7 @@ globalThis.WaffleContextMenu = (() => {
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      const item = {label, action:"project-connection-scope", enabled:true, run:projectAction(
-        ["WaffleProjectConnections", "WaffleRules"], () => G.WaffleProjectConnections.open(host))};
-      const at = !active ? 2 : 0;
-      list.splice(at, 0, item, SEP);
+      list.splice(active ? 0 : 2, 0, {label, action:"project-connection-scope", enabled:true}, SEP);
     }
     const box = trigger.getBoundingClientRect();
     popup(ctx, list, trigger.getAttribute("aria-label"), box.left, box.bottom, trigger, true);
@@ -1054,6 +1051,11 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("drc-ignore", () => drcIgnore(host));
     host.registerAction("close-project", () => closeProject(host));
     host.registerAction("add-existing", () => addExisting(host));
+    host.registerAction("project-connection-scope", async () => {
+      const current = G.WaffleProjectSession.capture(host);
+      await G.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"]);
+      if (current()) return G.WaffleProjectConnections.open(host);
+    });
     host.registerAction("reveal-project", () => revealProject(host));
     host.on?.("document", () => {lastCtx = null;});
     host.on?.("replace", () => {lastCtx = null;});

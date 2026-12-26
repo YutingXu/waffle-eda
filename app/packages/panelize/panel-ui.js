@@ -360,19 +360,6 @@ globalThis.WafflePanelUI = (() => {
   // ------------------------------------------------------------------ tool surface
   function open(host, options = {}) {
     H ||= host;
-    if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
-      return globalThis.WaffleShell?.openTool?.({
-        id: "panelize",
-        isCurrent: WaffleProjectSession.command(host, {live: true}).isCurrent,
-        title: "Panelize",
-        scope: ["pcb", "panel"],
-        requiresWriter: true,
-        action: "panelize",
-        // The Writer shows its own document: name the board or panel this window is on.
-        args: {...options, docId: options.docId ?? host.doc()?.id},
-        build: () => null,
-      }) ?? null;
-    }
     // The rail is built from the UI kit (lazy): the tool opens once it is there.
     const current = WaffleProjectSession.capture(host, {document:true});
     return WaffleLazy.need("WaffleUIKit").then(() => current() ? openPanel(host, options) : null, e => current() && host.info?.(e.message));
@@ -380,12 +367,7 @@ globalThis.WafflePanelUI = (() => {
   function openPanel(host, options) {
     ensureCss();
     const project = host.project();
-    // A detached window names its own document. Never substitute the writer's current tab.
-    const from = options.docId == null ? host.doc() : docById(options.docId, host);
-    if (!from || (options.docId != null && from.kind !== "panel" && from.kind !== "pcb")) {
-      host.info?.("The requested board or panel is unavailable.");
-      return null;
-    }
+    const from = host.doc();
     let doc = from.kind === "panel" && !options.create ? from : null;
     if (!doc) {
       const board = from.kind === "pcb" ? from : from.kind === "panel" ?
@@ -413,8 +395,6 @@ globalThis.WafflePanelUI = (() => {
       isCurrent: current,
       title: "Panelize",
       scope: ["pcb", "panel"],
-      requiresWriter: true,
-      action: "panelize",
       defaultHost: "float",
       preferredDockArea: "right",
       defaultSize: {w: 840, h: 620},
