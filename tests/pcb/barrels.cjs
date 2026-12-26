@@ -81,6 +81,22 @@ test("the clearance is the one the rules give the pad or via, by its net too", (
   const cells = connect(CONNECT.none); cells.list.find(r => r.type === "clearance").objects = {"poly-hole": .35, "via-poly": .6, "th-poly": .6};
   each(BARE, (hole, o, name) => { for (const net of ["A", "B"]) near(edge(fill(board(hole, [pour(net)], {...o, rules: cells}))), .35, `${name} and a pour of ${net}`); });
 });
+test("a rule from Altium holds it by the greater of its own gap and the hole's", () => {
+  for (const [hole, via, th] of [[.2, .5, .35], [.45, .3, .3]]) for (const altium of [true, false]) each(BARE, (item, o, name) => {
+    const rules = connect(CONNECT.none), rule = rules.list.find(r => r.type === "clearance"); rule.objects = {"poly-hole": hole, "via-poly": via, "th-poly": th};
+    for (const net of ["A", "B"]) {
+      const b = board(item, [pour(net)], o), want = altium ? Math.max(hole, item.kind === "via" ? via : th) : hole;
+      R.store(b.d, b.p, rules, altium ? new Map([[rule.id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: 1}}]]) : undefined);
+      near(edge(fill(b)), want, `${name} and a pour of ${net}, ${altium}`);
+      if (altium) assert.deepEqual(WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations, [], name);
+      // Copper that kept the hole's gap alone needs a fill where that is less.
+      const real = globalThis.WaffleRules; globalThis.WaffleRules = {...R, kit: {...R.kit, landlessGap: r => R.kit.clearanceGap(r, "poly", "hole")}};
+      try { fill(b); } finally { globalThis.WaffleRules = real; }
+      assert.deepEqual(stale(H.reopen(b.p)), want > hole ? ["POUR"] : [], name + ": its copper from before");
+      if (want > hole && net === "B" && item.kind === "via" && !item.stackMode && !o.part) assert.deepEqual(WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations.filter(v => v.what === "Hole clearance").map(v => v.required), [want], name);
+    }
+  });
+});
 test("its own net's pour joins it by the connect rule, as a land of the hole's shape", () => {
   each(BARE, (hole, o, name) => {
     // The same board with a land that is the hole, round a drill too small to matter.
