@@ -346,6 +346,13 @@ for(const side of [1,2]){
   assert.match(report(good.replace("MINLIMIT","CHECKCONNECTEDCOPPER=TRUE|MINLIMIT")).reason,/connected copper/);
 }
 
+// A direct connection without the relief fields. A relief without them stays a source rule.
+{
+  const connect=fields=>WaffleAltiumRuleConversion.fromAltium(src("PolygonConnect","Connect",fields)).rule;
+  assert.equal(connect("CONNECTSTYLE=Direct").style,"direct");
+  assert.deepEqual(["CONNECTSTYLE=Relief","CONNECTSTYLE=NoConnect","CONNECTSTYLE=Direct|RELIEFENTRIES=3"].map(connect),[null,null,null]);
+}
+
 // The spellings Altium writes, beside those Waffle wrote before.
 {
   const read=(kind,fields)=>WaffleAltiumRuleConversion.fromAltium(src(kind,"Spelling",fields)).rule;

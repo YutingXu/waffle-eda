@@ -102,6 +102,11 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   const altiumBool=v=>/^(?:true|t|1)$/i.test(v)?true:/^(?:false|f|0)$/i.test(v)?false:null;
   function connectFields(p,prefix){
     const style={direct:"direct",relief:"relief",noconnect:"none",none:"none"}[String(p[prefix+"CONNECTSTYLE"]||"").toLowerCase()];
+    // A direct connection has no relief, and some records then leave its fields out.
+    if(style==="direct"&&["POLYGONRELIEFANGLE","RELIEFANGLE","RELIEFENTRIES","RELIEFCONDUCTORWIDTH","AIRGAPWIDTH"].every(k=>p[prefix+k]==null)){
+      const {angle,entries,conductorWidth,airGap}=make("polygonConnect","");
+      return {style,angle,entries,conductorWidth,airGap};
+    }
     const angle=/^(45|90)(?:\s*(?:angle|deg(?:rees?)?|°))?$/i.exec(p[prefix+"POLYGONRELIEFANGLE"]||p[prefix+"RELIEFANGLE"]||"");
     const entries=Number(p[prefix+"RELIEFENTRIES"]),conductorWidth=altiumLength(p[prefix+"RELIEFCONDUCTORWIDTH"]),airGap=altiumLength(p[prefix+"AIRGAPWIDTH"]);
     if(!style||!angle||![2,4].includes(entries)||conductorWidth==null||airGap==null)return null;
