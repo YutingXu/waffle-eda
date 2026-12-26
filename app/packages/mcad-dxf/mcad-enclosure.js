@@ -33,7 +33,8 @@ globalThis.WaffleMCADEnclosure = (() => {
     reading.set(doc, {digest: e.digest, done});
     return done;
   }
-  // The check says of an enclosure that is not there that it is not loaded; a file that cannot be read says why here.
-  const ready = docs => Promise.all(docs.map(doc => restore(doc).catch(error => G.WaffleNavHost.info(error.message))));
+  // The check says of an enclosure that is not there that it is not loaded; a file that cannot be read says why here. One
+  // kept on the board as text needs nothing: the check reads it itself (collision-3d.js).
+  const ready = docs => Promise.all(docs.filter(doc => !MC.peek(doc)?.enclosure?.text).map(doc => restore(doc).catch(error => G.WaffleNavHost.info(error.message))));
   return Object.freeze({restore, ready});
 })();
