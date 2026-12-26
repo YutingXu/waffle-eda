@@ -111,7 +111,7 @@ async function profiler(page, {keep, quiet = QUIET, most = MOST} = {}) {
     const from = globalThis.__profileWorkers = {}, make = URL.createObjectURL;
     URL.createObjectURL = blob => {
       const url = make.call(URL, blob);
-      from[url] = Error().stack.match(/[\w.-]+\.js(?=:\d)/g)?.find(file => file !== "worker-pool.js");
+      from[url] = Error().stack.match(/[\w.-]+\.js(?=:\d)/g)?.find(file => !/^(worker-pool|live-pour-client)\.js$/.test(file));
       return url;
     };
     return WaffleLazy.need("WafflePerformanceDiagnostics").then(() => {});
