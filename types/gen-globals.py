@@ -23,8 +23,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
-# Generated bundles that repeat other modules' globals.
-SKIP = {"worker-source.js"}
 # A global set at the top level (members read from its IIFE) or inside a function (declared only).
 ASSIGN = re.compile(r'^([ \t]*)globalThis\.(Waffle\w*)\s*=(?!=)\s*(\(\s*\(\s*\)\s*=>\s*\{|\(function\s*\(\s*\)\s*\{|\w+;)?', re.M)
 # A global that a script sets through another name for globalThis has a second shape (i18n-core.js replaces the shim).
@@ -41,12 +39,10 @@ def scan_globals():
     for root, dirs, files in os.walk(APP):
         dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
         for name in sorted(files):
-            if name.endswith(".js"):
+            if name.endswith(".js") and not name.endswith("worker-source.js"):   # (generated bundles repeat other modules)
                 paths.append(os.path.join(root, name))
     for path in sorted(paths):
         base = os.path.relpath(path, APP).replace(os.sep, "/")
-        if base in SKIP:
-            continue
         src = open(path, encoding="utf-8").read()
         for m in ASSIGN.finditer(src):
             made = m.group(3) and (m.group(3)[-1] == ";" or not m.group(1))
