@@ -38,9 +38,10 @@ globalThis.WaffleZClearance = (() => {
     function adjacent(a, b) { const p = info.get(a), q = info.get(b); return !!p && !!q && Math.abs(p.n - q.n) === 1; }
     return {gap, adjacent, layers: keys};
   }
-  // ctx from rules.js: {geo, first(type, o), pairs(F, reach, visit), pieceGap(a, b, limit), flag, notes}
+  // ctx from rules.js: {geo, first(type, o), least(v, eps), pairs(F, reach, visit), pieceGap(a, b, limit), flag, notes}
   function drc(doc, defs, ctx) {
-    const Z = dielectric(doc, defs);
+    const {least} = ctx;
+    const Z = dielectric(doc, defs), kit = globalThis.WaffleRules.kit;
     if (Z.layers.length < 2) return 0;
     const F = ctx.geo.copper.filter(f => f.net && f.span && f.span[0] === f.span[1]);
     const rulesFor = f => {
@@ -59,13 +60,14 @@ globalThis.WaffleZClearance = (() => {
       if (r.adjacentOnly !== false && !Z.adjacent(la, lb)) return;
       ctx.candidate?.(r,a,b);
       const dz = Z.gap(la, lb);
-      if (dz == null || dz + EPS >= r.gap) return;
-      const lateral = Math.sqrt(Math.max(0, r.gap * r.gap - dz * dz));
+      const need = least(r.gap, EPS);
+      if (dz == null || dz + EPS >= need) return;
+      const lateral = Math.sqrt(Math.max(0, need * need - dz * dz));
       if (a.box[0] - b.box[2] >= lateral || b.box[0] - a.box[2] >= lateral || a.box[1] - b.box[3] >= lateral || b.box[1] - a.box[3] >= lateral) return;
       const g = ctx.pieceGap(a, b, lateral);
       if (g.d + EPS >= lateral) return;
       const d = Math.hypot(Math.max(0, g.d), dz), key = Math.min(a.obj, b.obj) + ":" + Math.max(a.obj, b.obj);
-      const v = {r, ...Waffle.about(a, b), title: a.label + " ↔ " + b.label + " (Z: " + name(la) + "–" + name(lb) + ")", actual: d, required: r.gap, limit: "min",
+      const v = {r, ...Waffle.about(a, b), title: a.label + " ↔ " + b.label + " (Z: " + name(la) + "–" + name(lb) + ")", actual: d, required: r.gap, limit: "min", subject: kit.subjectNets(a, b),
         at: g.at || a.at, otherAt: g.at || b.at, layers: [la, lb], dielectric: dz, lateral: Math.max(0, g.d),
         detail: ["Z-axis clearance ", d, " (lateral ", Math.max(0, g.d), ", dielectric ", dz, ") is below ", r.gap, "."]};
       const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);
@@ -136,7 +138,7 @@ globalThis.WaffleZClearance = (() => {
     for (const P of regions) {
       n++;
       const id = P.reg.polygon;
-      if (id != null) owners ??= new Map((doc.items || []).filter(i => i.kind === "polygon").map(i => [i.id, i]));
+      if (id != null) owners ??= new Map((ctx.board || doc).items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
       const owner = owners?.get(id);
       // Unlinked imported copper still has its evaluated net, layer, and bounds.
       const source = owner && owner.net === P.net && owner.layer === P.layer ? owner :
@@ -151,8 +153,9 @@ globalThis.WaffleZClearance = (() => {
         if (r.adjacentOnly !== false && !Z.adjacent(lf, P.layer)) continue;
         ctx.candidate?.(r,f,subject);
         const dz = Z.gap(lf, P.layer);
-        if (dz == null || dz + EPS >= r.gap) continue;
-        const lateral = Math.sqrt(Math.max(0, r.gap * r.gap - dz * dz));
+        const need = ctx.least(r.gap, EPS);
+        if (dz == null || dz + EPS >= need) continue;
+        const lateral = Math.sqrt(Math.max(0, need * need - dz * dz));
         if (f.box[0] - P.box[2] >= lateral || P.box[0] - f.box[2] >= lateral || f.box[1] - P.box[3] >= lateral || P.box[1] - f.box[3] >= lateral) continue;
         count++;
         // Over the copper: a core point inside the region (pieces of a compound region too).
@@ -165,7 +168,7 @@ globalThis.WaffleZClearance = (() => {
         }
         if (g[0] + EPS >= lateral) continue;
         const d = Math.hypot(g[0], dz), key = f.obj + ":pour" + n;
-        const v = {r, ...Waffle.about(f, {id: P.reg.polygon || null}), title: f.label + " ↔ Pour " + P.net + " (Z: " + name(lf) + "–" + name(P.layer) + ")", actual: d, required: r.gap, limit: "min",
+        const v = {r, ...Waffle.about(f, {id: P.reg.polygon || null}), title: f.label + " ↔ Pour " + P.net + " (Z: " + name(lf) + "–" + name(P.layer) + ")", actual: d, required: r.gap, limit: "min", subject: kit.subjectNets(f, P),
           at: [g[1], g[2]], otherAt: [g[1], g[2]], layers: [lf, P.layer], dielectric: dz, lateral: g[0], pour: true,
           detail: ["Z-axis clearance to poured " + P.net + " copper ", d, " (lateral ", g[0], ", dielectric ", dz, ") is below ", r.gap, "."]};
         const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);

@@ -2,8 +2,8 @@
 // The Polygon pour properties dialog (polygon-pour.css) and the Polygon pour command. The pour engine is
 // polygon-pour.js (WafflePolygonPour), which loads first; workers and the MCP server load only that file.
 globalThis.WafflePolygonPourUI=(()=>{
-  const {COPPER,partFp,outline:outlineOf,settings,make,validate,PLANE_ID,planeLayer,planeSource,planesFull,boxOf,pour,pourOrder,polygons,checkOrder,
-    apply,pourOutcome,repouredText,repourHint,repour,affected,svgPath,defaultNet,copperBefore}=globalThis.WafflePolygonPour;
+  const {COPPER,partFp,outline:outlineOf,settings,make,validate,PLANE_ID,planeLayer,planeSource,planesFull,boxOf,pour,polygons,checkOrder,
+    apply,pourOutcome,repouredText,repourHint,repour,affected,svgPath,defaultNet,copperBefore}=globalThis.WafflePolygonPour,{pourOrder}=globalThis.WafflePCBPours;
   const finite=Number.isFinite,appearance=()=>globalThis.WafflePCBAppearance;
 
   // ---------------------------------------------------------------- dialog

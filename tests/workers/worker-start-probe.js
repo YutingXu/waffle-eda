@@ -84,7 +84,7 @@ globalThis.atriumWorkerProbe = (() => {
       } finally { URL.revokeObjectURL(url); }
     }],
     ["field solver (Blob of WaffleFieldSolverFactory)", "blob", async () => { await L().need("WaffleFieldSolver"); return answer(new Worker(blob('"use strict";\n' + WaffleFieldSolverFactory + "\n" + WaffleFieldSolverServe + "\nWaffleFieldSolverServe(self, WaffleFieldSolverFactory());\n")), w => w.postMessage({type: "solve", id: 1, geom: null})); }],
-    ["STEP import (Blob of STEPCore)", "blob", async () => { await L().need("WaffleSTEPImport"); const C = WaffleSTEPImport.core; return answer(new Worker(blob('"use strict";const C=(' + C + ')();onmessage=e=>postMessage({id:e.data.id,ok:typeof C.tessellate});')), w => w.postMessage({id: 1})); }],
+    ["STEP import (Blob of STEPCore)", "blob", async () => { await L().need("WaffleSTEPImport"); return answer(new Worker(blob('"use strict";const C=' + WaffleSTEPImport.coreSource + ';onmessage=e=>postMessage({id:e.data.id,ok:typeof C.tessellate});')), w => w.postMessage({id: 1})); }],
     ["extension host (Blob in the sandbox frame)", "blob", async () => {
       const t0 = performance.now();
       // The host loads and attaches when the workbench is entered, as Continue to editor does (the runner only closes Home).

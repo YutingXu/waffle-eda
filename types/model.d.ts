@@ -550,7 +550,8 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
   sourceRules?: string[];
   /** Source compound-file indices for each rule and the saved check selections. */
   sourceRuleChecks?: {kinds: number[]; batch: number[]; online: number[]};
-  /** Native check types excluded by the adopted Altium mode, independent of rule enablement. */
+  /** Native check types excluded by the adopted Altium mode or in Check Selection, independent of rule enablement.
+   * "<type>Defaults" excludes only what Waffle's unchanged default rule of the type governs. */
   ruleCheckSelection?: {batch: string[]; online: string[]};
   /** One-based source rule records adopted by the board, including rules later deleted. */
   appliedSourceRuleRecords?: number[];
@@ -571,6 +572,12 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
   sourceUnionVersion?: 1;
   /** Set by an import that read the source's substacks, board regions and bending lines (source-copy.js). */
   sourceFlexVersion?: 1;
+  /** Set by an import that read the layer of the source's objects on mechanical layers above 16 and found some (source-copy.js). */
+  sourceLayerVersion?: 1;
+  /** Set by an import that read the source's exact texts, land stacks, copper offsets and mask openings, and paired its region
+      records by row, where one of them changed an object (source-copy.js). 1: a land that does not hold its hole was left at
+      the pad's or via's normal one; 2: as the source states it (pcb-import.js recordVersion). */
+  sourceRecordVersion?: 1 | 2;
 }
 /** A panel (step and repeat) document: no items, the layout is in `panel` (panel.js). */
 interface PanelDocument extends DocumentBase { kind: "panel"; panel: Record<string, unknown>; }

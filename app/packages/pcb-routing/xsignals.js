@@ -343,7 +343,7 @@ globalThis.WaffleXSignals = (() => {
         const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name}));
         if (!r || filterNets && !nets.some(n => filterNets.has(n))) continue;
         const m = run(x); if (m.unrouted) continue;
-        const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < min, high = max != null && v - 1e-6 > max;
+        const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < (ps ? min : R.least(min, 1e-6)), high = max != null && v - 1e-6 > (ps ? max : R.most(max, 1e-6));
         if (!low && !high) continue;
         const at = firstAt(doc, m.nets);
         const base = {id: at?.id ?? null, title: "xSignal " + x.name + " (" + m.nets.join(" → ") + ")", what: ps ? "Delay" : "Length", at: at?.at ?? null, xSignal: x.name};

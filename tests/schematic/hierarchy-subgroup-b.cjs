@@ -424,6 +424,15 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   const xComp = H.compile(px, {defs: defsFor(px)}), iSrc = xComp.instances.find(i => i.doc.id === sSrc.id), iDst = xComp.instances.find(i => i.doc.id === sDst.id);
   const [srcSda, dstSda, srcScl, dstScl] = [pinNet(xComp, iSrc, srcR, "1"), pinNet(xComp, iDst, dstR, "1"), pinNet(xComp, iSrc, srcR, "2"), pinNet(xComp, iDst, dstR, "2")];
   assert.ok(srcSda && srcScl && srcSda === dstSda && srcScl === dstScl && srcSda !== srcScl);
+  // Ports, sheet entries and connector entries without a harness type of their own take that of the harness
+  // they are on (Altium writes a type only on some of them); a wire on the port keeps it an ordinary one.
+  const typed = JSON.stringify(xComp.issues), ends = [srcPort, dstPort, ...[symSrc, symDst, midHC, dstSens].flatMap(i => i.entries)];
+  for (const e of ends) delete e.harnessType;
+  const uComp = H.compile(px, {defs: defsFor(px)}), uNet = (s, r, p) => pinNet(uComp, uComp.instances.find(i => i.doc.id === s.id), r, p);
+  assert.deepEqual([uNet(sSrc, srcR, "1") === uNet(sDst, dstR, "1"), uNet(sSrc, srcR, "2") === uNet(sDst, dstR, "2"), uNet(sSrc, srcR, "1") === uNet(sSrc, srcR, "2")], [true, true, false]);
+  assert.equal(JSON.stringify(uComp.issues), typed);
+  const plainPort = SO.make("port", [60, 60], {text: "PLAIN", io: "bidirectional"});
+  assert.ok(!SH.harnessNetworks({...sSrc, items: [...sSrc.items, plainPort, wire([[60, 60], [70, 60]])]}).some(hn => hn.ports.some(p => p.item === plainPort)));
 
   // 11c. Hierarchical + multichannel + bus-bit + Repeat(...) harness + ERC harnessTypeMismatch + Format 2
   const hTop = A.sheet("schematic", "Top"), hChild = A.sheet("schematic", "Driver");

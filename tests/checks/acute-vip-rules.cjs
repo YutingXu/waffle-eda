@@ -20,7 +20,7 @@ for (const m of [
   "query-fields", "design-query-parser", "design-query-geometry", "design-query-context",
   "design-query-index", "design-query", "query-exchange", "query",
   "rules", "altium-rule-conversion", "project-rules", "more-rules", "drc", "drc-online", "drc-view", "problem-marks", "drc-markers", "drc-inspector",
-  "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "drc-findings", "erc-findings", "checks",
+  "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
   "length-tuning", "dfa", "creepage", "constraints",
   "zip", "import-link", "source-file", "sch-import", "pcb-import", "sexpr", "io",
   "schematic-output", "designator-place", "altium-library-export", "altium-export"
@@ -497,8 +497,8 @@ test("Insights vs DRC parity and checks.js merging & shadowing", () => {
   try {
     assert.ok(WaffleFindings.check("layout.acuteAngle") && WaffleFindings.check("layout.viasUnderSmd"));
     K.publish(doc.id, "drc", drcRes.violations, v => WaffleDRCFindings.fromDRC(v, doc));
-    K.publish(doc.id, "dfm", [{check: "acid", level: "warning", title: "Acid trap", text: "Acute corner", id: "t1", at: [20, 10], actual: 45, required: 60, unit: "°"}], i => K.fromDFM(i, doc, "jlc"));
-    K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), K.fromInsight);
+    K.publish(doc.id, "dfm", [{check: "acid", level: "warning", title: "Acid trap", text: "Acute corner", id: "t1", at: [20, 10], actual: 45, required: 60, unit: "°"}], i => WaffleDFMFindings.fromDFM(i, doc, "jlc"));
+    K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), WaffleInsightsFindings.fromInsight);
 
     const raw = K.violations({doc: doc.id});
     assert.equal(raw.length, 7, "unmerged: 3 DRC + 1 DFM + 3 Insights");
@@ -514,9 +514,9 @@ test("Insights vs DRC parity and checks.js merging & shadowing", () => {
     assert.ok(mergedVip && mergedVip.severity === "error");
 
     for (const h of insRes.insights) {
-      assert.ok(K.shadowed(K.fromInsight({...h, doc: doc.id})), "Insight " + h.check + " is shadowed by active DRC violation");
+      assert.ok(K.shadowed(WaffleInsightsFindings.fromInsight({...h, doc: doc.id})), "Insight " + h.check + " is shadowed by active DRC violation");
     }
-    const unrelatedHint = K.fromInsight({check: "viaInPad", kind: "pcb", severity: "advice", objects: ["vOther", "uOther"], at: [70, 50], doc: doc.id, key: "viaInPad:other"});
+    const unrelatedHint = WaffleInsightsFindings.fromInsight({check: "viaInPad", kind: "pcb", severity: "advice", objects: ["vOther", "uOther"], at: [70, 50], doc: doc.id, key: "viaInPad:other"});
     assert.ok(!K.shadowed(unrelatedHint), "unrelated viaInPad hint stays unshadowed");
   } finally {
     K.clear();
@@ -722,23 +722,23 @@ test("multi-corner/multi-via shadowing & merging, bridging via, 89.996° formatt
     assert.equal(new Set(keys).size, drcAll.length, "all DRC findings including multi-pad bridging via get distinct keys");
 
     K.publish(doc.id, "drc", drcRes.violations, v => WaffleDRCFindings.fromDRC(v, doc));
-    K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), K.fromInsight);
+    K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), WaffleInsightsFindings.fromInsight);
 
-    assert.ok(K.shadowed(K.fromInsight({...c45, doc: doc.id})), "45° corner hint is shadowed by DRC");
-    assert.ok(!K.shadowed(K.fromInsight({...c75, doc: doc.id})), "distinct 75° corner hint on same track is NOT shadowed by DRC");
+    assert.ok(K.shadowed(WaffleInsightsFindings.fromInsight({...c45, doc: doc.id})), "45° corner hint is shadowed by DRC");
+    assert.ok(!K.shadowed(WaffleInsightsFindings.fromInsight({...c75, doc: doc.id})), "distinct 75° corner hint on same track is NOT shadowed by DRC");
 
     const v1Ins = insRes.insights.find(x => x.check === "viaInPad" && x.objects.includes("v1"));
     const v2Ins = insRes.insights.find(x => x.check === "viaInPad" && x.objects.includes("v2"));
     assert.ok(v1Ins && v2Ins);
-    assert.ok(K.shadowed(K.fromInsight({...v1Ins, doc: doc.id})), "v1 under U1-1 is shadowed by DRC");
-    assert.ok(!K.shadowed(K.fromInsight({...v2Ins, doc: doc.id})), "distinct v2 under U1-2 is NOT shadowed by DRC on U1-1");
+    assert.ok(K.shadowed(WaffleInsightsFindings.fromInsight({...v1Ins, doc: doc.id})), "v1 under U1-1 is shadowed by DRC");
+    assert.ok(!K.shadowed(WaffleInsightsFindings.fromInsight({...v2Ins, doc: doc.id})), "distinct v2 under U1-2 is NOT shadowed by DRC on U1-1");
 
     // Now also publish DFM for both corners and verify clean merging without double-reporting
     K.publish(doc.id, "dfm", [
       {check: "acid", level: "warning", title: "Acid trap", text: "Corner A", id: "tMulti", at: [20, 10], actual: 45, required: 80, unit: "°"},
       {check: "acid", level: "warning", title: "Acid trap", text: "Corner B", id: "tMulti", at: [40, 10], actual: 75, required: 80, unit: "°"}
-    ], i => K.fromDFM(i, doc, "jlc"));
-    assert.ok(K.shadowed(K.fromInsight({...c75, doc: doc.id})), "75° corner hint is shadowed once DFM also reports Corner B");
+    ], i => WaffleDFMFindings.fromDFM(i, doc, "jlc"));
+    assert.ok(K.shadowed(WaffleInsightsFindings.fromInsight({...c75, doc: doc.id})), "75° corner hint is shadowed once DFM also reports Corner B");
 
     const mergedMulti = K.violations({doc: doc.id, merge: true}).filter(v => v.objects.some(o => o.id === "tMulti") && v.objects.length === 1);
     assert.equal(mergedMulti.length, 2, "multi-corner track merges into exactly 2 corner rows without double-reporting");

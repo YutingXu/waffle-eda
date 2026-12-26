@@ -97,6 +97,40 @@ async function credentialCancellation(manifest,provider) {
   assert.deepEqual(await WaffleAIProvidersDesktop.credential(id,"forget"),{available:true,configured:false,maxBytes:4096});
 }
 
+// The assistant's rule check, with the app's own transport and rule check: findings of pads and tracks, and of poured
+// copper, which has no id to name it when it belongs to no polygon.
+async function ruleCheck() {
+  for (const file of ["pcb-pours","drc-pours","drc","ai-provider-desktop"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
+  const project = Waffle.project("Rule check"), doc = project.documents.find(row => row.kind === "pcb");
+  const track = (net,x) => ({id:Waffle.id("t"),kind:"track",net,layer:"Top",width:.2,points:[[x,2],[x,4]]});
+  const [a,b,c] = [track("A",2),track("B",2.3),track("C",12)];
+  const region = (net,x) => WafflePCBPours.region([[[x,1],[x + 4,1],[x + 4,5],[x,5]]],"Top",net,{});
+  Object.assign(doc,{outline:[[0,0],[40,0],[40,30],[0,30]],items:[a,b,c],sourcePourSignature:"0".repeat(16),
+    pcbDrawing:{annotations:{},pours:[region("GND",10),region("VCC",20),region("GND",22)]}});
+  const kept = ["WaffleNavHost","WaffleExtensions","WaffleLazy"].map(name => [name,globalThis[name]]);
+  Object.assign(globalThis,{WaffleNavHost:{project:() => project,defs:() => new Map()},WaffleLazy:{need:async name => globalThis[name]},
+    WaffleExtensions:{permissionAI:() => ({current:() => true,onChange:() => () => {}})}});
+  try {
+    const context = {project,documentId:doc.id,selection:[],revision:1,isCurrent:() => true};
+    const transport = WaffleAIProvidersDesktop.transport(context,{tools:["run_drc"]},id);
+    let rows;
+    const answer = await AI.capture({provider:id,prompt:"What breaks a rule?"},context,{...transport,provider:(_,input) => {
+      rows = input.reads[0]?.rows;
+      return rows ? {type:"answer",text:"Checked.",citations:rows.map(row => row.citation)} : {type:"tools",calls:[{tool:"run_drc",args:{}}]};
+    }});
+    transport.close();
+    const clearance = rows.filter(row => row.rule === "Clearance").map(({citation,document_id,...row}) => row);
+    assert.deepEqual(clearance.filter(row => row.id).map(row => [row.id,row.title]),[[a.id,undefined]],"two tracks: an id names the finding");
+    assert.deepEqual(clearance.filter(row => !row.id).map(row => [row.title,row.object_id,row.actual,row.required]).sort(),
+      [["Poured copper GND (Top) ↔ Poured copper VCC (Top)",undefined,0,.2],["Poured copper GND (Top) ↔ Track (Top Layer) C",c.id,0,.2]],
+      "poured copper: its title, and the track it touches");
+    const cited = answer.citations.filter(row => row.evidence.row.object_id === c.id);
+    assert.ok(cited.length && cited.every(row => row.url?.endsWith("/" + c.id)),"such a finding can be opened at the track");
+  } finally {
+    for (const [name,value] of kept) globalThis[name] = value;
+  }
+}
+
 require("../support/async-suite.cjs")(async () => {
   const manifest = JSON.parse(pkg["waffle-extension.json"]);
   assert.throws(() => X.validateManifest({...manifest,permissions:[]},pkg), /ai:provider/);
@@ -168,6 +202,7 @@ require("../support/async-suite.cjs")(async () => {
   await assert.rejects(X.askAI(id,{},() => true), /unavailable/);
   assert.deepEqual(X.providersAI(),[]);
   if (typeof AbortController === "function") await credentialCancellation(manifest,provider);
+  await ruleCheck();
   console.log("AI provider consent, scoped citations, stale/refused calls, redaction and idle termination passed.");
   console.log("Local off install/check " + offMs.toFixed(1) + " ms; isolated two-turn tool request " + callMs.toFixed(1) + " ms.");
 });

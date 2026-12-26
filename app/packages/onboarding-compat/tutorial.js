@@ -292,12 +292,7 @@ globalThis.WaffleTutorial = (() => {
     {id: "drc", kind: "pcb", action: "drc", done: (f, c) => c.ran.drc?.errors === 0,
       wait: (f, c) => c.ran.drc?.errors ? t(c.ran.drc.errors === 1 ? "step.drc.errors_one" : "step.drc.errors", {count: c.ran.drc.errors}) : null,
       skip: async (c, f, {check}) => { const R = await c.need("WaffleRules"); check(); const defs = f.defs, p = c.host.project();
-        if (globalThis.WaffleLazy && !globalThis.WaffleDRC) await c.need("WaffleDRC").catch(() => null);
-        // As run_drc does: the DRC module when it is loaded, else the rule engine.
-        check();
-        const rules = R.stored(f.pcb, p) || R.defaults(), D = globalThis.WaffleDRC;
-        const opts = {connections: () => globalThis.WaffleConnectivity?.inspect(f.pcb, defs), project: p};
-        const res = D ? D.run(f.pcb, defs, rules, opts) : R.drc(f.pcb, defs, rules, opts);
+        const res = R.checkBoard(f.pcb, defs, R.stored(f.pcb, p) || R.defaults(), {connections: () => globalThis.WaffleConnectivity?.inspect(f.pcb, defs), project: p});
         c.ran.drc = {errors: res.total, at: Date.now()}; c.show("drc"); }},
     {id: "fab", kind: "pcb", action: "fab", done: (f, c) => !!c.ran.fab,
       skip: async (c, f, {check, replay}) => { const F = await c.need("WaffleFabOutputs"); check(); const p = c.host.project();

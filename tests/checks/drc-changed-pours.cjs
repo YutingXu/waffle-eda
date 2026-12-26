@@ -1,5 +1,5 @@
 "use strict";
-// Online DRC after refills (app/packages/drc/drc-online.js refreshCopper, thermalChecks, pourKeepouts): the checks
+// Online DRC after refills (app/packages/drc/drc-online.js refreshCopper, thermalChecks): the checks
 // that read poured copper run again only for the polygons a refill or an edit reaches, and still equal a full
 // check. Random edits (moves, net changes, relief settings, keep-outs, deletes and re-adds), each followed or not
 // by a refill; after every step the persistent engine's Polygon Connect, keep-out, Creepage and Return Path
@@ -117,7 +117,7 @@ try {
     const online = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30});
     if (mode) assert.equal(online.mode, mode, what);
     assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
-    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone"].includes(v.id)).map(v => v.id).sort(), expected, what);
+    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone", "last", "moved"].includes(v.id)).map(v => v.id).sort(), expected, what);
   };
   check("copper from before the split", ["bottom", "run"]);
   // (bottomB ends at the border; gone lies in the region alone, so nothing of it can be poured)
@@ -125,6 +125,24 @@ try {
   check("pours not poured yet", ["bottom", "gone", "late", "run"], "incremental");
   P.apply(doc, defs, {project: p});
   check("the refill", ["run"], "copper");
+  // Also with that rule alone, no other of which reads poured copper.
+  R.store(doc, p, {...rules(), list: rules().list.filter(r => r.type === "flexLayers")});
+  assert.equal(rules().list.length, 1);
+  doc.items.push(P.make(rect(32, 14, 38, 19), {id: "last", net: "C", layer: "Bottom", pourIndex: 4}));
+  check("that rule alone, a pour not poured yet", ["last", "run"]);
+  P.apply(doc, defs, {project: p});
+  check("that rule alone, the refill", ["run"], "copper");
+  // A track dragged into the region: the preview of the drag, then the edit and its refill in one pass.
+  const moved = {id: "moved", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[12, 27], [16, 27]]}, there = [[32, 27], [36, 27]];
+  doc.items.push(moved);
+  P.apply(doc, defs, {project: p});
+  check("a track beside the region", ["run"]);
+  const preview = WaffleDRCOnline.previewTentative(doc, defs, rules(), ["moved"], {project: p, budgetMs: 60000, next: {rows: [{...moved, points: there}], removed: []}});
+  assert.deepEqual(preview.violations.filter(v => v.type === "flexLayers").map(v => v.id), ["moved"], "the drag preview");
+  moved.points = there;
+  U.touch(p);
+  P.apply(doc, defs, {project: p});
+  check("a track moved there with a refill", ["moved", "run"], "incremental");
 }
 assert.ok(counts.starved > 0, "starved thermals are found: " + JSON.stringify(counts));
 assert.ok(counts.keepout > 0, "keep-out findings on poured copper are found: " + JSON.stringify(counts));

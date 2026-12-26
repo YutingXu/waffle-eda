@@ -129,7 +129,8 @@
         value = {sha256, size: bytes.byteLength};
         if (data.operation === "inspect-manifest") value.manifest = WaffleIO.read(data.name, bytes).manifest;
       } else if (data.operation === "source-copy") {
-        modules(data.project ? ["source-copy", "polygon-pour"] : ["source-copy"]);
+        // The text of an added footprint is laid out where its justification puts it.
+        modules(["source-copy", "pcb-text", ...(data.project ? ["polygon-pour"] : [])]);
         value = WaffleSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
       } else if (data.operation == null) {
         modules(["altium-io"]);

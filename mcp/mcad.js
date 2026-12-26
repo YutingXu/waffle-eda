@@ -8,12 +8,13 @@ globalThis.WaffleMCADHeadless = (() => {
   const G = globalThis;
   const fail = m => { throw Error(m); };
   const need = (g, f) => G[g] || fail("ECAD-MCAD exchange is not available in this build (" + f + ").");
-  const brief = p => ({id: p.id, kind: p.kind, status: p.status, key: p.key || null, source: p.source, ident: p.ident ? {scope: p.ident.scope, number: p.ident.number} : null,
+  const brief = (p, stale) => ({id: p.id, kind: p.kind, status: p.status, key: p.key || null, source: p.source, ident: p.ident ? {scope: p.ident.scope, number: p.ident.number} : null,
     before: p.before && p.kind !== "outline" ? p.before : p.before ? {points: p.before.outline.length, cutouts: (p.before.cutouts || []).length} : null,
-    after: p.after && p.kind !== "outline" ? p.after : p.after ? {points: p.after.outline.length, cutouts: (p.after.cutouts || []).length} : null, comment: p.comment || null});
+    after: p.after && p.kind !== "outline" ? p.after : p.after ? {points: p.after.outline.length, cutouts: (p.after.cutouts || []).length} : null, comment: p.comment || null,
+    ...((stale?.has(p.id) || p.unsent) && {changed_here: true})});
   function status(a, ctx, body) {
-    const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), p = ctx.project(), d = ctx.board(p, a.document_id), out = MC.status(p, d);
-    if (a.list !== false) out.untrusted_design_text = {proposals: (MC.peek(d)?.inbox || []).filter(x => x.status === "pending").slice(0, 500).map(x => ({...brief(x), label: x.label})),
+    const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), p = ctx.project(), d = ctx.board(p, a.document_id), out = MC.status(p, d), stale = MC.changedHere(p, d);
+    if (a.list !== false) out.untrusted_design_text = {proposals: (MC.peek(d)?.inbox || []).filter(x => x.status === "pending").slice(0, 500).map(x => ({...brief(x, stale), label: x.label})),
       received: (MC.peek(d)?.received || []).slice(-20).map(r => ({batch: r.batch, file: r.file, kind: r.kind, source: r.source, at: r.at, count: r.count}))};
     if (body) {
       const ST = need("WaffleMCADStep", "packages/mcad-dxf/mcad-step.js"), e = MC.peek(d)?.enclosure;
@@ -39,7 +40,7 @@ globalThis.WaffleMCADHeadless = (() => {
     const {accepted} = MC.acceptAll(p, d, pick(a.accept), (e, id) => errors.push(id + ": " + e.message));
     for (const id of pick(a.reject)) { try { MC.reject(p, d, id, a.comment); rejected.push(id); } catch (e) { errors.push(id + ": " + e.message); } }
     if (accepted.length) ctx.settled(p, d); else ctx.touched();
-    return {document_id: d.id, format: fmt, kind: design.kind, batch: r.batch, proposals: r.proposals.map(brief), accepted, rejected, errors,
+    return {document_id: d.id, format: fmt, kind: design.kind, batch: r.batch, proposals: r.proposals.map(x => brief(x)), accepted, rejected, errors,
       responses: design.responses?.length ? design.responses.map(x => ({number: x.ident?.number || null, accepted: x.accepted})) : undefined,
       untrusted_design_text: {labels: r.proposals.map(x => x.label), header: design.header || null, notes: design.notes || []}};
   }

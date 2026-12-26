@@ -10,11 +10,27 @@
 // scales them to millimetres.
 globalThis.WaffleDXF = (() => {
   const D2R = Math.PI / 180;
-  // $INSUNITS codes in millimetres.
-  const INSUNITS = {1: 25.4, 2: 304.8, 3: 1609344, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 2.54e-5, 9: .0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100, 15: 1e4, 16: 1e5};
-  const UNIT_NAMES = {1: "in", 2: "ft", 3: "mi", 4: "mm", 5: "cm", 6: "m", 7: "km", 8: "µin", 9: "mil", 10: "yd", 11: "Å", 12: "nm", 13: "µm", 14: "dm"};
+  // $INSUNITS codes in millimetres. 21 to 24 are US survey units: a survey foot is 1200/3937 m.
+  const INSUNITS = {1: 25.4, 2: 304.8, 3: 1609344, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 2.54e-5, 9: .0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100, 15: 1e4, 16: 1e5,
+    21: 1200000 / 3937, 22: 100000 / 3937, 23: 3600000 / 3937, 24: 5280 * 1200000 / 3937};
+  const UNIT_NAMES = {1: "in", 2: "ft", 3: "mi", 4: "mm", 5: "cm", 6: "m", 7: "km", 8: "µin", 9: "mil", 10: "yd", 11: "Å", 12: "nm", 13: "µm", 14: "dm", 15: "dam", 16: "hm",
+    21: "US survey ft", 22: "US survey in", 23: "US survey yd", 24: "US survey mi"};
   const UNITS = {mm: 1, cm: 10, m: 1000, in: 25.4, mil: .0254, ft: 304.8, um: .001};
-  const MAX_DEPTH = 16;
+  const MAX_DEPTH = 16, MAX_DEGREE = 32, MAX_ARRAY = 1000;
+  // Older drawings are written in the code page $DWGCODEPAGE names (ANSI_1252, ANSI_932, ...); newer ones, and many
+  // tools whatever the version, write UTF-8.
+  const CODE_PAGES = {874: "windows-874", 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5"};
+  function decode(bytes) {
+    try { return new TextDecoder("utf-8", {fatal: true}).decode(bytes); }
+    catch { // silent: probe (not UTF-8: the drawing's code page below)
+      const western = new TextDecoder("windows-1252");
+      const page = /\$DWGCODEPAGE\s+3\s+ANSI_(\d+)/i.exec(western.decode(bytes.subarray(0, 65536)))?.[1];
+      try { return new TextDecoder(CODE_PAGES[page] || "windows-" + (page || 1252)).decode(bytes); }
+      catch { return western.decode(bytes); /* silent: probe (the runtime does not decode this page) */ }
+    }
+  }
+  // A character outside the drawing's code page is written \U+XXXX.
+  const plain = s => s.includes("\\U+") ? s.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))) : s;
 
   // ---------------------------------------------------------------------------
   // Geometry in DXF axes (Y up, arcs counter-clockwise from start to end).
@@ -132,7 +148,7 @@ globalThis.WaffleDXF = (() => {
     if (!finite([...c, ...m, k, nz, t0, t1])) return null;
     const minor = nz >= 0 ? [-m[1] * k, m[0] * k] : [m[1] * k, -m[0] * k];
     const at = t => [c[0] + m[0] * Math.cos(t) + minor[0] * Math.sin(t), c[1] + m[1] * Math.cos(t) + minor[1] * Math.sin(t)];
-    let span = t1 - t0; while (span <= 1e-12) span += 2 * Math.PI; if (span > 2 * Math.PI) span = 2 * Math.PI;
+    let span = t1 - t0; if (span <= 1e-12) { span %= 2 * Math.PI; if (span <= 1e-12) span += 2 * Math.PI; } if (span > 2 * Math.PI) span = 2 * Math.PI;
     const a = Math.hypot(m[0], m[1]);
     if (!(a > 0)) return {segs: []};
     const full = Math.abs(span - 2 * Math.PI) < 1e-9;
@@ -153,13 +169,15 @@ globalThis.WaffleDXF = (() => {
       else if (c === 11) fit.push([v, 0]); else if (c === 21 && fit.length) fit[fit.length - 1][1] = v;
     }
     if (!finite([p, flags, ...knots, ...weights, ...ctrl.flat(), ...fit.flat()])) return null;
+    // Evaluation costs the square of the degree for every sample; CAD tools stop far below this.
+    if (p > MAX_DEGREE) { warn("Splines of a degree above " + MAX_DEGREE + " were skipped"); return {segs: []}; }
     const closed = (flags & 1) === 1;
-    warn("Splines were approximated by line segments");
     const n = ctrl.length;
     if (n >= p + 1 && p >= 1 && knots.length === n + p + 1) {
       const W = weights.length === n ? weights : null;
       const u0 = knots[p], u1 = knots[n];
       if (!(u1 > u0)) return {segs: []};
+      warn("Splines were approximated by line segments");
       // Sample density from the control polygon length.
       let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(ctrl[i][0] - ctrl[i - 1][0], ctrl[i][1] - ctrl[i - 1][1]);
       const count = Math.min(4000, Math.max(8 * (n - p), Math.ceil(Math.sqrt(len / Math.max(tol, 1e-9)) * 2), 16));
@@ -180,14 +198,15 @@ globalThis.WaffleDXF = (() => {
       if (shut) pts.pop();
       return {segs: polyline(pts, shut), closed: shut};
     }
-    if (fit.length >= 2) return {segs: polyline(fit, closed), closed};
-    return {segs: []};
+    if (fit.length < 2) return {segs: []};
+    warn("Splines given only by fit points were drawn as straight lines between them");
+    return {segs: polyline(fit, closed), closed};
   }
 
   // ---------------------------------------------------------------------------
   // Reader
   function read(text, opt = {}) {
-    if (typeof text !== "string") text = new TextDecoder().decode(text);
+    if (typeof text !== "string") text = decode(text instanceof Uint8Array ? text : new Uint8Array(text));
     if (text.startsWith("AutoCAD Binary DXF")) throw Error("Binary DXF is not supported. Save the drawing as ASCII DXF.");
     const t = cursor(text), warnings = new Map(), header = {}, layerTable = new Map(), blocks = new Map();
     const warn = m => warnings.set(m, (warnings.get(m) || 0) + 1);
@@ -271,15 +290,19 @@ globalThis.WaffleDXF = (() => {
       }
     }
     // Store raw block content: converted primitives plus unexpanded inserts.
-    const layerOf = r => str(r, 8, "0") || "0";
+    const layerOf = r => plain(str(r, 8, "0") || "0");
     const sourceOf = r => str(r, 5) || "line " + r.line;
+    function skip(r, warning, reason) { warn(warning); opt.entityResult?.(sourceOf(r), r.type, "dropped", layerOf(r), reason); return null; }
     function prim(r, verts) {
+      if (int(r, 60) === 1) return skip(r, "Invisible entities were skipped", "The entity is invisible in the drawing.");
       if (r.type === "INSERT") {
         const at = [real(r, 10, 0), real(r, 20, 0)], sx = real(r, 41, 1), sy = real(r, 42, 1), rot = real(r, 50, 0), cs = real(r, 44, 0), rs = real(r, 45, 0), nz = real(r, 230, 1);
         const cols = int(r, 70, 1), rows = int(r, 71, 1);
-        if (!r._badFollow && finite([...at, sx, sy, rot, cs, rs, nz, cols, rows]) && cols >= 0 && rows >= 0) return {
-          insert: true, ...(opt.entityResult ? {reference:sourceOf(r)} : {}), layer: layerOf(r), name: str(r, 2), at, sx: sx || 1, sy: sy || 1,
-          rot, cols: Math.max(1, Math.min(1000, cols)), rows: Math.max(1, Math.min(1000, rows)), cs, rs, flip: nz < 0};
+        if (!r._badFollow && finite([...at, sx, sy, rot, cs, rs, nz, cols, rows]) && cols >= 0 && rows >= 0) {
+          if (cols > MAX_ARRAY || rows > MAX_ARRAY) warn("Block arrays of more than " + MAX_ARRAY + " columns or rows were cut to " + MAX_ARRAY);
+          return {insert: true, ...(opt.entityResult ? {reference:sourceOf(r)} : {}), layer: layerOf(r), name: str(r, 2), at, sx: sx || 1, sy: sy || 1,
+            rot, cols: Math.max(1, Math.min(MAX_ARRAY, cols)), rows: Math.max(1, Math.min(MAX_ARRAY, rows)), cs, rs, flip: nz < 0};
+        }
         r.malformed = true;
         warn("DXF block inserts with malformed coordinates were skipped");
       }
@@ -313,12 +336,13 @@ globalThis.WaffleDXF = (() => {
     }
     function expand(ins, m, parentLayer, stack) {
       const b = blocks.get(ins.name);
+      // Skipped inserts count too: arrays of a block full of them would otherwise run on.
+      expanded += b ? ins.rows * ins.cols : 1;
+      if (expanded > 400000) throw Error("The expanded DXF exceeds 400,000 block placements.");
       if (!b) { opt.entityResult?.(ins.reference, "INSERT", "dropped", ins.layer); warn("Inserts of undefined blocks were skipped"); return; }
       if (stack.length >= MAX_DEPTH || stack.includes(ins.name)) { opt.entityResult?.(ins.reference, "INSERT", "dropped", ins.layer); warn("Recursive or deeply nested blocks were cut off"); return; }
       const layer = ins.layer === "0" ? parentLayer : ins.layer;
       const rot = ins.rot * D2R, cos = Math.cos(rot), sin = Math.sin(rot);
-      expanded += ins.rows * ins.cols;
-      if (expanded > 400000) throw Error("The expanded DXF exceeds 400,000 block placements.");
       for (let row = 0; row < ins.rows; row++) for (let col = 0; col < ins.cols; col++) {
         const ox = col * ins.cs, oy = row * ins.rs;
         // p -> R * (S * (p - base) + offset) + at, then OCS.
@@ -334,6 +358,14 @@ globalThis.WaffleDXF = (() => {
       }
     }
     function topSink(r, verts) {
+      if (int(r, 67) === 1) { if (model) skipPaper(r); else paper.push([r, verts]); return; }
+      model = true;
+      place(r, verts);
+    }
+    // A sheet repeats the model or frames it. In a drawing with nothing in model space it is the drawing.
+    let model = false;
+    const paper = [], skipPaper = r => skip(r, "Paper space (layout) entities were skipped", "The entity belongs to a paper space layout.");
+    function place(r, verts) {
       const p = prim(r, verts);
       if (!p) return;
       if (p.insert) expand(p, ID, p.layer === "0" ? "0" : p.layer, []);
@@ -366,11 +398,11 @@ globalThis.WaffleDXF = (() => {
         while (!t.done && !(t.code === 0 && t.value === "ENDSEC")) {
           if (t.code === 0 && t.value === "TABLE") { t.next(); table = t.code === 2 ? t.value : ""; continue; }
           if (t.code === 0 && t.value === "LAYER" && table === "LAYER") {
-            const r = gather(t), nm = str(r, 2);
+            const r = gather(t), nm = plain(str(r, 2));
             if (nm) {
               const c = int(r, 62, 7);
               if (!Number.isInteger(c)) warn("DXF layer color for " + nm + " is malformed and defaulted to 7");
-              layerTable.set(nm, Number.isInteger(c) ? {color: c, off: c < 0} : {color: 7, off: false});
+              layerTable.set(nm, {color: Number.isInteger(c) ? c : 7, off: c < 0, frozen: (int(r, 70) & 1) === 1});
             }
             continue;
           }
@@ -394,6 +426,13 @@ globalThis.WaffleDXF = (() => {
       if (t.code === 0 && t.value === "ENDSEC") t.next();
     }
     if (!sawSection) throw Error("This file is not an ASCII DXF drawing.");
+    if (model) {
+      for (const [r] of paper) skipPaper(r);
+      if (!entities.length) warn("Nothing in model space could be read");
+    } else {
+      for (const [r, verts] of paper) place(r, verts);
+      if (entities.length) warn("Model space is empty, so the paper space (layout) was read, at the scale of the sheet");
+    }
     // The text ran out before the EOF group: whatever followed the last complete entity is missing.
     if (t.done) warn("The DXF file ends without its EOF marker: it is incomplete");
     const code = header.$INSUNITS;
@@ -407,7 +446,15 @@ globalThis.WaffleDXF = (() => {
       l.count++; l.segments += e.segs.length; l.types[e.type] = (l.types[e.type] || 0) + 1;
     }
     for (const [nm, v] of layerTable) if (!layers.has(nm)) layers.set(nm, {name: nm, count: 0, types: {}, segments: 0, color: v.color});
-    for (const l of layers.values()) l.color = layerTable.get(l.name)?.color ?? 7;
+    const hidden = [];
+    for (const l of layers.values()) {
+      const row = layerTable.get(l.name);
+      l.color = row?.color ?? 7;
+      if (row?.off) l.off = true;
+      if (row?.frozen) l.frozen = true;
+      if (l.count && (row?.off || row?.frozen)) hidden.push(l.name);
+    }
+    if (hidden.length) warn("Layers turned off or frozen in the drawing: " + hidden.slice(0, 10).join(", ") + (hidden.length > 10 ? " and " + (hidden.length - 10) + " more" : ""));
     for (const [type, n] of skipped) warn(type + " entities were skipped (" + n + ")");
     return {
       units: detected, version: header.$ACADVER || "", entities,
@@ -495,7 +542,18 @@ globalThis.WaffleDXF = (() => {
     const fa = v => String(+n360(v).toFixed(9));
     const out = [], layerNames = new Map();
     let circleStart = false;
-    const name = l => { let s = layerNames.get(l); if (!s) { s = String(l || "0").toUpperCase().replace(/[^A-Z0-9_$-]+/g, "_").slice(0, 31) || "0"; layerNames.set(l, s); } return s; };
+    // R12 layer names are A-Z 0-9 _ $ - and at most 31 long: layers that become the same name are numbered.
+    const taken = new Set();
+    const name = l => {
+      let s = layerNames.get(l);
+      if (!s) {
+        const base = String(l || "0").toUpperCase().replace(/[^A-Z0-9_$-]+/g, "_").slice(0, 31) || "0";
+        s = base;
+        for (let n = 2; taken.has(s); n++) s = base.slice(0, 30 - String(n).length) + "_" + n;
+        taken.add(s); layerNames.set(l, s);
+      }
+      return s;
+    };
     const ext = [Infinity, Infinity, -Infinity, -Infinity];
     const push = (...pairs) => { for (let i = 0; i < pairs.length; i += 2) out.push(String(pairs[i]), pairs[i + 1]); };
     const halves = g => g.kind === "arc" && Math.abs(S.sweep(g)) === 360 ? S.splitArc(g, [g.start + S.sweep(g) / 2]) : [g];
@@ -578,6 +636,10 @@ globalThis.WaffleDXF = (() => {
       for (const contour of S.profileContours(shape)) entities.push({layer:L8, segs:contour, closed:true});
       opt.sourceEntity?.("Board profile", doc.id + "/outline", "kept");
     }
+    // Text, pads and vias have no outline here. What a chosen layer has of them is named, not lost in silence.
+    const picked = [...chosen], onChosen = (layer, item) => picked.some(l => WaffleLayers.onLayer(layer, l, item));
+    const drawn = p => opt.holes && p.drill > 0 && p.plated === false; // a bare hole is all of such a pad
+    const left = (kind, id) => opt.sourceEntity?.(kind, id, "dropped", "The DXF export writes outlines, lines and drill holes only.");
     for (const i of (globalThis.WafflePCBDraw ? WafflePCBDraw.forExport(doc, {units: opt.units === "mil" ? "mil" : "mm"}) : doc).items) {
       if (Array.isArray(i.points) && i.points.length >= 2 && chosen.has(i.layer || "Top")) {
         const arc = A.pathArc(i);
@@ -595,9 +657,11 @@ globalThis.WaffleDXF = (() => {
             opt.sourceEntity?.("Footprint graphic", i.id + "/graphic/" + member, s.width > 0 || s.fill ? "approximated" : "kept");
             entities.push({layer:l, segs:arc ? [A.transformArc(arc, place, i.angle || 0, !!i.mirror)] : S.polySegments(s.points.map(place), !!s.closed, {fitArcs:true}), closed:!!s.closed});
           }
-          else if (s.kind === "circle" && s.r > 0) { opt.sourceEntity?.("Footprint circle", i.id + "/graphic/" + member, s.width > 0 || s.fill ? "approximated" : "kept"); const c = A.world([s.x, s.y], i); entities.push({layer: l, segs: [S.arc(c, s.r, 0, 0, true)], closed: true}); }
+          else if (s.kind !== "circle") left("Footprint " + s.kind, i.id + "/graphic/" + member);
+          else if (s.r > 0) { opt.sourceEntity?.("Footprint circle", i.id + "/graphic/" + member, s.width > 0 || s.fill ? "approximated" : "kept"); const c = A.world([s.x, s.y], i); entities.push({layer: l, segs: [S.arc(c, s.r, 0, 0, true)], closed: true}); }
         }
-      }
+        if (opt.sourceEntity) for (const p of fp?.pads || []) if (!drawn(p) && onChosen(WaffleLayers.padLayer(i, p), p)) left("Pad", i.id + "/pad/" + p.number);
+      } else if (chosen.size && opt.sourceEntity && !drawn(i) && onChosen(WaffleLayers.boardLayer(i), i)) left(i.kind === "pad" ? "Pad" : i.kind, i.id);
     }
     if (opt.holes) {
       const hole = (point, pad, parent) => {

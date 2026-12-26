@@ -108,4 +108,16 @@ const [shape] = exactRows(M.quantize(shaped)), {value:nm, residual} = U.length(1
 const canonicalShape = WaffleFormat2.canonical({fractions:{[JSON.stringify(["options", odd, "width"])]:[residual, "nm", nm]},
   geometry:{kind:"line", options:{[odd]:{width:nm}}}});
 assert.equal(shape.property, "/footprint/shapes/" + WaffleFormat2.sha256(new TextEncoder().encode(canonicalShape)) + "/0/options/" + odd + "/width");
+// The sweep of an arc is the difference of its two angles, with a rounding error. A save stores no exact value for that.
+// A shape's address is made over it, so it stays as earlier builds made it: they are in saved imports.
+{
+  const p = Waffle.project("Arcs"), b = p.documents.find(d => d.kind === "pcb"), arc = {kind:"arc", c:[0, 0], r:1, start:33.1, end:90.3, ccw:true};
+  assert.notEqual(arc.end - arc.start, 57.2);
+  b.items = [{kind:"graphic", id:"g", layer:"Silk", width:.1, points:[[1, 0], [0, 1]], arc:{...arc, start:33.10000000012}}];
+  p.library = [{id:"d", name:"D", footprint:{name:"D", pads:[], shapes:[{kind:"path", layer:"Silk", width:.1000000254, points:[[1, 0], [0, 1]], arc}]}}];
+  const rows = exactRows(M.quantize(p, grid));
+  assert.deepEqual(rows.filter(r => r.id === "g").map(r => r.property), ["/arc/start", "/arc/sweep"]);
+  assert.deepEqual([...new Set(rows.filter(r => r.id === "d").map(r => r.property.split("/")[3]))], ["b63fabb17ffdd06fbb8f3489945a684ed19ab8d225b2225a02e590914b862970"]);
+  assert.deepEqual(M.fromEditor(p).residuals, []);
+}
 console.log("exact-grid: ok");

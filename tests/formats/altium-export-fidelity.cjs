@@ -148,6 +148,8 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.match(pcbText, /\|LAYERPAIR\d+LOW=TOP\|LAYERPAIR\d+HIGH=PLANE1\|/);
   assert.match(pcbText, /\|BACKDRILLPAIRCOUNT=1\|BACKDRILLPAIR0FROM=Bottom\|BACKDRILLPAIR0TOLAYER=PLANE1\|/);
   assert.match(pcbText, /\|DIAMETERSTACKMODE=1\|/);
+  assert.match(pcbText, /\|SOLDERMASKEXPANSIONMODE=Manual\|SOLDERMASKEXPANSION_MANUAL=[^|]+\|PASTEMASKEXPANSIONMODE=Manual\|PASTEMASKEXPANSION_MANUAL=/,
+    "manual expansions use the property names Altium writes");
   assert.match(pcbText, /\|DIAMETERSTACKMODE=2\|/);
   assert.match(pcbText, /\|BACKDRILL=TRUE\|BACKDRILLFROM=Bottom\|BACKDRILLTOLAYER=PLANE1\|/);
   assert.ok(!out.diagnostics.some(m => /Via stacks \(per-layer lands, back-drill\) export at the nominal diameter/.test(m)), "no via stack loss warning");
@@ -421,7 +423,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
         padStack: {Top: {w: 1.4, h: 1.4, shape: "round"}, Mid: {w: 1, h: 1, shape: "rect"}, Bottom: {w: 1.2, h: 1.2, shape: "roundrect", roundrectRadiusRatio: .2}}},
       {...pad, number: "5", x: 2, w: 1.4, h: 1.4, drill: .7, layer: "Multi", stackMode: "full",
         padStack: {Top: {w: 1.4, h: 1.4, shape: "round"}, "Inner 1": {w: 1.1, h: 1.1, shape: "round"}, Bottom: {w: 1.3, h: 1.3, shape: "round"}}},
-      {...pad, number: "6", x: 3, y: 2, w: 2, h: 2, shape: "custom", poly: [[-1, -1], [1, -1], [1, 0], [0, 0], [0, 1], [-1, 1]]},
+      {...pad, number: "6", x: 3, y: 2, w: 2, h: 2, maskExpansion: .05, shape: "custom", poly: [[-1, -1], [1, -1], [1, 0], [0, 0], [0, 1], [-1, 1]]},
       {...pad, number: "7", x: 3, y: -2, drill: .8, holeOnly: true, plated: false, layer: "Multi"},
       {kind: "via", number: "", x: 0, y: 2, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Bottom", maskExpansion: .02}
     ],
@@ -453,6 +455,11 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
       if (v7) assert.notEqual(new DataView(blocks[0].buffer, blocks[0].byteOffset).getUint32(v7, true), 0, "record type " + type + " carries its V7 layer id");
     }
   }
+  // A rounded rectangle is round (1) in the older shape bytes, as in every Altium file counted: a rectangle
+  // there makes other readers draw square corners. Its own shape and corner are in the details block.
+  const olderShapes = records.filter(r => r.type === 2).map(r => [...r.blocks[4].subarray(49, 52)]);
+  assert.deepEqual([olderShapes[0], olderShapes[1], olderShapes[3]], [[2, 2, 2], [1, 1, 1], [1, 2, 1]]);
+  assert.match(Buffer.from(records.find(r => r.type === 11).blocks[0]).toString("latin1"), /\|SOLDERMASKEXPANSIONMODE=Manual\|SOLDERMASKEXPANSION_MANUAL=/);
   assert.deepEqual(kinds, {1: 3, 2: 7, 3: 1, 4: 2, 5: 2, 6: 1, 11: 1}, "every primitive kind written once per source primitive");
 
   // The independent reader and Waffle's importer read the same primitives the model holds (Altium is Y up).
@@ -474,6 +481,41 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(back.pads.filter(q => q.kind === "via").length, 1);
   assert.deepEqual(back.shapes.filter(q => q.kind === "text" || q.kind === "label").map(q => [q.text, q.font || "stroke", +q.x.toFixed(4)]), [["STROKE", "stroke", 0], ["TTF", "truetype", 0]], "both texts read back");
   console.log("PASS PcbLib primitive records use Altium's layouts and read back identically through the independent reader");
+}
+
+// A shape's drawn edge is copper of its own: a library and a board hold it as lines and arcs on the shape. Lines of no
+// width, justified and bottom-side text, and the copper of a drilled custom pad on inner layers stay as they are.
+{
+  const S = WaffleBoardShape, contour = [{kind: "line", a: [0, 0], b: [4, 0]}, {kind: "arc", c: [2, 0], r: 2, start: 0, end: 180, ccw: true}], round = S.flattenContour(contour);
+  const edge = {kind: "path", layer: "Top", width: .4, fill: true, closed: true, strokeOutline: true};
+  const footprint = {name: "EDGES", pads: [{number: "1", x: 0, y: 20, w: 2, h: 2, drill: .5, layer: "Multi", shape: "custom", poly: [[-1, -1], [1, -1], [0, 1]]},
+    {number: "2", x: 5, y: 20, w: 2, h: 1, layer: "Top", shape: "roundrect", roundrectRadiusRatio: .123}, {number: "3", x: 9, y: 20, w: 2, h: 1, layer: "Top", shape: "trapezoid"}], shapes: [
+    {...edge, points: round, regionShape: {version: 1, contour, cutouts: [], sig: S.signature(round)}},
+    {...edge, points: [[10, 0], [14, 0], [12, 3]]},
+    {kind: "circle", layer: "Top", x: 20, y: 0, r: 1, width: .2, fill: true},
+    {kind: "path", layer: "Silk", width: 0, points: [[0, 5], [2, 5]]},
+    {kind: "text", layer: "Bottom silk", text: "BOT", x: 0, y: 8, size: 1, width: .1},
+    {kind: "text", layer: "Silk", text: "RIGHT", x: 0, y: 10, size: 1, width: .1, align: "right"}
+  ]};
+  const project = A.project("Edges"), board = project.documents.find(d => d.kind === "pcb"), copper = ["Top", "Inner 1", "Inner 2", "Bottom"];
+  board.stackup = {version: 1, drillPairs: [], layers: copper.flatMap((key, k) => [...k ? [{type: "Dielectric", name: "D", material: "FR-4", thickness: .3, dielectric: "Core", dk: 4.5}] : [], {key, type: "Signal", name: key, material: "Copper", thickness: .035}])};
+  project.library.push({id: "edges", name: "EDGES", prefix: "U", value: "", footprint});
+  board.items.push({id: "u1", kind: "part", def: "edges", ref: "U1", value: "E", x: 30, y: 30, angle: 0, layer: "Top", pinNets: {}});
+  const lib = X.exportPcbLib(project.library, {name: "Edges", project}), read = WaffleIO.read(lib.name, lib.bytes).library[0].footprint;
+  const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes).library[0].footprint;
+  const drawn = fp => fp.shapes.filter(s => s.layer === "Top" && !s.fill && s.points && s.r == null).map(s => (s.arc ? "arc " : "line ") + s.width.toFixed(2)).sort();
+  assert.deepEqual(drawn(read), ["arc 0.40", ...Array(4).fill("line 0.40")]);
+  assert.deepEqual(drawn(back).filter(s => s.endsWith("0.40")), drawn(read));
+  // A filled circle is a filled shape in both, not a ring.
+  for (const fp of [read, back]) A.bounds(fp.shapes.find(s => s.fill && A.bounds(s.points)[0] > 18).points).forEach((v, k) => assert.ok(Math.abs(v - [18.9, -1.1, 21.1, 1.1][k]) < .005));
+  for (const fp of [read, back]) {
+    assert.equal(fp.shapes.find(s => s.layer === "Silk" && s.points).width, 0);
+    const [bottom, right] = ["BOT", "RIGHT"].map(t => fp.shapes.find(s => s.text === t));
+    assert.deepEqual([bottom.mirrored, right.justify, Math.abs(+right.x.toFixed(3))], [true, "bottom-right", 0]);
+  }
+  const regions = Buffer.concat([...oracle.compoundFile(lib.bytes)].map(([, bytes]) => Buffer.from(bytes))).toString("latin1");
+  assert.deepEqual([...regions.matchAll(/V7_LAYER=(\w+)[^\0]*?WAFFLE\.CUSTOMPAD=/g)].map(m => m[1]), ["TOP", "MID1", "MID2", "BOTTOM"]);
+  for (const note of [/whole percent/, /Custom-shaped pads export as rectangles/]) assert.ok(lib.diagnostics.some(n => note.test(n)), String(note));
 }
 
 // ------------------------------------------------------------------ 2c. Library parameters, footprint descriptions and dots
@@ -805,7 +847,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const compB45s = (compB1.models || []).filter(m => /^pcblib$/i.test(m.type || ""));
   assert.ok(!compB1.footprints && compB45s.length <= 1, "no spurious second RECORD=45 emitted on disambiguated footprint");
 
-  // .PcbLib non-CP1252 footprint name uses pure ASCII CFB key + SectionKeys, roundrect legacy shape byte=2, Bottom & mirrorOf 3D bodies, fidelity accuracy
+  // .PcbLib non-CP1252 footprint name uses pure ASCII CFB key + SectionKeys, Bottom & mirrorOf 3D bodies, fidelity accuracy
   const p5 = A.project("PcbLibEdge");
   p5.library.push(
     {
@@ -846,7 +888,22 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   for (const k of pcb5Streams.keys()) if (k !== "\u0001sh33tj5") assert.ok(/^[\x20-\x7e/]+$/.test(k), "CFB stream path is pure ASCII: " + k);
   const pcb5Back = WaffleIO.read(pcb5File.name, pcb5File.bytes);
   const cjkBack = pcb5Back.library.find(d => d.footprint.name === "基板_Ω_テスト");
-  assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad (legacy shape=2) survive round-trip");
+  assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad survive round-trip");
+  // The library's own list holds Windows-1252 only, and readers look the footprint up by that name (KiCad gives up
+  // the whole library when it differs), so one plain spelling stands everywhere. The name itself starts the description.
+  const cjkName = "U+57FAU+677F_U+03A9_U+30C6U+30B9U+30C8";
+  const holds = (bytes, text) => Buffer.from(bytes).toString("latin1").includes(Buffer.from(text).toString("latin1"));
+  for (const [k, v] of pcb5Streams) if (/^(library\/|sectionkeys|[^/]*\/(parameters|data)$)/.test(k)) assert.ok(!holds(v, "%UTF8%PATTERN"), k);
+  assert.ok(holds(pcb5Streams.get("library/data"), cjkName));
+  assert.ok(pcb5Exp.report.notes.some(n => n.includes("\"基板_Ω_テスト\" is named \"" + cjkName + "\"")), "the notes name the new spelling");
+  const wideName = Array.from("基板_Ω_テスト", ch => ch.charCodeAt(0)).join(",");
+  assert.ok([...pcb5Streams.values()].some(v => holds(v, "|UNICODE__DESCRIPTION=" + wideName + "|UNICODE=EXISTS")), "the description is written as Altium's binary PCB records hold such text");
+  // A reader that keeps only Altium's own field still has the name.
+  const own = Buffer.from(Buffer.from(pcb5File.bytes).toString("latin1").replaceAll("%UTF8%DESCRIPTION", "%NONE%DESCRIPTION"), "latin1");
+  assert.ok(WaffleIO.read(pcb5File.name, own).library.some(d => d.footprint.name === "基板_Ω_テスト"));
+  const sch5 = X.exportSchLib([{...p5.library[0], symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []}}], {name: "Sync"});
+  assert.ok([...WaffleIO.streams(sch5.bytes).values()].some(v => holds(v, "|MODELNAME=" + cjkName + "|")), "the symbol library links to the footprint by the plain name");
+  assert.equal(WaffleIO.read(sch5.name, sch5.bytes).library[0].footprintName, "基板_Ω_テスト", "and is read back with the footprint's own name");
   const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
   assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
   const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");
@@ -1089,4 +1146,123 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   }
 
   console.log("PASS deep regressions + round-2 fixes + round-2/3 reviewer checks");
+}
+
+// One footprint has one name in the board, the schematic and both libraries, as Altium and KiCad find it by that: numbered
+// where two share it or differ in case only, at most 255 bytes, in Windows-1252. The full name is read back from each.
+{
+  const long = "x".repeat(300), names = ["基板", "SAME", "SAME", "Case", "CASE", long + "A", long + "B"];
+  const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  board.outline = [[0, 0], [90, 0], [90, 50], [0, 50]];
+  names.forEach((name, k) => {
+    project.library.push({id: "d" + k, name: "PART" + k, prefix: "U", value: "", symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []},
+      footprint: {name, pads: [{number: "1", x: 0, y: 0, w: 1 + k / 10, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
+    for (const d of [board, sheet]) d.items.push({id: d.id + k, kind: "part", def: "d" + k, ref: "U" + k, value: "v", link: "l" + k, x: 10 + 10 * k, y: 10, angle: 0, ...(d === board ? {layer: "Top", pinNets: {}} : {})});
+  });
+  const pcb = X.exportBoard(project, board), sch = X.exportSchematic(project, sheet), all = X.exportProject(project);
+  const pcbLib = X.exportPcbLib(project, {name: "Names"}), schLib = X.exportSchLib(project, {name: "Names"});
+  const found = (text, key) => [...text.matchAll(new RegExp("\\|" + key + "=([^|\\r\\n\\0]*)", "g"))].map(m => m[1]);
+  const inBoard = found(pcb.content, "PATTERN"), full = ["基板", "SAME", "SAME_2", "Case", "CASE_2", ...names.slice(5)];
+  assert.deepEqual(inBoard.slice(0, 5), ["U+57FAU+677F", "SAME", "SAME_2", "Case", "CASE_2"]);
+  assert.equal(new Set(inBoard).size, names.length);
+  assert.ok(inBoard.every(name => name.length <= 255));
+  const file = ext => all.files.find(f => f.name.endsWith(ext)).content, inside = lib => [...WaffleIO.streams(lib.bytes).values()].map(v => Buffer.from(v).toString("latin1")).join("");
+  for (const other of [found(file(".PcbDoc"), "PATTERN"), found(sch.content, "MODELNAME"), found(file(".SchDoc"), "MODELNAME"), found(inside(schLib), "MODELNAME"), found(inside(pcbLib), "PATTERN")])
+    assert.deepEqual([...other].sort(), [...inBoard].sort());
+  for (const [out, read] of [[pcb, d => d.footprint.name], [pcbLib, d => d.footprint.name], [sch, d => d.footprintName], [schLib, d => d.footprintName]])
+    assert.deepEqual(WaffleIO.read(out.name, out.bytes).library.map(read).sort(), [...full].sort());
+  assert.ok(all.diagnostics.some(n => n.includes("\"基板\" is named \"U+57FAU+677F\"")));
+  // A text board of an earlier version has the name in its own field.
+  const line = "|RECORD=Component|ID=0|LAYER=TOP|X=0mil|Y=0mil|ROTATION=0|PATTERN=??|%UTF8%PATTERN=" + Buffer.from("基板").toString("latin1") + "|SOURCEDESIGNATOR=U1\r\n|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=TOP|X=0mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|ROTATION=0\r\n";
+  assert.equal(WafflePCB.read("Old.PcbDoc", null, line).library[0].footprint.name, "基板");
+}
+
+// A board file holds a footprint for every part. Exported again, each part keeps its name, which the user's own library
+// has. Copies that differ in what belongs to the part are one footprint of the library; of others the one of most
+// parts has the plain name. A footprint made in Waffle is numbered beside them, alike in all files.
+{
+  // The same land pattern as a file holds it for one part: on either side, with a line drawn from either end.
+  const copyOf = (k, {below = false, reversed = false, w = 1, mask, tent, bodies3d} = {}) => {
+    const s = below ? -1 : 1, line = [[-2, s * 1], [2, s * 1]], side = below ? "Bottom" : "Top", silk = below ? "Bottom silk" : "Silk";
+    return {id: "d" + k, name: "CHIP", prefix: "R", value: "", sourceName: "Old.PcbDoc", footprint: {name: "CHIP", ...(bodies3d && {bodies3d}),
+      pads: [["1", -1, .25], ["2", 1, -.25]].map(([number, x, y]) => ({number, x, y: s * y, w, h: .8, shape: "rect", angle: below ? 180 : 0, layer: side, ...(mask && {maskExpansion: mask}), ...(tent && {tent})})),
+      shapes: [{kind: "path", layer: silk, width: .1, points: reversed ? line.reverse() : line},
+        {kind: "text", layer: below ? "Mechanical 3" : "Mechanical 2", text: ".Designator", x: k / 10, y: 0, size: 1, width: .1, angle: k * 90}]}};
+  };
+  const body = [{id: "b", type: "extruded", side: "Top", ownerSide: "Top", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}];
+  const project = A.project("Again"), board = project.documents.find(d => d.kind === "pcb");
+  board.sourceName = "Old.PcbDoc"; board.outline = [[0, 0], [90, 0], [90, 50], [0, 50]];
+  const copies = [{w: 1.4}, {}, {reversed: true}, {below: true}, {mask: .1}, {bodies3d: body}];
+  project.library.push(...copies.map((c, k) => copyOf(k, c)));
+  copies.forEach((c, k) => board.items.push({id: "p" + k, kind: "part", def: "d" + k, ref: "R" + k, value: "v", x: 10 + 8 * k, y: 10, angle: 0, layer: c.below ? "Bottom" : "Top", pinNets: {}}));
+  const patterns = file => [...file.content.matchAll(/\|PATTERN=([^|\r\n]*)/g)].map(m => m[1]);
+  const out = X.exportBoard(project, board), lib = X.exportPcbLib(project, {name: "Again"});
+  assert.deepEqual(patterns(out), copies.map(() => "CHIP"));
+  assert.ok(!out.diagnostics.some(n => /is named/.test(n)));
+  const read = WaffleIO.read(lib.name, lib.bytes).library.map(d => [d.footprint.name, +d.footprint.pads[0].w.toFixed(3)]).sort();
+  assert.deepEqual(read, [["CHIP", 1], ["CHIP_2", 1.4]], "the footprint of most parts is the library's");
+  assert.ok(lib.diagnostics.some(n => /^Parts with the footprint "CHIP" differ\..* and 1 other as "CHIP_2"\.$/.test(n)), lib.diagnostics.join("\n"));
+  assert.deepEqual(copies.map((c, k) => lib.patternMap.get("d" + k)), ["CHIP_2", ...copies.slice(1).map(() => "CHIP")]);
+  // The same land pattern made in Waffle is that footprint; another one of the name is numbered.
+  for (const [w, name] of [[1, "CHIP"], [1.8, "CHIP_3"]]) {
+    const {sourceName, ...made} = copyOf(9, {w});
+    made.footprint.shapes[1].angle = 0;
+    const more = {...project, library: [...project.library, made], documents: project.documents.map(d => d === board ? {...board, items: [...board.items, {...board.items[1], id: "p9", def: "d9", ref: "R9", x: 80}]} : d)};
+    assert.equal(patterns(X.exportBoard(more, more.documents.find(d => d.kind === "pcb"))).at(-1), name);
+    assert.equal(X.exportPcbLib(more, {name: "Again"}).patternMap.get("d9"), name);
+  }
+  // The library has the mask, paste and tenting that most parts use, whichever side those lie on, and says so.
+  const libraryOf = list => {
+    const one = {...project, library: list.map((c, k) => ({...copyOf(k, c), ...c.def})), documents: [{...board, items: list.map((c, k) => ({...board.items[0], id: "p" + k, def: "d" + k, ref: "R" + k, layer: c.below ? "Bottom" : "Top"}))}]};
+    const made = X.exportPcbLib(one, {name: "Again"});
+    return {one, made, read: WaffleIO.read(made.name, made.bytes).library.map(d => d.footprint)};
+  };
+  const settings = list => {
+    const {made, read} = libraryOf(list);
+    assert.equal(read.length, 1);
+    return [read[0].pads.map(p => p.maskExpansion == null ? null : +p.maskExpansion.toFixed(3)), read[0].pads[0].layer, made.diagnostics.filter(n => /^Parts with the footprint "CHIP" have different solder mask, paste mask or tenting settings\./.test(n)).length];
+  };
+  assert.deepEqual(settings([{mask: .1}, {mask: .2}, {mask: .2}]), [[.2, .2], "Top", 1]);
+  assert.deepEqual(settings([{mask: .1}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
+  assert.deepEqual(settings([{mask: .1}, {}, {}]), [[null, null], "Top", 1]);
+  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Bottom", 1]);
+  assert.deepEqual(settings([{mask: .2}, {mask: .2, below: true}]), [[.2, .2], "Top", 0]);
+  // Tenting changes sides with the part.
+  const covered = [{}, {below: true, tent: {bottom: true}}, {below: true, tent: {bottom: true}}];
+  assert.deepEqual(libraryOf(covered).read[0].pads.map(p => [!!p.tent?.top, !!p.tent?.bottom]), [[true, false], [true, false]]);
+  // Lines through the same points are one only when they join them alike, from either end.
+  const drawn = (...points) => ({def: {footprint: {...copyOf(0).footprint, shapes: [{kind: "path", layer: "Silk", width: .1, points}]}}});
+  const [a, b, c, d] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  assert.equal(libraryOf([drawn(a, b, c, d), drawn(d, c, b, a)]).read.length, 1);
+  assert.equal(libraryOf([drawn(a, b, c, d), drawn(a, b, d, c)]).read.length, 2, "a box is not a Z");
+  // A region is its outline and its holes, however its plain polygon is cut open to reach them.
+  const ring = (list, dx = 0) => list.map((q, k) => ({kind: "line", a: [q[0] + dx, q[1]], b: [list[(k + 1) % 4][0] + dx, list[(k + 1) % 4][1]]}));
+  const region = (cutouts, points = [a, b, c, d]) => ({def: {footprint: {...copyOf(0).footprint, shapes: [{kind: "path", layer: "Top", width: 0, closed: true, fill: true, points,
+    regionShape: {version: 1, contour: ring([a, b, c, d]), cutouts, sig: WaffleBoardShape.signature(points)}}]}}});
+  const small = [a, b, c, d].map(q => q.map(v => v / 4)), cut = [[1, .25], [.25, .25], [-.25, .25], [-.25, -.25], [.25, -.25], [.25, .25], [1, .25]];
+  assert.equal(libraryOf([region([ring(small)]), region([ring(small, .5)])]).read.length, 2, "a hole in another place");
+  assert.equal(libraryOf([region([ring(small)]), region([])]).read.length, 2, "a hole or none");
+  assert.equal(libraryOf([region([ring(small)]), region([ring(small)], [a, b, ...cut, c, d]), region([ring([...small.slice(2), ...small.slice(0, 2)])])]).read.length, 1);
+  // Footprints of one name from two library files: the board names the one its part has in the library.
+  const two = libraryOf([{def: {sourceName: "One.PcbLib"}}, {w: 1.4, def: {sourceName: "Two.PcbLib"}}]);
+  assert.deepEqual(["d0", "d1"].map(id => two.made.patternMap.get(id)), ["CHIP", "CHIP_2"]);
+  assert.deepEqual(patterns(X.exportBoard(two.one, two.one.documents[0])), ["CHIP", "CHIP_2"]);
+}
+
+// A footprint via keeps its land on each layer in the library, and a pad its corner on each layer in a text board.
+{
+  const lands = {Top: {diameter: .8}, Mid: {diameter: .5}, Bottom: {diameter: .9}}, row = (shape, ratio) => ({w: 2, h: 1.6, shape, ...(ratio && {roundrectRadiusRatio: ratio})});
+  const pads = [{number: "1", x: 5, y: 0, w: 2, h: 1.6, drill: .6, layer: "Multi", shape: "roundrect", roundrectRadiusRatio: .25, stackMode: "tmb", padStack: {Top: row("roundrect", .1), Mid: row("round"), Bottom: row("roundrect", .4)}},
+    {kind: "via", x: 0, y: 0, diameter: .9, drill: .3, fromLayer: "Top", toLayer: "Bottom", stackMode: "tmb", padStack: lands}];
+  const project = A.project("Stacks"), board = project.documents.find(d => d.kind === "pcb");
+  project.library.push({id: "s", name: "S", prefix: "U", value: "", footprint: {name: "S", pads, shapes: []}});
+  board.items.push({id: "u", kind: "part", def: "s", ref: "U1", value: "v", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
+  const lib = X.exportPcbLib(project, {name: "Stacks"}), text = X.exportBoard(project, board);
+  const [inLib, inText] = [lib, text].map(o => WaffleIO.read(o.name, o.bytes).library[0].footprint.pads);
+  for (const read of [inLib, inText]) {
+    const via = read.find(p => p.kind === "via"), pad = read.find(p => p.number === "1");
+    assert.deepEqual(Object.values(via.padStack).map(l => +l.diameter.toFixed(3)), [.8, .5, .9]);
+    assert.deepEqual([pad.padStack.Top, pad.padStack.Bottom].map(l => l.roundrectRadiusRatio), [.1, .4]);
+  }
+  assert.ok(!lib.diagnostics.some(n => /via/i.test(n)));
 }

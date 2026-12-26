@@ -191,6 +191,62 @@ test("edits and drags on a flex board match a full check", () => {
   assert.ok(stacks > 40 && findings > 500, "the boards have flex findings: " + stacks + ", " + findings);
 });
 
+// The tracks of a pair no Clearance rule governs are held apart on a board from Altium (rules.js pairClearance). The
+// certificate store does not hold them: each edit measures them, and so does a rule edit that gives them a Clearance rule.
+test("the space inside an ungoverned pair follows edits", () => {
+  const A = globalThis.Waffle, p = A.project("Pair"), d = p.documents.find(x => x.kind === "pcb"), defs = new Map(), o = V.online();
+  const T = (id, net, y, x = 0) => ({id, kind: "track", layer: "Top", net, width: .2, points: [[x, y], [x + 10, y]]});
+  d.items = [T("p", "D_P", 0), T("n", "D_N", .5), T("s", "S", 5), T("g", "GND", 5.25)];
+  let set = R.migrate(R.stored(d, p));
+  set.diffPairs = [{name: "D", positive: "D_P", negative: "D_N"}];
+  const clearance = set.list.find(r => r.type === "clearance"), S = globalThis.WaffleDesignQueryRecord;
+  clearance.scope = S.selector("net", "GND");
+  R.store(d, p, set, new Map([[clearance.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id, record: 1}}]]));
+  let at = 1, rules = R.stored(d, p);
+  o.update(d, defs, rules, {project: p, from: null, to: at, ids: null, items: null, outer: "a", pours: 0});
+  if (o.wantsStore()) for (const step = o.buildStore(); !step.next().done;);
+  const seen = v => v.type === "clearance" || v.what === "Pair gap", check = (r, what) => { const want = R.drc(d, defs, rules, {project: p, checkMode: "online"}).violations.filter(seen);
+    assert.deepEqual(set2([...r.violations, ...r.netWide || []].filter(seen)), set2(want), what); return want.map(v => v.what || "").sort().join(); };
+  const set2 = list => list.map(v => [v.id, v.otherId, v.what, v.actual, v.required].join()).sort();
+  const edit = (id, change) => { change(d.items.find(i => i.id === id)); const item = d.items.find(i => i.id === id);
+    const r = o.update(d, defs, rules, {project: p, from: at, to: ++at, ids: new Set([id]), items: new Map(item ? [[id, item]] : []), outer: "a", pours: 0}); assert.equal(r.mode, "incremental"); return check(r, id); };
+  assert.equal(edit("s", i => { i.points[1][0] = 9; }), "");
+  assert.equal(edit("n", i => { i.points = T("n", "", .25).points; }), ",Pair clearance");
+  assert.equal(edit("s", i => { i.points[1][0] = 10; }), ",Pair clearance", "an edit elsewhere keeps it");
+  assert.equal(edit("n", i => { i.points = T("n", "", .8).points; }), "");
+  assert.equal(edit("p", i => { i.points = T("p", "", .55).points; }), ",Pair clearance");
+  assert.equal(edit("p", () => { d.items = d.items.filter(i => i.id !== "p"); }), "");
+  assert.equal(edit("p2", () => { d.items.push(T("p2", "D_P", .6)); }), ",Pair clearance");
+  set = R.migrate(rules); set.list.find(r => r.type === "clearance").scope = S.selector("all"); rules = set;
+  assert.equal(check(o.update(d, defs, rules, {project: p, from: at, to: ++at, ids: new Set(), items: new Map(), outer: "b", pours: 0}), "a rule for every object"), ",,Pair gap", "the pair check has its gap back");
+});
+
+// Where a source rule that was not converted can hold the objects of a Clearance rule below it, the least gap of both holds
+// (origin.above). Edits, with and without the certificate store, find what the whole check finds.
+test("a rule that holds less for some objects follows edits", () => {
+  const A = globalThis.Waffle, p = A.project("Above"), d = p.documents.find(x => x.kind === "pcb"), defs = new Map(), S = globalThis.WaffleDesignQueryRecord, all = S.selector("all");
+  const T = (id, net, y) => ({id, kind: "track", layer: "Top", net, width: .2, points: [[0, y], [10, y]]});
+  d.items = [T("a", "A", 0), T("b", "B", 1), T("c", "C", 5), T("e", "E", 6), T("p", "D_P", 10), T("n", "D_N", 11), T("q", "Q", 15)];
+  const set = R.migrate(R.stored(d, p)), clearance = set.list.find(r => r.type === "clearance");
+  set.diffPairs = [{name: "D", positive: "D_P", negative: "D_N"}]; clearance.gap = .2;
+  // (What the rule itself leaves alone stays so.)
+  assert.deepEqual(R.leastClearance([{gap: .2, objects: {"track-via": 0}}, {gap: .1}]), {gap: .1, objects: {"track-via": 0}, ignoreFootprintPadPairs: false});
+  assert.deepEqual(R.leastClearance([{gap: 0}, {gap: .1, objects: {"track-via": .15}}]), {gap: 0, objects: null, ignoreFootprintPadPairs: false});
+  const held = {gap: .1, objects: {}, ignoreFootprintPadPairs: false}, above = [{...held, scope: S.selector("net", "A"), scope2: all}, {...held, scope: all, scope2: all, pairs: "same"},
+    {gap: .01, scope: null, scope2: all}, {gap: "0", scope: all, scope2: all}]; // (the last two are not read)
+  R.store(d, p, set, new Map([[clearance.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id, record: 1, limits: R.clearanceLimits(clearance), above}}]]));
+  for (const stored of [false, true]) {
+    let at = 1; const o = V.online(), rules = R.stored(d, p), list = r => r.violations.filter(v => v.type === "clearance").map(v => [v.id, v.otherId, v.required, v.ruleId].join()).sort();
+    o.update(d, defs, rules, {project: p, from: null, to: at, ids: null, items: null, outer: "a", pours: 0});
+    if (stored) for (const step = o.buildStore(); !step.next().done;);
+    const move = (id, y, want) => { const item = d.items.find(i => i.id === id); item.points = T(id, "", y).points;
+      const r = o.update(d, defs, rules, {project: p, from: at, to: ++at, ids: new Set([id]), items: new Map([[id, item]]), outer: "a", pours: 0});
+      assert.equal(r.mode, "incremental"); assert.deepEqual(list(r), list(R.drc(d, defs, rules, {project: p}))); assert.deepEqual(r.violations.filter(v => v.type === "clearance").map(v => v.required), want, id + " " + y); };
+    for (const [id, near, less, far] of [["b", .32, .28, 1], ["n", 10.32, 10.28, 11]]) { move(id, near, []); move(id, less, [.1]); move(id, far, []); }
+    move("e", 5.32, [.2]); move("q", 10.32, [.2, .2]); move("q", 15, [.2]); move("e", 6, []);
+  }
+});
+
 // What the openings leave of a region's coverlay depends on all of them, also those far from the edit and from the mark.
 test("an edit that opens or closes coverlay measures all of it again", () => {
   const A = globalThis.Waffle, S = globalThis.WaffleStackup, d = A.sheet("pcb", "FPC"), defs = new Map(), rules = R.defaults(), o = V.online();

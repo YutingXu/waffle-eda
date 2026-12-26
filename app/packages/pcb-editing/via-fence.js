@@ -916,9 +916,9 @@ globalThis.WaffleViaFence = (() => {
   }
   // DRC-style check: [{id, net, at, layers, nearest, required, ok}].
   function returnPaths(board, defs, o = {}) {
-    const D = finite(o.distance) ? o.distance : 1;
+    const D = finite(o.distance) ? o.distance : 1, most = o.most?.(D, 1e-9) ?? D;
     return returnCandidates(board, defs, o, o.project).map(c => ({id:c.via.id, net:c.via.net, at:[c.via.x, c.via.y], layers:c.layers, refLayers:c.refLayers,
-      nearest:c.nearest, required:D, ok:c.nearest != null && c.nearest <= D + 1e-9, referenceNets:c.refNets}));
+      nearest:c.nearest, required:D, ok:c.nearest != null && c.nearest <= most + 1e-9, referenceNets:c.refNets}));
   }
   // Violations in the WaffleRules.drc shape (without rule fields).
   function returnPathCheck(board, defs, o = {}) {

@@ -3,6 +3,7 @@ if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePickAndPlace && typeof require === "function") require("./pick-and-place.js");
+if (!globalThis.WaffleDRCPours && typeof require === "function") require("../drc/drc-pours.js");
 
 // Fabrication and assembly outputs modelled on Altium's Output Job: Gerber
 // RS-274X with X2 attributes, Excellon NC drill, pick and place CSV and
@@ -517,7 +518,16 @@ globalThis.WaffleFabOutputs = (() => {
   function stepArtwork(project, requested, options) {
     const policy = settle(options), {project:source, doc} = boardFor(project, requested, options);
     const defs = new Map(source.library.map(d => [d.id, d]));
-    const copper = outputCopper(source, doc, defs, options);
+    let copper;
+    try { copper = outputCopper(source, doc, defs, options); }
+    catch (error) {
+      if (error.code) throw error;
+      // A model is still of use without its pours: everything else is drawn, and what is missing is named. Imported
+      // copper without an editable pour is not filled, so it cannot fail.
+      const ids = globalThis.WafflePolygonPour.polygons(doc).map(p => p.id), why = error.message.replace(/, so no outputs were made| No outputs were made\./, "").replace(/\.?$/, ".");
+      copper = {state: "failed", regions: WaffleCopper.regions(doc).filter(r => r.polygon == null), filled: ids,
+        missing: "Copper pours are missing from this file: " + [...new Set(ids.map(id => pourName(doc, id)))].join(", ") + ". " + why + " The other copper is in it."};
+    }
     if (options?.strictLayers) enforceLayers(admitCopper(doc, defs, copper).layerIssues);
     const filled = new Set(copper.filled);
     const board = filled.size ? {...doc, items:doc.items.filter(item => !filled.has(item.sourcePour))} : doc;
@@ -896,16 +906,17 @@ globalThis.WaffleFabOutputs = (() => {
     // HDI and via construction notes (viastack.js): [] for boards with through vias only.
     let hdi = [];
     try { hdi = globalThis.WaffleViaStack?.hdi?.notes?.(doc, defs) || []; } catch (e) { note("HDI construction notes were omitted: " + e.message); }
-    // Poured copper against the Clearance rules (drc-pours.js), on the fill these outputs plot: outputs never
-    // leave with a fill DRC has not seen. The Clearance check does not read poured copper, and the pour engine
-    // trusts the polygon's own clearance, so this is the only check of what the fab will etch.
+    // Poured copper against all other copper, keep-outs and the board edge (drc-pours.js), on the fill these outputs
+    // plot: outputs never leave with a fill DRC has not seen. The pour engine trusts the polygon's own clearance, so
+    // this is the only check of what the fab will etch.
     let pourClearance = null;
-    if (pours === "current" && options?.pourCheck !== false && globalThis.WaffleDRCPours && globalThis.WaffleRules) {
+    if (pours === "current" && options?.pourCheck !== false) {
       try {
         pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
-        if (pourClearance.length) note(["Poured copper is closer to other copper than the Clearance rules allow (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: ",
-          pourClearance[0].said?.title ?? pourClearance[0].title, ", ", pourClearance[0].actual, " where ", pourClearance[0].required, " is required). Fix the pour's clearance or the copper, repour and check again."]);
-      } catch (e) { note("Poured copper could not be checked against the Clearance rules: " + e.message); }
+        const [first] = pourClearance;
+        if (first) note(["Poured copper breaks the board's design rules (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: ", first.said?.title ?? first.title,
+          ...(first.required ? [", ", first.actual, " where ", first.required, " is required"] : []), "). Fix the pour's clearance or the copper, repour and check again."]);
+      } catch (e) { note("Poured copper could not be checked against the design rules: " + e.message); }
     }
     return prepareDrills({doc, defs, project, stack, stackStored: physical.stored, physicalStack:physical.resolved, getDrillPairs,
       expansionRules: !!maskRules, dnp, layers, optInMechanical, drills, placedDrillTable, ...(retainedDrill && {sourceDrillSize:retainedDrill.size}), parts, outline, boardShape, extents, pours, copper: cu, pourRegions, notes, flex, layerIssues, hdi, pourClearance});

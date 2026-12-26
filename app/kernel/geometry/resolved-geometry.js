@@ -114,8 +114,13 @@ globalThis.WaffleResolvedGeometry = (() => {
             graphic(ctx, g, ["dimension", String(i)]);
       } else graphic(ctx, item, []);
       for (const opening of PCB.traceOpenings(item, item.layer)) {
+        const role = opening.layer.endsWith(" mask") ? "mask" : "paste";
+        if (opening.fill) {
+          curves().artworkInk(opening, opening.width, (ink, part) => ctx.emit(part === "outline" ? ["stroke"] : [], role, opening.layer, ink));
+          continue;
+        }
         const centerline = curves().pathEdges(item);
-        if (centerline.length) ctx.emit([], opening.layer.endsWith(" mask") ? "mask" : "paste", opening.layer, {kind: "stroke", centerline, width: opening.width});
+        if (centerline.length) ctx.emit([], role, opening.layer, {kind: "stroke", centerline, width: opening.width});
       }
     } else if (item.kind === "polygon" && (item.keepout || item.cutout)) {
       if (item.keepout) graphic(ctx, {...item, fill: true}, []);

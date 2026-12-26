@@ -269,16 +269,16 @@ for (const angle of [0, 30, 90]) {
     const xy = (x, y) => [val(x) * MIL - out.offset[0], -(val(y) * MIL + out.offset[1])];
     const rec = records(out.content, "ComponentBody")[0], k = outline.findIndex(g => g.kind === "arc"), g = outline[k];
     nearPoint(xy(rec["MODEL.2D.X"], rec["MODEL.2D.Y"]), A.world(body.at, item), 2e-4);
-    sameAngle(val(rec["MODEL.2D.ROTATION"]), -body.angle - angle);
+    sameAngle(val(rec["MODEL.2D.ROTATION"]) + val(rec["MODEL.3D.ROTZ"]), 0);
     const c = xy(rec["CX" + k], rec["CY" + k]), sa = val(rec["SA" + k]), ea = val(rec["EA" + k]), r = val(rec["R" + k]) * MIL;
     nearPoint(c, g.c, 2e-4);
     const middle = sa + turn(ea - sa) / 2, sweep = g.ccw ? turn(g.end - g.start) : -turn(g.start - g.end);
     nearPoint(A.arcPoint({c, r}, middle), A.arcPoint(g, g.start + sweep / 2), 2e-4);
-    // A STEP body keeps un-negated MODEL.2D.ROTATION on mirrored parts (matching step-export.js).
+    // A STEP body keeps its turn un-negated on mirrored parts (matching step-export.js).
     fp.bodies3d = [{...body, type: "step", contour: undefined}];
     fp.bodyModels = [{id: "m1", file: "m1.step"}];
     const stepOut = WaffleAltiumExport.exportBoard(project, doc), stepRec = records(stepOut.content, "ComponentBody")[0];
-    sameAngle(val(stepRec["MODEL.2D.ROTATION"]), body.angle - angle);
+    sameAngle(val(stepRec["MODEL.2D.ROTATION"]) + val(stepRec["MODEL.3D.ROTZ"]), body.angle - angle);
     // A STEP body drawn as its envelope (3D collision checks) is the reflected outline.
     const part = WaffleSTEP.model(project, doc.id, {bodyEnvelopes: true, models: false}).parts.find(p => p.id === "p1" && p.source === "envelope"), m = part.matrix;
     const corners = part.body.loops[0].flatMap(e => [e.a, e.b]).map(([x, y]) => [m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])]);
@@ -332,7 +332,7 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
       assert.equal(m.source, "model", what);
       A.bounds(corners.map(p => at(m.matrix, at(m.model.placement.matrix, [...p, 0]))).map(p => local([p[0], -p[1]]))).forEach((v, k) => near(v, want[k], 1e-3));
       const read = WafflePCB.read("model.pcbdoc", null, WaffleAltiumExport.exportBoard(project, doc).content), back = read.documents[0].items.find(i => i.kind === "part"), [b] = back.bodies3d, there = frame(back, read.library);
-      const origin = A.world(b.at, back), turn = (b.angle + b.rotation[2] - (back.angle || 0)) * Math.PI / 180, o = there(origin), x = there([origin[0] + Math.cos(turn), origin[1] - Math.sin(turn)]);
+      const origin = A.world(b.at, back), turn = (b.angle + (b.side === "Bottom" ? -1 : 1) * b.rotation[2] - (back.angle || 0)) * Math.PI / 180, o = there(origin), x = there([origin[0] + Math.cos(turn), origin[1] - Math.sin(turn)]);
       nearPoint(o, [offset[0], -offset[1]], 1e-3); nearPoint([x[0] - o[0], x[1] - o[1]], [1, 0], 1e-3);
       assert.equal(b.side, doc.items[0].layer || "Top", what);
     };
@@ -376,7 +376,7 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   same(drawn(b), WANT, "opened: a model nobody placed is over its pad, raised or not, any other stays");
   assert.ok(["flipped", "wall", "raised", "hand", "top", "twice"].every(r => Math.hypot(...seen(b, r).slice(0, 2)) < 1e-3));
   const native = WafflePCB.read("old.pcbdoc", null, WaffleAltiumExport.exportBoard(b.project, b.doc).content).documents[0].items.filter(i => i.kind === "part");
-  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = ["flipped", "wall", "raised", "lib-top", "lib-flipped", "hand"].includes(i.ref); near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + rotation[2], odd ? 180 : 0); }
+  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = ["flipped", "wall", "raised", "lib-top", "lib-flipped", "hand"].includes(i.ref); near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + (i.bodies3d[0].side === "Bottom" ? -1 : 1) * rotation[2], odd ? 180 : 0); }
 
   // An edit of something else is that edit, and nothing is left to write.
   const before = JSON.parse(JSON.stringify(b.project)), track = b.doc.items.find(i => i.kind === "track"); track.width = .3;

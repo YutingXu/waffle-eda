@@ -176,7 +176,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
-                  "polygon-pour", "drc", "drc-pours", "length", "api", "scripting")
+                  "polygon-pour", "drc", "length", "api", "scripting")
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
@@ -2225,7 +2225,7 @@ class Automation:
         return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     DRC_MODULES = ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets",
-                   "dfa", "drc", "drc-pours", "polygon-pour", "si", "ipc2152")
+                   "dfa", "drc", "polygon-pour", "si", "ipc2152")
 
     def tool_run_drc(self, a):
         return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
@@ -2326,10 +2326,11 @@ class Automation:
             return dict(result, mode="plan", file_revision=self.server.digest)
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
+    # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
+    DFM_MODULES = ("dfm", "panel", "output-jobs")
+
     def tool_dfm_check(self, a):
-        # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
-        jobs = ("output-jobs",) if (self.server.project or {}).get("outputJobs") else ()
-        return dict(self.js("dfm_check", a, modules=("dfm", "panel", *jobs))[0], file_revision=self.server.digest)
+        return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
@@ -2474,7 +2475,7 @@ class Automation:
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
     # Unified checks (app/shell/problems-diagnostics/checks.js): check (read), waive and waivers (edits: a proposal or a write).
-    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "panel", "insights", "insights-intent", "checks", "checks-cross")
+    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", *DFM_MODULES, "insights", "insights-intent", "checks", "checks-cross")
 
     def tool_check(self, a):
         result = self.js("check", a, modules=self.CHECK_MODULES)[0]

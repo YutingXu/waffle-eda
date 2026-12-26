@@ -103,8 +103,10 @@ globalThis.WaffleAIProvidersDesktop = (() => {
           case "run_drc": {
             if (doc.kind !== "pcb") return [];
             const engine = await need("WaffleDRC"), rules = G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults();
-            return engine.run(doc,host.defs(),rules,{limit:scope.limit,project}).violations.slice(0,scope.limit)
-              .map(row => ({document_id:documentId,id:row.id,rule:row.ruleName,actual:row.actual,required:row.required}));
+            // Poured copper without a polygon has no id: the title names it, and object_id what it was checked against.
+            return engine.batch(doc,host.defs(),rules,{limit:scope.limit,project}).violations.slice(0,scope.limit)
+              .map(row => ({document_id:documentId,id:row.id,rule:row.ruleName,actual:row.actual,required:row.required,
+                ...(row.copper && {object_id:row.otherId,title:row.title})}));
           }
           case "evaluate_calculation": {
             const engine = await need("WaffleCalculations");

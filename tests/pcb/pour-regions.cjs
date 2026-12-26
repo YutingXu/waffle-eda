@@ -156,6 +156,22 @@ for (const [name, core] of cores) withCore(core, () => {
     near(within(of(b, "plane"), flex), 0, 1e-9, name + ": a plane ends with its layer");
     assert.ok(area(of(b, "plane")) > 1190);
   }
+  // ---- a pour that the Board Outline Clearance rule keeps further from the outline keeps that distance where its layer ends
+  {
+    const split = x => [rect(0, 0, x, 40), rect(x, 0, 60, 40)], b = board([pour("top", "Top", {}, rect(1, 1, 14, 39))], {stored: split(15)}), R = WaffleRules;
+    R.store(b.d, b.p, {...R.create(), list: [{type: "boardOutlineClearance", id: "edge", name: "Edge", enabled: true, priority: 1, gap: 2, scope: {languageVersion: 1, source: "object"}}]});
+    fill(b);
+    const right = () => Math.max(...of(b, "top").map(r => r.bounds[2]));
+    near(right(), 13, .001, name + ": 2 mm from the border, as from the outline");
+    assert.deepEqual(stale(b), []);
+    split(15.5).forEach((points, k) => { b.d.stackup.regions[k].points = points; }); S.touch(b.d);
+    assert.deepEqual(stale(b), ["top"], name + ": the border moved within that distance");
+    fill(b); near(right(), 13.5, .001, name + ": the border moved");
+    // Regions that leave a strip open within that distance: the pour ends before it, and that is said.
+    b.d.stackup.regions[0].points = rect(0, 0, 15.2, 40); b.d.stackup.regions[1].points = rect(15.8, 0, 60, 40); S.touch(b.d);
+    fill(b); near(right(), 13.2, .001, name + ": 2 mm from the strip");
+    assert.match(P.regionsWarning(b.d, b.defs, {project: b.p}), /where Top is not certain/);
+  }
   // ---- a one-layer flex is a substack over the whole board: the layers of the main stack it lacks are nowhere
   for (const fields of [{}, {boardClearance: .5}]) {
     const b = board([pour("top", "Top", fields), pour("in", "Inner 1", fields), pour("low", "Bottom", fields)], {lines: [], holds: ["Inner 1"]});
@@ -361,7 +377,32 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   b.d.stackup.regions[0].stack = "gone"; S.touch(b.d);
   assert.ok(step().notes.some(n => /do not cover the board exactly once/.test(n)), "and it says what a board's regions leave open");
   b.d.stackup.regions = {}; S.touch(b.d);
-  assert.ok(step().notes.some(n => /Copper and silkscreen could not be analysed.*board regions cannot be read/.test(n)));
+  assert.ok(step().notes.some(n => /^Copper pours are missing from this file: .*board regions cannot be read/.test(n)));
+}
+// Regions that cannot be read: the file says that the pours are not in it and why, and holds all other copper and the silkscreen.
+{
+  const b = board([pour("top", "Top"), {id: "t", kind: "track", layer: "Top", points: [[3, 3], [13, 3]], width: .3, net: "A"}, {id: "s", kind: "graphic", layer: "Silk", points: [[3, 5], [13, 5]], width: .2}], {holds: ["Top", "Bottom"]});
+  const panel = WafflePanel.create(b.p, {board: b.d.id, rows: 1, cols: 2, fiducials: {enabled: false}}), options = {copper: true, silk: true, components: false};
+  b.p.documents.push(panel); b.d.stackup.regions = {}; S.touch(b.d);
+  const flat = WafflePanel.stepInput(b.p, panel, options), outputs = o => [
+    ...["step", "glb"].map(format => ["board " + format, 1, modelled(b.p, b.d, {silk: true}), WaffleSTEP.build(b.p, b.d, {...options, ...o, format})]),
+    ["panel", 2, modelled(flat.project, flat.doc, {silk: true}), WafflePanel.step(b.p, panel, {...options, ...o})]];
+  for (const [what, boards, model, {notes}] of outputs()) {
+    near(model.Top, boards * (10 * .3 + Math.PI * .15 ** 2), .05 * boards, what + ": the tracks alone");
+    const said = notes.filter(n => /missing from this file/.test(n));
+    assert.equal(said.length, 1, what + ": " + notes.join(" "));
+    assert.match(said[0], /^Copper pours are missing from this file: GND on Top\. .*board regions cannot be read.* The other copper is in it\.$/, what);
+    assert.ok(notes.some(n => /^Copper and silkscreen are separate/.test(n)), what);
+  }
+  let mesh; WaffleSTEP.build(b.p, b.d, {...options, format: "glb", meshResult: m => mesh = m});
+  assert.ok(mesh.parts.some(p => p.name === "Top silkscreen"), "the silkscreen is in the model");
+  // Artwork that cannot be read at all is not in the file either, and that is said.
+  const keep = globalThis.WaffleFabOutputs;
+  globalThis.WaffleFabOutputs = {...keep, stepArtwork() { throw Error("no artwork"); }};
+  try {
+    for (const [what, , , {notes}] of outputs()) assert.ok(notes.includes("Copper and silkscreen are missing from this file. The board could not be analysed: no artwork"), what + ": " + notes.join(" "));
+    for (const [what, , , {notes}] of outputs({silk: false})) assert.ok(notes.includes("Copper is missing from this file. The board could not be analysed: no artwork"), what);
+  } finally { globalThis.WaffleFabOutputs = keep; }
 }
 // Turned, mirrored and mixed boards: each keeps its copper, on the side it shows, and the panel its material.
 {
