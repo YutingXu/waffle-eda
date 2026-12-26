@@ -8254,9 +8254,11 @@ globalThis.WafflePolygonPour=(()=>{
     Object.assign(basis,{version,changed:changedIds,holes,measured:WafflePCBPours.measuredCopper(rules),byRow});
     const cutouts=boardCutouts(doc);
     if(cutouts.list.length)/** @type {any} */(basis).beside=new Set(list.filter(p=>cutoutBeside(doc,settings(p),cutouts)).map(p=>p.id));
-    if(holes.size&&reach.hole)/** @type {any} */(basis).holed=new Set(list.filter(p=>{
-      const s=settings(p),area=keepsHoleCell(s,reach)&&signatureArea(s,reach);
-      return area&&[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area)));
+    if(reach.hole)/** @type {any} */(basis).holed=new Set(list.filter(p=>{
+      const s=settings(p);if(!keepsHoleCell(s,reach))return false;
+      // (With this much board clearance an earlier build signed holes that it did not look far enough to cut around.)
+      if(s.boardClearance+s.arcApproximation>=1)return true;
+      const area=signatureArea(s,reach);return [...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area)));
     }).map(p=>p.id));
     if(splitBoard(doc))/** @type {any} */(basis).ends=new Map(list.map(p=>[p.id,signedEnds(layerEnds(doc,defs,settings(p)))]));
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
@@ -8385,7 +8387,7 @@ globalThis.WafflePolygonPour=(()=>{
     return basis;
     function* sign(p){
       const s=settings(p),area=signatureArea(s,reach);
-      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&replacingClearance(s)==null);
+      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&(replacingClearance(s)==null||keepsHoleCell(s,reach)));
       const h=fastHasher(true);
       h.mix(5);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&replacingClearance(s)==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
@@ -8538,7 +8540,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
       // A pour used to keep no board clearance from a cutout outside the box it works in.
       if(here&&stored?.length&&basis.beside?.has(p.id))h.value("clearance from cutouts beside the pour");
-      // A pour's own clearance used to replace a rule's hole cell at a hole without a land.
+      // A pour's own clearance used to replace a rule's hole cell at an unplated or bare hole, and at one far outside.
       if(here&&stored?.length&&basis.holed?.has(p.id))h.value("hole cell beside own clearance");
       // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
       const ends=basis.ends?.get(p.id);
