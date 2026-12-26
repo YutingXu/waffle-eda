@@ -111,7 +111,7 @@ globalThis.WaffleDRC = (() => {
       ".total{font-size:15px;margin:12px 0}.total b{color:"+(result.total?"var(--bad)":"inherit")+"}ul{color:var(--muted)}"+
       "</style></head><body><h1>Design Rule Check</h1><p class=meta>"+esc(project?project+" · ":"")+esc(board)+(ruleSet?" · rule set "+esc(ruleSet):"")+" · "+esc(date.toISOString().replace("T"," ").slice(0,19))+" UTC · units "+unit+"</p>"+
       "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
-      (result.notes.length?"<ul>"+result.notes.map(n=>"<li>"+esc(n)+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
+      (result.notes.length?"<ul>"+result.notes.map((n,i)=>"<li>"+esc(Waffle.units.told(result.notes,i,unit))+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
   return {run,batch,checkNets,prepare,describe,report,message};
 })();

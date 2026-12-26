@@ -90,21 +90,21 @@ globalThis.WaffleAI=(()=>{
     return args;
   };
   const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro2?|epcb2?|esch2?|eprj[23]?)$/i;
-  function verificationSummary(proposal){
+  function verificationSummary(proposal,unit){
     const s=proposal?.summary;
     if(!s||typeof s!=="object"||!s.verification||typeof s.verification!=="object")return null;
     const v=s.verification, lines=[];
     if(s.block_name){
-      const at=Array.isArray(s.placement?.at)?s.placement.at.join(", "):"";
+      const at=Array.isArray(s.placement?.at)&&s.placement.at.every(Number.isFinite)&&Waffle.units.sentence(Waffle.units.point(s.placement.at),unit);
       const rot=s.placement?.rotation!=null?s.placement.rotation+"°":"";
       const side=s.placement?.side||"Top";
       const maps=s.layers?.mapping?Object.entries(s.layers.mapping).filter(([a,b])=>a!==b).map(([a,b])=>a+" → "+b).join(", "):"";
       const room=s.room?.name?(s.room.locked?"Locked room: ":"Room: ")+s.room.name:"";
-      lines.push([s.block_name,at&&"at ("+at+") mm",rot,side,maps&&"layers "+maps,room].filter(Boolean).join(" · "));
+      lines.push([s.block_name,at&&"at "+at,rot,side,maps&&"layers "+maps,room].filter(Boolean).join(" · "));
     }
     for(const w of (v.stackup_warnings||[]).slice(0,4))lines.push("Stack-up: "+String(w));
     for(const imp of (v.impedance?.items||[]).filter(x=>!x.within_tolerance).slice(0,4)){
-      const rec=imp.recommended_width_mm!=null?" (recommended "+imp.recommended_width_mm+" mm)":"";
+      const rec=imp.recommended_width_mm!=null?" (recommended "+Waffle.units.format(Number(imp.recommended_width_mm),unit)+")":"";
       lines.push("Impedance "+imp.net+": "+imp.actual_z_ohm+" Ω vs "+imp.target_ohm+" Ω ±"+imp.tolerance_pct+"%"+rec);
     }
     if(v.si?.checked&&(v.si.reference_voids||v.si.return_path_issues||v.si.diff_pair_issues)){
@@ -238,7 +238,7 @@ globalThis.WaffleAI=(()=>{
       // A proposal that releases a revision seals Undo when it applies: said before Apply.
       const sealing=second?P().releasesAdded(ctx.project,proposal):[];
       if(sealing.length)body.push(K.notice({tone:"warning",text:(await globalThis.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing)}));
-      const ver=second?verificationSummary(proposal):null;
+      const ver=second?verificationSummary(proposal,ctx.project?.units):null;
       if(ver){
         const notice=K.notice({tone:ver.tone,title:ver.headline,live:true});
         const box=notice.querySelector(".ui-notice-text")||notice;

@@ -309,7 +309,7 @@ globalThis.Waffle = (() => {
     function record(x, ...fields) {
       const said = {};
       for (const f of fields) if (x[f] && typeof x[f] === "object") {
-        if ([x[f]].flat(Infinity).some(p => p && typeof p !== "string")) said[f] = x[f];
+        if ([x[f]].flat(Infinity).some(p => typeof p === "number" || p && typeof p === "object")) said[f] = x[f];
         x[f] = sentence(x[f]);
       }
       return Object.keys(said).length ? Object.assign(x, {said}) : x;

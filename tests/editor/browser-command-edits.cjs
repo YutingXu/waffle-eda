@@ -10,10 +10,11 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 // These leave the project or the page, or go through its history.
-const LEAVES = /^(?:new|open|save|close|import|export|print|fab|exit|undo|redo|next-project|prev-project|reopen|add-existing|reload|reveal|start-page|tutorial|share)(?:-|$)/;
+const LEAVES = /^(?:new|open|save|close|exit|undo|redo|next-project|prev-project|reopen|add-existing|reload|reveal|start-page|tutorial|share)(?:-|$)/;
 
 // Texts that keep millimetres on a mil board, by command.
 const LIBRARY = /./;                                                          // library parts are named, listed and drawn in millimetres
+const PAPER = /^(?:A\d|Letter|Legal|Tabloid|ANSI .) · |^\d+ mm$/, FAB_FILES = /^T\d+ .* × \d+$|\bCPL\b|^Pick and place \(mm\)$/;
 const IN_MM = {
   "toggle-units":/./, "keyboard-shortcuts":/Toggle units/, shortcuts:/Toggle units/, cheatsheet:/Toggle units/, rules:/^mm$/, "rules-current-capacity":/^mm$/, "preferences general":/^Millimetres \(mm\)$/,   // the choice of a unit
   "measure-selected":/ mil \([\d.]+ mm\)/, stackup:/ mm (?:·|\().* mil|^[\d.]+ ps\/mm$/, "preferences schematic":/ mil \([\d.]+ mm\)/,   // both units; a delay per length
@@ -23,6 +24,8 @@ const IN_MM = {
   "footprint-wizard":LIBRARY, "footprint-editor":LIBRARY, "edit-footprint":LIBRARY, "symbol-editor":LIBRARY, "edit-symbol":LIBRARY, "symbol-wizard":LIBRARY, "generic-part":LIBRARY, "generic-connector":LIBRARY,
   "quick-place":/\d_[\d.]+mm|^PinHeader|^TestPoint|^Net Tie|^Joins two nets/,
   "board-shape":/^(?:100 × 100|50 × 50) mm$/, "board-dimensions":/^(?:100 × 100|50 × 50) mm$/, "board-wizard":/^(?:100 × 100|50 × 50) mm$/, panelize:/^Mouse-bite tabs, |^2 mm routed gaps, /,   // named sizes
+  print:PAPER, "export-pdf":PAPER, export:/^No layer stack is saved for this board/, "import-dxf":/^(?:100 × 100|50 × 50) mm$/, "export-dxf":/^(?:100 × 100|50 × 50) mm$/, fab:FAB_FILES, "fab-outputs":FAB_FILES,   // paper, and the files of a fab
+  "fab-preset":/^“|\bJLCPCB\b|^FPC, |^(?:0\.8|1\.0|1\.2) mm$|^(?:RS-274X|Excellon|CPL-)/,   // the names of a fab's boards, its own words and its files
   "gerber-diff":/ px\/mm$|^X 0\.000 mm/, "gerber-viewer":/ (?:regions|holes) · | px\/mm$|^mm$/, "output-jobs":/./, "add-drawing":/./, "drawing-templates":/./   // fabrication files and drawings
 };
 
@@ -94,7 +97,7 @@ module.exports = async function commandEdits(browser) {
       const pads = [1, 2].map(n => ({number:String(n), name:String(n), x:n * 2, y:0, w:1, h:1, shape:"rect", layer:"Top"}));
       const def = {id:"r", name:"R", category:"R", prefix:"R", value:"1k", symbol:{pins:pads.map(p => ({number:p.number, name:p.name, x:p.x * 5 - 15, y:0})), shapes:[]}, footprint:{pads, shapes:[]}};
       const part = (id, x, y) => ({id, kind:"part", def:"r", ref:id.toUpperCase(), value:"1k", x, y, angle:0, layer:"Top", ...(kind === "pcb" ? {pinNets:{1:"A", 2:"B"}} : {})});
-      const items = kind === "pcb" ? [part("r1", 10, 10), part("r2", 20.3, 12.2), {id:"v", kind:"via", x:40, y:20, diameter:1, drill:.5, layer:"Multi", net:"A"}, {id:"v2", kind:"via", x:45.2, y:24, diameter:1, drill:.5, layer:"Multi", net:"A"},
+      const items = kind === "pcb" ? [part("r1", 10, 10), part("r2", 20.3, 12.2), {id:"v", kind:"via", x:40, y:20, diameter:1, drill:.6, layer:"Multi", net:"A", ipc4761:"I"}, {id:"v2", kind:"via", x:45.2, y:24, diameter:1, drill:.5, layer:"Multi", net:"A"},
         {id:"t", kind:"track", layer:"Top", width:.2, net:"A", points:[[12, 10], [22.3, 12.2]]}, {id:"p", kind:"polygon", layer:"Top", net:"GND", points:[[30, 2], [40, 2], [40, 12], [30, 12]], closed:true, clearance:.2},
         {id:"p2", kind:"polygon", layer:"Top", net:"GND", points:[[38, 4], [50, 4], [50, 14], [38, 14]], closed:true, clearance:.2}]
         : [part("r1", 20, 20), part("r2", 40, 27.5), part("r3", 60, 22.5), {id:"w", kind:"wire", points:[[25, 20], [35, 20]]}, {id:"n", kind:"netlabel", text:"N", x:30, y:20}, {id:"w2", kind:"wire", points:[[70.2, 30], [80, 30]]},
@@ -129,7 +132,7 @@ module.exports = async function commandEdits(browser) {
     await load();
     const other = kind === "pcb" ? "schematic" : "pcb";
     // On the board with faults, what lists or measures them, and the actions with no command row.
-    const actions = await page.evaluate(([kind, other]) => kind === "faulty" ? [...WaffleLazy.actions().filter(a => !/^(?:ui-gallery|check-updates|input-diagnostics|frame-monitor)$/.test(a) && !WaffleKeymap.commands().some(c => c.action === a)), ...WaffleKeymap.commands().map(c => c.action).filter(a => /^(?:messages|drc|drc-next|insights-(?:panel|next|markers)|rules|stackup|pour-manager|signals-panel|nets-panel|components-panel|pcb-list|pdn-analysis|calculators|length|component-classes|layer-sets|view-planning|board-properties|navigator-panel|pin-swap|measure-selected|eco|revision-new)$/.test(a))] : [...new Set(WaffleKeymap.commands().filter(c => !c.run && !c.focus && !new RegExp("^" + other + "\\b").test(c.when || "")).map(c => c.action))], [kind, other]);
+    const actions = await page.evaluate(([kind, other]) => kind === "faulty" ? [...WaffleLazy.actions().filter(a => !/^(?:ui-gallery|check-updates|input-diagnostics|frame-monitor)$/.test(a) && !WaffleKeymap.commands().some(c => c.action === a)), ...WaffleKeymap.commands().map(c => c.action).filter(a => /^(?:messages|drc|drc-next|insights-(?:panel|next|markers)|rules|stackup|pour-manager|signals-panel|nets-panel|components-panel|pcb-list|pdn-analysis|calculators|length|component-classes|layer-sets|view-planning|board-properties|navigator-panel|pin-swap|measure-selected|eco|revision-new)$/.test(a))] : [...kind === "pcb" ? ["fab-preset"] : [], ...new Set(WaffleKeymap.commands().filter(c => !c.run && !c.focus && !new RegExp("^" + other + "\\b").test(c.when || "")).map(c => c.action))], [kind, other]);
     // Then the Properties of each object and of none, and every page of Preferences.
     const PAGES = ["general", "appearance", "schematic", "pcb", "routing", "checks", "insights", "display", "mouse", "library"];
     for (const action of [...actions, ...["", ...PLACED[kind]].map(id => "select " + id), ...PAGES.map(page => "preferences " + page)]) {
@@ -152,6 +155,8 @@ module.exports = async function commandEdits(browser) {
       const {p, d, defs} = await __faultyBoard(long), rules = WaffleRules.effective(d, p), drc = WaffleRules.drc(d, defs, rules, {project:p, limit:5000});
       for (const v of drc.violations) read("drc " + v.type, WaffleDRC.message(v, "mil"), WaffleDRC.describe(v, rules, "mil"), WaffleDRCMarkers.statusText(v, "mil"), JSON.stringify(WaffleDRCMarkers.describe(v, "mil")));
       for (const k of drc.notes.keys()) read("drc note", U.told(drc.notes, k, "mil"));
+      // The saved report, with a note whose one length is 0.
+      read("drc report", ...WaffleDRC.report({...drc, notes:U.record([["The cut is at ", 0, "."]], 0)}, {unit:"mil", rules}).split(/(?=<(?:p|h2|td|li)\b)/));
       for (const i of WaffleDFM.run(d, defs, {project:p}).issues) read("dfm " + i.check, i.title, U.told(i, "text", "mil"), U.told(i, "fix", "mil"));
       for (const x of WaffleInsights.analyze(p, d, defs, {}).insights) read("insight " + x.check, U.told(x, "message", "mil"), U.sentence(x.fix?.label || "", "mil"));
     }
