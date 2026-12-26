@@ -4925,7 +4925,8 @@ globalThis.WafflePolygonPour=(()=>{
         if(!joined){obstacle(pc.core,pc.radius,clearance(itemNet||"","hole",p,parent,pc.center,pc.core,pc.radius));return;}
       }
       if(hole||(pc.drill>0&&p.plated===false)){
-        const drill=drilledShape(p,pc),c=clearance(bare?itemNet:"","hole",p,parent,pc.center,drill.core,drill.radius);
+        // (A bare barrel and an unplated hole have the net of their pad: signed in bareTerms.)
+        const named=bare||p.plated===false&&!asBefore,drill=drilledShape(p,pc),c=clearance(named?itemNet||"":"","hole",p,parent,pc.center,drill.core,drill.radius);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
         // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
@@ -7982,15 +7983,15 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){if(!(e instanceof RuleError))throw e;b.words=null;} // (as in sumBasisSteps)
   }
   // A pour used to run over the bare barrel of a via (WaffleResolvedLand.bare) with no land at all, to keep clear of any
-  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net as that to
-  // a hole of no net. A pour that does otherwise there now signs one more word, of what it reads at the barrels its
-  // outline comes near enough to for that to change its copper or what it joins: how it connects to one of its net, how
-  // far it keeps from any other. null for every other pour.
+  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net, or to an
+  // unplated hole of any net, as that to a hole of no net. A pour that does otherwise there now signs one more word, of
+  // what it reads at the holes its outline comes near enough to for that to change its copper or what it joins: how it
+  // connects to one of its net, how far it keeps from any other. null for every other pour.
   function* bareTerms(h,polygon,reached,doc,defs,options){
     const holes=[];
     for(const {row,index} of reached){
       const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=padOnLayer(doc,p,parent,polygon.layer);
-      if(pc?.bare)holes.push({p,parent,index:parent?index:null,pc});
+      if(pc&&(pc.bare||p.plated===false))holes.push({p,parent,index:parent?index:null,pc});
     }
     if(!holes.length)return null;
     const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf(),outline=P.outline.flatMap(q=>[+q[0],+q[1]]);
@@ -8002,7 +8003,12 @@ globalThis.WafflePolygonPour=(()=>{
         // How far from the hole's axis it did something before, and does now (relief: its air gap, and as far as a spoke
         // may be drawn where that is not at the gap's edge).
         const before=pc.unseen?0:kept(P.powerPlane?net:"");let now,word;
-        if(!d||d.style==="none"){now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;word=[now];}
+        if(!d||d.style==="none"){
+          now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;
+          // (An unplated hole that its land's own clearance covers either way.)
+          if(!pc.holeOnly&&!holeReach(drill,Math.max(before,now)-drill.radius,pc,gap(net===P.net?"":net,"th",p,parent,pc.center,pc.core,pc.radius)))continue;
+          word=[now];
+        }
         else if(d.style==="direct"){now=shape.radius+TOUCH;word=[d.style];}
         else{
           now=P.powerPlane||P.fillMode==="hatched"?Math.hypot(shape.w,shape.h)/2+d.airGap+Math.max(d.spokeWidth,d.airGap)+.05:shape.radius+d.airGap;

@@ -256,6 +256,20 @@ for (const [x, land, was] of [[30, 3, "5:d98a7c6f8fe73cef"], [30, 3.4, "5:0f0e9f
   v.x = 15;
   assert.deepEqual(PP.stale(doc, null), []);
 }
+// 6f. An unplated pad with a net keeps the hole clearance of a rule for that net. Copper from before reads stale where
+//     that changes it, and not where the land's own clearance covers the hole.
+for (const [cells, gap, land, reach, was] of [[{"poly-hole":2}, .2, 1.4, .4 + 2, "5:545feb55ac698e9f"], [{}, 1, .8, .4 + 1, "5:b1946e65331a84ff"], [{}, 1, 1.4, .7 + 1, "5:edd6a027fb8c82d5"]]) {
+  const hole = {id:"h", kind:"pad", shape:"circle", x:30, y:20, w:land, h:land, drill:.8, layer:"Multi", plated:false, net:"SIG", ...(land === .8 && {holeOnly:true})};
+  const p = PP.make(rect(5, 5, 55, 35), {id:"p", net:"GND", layer:"Top", removeDeadCopper:false}), set = rules(), base = set.list.find(r => r.type === "clearance");
+  set.list.unshift({...base, id:"sig", name:"Sig", priority:1, gap, objects:cells, scope:WaffleDesignQueryRecord.selector("net", "SIG"), scope2:WaffleDesignQueryRecord.selector("all")}); base.priority = 2;
+  const doc = {id:"net", kind:"pcb", outline:rect(0, 0, 60, 40), rules:set, items:[hole, p]};
+  PP.apply(doc, null);
+  const regs = doc.pcbDrawing.pours, at = 30 + reach;
+  assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the net's clearance at an unplated pad");
+  assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
+  doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+  assert.deepEqual(PP.stale(doc, null), land === 1.4 && gap === 1 ? [] : ["p"], "copper from before");
+}
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
 {
   const Q = WaffleDesignQueryRecord, all = Q.selector("all"), net = n => Q.selector("net", n), cls = n => Q.create('object where net.class = "' + n + '"');
