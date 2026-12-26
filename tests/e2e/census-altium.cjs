@@ -175,10 +175,10 @@ function census(files) {
         rows.forEach((r, i) => { const p = props(r.bytes); push(kindBase + "/RULEKIND=" + (p.RULEKIND || "?"), id(i), p, {index:i, prefix:r.head}); });
         continue;
       }
-      if (root === "widestrings6") {  // [u32 index][u32 byte length][UTF-16 text] repeated
+      if (root === "widestrings6") {  // [u32 index][u32 byte length][UTF-16 text] repeated; an empty text is length 2 with no bytes
         const v = dv(data);
         for (let at = 0, i = 0; at + 8 <= data.length; i++) {
-          const n = v.getUint32(at + 4, true);
+          const size = v.getUint32(at + 4, true), n = size > 2 ? size : 0;
           push(kindBase, id(i), {INDEX:v.getUint32(at, true), TEXT:utf16(data.subarray(at + 8, at + 8 + n))}); at += 8 + n;
         }
         continue;

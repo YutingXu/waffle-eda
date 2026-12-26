@@ -582,6 +582,18 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     assert(!free.notes.some(n=>/Unreadable region/.test(n)),free.notes.join("\n"));
     assert.deepEqual(WafflePCB.regionTwins(streams),[{flat:0,shape:0}],"a lock or union is written to both records");
   }
+  // Two records whose rounded corner differs by more than one rounding are still one region, by their row, properties and
+  // extent. An import from before that drew both, and its unions and locks are written as it read them.
+  {
+    const pts=rect(1,1,2,3),off=pts.map((q,i)=>i===3?[q[0]+3*U,q[1]]:q);
+    const streams=(second,props2)=>new Map([["board6/data",props(boardFields)],["regions6/data",raw(second)],["shapebasedregions6/data",raw(pts,[],{shape:true,...props2})]]);
+    const drawn=(s,o)=>WafflePCB.read("Free.PcbDoc",s,null,o).documents[0].items.filter(i=>i.kind==="graphic").length;
+    assert.deepEqual([drawn(streams(off)),drawn(streams(off),{fullRecords:false})],[1,2]);
+    assert.deepEqual([WafflePCB.regionTwins(streams(off)).length,WafflePCB.regionTwins(streams(off),false).length],[1,2]);
+    assert.equal(drawn(streams(rect(1,1,2,3.1))),2,"another extent");
+    assert.equal(drawn(streams([...pts.slice(0,2),[2,2.5],...pts.slice(2)])),2,"another shape of that extent");
+    assert.equal(drawn(streams(off,{layer:32})),2,"another layer");
+  }
   // Coverlay outlines have no Waffle counterpart, and are named.
   {
     const streams=new Map(r.streams);streams.set("polygons6/data",props("LAYER=UNKNOWN|LAYER_V7=MECHANICAL64532|POLYGONTYPE=CoverlayOutline|HATCHSTYLE=Solid|"+rect(0,0,9,9).map(([x,y],i)=>`KIND${i}=0|VX${i}=${x}mm|VY${i}=${y}mm`).join("|")));
