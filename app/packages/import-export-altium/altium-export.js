@@ -494,16 +494,16 @@ globalThis.WaffleAltiumExport = (() => {
   // Names Waffle wrote for a rule's values before it wrote Altium's own. A record that has one gets all its values anew when
   // one changes, so that no earlier name keeps an old value.
   const EARLIER = {DiffPairsRouting: ["MINWIDTH","PREFEREDWIDTH","PREFERREDWIDTH","MAXWIDTH","MINGAP","PREFEREDGAP","PREFERREDGAP","MAXGAP"], AcuteAngle: ["MINIMUMANGLE","MINANGLE","ANGLE"]};
+  // Scopes by expression take the place of a rule's Version 4 conditions.
+  const setScopes = (target, scopes) => {
+    for (const key of target.keys()) if (/^SCOPE[12](?:COUNT|_\d+_\w+)$/.test(key)) target.delete(key);
+    scopes.forEach((scope, k) => target.set("SCOPE" + (k + 1) + "EXPRESSION", scope));
+  };
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
   function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField, sourceScopes, layerName) {
     const R = globalThis.WaffleRules, conversion = globalThis.WaffleAltiumRuleConversion, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
     const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, v]] : []; }));
-    // Scopes by expression take the place of a rule's Version 4 conditions.
-    const setScopes = (target, scopes) => {
-      for (const key of target.keys()) if (/^SCOPE[12](?:COUNT|_\d+_\w+)$/.test(key)) target.delete(key);
-      scopes.forEach((scope, k) => target.set("SCOPE" + (k + 1) + "EXPRESSION", scope));
-    };
     const records = sources.map(line => { const fields = renamed(sourceRuleFields(line)); sourceScopes?.(line, fields, setScopes); return fields; });
     const legacyRows = new Set(records.filter((fields,i)=>fields.has("SCOPE1COUNT") || /(?:^|\|)RECORD=Rule(?:\||$)/i.test(sources[i])));
     const writeSource = fields => write(fields,!fields.has("SCOPE1EXPRESSION") && legacyRows.has(fields));
