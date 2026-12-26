@@ -289,6 +289,24 @@ async function partStates(){
   }
 }
 
+// A body outline drawn as loose lines and arcs is the body, not the pin 1 mark beside it or the courtyard. KiCad and EAGLE
+// draw most packages so. Lines of two layers never join.
+{
+  const c=[[-1.95,-2.45],[1.95,-2.45],[1.95,2.45],[-1.45,2.45],[-1.95,1.95]],box=q=>{const f=S.flattenLoop(q.body.loops[0],.01),x=f.filter((_,k)=>k%2===0),y=f.filter((_,k)=>k%2);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)].map(v=>+v.toFixed(2));};
+  const line=(a,b,layer="F.Fab")=>({kind:"path",layer,points:[a,b],width:.1}),mark={kind:"circle",layer:"F.Fab",x:-1.2,y:-1.7,r:.25,width:.1},court={kind:"path",layer:"F.CrtYd",closed:true,points:[[-4,-3],[4,-3],[4,3],[-4,3]],width:.05};
+  // One line runs the other way round, and one end misses its neighbour by a few micrometres.
+  const lines=c.map((q,k)=>k===2?line(c[3],[1.953,2.449]):line(q,c[(k+1)%5]));
+  const round=A.arcProjection({kind:"arc",c:[1.95,0],r:2.45,start:90,end:270,ccw:false},25),bowed=[line(c[0],c[1]),{kind:"path",layer:"F.Fab",width:.1,arc:{kind:"arc",c:[1.95,0],r:2.45,start:90,end:270,ccw:false},points:round},line(c[2],[-1.95,2.45]),line([-1.95,2.45],c[0])];
+  const body=shapes=>{const p=A.project("Fab"),d=A.sheet("pcb","B");p.documents=[d];d.outline=[[0,0],[40,0],[40,30],[0,30],[0,0]];
+    p.library.push({id:"s",name:"SOIC-8",prefix:"U",value:"",symbol:{pins:[],shapes:[]},footprint:{name:"SOIC-8",height:1.75,pads:[{number:"1",x:-2.7,y:0,w:1.5,h:4,shape:"rect"}],shapes}});
+    d.items.push({id:"a",kind:"part",def:"s",ref:"U1",value:"",x:15,y:15,angle:0,layer:"Top"});return S.model(p,d,{}).parts[0];};
+  assert.deepEqual(box(body([mark,court,...lines])),[-1.95,-2.45,1.95,2.45]);
+  assert.equal(body([mark,court,...lines]).body.loops[0].length,5,"with its cut corner");
+  const loop=body([mark,...bowed]).body.loops[0];
+  assert.equal(loop.filter(g=>g.c).length,1,"an arc stays an arc");assert.deepEqual(box({body:{loops:[loop]}}),[-1.95,-2.45,4.4,2.45]);
+  assert.deepEqual(box(body([court,...lines.slice(0,3),...lines.slice(3).map(l=>({...l,layer:"Body"}))])),[-4,-3,4,3],"an outline that does not close is none");
+}
+
 // ---- Mesh ------------------------------------------------------------------------
 function meshCheck(part,holes){
   const P=part.positions,I=part.indices,Nn=part.normals,key=new Map(),id=[];

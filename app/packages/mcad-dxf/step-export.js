@@ -35,6 +35,7 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 // the bend cylinder (opts.foldStep degrees per segment, default 7.5). Components ride the fold at
 // their origin.
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
+if (!globalThis.WaffleBoardShapeSources && typeof require === "function") require("../translator-worker/board-shape-sources.js");
 if (!globalThis.WaffleSTEPImport && typeof require === "function") require("./step-import.js");
 if (!globalThis.WaffleSTEPSolids && typeof require === "function") require("./step-solids.js");
 globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, direction: xdir, bounds: boxXform}, solidWriter) {
@@ -364,26 +365,28 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
     return lo.slice(0, -1).concat(hi.slice(0, -1));
   }
-  // Generated body outline in the part's local frame, Y up.
+  // Generated body outline in the part's local frame, Y up: the largest one that a layer draws, in one shape or in lines
+  // and arcs that meet.
   function bodyLoop(fp) {
     for (const test of [s => BODY(s.layer, s), s => COURTYARD(s.layer)]) {
       let best = null, bestArea = 0;
+      const strokes = new Map(), offer = loop => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (a > bestArea + 1e-9) { best = loop; bestArea = a; } };
       for (const s of fp.shapes || []) {
         if (!test(s)) continue;
-        let loop = null;
-        if (s.kind === "circle" && s.r > 0) loop = circleLoop([s.x, -s.y], s.r);
-        else if (s.kind === "path" && Array.isArray(s.points) && s.points.length >= 3) {
-          const pts = s.points.map(up), closed = s.closed || s.fill || dist(pts[0], pts.at(-1)) < 1e-6;
-          if (!closed) continue;
+        if (s.kind === "circle" && s.r > 0) offer(circleLoop([s.x, -s.y], s.r));
+        else if (s.kind === "path" && s.points?.length >= 2) {
+          const pts = s.points.map(up);
+          if (!s.closed && !s.fill && dist(pts[0], pts.at(-1)) >= 1e-6) {
+            if (!strokes.has(s.layer)) strokes.set(s.layer, []);
+            strokes.get(s.layer).push(...WaffleBoardShapeSources.itemSegments({...s, kind: "graphic"}));
+            continue;
+          }
           if (dist(pts[0], pts.at(-1)) < 1e-6) pts.pop();
           const clean = pts.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
-          if (clean.length < 3) continue;
-          loop = polyLoop(simple(clean) ? clean : hull(clean));
+          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : hull(clean)));
         }
-        if (!loop) continue;
-        const a = Math.abs(loopArea(loop));
-        if (a > bestArea + 1e-9) { best = loop; bestArea = a; }
       }
+      for (const segments of strokes.values()) for (const {contour} of WaffleBoardShapeSources.chain(segments).loops) offer(shapeLoop(contour));
       if (best && bestArea > 1e-4) return {loop: orient(best, true), from: "outline"};
     }
     // Fall back to the extents of the pads.
