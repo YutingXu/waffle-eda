@@ -1192,7 +1192,7 @@ globalThis.WaffleUIKit = (() => {
    *  A search field acts on each key, so it holds nothing: draw it with its text. An open K.nameRow holds for as long as the
    *  name stays: what follows it reads the live project. late: controls may come after draw() returns. keep(control, alike):
    *  whether the focused control gets the keyboard back (always, without it). stays(control): whether draw() keeps that
-   *  field itself, with its text, so that what is around it need not wait for it. */
+   *  field itself, with its text, so that what is around it need not wait for it; what its forms hold is then draw()'s too. */
   function redraw(container, draw, subject, options = {}) {
     const s = holdOf(container), d = container.ownerDocument, from = container.contains(d.activeElement) ? d.activeElement : null;
     const {late, keep, stays, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of, units = unitsNow();
@@ -1207,13 +1207,13 @@ globalThis.WaffleUIKit = (() => {
     }
     s.owed = s.typed = null;
     s.awaited?.disconnect();
-    if (alike) noteDrafts(container, s.drafts); else s.drafts.clear();
+    if (alike && !stays) noteDrafts(container, s.drafts); else s.drafts.clear();
     const inner = alike ? [...s.scrolled].filter(n => n !== container && container.contains(n)).map(n => [n.getAttribute("class"), [...container.getElementsByClassName(n.getAttribute("class"))].indexOf(n), n.scrollTop, n.scrollLeft]) : [];
     const outer = []; for (let n = alike && from && container; n; n = n.parentElement) if (n.scrollTop) outer.push([n, n.scrollTop]);
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
+      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
     if (typed && container.contains(from)) s.typed = from;
     if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
