@@ -55,7 +55,7 @@ require("../support/async-suite.cjs")(async () => {
         return {checking, said, less, only: Object.keys(only), untouched: JSON.stringify(p) === before, same: JSON.stringify(mine) === JSON.stringify(theirs), workers: K.workers, open: WaffleTrace.openSpans().length,
           outputs: result.packages[0].report.outputs.map(o => o.kind + " " + o.status), pdf: result.packages[0].manifest.files.some(f => f.path.endsWith(".pdf") && f.bytes > 1000)};
       });
-      for (const said of [r.checking, r.said, r.less]) assert.ok(said.every((x, i) => x.total === said[0].total && x.at < 1 && (!i || x.at >= said[i - 1].at)), "the total is known at the start and the bar only rises: " + JSON.stringify(said));
+      assert.equal(r.checking.shift().label, "Preparing"); for (const said of [r.checking, r.said, r.less]) assert.ok(said.every((x, i) => x.total === said[0].total && x.at < 1 && (!i || x.at >= said[i - 1].at)), "the total is known at the start and the bar only rises: " + JSON.stringify(said));
       assert.ok(r.checking.length > 12, "the rule types show within the checks");
       assert.deepEqual([r.said[0].label, r.said.at(-1).label, r.said.at(-1).index], ["Preparing", "Freezing the design", r.said[0].total - 1]);
       assert.ok(r.pdf && r.outputs.every(o => !/ error$/.test(o)), JSON.stringify(r.outputs));
@@ -196,18 +196,22 @@ require("../support/async-suite.cjs")(async () => {
       const show = WaffleToast.show; WaffleToast = {...WaffleToast, show(text, ...o) { K.toasts.push(text); return show(text, ...o); }};
       const git = WaffleHost?.gitQuery; globalThis.WaffleHost = {...globalThis.WaffleHost, ...(git && {gitQuery: git}), exportFile: async (name, data) => { K.saved.push([name, WaffleOutputJobs.sha256(data), data.length]); return true; }};
     });
+    const at = () => page.evaluate(() => document.activeElement.textContent.trim().slice(0, 30));
     { // File > Release: the footer shows how far it is, Cancel stops it, closing does too and says so; then the release.
       await page.evaluate(() => { K.dialog = WaffleReleaseUI.open(K.ctx = {project: WaffleNavHost.project(), currentProject: () => WaffleNavHost.project(), edit: (fn, label, touched) => WaffleNavHost.edit(fn, label, touched), info() {}, exportFile: (...a) => WaffleHost.exportFile(...a)}); });
       const d = page.locator("dialog.rel-dialog[open]"), status = d.locator(".ui-status-text");
       await status.getByText(/^Previews ready: \d+ outputs\.$/).waitFor({timeout: 60000}); await shot("release-previews");
       assert.equal(await d.locator(".rel-output .rel-state", {hasText: /^(Ready|Warnings|Gate fails)$/}).count(), 6);
-      await press(d, "Run checks"); await d.getByText(/Pre-flight passed|Fix or give a reason/).first().waitFor({timeout: 60000});
+      const enter = async name => { await footer(d).getByRole("button", {name, exact: true}).focus(); await page.keyboard.press("Enter"); };
+      await enter("Run checks"); assert.equal(await page.evaluate(() => document.activeElement === K.dialog), true, "the keyboard waits on the dialog"); await d.getByText(/Pre-flight passed|Fix or give a reason/).first().waitFor({timeout: 60000}); assert.equal(await at(), "Run checks");
       await d.getByRole("tab", {name: /Pre-flight/}).click(); await shot("release-checks");
       for (const why of await d.getByRole("button", {name: "Override…"}).all()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
       await page.evaluate(() => { K.slow = 6000; });
-      await press(d, "Release"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await shot("release-progress");
+      await enter("Release"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await shot("release-progress"); assert.equal(await at(), "Cancel");
       const before = await page.evaluate(() => WaffleRelease.list(WaffleNavHost.project()).length);
-      await d.locator(".ui-foot-job").getByRole("button", {name: "Cancel", exact: true}).click(); await status.getByText("Release cancelled.", {exact: true}).waitFor({timeout: 1000});
+      await d.locator(".ui-foot-job").getByRole("button", {name: "Cancel", exact: true}).press("Enter"); await status.getByText("Release cancelled.", {exact: true}).waitFor({timeout: 1000}); assert.equal(await at(), "Release");
+      await d.locator(".rel-job-select").selectOption({index: 1}); await d.locator(".rel-job-select").selectOption({index: 0}); await press(d, "Release");   // another job has no checks yet: they come first
+      await d.locator(".ui-foot-job .ui-progress-label", {hasText: /./}).waitFor({timeout: 20000}); await d.locator(".ui-foot-job").getByRole("button", {name: "Cancel", exact: true}).click(); await status.getByText("Release cancelled.", {exact: true}).waitFor({timeout: 1000});
       await press(d, "Release"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000});
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached", timeout: 2000});
       assert.deepEqual(await page.evaluate(() => [K.toasts, WaffleTrace.openSpans().length, WaffleRelease.list(WaffleNavHost.project()).length]), [["Release cancelled"], 0, before]); await shot("release-closed");
@@ -215,7 +219,9 @@ require("../support/async-suite.cjs")(async () => {
       await d.getByText(/Fix or give a reason|Pre-flight passed/).first().waitFor({timeout: 60000});
       while (await d.getByRole("button", {name: "Override…"}).count()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
       await press(d, "Release"); await status.getByText(/^Released .*, not saved yet\. .*Save the package below\.$/).waitFor({timeout: 60000}); await shot("release-done");
-      await d.getByRole("button", {name: "Save package (.zip)"}).click(); await d.getByText("Save single files (for upload forms)").click(); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
+      const save = d.getByRole("button", {name: "Save package (.zip)"}); assert.equal(await at(), "Save package (.zip)");
+      assert.ok(await save.evaluate(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the package's Save is in view");
+      await save.click(); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); await d.getByText("Save single files (for upload forms)").click(); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
       const r = await page.evaluate(() => ({saved: K.saved, record: WaffleRelease.list(WaffleNavHost.project()).at(-1).packages[0].files}));
       assert.match(r.saved[0][0], /\.zip$/); assert.equal(r.saved[1][1], r.record.find(f => /README/.test(f.path)).sha256, "a single file is its own bytes, not the archive's");
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached"});
@@ -229,8 +235,14 @@ require("../support/async-suite.cjs")(async () => {
       await press(d, "Release Rev A"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await shot("revision-progress");
       await d.locator(".ui-foot-job").getByRole("button", {name: "Cancel", exact: true}).click(); await status.getByText("Release cancelled.", {exact: true}).waitFor({timeout: 1000});
       assert.equal(await page.evaluate(() => (WaffleNavHost.project().revisions || []).length), 0);
-      await page.evaluate(() => { K.slow = 0; }); await press(d, "Release Rev A");
-      await status.getByText(/^Released Rev A.*, not saved yet\. Save the outputs\.$/).waitFor({timeout: 60000}); await shot("revision-done");
+      // Closing ends the release, its worker too, and says so.
+      await press(d, "Release Rev A"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await page.evaluate(() => { K.toasts.length = 0; K.slow = 0; });
+      await page.keyboard.press("Escape"); await d.waitFor({state: "detached", timeout: 2000});
+      assert.deepEqual(await page.evaluate(() => [K.toasts, WaffleTrace.openSpans().length, (WaffleNavHost.project().revisions || []).length]), [["Release cancelled"], 0, 0]);
+      await page.evaluate(() => { WaffleRevisionsUI.open(K.ctx, {view: "release"}); }); await d.getByRole("button", {name: "Run checks again"}).waitFor({timeout: 60000});
+      for (const why of await d.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
+      await d.getByRole("button", {name: "Release Rev A", exact: true}).focus(); await page.keyboard.press("Enter");
+      await status.getByText(/^Released Rev A.*, not saved yet\. Save the outputs\.$/).waitFor({timeout: 60000}); await shot("revision-done"); assert.equal(await at(), "Save outputs (.zip)", "after a quick release too");
       await press(d, "Save outputs (.zip)"); await status.getByText(/^Saved /).waitFor();
       const r = await page.evaluate(() => { const p = WaffleNavHost.project(), e = p.revisions[0]; return {status: e.status, checks: e.checks.length, release: p.releases.at(-1).id === e.release, saved: K.saved, open: WaffleTrace.openSpans().length}; });
       assert.deepEqual([r.status, r.checks > 3, r.release, r.saved.length, r.open], ["released", true, true, 1, 0]);

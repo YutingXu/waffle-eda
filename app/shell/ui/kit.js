@@ -908,7 +908,7 @@ globalThis.WaffleUIKit = (() => {
       text.textContent = was;
     };
     job.done.then(end, end);
-    return button => { if (left()) button.focus(); };
+    return button => { if (held) button.focus(); };   // held: as the job ended, whatever the caller painted since
   }
   /** A thumbnail tile. state: pending, failed or none; art: an <img>, <canvas> or nothing yet. face "print" is a
    *  printed page, white paper in every theme. */

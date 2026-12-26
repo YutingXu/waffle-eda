@@ -622,6 +622,7 @@ globalThis.WaffleReleaseUI = (() => {
       job.subscribe(p => {
         if (run !== job) return;
         const {id, row, files} = p, out = wanted(id);
+        if (id && !row) tell("Making previews: " + (p.index + 1) + " of " + p.total + "…");
         if (!id) tell(session.words(p) + "…");
         else if (row) { byId.set(id, {row, files}); if (out) fill(out, row, files); }
         else {
@@ -649,15 +650,34 @@ globalThis.WaffleReleaseUI = (() => {
 
     // ------------------------------------------------------------ pre-flight tab
     // Checks and releases show in the footer, with Cancel. Previews give way to them, and are made after checks.
+    // The keyboard waits on the dialog, not on a disabled button, goes to Cancel, and comes back to the button that
+    // started the job or to the result (letGo). busy holds the footer's buttons, so their actions return no promise,
+    // for which the dialog would hold them too and keep the focus off them.
+    let pressed = null, give = null;
     async function follow(job) {
       const line = K.statusLine("");
       work = job; d.update({status: line});
-      K.jobProgress(line, job, session.words);
-      try { return await job.done; } finally { work = null; }
+      const back = K.jobProgress(line, job, session.words, document.activeElement === d ? d : null);
+      try { return await job.done; } finally { work = null; give = back; }
     }
-    function hold() { unfinished ||= !!run; stopRun("Queued"); busy = true; paintActions(); }
-    function letGo() { busy = false; if (!active()) return; paint(); if (unfinished) refresh(true); }
-    async function check(then = letGo) {
+    const press = () => { const at = document.activeElement; if (!pressed && d.contains(at)) pressed = at.closest("button"); return at; };
+    function hold() {
+      const at = press();
+      give?.(d); give = null;
+      unfinished ||= !!run; stopRun("Queued"); busy = true; paintActions();
+      if (pressed && at === pressed) d.focus({preventScroll: true});
+    }
+    function letGo(next) {
+      busy = false;
+      if (!active()) return;
+      if (document.activeElement === pressed) give ||= button => button.focus();   // no job ran
+      paint();
+      const to = next?.() || checks.button;
+      give?.(to);
+      give = pressed = null;
+      if (unfinished) refresh(true);
+    }
+    async function check(then = () => letGo()) {
       if (busy || !current || !active()) return;
       pre = null;
       const job = current, set = clone(job.set);
@@ -673,7 +693,7 @@ globalThis.WaffleReleaseUI = (() => {
         pre = {...checked, git, unsaved, overrides: []};
         const b = R().blocking(pre.checks, pre.overrides);
         say(b.length ? R().blockingMessage(b) : "Pre-flight passed. Ready to release.");
-      } catch (e) { say(e.cancelled ? "Checks cancelled." : e.message, !e.cancelled); }
+      } catch (e) { say(e.cancelled ? (releasing ? "Release cancelled." : "Checks cancelled.") : e.message, !e.cancelled); }
       finally { then(); }
     }
     // A check's state as a tone dot: passed, warnings, failed, overridden, not applicable.
@@ -746,7 +766,8 @@ globalThis.WaffleReleaseUI = (() => {
     // ------------------------------------------------------------ release
     async function doRelease() {
       if (busy || !current || !active()) return;
-      releasing = true;
+      releasing = true; press();
+      let made = false;
       try {
         if (!pre) await check(() => {});
         if (!pre || !active()) return;
@@ -763,11 +784,23 @@ globalThis.WaffleReleaseUI = (() => {
         const record = R().list(project).find(r => r.id === res.record.id);
         if (!record) throw Error("The release record was not saved.");
         WaffleReleaseSession.copy(project).then(design => { if (design) memory.snapshots.set(record, design); }, () => {});   // silent: probe: Compare says that it has no design
-        released = res; unfinished = false;
-        say("Released " + res.name + ", not saved yet." + (res.ok ? "" : " Some outputs failed (see Outputs).") + " Save the package below.", !res.ok);
+        released = {...res, saved: []}; unfinished = false; made = true;
+        tellReleased();
         tab = "preflight";
       } catch (e) { if (!e.cancelled) pre = null; say(e.cancelled ? "Release cancelled." : e.message, !e.cancelled); }
-      finally { releasing = false; letGo(); }
+      finally { releasing = false; letGo(() => made ? showResult() : release.button); }
+    }
+    // The status line of the release made, which follows what was saved of it.
+    function tellReleased() {
+      const {name, ok, packages, saved} = released, left = packages.length - saved.length, one = packages.length === 1;
+      say("Released " + name + (saved.length ? ". Saved " + saved.join(", ") + "." : ", not saved yet.") + (ok ? "" : " Some outputs failed (see Outputs).") +
+        (!left ? "" : saved.length ? " " + plural(left, "package") + " not saved yet." : one ? " Save the package below." : " Save the packages below."), !ok);
+    }
+    // Brings the release made into view, below the checks, and gives its first Save.
+    function showResult() {
+      const box = d.querySelector(".rel-result");
+      box?.scrollIntoView({block: "nearest"});
+      return box?.querySelector("button");
     }
     // The release made: one row per package with its Save, and its single files for upload forms.
     function resultPanel() {
@@ -783,16 +816,21 @@ globalThis.WaffleReleaseUI = (() => {
         }
       }
       const box = K.section("Released: " + released.name, {}, list);
-      box.setAttribute("aria-label", "Released packages");
+      box.setAttribute("aria-label", "Released packages"); box.classList.add("rel-result");
       return box;
     }
     async function saveFiles(files, pkg) {
       if (!active()) return;
+      const of = released;
       try {
         const file = files.length === 1 ? files[0] : null;
         const name = file ? (pkg ? file.name : file.name.split("/").pop()) : pkg.name + ".zip";
         const data = file ? file.data : released.archives.find(a => a.name === pkg.name).data;
-        if (await ctx.exportFile(name, data, {manufacturing:true}) && active()) ctx.info?.("Saved " + name);
+        if (!await ctx.exportFile(name, data, {manufacturing:true}) || !active()) return;
+        ctx.info?.("Saved " + name);
+        if (!pkg) return say("Saved " + name + ".");
+        if (!of.saved.includes(name)) of.saved.push(name);
+        if (of === released) tellReleased();
       } catch (e) { say(e.message, true); }
     }
 
@@ -893,8 +931,8 @@ globalThis.WaffleReleaseUI = (() => {
     const close = {label: "Close", role: "dismiss"};
     const again = {label: "Refresh previews", role: "utility", title: "Make every preview again", run: () => { refresh(); return false; }};
     const stop = {label: "Cancel", role: "utility", title: "Stop making outputs", run: () => { stopRun(); say("Cancelled."); paintActions(); return false; }};
-    const checks = {label: "Run checks", run: async () => { await check(); return false; }};
-    const release = {label: "Release", role: "primary", default: false, title: "Run pre-flight, then make the versioned release package", run: async () => { await doRelease(); return false; }};
+    const checks = {label: "Run checks", run: () => { check(); return false; }};
+    const release = {label: "Release", role: "primary", default: false, title: "Run pre-flight, then make the versioned release package", run: () => { doRelease(); return false; }};
     function paintActions() {
       if (!d) return;
       const list = tab === "releases" ? [close] : [again, ...(run ? [stop] : []), checks, close, release];

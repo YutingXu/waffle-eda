@@ -113,6 +113,7 @@ globalThis.WaffleReleaseSession = (() => {
       use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
+      show({index: 0, total: 1, label: "Preparing"});   // not counted: the checks give their own count
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
       await WaffleOutputJobs.settle(project, ref, {...opts, signal, dueOnly: true}, filling(show));
       return WaffleRelease.preflightAsync(project, ref, {...opts, signal, examine: examine(project, use, show)});
@@ -156,6 +157,7 @@ globalThis.WaffleReleaseSession = (() => {
     /** One job set's outputs without its checks, to look at. subscribe hears each output begin ({index, total, label,
      *  id}) and end (with its row of the report and its files); done has the report. */
     const preview = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
+      show({index: 0, total: 1, label: "Preparing previews"});
       await modules(WaffleOutputJobs.resolve(project, ref, opts));
       return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: filling(show),
         make: async ({set, options}) => {

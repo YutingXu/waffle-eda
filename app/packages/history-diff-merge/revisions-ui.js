@@ -185,12 +185,12 @@ globalThis.WaffleRevisionsUI = (() => {
     const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
     const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
       onClose() { session?.close(); if (releasing) G.WaffleToast.show("Release cancelled"); }});
-    // The keyboard on the button that started the job goes to Cancel, and then to its successor in the footer.
+    // The keyboard on the button that started the job goes to Cancel, and then to its successor in the footer: Save, once there are outputs.
     async function follow(job) {
       const from = d.contains(document.activeElement) ? document.activeElement : null;
       running = K.statusLine(""); d.update({status: line()});
       const back = K.jobProgress(running, job, session.words, from);
-      try { return await job.done; } finally { running = null; give = () => back(d.querySelector(".ui-split-foot-end .ui-button:not(:disabled)")); }
+      try { return await job.done; } finally { running = null; give = () => back(d.querySelector(".ui-split-foot-end " + (rel.files ? ".is-primary" : ".ui-button:not(:disabled)"))); }
     }
     const letGo = () => { rel.busy = false; releasing = false; if (d.open) { paint(); give?.(); } give = null; };
     d.dataset.noCutTooltip = "";
