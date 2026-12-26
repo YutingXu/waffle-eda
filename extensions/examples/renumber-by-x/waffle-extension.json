@@ -9,7 +9,7 @@
   "activationEvents": ["onCommand:renumber.byX"],
   "permissions": ["read:project", "write:edits", "ui:command"],
   "contributes": {
-    "commands": [{"command": "renumber.byX", "title": "Renumber Designators by X Position"}],
+    "commands": [{"command": "renumber.byX", "title": "Renumber Designators by X Position", "edits": "document"}],
     "menus": {"tools": [{"command": "renumber.byX"}]},
     "keybindings": [{"command": "renumber.byX", "key": "ctrl+alt+r"}],
     "settings": [

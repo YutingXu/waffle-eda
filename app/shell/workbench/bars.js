@@ -472,8 +472,7 @@ globalThis.WaffleBars = (() => {
       // (WaffleIntelUI is loaded whenever macros are on: it owns the Macros view.)
       if (macro?.parameters?.length && G.WaffleIntelUI) return await (await G.WaffleIntelUI.view("macros")).run(macro);
       const c = command(id);
-      if (c?.run) return await c.run(c.param);
-      if (host) host.executeKey(c ? c.action : id, c?.param);
+      if (host) await host.executeKey(c ? c.action : id, c?.param);
     } catch (e) { host?.info?.(e.message); }
   }
   function customise() {

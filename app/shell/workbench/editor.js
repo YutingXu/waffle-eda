@@ -3518,13 +3518,18 @@
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())WaffleRouteFeel.spaceTapped(action,keyEvent);
     const own=(param===undefined||action==="nudge"||action==="length-key")&&toolCommand(action);
     if(own){own(param);return;}
-    if(action==="escape"&&escapeLoading()||in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
+    // A command that runs itself (a module's, an extension's, a macro) is asked the same, but neither the 3D view nor a
+    // module still to load has it.
+    const run=WaffleKeymap.command(action)?.run;
+    if(action==="escape"&&escapeLoading()||!run&&in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
     // At rest a key that also means Pan turns when it is let go. What is in the hand turns at once.
     if(/^rotate(?:-c?cw)?$/.test(action)&&keyEvent&&tool==="select"&&!drag&&!carrying()&&!in3D(activePane)&&WaffleKeymap.pansToo(keyEvent,keyState(keyEvent))){
       const at=current;holdPan(keyEvent,()=>{if(current===at)executeKey(action);});return;
     }
     const again=()=>executeKey(action,param,nextChord);
-    if(!ready(action,again)||lazyGate(action,again,nextChord))return;
+    if(!ready(action,again))return;
+    if(run)return run(param);
+    if(lazyGate(action,again,nextChord))return;
     switch(action){
       case "escape":{
         // One press does one thing: the drag in the hand, then the newest of a module's mode and the tool's stage, then
@@ -3642,11 +3647,7 @@
   const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
     if(text){shortcutStatus||=$("status")?.textContent||"Ready";info(text);}
     else if(shortcutStatus){info(shortcutStatus);shortcutStatus="";}
-  },(event,command)=>{
-    if(!command.run)return !showing()&&designClipboard.nativeShortcut(event,command.action);
-    if(!showing()||!refused(command.id))return false; // an extension's own command, or a macro
-    event.preventDefault();return true;
-  });
+  },(event,command)=>!showing()&&designClipboard.nativeShortcut(event,command.action));
   let heldShortcuts=null;
   function clearShortcuts(){heldShortcuts=null;shortcuts.clear();}
   WaffleEditorKeys.onLost(()=>{panKey=null;clearShortcuts();});

@@ -374,7 +374,7 @@ globalThis.WaffleMacros = (() => {
     for (const macro of result.records) {
       const id = commandOf(macro);
       const handle = G.WaffleKeymap.registerCommand({id, title:macro.name, category:"Macros",
-        when:scopeOf(macro), defaultKeys:macro.shortcut, keysFrom:"user", owner:"butter.macros",
+        when:scopeOf(macro), edits:"document", defaultKeys:macro.shortcut, keysFrom:"user", owner:"butter.macros",
         async run(parameters) {
           if (!enabled() || workspace !== workspaceOf(host)) return;
           const current = G.WaffleProjectSession.capture(host, {document:true});
@@ -430,7 +430,7 @@ globalThis.WaffleMacros = (() => {
   function selectionCommands() {
     if (!enabled()) return [];
     return [...keys].filter(([, {macro}]) => macro.selectionOnly).map(([id, {macro}]) => ({
-      id:macro.id, name:macro.name, alias:macro.alias, run:parameters => G.WaffleKeymap.command(id)?.run(parameters),
+      id:macro.id, name:macro.name, alias:macro.alias, command:id,
     }));
   }
 

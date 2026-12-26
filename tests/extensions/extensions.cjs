@@ -57,6 +57,12 @@ const done=(async()=>{
     [{permissions:["ui:command"],contributes:{menus:{nowhere:[{command:"x"}]}}},/unknown menu/],[{timeoutMs:999999},/timeoutMs/],
     [{contributes:{commands:[{command:"x",title:"X"}]}},/ui:command/],[{contributes:{panels:[{id:"p",title:"P"}]}},/ui:panel/]])
     assert.throws(()=>X.validateManifest({...ok,...patch},{"main.js":""}),re);
+  // What a command states is read as the key map reads it: a value nobody knows stops the installation and is named, but one installed before still loads.
+  const stating=(more,opts)=>X.validateManifest({...ok,permissions:["ui:command"],contributes:{commands:[{command:"x",title:"X",...more}]}},{"main.js":""},opts);
+  assert.ok(stating({reach:"views",needs:"some",edits:"document",repeatable:true}));
+  for(const [more,re] of [[{reach:"view"},/command x: reach "view" is unknown\. Use one of: drawing, /],[{needs:"somme"},/command x: needs "somme" is unknown\. Use one of: some, /],
+    [{edits:true},/command x: edits true is unknown\. Use one of: selection, turn, document, setting\.$/],[{repeatable:"yes"},/command x: repeatable must be true or false\.$/]]){
+    assert.throws(()=>stating(more),re);assert.ok(stating(more,{parked:true}));}
   assert.ok(X.validateManifest({...ok,permissions:["read:project","network:api.example.com","network:eu.example.org:8443"]},{"main.js":""}));
   assert.throws(()=>X.validateManifest(ok,{}),/missing/);
   for(const key of ["ctrl+alt+r","F5","shift+f5","shift+cmd+k","option+x","ctrl+k ctrl+s"])assert.ok(X.validateManifest({...ok,permissions:["ui:command"],contributes:{keybindings:[{command:"x",key}]}},{"main.js":""}),key);

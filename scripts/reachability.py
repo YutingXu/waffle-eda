@@ -229,7 +229,7 @@ async function dialogs(kind,data){
     const cleanup=await prepareDialog(a);opened=[];
     const before=new Set(floating());
     const n=document.querySelector('.menubar [data-action="'+a+'"]'),cmd=cmds.find(c=>c.action===a&&c.run);
-    try{if(n&&!n.disabled&&!menuHidden(n))n.click();else if(cmd)cmd.run(cmd.param);else window.dispatchEvent(new CustomEvent("atrium-command",{detail:a}));}catch{}
+    try{if(n&&!n.disabled&&!menuHidden(n))n.click();else if(cmd)globalThis.WaffleNavHost.executeKey(cmd.action,cmd.param);else window.dispatchEvent(new CustomEvent("atrium-command",{detail:a}));}catch{}
     for(let i=0;i<100&&/^Loading/.test(document.getElementById("status")?.textContent||"");i++)await wait(10);
     await wait(60);
     while(activeExports.size)await Promise.allSettled([...activeExports]);

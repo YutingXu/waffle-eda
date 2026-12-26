@@ -236,14 +236,3 @@ globalThis.WaffleChannelTabs = (() => {
 
   return {crossRefsEnabled, toggleCrossRefs, instancesForDoc, activeInstance, setActiveInstance, compiledView, liveCrossRefs, updateCrossReferences, clearCrossReferences, canvasOptions, sync, hide, act};
 })();
-if (globalThis.document) {
-  const register = () => {
-    const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("view", "sch-cross-refs", "Port and off-sheet cross references", {scope: "schematic", checkable: true});
-    N?.setChecked?.("sch-cross-refs", globalThis.WaffleChannelTabs.crossRefsEnabled());
-    N?.menuItem?.("tools", "sch-update-cross-refs", "Cross references » Update sheet cross references", {scope: "schematic"});
-    N?.menuItem?.("tools", "sch-clear-cross-refs", "Cross references » Clear generated cross references", {scope: "schematic"});
-  };
-  if (document.readyState === "loading") addEventListener("DOMContentLoaded", register, {once: true});
-  else register();
-}

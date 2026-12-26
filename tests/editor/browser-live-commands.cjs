@@ -412,6 +412,34 @@ module.exports = async function liveCommands(browser) {
     await inPage(async () => { await T.setup("pcb"); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); }); await wait(300);
     await act("move-object", 250); assert.match(await status(), /^3D Move mode/, "control: a draft takes it"); await inPage(() => T.setup("pcb"));
   });
+  // A module's, an extension's or a macro's command: the same questions as for the editor's own, from its key and by its name.
+  await table("a command with its own run is asked what all are asked", async () => {
+    await inPage(async () => {
+      await T.setup("pcb"); T.ran = [];
+      for (const [k, more] of [["look", {}], ["edit", {edits:"document"}], ["need", {needs:"some"}]].entries())
+        WaffleKeymap.registerCommand({id:"test-" + more[0], title:"Test", defaultKeys:"Alt+Shift+F" + [6, 7, 9][k], run:() => { T.ran.push(more[0]); return more[0]; }, ...more[1]});
+      T.show = on => { T.shown = on; }; WaffleNavHost.addLiveTool({name:"presentation", mode:true, viewOnly:true, live:() => !!T.shown, cancel() { T.shown = false; }});
+    });
+    const KEYS = {look:"Alt+Shift+F6", edit:"Alt+Shift+F7", need:"Alt+Shift+F9"};
+    const ran = async (name, want, why) => {
+      for (const [how, go] of [["key", () => key(KEYS[name])], ["name", () => inPage(a => { WaffleNavHost.executeKey(a); }, "test-" + name)]]) {
+        await inPage(() => { T.ran.length = 0; WaffleNavHost.info("-"); }); await go(); await wait(30);
+        assert.deepEqual(await inPage(() => T.ran), want ? [name] : [], name + " by " + how + ", " + why + ": " + await status());
+      }
+      return status();
+    };
+    await ran("look", true, "at rest"); assert.equal(await inPage(() => WaffleNavHost.executeKey("test-look")), "look", "what it returns reaches the caller");
+    assert.equal(await ran("need", false, "with nothing selected"), "Select an object first.");
+    await inPage(() => WaffleNavHost.select(["r1"], "r1")); await ran("need", true, "with a part selected");
+    await inPage(() => T.START.route()); await ran("look", true, "while routing"); assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route", "one that only reads leaves the route");
+    await ran("edit", true, "while routing"); assert.equal(await inPage(() => !!WaffleNavHost.liveTool()), false, "one that edits ends it first");
+    await inPage(() => { WaffleNavHost.act("select"); T.show(true); });
+    for (const name of ["look", "edit"]) assert.equal(await ran(name, false, "in a presentation"), "End the presentation first.");
+    await inPage(() => T.show(false));
+    await inPage(async () => { await T.setup("pcb", {released:true}); }); await ran("look", true, "on a released board");
+    await inPage(async () => { await T.setup("schematic"); }); await ran("look", true, "on a sheet");
+    await inPage(async () => { await T.setup("pcb"); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); }); await wait(300); await ran("look", true, "in the 3D view");
+  });
   const TOOLS = ["drawing-dim-linear", "drawing-dim-radial", "drawing-dim-ordinate", "drawing-text", "drawing-line", "drawing-table", "drawing-view"];
   const drawing = released => inPage(async released => {
     await WaffleLazy.need(["WaffleDrawing", "WaffleDrawingUI"]); await T.setup("pcb");

@@ -428,12 +428,3 @@ globalThis.WafflePCBAnnotate = (() => {
   const workflows = {"pcb-annotate": {open: ctx => open(ctx)}, "board-channel-overrides": {open: ctx => openOverrides(ctx)}};
   return {ORDERS, SIDE_MODES, SCOPES, planPCB, planBackAnnotation, preparePCB, applyPCB, open, openOverrides, workflows};
 })();
-if (globalThis.document) {
-  const register = () => {
-    const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("tools", "pcb-annotate", "Annotation » Positional re-annotate PCB…", {scope: "pcb"});
-    N?.menuItem?.("tools", "board-channel-overrides", "Annotation » Board-level channel designators…");
-  };
-  if (document.readyState === "loading") addEventListener("DOMContentLoaded", register, {once: true});
-  else register();
-}

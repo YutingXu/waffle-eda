@@ -372,8 +372,7 @@ globalThis.WafflePalette = (() => {
     return out;
   }
   function runCommand(cmd) {
-    if (cmd.run) cmd.run(cmd.param);
-    else if (host) host.executeKey(cmd.action, cmd.param);
+    if (host) host.executeKey(cmd.action, cmd.param);
     else globalThis.dispatchEvent?.(new CustomEvent("atrium-command", {detail:cmd.action}));
   }
   function settingEntries() {

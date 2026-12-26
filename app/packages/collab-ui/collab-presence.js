@@ -2222,15 +2222,11 @@ globalThis.WaffleCollabPresence = (() => {
     if (host) return;
     host = h;
     attachPeople();
-    const N = G.WaffleNavCommon, K = G.WaffleKeymap;
+    const K = G.WaffleKeymap;
     for (const [id, label, fn] of ACTIONS) {
       h.registerAction?.(id, fn);
-      N?.menuItem?.("project", id, label, {after: id === "collab-status" ? "review-changes" : null, separator: id === "collab-status"});
       try { if (!K?.command?.(id)) K?.registerCommand?.({id, title: label.replace(/…$/, ""), category: "Collaboration", action: id, defaultKeys: []}); } catch { /* keymap built in */ }
     }
-    // Keep collaboration items together after Review Changes.
-    const list = document.querySelector('.work-menu[data-menu="project"] .menu-items');
-    if (list) { let at = list.querySelector('[data-action="collab-status"]'); for (const id of ["collab-live", "collab-ask", "collab-release"]) { const b = list.querySelector('[data-action="' + id + '"]'); if (b && at) { at.after(b); at = b; } } }
     L()?.on(onLock);
     h.on?.("change", soon); h.on?.("document", soon);
     const watch = new MutationObserver(() => { if (!painting) soon(); });

@@ -517,8 +517,8 @@ assert.equal(KM.conflicts().length,5/*D R, D S E, D K, D U, D C*/);
 assert.deepEqual(KM.commands().filter(c=>/^(?:selection|turn)$/.test(c.edits)&&!c.needs).map(c=>c.id),[]);
 assert.ok(KM.commands().some(c=>c.edits==="selection")&&KM.commands().some(c=>c.edits==="turn"));
 // What a command needs from the selection, and how far its key reaches, are on its own row; a name nobody knows is refused.
-assert.throws(()=>KM.registerCommand({id:"test:need",title:"x",needs:"somme"}),/unknown reach or need/);
-assert.throws(()=>KM.registerCommand({id:"test:reach",title:"x",reach:"view"}),/unknown reach or need/);
+assert.throws(()=>KM.registerCommand({id:"test:need",title:"x",needs:"somme"}),/^Error: Command test:need: needs "somme" is unknown\. Use one of: some, shown, /);
+assert.throws(()=>KM.registerCommand({id:"test:reach",title:"x",reach:"view"}),/: reach "view" is unknown\. Use one of: drawing, lists, tools, views, fields, dialogs\.$/);
 KM.registerCommand({id:"test:need",title:"x",needs:["Select a pin.",f=>f.pins>0]});
 assert.equal(KM.refusal("test:need",{pins:0}),"Select a pin.");assert.equal(KM.refusal("test:need",{pins:1}),"");KM.unregisterCommand("test:need");
 assert.equal(KM.refusal("test:need",{pins:0}),"");assert.equal(KM.refusal("delete",{items:[]}),"Select an object first.");
@@ -554,8 +554,17 @@ KM.useStorage(memory());
 // ------------------------------------------------------------ extension commands
 let ran=0;const reg=KM.registerCommand({id:"ext.hello",title:"Say hello",defaultKeys:"Alt+H",when:"pcb",run:()=>ran++});
 assert.equal(KM.resolve("Alt+H",pcb),"ext.hello");assert.equal(KM.resolve("Alt+H",sch),null);
-const h=WaffleEditorKeys.create(()=>{throw Error("extension commands run themselves");},()=>{});
-h.handle(event("h",{altKey:true},"canvas"),{...pcb,documentId:"b"});assert.equal(ran,1);
+// The keys hand it to the editor by its name, as any command; the editor asks what it asks of all, and then runs it (executeKey).
+const asked=[],h=WaffleEditorKeys.create((action,param)=>asked.push([action,param]),()=>{});
+h.handle(event("h",{altKey:true},"canvas"),{...pcb,documentId:"b"});assert.deepEqual([asked,ran],[[["ext.hello",undefined]],0]);
+// Its name says nothing about it: only the editor's own board tools are refused on a sheet.
+{const own=KM.registerCommand({id:"fence-report",title:"Fence report",run(){}});assert.equal(KM.refusal("fence-report",{kind:"schematic"}),"");own.dispose();
+  assert.notEqual(KM.refusal("fence-report",{kind:"schematic"}),"");}
+// A module's key row has all that a built-in one has.
+{const row=KM.registerCommand({id:"ext.row",title:"Long title",defaultKeys:[{key:"P F24",label:"Short",anyShift:true,lead:true},"Mod+F24"]});
+  const [a,b]=KM.table().byCommand.get("ext.row");assert.deepEqual([a.label,a.anyShift,a.lead,b.label,b.anyShift,b.lead],["Short",true,true,undefined,false,false]);
+  assert.match(KM.hintText(KM.table().root.get(KM.table().byCommand.get("ext.row")[0].seqs[0][0]),{...sch},true),/ Short/);row.dispose();}
+for(const [field,value] of [["edits","all"],["needs",["Select a pin."]],["repeatable","yes"]])assert.throws(()=>KM.registerCommand({id:"ext.bad",title:"x",[field]:value}),RegExp("Command ext\\.bad: "+field+" "));
 assert.throws(()=>KM.registerCommand({id:"undo"}),/built in/);
 reg.dispose();assert.equal(KM.resolve("Alt+H",pcb),null);
 // Whatever is wrong with a command's keys and contexts is said, a key that cannot be read is left out, and a clash names the command.

@@ -363,7 +363,7 @@ globalThis.WafflePaletteActions = (() => {
         const selected = context.host.selection();
         if (selected.length !== context.selection.length || selected.some((id, i) => id !== context.selection[i]))
           throw Error("The selection changed. Open the palette again.");
-        return macro.run();
+        return context.host.executeKey(macro.command);
       }, {kind:"command", group:"Macros"}));
     }
     return out;

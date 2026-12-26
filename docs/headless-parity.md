@@ -134,7 +134,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `autoroute-net` | Net… | route | `autoroute` |
 | `autoroute-room` | Room… | route | `autoroute` |
 | `blocks` | Layout blocks… | project | interactive only: layout block library dialog; block placement is scripted with run_script (WaffleAPI). |
-| `board-channel-overrides` | Annotation » Board-level channel designators… | tools | interactive only: edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators. |
+| `board-channel-overrides` | Board-level channel designators… | tools | interactive only: edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators. |
 | `board-cutout-poly` | Place polygonal cutout | design | `set_board_outline` |
 | `board-cutout-rect` | Place rectangular cutout | design | `set_board_outline` |
 | `board-cutouts` | Board cutouts… | design | `set_board_outline` |
@@ -193,7 +193,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `close-document` | Close document | window | interactive only: navigation between documents; headless tools take document_id. Closing hides the tab; the document stays in the project. |
 | `close-project` | Close project | file | interactive only: the server keeps a project bound until open_project switches to another; closing one is an editor action. |
 | `collab-ask` | Ask to edit document | project | interactive only: Asks the peer who holds the active document’s lock for permission to edit. |
-| `collab-live` | Share project or join a live session | toolbar | interactive only: Opens the editor’s live session dialog. Hosting or joining uses the active editor window, user consent and session credentials. |
+| `collab-live` | Share project or join a live session | toolbar, project | interactive only: Opens the editor’s live session dialog. Hosting or joining uses the active editor window, user consent and session credentials. |
 | `collab-release` | Release document lock | project | interactive only: Releases the active document’s lock held by this editor session. |
 | `collab-status` | Collaboration… | project | interactive only: Shows the active editor session’s collaboration status and peers. |
 | `command-bar` | Coordinate entry… | edit | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. Typed coordinates (x X Y, ix, iy) are the editor's keyboard cursor; headless tools take coordinates. |
@@ -206,7 +206,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `compare` | Change table… | project | `compare_git_head` |
 | `compare-branches` | Compare branches… | project | `diff_designs` |
 | `compile` | Validate project (ERC) | project, tools | `run_erc` |
-| `component-classes` | Classes… | design | `run_command` `component_classes` |
+| `component-classes` | Component classes… | design | `run_command` `component_classes` |
 | `component-stress` | Component stress… | tools | `stress_check` |
 | `components-panel` | Components | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Component definitions are available through list_library. |
 | `connectivity` | Connectivity review… | project | `board_connectivity` |
@@ -267,17 +267,17 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `drawing-title-block` | Edit title block… | place | `edit_drawing` |
 | `drawing-view` | Drawing view | toolbar, place | `edit_drawing` |
 | `drc` | Run design rule check | tools | `run_drc` |
-| `drc-check-net` | Run DRC on net | packages/drc/drc-view.js registerAction | `run_drc` |
-| `drc-clear` | Clear DRC markers | packages/drc/drc-view.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc. |
+| `drc-check-net` | Run DRC on net | tools | `run_drc` |
+| `drc-clear` | Clear DRC markers | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc. |
 | `drc-explain` |  | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their measurements come from run_drc. |
 | `drc-fix` |  | shell/workbench/context-menu.js registerAction | interactive only: suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc. |
 | `drc-ignore` |  | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc. |
 | `drc-markers` | DRC markers | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
-| `drc-next` | Next violation | packages/drc/drc-inspector.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
-| `drc-online` | Online DRC | packages/drc/drc-view.js registerAction | interactive only: per-user editor preference stored in the browser; no design change. Checks run with run_drc. |
-| `drc-prev` | Previous violation | packages/drc/drc-inspector.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
+| `drc-next` | Next violation | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
+| `drc-online` | Online DRC | tools | interactive only: per-user editor preference stored in the browser; no design change. Checks run with run_drc. |
+| `drc-prev` | Previous violation | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
 | `drc-waive` |  | shell/workbench/context-menu.js registerAction | `waive` |
-| `drc-waivers` |  | packages/drc/drc-view.js registerAction | `drc_waivers` |
+| `drc-waivers` | DRC waivers… | tools | `drc_waivers` |
 | `duplicate` | Duplicate | edit | `run_command` `duplicate` |
 | `dynamic-connector` | Dynamic connector | place | `run_command` `dynamic_symbol` |
 | `dynamic-connector-add-part` | Add dynamic connector part… | design | `run_command` `dynamic_symbol` |
@@ -358,8 +358,8 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `gerber-viewer` | Gerber viewer | file, reports | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser. |
 | `git-commit` | Commit… | project | `git_commit` |
 | `git-merge-driver` | Set up merge driver… | project | interactive only: registers the merge driver in this repository at the user's request; headless: native/git_head.py --install-merge-driver <repo>. |
-| `goto-location` | Jump to location… | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `goto-object` | Jump to object… | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. |
+| `goto-location` | Jump to location… | edit | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `goto-object` | Jump to object… | edit | interactive only: navigation between documents; headless tools take document_id. |
 | `grid` | Show grid | view, grid | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `grid-custom` | Custom snap grid… | view | `run_command` `set_grid` |
 | `grid-next` | Next snap grid | view | `run_command` `set_grid` |
@@ -386,10 +386,10 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `import-vscode-theme` | Import VS Code theme… | shell/prefs-theme-i18n/prefs.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `input-diagnostics` | Input diagnostics… | help | interactive only: Shows events from the active editor and desktop host. Sharing them requires copying the diagnostics from the dialog. |
 | `insert-palette` | Insert or search… | place, toolbar | interactive only: Search at the editor pointer. Headless placement takes a document and coordinates through place_part and the object tools. |
-| `insights-markers` | Design insights | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights. |
-| `insights-next` | Next insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
+| `insights-markers` | Show design insights | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights. |
+| `insights-next` | Next design insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
 | `insights-panel` | List design insights | tools | `list_insights` |
-| `insights-prev` | Previous insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
+| `insights-prev` | Previous design insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
 | `jump-alert` | Jump to last alert | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `junction` | Junction | place, toolbar | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). |
 | `keep-routing` | Keep routing | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
@@ -466,7 +466,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `paste` | Paste | edit | interactive only: system clipboard; covered by duplicate and add_items. |
 | `paste-array` | Paste array… | edit | `run_command` `duplicate` |
 | `paste-special` | Paste special… | edit | `run_command` `duplicate` |
-| `pcb-annotate` | Annotation » Positional re-annotate PCB… | tools | interactive only: renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints. |
+| `pcb-annotate` | Positional re-annotate PCB… | tools | interactive only: renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints. |
 | `pcb-arc-3pt` | Arc (any angle) | place | `run_command` `add_items` |
 | `pcb-arc-center` | Arc (centre) | place | `run_command` `add_items` |
 | `pcb-arc-edge` | Arc (edge) | place | `run_command` `add_items` |
@@ -526,15 +526,15 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `revision-new` | Start a new revision… | project | `run_command` `new_revision` |
 | `revision-release` | Release revision… | project | `run_command` `release_revision` |
 | `revisions` | Board revisions… | project | `run_command` `list_revisions` |
-| `room-delete` | Rooms: Delete room | design | `run_command` `room` |
+| `room-delete` | Delete room | design | `run_command` `room` |
 | `room-edit-vertices` | Edit room vertices | design | `run_command` `room` |
-| `room-move` | Rooms: Move room | design | `move_component` |
+| `room-move` | Move room | design | `move_component` |
 | `room-poly` | Place polygonal room | design | `run_command` `room` |
 | `room-rect` | Place rectangular room | design | `run_command` `room` |
-| `room-replicate` | Rooms: Copy room formats… | design | `replicate_layout` |
-| `rooms-fit` | Rooms: Fit rooms to components | design | `run_command` `rooms_fit` |
-| `rooms-lock` | Rooms: Lock / unlock rooms | design | `run_command` `rooms_lock` |
-| `rooms-show` | Rooms: Show rooms | design | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `room-replicate` | Copy room formats (replicate layout)… | design | `replicate_layout` |
+| `rooms-fit` | Fit rooms to components | design | `run_command` `rooms_fit` |
+| `rooms-lock` | Lock or unlock rooms | design | `run_command` `rooms_lock` |
+| `rooms-show` | Show rooms | design | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `rotate` | Rotate selection | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `rotate-ccw` | Rotate anticlockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `rotate-cw` | Rotate selection | edit | `run_command` `rotate` |
@@ -608,7 +608,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `sch-port` | Port | place | `run_command` `add_items` |
 | `sch-power` | GND | place, toolbar | `add_power_port` |
 | `sch-rect` | Rectangle | place | `run_command` `add_items` |
-| `sch-repeat-channels` | Repeat selection as channels… | packages/schematic-authoring/channels.js registerAction | interactive only: repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators. |
+| `sch-repeat-channels` | Repeat selection as channels… | edit | interactive only: repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators. |
 | `sch-sheet-entry` | Sheet entry | place | `run_command` `add_items` |
 | `sch-sheet-symbol` | Sheet symbol… | place | `run_command` `add_items` |
 | `sch-sheet-template` | Sheet template… | design | interactive only: applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block. |
