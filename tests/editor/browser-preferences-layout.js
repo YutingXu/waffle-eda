@@ -517,11 +517,11 @@ module.exports = async function preferencesLayout(browser) {
       const number = dialog.getByRole("spinbutton", {name:"Autosave interval",exact:true});
       const interval = () => page.evaluate(() => WafflePrefs.get("general.autosaveMinutes"));
       await replaceNumber(page, number, 7, {commit:true}); assert.equal(await interval(), 7);
-      await number.press("+"); assert.equal(await interval(), 8);
+      await number.press("+"); assert.equal(await interval(), 7.5);
       await number.press("-"); assert.equal(await interval(), 7);
-      await dialog.getByRole("button", {name:"Increase Autosave interval",exact:true}).click(); assert.equal(await interval(), 8);
+      await dialog.getByRole("button", {name:"Increase Autosave interval",exact:true}).click(); assert.equal(await interval(), 7.5);
       await dialog.getByRole("button", {name:"Decrease Autosave interval",exact:true}).click(); assert.equal(await interval(), 7);
-      await replaceNumber(page, number, 1, {commit:true}); await number.press("ArrowDown"); assert.equal(await interval(), 1);
+      await replaceNumber(page, number, .5, {commit:true}); await number.press("ArrowDown"); assert.equal(await interval(), .5);
       await replaceNumber(page, number, 121, {commit:true}); await number.press("ArrowUp"); assert.equal(await interval(), 120);
       const toggle = dialog.getByRole("switch", {name:"Autosave recovery snapshots while editing",exact:true});
       if (touch) {
@@ -546,7 +546,7 @@ module.exports = async function preferencesLayout(browser) {
       await dialog.getByRole("button", {name:"Restore defaults…",exact:true}).click();
       confirmation = page.getByRole("dialog", {name:"Restore defaults for General?",exact:true});
       await confirmation.getByRole("button", {name:"Restore defaults",exact:true}).click();
-      await page.waitForFunction(() => WafflePrefs.get("general.autosaveMinutes") === 5);
+      await page.waitForFunction(() => WafflePrefs.get("general.autosaveMinutes") === .5);
       assert.equal(await toggle.isChecked(), true);
       assert.equal(await page.evaluate(() => WafflePrefs.get("pcb.snapObjects")), false);
       const savedSettings = await page.evaluate(() => WafflePrefs.changed());
