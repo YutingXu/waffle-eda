@@ -241,7 +241,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
   // footprint. A part on the bottom is turned back over about its x axis, as Altium turned it. What belongs to the
   // placed part is left out: its 3D bodies and height, its mask and paste openings, the place of lettering that is
   // turned to be read, the mechanical layer of its side, and where and in which direction a line or ring starts.
-  const OF_PART = new Set(["tent", "maskExpansion", "pasteExpansion", "style", "mirrored", "justify", "regionShape", "ccw"]);
+  const OF_PART = new Set(["tent", "maskExpansion", "pasteExpansion", "style", "mirrored", "justify", "regionShape"]);
   function placedSignature(fp, below) {
     const own = below ? A().pcbMirror.footprint(fp) : fp, sign = below ? -1 : 1, turn = below ? 180 : 0; // about y, then half a turn
     // To a micrometre, as turning a part rounds; the steps lie between the points of a grid in mil or mm.
