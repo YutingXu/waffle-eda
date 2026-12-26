@@ -663,7 +663,9 @@ function checkField(M, e, target, normName) {
     if (normName === "NAME") return target.name === (f.NAME || "") ? {held:true} : {lost:"sheet entry name"};
     if (normName === "SIDE") return target.side === (SHEET_ENTRY_SIDES[num(f.SIDE, 0)] || "left") ? {held:true} : {lost:"sheet entry side"};
     if (normName === "IOTYPE") return target.io === (SHEET_ENTRY_IO[num(f.IOTYPE, 0)] || "unspecified") ? {held:true} : {lost:"sheet entry IO"};
-    if (normName === "DISTANCEFROMTOP" || normName === "DISTANCEFROMTOP_FRAC1") return near(target.offset, num(f.DISTANCEFROMTOP, 0) * 2.54 + num(f.DISTANCEFROMTOP_FRAC1, 0) * 0.00000254) ? {held:true} : {lost:"sheet entry offset"};
+    // (Older Waffle exports counted ten times larger parts and marked their entries so: sch-import.js entryProps.)
+    const part = f.ISNOTACCESIBLE === "T" && f.TEXTSTYLE === undefined ? 0.0000254 : 0.00000254;
+    if (normName === "DISTANCEFROMTOP" || normName === "DISTANCEFROMTOP_FRAC1") return near(target.offset, num(f.DISTANCEFROMTOP, 0) * 2.54 + num(f.DISTANCEFROMTOP_FRAC1, 0) * part) ? {held:true} : {lost:"sheet entry offset"};
     if (["STYLE", "TEXTCOLOR", "ARROWKIND", "HARNESSTYPE"].includes(normName)) return {outside:COSMETIC};
   }
   if (rec === 32) {
