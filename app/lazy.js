@@ -639,7 +639,8 @@ globalThis.WaffleLazy = (() => {
   register("WaffleXML", {scripts: ["shared/parsers/mcad-xml.js"]});
   register("WaffleMCAD", {scripts: ["packages/mcad-dxf/mcad.js", "packages/mcad-dxf/mcad-idx.js", "packages/mcad-dxf/mcad-idf.js"], deps: ["WaffleXML", "WaffleSTEP", "WaffleBoardEdit"]});
   register("WaffleMCADStep", {scripts: ["packages/mcad-dxf/mcad-step.js"], deps: ["WaffleMCAD", "WaffleSTEPImport", "WaffleCollision3D"]});
-  register("WaffleMCADPanel", {scripts: ["packages/mcad-dxf/mcad-panel.js"], css: ["packages/mcad-dxf/mcad.css"], deps: ["WaffleMCADStep", "WaffleMotion"]}, ["export-idx-baseline", "export-idx-changes",
+  register("WaffleMCADEnclosure", {scripts: ["packages/mcad-dxf/mcad-enclosure.js"], deps: ["WaffleMCADStep"]});
+  register("WaffleMCADPanel", {scripts: ["packages/mcad-dxf/mcad-panel.js"], css: ["packages/mcad-dxf/mcad.css"], deps: ["WaffleMCADEnclosure", "WaffleMotion"]}, ["export-idx-baseline", "export-idx-changes",
     "export-idx-response", "export-idf", "import-idx", "import-enclosure", "import-step-outline", "mcad-panel"]);
   register("WaffleMultiRoute", {scripts: ["packages/pcb-routing/multi-route.js", "packages/pcb-routing/bus-route.js"], css: ["packages/pcb-routing/bus-route.css"], deps: ["WaffleRouter"]}, ["route-multi", "route-bus", "bus-tune-group"]);
   // Help › Your first board tutorial (tutorial.js): the docked coach card.
@@ -1615,6 +1616,8 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, loadedFiles, stylesheets,
+  // Before a check: the saved enclosures of the boards that have one, read again from the project (mcad-enclosure.js).
+  const enclosures = async docs => { const own = docs.filter(d => d.mcad?.enclosure); if (own.length) await (await need("WaffleMCADEnclosure")).ready(own); };
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, loadedFiles, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

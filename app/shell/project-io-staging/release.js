@@ -395,7 +395,7 @@ globalThis.WaffleRelease = (() => {
     const R = globalThis.WaffleRules;
     // The DRC gate checks every rule: load the optional modules the board's rules use first.
     if (R && set.gates?.drc !== false) for (const board of sourceBoards)
-      await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults());
+      await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults(), board);
     return set.gates?.erc === false ? null : globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
   }
   // Failed checks that no override (with a reason) covers.

@@ -1018,6 +1018,7 @@ declare var WaffleMathFont: WaffleGen<"WaffleMathFont">; // app/math-font.js
 declare var WaffleMathPDF: WaffleGen<"WaffleMathPDF">; // app/math-pdf.js
 declare var WaffleMathTex: WaffleGen<"WaffleMathTex">; // app/math-tex.js
 declare var WaffleMCAD: WaffleGen<"WaffleMCAD">; // app/mcad.js
+declare var WaffleMCADEnclosure: WaffleGen<"WaffleMCADEnclosure">; // app/packages/mcad-dxf/mcad-enclosure.js
 declare var WaffleMCADPanel: WaffleGen<"WaffleMCADPanel">; // app/mcad-panel.js
 declare var WaffleMCADStep: WaffleGen<"WaffleMCADStep">; // app/mcad-step.js
 declare var WaffleMerge3: WaffleGen<"WaffleMerge3">; // app/merge3.js

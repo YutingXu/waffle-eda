@@ -315,8 +315,13 @@ globalThis.WaffleDRCView = (() => {
         await WaffleLazy.need(modules);
         if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
       }
+      const whole3D = operation === "batch" || operation === "report";
+      if (whole3D && d.mcad?.enclosure) {
+        await WaffleLazy.enclosures([d]);
+        if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
+      }
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
-      const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
+      const encPayload = whole3D ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
         {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);

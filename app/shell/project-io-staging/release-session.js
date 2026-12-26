@@ -92,6 +92,8 @@ globalThis.WaffleReleaseSession = (() => {
     // fewer, so it has a worker that made nothing yet: an exporter may load modules that the page does not have.
     async function worker(project, signal, checks) {
       await WaffleLazy.need("WaffleImportWorkerSource");
+      // The saved enclosures, which the checks and the DRC reports read (a check of its boards has them by now).
+      await WaffleLazy.enclosures(project.documents);
       signal.throwIfAborted();   // no worker for a release that is over
       const files = WaffleLazy.loadedFiles(), now = state();
       if (!session || told !== now || checks && !(clean && scripts === files.length)) {

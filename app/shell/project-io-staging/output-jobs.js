@@ -726,7 +726,7 @@ globalThis.WaffleOutputJobs = (() => {
     drc(ctx, opt) {
       const R = need("WaffleRules", "Design rules (rules.js)"), doc = ctx.board;
       // In the editor, load the optional modules the board's rules are checked with first.
-      return after(globalThis.WaffleDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults()), () => drcReport(R, ctx, opt));
+      return after(globalThis.WaffleDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults(), doc), () => drcReport(R, ctx, opt));
     },
     erc(ctx, opt) {
       const ERC = need("WaffleERC", "The electrical rules check (erc.js)");
