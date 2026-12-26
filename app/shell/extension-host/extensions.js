@@ -1479,12 +1479,14 @@ globalThis.WaffleExtensions = (() => {
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
     finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
-  // What a person starts: a panel's button, or a command without a key map row. (A detached window hands a command about the whole project over.)
-  const run = (id, ...args) => host?.handOver?.(id, undefined, () => run(id, ...args)) || execute(id, ...args).catch(() => {});
+  // What a person starts: a panel's button, or a command without a key map row. (A detached window hands
+  // a bundled one about the whole project over. An installed extension may give its own command such a name.)
+  const bundled = id => exts.get(registry.commands.get(id)?.owner)?.origin === "builtin";
+  const run = (id, ...args) => bundled(id) && host?.handOver?.(id, args.length ? args : undefined, () => run(id, ...args)) || execute(id, ...args).catch(() => {});
   // A press on a command's menu row, Active Bar button or status item goes the way of its key (editor.js executeKey).
   function press(id, args = []) {
     const {keyed} = registry.commands.get(id) || {};
-    if (keyed) nav().executeKey(keyed, args); else run(id, ...args);
+    if (keyed) nav().executeKey(keyed, args.length ? args : undefined); else run(id, ...args);
   }
 
   // Ordinary extension packages never request the notebook worker bridge.

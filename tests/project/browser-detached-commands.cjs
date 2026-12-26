@@ -128,6 +128,17 @@ async function handedOver(t, w) {
   await t.said(t.main);
   await w.page.evaluate(() => WaffleNavHost.executeKey(WaffleKeymap.target(WaffleKeymap.command("butter.slides.export-pdf"))));
   await later(t.main, () => window.__said.includes("Choose at least one slide to export."));
+  // An installed extension's command runs where it was started, also under the name of one of the app's, which still runs there.
+  for (const page of [t.main, w.page]) await page.evaluate(() => {
+    window.__installed = []; window.__named = WaffleKeymap.registerCommand({id: "variants", title: "Installed", keysFrom: "extension", run: () => { window.__installed.push("variants"); }});
+  });
+  assert.equal(await w.page.evaluate(() => { WaffleNavHost.executeKey(WaffleKeymap.target(WaffleKeymap.command("variants"))); return window.__installed.length; }), 1);
+  await w.page.evaluate(() => WaffleNavHost.act("variants"));
+  await later(t.main, () => document.querySelector("dialog[open]"));
+  await t.main.keyboard.press("Escape");
+  await later(t.main, () => !document.querySelector("dialog[open]"));
+  assert.deepEqual(await t.main.evaluate(() => window.__installed), []);
+  for (const page of [t.main, w.page]) await page.evaluate(() => window.__named.dispose());
   await agree(t, w, "after the commands");
 }
 

@@ -134,13 +134,15 @@ globalThis.WaffleLengthUI = (() => {
     if (ctx.isCurrent?.() === false) return;
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets or groups"; search.setAttribute("aria-label", "Filter nets or groups");
     const style = K.select(Object.entries(STYLE_NAMES), {label: "Pattern"});
-    const unit = () => Waffle.units.normal(ctx.project?.units), length = input => Waffle.units.toMm(+input.value, unit()) || undefined;
-    const amp = unitField(K, "Amplitude", unit()), gap = unitField(K, "Gap", unit());
+    const unit = () => Waffle.units.normal(ctx.project?.units);
+    // The two boxes keep the unit they are labelled with, also when the project's changes.
+    const typed = unit(), length = input => Waffle.units.toMm(+input.value, typed) || undefined;
+    const amp = unitField(K, "Amplitude", typed), gap = unitField(K, "Gap", typed);
     for (const field of [amp.input, gap.input]) {
-      Object.assign(field, {type: "number", step: "any", min: "0"}); field.dataset.numericUnit = unit();
+      Object.assign(field, {type: "number", step: "any", min: "0"}); field.dataset.numericUnit = typed;
       field.oninput = () => field.setCustomValidity(field.valueAsNumber === 0 ? "Enter a positive length." : "");
     }
-    amp.input.value = Waffle.units.reading(1, unit(), 1); gap.input.value = Waffle.units.reading(.3, unit(), 1);
+    amp.input.value = Waffle.units.reading(1, typed, 1); gap.input.value = Waffle.units.reading(.3, typed, 1);
     const vias = K.checkbox("Via length", {checked: true}), viaBox = vias.querySelector("input");
     const rounding = K.select(ROUNDINGS.map(v => [v, v + " %"]), {label: "Rounding"}); rounding.title = "Corner rounding of sawtooth teeth, 0–50 % in 5 % steps";
     const miter = miterInput(K, .5), sided = K.select([["1", "One-sided"], ["2", "Two-sided"]], {label: "Sides"});
@@ -379,10 +381,10 @@ globalThis.WaffleLengthUI = (() => {
   // meander, the second click commits it as one undo step. A placed one has handles while its copper is selected.
   const TOOLS = {"length-tune": {}, "length-tune-pair": {pair: true}, "length-tune-skew": {pair: true, skew: true}, "length-tune-phase": {pair: true, phase: true}};
   const prefs = {style: "accordion"};
-  // session: the pattern being tuned, moved to `at`; one taken up again stays as it is until the pointer leaves there.
+  // session: the pattern being tuned, moved to `at`, its lengths told in the unit `reads`; one taken up again stays as it is until the pointer leaves there.
   // handle: the one being dragged. current: the meander last pointed at, of the several that the selected copper can
   // belong to.
-  let H, session = null, at = null, handle = null, current = null, asked = null;
+  let H, session = null, at = null, reads, handle = null, current = null, asked = null;
   const tell = r => { if (r?.gauge?.text) H.info(r.gauge.text); };
   const holds = s => s && (() => s.copper(H.doc()));
   const basis = () => ({revision: H.revision(), project: H.project(), unit: H.units()});
@@ -390,10 +392,11 @@ globalThis.WaffleLengthUI = (() => {
   const context = more => ({get doc() { return H.doc(); }, defs: H.defs(), project: H.project(), units: H.units(), ui: H.ui,
     edit: H.edit, info: H.info, select: ids => H.select(ids), guard: WafflePCBEdit.guardLocked, ...more});
   function follow(p = H.pointer()) {
+    if (reads !== H.units()) session.readIn(reads = H.units());
     if (!p || at && at[0] === p[0] && at[1] === p[1]) return;
     at = p; tell(session.move(p));
   }
-  function start(s) { session = s; at = null; H.addLiveTool(live); H.redraw(); }
+  function start(s) { session = s; at = null; reads = H.units(); H.addLiveTool(live); H.redraw(); }
   function drop() { session = null; H.redraw(); return H.info("Length tuning cancelled."); }
   function click(p, {middle = false} = {}) {
     const doc = H.doc(), tool = H.tool(), point = H.pointer() || p;

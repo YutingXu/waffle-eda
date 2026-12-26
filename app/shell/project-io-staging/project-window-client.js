@@ -540,7 +540,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       // front: its command, a switch, would close it.)
       const command = K.command(action);
       if (param?.row) (await G.WaffleLazy.need("WaffleContextMenu")).runRow(editor, action);
-      else if (command?.run) editor.executeKey(K.target(command), param);
+      else if (command?.run && !command.keysFrom) editor.executeKey(K.target(command), param);
       else if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
       return true;
     });

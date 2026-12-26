@@ -2415,6 +2415,7 @@ globalThis.WaffleLength = (() => {
     const session = {
       net, mode: "phase", partner, track: track0?.id || null, target: 0, tolerance,
       move(p) { if(last && p[0]===cursor[0] && p[1]===cursor[1])return last; cursor = p.slice(); return compute(cursor); },
+      readIn(unit) { o = {...o, unit}; return compute(cursor); },
       set(next) { if (Number.isFinite(next.tolerance) && next.tolerance > 0) tolerance = next.tolerance; if (Number.isFinite(next.distance) && next.distance > 0) distance = next.distance; if ("rounding" in next) params.rounding = roundingOf(next.rounding); return compute(cursor); },
       key(k) {
         if (k === "1" || k === "2") distance = Math.max(0.5, distance + (k === "2" ? 0.5 : -0.5));
@@ -2623,6 +2624,7 @@ globalThis.WaffleLength = (() => {
       net, mode, track: track.id, segment: k, partner: partner?.id || null,
       get target() { return target; }, get tolerance() { return tolerance; },
       move(p) { if(last && p[0]===cursor[0] && p[1]===cursor[1])return last; cursor = p.slice(); return compute(cursor); },
+      readIn(unit) { o = {...o, unit}; return compute(cursor); },
       set(next) {
         Object.assign(params, next);
         if ("rounding" in next) params.rounding = roundingOf(next.rounding);

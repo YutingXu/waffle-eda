@@ -919,6 +919,17 @@ module.exports = async function liveTools(browser) {
     for (const [name, end] of Object.entries(ENDS)) { const was = await begin(8, ROUTES["the command"]); await end(); assert.equal(await live(), false, name); assert.notDeepEqual(await window(), was, name + " is followed"); }
     const was = await begin(15, ROUTES["the command"]); await click([10, 32], {button:"right"}); assert.equal(await live(), false); assert.deepEqual(await window(), was, "a right click cancels");
   });
+  await check("length tuning: the readout and the manager's typed lengths follow a change of the board's unit", async () => {
+    await meanderDrag(); await act("meander-retune"); await move([17, 30]);
+    const gauge = () => inPage(() => WaffleLengthUI.tuning().overlay.gauge.text), [mm, mil] = [await gauge(), (await act("toggle-units"), await gauge())];
+    assert.match(mm, /46\.\d+ mm/); assert.match(mil, /181\d(\.\d+)? mil/);
+    await key("Escape"); await setup([TUNED, VIA]);
+    await inPage(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.lengthTuning = {...d.lengthTuning, groups:[{name:"G", target:46, members:["A"]}]}; }); });
+    await act("length", 400); await act("toggle-units");
+    const d = page.getByRole("dialog", {name:"Length tuning", exact:true}); await d.getByRole("button", {name:"Auto-tune all"}).click(); await wait(300);
+    assert.deepEqual(await inPage(() => WaffleLength.meanders(WaffleNavHost.doc()).map(m => [m.params.amplitude, m.params.gap])), [[1, .3]], await d.innerText());
+    await key("Escape");
+  });
   await check("the meander commands leave a wire on a sheet alone", async () => {
     await OPS.wire.start(true); const before = await held(), depth = await steps(), said = await status();
     for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) { await act(a); assert.ok(await live(), a); assert.deepEqual([await held(), await steps(), await status()], [before, depth, said], a); }

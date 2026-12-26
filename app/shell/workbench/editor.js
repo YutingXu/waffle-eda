@@ -3610,7 +3610,8 @@
     }
     const again=()=>executeKey(action,param,nextChord);
     if(!ready(action,again))return;
-    if(run)return handOver(action.action,param,again)||run(param);
+    // (One that is not Waffle's own runs here, whatever its name.)
+    if(run)return !action.keysFrom&&handOver(action.action,param,again)||run(param);
     if(lazyGate(action,again,nextChord))return;
     switch(action){
       case "escape":{

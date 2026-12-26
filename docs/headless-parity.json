@@ -10679,7 +10679,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
     "packages/pcb-routing/timing-vision.js menuItem",
-    "packages/pcb-routing/timing-vision.js registerAction"
+    "packages/pcb-routing/timing-vision.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
