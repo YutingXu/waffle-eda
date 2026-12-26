@@ -1263,15 +1263,24 @@ globalThis.WaffleSTEPImport = (triangulation => {
   const newCore = () => STEPCore(triangulation), core = newCore();
   // The core as an expression, for the script of a worker.
   const coreSource = "(" + STEPCore + ")(" + triangulation.source + ")";
-  const cache = new Map(), inflight = new Map();
+  // Results by their source text, the oldest dropped first: only beyond 128 MB, or every pass over a board with more
+  // models than the cache holds would read all of them again. The newest `least` stay whatever their size.
+  function resultCache(least) {
+    const held = new Map();
+    let bytes = 0;
+    const drop = key => { bytes -= held.get(key)?.size || 0; held.delete(key); };
+    return {has: key => held.has(key), get: key => held.get(key)?.result, set(key, result) {
+      drop(key);
+      const size = key.length + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
+      held.set(key, {result, size}); bytes += size;
+      while (held.size > least && bytes > 128 * 1048576) drop(held.keys().next().value);
+      return result;
+    }};
+  }
+  const cache = resultCache(64), remember = cache.set, inflight = new Map();
   let worker = null, workerStarted = false, unavailable = false, seq = 0;
   const waiters = new Map();
   const failure = message => ({parts: [], bbox: null, stats: {}, notes: [message], error: message});
-  function remember(text, result) {
-    cache.set(text, result);
-    if (cache.size > 64) cache.delete(cache.keys().next().value);
-    return result;
-  }
   function inputError(text) {
     if (typeof text !== "string") return "The STEP model is not text.";
     if (text.length > core.LIMITS.bytes) return "The STEP model is larger than " + Math.round(core.LIMITS.bytes / 1048576) + " MB.";
@@ -1340,23 +1349,15 @@ globalThis.WaffleSTEPImport = (triangulation => {
     catch (e) { return remember(text, failure(e.message)); }
   }
   // Completed geometry is shared across views. Each request can cancel its own pending decoding.
-  const assetCache = new Map();
-  let assetBytes = 0, assetChanges = 0;
+  const assetCache = resultCache(0);
+  let assetChanges = 0;
   function rememberAsset(asset, result) {
     const key = asset.zlib || asset.stepText;
     if (!key) return result; // Folder geometry is retained by the owning viewer's board cache.
     assetChanges++;
-    const old = assetCache.get(key);
-    if (old) { assetBytes -= old.size; assetCache.delete(key); }
-    const size = key.length * 2 + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
-    while (assetCache.size && (assetCache.size >= 64 || assetBytes + size > 128 * 1048576)) {
-      const oldest = assetCache.keys().next().value;
-      assetBytes -= assetCache.get(oldest).size; assetCache.delete(oldest);
-    }
-    if (size <= 128 * 1048576) { assetCache.set(key, {result, size}); assetBytes += size; }
-    return result;
+    return assetCache.set(key, result);
   }
-  const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText)?.result || null;
+  const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText) || null;
   // Moves whenever what cachedAsset answers can have changed.
   const assetsLoaded = () => assetChanges;
   async function decodeAsset(asset, limit) {

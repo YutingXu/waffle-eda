@@ -70,7 +70,10 @@ async function regressions() {
   assert.ok((await local.S.load(text)).parts.length, "a host without worker capability can read a model");
   const empty = "ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;";
   const old = await local.S.load(empty);
+  // More than 64 results stay while they are small; beyond 128 MB the oldest go.
   for (let i = 1; i <= 64; i++) await local.S.load(empty + " ".repeat(i));
+  assert.equal(local.S.cached(empty), old);
+  for (let i = 1; i <= 64; i++) await local.S.load(empty + " ".repeat(2200000 + i));
   assert.equal(local.S.cached(empty), null);
   assert.notEqual(await local.S.load(empty), old, "evicted foreground reads leave the in-flight map");
   assert.match((await local.S.load(null)).error, /not text/);
