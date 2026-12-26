@@ -35,7 +35,8 @@ module.exports = function installImportWorker({client = false, configureWorker} 
   if (client) {
     const page = name => require(require("./app-source-paths.cjs").appFile(name + ".js"));
     for (const name of ["translator-table", "translator-registry", "import-worker-client"]) page(name);
-    if (!globalThis.WaffleSchAppearance) page("sch-appearance");   // index.html loads it
+    if (!globalThis.Waffle) page("model");
+    if (!globalThis.WaffleSchAppearance) page("sch-appearance");   // index.html loads both
     const lazy = globalThis.WaffleLazy;
     globalThis.WaffleLazy = {...lazy, async need(name) {
       if (name === "WaffleTranslatorClient") return globalThis.WaffleTranslatorClient;
