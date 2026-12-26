@@ -15,7 +15,8 @@
 //   faces    ADVANCED_FACE / FACE_SURFACE on PLANE and CYLINDRICAL_SURFACE; FACE with POLY_LOOP
 //   edges    LINE, CIRCLE, ELLIPSE, B_SPLINE_CURVE_WITH_KNOTS (rational too), POLYLINE,
 //            TRIMMED_CURVE, SURFACE_CURVE / SEAM_CURVE (their 3D curve)
-//   colours  STYLED_ITEM -> COLOUR_RGB on solids and faces
+//   colours  STYLED_ITEM and OVER_RIDING_STYLED_ITEM -> COLOUR_RGB or a pre-defined colour, on faces, shells, solids,
+//            mapped items and shapes; the innermost wins
 //   units    millimetre, metre, inch
 // Approximated: faces on any other surface (B-spline, cone, sphere, torus, revolution ...) are
 // drawn as their boundary polygon, triangulated on its best-fit plane; the result counts them.
@@ -549,9 +550,10 @@ globalThis.WaffleSTEPImport = (() => {
       }
       const matOf = f => [f.x[0], f.y[0], f.z[0], f.o[0], f.x[1], f.y[1], f.z[1], f.o[1], f.x[2], f.y[2], f.z[2], f.o[2]];
 
-      // Colours: STYLED_ITEM -> ... -> COLOUR_RGB, walked with a depth cap. Each entity is walked once; one met again
-      // while it is being walked has no colour.
+      // Colours: STYLED_ITEM -> ... -> the colour, walked with a depth cap. Each entity is walked once; one met again
+      // while it is being walked has no colour. The style of the lines and points of a shape is not its colour.
       const colourOf = new Map(), rgbOf = new Map();
+      const PRE_DEFINED = {black: [0, 0, 0], red: [1, 0, 0], green: [0, 1, 0], blue: [0, 0, 1], yellow: [1, 1, 0], magenta: [1, 0, 1], cyan: [0, 1, 1], white: [1, 1, 1]};
       function findRGB(v, depth) {
         if (depth > 24 || v == null) return null;
         if (Array.isArray(v)) { for (const x of v) { const c = findRGB(x, depth + 1); if (c) return c; } return null; }
@@ -559,15 +561,16 @@ globalThis.WaffleSTEPImport = (() => {
         if (!e) return null;
         if (!rgbOf.has(v.r)) {
           rgbOf.set(v.r, null);
-          const rgb = args(e, "COLOUR_RGB");
+          const rgb = args(e, "COLOUR_RGB"), named = args(e, "DRAUGHTING_PRE_DEFINED_COLOUR") || args(e, "PRE_DEFINED_COLOUR");
           rgbOf.set(v.r, rgb ? [+rgb[1] || 0, +rgb[2] || 0, +rgb[3] || 0].map(x => Math.max(0, Math.min(1, x)))
-            : args(e, "DRAUGHTING_PRE_DEFINED_COLOUR") ? null : findRGB(e.t ? e.a : Object.values(e.parts), depth + 1));
+            : named ? PRE_DEFINED[String(named[0]?.s).toLowerCase()] || null
+            : e.t === "CURVE_STYLE" || e.t === "POINT_STYLE" ? null : findRGB(e.t ? e.a : Object.values(e.parts), depth + 1));
         }
         return rgbOf.get(v.r);
       }
-      for (const e of E.values()) {
-        const a = args(e, "STYLED_ITEM") || args(e, "OVER_RIDING_STYLED_ITEM");
-        if (!a || !a[2]?.r) continue;
+      const styled = [], overriding = [];
+      for (const e of E.values()) { const own = args(e, "STYLED_ITEM"), a = own || args(e, "OVER_RIDING_STYLED_ITEM"); if (a?.[2]?.r) (own ? styled : overriding).push(a); }
+      for (const a of overriding.concat(styled)) {
         const c = findRGB(a[1], 0);
         if (c && !colourOf.has(a[2].r)) colourOf.set(a[2].r, c);
       }
@@ -621,16 +624,16 @@ globalThis.WaffleSTEPImport = (() => {
       const idOf = r => r?.r;
       let roots = topShapes(E, args, idOf).map(t => t.rep);
       if (!roots.length) roots = ownShapes(E, args, idOf, [...E.keys()].filter(id => isRep(E.get(id)) && !childSet.has(id)));
-      const queue = roots.map(r => ({id: r, M: I4, d: 0})), seen = new Set();
+      const queue = roots.map(r => ({id: r, M: I4, d: 0, colour: colourOf.get(r)})), seen = new Set();
       for (let q = 0; q < queue.length; q++) {
-        const {id, M, d} = queue[q];
+        const {id, M, d, colour} = queue[q];
         if (d > L.refDepth) { notes.push("The model's assembly tree is deeper than " + L.refDepth + " levels; deeper parts were skipped."); continue; }
         const key = id + "|" + M.map(v => v.toFixed(6)).join(",");
         if (seen.has(key)) continue; seen.add(key);
         if (seen.size > 20000) throw new Limit("The STEP model places more than 20000 representations.");
         if (!repTf.has(id)) repTf.set(id, []);
-        repTf.get(id).push(M);
-        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1});
+        repTf.get(id).push([M, colour]);
+        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1, colour: colourOf.get(c.child) || colour});
       }
 
       // ---------------------------------------------------------- curves
@@ -914,10 +917,10 @@ globalThis.WaffleSTEPImport = (() => {
         const c = colourOf.get(sr.r) || colour;
         for (const fr of a[1] || []) face(fr, M, c);
       }
-      function item(ir, M, depth = 0) {
+      function item(ir, M, outer, depth = 0) {
         const e = get(ir);
         if (!e || depth > 8) return;
-        const c = colourOf.get(ir.r);
+        const c = colourOf.get(ir.r) || outer;
         let a;
         if ((a = args(e, "MANIFOLD_SOLID_BREP")) || (a = args(e, "FACETED_BREP"))) { stats.solids++; shellFaces(a[1], M, c); return; }
         if ((a = args(e, "BREP_WITH_VOIDS"))) { stats.solids++; shellFaces(a[1], M, c); for (const v of a[2] || []) shellFaces(v, M, c); return; }
@@ -930,7 +933,7 @@ globalThis.WaffleSTEPImport = (() => {
           const rep = get(map[1]), saved = scale, childScale = repScale(rep);
           const T = mul(M, mul(matOf(frame(a[2])), inv(matOf(frame(map[0], childScale)))));
           scale = childScale;
-          for (const r of (rep?.a || [])[1] || []) item(r, T, depth + 1);
+          for (const r of (rep?.a || [])[1] || []) item(r, T, colourOf.get(map[1].r) || c, depth + 1);
           scale = saved;
           return;
         }
@@ -941,7 +944,7 @@ globalThis.WaffleSTEPImport = (() => {
         const e = E.get(id), a = e?.t ? e.a : null;
         if (!a || !Array.isArray(a[1])) continue;
         scale = repScale(e);
-        for (const M of list) for (const r of a[1]) item(r, M);
+        for (const [M, colour] of list) for (const r of a[1]) item(r, M, colour);
       }
       // Nothing under the root (an unusual assembly layout): draw every representation in place.
       if (!groups.size) for (const [, e] of E) if (e.t && /REPRESENTATION$/.test(e.t) && Array.isArray(e.a?.[1])) { scale = repScale(e); for (const r of e.a[1]) item(r, I4); }

@@ -119,6 +119,16 @@ function cylinderModel(r=2,h=5){
   const cyc=wrap(`#10=SHAPE_REPRESENTATION('',(),#2);#11=SHAPE_REPRESENTATION('',(),#2);#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);
 #12=(REPRESENTATION_RELATIONSHIP('','',#10,#11)SHAPE_REPRESENTATION_RELATIONSHIP());#13=(REPRESENTATION_RELATIONSHIP('','',#11,#10)SHAPE_REPRESENTATION_RELATIONSHIP());`);
   const r=SI.tessellate(cyc);assert.equal(r.parts.length,0);assert.match(r.notes.join(" "),/bounding box/);
+  // Colours: pre-defined ones, one on the shape or on a placed copy, an override, and a line style beside the surface's.
+  {
+    const style=(f,colour,also=[])=>f.add(`PRESENTATION_STYLE_ASSIGNMENT((${[...also,f.add(`SURFACE_STYLE_USAGE(.BOTH.,${f.add(`SURFACE_SIDE_STYLE('',(${f.add(`SURFACE_STYLE_FILL_AREA(${f.add(`FILL_AREA_STYLE('',(${f.add(`FILL_AREA_STYLE_COLOUR('',${colour})`)}))`)})`)}))`)})`)]}))`);
+    const rgb=(f,...c)=>f.add(`COLOUR_RGB('',${c.map(v=>v+".")})`),named=(f,n)=>f.add(`DRAUGHTING_PRE_DEFINED_COLOUR('${n}')`),styled=(f,s,item)=>f.add(`STYLED_ITEM('',(${s}),${item})`);
+    const shown=build=>{const f=new StepModel();build(f);return SI.tessellate(f.text()).parts.map(p=>p.color);};
+    assert.deepEqual(shown(f=>{const c=f.cube();styled(f,style(f,named(f,"white"),[f.add(`CURVE_STYLE('',$,$,${rgb(f,1,0,0)})`)]),c);f.shape([c]);}),[[1,1,1]]);
+    assert.deepEqual(shown(f=>styled(f,style(f,rgb(f,1,0,0)),f.shape([f.cube()]))),[[1,0,0]]);
+    assert.deepEqual(shown(f=>{const part=f.shape([f.cube()]),[a,b]=f.mapped(part,[0,0,0],[5,0,0]);styled(f,style(f,rgb(f,0,0,1)),a);styled(f,style(f,named(f,"yellow")),b);f.shape([a,b]);}),[[0,0,1],[1,1,0]]);
+    assert.deepEqual(shown(f=>{const c=f.cube(),s=styled(f,style(f,rgb(f,1,0,0)),c);f.add(`OVER_RIDING_STYLED_ITEM('',(${style(f,rgb(f,0,1,0))}),${c},${s})`);f.shape([c]);}),[[0,1,0]]);
+  }
   // Shapes in shapes in shapes, and styles that share styles: a few kB that stand for billions of steps.
   {
     const nest=new StepModel();let shape=nest.shape([nest.axes()]);
