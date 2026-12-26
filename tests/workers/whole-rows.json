@@ -26,8 +26,8 @@
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
-   "count": 32,
-   "why": "Arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
+   "count": 34,
+   "why": "Findings and refusals kept as parts, arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
   },
   "kernel/model/net-ties.js": {
    "count": 1,
@@ -110,7 +110,7 @@
    "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 51,
+   "count": 52,
    "why": "Rule records, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {

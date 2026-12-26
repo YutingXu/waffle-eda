@@ -73,7 +73,7 @@ globalThis.WaffleImportRules = (() => {
   }
   const GROUP = "Imported rules";
   const used = (host, project, done) => done.flatMap(x => [
-    ...row(host, project, [x], "Info", "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
+    ...row(host, project, [x], "Info", "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + plural(x.types, "rule type") + " replaced)" +
       (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
     ...(x.unchecked ? row(host, project, [x], "Warning", x.unchecked) : [])]);
   const row = (host, project, list, cls, text) => list.map(x => ({

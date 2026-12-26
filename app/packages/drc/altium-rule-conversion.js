@@ -582,7 +582,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   function clearanceLeft(set,rows){
     const ours=rows.filter(r=>r.kind.toLowerCase()==="clearance"&&differentNets(r)),enabled=ours.filter(r=>r.enabled),taken=ours.some(r=>r.rule),all=r=>WaffleRules.kit.allScope(r.scope)&&WaffleRules.kit.allScope(r.scope2);
     const missing=enabled.filter(r=>!r.rule&&!r.inert),general=enabled.find(r=>r.rule&&all(r.rule)),they=missing.length>1;
-    const less=enabled.filter(r=>r.rule&&r.cuts),told=[...less.slice(0,6).map(r=>"“"+r.name+"” asks for "+r.cuts.join("; ")+"."),...(less.length>6?["So do "+(less.length-6)+" more rules."]:[])];
+    const less=enabled.filter(r=>r.rule&&r.cuts),told=[...less.slice(0,6).map(r=>"“"+r.name+"” asks for "+r.cuts.join("; ")+"."),...(less.length>6?[less.length-6===1?"So does 1 more rule.":"So do "+(less.length-6)+" more rules."]:[])];
     const say=held=>({note:"Clearance: "+[missing.length&&namesOf(missing)+(they?" were":" was")+" not converted."+(held&&" "+held),...told].filter(Boolean).join(" ")});
     if(general)return told.length||missing.some(r=>r.priority<=general.priority)?say(told.length?"":"The rules below "+(they?"them":"it")+" hold what "+(they?"they":"it")+" can apply to."):{};
     if(!missing.length)return taken?{note:[told.length&&say("").note,"No Clearance rule of this board holds all "+ungoverned(ours.filter(r=>r.rule).map(r=>r.rule))+": the spacing of those that none governs is not checked. Add a Clearance rule for all objects to check it."].filter(Boolean).join(" ")}:{};

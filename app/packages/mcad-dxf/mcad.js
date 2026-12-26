@@ -503,7 +503,7 @@ globalThis.WaffleMCAD = (() => {
     }
     // A STEP slab is the substrate alone, thinner than the board by its solder mask.
     if (design.source !== "step" && design.board?.thickness > 0 && Math.abs(design.board.thickness - snap.board.thickness) > tol)
-      add("info", null, null, "MCAD has a board thickness of " + fmt(design.board.thickness) + " mm; this board is " + fmt(snap.board.thickness) + " mm (not applied; edit the stackup if intended).", null, null);
+      add("info", null, null, ["MCAD has a board thickness of ", length(design.board.thickness), "; this board is ", length(snap.board.thickness), " (not applied; edit the stackup if intended)."], null, null);
   }
   // Which hole of the board each hole and hole-shaped cutout of the design is: the one its identifier names, else one at
   // its place. Whatever the order of the file's holes, the best fits are paired first.
@@ -631,7 +631,7 @@ globalThis.WaffleMCAD = (() => {
       const cur = key && snap.index.get(key);
       if (!cur || cur.ref == null) { add("info", null, c.ident, "MCAD has a component " + (c.ref || c.ident?.number || "") + " that is not on the board (not applied).", null, null); continue; }
       seen.add(key);
-      if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) heights.push(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
+      if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) heights.push([cur.ref + " ", bare(cur.height), " → ", length(c.height)]);
       const moved = Math.hypot(c.x - cur.x, c.y - cur.y) > EPS, turned = angDiff(c.angle, cur.angle) > ANG, flipped = (c.side || "Top") !== cur.side;
       if (!moved && !turned && !flipped) continue;
       const what = [moved && "moved", turned && "rotated", flipped && "flipped to " + c.side].filter(Boolean).join(", ");
@@ -639,12 +639,12 @@ globalThis.WaffleMCAD = (() => {
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"})});
       moves.set(key, out.at(-1));
     }
-    const few = list => list.slice(0, 5).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more" : "");
-    if (heights.length) add("info", null, null, "MCAD has another component height: " + few(heights) + " (not applied; edit it in Waffle if intended).", null, null);
+    const few = list => [list.slice(0, 5).flatMap((x, i) => i ? [", ", x] : [x]), list.length > 5 ? " and " + (list.length - 5) + " more" : ""];
+    if (heights.length) add("info", null, null, ["MCAD has another component height: ", few(heights), " (not applied; edit it in Waffle if intended)."], null, null);
     // Parts left out by a full file that has others. One the file lists as unplaced is named in its notes.
     if (design.full && design.parts?.length) {
       const unplaced = new Set(design.unplaced), missing = snap.parts.filter(p => !seen.has(p.key) && !unplaced.has(p.ref)).map(p => p.ref || p.key);
-      if (missing.length) add("info", null, null, "MCAD's file does not have " + few(missing) + " (not applied; delete in Waffle if intended).", null, null);
+      if (missing.length) add("info", null, null, ["MCAD's file does not have ", few(missing), " (not applied; delete in Waffle if intended)."], null, null);
     }
     compareBoard(design, snap, {seen, add, tol});
     const freeHoles = snap.holes.filter(h => !h.owner && (!h.via || everyVia));
@@ -684,7 +684,7 @@ globalThis.WaffleMCAD = (() => {
       const kind = after.kind === "keepin" ? "Keep-in" : "Keep-out (" + after.kind + ")", height = after.z1 != null ? [" up to ", length(after.z1)] : "";
       if (!cur) { add("keepout-add", null, k.ident, ["New " + kind.toLowerCase(), height], null, after); continue; }
       seen.add(key);
-      if (after.layer && after.layer !== WaffleLayers.keyed(cur.layer)) add("info", key, k.ident, "MCAD has " + what.toLowerCase() + " on " + after.layer + ", not " + cur.layer + " (layer not applied; edit it in Waffle if intended).", null, null);
+      if (after.layer && after.layer !== WaffleLayers.keyed(cur.layer)) add("info", key, k.ident, ["MCAD has " + kind.toLowerCase(), height, " on " + after.layer + ", not " + cur.layer + " (layer not applied; edit it in Waffle if intended)."], null, null);
       if (samePoly(cur.points, after.points, EPS * 10) && cur.kind === after.kind && (cur.z1 ?? null) === (after.z1 ?? null) && (cur.z0 || 0) === (after.z0 || 0)) continue;
       add("keepout-change", key, k.ident, [kind, height, " changed"], {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1, layer: cur.layer}, after);
     }
