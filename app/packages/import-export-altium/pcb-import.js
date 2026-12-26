@@ -1588,9 +1588,9 @@ globalThis.WafflePCB = (() => {
   // a component with Footprint rows is counted in the notes.
   // The values go on the placement's own footprint definition, as a schematic symbol keeps its
   // parameters on its definition, so the ECO does not see them as per-placement edits.
+  const field=(r,key)=>r["UNICODE__"+key]!=null&&/^\d+(,\d+)*$/.test(r["UNICODE__"+key])?String.fromCharCode(...r["UNICODE__"+key].split(",").map(Number)):r[key];
   function componentParameters(rows,placed,report) {
     let target=null,left=0;
-    const field=(r,key)=>r["UNICODE__"+key]!=null&&/^\d+(,\d+)*$/.test(r["UNICODE__"+key])?String.fromCharCode(...r["UNICODE__"+key].split(",").map(Number)):r[key];
     for(const r of rows){
       if(r.PRIMITIVEID!=null){
         const m=/^Component#(\d+)$/i.exec(r.ID||"");
@@ -2198,7 +2198,7 @@ globalThis.WafflePCB = (() => {
           if(!wideStrings.size)wideStrings=null;
         }
         const owner = parameters.ID == null ? parts.size : Number(parameters.ID);
-        const part=component({...parameters,PATTERN:parameters.PATTERN||fpName},parts.size,null,root+"/parameters");
+        const part=component({...parameters,PATTERN:R.fullName(parameters.PATTERN||fpName,field(parameters,"DESCRIPTION"))},parts.size,null,root+"/parameters");
         for(let index=0;c.i<bytes.length;index++){
           if(bodyGeometry && bytes[c.i]===12){
             const start=c.i++; block(bytes,c);

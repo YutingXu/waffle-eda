@@ -163,6 +163,21 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     return "|" + out.join("|");
   }
+  // A footprint library names its patterns in Windows-1252 only, and a reader finds the footprint by that name. Any
+  // other character is written there as its code point (U+57FA), and the name itself stands first in the description.
+  const plainChar = ch => isCp1252Char(ch.codePointAt(0)) ? ch : "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+  const plainName = name => Array.from(cleanField(name), plainChar).join("").trim();
+  const nameFirst = (name, description) => !description || description.startsWith(name) ? description || name : name + ": " + description;
+  // The name that plainName wrote as `plain`, from its description; `plain` itself where that does not start with it.
+  function fullName(plain, description) {
+    let name = "", spelled = "";
+    if (/U\+[0-9A-F]{4}/.test(plain)) for (const ch of String(description ?? "")) {
+      name += ch; spelled += plainChar(ch);
+      if (spelled === plain) return name;
+      if (!plain.startsWith(spelled)) break;
+    }
+    return plain;
+  }
   function encodeWideText(s) {
     const str = String(s ?? ""), out = new Array(str.length);
     for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i);
@@ -303,7 +318,9 @@ globalThis.WaffleAltiumRecords = (() => {
     for (const fm of def.footprintModels || []) if (fm?.name && fm.description) described.set(String(fm.name).trim().toLowerCase(), fm.description);
     for (const fp of footprints) {
       const name = String(fp?.name || "").trim(), lower = name.toLowerCase();
-      if (name && !named.has(lower)) named.set(lower, {name, pinMap: fp.pinMap || null, description: fp.description || described.get(lower) || name});
+      if (!name || named.has(lower)) continue;
+      const full = fp.fullName || name, description = fp.description || described.get(full.toLowerCase());
+      named.set(lower, {name, pinMap: fp.pinMap || null, description: full === name ? description || name : nameFirst(full, description)});
     }
     if (!named.size && !models.length && !def.spiceModel && !def.ibisModel) return;
     const list = push(owner, [["RECORD", 44]]);
@@ -919,7 +936,7 @@ globalThis.WaffleAltiumRecords = (() => {
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
     mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
-    cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
+    cleanField, record, plainName, nameFirst, fullName, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
     uniqueId, guid,
