@@ -265,6 +265,22 @@ test("a component's via is measured by its land on each layer", () => {
   assert.deepEqual(sorted, twice(["pourClearance Bottom 0", "pourClearance Inner 1 0", "pourClearance Top 0.1", "short Bottom", "short Inner 1"]));
 });
 
+test("a component's via with a land no wider than its hole has no annular ring, and copper in the hole is found", () => {
+  const seen = (via, land, ...regions) => {
+    const pad = {number: "1", net: "V", x: 0, y: 0, w: .5, h: .5, shape: "round", drill: .4, layer: "Multi", stackMode: "full", ...(via ? {kind: "via", diameter: .5, padStack: {"Inner 2": {diameter: land}}} : {padStack: {"Inner 2": {w: land, h: land}}})};
+    const part = {id: "u", kind: "part", def: "drop", ref: "V1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "V"}};
+    const b = board([part], regions, [["annularRing", {min: .1}]], {defs: [{id: "drop", name: "Via", pins: [], footprint: {shapes: [], pads: [pad]}}], stackup: WaffleStackup.build(Array(4).fill("Signal"))});
+    const [manual, release] = [batch(b), R.reportInput(b.d, {project: b.p}).result.violations].map(list => list.map(v => [v.type, v.what, +v.actual.toFixed(3)].join(" ")).sort());
+    assert.deepEqual(manual, release, "the release check finds what Manual DRC does");
+    return manual;
+  };
+  // The ring is that of the smallest land. A layer without a land has none.
+  for (const [land, ring] of [[.5, .05], [.45, .025], [.4, 0], [.3, 0], [0, .05]]) assert.deepEqual(seen(true, land), ["annularRing Annular ring " + ring], "a land of " + land);
+  const inHole = region("G", [10.1, 8, 14, 12], {layer: "Inner 2"});
+  for (const land of [.4, .3]) assert.deepEqual(seen(true, land, inHole), ["annularRing Annular ring 0", "pourClearance Hole clearance 0"], "copper in the hole, a land of " + land);
+  assert.deepEqual(seen(false, .4), [], "an ordinary pad");
+});
+
 test("checking the rules of one net finds a component's pads on it, beside copper and beside poured copper", () => {
   const def = {id: "chip", name: "Chip", pins: [], footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
   const part = {id: "u", kind: "part", def: "chip", ref: "U1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VCC"}};
