@@ -181,7 +181,7 @@ globalThis.WafflePDNView = (() => {
     pick.onchange = () => { cur = +pick.value; paintSetup(); paintResults(); H.invalidate(); };
     const add = quiet("Add net", () => {
       const used = new Set(S.nets.map(n => n.net)), next = nets.find(n => P().isSupply(n) && !used.has(n)) || nets.find(n => !P().isGround(n) && !used.has(n)) || nets[0];
-      S.nets.push(P().guess(doc, defs, next, {project: H.project()})); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
+      S.nets.push(P().guess(doc, defs, next, {project: H.project()})); P().uniqueIds(S.nets); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
     }, "Add a setup for another power net");
     const del = quiet("Remove", () => {
       if (S.nets.length <= 1) return;
@@ -464,15 +464,16 @@ globalThis.WafflePDNView = (() => {
     save(true);
     const doc = board(), t0 = now(), handle = WaffleJobHost.run(kind, {doc, defs: H.defs(), setup: P().normalize(setup), ...input}, {key: "pdn", revision: H.revision()});
     job = handle;
+    const ofBoard = () => doc.id === docId ? "" : doc.name + ": "; // the user may have gone to another board meanwhile
     const from = ui && [ui.run, ui.runAll].find(b => b === activeDoc().activeElement);
     const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, from);
     setRunBusy(true);
     try {
       const {value, revision} = await handle.done;
       const {text, findings: v} = done(value, {docId: doc.id, revision, stamp: ++stamp, ms: now() - t0});
-      finishSolve((doc.id === docId ? "" : doc.name + ": ") + text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
+      finishSolve(ofBoard() + text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
     } catch (e) {
-      if (job === handle) say(e.cancelled ? "Analysis cancelled." : e.message, e.cancelled ? "" : "error");
+      if (job === handle) say(e.cancelled ? "Analysis cancelled." : ofBoard() + e.message, e.cancelled ? "" : "error");
     } finally { if (job === handle) { job = null; setRunBusy(false); back?.(from); } }
   }
   async function analyse() {

@@ -146,8 +146,10 @@ async function oneRuleCheck(page) {
     await WaffleLazy.need(["WaffleOutputJobs", "WaffleDRC"]);
     h.edit(() => WaffleOutputJobs.save(h.project(), {name: "Checks", outputs: [{kind: "drc"}]}), "Save job", [{fields: ["outputJobs"]}]);
     const D = WaffleDRC;
-    window.ruleChecks = 0;
+    window.ruleChecks = 0; window.asked = [];
     globalThis.WaffleDRC = {...D, run: (...a) => { ruleChecks++; return D.run(...a); }};
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === "solve") asked.push(m.work); return post.call(this, m, ...rest); };
   });
   await act(page, "revisions");
   const dialog = page.getByRole("dialog", {name: "Board revisions", exact: true});
@@ -156,11 +158,13 @@ async function oneRuleCheck(page) {
   await dialog.getByRole("combobox", {name: "Output job set"}).selectOption({label: "Checks"});
   await dialog.getByRole("button", {name: "Run checks", exact: true}).click();
   await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
-  assert.equal(await page.evaluate(() => ruleChecks), 1, "the checks shown are one full check");
+  assert.deepEqual(await page.evaluate(() => [ruleChecks, asked]), [0, ["release.check"]], "the checks shown are one full check, off the page");
   for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
   await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
   await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
-  assert.equal(await page.evaluate(() => ruleChecks), 1, "the release's gates and its DRC report use the check that was shown");
+  const {page: here, asked} = await page.evaluate(() => ({page: ruleChecks, asked}));
+  assert.deepEqual([here, asked.filter(k => k === "release.check").length], [0, 1], "the release's gates and its DRC report use the check that was shown");
+  assert.ok(asked.length > 1, "the release is made off the page too: " + asked);
 }
 
 // File > Release refuses when a module the checks use loads after them, and offers the reasons typed before.

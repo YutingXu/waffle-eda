@@ -110,10 +110,11 @@ P.apply(board, defs, {project,reuse:false});
 let activeDoc = board;
 let revision = 0, commits = 0, messages = [], previous = [], future = [], firstAcceptedCopper;
 const emit = source => {revision++;for (const fn of listeners) fn({source});};
-const listeners = new Set();
+const listeners = new Set(), viewers = new Set();
 const host = {
   project:() => project, doc:() => activeDoc, defs:() => defs, revision:() => revision,
-  on(name, fn) {if (name === "change") listeners.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  on(name, fn) {({change:listeners,document:viewers})[name]?.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  show(doc) {activeDoc = doc;for (const fn of viewers) fn();},
   info(message) {messages.push(message);},
   edit(fn) {
     U.checkpoint(previous,future,U.mark(project));fn();U.record(project);emit();
@@ -150,6 +151,23 @@ function previewCopper(regions, polygon, x, y) {
     return covers([...patch.tiles.values()].flat(), x, y);
   return onPour.some(r => !r.patch && covers(P.rings(r), x, y));
 }
+// The board cut at each x of `at`; the region that holds (20, 15), the middle one of three, gets a flex stack that
+// holds Bottom alone.
+const RF = WaffleRigidFlex, S = WaffleStackup;
+const assignMiddle = stack => RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, stack);
+function splitRegions(at = [15,25]) {
+  const s = S.preset(2), copper = s.layers.filter(S.isCopper);
+  delete s.derived;
+  s.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Bottom"], copper)}];
+  board.stackup = JSON.parse(JSON.stringify(s));
+  for (const x of at) assert.ok(RF.splitRegion(board, {a:[x,0],b:[x,30]}).ok);
+  assignMiddle("flex");
+}
+// A board drawn around x = 0, without Top right of x = -10. mirrorBorder moves that border to x = 10.
+const splitAroundZero = () => { board.outline = rect(-40,0,40,30); splitRegions([-10]); };
+const mirrorBorder = () => { for (const g of board.stackup.regions) for (const q of g.points) if (q[0] === -10) q[0] = 10; S.touch(board); };
+// The stored copper of the pour "top" holds the point (x, 28).
+const holds = x => board.pcbDrawing.pours.some(r => r.polygon === "top" && covers(P.rings(r), x, 28));
 function exact(label, fabrication) {
   const copy = JSON.parse(JSON.stringify(project)), expected = copy.documents.find(d => d.kind === "pcb");
   WaffleSignals.attach(copy);
@@ -329,6 +347,49 @@ async function main() {
     await settle("a Repour All that stored nothing", true);
     move(11);
     await settle("after a Repour All that stored nothing", true);
+  }
+
+  // An edit told while a sheet is already in view and the board still has its tile sessions, as adding a
+  // sheet from the board does: the tile pass has no board to run on, and the board's next edit is poured.
+  await P.tiles.rebuild();
+  await until(() => P.tiles.state && !P.tiles.busy, "the board has its tile sessions");
+  {
+    const sheet = project.documents.find(d => d.kind === "schematic");
+    host.edit(() => {activeDoc = sheet;sheet.items.push({id:"note",kind:"label",x:1,y:1,text:"N"});});
+    host.show(sheet);
+    await wait(20);
+    host.show(board);
+    move(11.1);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts after a sheet was added from the board");
+    await settle("the board's first edit after a sheet was added");
+
+    // The refill stops when its board is left, and starts again when the board is back, with no edit between.
+    const asked = requests;
+    move(11.3);
+    await until(() => requests > asked, "the refill is under way");
+    host.show(sheet);
+    await until(() => !P.live.busy, "the refill stops when its board is left");
+    assert.ok(P.stale(board,defs,{project}).length, "and leaves the board stale");
+    host.show(board);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts again when the board is back");
+    await settle("a board left during its refill");
+
+    host.show(sheet);
+    await wait(20);
+    move(11.4);
+    host.show(board);
+    await until(() => P.stale(board,defs,{project}).length === 0, "the refill starts for a board edited under a sheet and shown at once");
+    await settle("a board edited while a sheet was shown");
+
+    // The revision moves with no change to the board (a project shown again): its copper is known to be current.
+    await until(() => P.tiles.state && !P.tiles.busy, "the board's tiles are ready again");
+    globalThis.WaffleNavHost = host;
+    try {
+      assert.equal(P.inspectCopper(board,defs,{project}).state,"current");
+      revision++;
+      host.show(board);
+      assert.equal(P.live.busy,false,"a board whose copper is current is not sent again");
+    } finally { delete globalThis.WaffleNavHost; }
   }
 
   // Online DRC asks tiles.previewing before it sends an edit to its worker (drc-view.js yields):
@@ -613,6 +674,69 @@ async function main() {
   assert.equal(board.pcbDrawing.pours[0], artwork, "the artwork is the region it was");
   host.edit(() => { board.pcbDrawing = {...board.pcbDrawing, pours:board.pcbDrawing.pours.slice(1)}; });
   await settle("a refill without it");
+  // Board regions: the middle one lacks Top, so the pours on Top end at its borders. The worker follows the split,
+  // a border moved in place, the region's stack, Undo and Redo, and an edit beside a border.
+  {
+    const asked = requests, before = previous.length;
+    assert.ok(holds(10) && holds(20) && holds(35));
+    host.edit(splitRegions);
+    await settle("a region without the layer", true);
+    assert.ok(!holds(20) && holds(10));
+    host.edit(() => { for (const g of board.stackup.regions) for (const q of g.points) if (q[0] === 25) q[0] = 30; S.touch(board); });
+    assert.ok(P.stale(board,defs,{project}).includes("top"), "a moved border makes the pour stale");
+    await settle("a border moved in place", true);
+    move(11);
+    await settle("a track moved across the borders", true);
+    host.edit(() => assignMiddle("main"));
+    await settle("the region given the full stack", true);
+    assert.ok(holds(20));
+    host.undo();
+    await settle("undo of the region's stack", true);
+    assert.ok(!holds(20));
+    host.redo();
+    await settle("redo of it", true);
+    // A region of a stack the board does not have: said by the refill, once.
+    host.edit(() => { board.stackup.regions.find(g => g.points.some(q => q[0] === 40)).stack = "gone"; S.touch(board); });
+    await settle("a region of an unknown stack", true);
+    move(12);
+    await settle("an edit after it", true);
+    assert.equal(messages.length, 1);
+    assert.match(messages.pop(), /do not cover the board exactly once.*where Top or Bottom is not certain/);
+    host.edit(splitAroundZero);
+    await settle("a board drawn around x = 0", true);
+    assert.ok(!holds(5) && !holds(35));
+    host.edit(mirrorBorder);
+    await settle("its border moved to the mirrored place", true);
+    assert.ok(holds(5) && !holds(35));
+    assert.ok(requests > asked && workers === 1, "the worker made the refills");
+    while (previous.length > before) host.undo();
+    await settle("the board without regions", true);
+    assert.equal(board.stackup?.regions, undefined);
+  }
+  // A cutout just outside the box of the pour "top", whose copper ends at x = 39: the worker keeps the board
+  // clearance from it, through a cutout that moves in, an edit beside it, and Undo.
+  {
+    const asked = requests, before = previous.length, right = x => board.pcbDrawing.pours.some(r => r.polygon === "top" && covers(P.rings(r), x, 20));
+    const sides = ring => ring.map((a, i) => ({kind:"line", a, b:ring[(i + 1) % ring.length]}));
+    const cut = x => { board.boardShape = {version:1, contour:sides(board.outline), cutouts:[sides(rect(x,18,39.9,22))], sig:WaffleBoardShape.signature(board.outline)}; };
+    host.edit(() => { board.items.find(i => i.id === "top").boardClearance = .5; cut(39.6); });
+    await settle("a cutout farther than the clearance", true);
+    assert.ok(right(38.9));
+    host.edit(() => cut(39.2));
+    assert.ok(P.stale(board,defs,{project}).includes("top"));
+    await settle("a cutout beside the pour", true);
+    assert.ok(right(38.6) && !right(38.8));
+    move(13);
+    await settle("an edit with the cutout there", true);
+    assert.ok(!right(38.8));
+    host.undo(); host.undo();
+    await settle("undo of the cutout", true);
+    assert.ok(right(38.9));
+    assert.ok(requests > asked && workers === 1, "the worker made the refills");
+    while (previous.length > before) host.undo();
+    await settle("the board without a cutout", true);
+    assert.equal(board.boardShape, undefined);
+  }
   P.live.useWorker(false);
   const last = commits;
   move(12);
@@ -647,6 +771,40 @@ async function main() {
   assert.equal(counts("publish").completed, commits, "only actual derived copper publications are recorded");
   assert.equal(counts("fallback").completed, 1, "the real fallback completes after the worker crash");
   assert.equal(counts("build").completed, 2, "a deliberately disabled worker uses the ordinary local path (the edit and the Repour All after it)");
+  // Repour All reuses the copper of a pour whose inputs stand (polygon-pour.js reuseKey). A region that gets
+  // another stack in the same edit leaves only Bottom, which both stacks hold, as it was.
+  P.live.useWorker(false);
+  host.edit(splitRegions);
+  const reused = change => {
+    const before = P.reuse.stats.inputHits;
+    host.edit(() => { change?.(); P.apply(board, defs, {project}); });
+    return P.reuse.stats.inputHits - before;
+  };
+  for (const stack of ["main","flex"]) {
+    reused();
+    assert.equal(reused(), 3, "with nothing changed every pour is reused");
+    assert.equal(holds(20), stack === "flex");
+    const hits = reused(() => assignMiddle(stack));
+    assert.equal(holds(20), stack === "main", "the middle region has the stack " + stack);
+    exact("Repour All after the region got the stack " + stack, true);
+    assert.equal(hits, 1, "Bottom alone is reused");
+  }
+  // The preview tiles hold what the regions left of each pour: a region's other stack drops them.
+  await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready");
+  const tiles = P.tiles.state;
+  host.edit(() => assignMiddle("main"));
+  await settle("the page's own refill after the region got the full stack", true);
+  await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready again");
+  assert.notEqual(P.tiles.state, tiles, "the tiles are built for the regions as they are");
+  host.edit(splitAroundZero);
+  await settle("the page's own refill of a board drawn around x = 0", true);
+  await until(() => P.tiles.state && P.tiles.state !== tiles && !P.tiles.busy, "the tiles of that board are ready");
+  const around = P.tiles.state;
+  host.edit(mirrorBorder);
+  await settle("the page's own refill after its border moved to the mirrored place", true);
+  await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready once more");
+  assert.notEqual(P.tiles.state, around, "the tiles are built for the mirrored border too");
+  P.live.useWorker(true);
   console.log("live pour mirror: cold and one-row refill, cancelled reply, undo/redo, scoped save, crash recovery, fresh output and native copper");
 }
 async function dormantScope() {
@@ -856,6 +1014,38 @@ async function rejectedResult() {
   }
 }
 
+// Text on copper: the worker clears the ink the editor plots, whatever the edit that changed what the text shows, and
+// letters a leading backslash as the editor's preference has it.
+async function copperText() {
+  P.live.reset();U.reset();
+  const project = Waffle.project("Text on copper"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(), listeners = new Map();
+  const find = id => doc.items.find(i => i.id === id), text = (id, y, text) => ({id, kind:"label", layer:"Top", x:4, y, angle:0, size:2, text});
+  doc.outline = rect(0,0,60,40);
+  doc.items = [P.make(rect(1,1,59,39),{id:"pour",net:"GND",layer:"Top",clearance:.3}), text("shows",8,"=C1.Value"), text("bar",16,"\\RESET"),
+    {id:"cap",kind:"part",def:"none",ref:"C1",value:"1u",x:50,y:30,angle:0,layer:"Top",pinNets:{}}, {id:"via",kind:"via",layer:"Multi",net:"GND",x:30,y:30,diameter:.8,drill:.4}];
+  WaffleSignals.attach(project);P.apply(doc,defs,{project,reuse:false});
+  let rev = 0, fills = 0;
+  const change = source => {U.record(project);rev++;listeners.get("change")?.({source});};
+  const before = requests, single = WaffleSchAppearance.singleNegation();
+  U.mark(project);P.live.setMode("live");
+  P.live.attach({project:() => project, doc:() => doc, defs:() => defs, revision:() => rev, on:(event,fn) => listeners.set(event,fn),
+    onEdit(f, o) {return this.on("change",f,o);}, derive(fn) {fn();fills++;change("pours");}});
+  try {
+    for (const [what, edit] of [["a value another part's text shows", () => {find("cap").value = "4.7u/25V";}], ["the text's own size", () => {find("shows").size = 2.5;}],
+      ["no single backslash negation", () => {WaffleSchAppearance.singleNegation(false,true);find("bar").x += .5;}]]) {
+      const had = fills;
+      edit();change();
+      assert.equal((await P.settle(doc,defs,{project})).state,"current",what);
+      assert.equal(fills,had + 1,what + ": the pour filled once");
+      const copy = JSON.parse(JSON.stringify(project)), fresh = copy.documents.find(d => d.kind === "pcb");
+      WaffleSignals.attach(copy);P.apply(fresh,defs,{project:copy,reuse:false});
+      assert.deepEqual(doc.pcbDrawing.pours,fresh.pcbDrawing.pours,what + ": a full repour's copper");
+      assert.deepEqual(doc.pcbDrawing.pourSignatures,P.polygonSignatures(doc,defs,{project}),what + ": which the editor signs as the worker did");
+    }
+    assert.ok(requests > before,"the refill worker filled it");
+  } finally {WaffleSchAppearance.singleNegation(single,true);}
+}
+
 async function drcCopperDelta() {
   require(resolve(app,"drc-worker-source.js"));
   require(appFileFrom(app,"drc-pours.js"));
@@ -1033,7 +1223,7 @@ const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
-  [rejectedResult], [drcCopperDelta]
+  [rejectedResult], [copperText], [drcCopperDelta]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

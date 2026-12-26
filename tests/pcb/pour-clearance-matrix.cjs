@@ -4,7 +4,7 @@
 // their pours stay current; a board whose Polygon cells change the effective clearance goes stale.
 // Also: stored (imported) fill adoption, and repouring one pour (WafflePolygonPour.repourOne).
 const assert = require("node:assert/strict");
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "polygon-pour", "rules", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "polygon-pour", "rules", "connectivity", "drc-pours", "pour-manager"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
 const PP = WafflePolygonPour, RU = WaffleRules;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -166,4 +166,132 @@ function scopedBoard(source){
   assert.deepEqual(PP.stale(doc, null), []);
   assert.throws(() => PP.repourOne(doc, null, "nope"), /not a polygon pour/);
 }
-console.log("PASS pour clearance matrix (Polygon cells, unchanged fingerprints without them), stored fill adoption, single-pour repour");
+// 6. clearanceMode "minimum" (a KiCad zone): the larger of the pour's own clearance and the rule for each neighbour,
+//    holes and other pours included. Without it the pour's clearance replaces the rules'.
+{
+  const rs = rules({"poly-hole":.5}), base = rs.list.find(r => r.type === "clearance");
+  base.priority = 2;
+  rs.list.unshift({...base, id:"hv", name:"HV", priority:1, gap:.6, objects:null, scope:WaffleDesignQueryRecord.selector("net", "HV")});
+  const p = PP.make(rect(0, 0, 40, 30), {net:"GND", layer:"Top", clearance:.3, clearanceMode:"minimum", pourIndex:1});
+  const hole = {id:id(), kind:"pad", shape:"circle", x:30, y:25, w:1, h:1, drill:1, plated:false, holeOnly:true, layer:"Multi", net:""};
+  const other = PP.make(rect(2, 20, 12, 26), {net:"X", layer:"Top", clearance:.8, clearanceMode:"minimum", pourIndex:0, removeDeadCopper:false});
+  const doc = {id:"m", kind:"pcb", outline:rect(0, 0, 40, 30), rules:rs,
+    items:[via(5, 5, "GND"), track([[10, 10], [30, 10]], "SIG"), track([[10, 15], [30, 15]], "HV"), hole, other, p]};
+  const clear = (gap, x, y, dy, what) => {
+    const regs = doc.pcbDrawing.pours.filter(r => r.polygon === p.id);
+    assert.ok(!copperAt(x, y + dy * (gap - .03), regs) && copperAt(x, y + dy * (gap + .03), regs), what + " " + gap);
+  };
+  PP.apply(doc, null);
+  clear(.3, 20, 10.125, 1, "its own clearance where the rule asks for less");
+  clear(.6, 20, 15.125, 1, "the rule where it asks for more");
+  clear(.5, 30, 24.5, -1, "the hole cell");
+  clear(.8, 7, 20, -1, "the minimum of another pour");
+  assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(v => v.title), [], "the check finds nothing, nor its own clearance below a rule");
+  rs.list[0].gap = .9;
+  assert.ok(PP.stale(doc, null).includes(p.id), "a changed rule makes the pour stale");
+  PP.apply(doc, null);
+  clear(.9, 20, 15.125, 1, "the changed rule");
+  other.clearance = 1.5;
+  assert.ok(PP.stale(doc, null).includes(p.id), "so does another pour's minimum");
+  PP.apply(doc, null);
+  clear(1.5, 7, 20, -1, "the changed minimum of another pour");
+  assert.deepEqual(PP.stale(doc, null), []);
+  delete p.clearanceMode;
+  PP.apply(doc, null);
+  for (const [x, y, dy] of [[20, 15.125, 1], [7, 20, -1]]) clear(.3, x, y, dy, "a clearance that replaces the rules");
+  assert.deepEqual([PP.settings(p), PP.settings({...p, clearance:null, clearanceMode:"minimum"})].map(s => "clearanceMode" in s), [false, false], "no key where it says nothing");
+  assert.throws(() => PP.validate({...p, clearanceMode:"most"}), /clearanceMode/);
+  p.clearanceMode = "minimum";
+  assert.equal(WafflePourManager.setField(doc, p.id, "clearance", .45).clearanceMode, "minimum", "an edited clearance keeps the field");
+}
+// 6b. A pour's own clearance leaves the rule's hole cell standing, also for a hole farther from the outline than that
+//     clearance: it cuts the pour, and moving it makes the pour stale.
+{
+  const p = PP.make(rect(20, 5, 50, 35), {net:"GND", layer:"Top", clearance:.3, removeDeadCopper:false}), v = via(16, 20, "SIG");
+  const doc = {id:"far", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":6}), items:[v, p]};
+  const edge = x => {
+    const regs = doc.pcbDrawing.pours, at = x + .15 + 6;
+    assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the hole cell from a via at " + x);
+    assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
+  };
+  PP.apply(doc, null);
+  edge(16);
+  assert.deepEqual(PP.stale(doc, null), []);
+  v.x = 15;
+  assert.deepEqual(PP.stale(doc, null), [p.id], "a hole that moved within its cell");
+  PP.apply(doc, null);
+  edge(15);
+}
+// 6c. So does an unplated hole, alone or in a land, inside the pour or outside it. Copper that an earlier build poured
+//     up to its own clearance there reads stale.
+for (const [x, land, was] of [[30, 3, "5:d98a7c6f8fe73cef"], [30, 3.4, "5:0f0e9f47fbc63b7f"], [17, 3, "5:8a168fe3e0054b9b"]]) {
+  const hole = {id:"h", kind:"pad", shape:"circle", x, y:20, w:land, h:land, drill:3, layer:"Multi", plated:false, net:"", ...(land === 3 && {holeOnly:true})};
+  const p = PP.make(rect(20, 5, 50, 35), {id:"p", net:"GND", layer:"Top", clearance:.3, removeDeadCopper:false});
+  const doc = {id:"npth", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":2}), items:[hole, p]};
+  PP.apply(doc, null);
+  const regs = doc.pcbDrawing.pours, at = x + 1.5 + 2;
+  assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the hole cell from an unplated hole at " + x);
+  assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
+  assert.deepEqual(PP.stale(doc, null), []);
+  doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+  assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
+  for (const r of regs) r.source = "altium";
+  assert.deepEqual(PP.stale(doc, null), [], "copper that came with the board");
+}
+// 6d. A hole cell for one net leaves the holes of the others to the pour's own clearance.
+{
+  const p = PP.make(rect(5, 5, 55, 35), {net:"GND", layer:"Top", clearance:.3, removeDeadCopper:false}), set = rules(), base = set.list.find(r => r.type === "clearance");
+  set.list.unshift({...base, id:"far", name:"Far", priority:1, objects:{"poly-hole":2}, scope:WaffleDesignQueryRecord.selector("net", "SIG"), scope2:WaffleDesignQueryRecord.selector("all")}); base.priority = 2;
+  const doc = {id:"scoped", kind:"pcb", outline:rect(0, 0, 60, 40), rules:set, items:[via(20, 20, "SIG"), via(40, 20, "OTHER"), p]};
+  PP.apply(doc, null);
+  for (const [x, edge] of [[20, .15 + 2], [40, .3 + .3]]) assert.ok(!copperAt(x + edge - .03, 20, doc.pcbDrawing.pours) && copperAt(x + edge + .03, 20, doc.pcbDrawing.pours), "the hole at " + x);
+}
+// 6e. A power plane keeps its own clearance from every hole, and a hole beyond that does not make it stale.
+{
+  const relief = {expansion:.2, airGap:.25, width:.25, entries:4}, p = {...PP.make(rect(20, 5, 50, 35), {net:"GND", layer:"Inner 1", clearance:.3, removeDeadCopper:false}),
+    powerPlane:{pad:{style:"relief", ...relief}, via:{style:"direct", ...relief}}}, v = via(16, 20, "SIG");
+  const doc = {id:"plane", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":6}), items:[v, via(35, 20, "SIG"), p]};
+  PP.apply(doc, null);
+  assert.ok(copperAt(20.03, 20, doc.pcbDrawing.pours) && copperAt(35 + .15 + .33, 20, doc.pcbDrawing.pours) && !copperAt(35 + .15 + .27, 20, doc.pcbDrawing.pours));
+  v.x = 15;
+  assert.deepEqual(PP.stale(doc, null), []);
+}
+// 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
+{
+  const Q = WaffleDesignQueryRecord, all = Q.selector("all"), net = n => Q.selector("net", n), cls = n => Q.create('object where net.class = "' + n + '"');
+  const keep = (points, more) => ({id:id(), kind:"graphic", layer:"Top", keepout:true, fill:true, closed:true, width:0, points, ...more});
+  const defs = new Map([["area", {id:"area", kind:"component", name:"area", footprint:{name:"area", pads:[], shapes:[
+    {kind:"path", layer:"Top", fill:true, closed:true, keepout:true, width:0, points:rect(-1, -1, 1, 1)}, {kind:"circle", layer:"Top", fill:true, keepout:true, width:0, x:5, y:0, r:1}]}}]]);
+  const p = PP.make(rect(0, 0, 40, 30), {net:"GND", layer:"Top", clearance:.4, clearanceMode:"minimum", removeDeadCopper:false});
+  const set = rules(), base = set.list.find(r => r.type === "clearance");
+  const low = {...base, id:"low", name:"Low", priority:1, gap:.15, scope:net("SIG"), scope2:all}; base.priority = 5; set.list.unshift(low);
+  set.netClasses = {HV:["SIG", "GND"]};
+  const doc = {id:"k", kind:"pcb", outline:rect(0, 0, 40, 30), rules:set, items:[track([[10, 15], [30, 15]], "SIG"), track([[10, 5], [30, 5]], "OTHER"), p,
+    keep(rect(5, 20, 8, 24)), {id:id(), kind:"part", def:"area", ref:"K1", layer:"Top", x:15, y:22, angle:0}]};
+  let last;
+  const poured = why => {
+    const sign = PP.polygonSignatures(doc, defs)[p.id];
+    assert.notEqual(sign, last, why + ": another signature"); last = sign;
+    PP.apply(doc, defs);
+    assert.deepEqual(WaffleDRCPours.verify(doc, defs).violations.map(v => v.title), [], why + ": the check finds nothing");
+    return doc.pcbDrawing.pours;
+  };
+  // The gap the pour keeps at a place whose edge is at y, looking up from it.
+  const gap = (regs, x, y) => { let d = 0; while (!copperAt(x, y + d + .001, regs) && d < 2) d += .01; return +d.toFixed(2); };
+  const gaps = (why, trace, other) => { const regs = poured(why); assert.deepEqual([gap(regs, 20, 15.125), gap(regs, 20, 5.125)], [trace, other], why); return regs; };
+  const regs = gaps("a rule below another replaces the zone's clearance", .15, .4);
+  for (const [what, x, y] of [["a region", 6.5, 24], ["a footprint's polygon", 15, 23], ["a footprint's circle", 20, 23]]) {
+    assert.equal(gap(regs, x, y), 0, "the zone reaches the edge of " + what);
+    assert.ok(!copperAt(x, y - .02, regs), "and not into it");
+  }
+  base.gap = .1; gaps("the lowest of the rules raises nothing and lowers nothing", .4, .4);
+  const wide = {...base, id:"wide", name:"Wide", priority:4, gap:.3, scope:net("ELSE"), scope2:all, enabled:false}; set.list.push(wide);
+  gaps("nor does it go below one that is off", .4, .4);
+  wide.enabled = true; gaps("a rule turned on below it", .15, .4);
+  set.list.splice(set.list.indexOf(wide), 1); base.gap = .2;
+  Object.assign(low, {scope:cls("HV"), scope2:cls("HV")}); gaps("a class's own value below the board's", .4, .4);
+  Object.assign(low, {scope:net("SIG"), scope2:all}); delete p.clearanceMode;
+  const own = gaps("a pour that replaces the rules", .4, .4);
+  assert.ok([[6.5, 24], [15, 23], [20, 23]].every(([x, y]) => gap(own, x, y) === .4), "and keeps its clearance around keep-outs");
+}
+console.log("PASS pour clearance matrix (Polygon cells, a minimum clearance, a rule below another, keep-outs, unchanged fingerprints without them), stored fill adoption, single-pour repour");

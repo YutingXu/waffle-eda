@@ -8,7 +8,7 @@ globalThis.WaffleSchematicWorker = (() => {
     if (state?.generation !== generation || !state) {
       const library = project.library;
       state = {generation, library, defs:state?.library === library ? state.defs : new Map(library.map(def => [def.id, def])),
-        erc:state?.erc ?? new WeakMap(), topology:new Map(), wire:new WeakMap(), navigator:state?.navigator ?? new Map(), netRows:new Map(),
+        erc:state?.erc ?? new WeakMap(), sent:state?.sent ?? new Map(), topology:new Map(), wire:new WeakMap(), navigator:state?.navigator ?? new Map(), netRows:new Map(),
         insights:state?.insights};
       projectCaches.set(project, state);
     }
@@ -33,7 +33,7 @@ globalThis.WaffleSchematicWorker = (() => {
     const store = G.WaffleUndoStore;
     const v0 = project.documents[0] && store?.documentVersions?.(project.documents[0], project);
     const stamp = v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null;
-    return drain(G.WaffleERC.steps(project, {cache:state.erc, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
+    return drain(G.WaffleERC.steps(project, {cache:state.erc, redate:false, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
       compileHierarchy: options => topology(options.scope)}), signal);
   }
   async function insights(args, {project, store, signal}, state) {
@@ -92,18 +92,21 @@ globalThis.WaffleSchematicWorker = (() => {
       return G.WaffleSheetConnections.workerLookup(topology(), args);
     }
     if (operation === "schematic-live") {
-      const compiled = args.hierarchy === false ? null : topology();
-      if (compiled && !state.wire.has(compiled)) state.wire.set(compiled, W.hierarchy(compiled, context.store));
-      let hierarchy = compiled && state.wire.get(compiled);
-      if (args.check && hierarchy && context.progress) {
-        context.progress({hierarchy});
-        hierarchy = null;
+      if (!args.check) {
+        const compiled = topology();
+        if (!state.wire.has(compiled)) state.wire.set(compiled, W.hierarchy(compiled, context.store));
+        checkCancelled(signal);
+        return {hierarchy:state.wire.get(compiled)};
       }
-      const result = args.check ? await check(project, state, topology, args, signal) : null;
+      const result = await check(project, state, topology, args, signal);
       checkCancelled(signal);
-      if (!result) return {hierarchy, result:null};
       titles ??= Object.fromEntries(G.WaffleERC.CHECKS.map(({id,name}) => [id,name]));
-      return {hierarchy, result:{...W.erc(result), titles}};
+      // The findings of the pass the page holds and of this one: the next pass sends only what differs from either.
+      const held = args.from && state.sent.get(args.from);
+      state.sent.clear();
+      if (held) state.sent.set(args.from, held);
+      if (args.pass) state.sent.set(args.pass, result.messages);
+      return {result:{...W.erc(result, held), titles}};
     }
     throw Error("Unknown schematic worker operation.");
   }

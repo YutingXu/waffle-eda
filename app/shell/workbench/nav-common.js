@@ -414,7 +414,15 @@ globalThis.WaffleNavCommon = (() => {
     try { return globalThis.localStorage?.getItem("atrium-cross-select") === "1"; }
     catch { return false; }
   }
-  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  // Whether a tool takes hold of something of its own at this press (at, editor.js liveTools). What hears a press before
+  // the canvas does, such as a marker, a comment pin or Alt+click, leaves that one alone. With something in the hand no
+  // tool is asked.
+  function onGrip(host, e) {
+    if (host.drag?.() || e.target !== host.canvas?.()) return false;
+    const b = e.target.getBoundingClientRect(), v = host.view(), p = v.screenToWorld([e.clientX - b.left, e.clientY - b.top]);
+    return !!host.toolAt?.(p, v.scale(), e)?.grip;
+  }
+  return {crossSelectEnabled, onGrip, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

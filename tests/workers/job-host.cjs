@@ -21,6 +21,14 @@ const good = `self.onmessage = ({data: {id, work, job}}) => {
 const at = (x, fault) => good.replace("if (job.x < 0)", `if (job.x === ${x}) { ${fault}; return; }\n  if (job.x < 0)`);
 const SOURCES = {
   good: good + UP, slow: at(2, "const t = Date.now(); while (Date.now() - t < 700); self.postMessage({type: 'result', id, value: {x: 3}})") + UP,
+  // Its answers are of what it was given; asked for 0 it stops, once it has said how far it is.
+  told: `let given = [];
+    self.onmessage = ({data: {type, id, part, job}}) => {
+      if (type === "init") { if (part === "bad") { self.postMessage({type: "error", id, message: "No room."}); return; } given.push(part); self.postMessage({type: "more", id}); return; }
+      for (let done = 1; done <= 3; done++) self.postMessage({type: "progress", id, value: {done}});
+      if (job.x === 0 && given[0] === "first") { self.stopThread(); return; }
+      if (job.x < 0) { self.postMessage({type: "error", id, message: "negative"}); return; }
+      self.postMessage({type: "result", id, value: {x: given.join() + ":" + job.x}}); };` + UP,
   silent: "0;", throws: "throw Error('no');",
   dies: at(2, "self.stopThread()") + UP, rubbish: at(2, "self.postMessage('?')") + UP, empty: at(2, `self.postMessage({type: "result", id})`) + UP, stranger: at(2, `self.postMessage({type: "result", id: 999, value: {x: 1}})`) + UP
 };
@@ -33,22 +41,22 @@ function* body(list) {
   }
   return out;
 }
-const kind = (id, blob, file = "none.js") => J.kind({id, owner: "test", run: body, worker: {source: () => SOURCES[typeof blob === "function" ? blob() : blob], file}});
-kind("good", "good"); kind("slow", "slow"); kind("dies twice", "dies"); kind("rubbish twice", "rubbish"); kind("nothing starts", "throws");
+const kind = (id, blob, file = "none.js") => J.kind({id, owner: "test", name: id === "told" ? "release" : "analysis", record: id === "told" ? "manufacturing" : "analysis", run: body, worker: {source: () => SOURCES[typeof blob === "function" ? blob() : blob], file}});
+kind("good", "good"); kind("slow", "slow"); kind("told", "told"); kind("dies twice", "dies"); kind("rubbish twice", "rubbish"); kind("nothing starts", "throws");
 for (const name of ["dies", "rubbish", "empty", "stranger"]) kind(name + " once", () => ONCE.pop() || "good");
 // The packaged file here is the real solver file; its cores answer only their own works, so "add" is an error reply.
 kind("silent", "silent", "packages/thermal/thermal-worker.js"); kind("throws", "throws", "packages/thermal/thermal-worker.js"); kind("silent both ways", "silent", "shared/engineering-constants/electrical-material.js");
 const settled = handle => Promise.race([handle.done.then(({value, revision}) => ({value, revision}), error => ({error: error.message, cancelled: !!error.cancelled})), new Promise(give => wait(give, 10000, "never ended").unref())]);
 const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing left open"); assert.equal(page.alive(), 0, label + ": no worker left"); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   {
     const said = [], a = H.run("good", [1, 2, -1], {revision: 5});
     a.subscribe(p => said.push([p.done, p.total, p.detail?.phase || ""].join()));
     assert.deepEqual(await settled(a), {value: [2, 3, "negative"], revision: 5}, "a solver's own error is the body's to judge");
     assert.deepEqual(said, ["0,3,", "0,3,add", "1,3,", "1,3,add", "2,3,"]);
     assert.equal(page.started.length, 1, "one worker for the whole job");
-    assert.match(T.tree(a.id), /^job good \(test, user\), done, \d+ ms, worker 1\n(?: {2}request add \(test\), (?:done|failed), \d+ ms\n?){3}$/);
+    assert.match(T.tree(a.id), /^job good \(test, user\), done, \d+ ms, worker 1\n {2}request add \(test\) x2, done, \d+ ms\n {2}request add \(test\), failed, \d+ ms$/);
     assert.deepEqual(spans.pop(), ["analysis compute", "start", "ready", "completed"]);
     quiet("a run");
   }
@@ -85,7 +93,11 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
   {
     const from = page.started.length, a = H.run("good", [() => 0]);
     assert.match((await settled(a)).error, /^The analysis could not be sent to its background worker: .*could not be cloned/, "an input that cannot be sent is not a failed solve");
-    assert.equal(page.started.length - from, 2); quiet("not cloned");
+    assert.equal(page.started.length - from, 2);
+    // A kind of another name says and records that name.
+    const at = spans.length;
+    assert.match((await settled(H.run("told", [() => 0]))).error, /^The release could not be sent to its background worker: /);
+    assert.equal(spans[at][0], "manufacturing compute"); quiet("not cloned");
   }
   for (const [name, starts] of [["silent", 2], ["throws", 2]]) {
     const from = page.started.length, a = H.run(name, [1, 2]), alive = [];
@@ -103,6 +115,48 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
     const from = page.started.length;
     assert.deepEqual(await settled(H.run("slow", [2])), {value: [3], revision: null}, "a solve may be silent for as long as it takes");
     assert.equal(page.started.length - from, 1); quiet("slow");
+  }
+  { // a session: one worker for its runs, told once what they all read
+    const inits = w => w.asked.filter(m => m.type === "init").map(m => m.part), from = page.started.length, workers = () => page.started.slice(from);
+    let name = "a", took = [];
+    const s = H.open({init: function* () { for (const part of [name, "b", "c"]) took.push(yield part); }});
+    assert.deepEqual((await settled(s.run("told", [1, 2], {revision: 4}))), {value: ["a,b,c:1", "a,b,c:2"], revision: 4});
+    assert.ok(took.length === 3 && took.every(ms => ms >= 0), "it hears how long each part took");
+    assert.deepEqual((await settled(s.run("told", [-1, 3]))).value, ["negative", "a,b,c:3"], "a solver's own error does not end the worker");
+    assert.deepEqual([workers().length, inits(workers()[0]), page.alive()], [1, ["a", "b", "c"], 1]);
+    assert.deepEqual(T.openSpans(), [], "a kept worker is no open job");
+    name = "z"; s.fresh(); assert.equal(page.alive(), 0);
+    assert.deepEqual((await settled(s.run("told", [1]))).value, ["z,b,c:1"], "a fresh worker is told again");
+    const one = s.run("told", [1, 2, 3]), two = s.run("told", [4]);
+    assert.deepEqual([(await settled(one)).cancelled, (await settled(two)).value], [true, ["z,b,c:4"]], "a run ends the one before it, and its worker");
+    assert.deepEqual([workers().length, page.alive()], [3, 1]);
+    const c = s.run("told", [5]); c.cancel(); assert.equal(page.alive(), 0, "a cancelled run's worker is not kept"); await settled(c);
+    // Lost with a request on its way: the new worker is told everything again, and progress does not go back.
+    name = "first"; const seen = [], lost = s.run("told", [1, 0]);
+    lost.subscribe(p => { if (p.detail) { seen.push(p.done + "." + p.detail.done); if (p.done === 1) name = "again"; } });
+    assert.deepEqual((await settled(lost)).value, ["first,b,c:1", "again,b,c:0"]);
+    assert.deepEqual([...new Set(seen)], ["0.1", "0.2", "0.3", "1.1", "1.2", "1.3"]); assert.deepEqual(seen, [...seen].sort(), "never back");
+    assert.deepEqual(inits(page.started.at(-1)), ["again", "b", "c"]);
+    // An init that fails, on either side, fails the run with its own words.
+    s.fresh(); name = "bad"; assert.equal((await settled(s.run("told", [1, 2]))).error, "No room.", "also when its body tolerates a failed solve"); assert.equal(page.alive(), 0, "a worker told half is not kept");
+    const moved = H.open({init: function* () { yield "a"; throw Error("The design changed."); }});
+    assert.equal((await settled(moved.run("told", [1]))).error, "The design changed."); assert.equal(page.alive(), 0); moved.close();
+    name = "a"; const last = s.run("told", [1, 2]); s.close(); assert.equal((await settled(last)).cancelled, true);
+    assert.throws(() => s.run("told", [1]), /session is closed/); quiet("a session");
+    const idle = H.open(); await settled(idle.run("good", [1])); assert.equal(page.alive(), 1); page.started.at(-1).onerror({}); assert.equal(page.alive(), 0, "a kept worker that dies is let go");
+    assert.deepEqual((await settled(idle.run("good", [1]))).value, [2]); idle.close(); quiet("a kept worker's end");
+  }
+  { // a task: the page's own work and its jobs under one handle
+    const ends = h => h.done.then(value => ({value}), error => ({error: error.message, cancelled: !!error.cancelled}));
+    const seen = [], both = H.task(async ({show, use}) => { show({phase: "draw"}); return [await use(H.run("good", [1])), await use(H.run("good", [2]))]; });
+    both.subscribe(p => seen.push(p.phase)); assert.deepEqual(await ends(both), {value: [[2], [3]]}); assert.deepEqual(seen, ["draw"], "who comes later sees where it is");
+    assert.deepEqual(await ends(H.task(async () => { throw Error("No design."); })), {error: "No design.", cancelled: false});
+    let aborted = null, late = "nothing", go; const held = new Promise(resolve => go = resolve);
+    const waits = H.task(async ({signal, use}) => { await held; aborted = signal.aborted; try { return await use({get done() { late = "asked"; return Promise.resolve({value: 1}); }}); } catch (e) { late = e.message; throw e; } });
+    waits.cancel(); waits.cancel(); assert.deepEqual(await ends(waits), {error: "Cancelled.", cancelled: true}, "it does not wait for what the page waits for");
+    go(); await new Promise(r => setTimeout(r)); assert.deepEqual([aborted, late], [true, "Cancelled."], "and starts no job afterwards");
+    const slow = H.task(({use}) => use(H.run("slow", [1]))); await new Promise(r => setTimeout(r)); slow.cancel(); assert.equal((await ends(slow)).cancelled, true); quiet("a cancelled task's job");
+    both.cancel(); assert.deepEqual(await ends(both), {value: [[2], [3]]}, "a task that ended stays as it ended");
   }
   { // a run that ended keeps neither its input, nor what listened to it while its handle is still held
     setFlagsFromString("--expose-gc");
@@ -125,5 +179,5 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
   assert.deepEqual((await settled(H.run("good", [1]))).value, [2], "nothing is remembered as broken"); quiet("the end");
   await Promise.all(page.started.map(w => w.ended));
   page.restore(); globalThis.setTimeout = wait;
-  console.log("job host: one worker per job, cancel, replacement, loss and start faults OK on " + page.started.length + " threads");
-})().catch(error => { console.error(error); process.exit(1); });
+  console.log("job host: one worker per job or session, cancel, replacement, loss and start faults OK on " + page.started.length + " threads");
+}, {exit: true});

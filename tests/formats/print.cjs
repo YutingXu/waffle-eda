@@ -310,10 +310,32 @@ function xrefOK(bytes) {
   assert.match(s, /\/Title <feff004e006500740073>/i, "a Nets bookmark group");
   assert.match(s, /\/Title <feff0043006f006d0070006f006e0065006e00740073>/i, "a Components bookmark group for the board");
 }
+// The assembly and drill pages show no poured copper, so none is solved or checked against the clearance rules for them.
+{
+  const kept = globalThis.WafflePolygonPour, F = globalThis.WaffleFabOutputs, checks = []; let asked = 0;
+  globalThis.WaffleFabOutputs = {...F, analyse(p, d, o) { checks.push(o.pourCheck); return F.analyse(p, d, o); }};
+  globalThis.WafflePolygonPour = {...kept, outputCopper: () => { asked++; return {state: "none", regions: [], filled: [], pending: [], imported: null}; }};
+  try { assert.deepEqual(PR.build(project, {date, layerSets: ["assembly-top", "drill"]}).pages.map(p => p.kind), ["schematic", "assembly", "drill"]); }
+  finally { globalThis.WafflePolygonPour = kept; globalThis.WaffleFabOutputs = F; }
+  assert.equal(asked, 0); assert.deepEqual(checks, [false], "one analysis for both pages, without the check of the pours");
+}
 // WafflePDF.export is the headless entry point (MCP export_pdf).
 {
   const bytes = P.export(project, {date, layerSets: ["top"], links: false, bookmarks: false});
   assert(bytes instanceof Uint8Array); const s = xrefOK(bytes);
   assert(!/\/Annots/.test(s) && !/\/Outlines/.test(s));
 }
-console.log("print: ok");
+// A prepared PDF has the same bytes; the browser gets a turn between two pages, and the editor's sheets are its own there.
+require("../support/async-suite.cjs")(async () => {
+  const PR = WafflePrint, S = WaffleSchAppearance, clock = performance.now.bind(performance), set = S.setProject;
+  const o = {date, layerSets: ["top", "bottom"], attachments: false}, mine = PR.build(project, o).bytes();
+  let now = 0, shown = null, turns = 0;
+  globalThis.WaffleSchAppearance = {...S, setProject: p => { shown = p; set(p); }};
+  globalThis.WaffleNavHost = {project: () => project}; performance.now = () => now += 20;
+  let on = true, wrong = 0;
+  (function turn() { if (on) { turns++; if (shown && shown !== project) wrong++; setTimeout(turn, 0); } })();
+  try { assert.deepEqual(await PR.preparePDF(project, o), mine); }
+  finally { on = false; performance.now = clock; globalThis.WaffleSchAppearance = S; delete globalThis.WaffleNavHost; }
+  assert(turns > 3, "turns between the pages: " + turns); assert.equal(wrong, 0, "the editor's project is back at each turn");
+  console.log("print: ok");
+});

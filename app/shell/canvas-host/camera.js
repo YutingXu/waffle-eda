@@ -613,7 +613,7 @@ globalThis.WaffleCamera = (() => {
     };
     command("camera-zoom-selection","Zoom to selected object",keyboard=>{
       const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
-      const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.WaffleCanvasInput?.documentHit(H.doc())?.box;
+      const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):H.toolAt()?.box;
       if(box) globalThis.WaffleCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
     },"shown");
     for(const [id,title,step] of [["left","Rotate view anticlockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){

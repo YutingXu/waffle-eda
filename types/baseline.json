@@ -122,7 +122,6 @@
     "app/proposal.js": "app/kernel/transactions/proposal.js",
     "app/query.js": "app/packages/query/query.js",
     "app/recover.js": "app/shell/project-io-staging/recover.js",
-    "app/release-worker.js": "app/packages/fab-outputs/release-worker.js",
     "app/revision-geometry.js": "app/packages/review/revision-geometry.js",
     "app/revision-panel.js": "app/packages/review/revision-panel.js",
     "app/revision-present.js": "app/packages/review/revision-present.js",
@@ -310,7 +309,6 @@
     "app/packages/query/query.js",
     "app/packages/query/query-view.js",
     "app/shell/project-io-staging/recover.js",
-    "app/packages/fab-outputs/release-worker.js",
     "app/packages/review/revision-geometry.js",
     "app/packages/review/revision-panel.js",
     "app/packages/review/revision-present.js",
@@ -416,9 +414,6 @@
     "app/packages/fab-outputs/ipc2581.js": {
       "TS2322": 1,
       "TS2554": 1
-    },
-    "app/packages/import-export-kicad/kicad-schematic.js": {
-      "TS2365": 2
     },
     "app/packages/import-export-altium/pcb-import.js": {
       "TS2345": 2,

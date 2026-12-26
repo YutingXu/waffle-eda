@@ -1,12 +1,12 @@
 "use strict";
 // Output job sets (app/shell/project-io-staging/output-jobs.js): format and validation, presets with
 // board-house layouts, the headless runner, manifest checksums, DRC/ERC
-// thresholds, ZIP packaging, path safety and the asynchronous runner.
+// thresholds, ZIP packaging, path safety.
 require("../support/utc.cjs");   // job folders carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "sch-objects", "hierarchy", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, Z = WaffleZip, date = new Date(Date.UTC(2026, 10, 18, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const project = () => WaffleParts.example();
@@ -300,8 +300,8 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
 
 // Saved variant choices and per-output overrides must keep the requested assembly.
 async function checkVariantJobs() {
-  for (const m of ["release-worker-modules", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const R = WaffleRelease, V = WaffleVariants, p = project();
+  for (const m of ["release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const R = WaffleRelease, V = WaffleVariants, p = project(), {preview} = require("../support/release-here.cjs");
   const lite = V.create(p, {name:"Lite"}), full = V.create(p, {name:"Full"});
   V.setParts(p, lite.id, V.rows(p).find(r => r.ref === "R1").keys, {fitted:false});
   const pick = variant => ({kind:"pnp", options:{style:"jlc", name:variant.name + ".csv", variant:{id:variant.id}}});
@@ -311,7 +311,7 @@ async function checkVariantJobs() {
     assert.throws(() => J.normalise({name:"Invalid", outputs:[{kind:"pnp", options:{variant:value}}]}), /invalid output variant/);
   const h = {project:() => p, dateOf:() => date, state:{}};
   R.headless("release_run", {job:pinned.name}, h);
-  for (const run of [h.state.release, await R.generate(p, pinned.name, {date})]) {
+  for (const run of [h.state.release, await preview(p, pinned.name, {date})]) {
     const fitted = v => /^"R1",/m.test(text(run.files.find(f => f.name.endsWith("/" + v.name + ".csv")).data));
     assert.equal(fitted(lite), false);
     assert.equal(fitted(full), true);
@@ -324,12 +324,10 @@ async function checkVariantJobs() {
   const csv = run => text(run.files.find(f => f.name.endsWith(".csv")).data);
   assert.match(csv(J.run(p, view.name, {date})), /Variant,Lite/);
   assert.match(csv(J.run(p, base, {date})), /,R1,/);
-  const cache = R.createCache(), preview = cache => R.generate(p, base, {date, variant:null, cache});
-  const original = csv(await preview(cache));
+  const shown = async () => csv(await preview(p, base, {date, variant:null})), original = await shown();
   assert.match(original, /,R1,/);
   V.setActive(p, lite.id);
-  assert.equal(csv(await preview(cache)), original);
-  assert.equal(csv(await preview()), original);
+  assert.equal(await shown(), original);
   V.setActive(p, null);
   for (const job of [base, view.name]) {
     const run = R.releaseSync(p, job, {date, variants:"base"});
@@ -375,7 +373,7 @@ async function checkBOMViews() {
   const hits = await B.queryMatches(WaffleQueryService, collected, query, {enabled:true, revision:1});
   const expected = B.report(p, settings, collected, hits);
   assert.equal(expected.lineCount, 7);
-  for (const run of [R.releaseSync(p, job, {date}), await R.release(p, job, {date})]) {
+  for (const run of [R.releaseSync(p, job, {date}), await require("../support/release-here.cjs").release(p, job, {date})]) {
     assert.equal(run.record.gates.find(g => g.id === "bom").status, "warn");
     assert.equal(run.record.packages[0].bom.length, expected.lineCount);
     assert.match(text(run.files.find(f => f.name.endsWith(".csv")).data), /R1/);
@@ -416,33 +414,33 @@ async function checkBOMViews() {
   assert.equal(B.collect(p, {source:"pcb", variant:variant.id}).parts.find(e => e.ref === "R1").supplierPn, "");
 }
 
-// ---- Asynchronous runner with progress and an asynchronous PDF -----------------
+// ---- The performance record, a PDF that the page draws, and sessions -----------------
 require("../support/async-suite.cjs")(async () => {
   await checkVariantJobs();
   await checkBOMViews();
-  const p = project(), events = [];
+  const p = project();
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});
   const recording = WaffleDiagnostics.startPerformance();
   try {
     assert.deepEqual(J.run(p, one, {date}).files, original.files);
-    const cancelled = await J.runAsync(p, one, {date, settle:false, signal:{aborted:true}});
-    assert.equal(cancelled.report.ok,false);
     assert.throws(()=>J.run(p,"missing synthetic job"),/There is no output job/);
     const rows = WaffleDiagnostics.performanceSnapshot().rows;
-    assert.deepEqual(rows.map(({component,operation,counts})=>[component,operation,counts.completed,counts.cancelled,counts.failed]),
-      [["manufacturing","build",1,1,1]]);
+    assert.deepEqual(rows.map(({component,operation,counts})=>[component,operation,counts.completed,counts.failed]),
+      [["manufacturing","build",1,1]]);
   } finally {recording.stop();}
-  globalThis.WafflePDF = {build: async (proj, o) => ({name: proj.name + ".pdf", data: new Uint8Array([37, 80, 68, 70, 45]), board: o.board})};
+  // Only a page can draw a PDF: a run without one says so, session() makes it there.
+  const drawing = new Uint8Array([37, 80, 68, 70, 45]);
+  globalThis.WafflePDF = {build: async (proj, o) => ({name: proj.name + ".pdf", data: drawing, board: o.board})};
   try {
     const set = {name: "Review", folder: "{job}", outputs: [{kind: "pdf"}, {kind: "assembly"}, {kind: "readme"}]};
     const sync = J.run(p, set, {date}).report.outputs[0];
-    assert.equal(sync.status, "error"); assert.match(sync.message, /runAsync/);
-    const out = await J.runAsync(p, set, {date}, e => events.push(e.phase + ":" + e.kind));
-    assert.deepEqual(events, ["start:pdf", "done:pdf", "start:assembly", "done:assembly", "start:readme", "done:readme"]);
+    assert.equal(sync.status, "error"); assert.match(sync.message, /only the editor/);
+    const page = J.session(p, set, {date}), drawn = await page.generate(page.set.outputs[0]);
+    const out = J.run(p, set, {date, made: o => o.kind === "pdf" ? drawn : undefined});
     assert.equal(out.report.ok, true);
     assert.deepEqual(out.files.map(f => f.name), ["Review/PDF/Sensor interface.pdf", "Review/Assembly/Sensor-interface-Assembly-Top.svg", "Review/README.txt", "Review/SHA256SUMS"]);
-    assert.ok(text(out.files[3].data).includes(J.sha256(new Uint8Array([37, 80, 68, 70, 45])) + "  PDF/Sensor interface.pdf"));
+    assert.ok(text(out.files[3].data).includes(J.sha256(drawing) + "  PDF/Sensor interface.pdf"));
   } finally { delete globalThis.WafflePDF; }
   // Consecutive requests share only the matching panel geometry, even within a variant.
   const panels = project(), board = panels.documents.find(d => d.kind === "pcb");

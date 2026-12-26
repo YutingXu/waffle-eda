@@ -100,7 +100,7 @@ globalThis.WaffleNetTies = (() => {
   // Net-tie parts of a board: [{item, def, groups:[[numbers]], nets:[[net per pad]], tied:[net...]}].
   function parts(doc, defs) {
     const out = [];
-    for (const item of doc?.items || []) {
+    for (const item of globalThis.WafflePackedBoard.ofKind(doc?.items || [], "part")) {
       if (!isTiePart(item, defs)) continue;
       const def = defOf(defs, item), g = groups(def, "pcb"), pads = def.footprint.pads || [];
       const nets = g.map(list => list.map(n => { const p = pads.find(q => String(q.number) === n); return p ? padNet(item, p) : ""; }));

@@ -3,7 +3,7 @@
 // node tests/motion/browser.cjs light|dark live|controlled [capture-directory] [checkout]
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), {pathToFileURL} = require("node:url");
-const {chromium} = require("../support/playwright.cjs");
+const {chromium} = require("../support/playwright.cjs"), {startTrace} = require("../../scripts/ci/interaction_trace.cjs");
 const [theme = "light", mode = "live", directory, root = path.resolve(__dirname, "../..")] = process.argv.slice(2);
 const controlled = mode === "controlled", sample = 1000 / 120;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -98,7 +98,7 @@ async function start() {
     await page.waitForFunction(() => !globalThis.WaffleMotion?.active() && !document.querySelector("#palette[open]"));
     const frames=[], cdp=await page.context().newCDPSession(page);
     const traceFile=process.env.WAFFLE_MOTION_TRACE;
-    if(traceFile)await cdp.send("Tracing.start",{categories:"devtools.timeline,blink.user_timing,toplevel",transferMode:"ReturnAsStream"});
+    const stopTrace=traceFile && await startTrace(cdp,["devtools.timeline","blink.user_timing","toplevel"]);
     let firstPTS=0, capture=false, board, wire, dock;
     const write=(bytes,ms)=>{
       const file=String(frames.length).padStart(5,"0")+".jpg";
@@ -173,14 +173,7 @@ async function start() {
     }
     if(directory&&!controlled)await cdp.send("Page.stopScreencast");capture=false;
     const stats=await page.evaluate(()=>motionMeasure.end());
-    if(traceFile) {
-      const complete=new Promise(resolve=>cdp.once("Tracing.tracingComplete",resolve));
-      await cdp.send("Tracing.end"); const {stream}=await complete;
-      const file=fs.openSync(traceFile,"w");
-      try {
-        while(true) {const chunk=await cdp.send("IO.read",{handle:stream});fs.writeSync(file,chunk.data);if(chunk.eof)break;}
-      } finally {fs.closeSync(file);await cdp.send("IO.close",{handle:stream});}
-    }
+    if(traceFile) {fs.rmSync(traceFile,{force:true});await stopTrace(traceFile);}
     assert.deepEqual(errors,[]);assert.equal(stats.pendingMotion,0,"motion scheduler is idle after all effects");
     if(directory){assert.ok(frames.length>20);fs.writeFileSync(path.join(directory,"frames.json"),JSON.stringify(frames));}
     console.log(JSON.stringify({theme,mode,browser:browser.version(),frames:frames.length,...stats}));

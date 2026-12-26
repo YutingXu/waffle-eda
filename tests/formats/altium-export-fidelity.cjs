@@ -522,9 +522,9 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual(flags(viaSchLib(back))[0], ["1", true, true], "a name shown since it was read is written shown");
   assert.deepEqual(viaSchDoc(WaffleParts.catalogue.find(d => d.id === "std-r")), [0, 0], "a part with no pin text shows none");
   const font = "(effects (font (size 1.27 1.27)))";
-  const kicad = WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+  const kicad = WaffleLibraryImportKiCad.pair([{name: "K.kicad_sym", text: `(kicad_symbol_lib (version 20231120) (generator test)
  (symbol "K" (pin_numbers hide) (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
-  (symbol "K_1_1" (pin input line (at -7.62 0 0) (length 2.54) (name "IN" ${font}) (number "1" ${font})))))`, {file: "K.kicad_sym"}).symbols[0].def;
+  (symbol "K_1_1" (pin input line (at -7.62 0 0) (length 2.54) (name "IN" ${font}) (number "1" ${font})))))`}]).library[0];
   const kBack = viaSchLib(kicad);
   assert.deepEqual(flags(kBack), [["1", true, false]], "a KiCad import keeps its own flags");
   assert.equal(kBack.symbol.shapes.filter(s => s.kind === "text" && !s.schPaint?.pinNameFallback).length, 0, "its drawn name is not written twice");

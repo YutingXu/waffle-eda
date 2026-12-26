@@ -384,11 +384,17 @@ globalThis.WaffleDRCPours = (() => {
   // The stored regions with copper to check. Copper of no net counts: it keeps the rule from every net's
   // copper, but is not measured against other copper of no net (rules.js extract).
   const poured = r => !!r?.count, named = net => net || "(no net)";
+  // How far a region's neighbours are searched, and the cells of the objects and of the copper's edges. The cells go by
+  // the rules that hold for every object: a wide rule for a few objects does not make them coarse for all.
+  function distances(K, CR, planeReach) {
+    const most = rules => Math.max(planeReach, ...rules.map(K.clearanceMax)), usual = most(CR.filter(r => K.allScope(r.scope) && K.allScope(r.scope2)));
+    return {reach: most(CR), cell: Math.max(1, usual * 4), gcell: Math.max(.5, usual * 2)};
+  }
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function settings(K, C, polygons, emit) {
     for (const p of polygons) {
       // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (pair()).
-      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.cutout || p.keepout || p.powerPlane) continue;
+      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.clearanceMode === "minimum" || p.cutout || p.keepout || p.powerPlane) continue;
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
       const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");
@@ -414,7 +420,7 @@ globalThis.WaffleDRCPours = (() => {
     // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
     const plane = planeIds.has(region.polygon) && f.planeHole ? polygons.get(region.polygon) : null;
     const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(r, "poly", f.ck);
-    const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
+    const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, ...Waffle.about({id: region.polygon}, f, hole ? "hole" : ""),
       title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
     const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
     if (v || hole) return v;
@@ -466,14 +472,14 @@ globalThis.WaffleDRCPours = (() => {
     // Measured scopes, invalid gaps and nonstandard bounds also need the ordinary path.
     const zero = !planeReach && !K.needsClearancePairs(CR) &&
       regions.every(r => Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every(Number.isFinite));
-    const reach = zero ? 0 : Math.max(planeReach, ...CR.map(K.clearanceMax));
+    const {reach, cell, gcell} = distances(K, zero ? [] : CR, planeReach);
     const F = zero ? [] : cleared(K, doc, defs);
     // Features by box in a coarse grid, so each region visits its neighbourhood only.
-    const cell = Math.max(1, reach * 4), fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
+    const fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
     const ties = zero ? null : G.WaffleNetTies?.drcTies?.(doc, defs) || null, best = new Map();
     let checked = 0, work = 0;
-    const grid = zero ? null : edgeTable(Math.max(.5, reach * 2)), holes = holeCells(K, CR);
+    const grid = zero ? null : edgeTable(gcell), holes = holeCells(K, CR);
     yield {part: true};
     for (const region of regions) {
       const idx = K.copperIndex(region.layer);
@@ -615,14 +621,14 @@ globalThis.WaffleDRCPours = (() => {
         planeIds.add(p.id);
         if (Number.isFinite(p.clearance)) planeReach = Math.max(planeReach, p.clearance);
       }
-      const reach = Math.max(planeReach, ...CR.map(K.clearanceMax)), cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2);
+      const {reach, cell, gcell} = distances(K, CR, planeReach);
       const keepTies = held && !kinds.has("part") && !S.outside.library;
       const ties = keepTies ? st.read.ties : G.WaffleNetTies?.drcTies?.(doc, defs) || null;
       const rulesSig = held && !S.outside.any && st.read.rules === rules ? st.rulesSig : JSON.stringify(rules);
       // (A polygon's copperBasis, the record of the copper a refill made, which Repour All writes, is no
       // input of the check: the regions it records are compared below.)
       const polySig = keepPolygons && st.read.polygons === board && !st.read.regions.length === !regions.length ? st.polySig :
-        JSON.stringify([...polygons.values()], (k, v) => k === "copperBasis" ? undefined : v);
+        JSON.stringify([...polygons.values()].map(G.WafflePackedBoard.plain), (k, v) => k === "copperBasis" ? undefined : v);
       const changes = env ? S && {ids: S.ids, items: S.items} : o.changes, ids = changes?.ids;
       // The objects, beyond the changed ones, that a Clearance rule may now treat differently. The
       // table is asked on every run, so an answer covers the edits since the run before.

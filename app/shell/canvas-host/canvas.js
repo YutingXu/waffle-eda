@@ -95,7 +95,7 @@ globalThis.WaffleCanvas = (() => {
       const [from,to]=WaffleLayers.copperInterval(item.fromLayer,item.toLayer);
       return from>=0 && active>=from && active<=to;
     }
-    if(item.drill>0 && (item.plated===false || item.drill>=Math.min(item.w,item.h)))return false;
+    if(item.drill>0 && (item.plated===false || WaffleResolvedLand.taken(item,item)))return false;
     return declared===opts.layer || (declared==="Multi" && item.drill>0);
   }
   function filteredFootprint(item,g,opts){
@@ -1608,18 +1608,15 @@ globalThis.WaffleCanvas = (() => {
           textRevisions.set(doc,{project,version:versions?.parameters});
           const changed=[],values=new Map();
           for(const [item,uses] of cache.parameterLabels)for(const [expression,prior] of uses){
-            if(!values.has(expression)){
-              let next=project?.parameters && T?.hasProjectText?.({text:expression}) ? A.projectText(project,expression) : expression;
-              if(globalThis.WaffleNoteFields?.resolveInlineText) next=globalThis.WaffleNoteFields.resolveInlineText(next,project,doc);
-              values.set(expression,next);
-            }
+            if(!values.has(expression))values.set(expression,T.shownText(expression,project,doc));
             if(values.get(expression)!==prior){changed.push(item);break;}
           }
           if(changed.length){
             const before=cache.rev;
             apply(changed,false,true);
             if(connectivity?.doc===doc && connectivity.rev===before)connectivity.rev=cache.rev;
-            if(pourCache?.doc===doc && pourCache.rev===before)pourCache.rev=cache.rev;
+            // A pour clears the ink of text on copper: its verdict stands only over other text.
+            if(pourCache?.doc===doc && pourCache.rev===before && !changed.some(i=>T.inkKey(i,doc,project,defs,layer=>WaffleLayers.index(layer)>=0)))pourCache.rev=cache.rev;
           }
         }
         cache.parameterVersions=versions;
@@ -1629,9 +1626,9 @@ globalThis.WaffleCanvas = (() => {
     function pourState(doc,defs){
       if(globalThis.WafflePourAnim?.active?.(doc))return "source";
       if(!WaffleCopper.regions(doc).length || !globalThis.WafflePCBPours)return "none";
-      const {rev,pourSig}=sync(doc,defs);
+      const {rev,pourSig}=sync(doc,defs),lettering=globalThis.WafflePCBText?.lettering();
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
-      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || !pourCache.engine&&globalThis.WafflePolygonPour){
+      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || !pourCache.engine&&globalThis.WafflePolygonPour){
         // The edit frame paints the changed objects with the retained artwork.
         // Recheck its copper signature when the save releases the projection.
         if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.pourSig&&
@@ -1640,7 +1637,7 @@ globalThis.WaffleCanvas = (() => {
         }
         // The pour engine also flags settings-only polygon changes as stale.
         const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs)?"source":"stale";
-        pourCache={doc,rev,state,pourSig,engine:!!globalThis.WafflePolygonPour};
+        pourCache={doc,rev,lettering,state,pourSig,engine:!!globalThis.WafflePolygonPour};
         if(heldPourDoc===doc)heldPourDoc=null;
       }
       return pourCache.state;

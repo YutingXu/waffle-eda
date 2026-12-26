@@ -29,7 +29,7 @@ if (!isMainThread) {
   vm.runInContext(workerData.source ?? fileText("import-worker.js"),w,{filename:"import-worker.js"});
 } else {
   globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-  for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+  for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars","sch-appearance"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 
   {
     // An export holds its model as one change-journal version, so Waffle.gate builds each view of a symbol once
@@ -57,7 +57,7 @@ if (!isMainThread) {
   }
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {
-    const stats={opened:[],probes:[],fallback:0,sourceFallback:0,exportMessages:[]};
+    const stats={opened:[],probes:[],fallback:0,sourceFallback:0};
     let odbEnabled = true;
     class BrowserWorker {
       constructor(url) {
@@ -73,8 +73,6 @@ if (!isMainThread) {
       }
       postMessage(msg,transfers) {
         if (msg.operation === "detect") stats.probes.push(msg.buffer.byteLength);
-        if (msg.operation === "translate-export" || msg.operation === "close-export-session")
-          stats.exportMessages.push([msg.operation,msg.session,msg.snapshot,!!msg.model]);
         if (msg.model && ["fabrication","ipc2581","odb"].includes(msg.translator))
           for (const field of WaffleRevisionRecord.snapshotData)
             assert(!(field in msg.model),field + " was sent to the worker");
@@ -88,7 +86,7 @@ if (!isMainThread) {
       }
       terminate(){this.thread?.terminate();}
     }
-    const page = vm.createContext({Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars,
+    const page = vm.createContext({Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
       TextDecoder, location:{href:"file:///application/index.html"}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
@@ -98,7 +96,7 @@ if (!isMainThread) {
     vm.runInContext(fileText("import-worker-client.js"),page);
     if (recording) {
       page.performance = performance;
-      for (const file of ["performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
+      for (const file of ["trace.js", "performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
     }
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
@@ -312,15 +310,23 @@ if (!isMainThread) {
       assert.equal(api.mode,"worker");assert.deepEqual(stats.opened,[bundle?"embedded":"static"]);
       await assert.rejects(api.read("bad.PcbDoc",new Uint8Array([0])),/header/);
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
-      const [, imported] = await api.readSet(kiCadFiles);
-      const [board] = imported.documents, defs = new Map(imported.library.map(def => [def.id, def]));
+      const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
+      assert.deepEqual(progress, [0, 1, 2], "progress after each file");
+      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*truncated/);
+      require(appFile("import-link.js"));
+      // The project the read joins signs the source's fill, over its own rules.
+      const joined = ({documents, library}) => {
+        const project = Object.assign(Waffle.project("Joined"), {documents, library});
+        WaffleImportLink.reconcile(project, documents);
+        return WafflePCBPours.matchesSignature(documents[0], new Map(library.map(def => [def.id, def])), project);
+      };
+      const [board] = imported.documents;
       assert.equal(board.pcbDrawing.pours.length, 1);
-      assert.equal(board.sourcePourSignature, WafflePCBPours.signature(board, defs), "the worker preserves KiCad's fill after installing project rules");
+      assert.ok(joined(imported), "the worker preserves KiCad's fill after installing project rules");
       const [, withRules] = await api.readSet([{...kiCadFiles[0],bytes:Buffer.from(JSON.stringify(projectWithMinimum))},kiCadFiles[1],viaRules]);
-      const [constrained] = withRules.documents, ruleDefs = new Map(withRules.library.map(def => [def.id, def]));
+      const [constrained] = withRules.documents;
       assert.deepEqual(constrained.rules.list.filter(rule => rule.diameterMin != null).map(rule => rule.diameterMin), [.7,.15]);
-      assert.equal(constrained.sourcePourSignature, WafflePCBPours.signature(constrained, ruleDefs),
-        "the worker preserves KiCad's fill after linking board and custom via limits");
+      assert.ok(joined(withRules), "the worker preserves KiCad's fill after linking board and custom via limits");
       // The KiCad importer samples Béziers through sch-curves.js, which each worker must carry.
       const [curved] = await api.readSet([{name:"curve.kicad_sch",bytes:Buffer.from(`(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
   (bezier (pts (xy 30 30) (xy 31 28) (xy 33 28) (xy 34 30)) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "33333333-3333-3333-3333-333333333333")))`)}]);
@@ -356,18 +362,8 @@ if (!isMainThread) {
       // Loaded packs stay on the host even for one-off and panel exports.
       const history = {revisionStore:{chunk:"stored"},revisionAssets:{asset:"embedded"},revisionsUnavailable:["missing"]};
       Object.assign(model,history);
-      const start = stats.exportMessages.length, group = api.exportSession();
-      try {
-        assert.deepEqual(await group.export("fabrication",model,opts),expected[0]);
-        assert.deepEqual(await group.export("ipc2581",model,opts),expected[1]);
-        assert.deepEqual(await group.export("ipc2581",structuredClone(model),opts),expected[1]);
-      } finally {group.close();}
-      await assert.rejects(group.export("fabrication",model,opts),/output job has closed/i);
-      assert.deepEqual(stats.exportMessages.slice(start),[
-        ["translate-export",1,1,true],["translate-export",1,1,false],
-        ["translate-export",1,2,true],["close-export-session",1,undefined,false]
-      ]);
-      assert.deepEqual(await api.export("ipc2581",model,opts),expected[1],"closing a job leaves the worker usable");
+      assert.deepEqual(await api.export("fabrication",model,opts),expected[0]);
+      assert.deepEqual(await api.export("ipc2581",model,opts),expected[1]);
       for (const [key,value] of Object.entries(history)) assert.equal(model[key],value);
       const panelProject = structuredClone(model);
       const panel = WafflePanel.create(panelProject,{board:opts.documentId,rows:1,cols:2});
@@ -376,17 +372,7 @@ if (!isMainThread) {
       enableOdb();
       const rows = [["fabrication",{include:["gerber","drill"]}],
         ["fabrication",{include:["pnp"],provenance:[{files:[]}]}],["ipc2581",{}],["odb",{}]];
-      const write = (client,[id,extra]) => client.export(id,panelProject,{...panelOptions,...extra});
-      const freshPanel = await Promise.all(rows.map(r=>write(api,r)));
-      const firstPanelMessage = stats.exportMessages.length, panelJob = api.exportSession();
-      try {
-        for (const [i,r] of rows.entries()) assert.deepEqual(await write(panelJob,r),freshPanel[i]);
-      } finally {panelJob.close();}
-      assert.deepEqual(stats.exportMessages.slice(firstPanelMessage),[
-        ["translate-export",2,1,true],["translate-export",2,1,false],
-        ["translate-export",2,1,false],["translate-export",2,1,false],["close-export-session",2,undefined,false]
-      ],"Flattened and repeat outputs receive one immutable panel snapshot per job");
-      assert.deepEqual(await write(api,rows[0]),freshPanel[0],"The panel snapshot is usable in a new job");
+      for (const [id,extra] of rows) assert.ok((await api.export(id,panelProject,{...panelOptions,...extra})).files.length,id + " of the panel");
       const retainedProject = Waffle.project("Retained drill drawing",[]);
       Object.assign(retainedProject,history);
       const retainedBoard = retainedProject.documents.find(d=>d.kind === "pcb");
@@ -401,26 +387,18 @@ if (!isMainThread) {
         provenance:[{drillDrawings:[{documentId:retainedBoard.id,size:1.27,marks:[mark]}]}]};
       const namedDrill = await api.export("fabrication",retainedProject,{...drillOptions,panelId:null,documentId:retainedBoard.name});
       assert.match(namedDrill.details.files[0].title,/source tool symbols/);
-      const writeDrill = client=>client.export("fabrication",retainedProject,drillOptions);
-      const retainedJob = api.exportSession();
-      try {
-        const oldDrill = await writeDrill(retainedJob);
-        assert.match(oldDrill.details.files[0].title,/source tool symbols/);
-        mark[1] = 1;
-        const newDrill = await writeDrill(retainedJob);
-        assert.notEqual(newDrill.files[0].text,oldDrill.files[0].text,"Changed retained tool symbol changes the drill film");
-        assert.deepEqual(newDrill,await writeDrill(api));
-      } finally {retainedJob.close();}
+      const writeDrill = ()=>api.export("fabrication",retainedProject,drillOptions);
+      const oldDrill = await writeDrill();
+      assert.match(oldDrill.details.files[0].title,/source tool symbols/);
+      mark[1] = 1;
+      assert.notEqual((await writeDrill()).files[0].text,oldDrill.files[0].text,"Changed retained tool symbol changes the drill film");
       // A private variant borrows the authored folder's retained drill tools.
       const folder = {};
       page.WaffleNavHost = {project:()=>retainedProject,folderProject:()=>folder};
       page.WaffleImportReports = {provenance:()=>drillOptions.provenance};
-      const hosted = api.exportSession(retainedProject);
-      try {
-        const output = await hosted.export("fabrication",structuredClone(retainedProject),
-          {...opts,documentId:retainedBoard.id,include:["drillmap"]});
-        assert.match(output.details.files[0].title,/source tool symbols/);
-      } finally {hosted.close();}
+      const {provenance} = await api.exportOptions("fabrication",retainedProject,{documentId:retainedBoard.id});
+      const output = await api.export("fabrication",structuredClone(retainedProject),{...opts,documentId:retainedBoard.id,include:["drillmap"],provenance});
+      assert.match(output.details.files[0].title,/source tool symbols/);
       const extras = Array.from({length: 320}, (_, i) => "|RECORD=DrawingTemplate|INDEX=" + i);
       const many = new TextEncoder().encode(new TextDecoder().decode(view) + "\n" + extras.join("\n"));
       const measured = await api.import([{name: "templates.PcbDoc",bytes: many}], {referencePage: {kind: "Unsupported PCB record",offset:309,limit:1}});

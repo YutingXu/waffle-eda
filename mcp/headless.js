@@ -864,7 +864,7 @@ globalThis.WaffleHeadless = (() => {
     if (a.polygon_ids) for (const id of a.polygon_ids) if (!polygons.some(x => x.id === id)) fail("No polygon has the ID " + id + ".");
     const ids = a.polygon_ids || null;
     const summary = () => M.rows(doc, defs, {project: p}).map(r => ({id: r.id, name: r.name, net: r.net, layer: r.layer, pour_order: r.priority, state: r.state === "poured" ? "current" : r.state,
-      ...(r.reason ? {reason: r.reason} : {}), fill: r.fill, connect_style: r.connectStyle, clearance: r.clearance, remove_dead_copper: r.removeIslands, island_area: r.islandArea,
+      ...(r.reason ? {reason: r.reason} : {}), ...(r.warning ? {warning: r.warning} : {}), fill: r.fill, connect_style: r.connectStyle, clearance: r.clearance, remove_dead_copper: r.removeIslands, island_area: r.islandArea,
       neck_width: r.neckWidth || null, arc_approximation: r.arcApproximation, min_prim_length: r.minWidth, locked: r.locked, shelved: !r.enabled && !r.cutout,
       islands: r.islands, dead_islands: r.dead, area: round(r.area, 4)}));
     let changed = 0;
@@ -898,7 +898,7 @@ globalThis.WaffleHeadless = (() => {
     const r = only ? PP.repourOne(doc, defs, only, {project:p}) : PP.apply(doc, defs, {project:p});
     touched();
     const per = Object.entries(r.stats.polygons || {}).map(([id, s]) => ({id, regions: r.regions.filter(x => x.polygon === id).length, ...Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number").map(([k, v]) => [k, round(v, 1)])),
-      ...(s.failed ? {failed: s.failed} : {})}));
+      ...(s.failed ? {failed: s.failed} : {}), ...(s.warning ? {warning: s.warning} : {})}));
     return {document_id: doc.id, polygons: polygons.length, regions: r.regions.length, dropped_imported: r.droppedImported || 0, ms: Math.round(r.stats.ms), poured: per,
       ...(r.repoured ? {repoured: r.repoured} : {}), ...(action === "restore" ? {restored: only} : {}), ...PP.unfilled(r), pours: summary()};
   }
@@ -2443,7 +2443,8 @@ globalThis.WaffleHeadlessDiagnostics = (() => {
       span = undefined;
       return "{}";
     }
-    return JSON.stringify(diagnostics.performanceSnapshot({shareable: projection !== "exact"}));
+    const exact = projection === "exact"; // what each tool call made happen, as text, only in the exact form
+    return JSON.stringify({...diagnostics.performanceSnapshot({shareable: !exact}), ...(exact && {trace: WaffleTrace.tree()})});
   };
 })();
 

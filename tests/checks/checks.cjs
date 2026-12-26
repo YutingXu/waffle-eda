@@ -29,10 +29,10 @@ test("the registry covers every engine under namespaced ids", () => {
   for (const type of Object.keys(R.types)) assert.ok(WaffleFindings.check("layout." + type), "rule type " + type);
   for (const c of E.CHECKS) assert.ok(WaffleFindings.check("schematic." + c.id), "ERC check " + c.id);
   assert.ok(WaffleFindings.check("schematic.pinMatrix"));
-  for (const c of WaffleDFM.CHECKS) assert.equal(WaffleFindings.check("layout.fab." + c.id)?.origin, "fab", "DFM check " + c.id);
+  for (const c of WaffleDFM.CHECKS) assert.equal(WaffleFindings.check("layout.fab." + c.id)?.source, "dfm", "DFM check " + c.id);
   for (const c of WaffleInsights.checks()) {
     const e = WaffleFindings.check((c.kind === "pcb" ? "layout" : "schematic") + ".hint." + c.id);
-    assert.ok(e, "insight " + c.id); assert.deepEqual([...e.tiers], ["hint"]); assert.equal(e.incremental, c.scope);
+    assert.ok(e, "insight " + c.id); assert.equal(e.source, "insights");
   }
   for (const k of Object.keys(WaffleDRCFixes.EXTRA)) assert.ok(WaffleFindings.check("layout." + k), "extra " + k);
   assert.throws(() => WaffleFindings.provide({id: "x", finding: x => x, checks: [{id: "clearance"}]}), /namespaced/);
@@ -67,6 +67,9 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
         } else if (x.subject?.legendPrimitive) {
           assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id,x.otherId], "legend:" + x.subject.legendPrimitive),
             "physical legend primitives on the same component keep distinct identities");
+        } else if (x.within) {
+          assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id, x.otherId], "in:" + x.within));
+          assert.ok(v.keys.includes(legacy), "a waiver saved for the whole component still matches");
         } else assert.equal(v.key, ["unrouted", "length", "matchedLengths", "delay", "matchedDelays"].includes(x.type) && net ? WaffleFindings.keyOf(v.check, x.ruleName || "", [], "net:" + net) : legacy,
           "the remaining keys use their objects, or the net for net-wide checks");
         assert.ok(!JSON.stringify(v).includes('"raw"'), "the engine's object is not serialised");
@@ -385,6 +388,23 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     // Nothing runs while the documents are unchanged.
     emit("change"); assert.deepEqual(drain(), [], "no work without a change");
 
+    // In the trace a check belongs to the edit that asked for it, and an edit that overtakes it ends it.
+    const tracing = WaffleDiagnostics.startPerformance(), edit = x => WaffleDiagnostics.performance.begin("editor", "edit", x > 9 ? "second" : "first").run(() => {
+      board.items[1].points = [[x, -.25], [x, .25]]; U.touch(project.value); U.sync(project.value); emit("change");
+    });
+    edit(9); timersOut(); edit(9.5); drain(); tracing.stop();
+    const spans = WaffleTrace.spans(), asked = type => spans.filter(s => s.type === "check" && s.name === type).map(s => spans.find(e => e.id === s.parent)?.name + " " + s.outcome);
+    assert.deepEqual(asked("drc"), ["first cancelled", "second completed"], WaffleTrace.tree());
+    assert.ok(spans.filter(s => s.type === "check" && s.outcome === "completed").every(s => s.steps > 0), "the page time of a check is in its steps");
+    // Also when a client plans its own check before the edit's plan has run (a check the edit cancelled does).
+    const again = WaffleDiagnostics.startPerformance(), listening = listeners.get("change");
+    listeners.set("change", listening.filter(fn => !/planEdits\(\)/.test(fn))); // (the edit's own task, without the frame)
+    edit(9); K.scheduler.plan("drc"); listeners.set("change", listening); again.stop();
+    const late = WaffleTrace.spans().find(s => s.type === "check");
+    assert.equal(WaffleTrace.spans().find(s => s.id === late.parent)?.name, "first", WaffleTrace.tree());
+    emit("change"); drain();
+    assert.deepEqual(asked("insights"), ["first cancelled", "second completed"], "also when its delay runs out later");
+
     // A schematic edit re-runs live ERC (sliced), and a newer edit abandons the pass in flight.
     panes.value = [sheet, board]; emit("panes"); drain();
     sheet.items.push({kind: "part", id: "r2", def: "res", ref: "R2", x: 40, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change");
@@ -484,6 +504,11 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     WafflePower.efficient = () => false;
     for (const f of powerFns) f({visible:true, efficient:false});
     panes.value = [sheet, board]; emit("panes"); drain();
+
+    // An edit of one sheet makes no new findings of the others.
+    const kept = K.violations({source: "erc"}).filter(v => v.doc === "loaded" && v.check === "schematic.unconnectedPins");
+    sheet.items[0].x += 200; U.record(project.value, {doc: sheet, items: [sheet.items[0]]}); emit("change"); drain();
+    assert.ok(kept.length && kept.every(v => K.violations({source: "erc"}).includes(v)), "the findings of an unchanged sheet stay the same objects");
 
     // An import swaps the project with a "change" alone, and Compile can finish before the scheduler sees it.
     const imported = A.clone(project.value);

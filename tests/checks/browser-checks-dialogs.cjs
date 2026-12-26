@@ -2,8 +2,8 @@
 // The checks dialogs through the real app (one builder, one language): what each one's actions do to the design and
 // what Enter, Escape and the first focus do.
 //   - Suggested fixes: the rows preview, Enter or a click applies the chosen fix as one edit, Escape applies nothing.
-//   - Waive violation and DRC waivers: Waive stores the note, Cancel nothing; a row's Remove removes that waiver and
-//     keeps the dialog open; Enter on a row removes nothing.
+//   - Waive violation and DRC waivers: Waive stores the note, Cancel nothing; Apply to takes every problem of the rule at
+//     one part; a row's Remove removes that waiver and keeps the dialog open; Enter on a row removes nothing.
 //   - Testpoint manager: Enter in the filter assigns nothing; Auto-assign assigns; Close closes.
 //   - Remove all and Clear all need confirmation on the same board and record one undoable edit.
 //   - Design rule sets: + names a set in place (Escape drops it, Enter creates it); Enter in the filter keeps the dialog.
@@ -164,6 +164,31 @@ async function waiving(browser) {
     await waive.getByRole("button", {name: "Waive", exact: true}).click();
     await waive.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), ["checked with the fab"], "Waive stores the waiver with its note");
+
+    // One rule broken at several pads of a part: Apply to waives this problem, or all of them, as one edit.
+    const ref = await page.evaluate(async () => {
+      const h = WaffleNavHost, doc = h.doc(), defs = h.defs(), pads = p => (Waffle.placedFootprint(defs, p, doc)?.pads || []).slice(0, 2);
+      const part = doc.items.find(i => i.kind === "part" && pads(i).length === 2);
+      h.edit(() => doc.items.push({id: "qa-over", kind: "track", layer: part.layer || "Top", net: "QA OVER", width: .2, points: pads(part).map(q => WafflePCBAppearance.padCenter(q, part))}), "A track over two pads");
+      window.__at = () => WaffleDRCView.violations(doc.id).filter(v => v.type === "clearance" && [v.id, v.otherId].includes("qa-over") && [v.id, v.otherId].includes(part.id));
+      return part.ref;
+    });
+    await page.waitForFunction(() => window.__at().length > 1);
+    const several = await page.evaluate(() => { const list = window.__at(); WaffleDRCWaivers.waiveDialog(WaffleNavHost, list[0], null, WaffleDRCView.violations(WaffleNavHost.doc().id)); return list.length; });
+    await waive.waitFor();
+    assert.ok(await focused(page, waive.getByRole("textbox", {name: "Note"})), "focus still starts on the note");
+    const apply = waive.getByRole("combobox", {name: "Apply to"});
+    const choices = await apply.locator("option").allTextContents(), every = choices.find(c => c.endsWith(" at " + ref));
+    assert.equal(choices[0], "This problem only"); assert.ok(+/\d+/.exec(every)[0] >= several, every);
+    await apply.selectOption({label: every});
+    await waive.getByRole("textbox", {name: "Note"}).fill("on purpose");
+    await waive.getByRole("button", {name: "Waive", exact: true}).click();
+    await waive.waitFor({state: "detached"});
+    assert.equal((await waivers(page)).filter(n => n === "on purpose").length, +/\d+/.exec(every)[0], "each problem has a waiver of its own");
+    await page.waitForFunction(() => !window.__at().length);
+    await page.evaluate(() => { WaffleNavHost.act("undo"); });
+    assert.deepEqual(await waivers(page), ["checked with the fab"], "one undo removes them all");
+    await page.evaluate(() => { WaffleNavHost.act("undo"); });
 
     // DRC waivers: focus starts on the first row's Remove (named for its waiver), as on main; a row's Remove removes that
     // waiver and keeps the dialog open; Remove all, in the footer, removes every one.

@@ -334,7 +334,7 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
   assert.equal(gndDenViols.length, 1, "shared-ground density violation deduplicated across rails in sys.violations");
 }
 {
-  // 8b. Manual per-pin load on regulator ref + derived downstream load must keep exact KCL without multiplying iIn or dropping manual GND return
+  // 8b. A regulator listed as a (per-pin) load of its input rail too is one part: the larger current, not the sum, with exact KCL in the shared return
   const defs = new Map([
     ["src", def("src", [rect(1, 0, 0, 1, 1), rect(2, 0, 20, 1, 1)])],
     ["reg2p", def("reg2p", [rect(1, -0.5, 0, 0.8, 0.8), rect(4, 0.5, 0, 0.8, 0.8), rect(2, 0, 10, 1, 1), rect(3, 0, 20, 1, 1)])],
@@ -348,23 +348,36 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
     {id: "t3", kind: "track", net: "3V3", layer: "Top", width: 0.5, points: [[20, 10], [40, 10]]},
     {id: "tg", kind: "track", net: "GND", layer: "Top", width: 0.5, points: [[0, 20], [20, 20], [40, 20]]}
   ]);
+  for (const [perPin, rows] of [[0.1, [["3V3", 1.65]]], [0.9, [[undefined, 0.15], ["3V3", 1.65]]]]) {
   const sys = P.analyzeSystem(doc, defs, {
     temperature: T,
     nets: [
-      {id: "r5", net: "5V", voltage: 5.0, source: {ref: "J1"}, loads: [{ref: "U2", pins: ["1", "4"], current: 0.1, mode: "per-pin"}], returnNet: "GND"},
+      {id: "r5", net: "5V", voltage: 5.0, source: {ref: "J1"}, loads: [{ref: "U2", pins: ["1", "4"], current: perPin, mode: "per-pin"}], returnNet: "GND"},
       {id: "r3", net: "3V3", voltage: 3.3, source: {ref: "U2"}, loads: [{ref: "U3", current: 2.0}], returnNet: "GND",
         upstream: {net: "5V", ref: "U2", topology: "buck", efficiency: 0.80}}
     ]
   });
   const r5 = sys.rails.find(r => r.setup.net === "5V");
-  const u2Manual = r5.report.loads.find(l => l.ref === "U2" && !l.derivedFrom);
-  const u2Derived = r5.report.loads.find(l => l.ref === "U2" && l.derivedFrom === "3V3");
-  assert.ok(u2Manual && u2Derived, "manual and derived U2 loads kept separate");
-  near(u2Manual.current, 0.2, 1e-4, "manual per-pin U2 current stays 2 * 0.1 = 0.2 A");
-  near(u2Derived.current, 1.65, 1e-4, "derived U2 current stays 1.65 A (not multiplied by pin count)");
-  near(r5.report.current, 1.85, 1e-4, "total 5V current = 0.2 + 1.65 = 1.85 A");
+  const total = Math.max(2 * perPin, 1.65);
+  assert.deepEqual(r5.report.loads.map(l => [l.derivedFrom, +l.current.toFixed(4)]), rows, "what the list has above the 1.65 A worked out is the listed load's own (neither multiplied by the pin count)");
+  assert.deepEqual(r5.report.loads[0].pins, ["1", "4"]);
+  near(r5.report.current, total, 1e-4, "total 5V current at " + perPin + " A a pin");
   const gndSrcIdx = r5.ret.meta.terms.findIndex(t => t.kind === "source");
-  near(r5.ret.terms[gndSrcIdx].i, -1.85, 1e-3, "shared GND KCL includes both manual U2 return (0.2 A) and buck return (1.65 A)");
+  near(r5.ret.terms[gndSrcIdx].i, -total, 1e-3, "and it all returns to the source");
+  assert.ok(r5.report.notes.some(n => /U2 is listed as a load of 5V and feeds 3V3/.test(n)), "the rail says so");
+  }
+}
+{
+  // 8c. A regulator whose output returns on another net than its input: its input current returns on the input's net, beside another rail there
+  const defs = new Map([["p2", def("p2", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1)])], ["iso", def("iso", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1), rect(3, 5, 0, 1, 1), rect(4, 5, 10, 1, 1)])], ["j3", def("j3", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1), rect(3, 0, -10, 1, 1)])]]);
+  const line = (net, ...points) => ({id: "t" + net, kind: "track", net, layer: "Top", width: 0.5, points});
+  const doc = board([part("j1", "J1", "j3", 0, 10, {1: "5V", 2: "GND", 3: "12V"}), part("u1", "U1", "p2", 20, 0, {1: "12V"}), part("u2", "U2", "iso", 20, 10, {1: "5V", 2: "GND", 3: "3V3", 4: "AGND"}), part("u3", "U3", "p2", 40, 10, {1: "3V3", 2: "AGND"}), part("u4", "U4", "p2", 30, 25, {2: "GND", 1: "12V"}),
+    line("5V", [0, 10], [20, 10]), line("3V3", [25, 10], [40, 10]), line("12V", [0, 0], [20, 0], [30, 25]), line("GND", [0, 20], [20, 20], [30, 35]), line("AGND", [25, 20], [40, 20])]);
+  const sys = P.analyzeSystem(doc, defs, {temperature: T, nets: [
+    {net: "5V", voltage: 5, source: {ref: "J1"}, loads: [], returnNet: "GND"}, {net: "12V", voltage: 12, source: {ref: "J1"}, loads: [{ref: "U4", current: 0.1}], returnNet: "GND"},
+    {net: "3V3", voltage: 3.3, source: {ref: "U2"}, loads: [{ref: "U3", current: 2}], returnNet: "AGND", upstream: {net: "5V", ref: "U2", topology: "buck", efficiency: 0.8}}]});
+  const ret = sys.returns.get("GND").res;
+  near(ret.terms[ret.meta.terms.findIndex(t => t.kind === "source")].i, -1.75, 1e-3, "1.65 A into the regulator and 0.1 A of 12V return on GND");
 }
 
 // ---- 9. WaffleSignals integration in discoverSeries: multi-hop, thermal pads, F/JP, disables ---

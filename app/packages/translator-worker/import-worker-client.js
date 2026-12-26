@@ -8,7 +8,6 @@ globalThis.WaffleImport = (() => {
     catch { scriptURL = pageURL; } // Blob workers have opaque URLs and no relative base.
   }
   let connection = null, opening = null, unavailable = false, nextID = 0, jobsInFlight = 0, cancelEpoch = 0;
-  let nextExportSession = 0;
   class WorkerUnavailable extends Error {}
 
   function start(url) {
@@ -30,9 +29,6 @@ globalThis.WaffleImport = (() => {
       }
       const session = {
         cancel() { stop("The import was cancelled."); },
-        notify(payload) {
-          if (!stopped) try {worker.postMessage(payload);} catch { /* already closed */ }
-        },
         send(payload, transfers, options) {
           if (stopped) return Promise.reject(new WorkerUnavailable("Import worker stopped."));
           return new Promise((resolveJob, rejectJob) => {
@@ -40,7 +36,8 @@ globalThis.WaffleImport = (() => {
             const timer = setTimeout(() => stop("Translation took longer than " + Math.round(timeout / 1000) + " s and was stopped."), timeout);
             jobs.set(id, {resolve(value) {clearTimeout(timer); resolveJob(value);}, reject(error) {clearTimeout(timer); rejectJob(error);},
               progress: typeof options.onProgress === "function" ? options.onProgress : null});
-            try { worker.postMessage({id, ...payload}, transfers); }
+            // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
+            try { worker.postMessage({id, negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}, transfers); }
             catch (error) { stop(error?.message || "Could not send the translation to the worker."); }
           });
         }
@@ -167,58 +164,16 @@ globalThis.WaffleImport = (() => {
   }
   const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
-  // Release keeps each authored snapshot and its retained source stable for the
-  // life of a job. Both ends use that lifetime to avoid re-cloning the board.
-  function exportSession(project) {
-    const scope = {id:++nextExportSession, project, nextSnapshot:0, snapshots:new WeakMap(),
-      retained:new WeakMap(), reduced:new Map(), worker:null, closed:false};
-    return {
-      export:(id,model,options)=>translateExport(id,model,options,scope),
-      close() {
-        if (scope.closed) return;
-        scope.closed = true;
-        scope.worker?.notify({operation:"close-export-session",session:scope.id});
-        scope.worker = null;
-        scope.project = null;
-        scope.snapshots = new WeakMap();
-        scope.retained = new WeakMap();
-        scope.reduced.clear();
-      }
-    };
-  }
-  function exportPayload(worker, scope, id, model, options) {
-    const payload = {operation:"translate-export",translator:id,options:workerOptions(options)};
-    if (!scope) return {...payload,model};
-    if (scope.closed) throw Error("The output job has closed.");
-    if (scope.worker !== worker) {
-      scope.worker = worker;
-      scope.snapshots = new WeakMap();
-    }
-    const provenance = exportSource(options.provenance);
-    delete payload.options.provenance;
-    let bySource = scope.snapshots.get(model);
-    if (!bySource) scope.snapshots.set(model,bySource = new Map());
-    let snapshot = bySource.get(provenance);
-    const first = snapshot === undefined;
-    if (first) bySource.set(provenance,snapshot = ++scope.nextSnapshot);
-    return {...payload,session:scope.id,snapshot,...(first && {model,provenance})};
-  }
-  async function translateExport(id, model, options = {}, session) {
-    const job = session && manufacturing.has(id) ? session : null;
-    // A panel can depend on retained records from several boards. Re-read source data
-    // for each request and share the snapshot only when the writer received none.
-    const sourceJob = options.panelId ? null : job;
-    if (session?.closed) throw Error("The output job has closed.");
+  // What a writer needs from the open project besides the model: retained source records, notebook drawings. Only the
+  // page can read them.
+  async function exportOptions(id, model, options) {
     if (id === "odb") {
       if (options.odbEnabled === false || (options.odbEnabled !== true && (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") === false))
         throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
       options = {...options, odbEnabled:true};
     }
     const host = globalThis.WaffleNavHost;
-    // An applied assembly is a private model. Its retained records still
-    // belong to the authored project captured by the manufacturing job.
-    const owner = job?.project ?? model;
-    const folder = host?.project?.() === owner ? host.folderProject?.() : null;
+    const folder = host?.project?.() === model ? host.folderProject?.() : null;
     // The notebook projection and retained source records are both keyed by document ID.
     const ref = options.documentId ?? options.document_id;
     if (ref != null && model.documents) {
@@ -241,40 +196,31 @@ globalThis.WaffleImport = (() => {
     }
     const film = id === "gerber" || id === "fabrication" || id === "odb" || id === "ipc356";
     if (film || ["altium","altium-source-copy","kicad","eagle","easyeda"].includes(id)) {
-      if(folder && host.project()===owner){
-        let retained = sourceJob?.retained.get(folder);
-        if (!retained) {
-          await folder.ensureImportReports?.();
-          options.signal?.throwIfAborted();
-          if(folder!==host.folderProject() || host.project()!==owner)throw Error("The project changed during export.");
-          retained = globalThis.WaffleImportReports?.provenance() || [];
-          sourceJob?.retained.set(folder,retained);
-        }
-        options={...options,provenance:retained};
+      if(folder && host.project()===model){
+        await folder.ensureImportReports?.();
+        options.signal?.throwIfAborted();
+        if(folder!==host.folderProject() || host.project()!==model)throw Error("The project changed during export.");
+        options={...options,provenance:globalThis.WaffleImportReports?.provenance() || []};
       }
       const source = exportSource(options.provenance);
       if (film && source) {
         const sidecars = globalThis.WaffleImportSidecars || await globalThis.WaffleLazy.need("WaffleImportSidecars");
-        const documentId = options.panelId ? null : options.documentId;
-        let byBoard = sourceJob?.reduced.get(source);
-        if (sourceJob && !byBoard) sourceJob.reduced.set(source,byBoard = new Map());
-        let reduced = byBoard?.get(documentId);
-        if (!reduced) {
-          reduced = sidecars.manufacturingProvenance(source,documentId);
-          byBoard?.set(documentId,reduced);
-        }
-        options = {...options,provenance:reduced};
+        options = {...options,provenance:sidecars.manufacturingProvenance(source,options.panelId ? null : options.documentId)};
       } else if(!film && Array.isArray(options.provenance) && globalThis.WaffleImportReports?.withOriginals){
         options={...options,provenance:await WaffleImportReports.withOriginals(options.provenance,options.signal,options.scope==="project"?null:options.documentId)};
       }
     }
-    const snapshot = options.panelId && exportSource(options.provenance) ? null : job;
-    return translatedRequest("export", worker => {
-      // Retained records and the snapshot cache both depend on original object identity.
-      const payload = exportPayload(worker,snapshot,id,model,options);
-      if (payload.model && manufacturing.has(id)) payload.model = WaffleRevisionRecord.withoutSnapshotData(model);
-      return [payload,[]];
-    },options);
+    return options;
+  }
+  // What this browser keeps for its user and an output reads: how names and special strings are written, and the user's own
+  // fab profiles. A worker has no storage, so they go with every export and with a release's design.
+  const TEXT = ["singleNegation", "convertSpecialStrings"];
+  const userSettings = () => ({text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()])), profiles: globalThis.WaffleFabProfiles?.storedText()});
+  async function translateExport(id, model, options = {}) {
+    options = await exportOptions(id, model, options);
+    if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
+    return translatedRequest("export", () => [{operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
+      model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, []], options);
   }
 
   // Source verification and the Altium folder chooser need individual records before a
@@ -442,7 +388,7 @@ globalThis.WaffleImport = (() => {
     if (manifest?.drillPlots?.length) after.sourceDrillPlots = manifest.drillPlots;
     if (manifest?.parameters && !Array.isArray(after.parameters)) after.parameters = {...manifest.parameters, ...(after.parameters || {})}; /* PrjPcb parameters (gerber-parity-2) */
     const links = L.reconcile(after, docs, manifest?.netScope);
-    const appliedVariants = L.applyVariants?.(after, manifest);
+    const appliedVariants = L.applyVariants?.(after, manifest || all.find(x => x.variants));
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     const settled = (L.settleComponentClasses(after, docs) || []).map(({board, note}) => (board.sourceName || board.name) + " — " + note);
     if (own && !after.documents.some(d => d.kind === "pcb")) after.documents.push(L.placeholder("pcb", "Board layout"));
@@ -451,7 +397,7 @@ globalThis.WaffleImport = (() => {
     if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
-  return Object.freeze({detect, import: translateImport, export: translateExport, exportSession, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
+  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
     get mode() {return connection ? "worker" : unavailable ? "unavailable" : "idle";}});
 })();
 

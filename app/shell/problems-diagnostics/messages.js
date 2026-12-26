@@ -1018,7 +1018,7 @@ globalThis.WaffleMessages = (() => {
   // A problem as the board, the sheet, a hover card or the violation inspector holds it: a check-store
   // finding (key), a DRC violation (its own object, or the same rule and objects after a re-check), or an insight.
   const unifiedProblem = v => !!v && typeof v.key === "string" && typeof v.check === "string";
-  const drcKey = v => v?.type ? v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|") : "";
+  const drcKey = v => v?.type ? v.type + "|" + (v.ruleName || "") + "|" + Waffle.aboutKey(v) : "";
   function revealProblem(v, ctx = null, o = {}) {
     if (!v) return false;
     if (unifiedProblem(v)) return reveal(m => m.problem === v || m.problem?.key === v.key, {...o, ctx});

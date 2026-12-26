@@ -514,8 +514,8 @@ globalThis.WaffleStackup = (() => {
   // most of its length still takes it as its own: WaffleSI.nominalRefs). With no outline, any area counts.
   // references(layers, key, copper): [above, below], on each side of copper layer key the first copper
   // layer outward that is a Plane layer or in copper, null for none.
-  const copperFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
-    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  const copperFill = i => (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout) &&
+    globalThis.WafflePackedBoard.pointCount(i) >= 3;
   function referenceCopper(pours, items, isNet, outline) {
     const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
     for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }
@@ -1387,10 +1387,9 @@ globalThis.WaffleStackup = (() => {
       lines.push("(layer " + q(name(l)) + " (type \"copper\") (thickness " + num(l.thickness) + "))");
       if (i === n - 1) return;
       const between = list.slice(list.indexOf(l) + 1, list.indexOf(cu[i + 1])).filter(v => INSULATING.has(v.type));
-      const h = sum(between.map(v => v.thickness)), main = between.find(v => v.type === "Dielectric") || between[0];
-      const dk = sum(between.map(v => v.thickness * (v.dk || CORE.dk))) / h, df = sum(between.map(v => v.thickness * (v.df ?? CORE.df))) / h;
-      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + (main.color ? "(color " + q(main.color) + ") " : "") + "(thickness " + num(h) + ") (material " + q(main.material || "FR4") +
-        ") (epsilon_r " + num(dk) + ") (loss_tangent " + num(df) + "))");
+      const main = between.find(v => v.type === "Dielectric") || between[0];
+      const sheet = v => (v.color ? "(color " + q(v.color) + ") " : "") + "(thickness " + num(v.thickness) + ") (material " + q(v.material || "FR4") + ") (epsilon_r " + num(v.dk || CORE.dk) + ") (loss_tangent " + num(v.df ?? CORE.df) + ")";
+      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + between.map(sheet).join(" addsublayer ") + ")");
     });
     if (bottom.mask) lines.push(bottom.mask);
     if (bottom.silk) lines.push(bottom.silk);

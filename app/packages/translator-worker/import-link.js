@@ -52,27 +52,36 @@ globalThis.WaffleImportLink=(()=>{
     const docs=project.documents.filter(d=>incoming.has(d.id));
     // @ts-ignore: CommonJS (tests, tools); the browser loads it first (lazy.js)
     if(!globalThis.WaffleProjectRules&&typeof require==="function"&&(netScope||docs.some(d=>d.rules!=null)))require("../drc/rules.js");
-    const P=globalThis.WaffleProjectRules,PS=globalThis.WafflePCBPours,libDefs=new Map(project.library.map(d=>[d.id,d]));
-    // A board's imported pour artwork is signed over the rules it reads (pcb-pours.js): signed as imported, it is
-    // signed again once those rules are the project's.
-    const signed=PS?docs.filter(d=>d.kind==="pcb"&&PS.matchesSignature(d,libDefs)):[];
-    if(P){
-      P.absorb(project,docs);
-      if(netScope) {
-        // Retain both the source declaration and the imported electrical behavior.
-        // A later manual edit must not reinterpret a source project under Automatic.
-        for(const d of docs)d.netScope=netScope;
-        P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
-      }
-    }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
-    globalThis.WaffleSignals?.attach(project);
-    for(const d of signed)PS.storeSignature(d,libDefs);
-    // Imported sheet symbols name their child by file; link them to the imported sheets.
-    const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
+    const P=globalThis.WaffleProjectRules,PS=globalThis.WafflePCBPours;
+    function adoptRules(){
+      if(P){
+        P.absorb(project,docs);
+        if(netScope) {
+          // Retain both the source declaration and the imported electrical behavior.
+          // A later manual edit must not reinterpret a source project under Automatic.
+          for(const d of docs)d.netScope=netScope;
+          P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
+        }
+      }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
+      globalThis.WaffleSignals?.attach(project);
+    }
+    // A board's imported pour artwork is signed over the rules it reads, and these are now the project's.
+    if(PS)PS.keepSigned(docs,project.library,adoptRules);else adoptRules();
+    // Imported sheet symbols name their child by file; link them to the first sheet of that name. Between two sheets
+    // of a KiCad import the reader has already decided, by folder (import-kicad.js linkSheets), and a KiCad sheet
+    // joins another import only by a name that one sheet has, one of this import before others.
+    const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase(),kicad=d=>/\.kicad_sch$/i.test(d.sourceName||""),twice=new Set();
     for(const doc of project.documents)if(doc.kind==="schematic")for(const s of doc.items)
-      if(s.kind==="sheetsymbol"&&!s.sheet&&s.file){const child=project.documents.find(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file));if(child)s.sheet=child.id;}
+      if(s.kind==="sheetsymbol"&&!s.sheet&&s.file){
+        const named=project.documents.filter(d=>d.kind==="schematic"&&d.id!==doc.id&&base(d.sourceName)===base(s.file)&&!(incoming.has(doc.id)&&incoming.has(d.id)&&kicad(doc)&&kicad(d)));
+        const fresh=named.filter(d=>incoming.has(d.id)),found=!kicad(doc)?named:fresh.length?fresh:named;
+        if(!found.length||kicad(doc)&&found.length>1)continue;
+        s.sheet=found[0].id;
+        if(found.length>1)twice.add(found[0].sourceName);
+      }
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
+    for(const name of twice)warn("Several sheets have the file name of a child sheet; its sheet symbols open the first",name);
     for(const doc of project.documents){
       const altium=doc.kind==="pcb"?/\.pcbdoc$/i.test(doc.sourceName||""):/\.schdoc$/i.test(doc.sourceName||"");
       for(const item of doc.items){
@@ -158,6 +167,7 @@ globalThis.WaffleImportLink=(()=>{
     if(!globalThis.WaffleAltiumIds&&typeof require==="function")require("../../shared/parsers/altium-ids.js");
     const Ids=globalThis.WaffleAltiumIds,defs=new Map((project.library||[]).map(d=>[d.id,d]));
     const bySourceId=new Map(),byRef=new Map(),itemsByKey=new Map();
+    const refer=(ref,rec)=>{if(!ref)return;if(!byRef.has(ref))byRef.set(ref,[]);byRef.get(ref).push(rec);};
     for(const doc of project.documents||[]){
       for(const item of doc.items||[]){
         if(item.kind!=="part")continue;
@@ -170,11 +180,13 @@ globalThis.WaffleImportLink=(()=>{
           if(!bySourceId.has(item.altiumSourceId))bySourceId.set(item.altiumSourceId,[]);
           bySourceId.get(item.altiumSourceId).push(rec);
         }
-        if(refKey){
-          if(!byRef.has(refKey))byRef.set(refKey,[]);
-          byRef.get(refKey).push(rec);
-        }
+        // A part with a reference for each placement of its sheet (instanceRefs) is named by those.
+        if(!item.instanceRefs)refer(refKey,rec);
       }
+    }
+    for(const inst of globalThis.WaffleHierarchy?.instances(project).instances||[])for(const item of inst.doc.items)if(item.instanceRefs){
+      const refKey=key(item.instanceRefs[inst.id]??item.instanceRefs[inst.symbol?.id]),k=(item.link||item.id)+"@"+inst.id;
+      if(k.length<=VARIANT_LIMIT.key)refer(refKey,{item,doc:inst.doc,key:k,refKey});
     }
     const matchKeys=(uniqueId,designator)=>{
       const refKey=key(designator);

@@ -1469,7 +1469,7 @@ globalThis.WaffleAutorouter = (() => {
   // fn({shape, layers:"all"|[names]|{from,to}, net, kind, id, item, parent, pad})
   // Kind "hole" is a drill: of no net when unplated, of its pad's net where the barrel has no land on some layer.
   function eachCopper(doc, defs, fn) {
-    const At = A(), {padLayer}=WaffleLayers, {padPlanes,padHole}=globalThis.WafflePCBAppearance;
+    const At = A(), {padLayer}=WaffleLayers, {padPlanes,padHole,padPlated}=globalThis.WafflePCBAppearance;
     let cuCache = null;
     const copper = () => cuCache ??= globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
     const isCopper = k => copperIndex(k) >= 0;
@@ -1480,7 +1480,7 @@ globalThis.WaffleAutorouter = (() => {
     }
     function emitVia(i, parent, net, id, slot) {
       const VS = globalThis.WaffleViaStack;
-      if (VS && (i.backdrill || i.stackMode && i.stackMode !== "simple")) {
+      if (VS && (i.backdrill || i.stackMode && i.stackMode !== "simple" || WaffleResolvedLand.mayBeBare(i))) {
         const c = parent ? At.world([i.x, i.y], parent) : [i.x, i.y];
         const cu = copper();
         for (const key of cu) {
@@ -1488,6 +1488,8 @@ globalThis.WaffleAutorouter = (() => {
           const shape = p.diameter > 0 && padShape({...i, w: p.diameter, h: p.diameter, shape: p.shape}, parent);
           if (shape) fn({shape, layers: [key], net, kind: "via", id, item: i, ...(parent && {parent, slot})});
         }
+        const walls = WaffleResolvedLand.bareLayers(i, parent, copper, doc);
+        if (walls.length) fn({shape: {k: 0, c, r: i.drill / 2}, layers: walls, net, kind: "hole", id, item: i, ...(parent && {parent, slot})});
         if (i.backdrill) {
           for (const op of VS.drillSpans(i, cu)) {
             if (op.role !== "backdrill" || !(op.drill > 0)) continue;
@@ -1498,19 +1500,19 @@ globalThis.WaffleAutorouter = (() => {
         }
         return;
       }
-      if (parent) fn({shape: padShape({...i, w: i.w ?? i.diameter, h: i.h ?? i.diameter, shape: "round"}, parent), layers: viaLayers(i), net, kind: "via", id, item: i, parent, slot});
-      else fn({shape: {k: 0, c: [i.x, i.y], r: i.diameter / 2}, layers: viaLayers(i), net, kind: "via", id, item: i});
+      if (parent) {
+        const shape = padShape({...i, w: i.w ?? i.diameter, h: i.h ?? i.diameter, shape: "round"}, parent);
+        if (shape) fn({shape, layers: viaLayers(i), net, kind: "via", id, item: i, parent, slot});
+      } else fn({shape: {k: 0, c: [i.x, i.y], r: i.diameter / 2}, layers: viaLayers(i), net, kind: "via", id, item: i});
     }
     function pad(p, parent, slot) {
       const layer = padLayer(parent, p), id = parent?.id || p.id;
       const net = parent && Object.hasOwn(parent.pinNets || {}, p.number) ? parent.pinNets[p.number] : p.net || "";
-      const w = p.w ?? p.diameter, h = p.h ?? p.diameter;
-      if (!(w > 0 && h > 0)) return;
-      const plated = p.plated !== false && !(p.drill >= Math.min(w, h) - 1e-9) && !/^mechanical/i.test(layer);
+      if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
+      const plated = padPlated(p, parent) && !/^mechanical/i.test(layer);
       const hole = padHole(p, parent);
       const bore = net => fn({shape: hole.from === hole.to ? {k: 0, c: hole.from, r: hole.r} : {k: 1, c: [...hole.from, ...hole.to], r: hole.r}, layers: "all", net, kind: "hole", id, item: p, parent, slot});
       if (hole && !plated) { bore(""); return; }
-      if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
       if(layer!=="Multi"&&!isCopper(layer))return;
       for(const key of padPlanes(p,layer,copper)){
         const shape=padShape(p,parent,key), plane=key??layer;
@@ -1668,7 +1670,7 @@ globalThis.WaffleAutorouter = (() => {
         rec.blockTrack = At.keepoutBlocks(o.item,"track"); rec.blockVia = At.keepoutBlocks(o.item,"via");
       }
       obstacles.push(rec);
-      // (A hole is only kept clear of: a track that meets a barrel without a land there is not joined to it.)
+      // (A hole is only kept clear of: no connection is routed to a barrel on a layer where it has no land.)
       if (o.kind === "hole") return;
       if (!byId.has(o.id)) byId.set(o.id, []);
       byId.get(o.id).push({index: obstacles.length - 1, kind: o.kind, pad: !!o.pad, shape: o.shape, net: o.net, label: o.parent ? o.parent.ref + "." + (o.item.number ?? "?") : o.kind === "pad" ? "Pad " + (o.item.number || "") : o.kind});

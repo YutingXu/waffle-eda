@@ -55,7 +55,7 @@ class ModuleTable(dict):
 MODULES = ModuleTable({
     "headless": (HERE / "headless.js", (), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
-    "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
+    "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures", "trace"),
     "motion": _app("shell/workbench/editor-motion"),
     "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store", "layers"), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
@@ -128,12 +128,12 @@ MODULES = ModuleTable({
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves", "layers"),
     "geometry": _app("shared/geometry-graphics/geometry"),
-    "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves"),
+    "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves", "net-ties"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary"),
     "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
     "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
-    "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "pcb-appearance", "spatial"),
+    "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "land-contours", "pcb-appearance", "spatial"),
     "component-classes": _app("packages/pcb-editing/component-classes", "model"),
     # Net-name intent (app/packages/insights/net-intent.js): the one pair recogniser and rail/ground classifier.
     "net-intent": _app("packages/insights/net-intent"),
@@ -167,7 +167,8 @@ MODULES = ModuleTable({
     "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
-    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex"),
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
+                        "sch-appearance", "fab-profiles"),  # how text is written (pcb-text.js), and a fab profile's placement settings
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
     "part-choices": _app("packages/bom/part-choices", "model"),
@@ -187,11 +188,12 @@ MODULES = ModuleTable({
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
-    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-text", "sch-appearance", "pcb-pours", "board-shape", "stackup", "rigid-flex", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
-    "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "flex-transfer", "rigid-flex", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
-                        "pcb-text", "designator-place", "board-shape", "zip", "variants", "sexpr"),
-    "kicad-library-export": _app("packages/import-export-kicad/kicad-library-export", "kicad-records", "model", "pcb-appearance", "sch-curves", "board-shape", "zip", "sexpr"),
+    "kicad-footprint": _app("packages/import-export-kicad/kicad-footprint", "kicad-records", "model", "net-ties", "pcb-appearance", "pcb-text", "pcb-draw", "board-shape", "mask-openings"),
+    "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "kicad-footprint", "model", "stackup", "flex-transfer", "rigid-flex", "viastack", "mask-openings", "pcb-draw", "design-query-parser", "rules", "pcb-pours", "polygon-pour", "pcb-appearance",
+                        "pcb-text", "designator-place", "board-shape", "zip", "sexpr"),
+    "kicad-library-export": _app("packages/import-export-kicad/kicad-library-export", "kicad-records", "kicad-footprint", "model", "pcb-appearance", "sch-appearance", "sch-curves", "board-shape", "zip", "sexpr"),
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
     "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
@@ -206,7 +208,7 @@ MODULES = ModuleTable({
     "region-limits": _app("packages/pcb-routing/region-limits", "geometry", "land-contours", "stackup", "rules", "rigid-flex", optional=True),
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
-    "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "sch-objects"),
+    "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "kicad-library-export", "sch-objects"),
     "spatial": _app("kernel/model/spatial", "geometry"),
     "sch-appearance": _app("packages/schematic-authoring/sch-appearance", "model"),
     "sch-curves": _app("packages/schematic-authoring/sch-curves", "model"),
@@ -217,7 +219,7 @@ MODULES = ModuleTable({
     "vectorize": _app("shared/geometry-graphics/vectorize", "geometry"),
     "pcb-text-rich": _app("packages/pcb-editing/pcb-text-rich", "vectorize"),
     "stroke-font": _app("shared/geometry-graphics/stroke-font"),
-    "pcb-text": _app("packages/pcb-editing/pcb-text", "pcb-appearance", "stroke-font", "pcb-text-rich"),
+    "pcb-text": _app("packages/pcb-editing/pcb-text", "pcb-appearance", "packed-board", "stroke-font", "pcb-text-rich"),
     "designator-place": _app("packages/pcb-placement/designator-place", "model", "pcb-text"),
     "path-record": _app("shared/geometry-graphics/path-record"),
     "pdf": _app("shared/pdf-fonts/pdf", "geometry", "path-record"),
@@ -270,7 +272,7 @@ MODULES = ModuleTable({
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
     "messages": _app("shell/problems-diagnostics/messages"),
     "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records", "sch-curves"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records", "sch-curves", "land-contours"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
@@ -302,7 +304,7 @@ MODULES = ModuleTable({
     "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
-    "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
+    "import-formats": (None, ("sexpr", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
     "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "board-edit", "step-export", "stackup", optional=True),
@@ -364,7 +366,10 @@ MODULES = ModuleTable({
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
-    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
+    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
+    # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step",
+                         "sch-harness", "calculations", "library-store", "router", optional=True),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
@@ -530,6 +535,14 @@ _TERMINATE = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p)
 
 
 def _peak_rss():
+    """This process's peak resident bytes. Linux hands ru_maxrss on through fork and exec, so a child of a large
+    process would start at its parent's peak; VmHWM belongs to the program that runs now."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/status", encoding="ascii", errors="replace") as status:
+                return next(int(line.split()[1]) << 10 for line in status if line.startswith("VmHWM:"))
+        except (OSError, StopIteration):
+            pass
     import resource
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 
@@ -711,8 +724,8 @@ class JavaScriptCore:
     def function(self, name):
         if name not in self.functions:
             # Globals root the function and what it returned or threw last. JavaScriptCore may collect between two API
-            # calls, and a value that only Python holds is on no stack it scans.
-            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => { try { return globalThis.__waffleReturned = call(...args); } catch (error) { throw globalThis.__waffleReturned = error; } })(globalThis.%s)" % (name, name))
+            # calls, and a value that only Python holds is on no stack it scans. An error is its message, as in the other engines.
+            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => { try { return globalThis.__waffleReturned = call(...args); } catch (error) { throw globalThis.__waffleReturned = error?.message || error; } })(globalThis.%s)" % (name, name))
         return self.functions[name]
 
     def run(self, payloads, entry="WaffleBoardReport", timeout=None, memory=None):
@@ -1477,9 +1490,7 @@ GUARD_EXIT = 3               # A child's exit status when _memory_guard stopped 
 
 def _memory_guard(limit, task="script", hint=""):
     """Stop this process once its peak resident memory passes `limit` bytes."""
-    import resource
     import threading
-    scale = 1 if sys.platform == "darwin" else 1024
     error = "The %s used more than %d MB of memory and was stopped." % (task, limit >> 20) + hint
     result = {"log": [], "error": error, "result": None} if task == "script" else {"error": error}
     message = json.dumps(result).encode("ascii") + b"\n"
@@ -1487,7 +1498,7 @@ def _memory_guard(limit, task="script", hint=""):
     def watch():
         while True:
             time.sleep(0.05)
-            if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
+            if _peak_rss() > limit:
                 os.write(1, message)
                 os._exit(GUARD_EXIT)
     threading.Thread(target=watch, daemon=True).start()

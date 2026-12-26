@@ -228,6 +228,7 @@ class MCPTests(Client, unittest.TestCase):
         original = authored_files(self.path.parent)
         project = read_design(self.path)
         pcb = next(doc["id"] for doc in project["documents"] if doc["kind"] == "pcb")
+        names = {project["name"], "VDD", "VOUT", *(doc["name"] for doc in project["documents"]), *(doc["id"] for doc in project["documents"])}
         method = "waffle/diagnostics/performance"
         self.assertEqual(self.request(method, {"action": "start"})["error"]["code"], -32002)
         init = self.request("initialize", {"protocolVersion": "2025-06-18"})["result"]
@@ -251,6 +252,7 @@ class MCPTests(Client, unittest.TestCase):
         command = "butter.motion.policy"
         self.assertEqual(self.tool("run_command", {"command": command, "args": {"requested": "full", "osReduced": True}})
                          ["untrusted_design_text"]["level"], "reduced")
+        self.tool("pdn_analyze", {"net": "VDD"}, timeout=30)
         self.assertIn("read-only", self.tool("propose_component_edits", {"changes": []}, error=True))
         snapshot = capture("snapshot")
         self.assertEqual(snapshot["version"], 1)
@@ -263,11 +265,13 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(by_key["automation", "command"]["counts"]["completed"], "1-to-4")
         self.assertEqual(by_key["drc", "check"]["counts"]["completed"], "1-to-4")
         exact = capture("snapshot", projection="exact")
-        self.assertEqual(set(exact), set(snapshot))
+        self.assertEqual(set(exact), {*snapshot, "trace"})
+        self.assertRegex(exact["trace"], r"(?m)^request \(automation\) x4, completed, \d+ ms$")
+        self.assertRegex(exact["trace"], r"(?m)^job pdn\.rail \(pdn, now\), done, \d+ ms\n  request pdn\.solve ")
         self.assertEqual(exact["version"], snapshot["version"])
         exact_rows = {(row["component"], row["operation"]): row for row in exact["rows"]}
         self.assertEqual(exact_rows.keys(), by_key.keys())
-        self.assertEqual(exact_rows["automation", "request"]["counts"]["completed"], 3)
+        self.assertEqual(exact_rows["automation", "request"]["counts"]["completed"], 4)
         self.assertEqual(exact_rows["automation", "request"]["counts"]["failed"], 1)
         self.assertEqual(exact_rows["automation", "command"]["counts"]["completed"], 1)
         self.assertEqual(exact_rows["drc", "check"]["counts"]["completed"], 1)
@@ -275,7 +279,7 @@ class MCPTests(Client, unittest.TestCase):
         self.assertIsInstance(exact_rows["automation", "request"]["runP95"], (int, float))
         for projection in (snapshot, exact):
             encoded = json.dumps(projection)
-            for value in (secret, "list_items", "run_drc", command, project["id"], pcb, str(self.path), revision(self.path)):
+            for value in (*names, secret, "list_items", "run_drc", command, project["id"], pcb, str(self.path), revision(self.path)):
                 self.assertNotIn(value, encoded)
         stopped = capture("stop", projection="exact")
         self.assertEqual(stopped, {**exact, "recording": False})
@@ -1205,6 +1209,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertTrue(waived["waived"]); self.assertTrue(waived["proposal_file"])
         self.assertEqual(revision(self.path), self.digest)
         self.assertIn("No problem with key", self.tool("waive", {"violation_key": "layout.clearance:0"}, error=True))
+        # Several at once: a waiver each, or none when one key names no problem.
+        keys = [v["key"] for v in everything["items"] if v["objects"] and v["severity"] != "hint"][:2]
+        several = self.tool("waive", {"violation_keys": keys, "note": "reviewed together"})
+        self.assertEqual([w["key"] for w in several["waivers"]], keys)
+        self.assertEqual(len({w["waiver"]["id"] for w in several["waivers"]}), 2)
+        self.assertIn("No problem with key", self.tool("waive", {"violation_keys": [keys[0], "layout.clearance:0"]}, error=True))
         listed = self.tool("waivers")
         self.assertEqual((listed["total"], listed["stale"]), (0, 0), "the saved file has no waivers yet")
 
@@ -1372,6 +1382,26 @@ class HeadlessToolTests(HeadlessFixture):
                 write(tool, args)
                 self.assertEqual(regions(name), 1)
                 self.assertEqual(copper(), ids[1:])
+
+    def test_pour_clears_the_ink_of_copper_text_and_joins_a_pads_own_tab(self):
+        def pour(n, net, y, height):
+            return {"id": n, "kind": "polygon", "layer": "Top", "net": net, "clearance": .3, "connectStyle": "direct", "removeDeadCopper": False, "pourIndex": 0,
+                    "points": [[2, y], [18, y], [18, y + height], [2, y + height]]}
+
+        chip = {"id": "chip", "name": "Chip", "parameters": {}, "footprint": {
+            "name": "Chip", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 1, "shape": "rect", "layer": "Top"}],
+            "shapes": [{"kind": "path", "layer": "Top", "width": .4, "points": [[0, -6], [0, 6]]}]}}
+        # The text runs across the first pour, further than its length times a letter's usual width: it parts the copper.
+        # The tab runs across the second, from its pad, and does not.
+        board = {"id": self.pcb, "kind": "pcb", "name": "Text", "grid": .25, "notes": [], "outline": [[0, 0], [50, 0], [50, 40], [0, 40]], "items": [
+            pour("texts", "GND", 2, 10), {"id": "label", "kind": "label", "layer": "Top", "x": 1.5, "y": 8, "angle": 0, "size": 2, "text": "W" * 12},
+            pour("tabs", "A", 20, 10), {"id": "part", "kind": "part", "def": "chip", "ref": "E1", "value": "", "x": 10, "y": 25, "angle": 0, "layer": "Top", "pinNets": {"1": "A"}}]}
+        write_design(self.path, {"format": "atrium", "version": 1, "name": "Text", "library": [chip], "documents": [board], "rules": rules_book(.15)})
+        self.start("--allow-write")
+        self.tool("pour_polygons", {"mode": "write", "source_sha256": revision(self.path)})
+        saved = next(d for d in read_design(self.path)["documents"] if d["kind"] == "pcb")
+        names = {i["id"]: i.get("net") for i in saved["items"] if i["kind"] == "polygon"}
+        self.assertEqual(sorted(names[r["polygon"]] for r in saved["pcbDrawing"]["pours"]), ["A", "GND", "GND"])
 
     def test_fabrication_nc_origin_and_atomic_range_check(self):
         board = next(d for d in self.design["documents"] if d["id"] == self.pcb)
@@ -3331,8 +3361,8 @@ class HeadlessToolTests(HeadlessFixture):
         board = next(d for d in saved["documents"] if d["kind"] == "pcb")
         self.assertEqual(next(d for d in kicad["documents"] if d["kind"] == "pcb")["pours"], 1)
         self.assertNotIn("rules", board)
-        ground_scope = {"languageVersion": 1, "source": 'object where net.name = "GND"'}
-        self.assertTrue(any(r["type"] == "width" and r["scope"] == ground_scope and r["min"] == 0.5
+        power_scope = {"languageVersion": 1, "source": 'object in class "Power"'}
+        self.assertTrue(any(r["type"] == "width" and r["scope"] == power_scope and (r["min"], r["preferred"]) == (0.15, 0.5)
                             for r in saved["rules"]["list"]))
         provenance, = retained_provenance(Path(kicad["path"]))
         document_by_source = {row["values"]["sourceName"]: row["id"] for row in provenance["fields"]

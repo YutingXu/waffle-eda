@@ -2,6 +2,7 @@
 // One live hierarchy per editor generation; restores worker results to live document references.
 globalThis.WaffleLiveSchematic = (() => {
   const G = globalThis, states = new WeakMap(), bound = new WeakSet(); // bound: the hosts listened to
+  let passes = 0;
   const cancelled = () => Object.assign(Error("The schematic request was superseded."), {name: "AbortError"});
   const epoch = () => G.WaffleUndoStore.reconciledVersion(), {designMark, sameDesign} = G.WaffleProjectSession;
   const visible = () => G.WafflePower?.visible?.() !== false;
@@ -59,33 +60,25 @@ globalThis.WaffleLiveSchematic = (() => {
     });
   }
 
-  function receive(host, state, wire) {
-    state.job = wire.then(v => restore(host, state, v)).then(hierarchy => {
-      if (!current(host, state)) throw cancelled();
-      return state.result = {hierarchy};
-    }).catch(e => { state.job = null; throw e; });
-  }
-
+  // The compiled project, for a click that needs it (cross-probe, Navigator, Nets): sent when first asked for, not with each check.
   function request(host, {signal} = {}) {
     if (signal?.aborted) return Promise.reject(cancelled());
     const state = stateOf(host);
-    if (!state.job) receive(host, state, G.WaffleDesignWorker.run(host, "schematic-live", {}, {signal: state.controller.signal, isCurrent: () => current(host, state)}).then(d => d.hierarchy));
+    state.job ??= G.WaffleDesignWorker.run(host, "schematic-live", {}, {signal: state.controller.signal, isCurrent: () => current(host, state)})
+      .then(d => restore(host, state, d.hierarchy)).then(hierarchy => {
+        if (!current(host, state)) throw cancelled();
+        return state.result = {hierarchy};
+      }).catch(e => { state.job = null; throw e; });
     return waitFor(state.job, signal);
   }
 
-  async function check(host, {signal, calculationSnapshot} = {}) {
+  // from: the result of an earlier check that the caller still holds, so that only the findings that differ are sent.
+  async function check(host, {signal, calculationSnapshot, from} = {}) {
     if (signal?.aborted) throw cancelled();
-    const state = stateOf(host), args = {check: true, hierarchy: !state.job, calculationSnapshot}, isCurrent = () => current(host, state);
-    let job;
-    if (args.hierarchy) {
-      receive(host, state, new Promise((resolve, reject) => {
-        job = G.WaffleDesignWorker.run(host, "schematic-live", args, {signal: state.controller.signal, isCurrent, onProgress: d => resolve(d.hierarchy)});
-        job.then(d => resolve(d.hierarchy), reject);
-      }));
-    } else job = G.WaffleDesignWorker.run(host, "schematic-live", args, {signal, isCurrent});
-    const [base, data] = await waitFor(Promise.all([state.job, job]), signal);
+    const state = stateOf(host), pass = ++passes, isCurrent = () => current(host, state);
+    const {result} = await G.WaffleDesignWorker.run(host, "schematic-live", {check: true, calculationSnapshot, pass, from: from?.pass}, {signal, isCurrent});
     if (signal?.aborted || !isCurrent()) throw cancelled();
-    return G.WaffleSchematicWire.restoreERC(state.project, data.result, base.hierarchy);
+    return {...G.WaffleSchematicWire.restoreERC(state.project, result, from?.messages), pass};
   }
 
   function peek(host) {

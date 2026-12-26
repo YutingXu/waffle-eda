@@ -1530,6 +1530,7 @@ globalThis.WaffleUndoStore = (() => {
     // a reader that depends on some of them alone compares these (documentKeyVersions).
     if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1;
   }
+  const HISTORY = new Set(["revision", "revisions", "releases"]);
   function journal(r, dir) {
     // Browsing metadata remains in the undo/save log. It changes neither placed
     // geometry nor terminal mappings, even when the first family is added or the last is removed.
@@ -1540,6 +1541,11 @@ globalThis.WaffleUndoStore = (() => {
     if (r.t !== "r" && !r.node.doc && (r.node.path === "parameters" ||
         r.t === "k" && r.node.path === "" && r.key === "parameters")) {
       outer++;parameterVersion++;return;
+    }
+    // The revision record and the history of releases are no part of the design either: texts can show the record, as
+    // they show a parameter. A release must not make every sheet and board be worked out again.
+    if (r.t !== "r" && !r.node.doc && HISTORY.has(r.node.path === "" ? r.t === "k" ? r.key : "" : r.node.path.split(".")[0])) {
+      outer++; parameterVersion++; return;
     }
     // The display units say how lengths are shown, and change no object, definition or rule: a change of
     // the project (the editor puts them back after every undo that would change them), not a gap.
@@ -1618,10 +1624,15 @@ globalThis.WaffleUndoStore = (() => {
   // One demand-driven entry per live sheet. Consumers keep their different projections here:
   // net names, physical ERC contacts and hierarchy entries/buses have distinct electrical rules.
   let sheetCaches = new WeakMap();
+  // Whether an object (of doc) is in the hand: it moves in place under the versions of the board at rest, to which a drag that is
+  // given up comes back, so nothing read of it is kept by them.
+  function dragging(doc, revisionHost) {
+    const host = revisionHost || globalThis.WaffleNavHost;
+    return !!host?.drag?.()?.before && (!doc || host.doc?.() === doc);
+  }
   function sheetEntry(project, doc, defs, revisionHost) {
     if (!project || !doc || doc.kind !== "schematic") return null;
-    const host = revisionHost || globalThis.WaffleNavHost;
-    if (host?.doc?.() === doc && host.drag?.()?.before) return null;
+    if (dragging(doc, revisionHost)) return null;
     if (editing) return null;
     const v = documentVersions(doc, project);
     // Only interactive reads may share an uncommitted result, within that one editor revision.
@@ -2965,7 +2976,7 @@ globalThis.WaffleUndoStore = (() => {
       }
       return h;
     },
-    unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
+    dragging, unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion,
     // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing
@@ -2984,7 +2995,7 @@ globalThis.WaffleUndoStore = (() => {
     for (const m of sc.tableCells.values()) for (const v of m.values()) if (v) return true;
     return false;
   }
-  const settles = new Set(["wrote", "unrecorded", "root", "outer", "libraryVersion", "pause", "activate", "dispose", "isDisposed", "isCleanFolder"]);
+  const settles = new Set(["wrote", "dragging", "unrecorded", "root", "outer", "libraryVersion", "pause", "activate", "dispose", "isDisposed", "isCleanFolder"]);
   for (const k of Object.keys(api)) {
     const f = api[k];
     if (typeof f !== "function" || settles.has(k)) continue;

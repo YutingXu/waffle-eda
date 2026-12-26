@@ -349,6 +349,9 @@ globalThis.WaffleFabOutputs = (() => {
   // the fill ("pending", no regions) instead of solving here (the dialog settles them in the editor).
   function copperFor(doc, defs, project, defer) {
     const P = globalThis.WafflePolygonPour, stored = WaffleCopper.regions(doc);
+    // A flattened panel holds the copper of its boards (panel.js flatten): it is never filled as one board.
+    if (doc.panelCopper?.error) throw Error(doc.panelCopper.error);
+    if (doc.panelCopper) return {...doc.panelCopper, regions: stored};
     // "stored": the poured copper the design holds, as the editor draws it (the 3D view). Never fills.
     if (defer === "stored") return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: null};
     if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer});
@@ -486,6 +489,11 @@ globalThis.WaffleFabOutputs = (() => {
   }
   const outputCopper = (project, doc, defs, options) =>
     copperFor(doc, defs, project, options?.pourFill === "stored" ? "stored" : options?.pourFill === "defer");
+  // The copper the outputs of one board plot, for a panel that places it.
+  function boardCopper(input, requested, options) {
+    const {project, doc} = boardFor(input, requested, options);
+    return outputCopper(project, doc, new Map(project.library.map(d => [d.id, d])), options);
+  }
   function admitCopper(doc, defs, cu) {
     // Copper layers referenced by the design (checked against the stack below).
     const refs = new Map(), mark = o => { for (const l of [o?.layer, o?.fromLayer, o?.toLayer]) if (copper(l)) { refs.set(l, (refs.get(l) || 0) + 1); } };
@@ -667,8 +675,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     // Split-plane artwork includes direct connections and thermal lands. Other
     // drilled objects appear as antipads. A separate flash would fill each void.
-    // A shelved plane or a plane cutout is no copper, so its layer keeps its lands.
-    const planeLayers = new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane && !i.shelved && !i.cutout).map(i => i.layer));
+    const planeLayers = WaffleCopper.planeLayers(doc);
     const pinNames = new Map();
     function pinNameOf(defId, number) {
       if (!pinNames.has(defId)) {
@@ -854,6 +861,7 @@ globalThis.WaffleFabOutputs = (() => {
       if (old.length) note("Copper pours out of date in the design were filled again for these outputs: " + names(old) + ". The design file still holds the older copper; Repour all and save to update it.");
       if (never.size) note("Copper pours never poured in the design were filled for these outputs: " + names([...never]) + ". Repour all and save to store their copper in the design.");
     }
+    if (cu.warning) note(cu.warning);
     if (cu.imported && !cu.imported.fresh) note(cu.imported.count + " imported copper region" + (cu.imported.count === 1 ? "" : "s") + " without an editable pour " + (cu.imported.count === 1 ? "is" : "are") +
       " plotted as stored in the imported design, but the board has changed since import. Check their clearances with DRC, or replace them with polygon pours.");
     // Plated spans that are not a drill pair of a stored layer stack (Altium's
@@ -2527,6 +2535,6 @@ globalThis.WaffleFabOutputs = (() => {
   }
 
   return Object.freeze({open, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
-    strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
+    strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

@@ -13,7 +13,11 @@ for (const m of ["pdn", "variants", "thermal", "rules", "ipc2152"]) require(appF
 globalThis.WaffleDiagnostics = {performance: null}; // as in the page: the recorder is not loaded
 require("../../app/shell/loader-workers/worker-pool.js"); require("../../app/shell/loader-workers/job-host.js");
 const P = WafflePDN, S = WaffleStackup, T = WaffleTrace, H = WaffleJobHost;
+// How often each thing happened to each type of span: {"job started": 3, "request lost": 1}.
+const totals = () => T.rows().reduce((all, {type, counts}) => { for (const name in counts) { const key = type + " " + name; all[key] = (all[key] || 0) + counts[name]; } return all; }, {});
 
+for (const id of ["pdn.rail", "pdn.system", "thermal.currents", "thermal.capacity", "thermal.map"])
+  assert.deepEqual(WaffleJobs.wordsOf(id), {name: "analysis", record: "analysis"}, id);
 // Three rails: 5V and 3V3 share GND; 1V8 returns over AGND, whose source pad has no copper, so that return is a note.
 const rect = (n, x, y, w, h, extra) => ({number: String(n), x, y, w, h, shape: "rect", ...extra});
 const def = (id, pads, parameters) => ({id, name: id, footprint: {pads, shapes: []}, ...(parameters ? {parameters} : {})});
@@ -45,21 +49,21 @@ const capacityRules = () => { const set = WaffleRules.create(); set.list.push({i
 const RUNS = [
   ["pdn.rail", d => ({doc: d, defs, net: d.pdn.nets[0], setup: P.read(d), opts: {includeAC: true}}), 2],
   ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 6],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 18],
-  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 7],
-  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 7]
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 7],
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 24],
+  ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 6],
+  ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 6]
 ];
 async function check([kind, input, requests]) {
   const want = same(now(kind, input(board())));
   const started = () => page.started.length;
   { // one Run: one job, one worker, one end
-    const from = started(), before = T.totals(), doc = board(), run = H.run(kind, input(doc), {revision: "r1"}), said = [];
+    const from = started(), before = totals(), doc = board(), run = H.run(kind, input(doc), {revision: "r1"}), said = [];
     run.subscribe(p => said.push(p));
-    const {value, revision} = await run.done, after = T.totals(), gained = name => (after[name] || 0) - (before[name] || 0);
+    const {value, revision} = await run.done, after = totals(), gained = name => (after[name] || 0) - (before[name] || 0);
     assert.equal(same(value), want, kind + ": the page answers what MCP answers");
     assert.equal(revision, "r1");
-    assert.deepEqual([gained("job"), gained("job done"), gained("request"), gained("worker"), started() - from], [1, 1, requests, 1, 1], kind + ": " + T.tree(run.id));
+    assert.deepEqual([gained("job started"), gained("job done"), gained("request started"), gained("job worker"), started() - from], [1, 1, requests, 1, 1], kind + ": " + T.tree(run.id));
     assert.ok(said.some(p => p.label && p.detail?.phase), kind + " says what it does"); quiet(kind);
   }
   for (let k = 1; k <= requests; k++) { // an edit, a cancel and a lost worker at every request
@@ -76,7 +80,7 @@ async function check([kind, input, requests]) {
   }
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const run of RUNS) await check(run);
   assert.ok(page.started.every(w => !w.source.includes("importScripts(")), "each worker came from the solvers' own text");
   refuse = true; // a page that blocks the solver's own text: the packaged files answer the same
@@ -116,6 +120,8 @@ async function check([kind, input, requests]) {
     let read = 0;
     const rail = drive("pdn.rail", RUNS[0][1](board()), r => { const value = P.core.compute(r.input), {power} = value; return Object.defineProperty(value, "power", {enumerable: true, get() { if (!read++) throw Error("no sweep"); return power; }}); });
     assert.equal(rail.ac, null); assert.ok(rail.report.notes.includes("AC analysis not completed: no sweep"), "an AC sweep that fails is a note, and the drop stands");
+    const unread = board(); let reads = 0; Object.defineProperty(unread.items.find(i => i.id === "c5V"), "value", {enumerable: true, get() { reads++; throw Error("no value"); }}); // read for AC only
+    const bare = now("pdn.rail", RUNS[0][1](unread)); assert.ok(reads); assert.equal(bare.ac, null); assert.ok(bare.report.notes.includes("AC analysis not completed: no value"), "and so is a board that AC cannot read");
     quiet("refusals");
   }
   { // every solve of the PDN dies: the run fails, and does not finish without its losses
@@ -126,4 +132,4 @@ async function check([kind, input, requests]) {
   await Promise.all(page.started.map(w => w.ended));
   page.restore();
   console.log("analysis jobs: the page solves nothing and equals MCP; edits, cancels and lost workers OK on " + page.started.length + " threads");
-})().catch(error => { console.error(error); process.exit(1); });
+}, {exit: true});

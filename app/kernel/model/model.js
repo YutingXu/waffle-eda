@@ -130,6 +130,13 @@ globalThis.Waffle = (() => {
     return false;
   }
   const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), null, def);
+  // Altium component kinds: 1 mechanical, 2 graphical, 4 net tie (no BOM), 5 standard (no BOM).
+  function notInBOM(item, def, params = parameters(item, def)) {
+    if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
+    const kind = clean(item?.componentKind ?? def?.componentKind ?? params.COMPONENTKIND ?? params["COMPONENT KIND"]).toLowerCase();
+    if (/^(1|2|4|5|mechanical|graphical|net ?tie ?\(no ?bom\)|standard ?\(no ?bom\)|net_?tie_?no_?bom|standard_?no_?bom)$/.test(kind)) return true;
+    return truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
+  }
   // Flattened panel parts have unique occurrence IDs. Their unlinked source
   // stays an ID, never a link. The transient key is omitted by file writers.
   const occurrenceSource = Symbol("panel source part");
@@ -187,7 +194,7 @@ globalThis.Waffle = (() => {
       return links.has(source) && !direct.get(source)?.has(item.link);
     };
   }
-  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // Project files keep twelve significant digits for noninteger coordinates below 1e9.
   function projectNumber(n) {
     if (Number.isInteger(n)) return n;
@@ -426,13 +433,15 @@ globalThis.Waffle = (() => {
   function pathArc(item) {
     // In older files arc:true annotates a polyline whose stored chords are the physical shape.
     const s = item.arc;
-    if (!validPathArc(s) || !item.points || item.points.length < 2) return null;
+    if (!validPathArc(s)) return null;
+    const {points} = item;
+    if (!points || points.length < 2) return null;
     // A polygon-only editor may have changed a vertex. Never plot stale copper over its edit.
     // Rotate the radius vector once per vertex, without evaluating trig per sample.
-    const a = rad(s.start), step = rad(-arcSweep(s) / (item.points.length - 1));
+    const a = rad(s.start), step = rad(-arcSweep(s) / (points.length - 1));
     const co = Math.cos(step), si = Math.sin(step), tol = 2e-6 + Math.max(Math.abs(s.c[0]), Math.abs(s.c[1]), s.r) * 1e-11;
     let x = s.r * Math.cos(a), y = -s.r * Math.sin(a);
-    for (const p of item.points) {
+    for (const p of points) {
       if (Math.abs(s.c[0] + x - p[0]) > tol || Math.abs(s.c[1] + y - p[1]) > tol) return null;
       const nx = co * x - si * y;
       y = si * x + co * y; x = nx;
@@ -475,12 +484,17 @@ globalThis.Waffle = (() => {
     }
     return inside;
   }
+  // Made once: made in each call, they are new functions to the engine, which then stops inlining them, and every
+  // check after the first on a board with much text takes up to four times as long.
+  const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1], sameRef = (a,b) => a === b;
+  const turnAtA = (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+  // Native GPU coverage uses exact zero in its prior edge-relative turn.
+  const turnAtB = (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
   // Keep input vertices and winding order stable. Electrical checks require
   // full coverage. Paint recovers slit contours, including touching bridges.
   function triangulateRing(points, area, mode) {
     const paint = mode === "paint", requireCoverage = mode === "complete";
-    const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1];
-    const sameCorner = paint ? equalXY : (a,b) => a === b;
+    const sameCorner = paint ? equalXY : sameRef;
     if (paint && points.length > 3 && equalXY(points[0], points.at(-1))) points = points.slice(0,-1);
     if (points.length < 3) return requireCoverage ? null : [];
     if (area === undefined) {
@@ -490,9 +504,7 @@ globalThis.Waffle = (() => {
         area += a[0] * b[1] - b[0] * a[1];
       }
     }
-    // Native GPU coverage uses exact zero in its prior edge-relative turn.
-    const turn = paint ? (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0])
-      : (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const turn = paint ? turnAtB : turnAtA;
     const reverse = paint ? area < 0 : !(area > 0), tolerance = paint ? 0 : 1e-12;
     const indices = points.map((_,i) => reverse ? points.length-1-i : i), triangles = [];
     let covered = 0;
@@ -556,6 +568,11 @@ globalThis.Waffle = (() => {
   }
   function sheet(kind, name) {
     return {id:id(), kind, name, grid:kind === "pcb" ? 0.25 : 1.27, items:[], outline:[], notes:[]};
+  }
+  // A new schematic sheet of a project. It joins its nets as the sheet it goes with does (its parent, else the
+  // project's first sheet): beside sheets read from KiCad, by KiCad's rules (hierarchy.js kicadNets).
+  function projectSheet(project, name, beside = project.documents.find(d => d.kind === "schematic")) {
+    return {...sheet("schematic", name), ...(beside?.netNaming === "kicad" ? {netNaming: "kicad"} : {})};
   }
   // Tabs and the Projects tree snapshot the ordered labels of both loaded documents and folder references.
   const documentMetadata = documents => documents.map(({id,kind,name,sourceName,missing}) => ({id,kind,name,sourceName,missing}));
@@ -1022,6 +1039,23 @@ globalThis.Waffle = (() => {
     return typeof pad.nativeId === "string" && pad.nativeId && (!pad.nativeIdOwner || pad.nativeIdOwner === def)
       ? {padKey: "pad:" + JSON.stringify([def, pad.nativeId]), padFallback: fallback} : {padKey: fallback};
   }
+  // Where copper or overlay of a footprint is in it: a pad's number and its place, which stay as the part moves, turns or
+  // goes to the other side (where its footprint is the mirrored one). "" for an object of its own. feature: {parent, item};
+  // {art, of} for overlay and text, whose part rule scopes do not read: the shape, or {number} for a label of the part.
+  function inFootprint({parent, item, art, of = parent}) {
+    const i = art || parent && item, sign = of?.layer === "Bottom" ? -1 : 1, um = v => (Math.round(v * 1e3) / 1e3 + 0).toFixed(3);
+    return i ? (i.number ?? "") + "@" + (i.points?.length ? [i.points[0], i.points.at(-1)] : [[i.x || 0, i.y || 0]]).map(([x, y]) => um(sign * x) + "," + um(y)).join(",") : "";
+  }
+  // The objects a finding is about, and within: where in their footprints, as all the pads of a part have its one id, and
+  // what of them (part), where one pair can have a finding for each.
+  function about(a, b, part = "") {
+    const p = inFootprint(a), q = b ? inFootprint(b) : "", v = {id: a.id ?? null};
+    if (b) v.otherId = b.id ?? null;
+    if (p || q || part) v.within = (!b ? p : (a.id === b.id ? p <= q : a.id < b.id) ? p + "|" + q : q + "|" + p) + (part && "|" + part);
+    return v;
+  }
+  // The objects and pads a finding is about, in any order: the same finding in two checks of a board has the same.
+  const aboutKey = v => [v.id, v.otherId].filter(Boolean).sort().join("|") + (v.within ? "|in:" + v.within : "");
   function terminalGeometry(terminal) {
     if (!terminal || !Object.hasOwn(terminal, "nativeId")) return terminal;
     const {nativeId, nativeIdOwner, ...geometry} = terminal;
@@ -1204,7 +1238,7 @@ globalThis.Waffle = (() => {
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
     // where the board draws it.
     function placed(item,fp){
-      return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
+      return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
     return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
   })();
@@ -3043,5 +3077,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

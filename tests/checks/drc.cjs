@@ -30,6 +30,14 @@ let out=run([track("thin","A",[[0,0],[5,0]],.1),track("wide","B",[[0,5],[5,5]],.
 assert.deepEqual(of(out,"width").map(v=>[v.id,v.limit,v.actual,v.required]),[["thin","min",.1,.15],["wide","max",.6,.5]]);
 assert.ok(of(out,"width").every(v=>v.at&&v.ruleName==="Width"));
 
+// A land as narrow as its hole but longer is copper at its ends: a track of another net there is a short, one of its own joins it.
+{
+  const long=pad("long","A",0,0,3,1,"oval","Multi",1),across=(net,x=1.3)=>track("t",net,[[x,0],[x,4]]),kinds=(...items)=>run(items).violations.map(v=>v.type);
+  for(const land of [long,{...long,slotLength:2}])assert.deepEqual(["clearance","short"].map(t=>kinds(land,across("B")).includes(t)),[true,true]);
+  assert.ok(!kinds({...long,slotLength:3},across("B",1.75)).includes("short")&&!kinds({...long,plated:false},across("B")).includes("short"),"no copper is left of a land its hole takes");
+  assert.ok(kinds(long,pad("far","A",1.3,4)).includes("unrouted")&&!kinds(long,across("A"),pad("far","A",1.3,4)).includes("unrouted"));
+}
+
 // Routing via style, hole size and annular ring.
 rules=withRules(c=>{Object.assign(c.list.find(r=>r.type==="viaStyle"),{diameterMin:.5,diameterMax:1,holeMin:.25,holeMax:.5});
   Object.assign(c.list.find(r=>r.type==="annularRing"),{min:.15});Object.assign(c.list.find(r=>r.type==="holeSize"),{min:.2,max:3});});

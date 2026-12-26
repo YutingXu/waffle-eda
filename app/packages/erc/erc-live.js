@@ -67,6 +67,17 @@ globalThis.WaffleERCLive = (() => {
     partsState.set(d, {seq: store?.recordedChanges?.(d, null)?.seq ?? null, ids: new Set(parts.map(i => i.id)), sig});
     return sig;
   }
+  // Each message is made a finding once: a new adapter, which makes them all again, comes only with another compiled set
+  // or preference, since they decide the severities.
+  let adapting = null;
+  function adapter() {
+    const {compiled} = live, real = realSeverity();
+    if (adapting?.compiled !== compiled || adapting.real !== real) {
+      const made = new WeakMap();
+      adapting = {compiled, real, adapt(m) { let v = made.get(m); if (v === undefined) made.set(m, v = fromERC(m, {live: true, compiled, real})); return v; }};
+    }
+    return adapting.adapt;
+  }
   function publish(p, result, o = {}) {
     if (o.compiled) {
       live.compiled = new Set(result.messages.map(keyOf).filter(Boolean));
@@ -75,9 +86,7 @@ globalThis.WaffleERCLive = (() => {
     }
     live.result = result;
     if (result.titles) named(result.titles);
-    // A new adapter per publish so a change of the compiled set or the preference re-derives the severities.
-    const adapt = m => fromERC(m, {live: true, compiled: live.compiled, real: realSeverity()});
-    K.publish("project", "erc", result.messages, adapt, {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms});
+    K.publish("project", "erc", result.messages, adapter(), {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms}, o.change);
   }
   function attach(h) {
     let loading = null, planned = null;
@@ -136,17 +145,18 @@ globalThis.WaffleERCLive = (() => {
         planned = {project:p, versions};
         if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
         const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
-        let result;
+        let result, change;
         if (worker) {
-          const controller = new AbortController();
-          try { result = yield G.WaffleLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal}); }
+          const controller = new AbortController(), service = G.WaffleLiveSchematic;
+          try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
           catch (error) {
             if (error?.name !== "AbortError") throw error;
             return retry();
           } finally { controller.abort(); }
+          result.requestHierarchy = signal => service.request(h, {signal}).then(r => r.hierarchy);
         } else {
           const v0 = p.documents[0] && store?.documentVersions?.(p.documents[0], p);
-          const it = G.WaffleERC.steps(p, {cache: live.cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
+          const it = G.WaffleERC.steps(p, {cache: live.cache, redate: false, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
             calculationSnapshot, publishHierarchy:false});
           for (;;) {
             while (h.drag?.()?.before) yield scheduler.WAIT;
@@ -168,7 +178,7 @@ globalThis.WaffleERCLive = (() => {
         planned = {project:p, versions:current};
         live.ms = Math.round((now() - t0) * 1000) / 1000;
         live.versions = current;
-        publish(p, result);
+        publish(p, result, {change});
         return result;
       }});
     h.on?.("folder-owner", () => scheduler.plan("erc"));

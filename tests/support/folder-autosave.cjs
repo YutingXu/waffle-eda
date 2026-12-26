@@ -78,7 +78,8 @@ module.exports = async function folderAutosave(AS, fakeHost, design, fakeStorage
     assert.equal(againB.restored[0].bundle.rows[0].owner.items[0].text, "Second draft");
     await againA.session.resolveDraft(a,"discard");
     assert.deepEqual(await againA.session.listDrafts(),[]);
-    assert.equal((await againB.session.listDrafts())[0].head.stamp,b.head.stamp);
+    const kept = () => [...store.data.values()].some(d=>d.head.stamp === b.head.stamp);
+    assert.deepEqual([await againB.session.listDrafts(),kept()],[[],true], "a restored draft is this window's own work: kept until a save, not offered again");
 
     // Save As can adopt a native session while the whole-project serializer is loading.
     // A native session initially holds only the active owner, even if more are on disk.
@@ -98,7 +99,7 @@ module.exports = async function folderAutosave(AS, fakeHost, design, fakeStorage
     const [temporaryOffer] = await reopenedTemporary.session.listDrafts();
     assert.ok(temporaryOffer, "the in-flight flush reached the adopted session's private draft");
     assert.notEqual(temporaryOffer.head.scope,b.head.scope);
-    assert.equal((await againB.session.listDrafts())[0].head.stamp,b.head.stamp);
+    assert.ok(kept());
 
     // The folder shelf is independent of the unsaved-project fallback.
     const noFallback = AS.create({...options,indexedDB:null,localStorage:null});

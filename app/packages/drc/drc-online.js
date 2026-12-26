@@ -861,6 +861,7 @@ globalThis.WaffleDRCOnline = (() => {
         violations = violations.filter(v => !T.includes(v.type)).concat(r.violations);
         violations = thermalChecks(violations, due, geo);
         violations = pourKeepouts(violations, state.pourRegions ? new Set([...replaced, ...due.polygons]) : null);
+        violations = pourLayers(violations);
         state.pourRegions = regions;
         return violations;
       };
@@ -875,11 +876,12 @@ globalThis.WaffleDRCOnline = (() => {
         if (!types().includes("polygonConnect")) return violations;
         const held = state.thermals, regions = regionsBy(doc);
         const kept = !!held?.regions && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig;
-        let ids = null, nets = null;
+        let ids = null, nets = null, list;
+        const polygons = () => list ??= globalThis.WafflePackedBoard.ofKind(doc.items, "polygon");
         if (kept) {
           ids = new Set([...held.due.polygons, ...due.polygons, ...repouredPolygons(held.regions, regions)]);
           nets = new Set([...held.due.nets, ...due.nets]);
-          if (nets.size) for (const i of doc.items) if (i.kind === "polygon" && nets.has(i.net || "")) ids.add(i.id);
+          if (nets.size) for (const i of polygons()) if (nets.has(i.net || "")) ids.add(i.id);
         }
         const by = new Map(), P = globalThis.WafflePolygonPour;
         // The copper's verification state, as rules.js drc reads it before checking any polygon (undefined when it
@@ -894,7 +896,7 @@ globalThis.WaffleDRCOnline = (() => {
           // The polygons due on a board of their own with the objects on their nets (their possible targets,
           // rules.js thermalTargets), in board order; the rules read the whole board (scopeDoc).
           const targets = R().kit.thermalTargets(doc, defs, state.netIndex), items = new Set(), rank = i => state.netIndex.rank.get(i.id) ?? Infinity;
-          for (const i of doc.items) if (i.kind === "polygon" && ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
+          for (const i of polygons()) if (ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
           runDrc(WaffleCopper.part(doc, [...items].sort((a, b) => rank(a) - rank(b))), defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, scopeDoc: doc, thermalsBy: by, thermalPolygons: ids});
         } else runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by});
         // The list's starved thermals are this check's alone: any finding of the type another pass put there (a
@@ -923,6 +925,14 @@ globalThis.WaffleDRCOnline = (() => {
         }
         const mine = v => v.type === "clearance" && v.what === "Keep-out" && (ids ? ids.has(v.id) : polygons.has(v.id)) && owners.has(v.otherId), kept = violations.filter(v => !mine(v));
         return polygons.size && owners.size ? kept.concat(runDrc(WaffleCopper.part(doc, items), defs, rules, state.compiled, hint?.project, ["clearance"], {scopeDoc: doc}).violations.filter(mine)) : kept;
+      };
+      // Region Layer Availability reads the copper of the pours, on a board with regions (rigid-flex.js): a refill
+      // checks them all again, also one that was only an outline and now holds no copper.
+      const pourLayers = violations => {
+        const pours = doc.stackup?.regions?.length && types().includes("flexLayers") ? doc.items.filter(i => i.kind === "polygon") : [];
+        if (!pours.length) return violations;
+        const ids = new Set(pours.map(i => i.id)), mine = v => v.type === "flexLayers" && ids.has(v.id);
+        return violations.filter(v => !mine(v)).concat(runDrc(WaffleCopper.part(doc, pours), defs, rules, state.compiled, hint?.project, ["flexLayers"], {scopeDoc: doc}).violations.filter(mine));
       };
       // What changed objects make due for those checks: the polygons among them and the nets they are and
       // were on (a part's pins, and a footprint pad's own net where the part names none). (A moved keep-out

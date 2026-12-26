@@ -69,7 +69,7 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser browser-extension-dialogs palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-object-locks browser-lock-scope browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-live-tools browser-live-commands browser-command-edits browser-command-targets browser-panel-edits browser-board-transform browser-property-edits browser-gpu-pour-lod browser-board-cutouts browser-pour-cutout browser-waffle-icon browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-folder-outside-change browser-accessible-names browser-project-prompts browser-pcb-dialogs browser-checks-dialogs browser-history-dialogs browser-pcb-tool-dialogs browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance browser-live-equals-cold-open browser-project-name-agrees browser-release-saved browser-revision-assets browser-drafts browser-drafts-switch browser-work-scope browser-eco-scope browser-mcad-ownership browser-consumers-wait-for-members ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
+    SKIP="integration-browser browser-extension-dialogs palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-object-locks browser-lock-scope browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-live-tools browser-live-commands browser-command-edits browser-command-targets browser-panel-edits browser-board-transform browser-property-edits browser-gpu-pour-lod browser-board-cutouts browser-pour-cutout browser-waffle-icon browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-folder-outside-change browser-accessible-names browser-project-prompts browser-pcb-dialogs browser-checks-dialogs browser-history-dialogs browser-pcb-tool-dialogs browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance browser-live-equals-cold-open browser-project-name-agrees browser-release-saved browser-revision-assets browser-drafts browser-drafts-switch browser-recover-folder browser-drafts-given-up browser-work-scope browser-eco-scope browser-mcad-ownership browser-consumers-wait-for-members browser-analysis-dialogs browser-view3d-editing browser-frame-focus browser-held-keys browser-keep-focus browser-key-texts browser-set-keys browser-shortcuts-dialog browser-tool-commands browser-two-windows ${NODE_SKIP:-} browser-profile browser-release-session" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/node.log ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -129,12 +129,14 @@ case $step in
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
     run "GTK3 native editor startup" xvfb-run -a -s "-screen 0 1440x900x24" python3 native/tests/linux-harness/gdk-startup.py
+    run "Mouse thumb buttons in the native editor" xvfb-run -a -s "-screen 0 1380x860x24" python3 native/tests/linux-harness/thumb-buttons.py
     # The real host: it must still be running after 20 s (timeout's 124) without a traceback.
     echo "::group::waffle.py under Xvfb"
     xvfb-run -a -s "-screen 0 1440x900x24" timeout 20 python3 native/linux/waffle.py > /work/host.log 2>&1; rc=$?
     cat /work/host.log; echo "::endgroup::"
     if [ $rc -eq 124 ] && ! grep -q Traceback /work/host.log; then echo "PASS  waffle.py stays up under Xvfb"
     else echo "FAIL  waffle.py stays up under Xvfb (exit $rc)"; fail=1; fi
+    run "WebKitGTK restart after a crash" dbus-run-session -- xvfb-run -a -s "-screen 0 1380x860x24" timeout 300 python3 native/tests/linux-harness/restart.py
     # UI probes shared with the macOS harness: menus, context menus (right-click), Ctrl/Alt+click
     # net highlight, dialogs, CSS and tokens, all with real X input events. No window manager, so
     # the window sits at (0, 0) and page coordinates are screen coordinates.
@@ -196,6 +198,14 @@ case $step in
     run "Tool surfaces: dock, float, reuse and lifecycle in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-surface.cjs
     run "Tool windows: tear-off, dock-back and move events in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-window.cjs
     run "The eight CAD tools follow the live design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-live-design.cjs
+    run "The drawing keeps the keyboard after a click on the frame, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-frame-focus.cjs
+    run "Held keys, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-held-keys.cjs
+    run "Panels keep their focus as they redraw, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-keep-focus.cjs
+    run "Texts name the key that works, in Chromium" timeout "$((2 * ${NODE_TEST_TIMEOUT:-300}))" node tests/editor/browser-key-texts.cjs
+    run "The keys of each key set, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-set-keys.cjs
+    run "Keyboard Shortcuts dialog, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-shortcuts-dialog.cjs
+    run "Tool commands, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-tool-commands.cjs
+    run "Two windows share keys and settings, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-two-windows.cjs
     run "Shared surface focus and motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-motion-contract.js
     run "Keyboard project, export, Undo and tutorial motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-rare-motion.js
     run "Collaboration pairing and local-network consent in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/collab-pair-browser.cjs
@@ -222,13 +232,17 @@ case $step in
     run "The prompts that guard work do what their buttons say, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-prompts.cjs
     run "After outside changes the open window equals a fresh open of the folder, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-live-equals-cold-open.cjs
     run "Chosen, stored and shown project names agree, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-agrees.cjs
+    run "The profiler finds slow, stuck, lost and cancelled work and names nothing of the project, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-profile.cjs
     run "Draft revisions survive saving and reopening in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-drafts.cjs
     run "Switching drafts in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-drafts-switch.cjs
+    run "File > Recover lists and opens the drafts of project folders after a crash, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-recover-folder.cjs
+    run "A draft whose work was given up in a later window is offered again, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-drafts-given-up.cjs
     run "Work stays with the project and draft it was opened on, action by action, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-work-scope.cjs
     run "ECO scope follows the chosen board in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-eco-scope.cjs
     run "MCAD actions stay with the original board in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-mcad-ownership.cjs
     run "A released revision survives Save all and a fresh window, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-release-saved.cjs
     run "Released revisions keep staged assets and unknown members, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-revision-assets.cjs
+    run "A release in the background: progress, one worker, cancel at every step, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-release-session.cjs
     run "Whole-project commands wait for every sheet and definition, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-consumers-wait-for-members.cjs
     run "Multi-project window support in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-multi-project.js
     run "A closed project is released in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-close-releases-project.js

@@ -131,12 +131,18 @@ function WaffleCopperRasterCore() {
   function dot(n, a, b) { let s = 0; for (let i = 0; i < n; i++) s += a[i] * b[i]; return s; }
   function axpy2(n, alpha, p, q, x, r) { let rr = 0; for (let i = 0; i < n; i++) { x[i] += alpha * p[i]; const v = r[i] - alpha * q[i]; r[i] = v; rr += v * v; } return rr; }
   function xpby(n, z, beta, p) { for (let i = 0; i < n; i++) p[i] = z[i] + beta * p[i]; }
-  // Preconditioned conjugate gradients; stops at |r|/|b| < tol.
-  function pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress) {
-    const x = new Float64Array(n), r = b.slice(), z = new Float64Array(n), p = new Float64Array(n), q = new Float64Array(n);
+  // Preconditioned conjugate gradients; stops at |r|/|b| < tol. from: an x near the answer to start at, else 0.
+  function pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress, from = null) {
+    const x = from || new Float64Array(n), r = b.slice(), z = new Float64Array(n), p = new Float64Array(n), q = new Float64Array(n);
     const bn = Math.sqrt(dot(n, b, b));
     let it = 0, res = 0;
-    if (!n || !(bn > 0)) return {x, it, res, bn};
+    if (!n || !(bn > 0)) return {x: x.fill(0), it, res, bn};
+    if (from) {
+      matvec(n, urow, col, val, x, q);
+      for (let i = 0; i < n; i++) r[i] -= q[i];
+      res = Math.sqrt(dot(n, r, r)) / bn;
+      if (res < tol) return {x, it, res, bn};
+    }
     precond(n, urow, col, dp, f, r, z); p.set(z);
     let rz = dot(n, r, z);
     for (it = 1; it <= maxIter; it++) {

@@ -18,14 +18,15 @@
 //   assemble(folder, index)             -> library {id, name, kind: "folder", defs: [stub], report}
 //   needs(stub)                         -> [path] the files materialise reads
 //   materialise(stub, files: Map(path -> bytes)) -> a complete definition with the stub's id
+//   notes(def)                          -> what reading that component left out, in plain words
 //   refresh(folder, provider, {cache, progress, signal}) -> library (async driver over the above)
 //   providers: memory(map), archiveProvider(blobs), fileList(File[]), directoryHandle(handle), nativeFolder(grant)
 //   registry: folders(), addFolder(rec), removeFolder(id), library(id), libraries(), load(lib, id)
 globalThis.WaffleLibrarySources = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
-  const KI = () => globalThis.WaffleLibraryImportKiCad, SX = () => globalThis.WaffleSexpr;
-  const INDEX_VERSION = 4;
+  const KI = () => globalThis.WaffleLibraryImportKiCad, IK = () => globalThis.WaffleKiCadImport, SX = () => globalThis.WaffleSexpr;
+  const INDEX_VERSION = 5;
   const LIMITS = Object.freeze({files: 200000, depth: 24, component: 4 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
   const hid = (...parts) => "lib-" + sha(parts.join("\u0001")).slice(0, 24);
@@ -79,9 +80,9 @@ globalThis.WaffleLibrarySources = (() => {
       for (const sub of S.all(e.node, "symbol")) {
         const m = /_(\d+)_(\d+)$/.exec(String(sub[1] ?? "")), unit = m ? +m[1] : 0, style = m ? +m[2] : 0;
         if (unit > parts) parts = Math.min(64, unit);
-        if (style === 2) { alt = 1; continue; }
-        for (const pin of S.all(sub, "pin")) {
-          const number = str(S.val(pin, "number"), 32), name = str(S.val(pin, "name"), 64);
+        if (style > 1) alt = 1;
+        for (const pin of S.all(sub, "pin")) for (const one of IK().pinNumbers(S.val(pin, "number"))) {
+          const number = str(one, 32), name = str(S.val(pin, "name"), 64);
           const k = number + "|" + unit;
           if (seen.has(k) || pins.length >= LIMITS.pins) continue;
           seen.add(k); pins.push([number, name === "~" ? "" : name]);
@@ -102,7 +103,7 @@ globalThis.WaffleLibrarySources = (() => {
       !Array.isArray(value) || !["uuid", "tstamp", "net"].includes(value[0])))).sort();
     const defaults = ["version", "layer", "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio"].map(k => S.one(t, k));
     const geo = sha(JSON.stringify([defaults,padSignatures]));
-    return [{t: "fp", n: str(t[1]).split(":").pop() || base(path).replace(/\.kicad_mod$/i, ""), lib: KI().footprintLibrary(path), d: str(S.val(t, "descr"), 1024), kw: str(S.val(t, "tags")), pads, geo, ...(S.one(t, "model") ? {m3: 1} : {})}];
+    return [{t: "fp", n: KI().footprintName(path, t), lib: KI().footprintLibrary(path), d: str(S.val(t, "descr"), 1024), kw: str(S.val(t, "tags")), pads, geo, ...(S.one(t, "model") ? {m3: 1} : {})}];
   }
   // A KiCad table assigns the nickname used by the symbol's Footprint field. References
   // resolve against the source's own listing, including the standard KiCad and project variables.
@@ -113,32 +114,30 @@ globalThis.WaffleLibrarySources = (() => {
       .map(r => ({t: "table", symbol, nickname: str(S.val(r, "name"), 256), uri: str(S.val(r, "uri"), 4096)}))
       .filter(r => r.nickname && !r.nickname.includes(":") && r.uri);
   }
+  // The folder path a table entry names, seen from a folder of the listing; null above the listing's root.
+  function resolvePath(from, uri) {
+    const out = from.split("/").filter(Boolean);
+    for (const s of uri.split("/")) if (s === "..") { if (!out.length) return null; out.pop(); } else if (s && s !== ".") out.push(s);
+    return out.join("/");
+  }
+  // The file or folder that is one KiCad library: a .kicad_sym, a .kicad_symdir, or the folder of the footprints.
+  const kicadLibraryPath = p => /\.kicad_mod$/i.test(p) || /\.kicad_symdir$/i.test(dirOf(p)) ? dirOf(p) : p;
   function tableAliases(files, root, report) {
-    const paths = new Set(), aliases = new Map();
-    const libraryPath = p => /\.(?:pretty|kicad_symdir)$/i.test(dirOf(p)) ? dirOf(p) : p;
-    for (const [p, file] of Object.entries(files)) if (file.kind === "kicad-sym" || file.kind === "kicad-mod") paths.add(libraryPath(p));
-    for (const [p, file] of Object.entries(files)) {
-      if (file.kind !== "kicad-table") continue;
-      const dir = dirOf(p);
-      for (const row of file.rows) {
-        const {symbol, nickname} = row;
-        const uri = row.uri.replace(/\\/g, "/"), varPrefix = /^\$\{([^}]+)\}\//.exec(uri), rest = varPrefix ? uri.slice(varPrefix[0].length) : uri;
-        const kind = symbol ? "SYMBOL" : "FOOTPRINT", sub = symbol ? "symbols" : "footprints";
-        const accepted = !varPrefix || /^(KIPRJMOD|KIPROJMOD)$/.test(varPrefix[1]) || new RegExp("^KICAD[0-9]*_" + kind + "_DIR$").test(varPrefix[1]);
+    const paths = new Set(), aliases = new Map(), tables = Object.entries(files).filter(([, file]) => file.kind === "kicad-table");
+    if (!tables.length) return () => undefined;
+    for (const [p, file] of Object.entries(files)) if (file.kind === "kicad-sym" || file.kind === "kicad-mod") paths.add(kicadLibraryPath(p));
+    for (const [p, file] of tables) {
+      for (const {symbol, nickname, uri: source} of file.rows) {
+        const uri = source.replace(/\\/g, "/"), variable = /^\$\{([^}]+)\}\//.exec(uri), rest = variable ? uri.slice(variable[0].length) : uri;
+        const standard = variable && new RegExp("^KICAD[0-9]*_" + (symbol ? "SYMBOL" : "FOOTPRINT") + "_DIR$").test(variable[1]);
         const local = root && rest.startsWith(root + "/") ? rest.slice(root.length + 1) : rest;
-        let resolved;
-        if (accepted && !local.startsWith("/") && !/[:$]/.test(local) && !local.split("/").includes("..") &&
-            (symbol ? /\.kicad_sym(?:dir)?$/i : /\.pretty$/i).test(local)) {
-          const rel = local.split("/").filter(s => s && s !== ".").join("/");
-          const candidates = dir ? [dir + "/" + rel, rel] : [rel];
-          if (varPrefix && varPrefix[1].startsWith("KICAD")) candidates.push(sub + "/" + rel);
-          resolved = candidates.find(p => paths.has(p));
-        }
+        const known = (!variable || standard || /^(KIPRJMOD|KIPROJMOD)$/.test(variable[1])) && !local.startsWith("/") && !/[:$]/.test(local);
+        const resolved = known && [dirOf(p), "", ...(standard ? [symbol ? "symbols" : "footprints"] : [])].map(from => resolvePath(from, local)).find(p => p && paths.has(p));
         if (resolved) { if (!aliases.has(resolved)) aliases.set(resolved, nickname); }
         else if (report.tableMissing.length < 50) report.tableMissing.push({table: p, nickname});
       }
     }
-    return p => aliases.get(libraryPath(p));
+    return p => aliases.get(kicadLibraryPath(p));
   }
   function altiumRows(kind, bytes, path) {
     const IO = globalThis.WaffleIO;
@@ -216,7 +215,7 @@ globalThis.WaffleLibrarySources = (() => {
   // ------------------------------------------------------------------ index
   const emptyIndex = () => ({version: INDEX_VERSION, files: {}});
   const indexGeneration = index => index?.sessionGeneration || index?.generation;
-  const legacyIndex = index => index?.version === 1 || index?.version === 2 || index?.version === 3;
+  const legacyIndex = index => index?.version >= 1 && index.version < INDEX_VERSION;
   function usable(index, allowLegacy = false) {
     if (index?.version > INDEX_VERSION) throw Error("This library folder index was saved by a newer version of Waffle.");
     return obj(index) && obj(index.files) && (index.version === INDEX_VERSION || allowLegacy && legacyIndex(index)) ? index : emptyIndex();
@@ -261,8 +260,6 @@ globalThis.WaffleLibrarySources = (() => {
   const stubSymbol = (pins, parts, alt) => ({pins: (pins || []).map(([number, name, a]) => ({number, name, x: 0, y: 0, ...(a != null ? {alt: !!a} : {})})), shapes: [], ...(parts > 1 ? {parts} : {}), ...(alt ? {alternate: true} : {})});
   const stubFootprint = (name, pads, m3, height) => ({name, pads: (pads || []).map(([number, th]) => ({number, x: 0, y: 0, w: 1, h: 1, drill: th ? .5 : 0})),
     shapes: [], ...(m3 ? {model3d: {}} : {}), ...heightFields(height)});
-  const kicadPrefix = ref => String(ref || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U";
-  const categoryOf = lib => String(lib || "").replace(/_/g, " ").trim();
   function folderCredit(library, path, kind) {
     if (!path) return null;
     for (let dir = dirOf(path); ; dir = dirOf(dir)) {
@@ -294,7 +291,7 @@ globalThis.WaffleLibrarySources = (() => {
     const notices = new Map();
     let meta = null;
     const nestedFamilies = [], nested = new Map(), nestedRefs = [];
-    const kicadSyms = new Map(), kicadFps = new Map(), kicadFpsByName = new Map(), altSyms = [], altFps = new Map();
+    const kicadSyms = new Map(), kicadFps = new Map(), altSyms = [], altFps = new Map();
     for (const [path, f] of Object.entries(files)) {
       report.files++;
       if (f.error) report.errors.push({file: path, message: f.error});
@@ -315,13 +312,12 @@ globalThis.WaffleLibrarySources = (() => {
           }
         }
         else if (f.kind === "kicad-sym") {
-          const lib = alias(path) || r.lib;
-          if (!kicadSyms.has(lib)) kicadSyms.set(lib, new Map());
-          const m = kicadSyms.get(lib); if (!m.has(r.n)) m.set(r.n, {...r, path});
+          const from = kicadLibraryPath(path);
+          if (!kicadSyms.has(from)) kicadSyms.set(from, new Map());
+          const m = kicadSyms.get(from); if (!m.has(r.n)) m.set(r.n, {...r, lib: alias(path) || r.lib, path});
         } else if (f.kind === "kicad-mod") {
           const fp = {...r, lib: alias(path) || r.lib, path, digest: f.sha256};
           pushMap(kicadFps, (fp.lib + ":" + r.n).toUpperCase(), fp);
-          pushMap(kicadFpsByName, r.n.toUpperCase(), fp);
         }
         else if (f.kind === "schlib") altSyms.push({...r, path});
         else if (f.kind === "pcblib") pushMap(altFps, r.n.toUpperCase(), {...r, path});
@@ -336,40 +332,41 @@ globalThis.WaffleLibrarySources = (() => {
         members: family.members.map(m => ({...m, defId: scoped(m.defId)}))});
     }
     const used = new Set();
-    // KiCad: derived symbols take their parent's pins; the Footprint field "Lib:Name" pairs inside this folder.
-    for (const [lib, symbols] of kicadSyms) for (const r of symbols.values()) {
+    // KiCad: derived symbols take their parent's pins; footprints pair inside this folder (KI().matcher).
+    const find = KI().matcher([...kicadFps.values()].flat(), {name: f => f.n, library: f => f.lib, pads: f => f.pads.map(([number]) => number), geometry: f => f.geo || f.digest});
+    const entries = new Set();
+    for (const [from, symbols] of kicadSyms) for (const r of symbols.values()) {
+      // Two files can hold a library of one name: each symbol extends its own file's, and only the first has the plain ID.
+      const {lib} = r, entry = lib + ":" + r.n, id = hid(libId, "kicad", entry, ...(entries.has(entry) ? [from] : []));
+      entries.add(entry);
       const chain = KI().chainOf({name: r.n, extends: r.x, row: r}, n => { const p = symbols.get(n); return p ? {name: p.n, extends: p.x, row: p} : null; });
-      if (!chain) { report.errors.push({file: r.path, message: lib + ":" + r.n + " extends a missing symbol."}); continue; }
+      if (!chain) { report.errors.push({file: r.path, message: entry + " extends a missing symbol."}); continue; }
       const root = chain[chain.length - 1].row;
       if (chain.some(c => c.row.power)) { report.power++; continue; }
-      const want = String(r.fp || chain.find(c => c.row.fp)?.row.fp || "");
-      const colon = want.lastIndexOf(":"), fpLib = colon >= 0 ? want.slice(0, colon) : "", fpName = colon >= 0 ? want.slice(colon + 1) : want;
-      const hits = !want ? [] : fpLib ? (kicadFps.get((fpLib + ":" + fpName).toUpperCase()) || []) :
-        (kicadFpsByName.get(fpName.toUpperCase()) || []);
-      const preferred = hits.at(-1);
-      const same = key => preferred?.[key] && hits.every(hit => hit[key] === preferred[key]);
-      const fp = hits.length === 1 || same("geo") || same("digest") ? preferred : null;
+      const {want, chosen: fp, hits, ambiguous, byFilter, alternates} = find({footprint: r.fp || chain.find(c => c.row.fp)?.row.fp, pins: root.pins.map(([number]) => number),
+        fpFilters: String(chain.find(c => c.row.props.ki_fp_filters)?.row.props.ki_fp_filters || "").split(/\s+/)});
       if (fp) {
-        hits.forEach(hit => used.add(hit));
+        for (const f of [...hits, fp, ...alternates]) used.add(f);
         report.paired++;
       } else {
         report.symbolOnly++;
-        if (hits.length > 1) report.ambiguous.push({symbol:lib + ":" + r.n,footprint:want,files:hits.map(hit => hit.path)});
-        else if (want) report.unmatched.push({symbol: lib + ":" + r.n, footprint: want});
+        if (ambiguous) report.ambiguous.push({symbol:entry,footprint:want,files:hits.map(hit => hit.path)});
+        else if (want) report.unmatched.push({symbol: entry, footprint: want});
       }
       const pick = k => r[k] || chain.find(c => c.row[k])?.row[k] || "";
       const props = Object.assign(Object.create(null), ...chain.slice().reverse().map(c => c.row.props));
       const params = KI().searchParameters(props);
-      defs.push({id: hid(libId, "kicad", lib + ":" + r.n), name: r.n, prefix: kicadPrefix(pick("ref")), value: props.Value || r.n, category: categoryOf(lib), description: pick("d"), parameters: params,
-        state: "draft", symbol: stubSymbol(root.pins, root.parts, root.alt || r.alt), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3), footprintName: fp.n} : want ? {footprintName: fpName} : {}),
-        stub: {kind: "kicad", entry: lib + ":" + r.n, assets: chain.map(c => c.row.asset), files: [...new Set(chain.map(c => c.row.path))], ...(fp ? {footprint: fp.path, footprintLibrary: fp.lib} : {})}});
+      defs.push({id, name: IK().plain(r.n), prefix: KI().prefixOf(pick("ref")), value: props.Value || IK().plain(r.n), category: KI().categoryOf(lib), description: pick("d"), parameters: params,
+        state: "draft", symbol: stubSymbol(root.pins, root.parts, root.alt || r.alt), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3), footprintName: fp.n} : want ? {footprintName: want.split(":").pop()} : {}),
+        stub: {kind: "kicad", entry, assets: chain.map(c => c.row.asset), files: [...new Set(chain.map(c => c.row.path))], ...(fp ? {footprint: fp.path, footprintLibrary: fp.lib} : {}),
+          ...(byFilter ? {byFilter} : {}), ...(alternates.length ? {alternates: alternates.map(f => ({footprint: f.path, footprintLibrary: f.lib}))} : {})}});
     }
     for (const group of kicadFps.values()) for (const fp of group) {
       if (used.has(fp)) continue;
       report.footprintOnly++;
       // The previous index used the last matching file for the unsuffixed ID.
       const id = fp === group.at(-1) ? hid(libId, "kicad-fp", fp.lib + ":" + fp.n) : hid(libId, "kicad-fp", fp.lib + ":" + fp.n, fp.path);
-      defs.push({id, name: fp.n, prefix: "U", value: fp.n, category: categoryOf(fp.lib) || "KiCad footprints", description: fp.d,
+      defs.push({id, name: fp.n, prefix: "U", value: fp.n, category: fp.lib ? KI().categoryOf(fp.lib) : "KiCad footprints", description: fp.d,
         parameters: fp.kw ? {Keywords: fp.kw} : {}, state: "draft", footprint: stubFootprint(fp.n, fp.pads, fp.m3), stub: {kind: "kicad", entry: fp.lib + ":" + fp.n, files: [], footprint: fp.path, footprintLibrary: fp.lib}});
     }
     // Altium: a SchLib symbol joins the PcbLib footprint of the name its model gives, inside this folder only.
@@ -409,7 +406,7 @@ globalThis.WaffleLibrarySources = (() => {
   }
 
   // ------------------------------------------------------------------ materialise (stub -> complete definition)
-  const needs = stub => [...new Set([...(stub?.stub?.files || []), ...(stub?.stub?.footprint ? [stub.stub.footprint] : [])])];
+  const needs = stub => [...new Set([...(stub?.stub?.files || []), ...[stub?.stub, ...(stub?.stub?.alternates || [])].map(s => s?.footprint).filter(Boolean)])];
   function parseFile(path, bytes, expected) {
     const digest = sha(bytes);
     if (expected && expected !== digest) throw Error(base(path) + " changed after indexing. Rescan the library folder.");
@@ -436,12 +433,13 @@ globalThis.WaffleLibrarySources = (() => {
     return def.stub || origins.get(def) || findEntry(lib, def.id)?.stub;
   }
   function revision(lib, def) {
-    const s = descriptor(lib, def);
-    if (!s || !lib?.digests) return null;
-    if (s.hash) return s.hash;
+    const entry = descriptor(lib, def);
+    if (!entry || !lib?.digests) return null;
+    if (entry.hash) return entry.hash;
     const memo = session(lib).revisions ||= new WeakMap();
-    if (memo.has(s)) return memo.get(s);
-    const paths = needs({stub: s});
+    if (memo.has(entry)) return memo.get(entry);
+    // Footprints a filter offers beside the chosen one are no change to the component.
+    const {alternates, ...s} = entry, paths = needs({stub: s});
     const assets = s.assets?.[0] ? [...s.assets, ...(s.kind === "kicad" && s.footprint ? [lib.digests[s.footprint]] : [])] :
       paths.map(p => lib.digests[p]);
     const credits = s.kind === "kicad" ? [
@@ -449,7 +447,7 @@ globalThis.WaffleLibrarySources = (() => {
       lib.attribution?.footprints || folderCredit(lib, s.footprint, "footprints")
     ] : [];
     const hash = sha(JSON.stringify([s, assets, credits]));
-    memo.set(s, hash); return hash;
+    memo.set(entry, hash); return hash;
   }
   function matchesProvenance(lib, def, row) {
     const s = row.stub, src = def.source;
@@ -478,6 +476,8 @@ globalThis.WaffleLibrarySources = (() => {
     }
     return true;
   }
+  // What the source of a loaded component holds and the component doesn't, as plain sentences.
+  const losses = new WeakMap(), notes = def => losses.get(def?.stub || origins.get(def)) || [];
   function materialise(stub, files, attribution = {}, library) {
     const parsed = new Map();
     for (const path of needs(stub)) {
@@ -494,17 +494,20 @@ globalThis.WaffleLibrarySources = (() => {
       def = get(path).get(s.entry);
       if (!def || def.id !== s.entry) throw Error("The component " + stub.name + " is no longer in " + path + ".");
     } else if (s.kind === "kicad") {
-      const K = KI(), fp = s.footprint ? K.readFootprint(get(s.footprint), {file: s.footprint, path: s.footprint, library: s.footprintLibrary, sha256: sha256(s.footprint)}).def : null;
-      if (!s.files.length) def = fp;
+      const K = KI(), footprints = [s, ...(s.alternates || [])].filter(f => f.footprint).map(({footprint: path, footprintLibrary: library}) =>
+        ({...K.readFootprint(get(path), {file: path, path, library, sha256: sha256(path)}), file: {name: path}}));
+      let notes = footprints[0]?.notes || [];
+      if (!s.files.length) def = footprints[0].def;
       else {
         const entries = [], [lib, name] = [s.entry.slice(0, s.entry.lastIndexOf(":")), s.entry.slice(s.entry.lastIndexOf(":") + 1)];
         for (const p of s.files) for (const e of get(p)) entries.push({entry: e, file: {name: p, sha256: sha256(p)}, parentOnly: e.name !== name});
-        const built = K.buildLibraries(new Map([[lib, entries]])).symbols.find(x => x.name === name);
+        const read = K.buildLibraries(new Map([[lib, entries]])), built = read.symbols.find(x => x.name === name);
         if (!built) throw Error("The symbol " + s.entry + " could not be read.");
-        const fpLib = built.footprint.includes(":") ? built.footprint.slice(0, built.footprint.lastIndexOf(":")) : "";
-        if (fp && fpLib) fp.source.entry = fpLib + ":" + fp.name;
-        def = fp ? K.join([built], [{def: fp, library: fpLib, file: {name: s.footprint}}], {footprints: false}).library[0] : built.def;
+        def = built.def;
+        if (footprints.length) K.attach(def, footprints[0].def, footprints.slice(1).map(f => f.def));
+        notes = [...read.notes, ...(s.byFilter ? ["Its footprint " + def.footprint.name + " was chosen by the symbol's footprint filter. Check it"] : []), ...notes];
       }
+      losses.set(stub.stub, notes.map(note => note.replace(/\.$/, "")));
       def.source = Lib().portableSource(def, {
         symbols: attribution.symbols || folderCredit(library, s.files[0], "symbols"),
         footprints: attribution.footprints || folderCredit(library, s.footprint, "footprints")
@@ -852,7 +855,7 @@ globalThis.WaffleLibrarySources = (() => {
           const meta = head.result;
           if (local && (!meta || meta.generation === local.generation && meta.version === local.version)) { index = local; return; }
           if (local && state.indexes.get(id) === local) state.indexes.delete(id);
-          if (!meta?.generation || (meta.version !== 2 && meta.version !== 3 && meta.version !== INDEX_VERSION)) { index = meta; return; }
+          if (!meta?.generation || !(meta.version >= 2 && meta.version <= INDEX_VERSION)) { index = meta; return; }
           const files = {}, stampsOnly = currentGeneration === meta.generation;
           index = {...meta, files, ...(stampsOnly ? {stampsOnly: true} : {})};
           const blocks = new Map();
@@ -1099,11 +1102,6 @@ globalThis.WaffleLibrarySources = (() => {
       o.signal?.removeEventListener("abort", cancelled);
     }
   }
-  async function scanAll(o = {}) { const out = []; for (const f of folders()) {
-    if (o.signal?.aborted) break;
-    if (state.jobs.has(f.id) || o.restoring && state.libraries.get(f.id)?.stats) continue;
-    try { out.push(await scan(f, o)); } catch (e) { out.push({error: e?.message || String(e), folder: f.id}); }
-  } return out; }
   // Open the persisted catalogue on demand, without listing a folder or opening an archive.
   function openMetadata(id) {
     const rec = folders().find(f => f.id === id || f.libraryId === id);
@@ -1342,6 +1340,6 @@ globalThis.WaffleLibrarySources = (() => {
     }
     throw Error("Unknown library operation " + op + ".");
   }
-  return Object.freeze({LIMITS, classify, installationCredit, plan, ingest, assemble, needs, materialise, refresh, providers: {memory, archiveProvider, fileList, directoryHandle, nativeFolder},
-    folders, addFolder, removeFolder, library, libraries, scan, scanAll, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
+  return Object.freeze({LIMITS, classify, installationCredit, plan, ingest, assemble, needs, materialise, notes, refresh, providers: {memory, archiveProvider, fileList, directoryHandle, nativeFolder},
+    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
 })();

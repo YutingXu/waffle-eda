@@ -1164,6 +1164,50 @@ class SaveToClose:
         self.pending = False
 
 
+class EditorRestart:
+    """What one window offers when its page's process has ended, as on macOS and Windows: once, a
+    fresh page that reopens the project and offers this window's autosaved work. A page that ends
+    again after that only closes its window, so a design that ends the page cannot loop."""
+
+    REQUEST_PAGE = 1 << 32
+    HUNG = ("The editor is not responding.",
+            "It may be busy with a long task. Wait for it, or restart the editor: Waffle then offers your autosaved work, "
+            "and nothing is written to your files without asking.")
+
+    def __init__(self):
+        self.count = 0
+        self.session = None
+
+    def remember(self, session):
+        """The page's recovery session: what a restarted page of this window offers."""
+        if isinstance(session, str) and re.fullmatch("[0-9a-z]{1,32}", session):
+            self.session = session
+
+    @property
+    def offered(self):
+        return self.count == 0
+
+    def asked(self, request_id):
+        """The page in the window now sent this request, not one that has ended."""
+        return isinstance(request_id, int) and 0 < request_id - self.count * self.REQUEST_PAGE <= self.REQUEST_PAGE
+
+    def message(self):
+        if self.offered:
+            return "The editor closed unexpectedly.", "Restart the editor to review your autosaved work."
+        return ("The editor closed unexpectedly again.",
+                "Open Waffle again and choose File \u203a Recover to see autosaved work. "
+                "Help \u203a Troubleshooting \u203a Crash diagnostics\u2026 shows the failure history.")
+
+    def begin(self):
+        """The script that tells the next page it is a restart. Its requests are numbered apart, so
+        an answer still on its way to the lost page is never taken for one of its own."""
+        self.count += 1
+        context = {} if self.session is None else {"session": self.session}
+        self.session = None
+        return ("window.__waffleRendererRestart = " + json.dumps(context) + ";\n"
+                "window.__waffleBridgeRequestBase = " + str(self.count * self.REQUEST_PAGE) + ";\n")
+
+
 def question(Gtk, window, text, detail, accept):
     """A native question that only `accept` approves. Cancel is the default, so Enter never approves."""
     alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION, text=text)
@@ -1336,6 +1380,7 @@ class WorkspaceWindows:
                 requester["reply"](request_id, error=message)
 
     def adopt_scope(self, scope):
+        self.writer_available = True  # a restarted writer has its folder again
         if scope != self.scope:
             self.scope = scope
             self.fail_pending("The project window writer was replaced.")
@@ -1680,6 +1725,24 @@ def editor_shortcuts(editor, is_open, script_error):
     return offer, released
 
 
+def take_thumb_buttons(Gdk, view, *, step=False):
+    """Keep the buttons after the third from the page, because WebKitGTK reports them to it as the left button.
+
+    With `step`, the thumb buttons then reach the page as back and forward (DOM buttons 3 and 4) when they are let go.
+    The page owns what they do, and that they do nothing under a modal dialog (editor.js).
+    """
+    held = Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK
+
+    def taken(view, event):
+        # A page gets no pointerup for one button while another is still down.
+        if step and event.type == Gdk.EventType.BUTTON_RELEASE and event.button in (8, 9) and not event.state & held:
+            view.run_javascript("document.body?.dispatchEvent(new PointerEvent('pointerup', " + json.dumps(
+                {"button": event.button - 5, "pointerType": "mouse", "bubbles": True, "cancelable": True}) + ")); void 0",
+                None, None, None)
+        return event.button > 3
+    return [view.connect(signal, taken) for signal in ("button-press-event", "button-release-event")]
+
+
 def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
@@ -1699,15 +1762,21 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     bridge = "window.__waffleLaunchSettle = true;\nwindow.__waffleUpdateInstall = true;\n" + bridge
     if workspace:
         bridge = "window.__waffleWorkspaceLaunch = true;\n" + bridge
-    if initial_files or workspace:
-        bridge = "window.__waffleOpeningProject = true;\n" + bridge
-    bridge = "window.__waffleHostAccent = " + json.dumps(system_accent(Gtk.Button().get_style_context())) + ";\n" + bridge
     power = PowerSaver(power_profile_monitor())
-    if power.monitor is not None:
-        bridge = "window.__wafflePowerState = " + power.state() + ";\n" + bridge
-    manager.add_script(WebKit2.UserScript.new(
-        bridge, WebKit2.UserContentInjectedFrames.TOP_FRAME,
-        WebKit2.UserScriptInjectionTime.START, None, None))
+
+    def install_bridge(opening, restart=""):
+        """The script every page of this window starts with. opening: a project follows at once."""
+        script = "window.__waffleHostAccent = " + json.dumps(system_accent(Gtk.Button().get_style_context())) + ";\n" + restart
+        if power.monitor is not None:
+            script += "window.__wafflePowerState = " + power.state() + ";\n"
+        if opening or workspace:
+            script += "window.__waffleOpeningProject = true;\n"
+        manager.remove_all_scripts()
+        manager.add_script(WebKit2.UserScript.new(
+            script + bridge, WebKit2.UserContentInjectedFrames.TOP_FRAME,
+            WebKit2.UserScriptInjectionTime.START, None, None))
+
+    install_bridge(initial_files)
     editor = WebKit2.WebView.new_with_user_content_manager(manager)
     accent = None
 
@@ -1847,6 +1916,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
     external_store, external_runner = external_tools.Store(support), external_tools.Runner()
     renderer_failed = False
+    restart = EditorRestart()
     closed = False
     # Lock and presence sidecars (CollabLocks): their own worker, so a slow share never delays a save.
     collab_locks = CollabLocks()
@@ -1854,6 +1924,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     lan = LanRelay()
     collab_queue = ThreadPoolExecutor(max_workers=1)
     folder_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-folder")
+    folder_saving = False   # the folder worker is writing a save now
 
     def note_recent(path):
         recent.note(path)
@@ -2063,7 +2134,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 closing["asking"] = False
                 alert.destroy()
             if renderer_failed:
-                return True  # the crash path closes this window itself
+                return True  # the crash path asks about this window itself
             if response == Gtk.ResponseType.ACCEPT:
                 if save_to_close.start():
                     editor.run_javascript(
@@ -2076,8 +2147,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         close_project(folder_current, wait=True)
         return False
 
+    def asked_by_page(request_id):
+        """The one check for work that ends late: the page that asked for it is still there."""
+        return not closed and not renderer_failed and restart.asked(request_id)
+
     def reply(request_id, value=None, error=None):
-        if closed or renderer_failed:
+        if not asked_by_page(request_id):
             return
         args = ", ".join(json.dumps(v, ensure_ascii=True) for v in (request_id, value, error))
         editor.run_javascript("window.__waffleReceive(" + args + ")", None, None, None)
@@ -2305,8 +2380,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         copy_hashes, copied = authorised_document_copies(request, grant) if action == "folderCommit" else ({}, [])
 
         def work():
+            nonlocal folder_saving
             claimed = False
             acknowledged = False
+            folder_saving = action in ("folderCommit", "folderResolve")
             def saved(result):
                 nonlocal acknowledged
                 acknowledged = True
@@ -2389,6 +2466,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 else:
                     GLib.idle_add(reply, request_id, None, refusal(error))
             finally:
+                folder_saving = False
                 if picked is not None and not claimed:
                     os.close(picked)
         folder_queue.submit(work)
@@ -2584,8 +2662,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             def deliver():
                 done = import_ops.pop(op, None)
                 if not done:
-                    if not closed and not renderer_failed:
-                        reply(request_id, error="The imported design changed.")
+                    reply(request_id, error="The imported design changed.")
                     return False
                 done()
                 try:
@@ -2693,7 +2770,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
         def completed(job):
             def deliver():
-                if closed or renderer_failed:
+                if not asked_by_page(request_id):
                     return False
                 try:
                     if conversion_op is not None and import_ops.pop(conversion_op, None) is None:
@@ -2740,7 +2817,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     def read_git(request_id, action, binding, revision, op=None, query_args=None, saved_folder=None):
         def deliver(callback, *args):
-            if closed or renderer_failed:
+            if not asked_by_page(request_id):
                 return False
             if git_source != binding and folder_current != binding[0]:
                 reply(request_id, error="The active project changed. Open revision review again.")
@@ -2758,7 +2835,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return git_head.ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
 
         try:
-            if closed or renderer_failed:
+            if not asked_by_page(request_id):
                 return
             if saved_folder is None:
                 value = read()
@@ -2804,6 +2881,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         action = request.get("action")
         if action == "launchReady":
             reveal()
+            return
+        if action == "recoverySession":
+            restart.remember(request.get("session"))
             return
         if action == "workspaceLaunchFailed":
             fail_workspace_launch()
@@ -2913,9 +2993,6 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             window.set_title("Waffle •" if dirty else "Waffle")
             return
         try:
-            if action == "recoverySession":
-                reply(request["id"], None)
-                return
             if action == "readUpdateFile":
                 threading.Thread(target=answer, args=(request["id"], lambda: self_update.read_update_file(ROOT, request)),
                                  daemon=True).start()
@@ -3173,8 +3250,6 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
                 def completed(job, request_id=request_id):
                     def deliver():
-                        if closed:
-                            return False
                         try:
                             reply(request_id, job.result())
                         except Exception as error:
@@ -3619,6 +3694,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             child_view.connect("ready-to-show", on_ready_to_show),
             child_view.connect("close", on_view_close),
             child_view.connect("permission-request", lambda _v, req: (req.deny(), True)[1]),
+            *take_thumb_buttons(Gdk, child_view),
         ]
 
         win_handlers = [
@@ -3764,78 +3840,147 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             follow_link(startup_link)
             startup_link = None
         if event == WebKit2.LoadEvent.FINISHED and startup and editor.get_uri() == PAGE.as_uri():
-            editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))",
-                                  None, None, None)
+            page = restart.count
+
+            def ask_for_project():
+                if startup and page == restart.count and not closed and not renderer_failed:
+                    editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))",
+                                          None, None, None)
+                return False
+            # Opening waits for the project's lock on GTK's thread: a save that a lost page began ends first.
+            if restart.count and folder_saving:
+                editor.run_javascript("window.WaffleNavHost?.info('Waiting for the last save to finish.')", None, None, None)
+            folder_queue.submit(GLib.idle_add, ask_for_project)
 
     # Responsiveness watchdog: WebKitGTK reports a web process that stopped answering. The user
-    # may wait, or close the window (the page is ended, the sidecar kept); reopening Waffle offers
-    # the autosaved work. The dialog goes away by itself if the page answers again.
-    hang = {"dialog": None, "closing": False}
+    # may wait, or restart the editor (the page is ended, and a fresh one offers the autosaved
+    # work). The dialog goes away by itself if the page answers again, and comes
+    # back 30 seconds after Wait if it has not, as on macOS.
+    hang = {"dialog": None, "restart": False}
 
     def responsiveness_changed(*_):
+        if closed or renderer_failed:
+            return False
         dialog = hang["dialog"]
         if editor.get_property("is-web-process-responsive"):
             if dialog is not None:
                 hang["dialog"] = None
                 dialog.destroy()
-            return
-        if renderer_failed or dialog is not None:
-            return
+            return False
+        if dialog is not None:
+            return False
+        text, detail = restart.HUNG
         dialog = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
-                                   buttons=Gtk.ButtonsType.NONE, text="The editor is not responding.")
-        dialog.format_secondary_text("It may be busy with a long task. Wait for it, or close the window: reopening Waffle "
-                                     "offers your autosaved work, and nothing is written to your files without asking.")
+                                   buttons=Gtk.ButtonsType.NONE, text=text)
+        dialog.format_secondary_text(detail)
+        dialog.add_button("Restart Editor", Gtk.ResponseType.ACCEPT)
         dialog.add_button("Wait", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Close Window", Gtk.ResponseType.CLOSE)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
         hang["dialog"] = dialog
 
         def answered(widget, response):
             if hang["dialog"] is widget:
                 hang["dialog"] = None
             widget.destroy()
-            if response == Gtk.ResponseType.CLOSE and not renderer_failed:
-                hang["closing"] = True
-                record_renderer_termination(support, "unresponsive")
-                editor.terminate_web_process()
+            if renderer_failed:
+                return
+            if response != Gtk.ResponseType.ACCEPT:
+                GLib.timeout_add_seconds(30, responsiveness_changed)
+                return
+            hang["restart"] = True
+            record_renderer_termination(support, "unresponsive")
+            editor.terminate_web_process()
 
         dialog.connect("response", answered)
         dialog.show()
+        return False
+
+    def release_project():
+        """Let go of everything the page had open. The folder queue finishes a save under way first."""
+        reset_import()
+        pending_import.clear()
+        retained_inputs.clear()
+        for grant in list(folders):
+            close_folder(grant)
+        for _, document in native_members.values():
+            folder_queue.submit(document.close)
+        native_members.clear()
+
+    def restart_editor():
+        """A fresh page in place of the one that ended. It reopens the saved project through the
+        normal open request; its autosaved work is offered, and nothing is restored without a choice."""
+        nonlocal renderer_failed, accent, dirty, editor_dirty, project_name, foreign_import_id
+        nonlocal picked_history, git_source, butter_drop_enabled
+        renderer_failed = hang["restart"] = False
+        dirty = editor_dirty = butter_drop_enabled = project_open.has_project = False
+        accent = project_name = foreign_import_id = picked_history = git_source = None
+        closing.update(foreign=None, approved=None)
+        window.set_title("Waffle")
+        install_bridge(startup, restart.begin())
+        editor.load_uri(PAGE.as_uri())
 
     def renderer_terminated(_editor, reason):
         nonlocal renderer_failed, startup
         if renderer_failed:
             return
         renderer_failed = True
-        startup = []
+        project = current_project() or project_open.opening_path
+        # A file the user chose while the page was failing goes first.
+        if not startup and project is not None:
+            startup = [project]
         project_open.finished(False)
         close_all_tool_windows()
         if not workspace:
             reveal()
-        else:
-            cancel_launch_timer()
+        if window.get_opacity() == 1 and not window.get_visible():
+            window.show()  # a project's main window, closed while its other windows stay open
         if workspace_group is not None:
             workspace_group.renderer_failed(workspace_peer)
-        reset_import()
+        retire_typed_drop()
         save_to_close.abandon()
         finish_update_save(False)
+        lan.stop()
+        collab_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
+        release_project()
         if launch_failed:
             return
-        if hang["dialog"] is not None:
-            hang["dialog"].destroy()
-            hang["dialog"] = None
-        if hang["closing"]:
-            window.destroy()  # the user chose Close Window; the sidecar survives
+        # A question or file dialog of the lost page has nobody left to answer.
+        for dialog in Gtk.Window.list_toplevels():
+            if isinstance(dialog, Gtk.Dialog) and dialog.get_transient_for() is window:
+                dialog.response(Gtk.ResponseType.CANCEL)
+        if not hang["restart"]:
+            reasons = WebKit2.WebProcessTerminationReason
+            code = "exited" if reason == reasons.CRASHED else "memory-limit" if reason == reasons.EXCEEDED_MEMORY_LIMIT else "terminated"
+            record_renderer_termination(support, code)
+        # The user chose Restart Editor already, or other windows show this project and wait for it.
+        if hang["restart"] or workspace_group is not None and restart.offered:
+            restart_editor()
             return
-        reasons = WebKit2.WebProcessTerminationReason
-        code = "exited" if reason == reasons.CRASHED else "memory-limit" if reason == reasons.EXCEEDED_MEMORY_LIMIT else "terminated"
-        record_renderer_termination(support, code)
-        alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.ERROR,
-                                  buttons=Gtk.ButtonsType.CLOSE, text="Waffle's editor closed unexpectedly.")
-        alert.format_secondary_text("Reopen Waffle and choose File › Recover to review your autosaved work.")
-        alert.run()
-        alert.destroy()
-        # The native sidecar survives this closing path.
-        window.destroy()
+        if workspace and window.get_opacity() < 1:
+            fail_workspace_launch()
+            return
+        text, detail = restart.message()
+        alert = Gtk.MessageDialog(transient_for=window, modal=True, destroy_with_parent=True,
+                                  message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.NONE, text=text)
+        alert.format_secondary_text(detail)
+        Gtk.WindowGroup().add_window(alert)  # several windows can ask at once, each for itself
+        alert.add_button("Close Window", Gtk.ResponseType.CLOSE)
+        if restart.offered:
+            alert.add_button("Restart Editor", Gtk.ResponseType.ACCEPT)
+            alert.set_default_response(Gtk.ResponseType.ACCEPT)
+
+        def answered(widget, response):
+            if response == Gtk.ResponseType.DELETE_EVENT:
+                return  # Escape chooses neither, as on macOS
+            widget.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                restart_editor()
+            else:
+                window.destroy()  # the autosaved work stays
+
+        alert.connect("response", answered)
+        alert.connect("delete-event", lambda *_: True)
+        alert.show()
 
     editor_handlers = [editor.connect("style-updated", accent_changed),
         editor.connect("context-menu", context_menu),
@@ -3844,6 +3989,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         editor.connect("web-process-terminated", renderer_terminated),
         editor.connect("decide-policy", policy),
         editor.connect("create", create_tool_window),
+        *take_thumb_buttons(Gdk, editor, step=True),
     ]
     if editor.find_property("is-web-process-responsive") is not None:  # WebKitGTK 2.34 and later
         editor_handlers.append(editor.connect("notify::is-web-process-responsive", responsiveness_changed))
@@ -3868,15 +4014,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             editor.disconnect(handler)
         for handler in window_handlers:
             window.disconnect(handler)
-        reset_import()
-        pending_import.clear()
-        retained_inputs.clear()
-        for grant in list(folders):
-            close_folder(grant)
+        release_project()
         notebook.shutdown()
-        for _, document in native_members.values():
-            folder_queue.submit(document.close)
-        native_members.clear()
         # Let ordered writes, Git reads and their queued resource cleanup drain
         # without holding GTK's thread while a window closes.
         folder_queue.shutdown(wait=False)

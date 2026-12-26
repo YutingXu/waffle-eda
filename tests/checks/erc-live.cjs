@@ -85,17 +85,16 @@ async function workerTopology() {
   U.record(project);
   const fresh = E.run(project);
   const N = WaffleNetsPanel, compile = H.compileCached, summary = N.summary;
-  let builds = 0, summaries = 0, wire;
+  let builds = 0, summaries = 0;
   H.compileCached = (...args) => { builds++; return compile(...args); };
   N.summary = (...args) => { summaries++; return summary(...args); };
   try {
-    const context = {project, generation:1, progress:row => {wire = row.hierarchy;},
+    const context = {project, generation:1,
       store:{documentIndex:id => project.documents.findIndex(doc => doc.id === id)}};
     const reply = await worker.run("schematic-live", {check:true, calculationSnapshot:null}, context);
-    assert.ok(wire, "one check sends its hierarchy before finishing checks");
-    assert.equal(reply.hierarchy, null);
-    const separate = await worker.run("schematic-live", {}, context);
-    assert.equal(separate.hierarchy, wire, "a later navigation request reuses the same hierarchy payload");
+    assert.deepEqual(Object.keys(reply), ["result"], "a check sends its findings, not the hierarchy");
+    const {hierarchy:wire} = await worker.run("schematic-live", {}, context);
+    assert.equal((await worker.run("schematic-live", {}, context)).hierarchy, wire, "a later navigation request reuses the same hierarchy payload");
     await worker.run("schematic-connections", {}, context);
     const nets = await worker.run("schematic-nets", {docId:root.id}, context);
     const sorted = await worker.run("schematic-nets", {docId:root.id, filter:{sort:"name", dir:-1}}, context);
@@ -129,4 +128,68 @@ async function workerTopology() {
     console.log("ok - shared worker topology and ERC parity through repeated sheet instances");
   } finally {H.compileCached = compile; N.summary = summary; U.reset();}
 }
-require("../support/async-suite.cjs")(workerTopology);
+// The editor's live check with the design worker's code behind a copy of each message: after an edit the worker sends only the
+// findings that differ from the list the page holds, and the page shows what a fresh run finds.
+async function changedFindings() {
+  for (const m of ["i18n", "nav-common", "project-session", "diagnostics", "erc-findings", "checks", "live-schematic", "erc-live"])
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const G = globalThis, K = WaffleChecks, F = WaffleERCFindings, project = synthetic(), prefs = {}, replies = [], copy = v => JSON.parse(JSON.stringify(v));
+  const host = {project:() => project, revision:() => revision, defs:() => null, doc:() => project.documents[0], panes:() => [], on() {}};
+  const old = Object.fromEntries(["document", "WaffleNavHost", "WafflePref", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
+  let revision = 1, lost = false, restarted = false, changed, compiled = new Set();
+  G.document = {hidden:false, addEventListener() {}, getElementById:() => null, querySelector:() => null};
+  G.WaffleNavHost = host;
+  G.WafflePref = {get:(k, d) => prefs[k] ?? d};
+  G.WafflePrefs = {registerPage() {}, on:(keys, f) => { if (keys === "checks.") changed = f; }};
+  G.WafflePower = {visible:() => true, efficient:() => false};
+  G.WaffleDesignWorker = {run: async (_, operation, args) => {
+    const store = {documentIndex:id => project.documents.findIndex(doc => doc.id === id)};
+    const reply = await WaffleSchematicWorker.run(operation, {...copy(args), ...(restarted && {from:-1})}, {project, generation:revision, store});
+    if (lost) { lost = false; throw Object.assign(Error("superseded"), {name:"AbortError"}); }
+    if (!args.check) return reply;
+    replies.push(copy(reply.result));
+    return copy(reply);
+  }};
+  const text = v => JSON.stringify({...v, raw:{...v.raw, time:undefined}}), shown = () => K.violations({source:"erc"});
+  const settle = async label => {
+    K.scheduler.plan("erc", {now:true});
+    for (let k = 0; k < 2000 && K.scheduler.pending("erc", project); k++) await new Promise(done => setTimeout(done, 1));
+    const options = {live:true, compiled, real:prefs["checks.liveSeverity"] === "real"};
+    const fresh = E.run(project).messages.map(m => F.fromERC(m, options)).filter(Boolean).map(text);
+    assert.ok(fresh.length > 20 && shown().map(text).join("\n") === fresh.join("\n"), label + ": the page shows what a fresh run finds");
+    assert.equal(K.problemReport(project).total, shown().length, label + ": the count follows the changes");
+    return replies.at(-1);
+  };
+  const edit = (sheet, ref) => { const doc = project.documents[sheet], item = doc.items.find(i => i.kind === "part"); if (ref) item.ref = ref; else doc.items.splice(doc.items.indexOf(item), 1); U.record(project, {doc, items:[item]}); revision++; };
+  try {
+    U.reset(); U.touch(project); U.sync(project); K.scheduler.reset(); K.clear();
+    WaffleNavCommon.hostReady(host);
+    assert.ok((await settle("first")).messages, "the first pass sends every finding");
+    assert.ok(!WaffleLiveSchematic.peek(host), "a check alone brings no compiled project");
+    const {hierarchy} = await WaffleLiveSchematic.request(host), names = h => Array.from(h.nets, n => n.name);
+    assert.deepEqual(names(hierarchy), names(E.run(project).hierarchy), "a click that asks gets it");
+    assert.equal(WaffleLiveSchematic.peek(host).hierarchy, hierarchy);
+    const before = shown(), objects = new Set(before);
+    edit(0, "X1");
+    const rows = (await settle("after an edit")).changes.filter(row => !Array.isArray(row));
+    assert.ok(rows.length && rows.length < before.length / 2, "an edit sends what changed: " + rows.length + " of " + before.length);
+    assert.equal(shown().filter(v => !objects.has(v)).length, rows.length, "a finding that stays is the object the page had");
+    edit(1, null);
+    await settle("after a deletion");
+    assert.ok(shown().length !== before.length);
+    edit(1, "X2"); lost = true;
+    assert.ok((await settle("after a lost reply")).changes, "a lost reply does not cost a whole list");
+    // A list the worker does not have (Compile made it, or another worker sent it) is replaced whole.
+    const report = E.run(project);
+    compiled = new Set(report.messages.map(F.keyOf).filter(Boolean));
+    WaffleERCLive.compiled(project, report); edit(2, "X3");
+    assert.ok((await settle("after Compile")).messages);
+    restarted = true; edit(3, "X4");
+    assert.ok((await settle("with another worker")).messages);
+    assert.ok(shown().some(v => v.severity === "hint"));
+    prefs["checks.liveSeverity"] = "real"; changed({key:"checks.liveSeverity"});
+    await settle("at real severities");
+    console.log("ok - a live pass sends the findings that changed, through lost replies, Compile, a new worker and a preference");
+  } finally { K.scheduler.reset(); K.clear(); U.reset(); Object.assign(G, old); }
+}
+require("../support/async-suite.cjs")(async () => { await workerTopology(); await changedFindings(); });

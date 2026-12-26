@@ -2,24 +2,24 @@
  "mirrors": {
   "design": "packed",
   "refill": "packed",
-  "design rules": "plain, not yet moved"
+  "design rules": "packed"
  },
  "files": {
   "kernel/geometry/board-shape-core.js": {
-   "count": 2,
-   "why": "Segments of a contour, not rows."
+   "count": 3,
+   "why": "Segments of a contour and the region they bound, not rows."
   },
   "kernel/geometry/land-contours.js": {
-   "count": 2,
-   "why": "A pad's outline as computed, not its row."
+   "count": 3,
+   "why": "A pad's outline as computed, and a definition's pad (joinedShapes), not a board's row."
   },
   "kernel/geometry/mask-openings.js": {
-   "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 1,
+   "why": "An opening's shape as computed, not a row."
   },
   "kernel/geometry/resolved-geometry.js": {
-   "count": 11,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 7,
+   "why": "A keep-out's row after clone(), which reads a packed row through plain, a shape of a footprint, regions of stored copper, and an owner's drawing values."
   },
   "kernel/model/layers.js": {
    "count": 3,
@@ -27,11 +27,11 @@
   },
   "kernel/model/model.js": {
    "count": 31,
-   "why": "Arcs, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields). The design and refill workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
+   "why": "Arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
   },
   "kernel/model/net-ties.js": {
    "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "own() of a part's pin nets and parameters, not of its row."
   },
   "kernel/model/packed-board.js": {
    "count": 5,
@@ -70,8 +70,8 @@
    "why": "Calculation results, not rows."
   },
   "packages/connectivity/connectivity.js": {
-   "count": 3,
-   "why": "addEntity of a board's row and of a definition's pads. Loaded by the design worker, which never builds a board's connectivity. The design rule worker does: not yet moved."
+   "count": 2,
+   "why": "A pad of a definition, and the outline computed for an entity."
   },
   "packages/dfm-dfa/dfa.js": {
    "count": 3,
@@ -83,43 +83,43 @@
   },
   "packages/drc/drc-certs.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Findings, not rows."
   },
   "packages/drc/drc-fixes.js": {
    "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "clone() of findings and of the page's own rows, when it applies a fix. The worker only offers fixes."
   },
   "packages/drc/drc-online.js": {
    "count": 3,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "The tracks being routed, which the page has, the journal the engine keeps itself where the caller gives none (snapshots; a worker's mirror is one), and findings."
   },
   "packages/drc/drc-pours.js": {
    "count": 3,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Regions of stored copper and the engine's own state, not rows."
   },
   "packages/drc/finding-table.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Values of a finding, not rows."
   },
   "packages/drc/flex-drc.js": {
-   "count": 1,
-   "why": "A coverlay opening made by coverlayOpenings, not a board row."
+   "count": 2,
+   "why": "Coverlay openings made by coverlayOpenings and the fields of a finding, not board rows."
   },
   "packages/drc/more-rules.js": {
    "count": 7,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 54,
-   "why": "Rule records, violations, rule subjects and pads of definitions; extract(), which spreads a row, gets plain(row) from the one caller in the design and refill workers (design-query-geometry.js copperFor). The design rule worker calls it with rows: not yet moved."
+   "count": 48,
+   "why": "Rule records, violations, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {
    "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Findings, not rows."
   },
   "packages/drc/z-clearance.js": {
    "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Findings, not rows."
   },
   "packages/eco-netlist/eco.js": {
    "count": 13,
@@ -130,28 +130,36 @@
    "why": "Search options, not a row."
   },
   "packages/editor-tools/variants.js": {
-   "count": 5,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 3,
+   "why": "own() and parameter tables: a part's parameters, not its row."
   },
   "packages/erc/erc.js": {
    "count": 1,
    "why": "A schematic's compiled pins; sheets stay plain."
   },
   "packages/fab-outputs/fab-outputs.js": {
-   "count": 11,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 12,
+   "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
+  },
+  "packages/fab-outputs/fab-presets.js": {
+   "count": 8,
+   "why": "Preset data, its limits and hashes, the board's stackup record and the rule book, not rows."
+  },
+  "packages/fab-outputs/fab-profiles.js": {
+   "count": 4,
+   "why": "Profile records and the rule book, not rows."
   },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Rotation rules, and the parts an export places, which the page makes. The worker places none."
   },
   "packages/impedance/impedance-checks.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Vias as the check lists them, and findings."
   },
   "packages/impedance/impedance.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Results of a solution and a geometry, not rows."
   },
   "packages/insights/insights-intent.js": {
    "count": 3,
@@ -179,23 +187,23 @@
   },
   "packages/mcad-dxf/step-export.js": {
    "count": 5,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Parameters, contours, bodies, parts of a model and options, not rows."
   },
   "packages/pcb-editing/board-shape.js": {
-   "count": 1,
-   "why": "Segments of a contour, not rows."
+   "count": 3,
+   "why": "Segments of a contour and the region they bound, not rows."
   },
   "packages/pcb-editing/component-classes.js": {
    "count": 2,
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
-   "count": 4,
-   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText), which the design and refill workers do not ask for. The design rule worker does: not yet moved."
+   "count": 5,
+   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText, twice), which takes plain(item)."
   },
   "packages/pcb-editing/via-fence.js": {
    "count": 4,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Values of a key, points of a path, options, and the rows the page changes when it applies a plan."
   },
   "packages/pcb-pours/live-pour-worker.js": {
    "count": 2,
@@ -207,27 +215,27 @@
   },
   "packages/pcb-pours/polygon-pour.js": {
    "count": 32,
-   "why": "Regions, islands, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
+   "why": "Regions, islands, solve shapes, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
   },
   "packages/pcb-routing/length-tuning.js": {
    "count": 31,
-   "why": "Options, xSignals, tuning plans and shadow boards, which the page makes, and pads of definitions. The workers ask for net lengths only."
+   "why": "Options, xSignals, tuning plans and shadow boards, which the page makes, and pads of definitions. The workers ask for net lengths and the length rules' findings only."
   },
   "packages/pcb-routing/timing-vision.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Options, not rows."
   },
   "packages/pcb-routing/topology.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "A net's analysis and findings, not rows."
   },
   "packages/pcb-routing/xsignals.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "xSignals and their results, not rows."
   },
   "packages/pcb-stackup/rigid-flex.js": {
-   "count": 4,
-   "why": "hasOwnProperty.call(o, k) is the module's own helper for stack layers; the others copy bend lines and stiffeners of doc.stackup, which are never board rows."
+   "count": 7,
+   "why": "hasOwnProperty.call(o, k) is asked of the settings given for a region; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
    "count": 6,
@@ -235,15 +243,15 @@
   },
   "packages/pcb-stackup/via-stubs.js": {
    "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "own() of a part's pin nets, not of its row."
   },
   "packages/pcb-stackup/viastack.js": {
    "count": 3,
-   "why": "A via's display copy and stack mode edits, and stackup rows. The design and refill workers ask for neither."
+   "why": "A via's display copy and stack mode edits, and stackup rows. The workers ask for neither."
   },
   "packages/pdn/pdn.js": {
-   "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 4,
+   "why": "Parameter tables and current vectors, and solver jobs compared by value; not rows."
   },
   "packages/query/design-query-context.js": {
    "count": 2,
@@ -271,11 +279,15 @@
   },
   "packages/query/query.js": {
    "count": 3,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Result rows and options, not a board's rows."
   },
   "packages/schematic-authoring/multichannel.js": {
    "count": 4,
    "why": "Channel updates of the page's own rows."
+  },
+  "packages/schematic-authoring/sch-appearance.js": {
+   "count": 6,
+   "why": "A size's text, a parameter table, the paints of schematic objects, and displayItem()'s view of one; sheets stay plain. For a board, the workers ask only how a text's backslashes read (negation, singleNegation)."
   },
   "packages/schematic-authoring/sch-objects.js": {
    "count": 7,
@@ -291,27 +303,27 @@
   },
   "packages/si/return-path.js": {
    "count": 3,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "own() of a part's pin nets, and pads and pins of a definition."
   },
   "packages/si/si.js": {
    "count": 6,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "own() of a part's pin nets, profiles, findings, preferences and a plot's attributes."
   },
   "packages/thermal/ipc2152.js": {
    "count": 4,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "own() of parameter tables, options, and rule subjects."
   },
   "packages/translator-worker/board-shape-sources.js": {
-   "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 3,
+   "why": "Segments of a contour, and the module itself."
   },
   "packages/view3d/flex-fold.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Parts of a mesh, not rows."
   },
   "shared/geometry-graphics/vectorize.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Options, not rows."
   },
   "shared/parsers/altium-records.js": {
    "count": 4,
@@ -319,7 +331,7 @@
   },
   "shared/parsers/sexpr.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Fields of a parsed net class, not rows."
   },
   "shell/loader-workers/design-worker.js": {
    "count": 4,
