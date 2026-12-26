@@ -2,7 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../encoding-crypto/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
-// WaffleSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
+// WaffleSexpr parses S-expression text (.kicad_sch, .kicad_pcb and the other KiCad files) into
 // nested arrays: (head a "b" (c)) -> ["head","a","b",["c"]]. Quoted strings and
 // bare atoms both become strings; numbers are read on demand with num().
 //
@@ -11,11 +11,18 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../encod
 //   read(name, bytes)        -> {documents, library, notes} for one file
 //   readSet([{name, bytes}]) -> one result per file, in order, after cross-file
 //                               linking (KiCad project settings, sheet references)
-// Everything is written from the publicly documented file formats; see
-// tests/import-*.cjs for the synthetic fixtures that pin the behaviour.
+// Everything is written from the publicly documented file formats.
 globalThis.WaffleSexpr = (() => {
+  const CONFLICT = "The file has unresolved merge conflict markers (<<<<<<<). Resolve the merge, then import it again.";
   const MAX_DEPTH = 256, MAX_TEXT = 512 * 1024 * 1024, MAX_LISTS = 20000000;
-  function parse(text, {comments = false} = {}) {
+  // The escapes KiCad's reader knows; any other backslash is itself.
+  const ESCAPES = {'"': '"', "\\": "\\", a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v"}, CODE = /x[0-9a-fA-F]{1,2}|[0-7]{1,3}/y;
+  // KiCad reads a line whose first character is # as a comment, and a # elsewhere as text.
+  function startsLine(text, i) {
+    while (i > 0) { const c = text.charCodeAt(--i); if (c === 10) return true; if (c > 32) return false; }
+    return true;
+  }
+  function parse(text) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
     const n = text.length, root = [], stack = [root];
     let i = 0, top = root, lists = 0;
@@ -27,8 +34,8 @@ globalThis.WaffleSexpr = (() => {
         const l = []; top.push(l); stack.push(l); top = l; i++;
       }
       else if (c === 41) { if (stack.length < 2) throw Error("Unbalanced ')' at character " + i + "."); stack.pop(); top = stack[stack.length - 1]; i++; }
-      else if (comments && c === 35) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c <= 32) i++;
+      else if (c === 35 && startsLine(text, i)) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c === 34) {
         let s = "", j = i + 1;
         for (;;) {
@@ -36,9 +43,13 @@ globalThis.WaffleSexpr = (() => {
           const d = text.charCodeAt(j);
           if (d === 34) break;
           if (d === 92) {
-            const e = text[j + 1];
-            s += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e === undefined ? "" : e;
-            j += 2; continue;
+            const e = text[++j];
+            if (Object.hasOwn(ESCAPES, e)) { s += ESCAPES[e]; j++; continue; }
+            CODE.lastIndex = j;
+            const code = CODE.exec(text)?.[0];
+            if (code) { s += String.fromCharCode(code[0] === "x" ? parseInt(code.slice(1), 16) : parseInt(code, 8) & 255); j += code.length; }
+            else s += "\\";
+            continue;
           }
           let k = j;
           while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }
@@ -48,7 +59,9 @@ globalThis.WaffleSexpr = (() => {
       } else {
         let j = i;
         while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; j++; }
-        top.push(text.slice(i, j)); i = j;
+        const word = text.slice(i, j);
+        if (word === "<<<<<<<" || word === ">>>>>>>") throw Error(CONFLICT);
+        top.push(word); i = j;
       }
     }
     if (stack.length !== 1) throw Error("Unbalanced parentheses: the file is truncated.");
@@ -87,7 +100,7 @@ globalThis.WaffleSexpr = (() => {
     }
     return null;
   }
-  return {parse, all, one, val, num, xy, flag,pngInfo};
+  return {parse, all, one, val, num, xy, flag,pngInfo,CONFLICT};
 })();
 
 globalThis.WaffleImportFormats = (() => {
@@ -293,7 +306,7 @@ globalThis.WaffleImportFormats = (() => {
   }
   // Points along an arc in the coordinates given, `sweep` degrees from angle `start`.
   // Import-wide geometry budget: every generated or parsed point is spent from it, so a
-  // small file cannot expand into gigabytes of arcs, polygons or zones (review finding 1).
+  // small file cannot expand into gigabytes of arcs, polygons or zones.
   const BUDGET = 2000000, budget = {used: 0};
   function fatal(message) { const e = Error(message); e.fatal = true; return e; }
   // Library indexing reads many small files one by one: each starts with a full budget.
@@ -433,7 +446,7 @@ globalThis.WaffleImportFormats = (() => {
     return fallback();
     function fallback() {
       // Chaining of flattened primitives; the largest closed loop is the board. Path ends are
-      // indexed in a 0.01 mm hash grid, so each step is O(1) (review finding 6).
+      // indexed in a 0.01 mm hash grid, so each step is O(1).
       if (edges.length > 200000) {
         if (observe) edges.forEach((_, i) => observe(i, "dropped", "The outline exceeds the tracing limit."));
         return ["The board outline has too many edges (" + edges.length + ") to trace; draw it as fewer primitives."];
@@ -573,19 +586,11 @@ globalThis.WaffleImportFormats = (() => {
     if(audit && globalThis.WaffleRules)classDefaults.set(doc,classRuleEvidence(doc.rules,defaults));
   }
 
-  function sourceClassDefaults(doc) {
-    const evidence = classDefaults.get(doc);
-    const R = globalThis.WaffleRules;
-    if (!R) return evidence;
-    const derived = new Set((doc?.rules?.list || []).filter(rule =>
-      rule.origin?.kind === "default" && rule.origin.key === rule.id && !R.kit.allScope(rule.scope)).map(rule => rule.id));
-    if (!derived.size) return evidence;
-    // Use the final imported rule. A linked source can raise the priority of
-    // its own constraint while keeping the generated pad-only limit as a fallback.
-    const baselines = R.migrate(doc.rules).list.filter(rule => derived.has(rule.id)).map(rule =>
-      ({id:rule.id, type:rule.type, explicit:false, baseline:rule}));
-    return [...(evidence || []), ...baselines];
+  // Rules an importer sets in place of Waffle's stock ones: until someone edits them, no export counts them as the design's.
+  function importerRules(doc, rules) {
+    classDefaults.set(doc, [...(classDefaults.get(doc) || []), ...rules.map(rule => ({id: rule.id, type: rule.type, explicit: false, baseline: {...rule}}))]);
   }
+  const sourceClassDefaults = doc => classDefaults.get(doc);
 
   // ------------------------------------------------------------ hostile-input guards
   // Dictionaries keyed by file content: no prototype, so "__proto__" or "constructor"
@@ -594,7 +599,7 @@ globalThis.WaffleImportFormats = (() => {
   // Stores value under a content-supplied key on a model object; refuses "__proto__".
   const put = (o, k, v) => { if (k === "__proto__") return false; o[k] = v; return true; };
   // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
-  // `cost` (optional {steps, max}) caps the total work of many matches (review finding 7).
+  // `cost` (optional {steps, max}) caps the total work of many matches.
   function wildcard(pattern, text, cost) {
     const p = String(pattern).slice(0, 256), t = String(text).slice(0, 255);
     let pi = 0, ti = 0, star = -1, mark = 0;
@@ -629,10 +634,12 @@ globalThis.WaffleImportFormats = (() => {
         if (g.pads) g.pads = keep(g.pads, p => okXY(p) && fin(p.w) && p.w > 0 && fin(p.h) && p.h > 0 && (p.drill == null || fin(p.drill) && p.drill >= 0) &&
           (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint)));
       }
+      // The text of a skipped pin goes with it.
+      if (def.schDrawing?.pins) def.schDrawing.pins = def.schDrawing.pins.filter(t => okPoint(t.start) && okPoint(t.end));
     }
     for (const doc of result.documents || []) {
       for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); }
-      doc.items = keep(doc.items, i => (!["label", "netlabel", "power", "port", "offsheet"].includes(i.kind) || typeof i.text === "string") && i.points ? i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) : okXY(i) &&
+      doc.items = keep(doc.items, i => (!["label", "netlabel", "power", "port", "offsheet"].includes(i.kind) || typeof i.text === "string") && i.points ? i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i) : okXY(i) &&
         (i.diameter == null || fin(i.diameter) && i.diameter > 0) && (i.w == null || fin(i.w) && i.w > 0) && (i.h == null || fin(i.h) && i.h > 0) &&
         (i.r == null || fin(i.r)) && (i.size == null || fin(i.size) && i.size > 0) && (i.width == null || fin(i.width) && i.width >= 0));
       doc.outline = (doc.outline || []).every(okPoint) ? doc.outline : [];
@@ -647,7 +654,7 @@ globalThis.WaffleImportFormats = (() => {
   }
 
   // Runs one object's import; a missing or malformed required value skips that object
-  // with a note instead of failing the file (review finding 10). Budget and size errors
+  // with a note instead of failing the file. Budget and size errors
   // still stop the import.
   function guard(notes, fn) {
     try { return fn(); }
@@ -748,5 +755,5 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
+    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

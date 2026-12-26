@@ -72,9 +72,9 @@ globalThis.WaffleDropEditor = (() => {
   function place(host,doc,point,definition,library) {
     const A = G.Waffle, project = host.project();
     if (!isPlaceableDef(definition, project)) throw Error(obsoleteMessage(definition, project));
-    let instance, def, wired = [];
+    let instance, def, said = "", wired = [];
     const accepted = host.edit(()=>{
-      def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
+      ({def,said} = library ? G.WaffleLibrary.addComponent(library,definition,project) : {def:definition,said:""});
       if (!isPlaceableDef(def, project)) throw Error(obsoleteMessage(def, project));
       if (!A.geometries(def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,A.snapStep(doc))));
@@ -84,6 +84,7 @@ globalThis.WaffleDropEditor = (() => {
     // The placed part and, for a component taken from a library source, its definition and what comes with it.
     },"Place library component",()=>library?[{doc,items:[instance,...wired]},{library:[def]},{fields:["blobs","componentFamilies"]}]:[{doc,items:[instance,...wired]}],{documents:[doc.id],items:[]});
     if (accepted && host.doc()===doc && doc.items.includes(instance)) host.select([instance.id]);
+    if (accepted && said) host.info(def.name + " placed. " + said);
     return !!accepted;
   }
 

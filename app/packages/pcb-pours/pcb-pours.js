@@ -161,7 +161,7 @@ globalThis.WafflePCBPours=(()=>{
   // only when rules or smart connections read it. Sorted object keys keep a
   // saved/reopened Git-friendly project identical to its in-memory version.
   const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","footprintName","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
-  const zoneFields=["outline","priority","pourIndex","clearance","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
+  const zoneFields=["outline","priority","pourIndex","clearance","clearanceMode","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
   // signatureSteps yields every `chunk` items (live pours hash in idle slices); signature drains it.
   // memo (a board mirror whose edits replace item objects, never change them): an object the caller
   // keeps between calls. It holds each item's and each footprint's text, so an edit builds the text

@@ -153,6 +153,20 @@ assert.deepEqual(unseen, [], "\n" + unseen.join("\n"));
 const stale = Object.keys(ELSEWHERE).filter(f => !noContext.includes(f) || off.has(f));
 assert.deepEqual(stale, [], "ELSEWHERE entries the check now sees, or that no longer exist: remove them");
 
+// ---- The Release worker ------------------------------------------------------------------------
+// It runs the scripts of its list and nothing else, where require() is not there to load a missing one.
+{
+  // Read only by code that no output reaches: dialogs and commands, the editor's own steps, and jobs the page makes.
+  const PAGE = new Set(["WafflePCB", "WaffleCanvas", "WaffleCamera", "WaffleKeymap", "WaffleNavCommon", "WaffleShell", "WaffleLazy", "WaffleEngine",
+    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleDRCWaivers", "WaffleImport", "WaffleImportFormats"]);
+  const at = "packages/fab-outputs/release-worker-modules.js";
+  require("../../app/" + at);
+  const listed = globalThis.WaffleReleaseWorkerModules.map(([, file]) => path.posix.join(path.posix.dirname(at), file));
+  const loaded = new Set(listed.flatMap(f => [...definedBy(f)]));
+  const absent = listed.flatMap(f => readsIn(f).list.filter(r => r.use === "deref" && !loaded.has(r.name) && !PAGE.has(r.name)).map(r => "app/" + f + ":" + r.line + " dereferences " + r.name));
+  assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to app/" + at + ", or its global to PAGE if no output reaches the line.");
+}
+
 // ---- Suites that load app scripts by hand (a report) --------------------------------------------
 // A suite that require()s app files itself can load a file that defines a global another loaded file
 // dereferences outside its closure, so the suite passes where the app throws (folder-project-session.cjs

@@ -41,6 +41,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
       add: (...args) => fidelity.add(...args), note: s => fidelity.note(s),
       decide(kind,source,resolve) { decisions.push({kind,source,resolve}); },
       confirm(key) { confirmed.add(key); },
+      // object: what the record became, or a list of them.
       track(kind,status,source,object,reason) {
         if (!object || typeof object !== "object") fidelity.add(kind,status,source,reason);
         else pending.push({kind,status,source,object,reason});
@@ -56,8 +57,9 @@ globalThis.WaffleTranslatorAdapters = (() => {
           fidelity.produced(r.documentKind,item.kind,r.source,item.id);
         }
         for (const r of pending) {
-          const invalid = rejected.has(r.object);
-          fidelity.add(r.kind, invalid ? "dropped" : r.status, r.source, invalid ? "Invalid coordinates or sizes." : r.reason);
+          const objects = [].concat(r.object), invalid = objects.filter(o => rejected.has(o)).length;
+          fidelity.add(r.kind, r.status, r.source, r.reason, objects.length - invalid);
+          fidelity.add(r.kind, "dropped", r.source, "Invalid coordinates or sizes.", invalid);
         }
       }
     };
@@ -228,7 +230,9 @@ globalThis.WaffleTranslatorAdapters = (() => {
     WafflePCB.addProfileJobs(p,manifest);
     P().adoptIdentities(p, provenance, options.identityBindings);
     const linked = WaffleImportLink.reconcile(p, docs, manifest?.netScope);
-    const appliedVariants = WaffleImportLink.applyVariants(p, manifest, sink, manifestFile && fileName(manifestFile));
+    // KiCad keeps its variants on the sheets.
+    const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
+    const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));
     for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
     P().adoptVariantIdentities?.(p, provenance, options.identityBindings);
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.

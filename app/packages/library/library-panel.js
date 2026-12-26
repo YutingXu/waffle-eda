@@ -1415,6 +1415,12 @@ globalThis.WaffleLibrary = (() => {
     if (groups) F.store(project, groups);
     return def;
   }
+  // addFromLibrary for a person's request: {def, said}, where said is what reading a component newly taken from a
+  // library folder left out, in the words to show where the request was made.
+  function addComponent(lib, libDef, project) {
+    const known = new Set(project.library), def = addFromLibrary(lib, libDef, project);
+    return {def, said: known.has(def) ? "" : (globalThis.WaffleLibrarySources?.notes(libDef) || []).join(". ")};
+  }
   // The library def a project def came from, and whether either side changed since.
   function libraryStatus(def, libs, project) {
     const ref = def?.libraryRef;
@@ -1535,7 +1541,7 @@ globalThis.WaffleLibrary = (() => {
   const changedSource = () => Error("This library changed in another window. Review its current contents before saving.");
 
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
-    createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
+    createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, addComponent, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
     // The Library panel's dialogs (library-panel-ui.js) read these too.
     r6, SOURCES, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});

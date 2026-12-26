@@ -144,13 +144,13 @@ async function test() {
   bare.documents[0].items.push({id:'t',kind:'track',width:.25,points:[[0,0],[5,0]],layer:'Top'});
   const pads=Waffle.project('Standalone pads');pads.library=[];pads.documents=pads.documents.filter(d=>d.kind==='pcb');
   const pad={kind:'pad',w:1,h:1,layer:'Top',shape:'round'};
-  pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'omitted',x:3,y:0,drill:2});
+  pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'hole',x:3,y:0,drill:2},{...pad,id:'omitted',x:6,y:0,w:0});
   const padPlan=await E.prepare({format:'kicad',project:pads});
-  assert.deepEqual(padPlan.summary.kept.filter(row=>row.label==='Pad'),[{label:'Pad',count:1}]);
-  assert.deepEqual(padPlan.summary.lost,[{label:'Pad',count:1,detail:'Pads with inconsistent copper or drill dimensions omitted.'}]);
+  assert.deepEqual(padPlan.summary.kept.filter(row=>row.label==='Pad'),[{label:'Pad',count:2}]);
+  assert.deepEqual(padPlan.summary.lost,[{label:'Pad',count:1,detail:'Pads without a valid position, size or drill omitted.'}]);
   assert.ok(!Object.values(padPlan.summary).flat().some(row=>row.label==='Footprint pad'));
   const boardText=padPlan.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
-  assert.equal(boardText.match(/\(footprint\s/g).length,1);
+  assert.equal(boardText.match(/\(footprint\s/g).length,2);assert.match(boardText,/np_thru_hole circle [^\n]*\(drill 2\)/);
   const artwork=Waffle.project('Two fabrication layers');
   artwork.documents=[{...bare.documents[0],items:Array.from({length:18},(_,i)=>({id:'fab-'+i,kind:'graphic',
     points:[[i,0],[i,1]],width:.1,layer:i===0?'Mechanical 14':'Mechanical 13'}))}];
@@ -185,7 +185,7 @@ async function test() {
   for (const format of ['kicad','altium']) {
     const actual=await E.prepare({format,project:bare});
     assert.equal(usedRules(actual),3,format+' named or modified rules');
-    if (format==='kicad') assert.equal(actual.summary.lost.find(r=>r.label==='Design rule').count,1);
+    if (format==='kicad') assert.equal(actual.summary.lost.find(r=>r.label==='Design rule').count,2,'the disabled rule, and the one below a rule for the same objects');
   }
   const classic='(kicad_pcb (version 20211014) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net_class "Default" "" (clearance 0.2)) (segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu")))';
   const sourceRule=await C.import([{name:'one.kicad_pcb',bytes:new TextEncoder().encode(classic)}]);
@@ -193,16 +193,14 @@ async function test() {
   assert.deepEqual(Array.from(owned).filter(r=>r.explicit).map(r=>r.type),['clearance']);
   for (const format of ['kicad','altium'])
     assert.equal(usedRules(await E.prepare({format,project:sourceRule.model,provenance:sourceRule.provenance})),1,
-      'Source provided the stock clearance, while the importer supplied width and pad-only drill defaults.');
+      'Source provided the stock clearance, while the importer supplied the width and silkscreen defaults.');
   const editedDefault=Waffle.clone(sourceRule.model);
-  const padLimit=editedDefault.rules.list.find(rule=>rule.type==='holeSize');
-  assert.equal(padLimit.scope.source,'pad');
-  padLimit.name='Authored pad drill';
+  editedDefault.rules.list.find(rule=>rule.type==='silkToMask').name='Authored silkscreen gap';
   const explicitWidth=await C.import([{name:'one.kicad_pcb',bytes:new TextEncoder().encode(
     classic.replace('(clearance 0.2)','(clearance 0.2) (trace_width 0.25)'))}]);
   for (const format of ['kicad','altium']) {
     assert.equal(usedRules(await E.prepare({format,project:editedDefault,provenance:sourceRule.provenance})),2,
-      'An edited pad fallback becomes an authored rule even while it retains its template identity.');
+      'An edited importer default becomes an authored rule even while it retains its template identity.');
     assert.equal(usedRules(await E.prepare({format,project:explicitWidth.model,provenance:explicitWidth.provenance})),2,
       'Source width and clearance both count even when they equal the importer defaults.');
   }
