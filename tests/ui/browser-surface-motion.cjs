@@ -101,6 +101,7 @@ async function run() {
     assert.equal(result.menuIn, 120);
     assert.equal(result.menuOut, 80);
 
+    await page.evaluate(() => { globalThis.WaffleShell = {opener: control => control}; }); // shell.js: who has the keyboard back
     await page.addScriptTag({path:path.join(app,"shell/workbench/workbench.js")});
     const workbench = await page.evaluate(() => {
       delete document.documentElement.dataset.motion;

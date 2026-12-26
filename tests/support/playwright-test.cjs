@@ -35,6 +35,7 @@ function load() {
   const module = {exports: {}};
   vm.runInNewContext(fs.readFileSync(helperPath, "utf8"), {
     require(name) {
+      if (name === "./packed-mirror.cjs") return require(name);
       if (name !== "playwright-core") throw Error("unexpected require " + name);
       return {chromium, devices: {}};
     },
@@ -52,21 +53,21 @@ async function pins() {
 
   const bare = await browser.newContext();
   assert.deepEqual(plain(bare.options), {locale: "en-US", timezoneId: "UTC"}, "a context without options gets the pins");
-  assert.equal(bare.scripts.length, 1, "one init script per context");
+  assert.equal(bare.scripts.length, 2, "each context gets the battery and the packed-row guard");
 
   const own = await browser.newContext({locale: "de-DE", timezoneId: "Pacific/Kiritimati", viewport: {width: 10, height: 10}});
   assert.deepEqual(plain(own.options), {locale: "de-DE", timezoneId: "Pacific/Kiritimati", viewport: {width: 10, height: 10}}, "a suite's own values win");
 
   const page = await browser.newPage({reducedMotion: "reduce"});
   assert.deepEqual(plain(page.context.options), {reducedMotion: "reduce", locale: "en-US", timezoneId: "UTC"}, "pages made directly are pinned");
-  assert.equal(page.context.scripts.length, 1);
+  assert.equal(page.context.scripts.length, 2);
 
   const persistent = await pw.chromium.launchPersistentContext("/profile", {headless: true});
   assert.deepEqual(plain(persistent.options), {headless: true, locale: "en-US", timezoneId: "UTC"}, "persistent contexts are pinned");
-  assert.equal(persistent.scripts.length, 1);
+  assert.equal(persistent.scripts.length, 2);
   assert.deepEqual(plain(trace.filter(row => row[0] === "launch")), [["launch", {headless: true}]], "launch options are unchanged");
 
-  // The init script reports a charging battery, so Automatic Efficiency mode stays off.
+  // The first init script reports a charging battery, so Automatic Efficiency mode stays off.
   class Navigator {}
   const sandbox = {Navigator, Promise, Infinity};
   vm.runInNewContext("(" + bare.scripts[0].toString() + ")()", sandbox);

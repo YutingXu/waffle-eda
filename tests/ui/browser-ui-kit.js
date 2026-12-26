@@ -2733,7 +2733,9 @@ async function builderFrames(browser, platform) {
         actions:[{label:"Next", role:"primary"}, {label:"Skip", role:"utility"},
         {label:"Back", role:"back"}, {label:"Cancel", role:"dismiss"}, {label:"Use template", role:"alternative"}, {label:"Reset", role:"utility"}]});
       const d = window.kit, text = selector => [...d.querySelectorAll(selector)].map(n => n.textContent);
-      const right = [...d.querySelectorAll(".ui-dialog-actions button")].sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+      // A wider system font wraps the end group: the far right is then that of its last row.
+      const box = b => b.getBoundingClientRect();
+      const right = [...d.querySelectorAll(".ui-dialog-actions button")].sort((a, b) => box(b).right - box(a).right || box(b).bottom - box(a).bottom)[0];
       return {start:text(".ui-split-foot-start > *").map(t => t.trim()), end:text(".ui-split-foot-end > *"), right:right.textContent,
         focus:document.activeElement.textContent};
     });

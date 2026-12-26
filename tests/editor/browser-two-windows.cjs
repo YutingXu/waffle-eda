@@ -33,7 +33,7 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
   "atrium.ext.grants.v1": JSON.stringify(Object.fromEntries(["x.store", "x.other"].map(id => [id, {acknowledged: true, perms: {"ui:command": true}, declared: ["ui:command"]}])))};
 
 (async () => {
-  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"}), failed = [], errors = [];
+  const browser = await require("../support/playwright.cjs").chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}), failed = [], errors = [];
   const open = async (context, before) => {
     const page = await context.newPage(); page.setDefaultTimeout(15000);
     page.on("pageerror", e => errors.push(e.message)); if (before) await page.addInitScript(before);
@@ -162,6 +162,8 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
       await field("Aliases").fill("keep"); await A.keyboard.press("Tab"); await B.evaluate(() => WafflePrefs.set({"search.quicklinks": [{id: "l1", name: "Digikey", template: "https://example.org/{query}"}], "search.commandAliases": {"cmd:save": ["store"]}}));
       await A.waitForFunction(() => document.querySelector(".palette-personal-list").textContent.includes("Digikey"), null, {timeout: 2500}); assert.deepEqual([await field("Aliases").inputValue(), await field("Name").inputValue()], ["keep", "Mouser"]);
       await field("Aliases").fill("store"); await B.evaluate(() => WafflePrefs.set("search.commandAliases", {"cmd:save": ["keep it"]})); await A.getByRole("button", {name: "Save aliases"}).click(); assert.equal(await A.evaluate(() => WafflePalettePersonal.aliases("cmd:save").join()), "store");
+      // The later one of two changes is the one stored later: the next is made when this one has arrived.
+      await B.waitForFunction(() => WafflePrefs.get("search.commandAliases")["cmd:save"]?.join() === "store", null, {timeout: 2500});
       await B.evaluate(() => WafflePrefs.set("search.commandAliases", {"cmd:save": ["again"]})); await A.waitForFunction(() => [...document.querySelectorAll(".palette-personal-groups input")].some(n => n.value === "again"), null, {timeout: 2500});
       // A link that is being edited is still that link.
       await A.getByRole("button", {name: "Edit Digikey"}).click(); await field("Name").fill("DigiKey UK"); await A.keyboard.press("Tab"); await turn("altium"); await A.getByRole("button", {name: "Save quicklink"}).click(); assert.deepEqual(await A.evaluate(() => WafflePalettePersonal.links().map(l => l.id + " " + l.name)), ["l1 DigiKey UK"]);

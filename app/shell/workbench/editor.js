@@ -100,6 +100,7 @@
       pendingInput=pendingInput.filter(q=>q.p!==p);
       for(const [id,owner] of coldContacts)if(owner===p)coldContacts.delete(id);
       canvasInput?.prune();
+      if(hold?.canvas===p.canvas)hold.stop();   // (it hears no release now: inputEvent)
     },
     onPaneResized:(p,rect)=>{
       if(homeFit&&p===panes[0]&&rect.width&&rect.height){
@@ -884,7 +885,7 @@
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):(movingObject||pending)&&pointer?ghostAt(snapAt(pointer)):null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&(movingObject||pending)?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.()||(drag?.kind==="meander-resize"?drag.session.overlay():null),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&(movingObject||pending)?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:picking?.from&&pointer?boxOf(picking.from,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.()||(drag?.kind==="meander-resize"?drag.session.overlay():null),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -920,10 +921,14 @@
   //   again            what Escape offers next, where the tool stays;
   //   enter(p)         takes a typed point, or the pointer's by key; false when it cannot. For the module's tool, or
   //                    while it is live where the editor has no tool of that name.
-  //   drag             true while the pointer holds it. It can only be put back, so cancel() stands for back and finish;
+  //   press(p,e)       a press at board point p with Select and nothing in the hand, before the design's own objects get
+  //                    it: true when it is this one's. What is drawn last is asked first;
+  //   drag             true while the pointer holds it. It can only be put back, so cancel() stands for back, finish and
+  //                    Delete. The shell follows the pointer of its press: move(p,e) once it has gone far enough to mean
+  //                    it, on a design that takes edits, then drop(p,e), or cancel() for a pointer that was lost;
   //   holds()          for one that writes back a copy it took up, while it has one: the original, as the design has it
-  //                    now. Its module adds it again at each start (addLiveTool), and a change to the original ends it
-  //                    (followLive);
+  //                    now. It is taken up when a press of its own begins it, or when its module adds it again
+  //                    (addLiveTool), and a change to the original ends it (followLive);
   //   mode             true for a mode of the module's own over Select (Lasso, Annotate); one is live at a time. Only
   //                    Escape goes to it: cancel() takes one step back, and ends the mode with the last.
   //                    edits: what it is for changes the design, so a read-only document refuses it;
@@ -956,6 +961,8 @@
   function toolCommand(action){
     if(action==="rotate")action="rotate-cw";
     if(!TOOL_COMMANDS.has(action)||in3D(activePane)||showing())return undefined;
+    const own=heldDrag();
+    if(own)return own.commands?.[action]||(action==="delete"?()=>own.cancel():undefined);
     for(const t of liveTools){const run=t.commands?.[action];if(run)return run;}
   }
   const liveTool=()=>laid()||(held.live()?held:undefined);
@@ -1078,7 +1085,7 @@
   // views and tool surfaces are (followTools), and the channel picker and cards follow (channels.js cancel). The two
   // signals answer two questions: "replace" says whether the project shown is still this one (what belongs to it
   // stays); the "change" after it says whether this window edited it (SHOWN when it did not).
-  function resetTools(replaced){if(replaced?.sameProject){refreshDefs(false,true,false);if(followTools()){globalThis.WaffleSchChannels?.cancel?.(replaced);return;}}globalThis.WaffleCamera?.stopWheel?.();if(replaced)dropLive(replaced.why);else settle();routeNet="";paste?.cancel?.();globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}dropRouteArm();routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.(replaced);useTool("select");paste=null;movingObject=null;keyboardPoint=false;pending=null;routeMode="";reverseBend=wireAtCursor=false;focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
+  function resetTools(replaced){if(replaced?.sameProject){refreshDefs(false,true,false);if(followTools()){globalThis.WaffleSchChannels?.cancel?.(replaced);return;}}globalThis.WaffleCamera?.stopWheel?.();if(replaced)dropLive(replaced.why);else settle();routeNet="";paste?.cancel?.();globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;picking=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}dropRouteArm();routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.(replaced);useTool("select");paste=null;movingObject=null;keyboardPoint=false;pending=null;routeMode="";reverseBend=wireAtCursor=false;focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
   // What a same-project replace keeps: positions (a wire's corners, measure points, the pointer, the ghost's angle),
   // names and options (the route net, an object being placed). What the tool reads from the document is read again
   // by id, and it ends when that is gone: the definition being placed, the linked part, a rubber stamp's next copy.
@@ -1101,15 +1108,15 @@
   }
   function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
-  var pickResolve=null,pickFrom=null;
+  var pickResolve=null,picking=null;
   // What a command's pickPoint gives once its project, draft or document is gone.
   const NO_POINT=Promise.resolve(null);
-  // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange); o.reads: as for
-  // setTool.
+  // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange); o.moved(p) hears
+  // the pointer's moves, not the keyboard cursor's, for what the caller draws to it; o.reads: as for setTool.
   function pickPoint(prompt,o){
     const signal=o?.signal;if(signal?.aborted)return Promise.resolve(null);
     if(setTool("pick-point",o)===false)return Promise.resolve(null);
-    pickFrom=o?.from||null;info(prompt||"Click a point.");focusCanvas(o?.focusMoved);
+    picking=o||null;info(prompt||"Click a point.");focusCanvas(o?.focusMoved);
     return new Promise(resolve=>{
       const abort=()=>{if(pickResolve===finish)setTool("select");};
       const finish=point=>{signal?.removeEventListener("abort",abort);resolve(point);};
@@ -2999,13 +3006,33 @@
     return "nesw-resize";
   }
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
-  function pointerDown(e){
-    if(folderAdoption||drag?.finishing)return;
+  // The press that one of liveTools took. It is over as soon as nothing of it is live, whoever ended it, though the
+  // button may still be down.
+  let hold=null;
+  function pressHeld(){if(hold&&!hold.live())hold.stop();return hold;}
+  function holdPress(t,down){
+    const from=screen(down),live=()=>t.live();let moved=false;
+    takeUp(t);
+    hold={canvas,live,stop:WafflePointerDrag.follow(canvas,down,{
+      move(e){
+        const s=screen(e);
+        if(!live()||!moved&&Math.hypot(s[0]-from[0],s[1]-from[1])<=3)return;
+        if(!moved&&readOnly()){t.cancel();return;}
+        moved=true;pointer=view.screenToWorld(s);showCoords(pointer);t.move(pointer,e);draw();
+      },
+      end(e){hold=null;if(live())e?.type==="pointerup"?t.drop(view.screenToWorld(screen(e)),e):t.cancel();}
+    })};
+  }
+  // own: its pane was the active one already. What a module draws to take hold of shows only there.
+  function pointerDown(e,own){
+    if(folderAdoption||drag?.finishing||pressHeld())return;
     if(e.button===2){rightDown(e);return;}
     if(e.button!==0&&e.button!==1)return;e.preventDefault();
     if(document.activeElement!==canvas)canvas.focus();
     const s=screen(e),p=view.screenToWorld(s);pointer=p;
     if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
+    const taker=own&&tool==="select"&&e.button===0&&!drag&&!held.live()&&!panHeld()&&liveTools.find(t=>t.press?.(p,e));
+    if(taker){e.stopPropagation();if(taker.live()&&taker.drag)holdPress(taker,e);return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||panHeld()){beginPan(e,false);return;}
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
     if(drag?.sticky){moveDrag(p,s,e);if(drag)dropSticky();return;}
@@ -3186,6 +3213,7 @@
         setCursor("editor-hover",mg?meanderGripCursor(mg):"");
       }
     }
+    picking?.moved?.(p);
     pcbEdit?.pointerMove(p);
     if(pointerArtwork())drawPointer();
   }
@@ -3248,7 +3276,7 @@
   }
   function pointerArtwork(){
     return drag||paste||measureStart||movingObject||keyboardPoint||pending||chain.length||routeSession||
-      useRouter()||lengthSession||pickFrom||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
+      useRouter()||lengthSession||picking?.from||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
   }
   // Include earlier mirror positions and their attached wires, even after the translation was restarted.
   function dragHint(routed,follow,r,d=drag){
@@ -3463,7 +3491,7 @@
   }
   // Preserve first-contact ordering and its document while the idle camera module loads.
   const inputOps={find:c=>panes.find(q=>q.canvas===c),host:()=>navHost,docId:p=>p===activePane?current:p.docId,active:p=>p===activePane,
-    activate:activatePane,frame:cameraFrame,finish:cameraEnd,busy:()=>!!pan||!!drag&&!drag.sticky};
+    activate:activatePane,frame:cameraFrame,finish:cameraEnd,busy:()=>!!pan||!!pressHeld()||!!drag&&!drag.sticky};
   let precisionLoad=null;
   // One contact recogniser for every profile. Taps select and cycle, drags pan or move the selection, and
   // a hold picks up the object or opens the context menu on release. Two fingers pan and pinch.
@@ -3539,8 +3567,8 @@
   // (A frame asked for before the page was hidden does not run: what it owes is done now, and later edits take the timer.)
   document.addEventListener("visibilitychange",()=>{if(document.hidden){cancelInput();if(viewFrame)flushChrome();}});
   function bindCanvas(c){
-    const pane=()=>panes.find(p=>p.canvas===c),mine=()=>c===canvas,gesture=()=>pan||drag;
-    c.addEventListener("pointerdown",e=>{const p=pane();if(!p?.view)return;if(!mine()){if(e.button!==0&&e.button!==1&&e.button!==2)return;activatePane(p);}pointerDown(e);});
+    const pane=()=>panes.find(p=>p.canvas===c),mine=()=>c===canvas,gesture=()=>pan||drag||pressHeld();
+    c.addEventListener("pointerdown",e=>{const p=pane();if(!p?.view)return;const own=mine();if(!own){if(e.button!==0&&e.button!==1&&e.button!==2)return;activatePane(p);}pointerDown(e,own);});
     c.addEventListener("pointermove",e=>{const g=gesture();if(mine()&&(!g||g.sticky||g.id===e.pointerId))move(e);});
     c.addEventListener("pointerup",e=>{const g=gesture();if(mine()&&(!g||!g.sticky&&g.id===e.pointerId)){if(pan)endPan();else endDrag(false);}});
     const cancelContact=e=>{const g=gesture();if(mine()&&g&&!g.finishing&&!g.sticky&&g.id===e.pointerId){rightPress=null;if(pan)endPan();else endDrag(true);}};
