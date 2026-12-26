@@ -168,7 +168,7 @@ globalThis.WafflePCBTextInspector = (() => {
       const made = [];
       try {
         const l = layoutItem(item, item.layer), texts = [];
-        texts.push(l.strokes.length + " strokes · " + l.polygons.length + " regions · " + l.vertices + " vertices");
+        texts.push(WaffleI18n.plural(l.strokes.length, "stroke") + " · " + WaffleI18n.plural(l.polygons.length, "region") + " · " + WaffleI18n.plural(l.vertices, "vertex", "vertices"));
         if (l.unsupported) texts.push(l.unsupported + " character" + (l.unsupported === 1 ? " is" : "s are") + " not in the stroke font and plot as \"?\".");
         if (l.fallback) texts.push(l.fallback);
         if (p.font === "stroke" && p.width < .1) texts.push("Stroke width is below 0.1 mm; check the fabricator's minimum silkscreen line.");

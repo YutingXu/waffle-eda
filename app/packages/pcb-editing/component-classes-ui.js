@@ -88,7 +88,7 @@ globalThis.WaffleComponentClassesUI = (() => {
             const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
             Waffle.editOrThrow(host, () => set(host.doc(), name, refs), undefined, classFields(host.doc()));
             current = {name, source: "user"}; pickerOpen = !refs.length; paint(true);
-            say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
+            say(refs.length ? "Created " + name + " with " + WaffleI18n.plural(refs.length, "selected component") + "." : "Created " + name + ". Add components below.");
           })();
         }
         const plus = K.iconButton("plus", "New class", {size: "sm", run: create});
@@ -205,7 +205,7 @@ globalThis.WaffleComponentClassesUI = (() => {
           }
           g.restore();
 
-          const lbl = memberSet.size + " of " + boardParts.length + " parts highlighted";
+          const lbl = memberSet.size + " of " + WaffleI18n.plural(boardParts.length, "part") + " highlighted";
           g.font = "500 9.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
           const lw = g.measureText(lbl).width + 24;
           g.fillStyle = "rgba(15,20,27,0.88)";
@@ -282,7 +282,7 @@ globalThis.WaffleComponentClassesUI = (() => {
           const cadWell = cel("div", null, "ui-cad-well");
           mapCanvas = cel("canvas", null, "cc-canvas");
           mapCanvas.setAttribute("role", "img");
-          mapCanvas.setAttribute("aria-label", c.members.length + " highlighted components on PCB");
+          mapCanvas.setAttribute("aria-label", WaffleI18n.plural(c.members.length, "highlighted component") + " on PCB");
           cadWell.append(mapCanvas); mapBand.append(cadWell);
 
           // Filter and add toolbar

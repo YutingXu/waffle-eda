@@ -693,7 +693,7 @@ globalThis.WafflePinSwap = (() => {
         }
         function total() {
           const on = proposal.list.filter(p => proposal.checked.has(p)), g = on.reduce((s, p) => s + p.before.length - p.after.length, 0);
-          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + " swaps · ratsnest −" + g.toFixed(2) + " mm" : "No swaps chosen";
+          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + (proposal.list.length === 1 ? " swap" : " swaps") + " · ratsnest −" + g.toFixed(2) + " mm" : "No swaps chosen";
           apply.disabled = !on.length;
         }
         const content = K.el("div", "pin-swap-tool"), footer = sctx.doc().createDocumentFragment(), start = K.el("div", "ui-split-foot-start"), end = K.el("div", "ui-split-foot-end");
