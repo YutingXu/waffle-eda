@@ -1246,6 +1246,7 @@ declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/star
 declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js
 declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.js
+declare var WaffleSTEPCurves: WaffleGen<"WaffleSTEPCurves">; // app/packages/mcad-dxf/step-curves.js
 declare var WaffleSTEPTriangulation: WaffleGen<"WaffleSTEPTriangulation">; // app/packages/mcad-dxf/step-triangulation.js
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
