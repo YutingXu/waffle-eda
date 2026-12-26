@@ -1784,7 +1784,7 @@ globalThis.WaffleFootprintEditor = (() => {
         c.stroke();
       };
       const isSlot = p.drill > 0 && p.slotLength > p.drill;
-      const holeOnly = p.holeOnly === true || (p.drill > 0 && p.drill >= Math.min(p.w, p.h) - 1e-5);
+      const holeOnly = WafflePCBAppearance.padGeometry(p)?.holeOnly;
       if (isSlot && holeOnly) { box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2); return; }
       if (holeOnly && p.drill > 0) { box(p.angle || 0, p.drill / 2, p.drill / 2); return; }
       if (p.shape === "custom" && Array.isArray(p.poly) && p.poly.length >= 3) {

@@ -648,8 +648,9 @@ globalThis.WaffleOutputJobs = (() => {
       }
       const K = need("WaffleKiCad", "KiCad export (kicad-export.js)"), b = K.exportBoard(ctx.project, ctx.board.id);
       files.push({name: b.name, data: b.content}); warnings.push(...(b.diagnostics || []));
-      if (globalThis.WaffleKiCadSchematic) for (const d of sheets) {
-        const s = WaffleKiCadSchematic.exportSheet(ctx.project, d.id);
+      const S = globalThis.WaffleKiCadSchematic, plan = S && sheets.length ? S.exportPlan(ctx.project) : null;
+      if (S) for (const d of sheets) {
+        const s = S.exportSheet(ctx.project, d.id, undefined, undefined, undefined, plan);
         let name = s.name;
         while (files.some(f => f.name === name)) name = name.replace(/(\.kicad_sch)$/, "_" + d.id + "$1");
         files.push({name, data: s.content}); warnings.push(...(s.diagnostics || []).map(m => d.name + ": " + m));

@@ -42,16 +42,6 @@
    }
   },
   {
-   "project": "nanocomp",
-   "check": "plot.GTP",
-   "bug": "H: Waffle's paste film never plots drilled pads, but KiCad plots paste on through-hole pads that list F.Paste (pin-in-paste): nanoComp's four USB shield pads S1 (*.Cu *.Mask F.Paste, 1.1 x 1.7 mm capsules, 4 x 1.61 mm2 = 6.44 mm2). Needs a native paste opening on drilled pads (model field + fab-outputs.js); the KiCad importer has nowhere to put it",
-   "limit": {
-    "xorMm2": 6.442,
-    "missingMm2": 6.442,
-    "addedMm2": 0
-   }
-  },
-  {
    "project": "midas-communication",
    "check": "pnp",
    "bug": "T1: Pick-and-place centre differs from Altium's Center-X/Y for parts whose origin is not their centre (worst today: midas J6 0.63 mm, esp32 U4 0.2 mm): needs triage",

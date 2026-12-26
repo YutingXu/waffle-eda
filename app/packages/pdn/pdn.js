@@ -1049,7 +1049,7 @@ globalThis.WafflePDN = (() => {
     if (hatched) notes.push("Hatched polygons are treated as solid copper.");
     const termOf = new Map();   // "ref\u0001pin\u0001net" & "ref\u0001pin" -> [pad indices]
     const addPad = (p, parent, ref, pin, id, padNet) => {
-      const L0 = padLayer(parent, p), plated = p.drill > 0 && p.plated !== false && !(p.drill >= Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0) - 1e-9);
+      const L0 = padLayer(parent, p), plated = p.drill > 0 && p.plated !== false && !WaffleResolvedLand.geometry(p)?.holeOnly;
       let ls;
       if (L0 === "Multi") ls = p.kind === "via" ? spanFor(padNet, p.fromLayer, p.toLayer) : spanFor(padNet, null, null);
       else { const li = layerOf(padNet, L0); if (li < 0) return; ls = [li]; }

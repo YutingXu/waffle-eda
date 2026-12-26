@@ -639,7 +639,7 @@ globalThis.WafflePickAndPlace = (() => {
     const copper = isCopperLayer(layer);
     const plated = d > 0 ? (PCB?.padPlated ? PCB.padPlated(p, item, layer) : p.plated !== false) : true;
     const holeOnly = p.holeOnly === true || eff?.holeOnly === true || land?.holeOnly === true
-      || (d > 0 && (!(p.w > 0 && p.h > 0) || d >= Math.min(w, h) - 1e-5));
+      || (d > 0 && !(p.w > 0 && p.h > 0));
     const hasPin = (p.number != null && String(p.number).trim() !== "") || !!(PCB?.padNet ? PCB.padNet(p, item) : (item?.pinNets?.[p.number] ?? p.net));
     const mechanical = p.mechanical === true || p.kind === "hole" || !copper || (d > 0 && !plated) || (holeOnly && !hasPin);
 

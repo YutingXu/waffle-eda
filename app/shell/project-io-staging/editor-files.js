@@ -178,7 +178,7 @@ globalThis.WaffleEditorFiles = (() => {
         catch (error) { if (here()) host.info(error.message); return; }
       }
       if (!here() || !validName(host,name,kind)) return;
-      const offered = globalThis.Waffle.sheet(kind,name);
+      const {sheet,projectSheet} = globalThis.Waffle, offered = board ? sheet(kind,name) : projectSheet(host.project(),name);
       globalThis.WafflePrefs?.sheetDefaults?.(offered);
       accept(offered);
     },"Add");
