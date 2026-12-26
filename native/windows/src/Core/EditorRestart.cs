@@ -10,6 +10,9 @@ namespace Waffle.Windows
     {
         // Each page numbers its requests in a range of its own; a request id is a positive Int32.
         const int RequestPage = 1 << 24, Pages = 128;
+        public const string HungMessage = "The editor is not responding.";
+        public const string HungDetail = "It may be busy with a long task. Wait for it, or restart the editor: Waffle then offers your autosaved work, " +
+            "and nothing is written to your files without asking.";
         int count;
         string session;
 
@@ -22,7 +25,8 @@ namespace Waffle.Windows
         public bool Offered => count == 0;
         public string Message => Offered ? "The editor closed unexpectedly." : "The editor closed unexpectedly again.";
         public string Detail => Offered ? "Restart the editor to review your autosaved work."
-            : "Reopen Waffle and choose File › Recover to review your autosaved work.";
+            : "Open Waffle again and choose File › Recover to see autosaved work. " +
+              "Help › Troubleshooting › Crash diagnostics… shows the failure history.";
 
         /// The script that tells the next page it is a restart. Its requests are numbered apart, so an
         /// answer still on its way to the lost page is never taken for one of its own.

@@ -184,7 +184,11 @@ def linux_tests(tmp):
     assert '__waffleRendererRestart = {"session": "m1abc9"};' in first
     assert "__waffleBridgeRequestBase = 4294967296;" in first, "a late answer cannot reach the new page's requests"
     assert not restart.offered and restart.message() == (
-        "The editor closed unexpectedly again.", "Reopen Waffle and choose File \u203a Recover to review your autosaved work.")
+        "The editor closed unexpectedly again.", "Open Waffle again and choose File \u203a Recover to see autosaved work. "
+        "Help \u203a Troubleshooting \u203a Crash diagnostics\u2026 shows the failure history.")
+    page = restart.REQUEST_PAGE
+    assert restart.asked(page + 1) and restart.asked(2 * page), "the restarted page's requests are answered"
+    assert not any(restart.asked(late) for late in (1, page, 2 * page + 1, None, "1")), "the lost page's are not"
     second = restart.begin()  # the user may still restart a page that stopped answering
     assert "__waffleRendererRestart = {};" in second, "the lost page's session is offered once"
     assert "__waffleBridgeRequestBase = 8589934592;" in second and not restart.offered

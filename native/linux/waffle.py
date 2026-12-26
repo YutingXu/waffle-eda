@@ -1170,6 +1170,9 @@ class EditorRestart:
     again after that only closes its window, so a design that ends the page cannot loop."""
 
     REQUEST_PAGE = 1 << 32
+    HUNG = ("The editor is not responding.",
+            "It may be busy with a long task. Wait for it, or restart the editor: Waffle then offers your autosaved work, "
+            "and nothing is written to your files without asking.")
 
     def __init__(self):
         self.count = 0
@@ -1184,11 +1187,16 @@ class EditorRestart:
     def offered(self):
         return self.count == 0
 
+    def asked(self, request_id):
+        """The page in the window now sent this request, not one that has ended."""
+        return isinstance(request_id, int) and 0 < request_id - self.count * self.REQUEST_PAGE <= self.REQUEST_PAGE
+
     def message(self):
         if self.offered:
             return "The editor closed unexpectedly.", "Restart the editor to review your autosaved work."
         return ("The editor closed unexpectedly again.",
-                "Reopen Waffle and choose File \u203a Recover to review your autosaved work.")
+                "Open Waffle again and choose File \u203a Recover to see autosaved work. "
+                "Help \u203a Troubleshooting \u203a Crash diagnostics\u2026 shows the failure history.")
 
     def begin(self):
         """The script that tells the next page it is a restart. Its requests are numbered apart, so
@@ -2120,8 +2128,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         close_project(folder_current, wait=True)
         return False
 
+    def asked_by_page(request_id):
+        """The one check for work that ends late: the page that asked for it is still there."""
+        return not closed and not renderer_failed and restart.asked(request_id)
+
     def reply(request_id, value=None, error=None):
-        if closed or renderer_failed:
+        if not asked_by_page(request_id):
             return
         args = ", ".join(json.dumps(v, ensure_ascii=True) for v in (request_id, value, error))
         editor.run_javascript("window.__waffleReceive(" + args + ")", None, None, None)
@@ -2628,8 +2640,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             def deliver():
                 done = import_ops.pop(op, None)
                 if not done:
-                    if not closed and not renderer_failed:
-                        reply(request_id, error="The imported design changed.")
+                    reply(request_id, error="The imported design changed.")
                     return False
                 done()
                 try:
@@ -2737,7 +2748,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
         def completed(job):
             def deliver():
-                if closed or renderer_failed:
+                if not asked_by_page(request_id):
                     return False
                 try:
                     if conversion_op is not None and import_ops.pop(conversion_op, None) is None:
@@ -2784,7 +2795,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     def read_git(request_id, action, binding, revision, op=None, query_args=None, saved_folder=None):
         def deliver(callback, *args):
-            if closed or renderer_failed:
+            if not asked_by_page(request_id):
                 return False
             if git_source != binding and folder_current != binding[0]:
                 reply(request_id, error="The active project changed. Open revision review again.")
@@ -2802,7 +2813,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return git_head.ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
 
         try:
-            if closed or renderer_failed:
+            if not asked_by_page(request_id):
                 return
             if saved_folder is None:
                 value = read()
@@ -3217,8 +3228,6 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
                 def completed(job, request_id=request_id):
                     def deliver():
-                        if closed:
-                            return False
                         try:
                             reply(request_id, job.result())
                         except Exception as error:
@@ -3808,27 +3817,37 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             follow_link(startup_link)
             startup_link = None
         if event == WebKit2.LoadEvent.FINISHED and startup and editor.get_uri() == PAGE.as_uri():
-            editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))",
-                                  None, None, None)
+            page = restart.count
+
+            def ask_for_project():
+                if startup and page == restart.count and not closed and not renderer_failed:
+                    editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))",
+                                          None, None, None)
+                return False
+            # Opening waits for the project's lock on GTK's thread: a save that a lost page began ends first.
+            folder_queue.submit(GLib.idle_add, ask_for_project)
 
     # Responsiveness watchdog: WebKitGTK reports a web process that stopped answering. The user
     # may wait, or restart the editor (the page is ended, and a fresh one offers the autosaved
-    # work). The dialog goes away by itself if the page answers again.
+    # work). The dialog goes away by itself if the page answers again, and comes
+    # back 30 seconds after Wait if it has not, as on macOS.
     hang = {"dialog": None, "restart": False}
 
     def responsiveness_changed(*_):
+        if closed or renderer_failed:
+            return False
         dialog = hang["dialog"]
         if editor.get_property("is-web-process-responsive"):
             if dialog is not None:
                 hang["dialog"] = None
                 dialog.destroy()
-            return
-        if renderer_failed or dialog is not None:
-            return
+            return False
+        if dialog is not None:
+            return False
+        text, detail = restart.HUNG
         dialog = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
-                                   buttons=Gtk.ButtonsType.NONE, text="The editor is not responding.")
-        dialog.format_secondary_text("It may be busy with a long task. Wait for it, or restart the editor: Waffle then "
-                                     "offers your autosaved work, and nothing is written to your files without asking.")
+                                   buttons=Gtk.ButtonsType.NONE, text=text)
+        dialog.format_secondary_text(detail)
         dialog.add_button("Restart Editor", Gtk.ResponseType.ACCEPT)
         dialog.add_button("Wait", Gtk.ResponseType.CANCEL)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
@@ -3838,13 +3857,18 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             if hang["dialog"] is widget:
                 hang["dialog"] = None
             widget.destroy()
-            if response == Gtk.ResponseType.ACCEPT and not renderer_failed:
-                hang["restart"] = True
-                record_renderer_termination(support, "unresponsive")
-                editor.terminate_web_process()
+            if renderer_failed:
+                return
+            if response != Gtk.ResponseType.ACCEPT:
+                GLib.timeout_add_seconds(30, responsiveness_changed)
+                return
+            hang["restart"] = True
+            record_renderer_termination(support, "unresponsive")
+            editor.terminate_web_process()
 
         dialog.connect("response", answered)
         dialog.show()
+        return False
 
     def release_project():
         """Let go of everything the page had open. The folder queue finishes a save under way first."""
@@ -3875,7 +3899,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if renderer_failed:
             return
         renderer_failed = True
-        project = current_project()
+        project = current_project() or project_open.opening_path
         # A file the user chose while the page was failing goes first.
         if not startup and project is not None:
             startup = [project]
@@ -3883,12 +3907,15 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         close_all_tool_windows()
         if not workspace:
             reveal()
+        if window.get_opacity() == 1 and not window.get_visible():
+            window.show()  # a project's main window, closed while its other windows stay open
         if workspace_group is not None:
             workspace_group.renderer_failed(workspace_peer)
         retire_typed_drop()
         save_to_close.abandon()
         finish_update_save(False)
         lan.stop()
+        collab_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
         release_project()
         if launch_failed:
             return
@@ -3918,6 +3945,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             alert.set_default_response(Gtk.ResponseType.ACCEPT)
 
         def answered(widget, response):
+            if response == Gtk.ResponseType.DELETE_EVENT:
+                return  # Escape chooses neither, as on macOS
             widget.destroy()
             if response == Gtk.ResponseType.ACCEPT:
                 restart_editor()
@@ -3925,6 +3954,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 window.destroy()  # the autosaved work stays
 
         alert.connect("response", answered)
+        alert.connect("delete-event", lambda *_: True)
         alert.show()
 
     editor_handlers = [editor.connect("style-updated", accent_changed),

@@ -6,6 +6,7 @@ Run on an isolated X display with xdotool and a session bus:
 The web process is killed as a crash would end it, or runs an endless loop. The dialogs are read and
 clicked with real X input. SHOTS, when given, is an existing folder for screenshots.
 """
+import gc
 import importlib.util
 import json
 import os
@@ -20,7 +21,8 @@ import traceback
 from package import Gdk, GLib, Gtk, Probe, wait_for, xdo
 
 FIRST = ("The editor closed unexpectedly.", "Restart the editor to review your autosaved work.")
-AGAIN = ("The editor closed unexpectedly again.", "Reopen Waffle and choose File › Recover to review your autosaved work.")
+AGAIN = ("The editor closed unexpectedly again.", "Open Waffle again and choose File › Recover to see autosaved work. "
+         "Help › Troubleshooting › Crash diagnostics… shows the failure history.")
 HUNG = ("The editor is not responding.", "It may be busy with a long task. Wait for it, or restart the editor: Waffle then "
         "offers your autosaved work, and nothing is written to your files without asking.")
 
@@ -153,9 +155,18 @@ class RestartProbe(Probe):
         self.kill(window)
         dialog = self.message(window, FIRST, ["Close Window", "Restart Editor"])
         wait_for("the lost page's file dialog to close", lambda: self.on_gtk(lambda: chooser not in Gtk.Window.list_toplevels()))
+        root = self.host.folder_project.RootFolder
+        wait_for("the folder and its edit lock to be let go", lambda: not self.edit_locks("Alpha") and not
+                 [r for r in gc.get_objects() if isinstance(r, root) and r.fd is not None])
         self.shot("1-first-crash")
+        self.focus(dialog)
+        xdo("key", "Escape")
+        time.sleep(0.5)
+        assert self.on_gtk(dialog.get_visible), "Escape chooses neither"
         self.answer(dialog, Gtk.ResponseType.ACCEPT, "Restart Editor")
         assert self.ready("Alpha") is window
+        session, base = self.js(window, "return [window.__waffleRendererRestart?.session, window.__waffleBridgeRequestBase];")
+        assert session and base == 1 << 32, "the page must know that it is a restart, and number its requests apart"
         self.offered(window)
         self.shot("2-draft-offered")
         assert self.grant(window) not in (None, old), "the new page needs a grant of its own"
@@ -169,7 +180,7 @@ class RestartProbe(Probe):
         print("PASS the restarted editor saves", flush=True)
 
     def crash_in_two_windows(self, window):
-        """Both pages end at once, one while it asks to close. Each window asks for itself, in any order."""
+        """Two questions at once, one in place of a close question. The older one can be answered first."""
         second = self.open_next(window, self.work / "Beta/Beta.waffle", "Beta")
         self.draft(second, "BETA")
         self.draft(window, "LATER")
@@ -178,15 +189,15 @@ class RestartProbe(Probe):
         assert pids[0] != pids[1]
         self.on_gtk(second.close)
         closing = self.dialog(second, Gtk.MessageDialog)
-        for pid in pids:
-            os.kill(pid, signal.SIGKILL)
+        os.kill(pids[1], signal.SIGKILL)
         wait_for("the lost page's close question to go", lambda: self.on_gtk(lambda: closing not in Gtk.Window.list_toplevels()))
-        again = self.message(window, AGAIN, ["Close Window"])
         first = self.message(second, FIRST, ["Close Window", "Restart Editor"])
+        os.kill(pids[0], signal.SIGKILL)
+        again = self.message(window, AGAIN, ["Close Window"])
         self.shot("3-second-crash")
+        self.answer(first, Gtk.ResponseType.ACCEPT, "Restart Editor")
         self.answer(again, Gtk.ResponseType.CLOSE, "Close Window")
         wait_for("the window to close", lambda: window not in self.on_gtk(self.editors))
-        self.answer(first, Gtk.ResponseType.ACCEPT, "Restart Editor")
         self.restore(self.ready("Beta"), "BETA")
         assert self.files("Alpha") == saved
         print("PASS a second crash only closes its window; the other window restarts on its own", flush=True)
@@ -195,28 +206,40 @@ class RestartProbe(Probe):
         print("PASS the draft of the closed window is still offered", flush=True)
         return second, reopened
 
-    def crash_while_opening(self, window, name):
-        """The page ends before it has asked for the project named when its window opened."""
+    def crash_while_opening(self, window, name, asked=False):
+        """The page ends before, or just after, it has asked for the project named when its window opened."""
         known, before = self.on_gtk(self.editors), web_processes()
         self.js(window, "return window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}));")
         self.choose_file(window, self.work / name / (name + ".waffle"))
+        routes = self.host.ProjectOpen
+        opened, end = routes.open, lambda: os.kill(next(p for p in web_processes() if p not in before), signal.SIGKILL)
+
+        def last_words(route, paths):
+            routes.open = opened
+            files = opened(route, paths)
+            end()
+            return files
+        if asked:
+            routes.open = last_words
         fresh = wait_for("a new window", lambda: next((w for w in self.on_gtk(self.editors) if w not in known), None))
-        os.kill(wait_for("its web process", lambda: next((p for p in web_processes() if p not in before), None)), signal.SIGKILL)
+        if not asked:
+            wait_for("its web process", lambda: web_processes().keys() - before.keys())
+            end()
         self.answer(self.message(fresh, FIRST, ["Close Window", "Restart Editor"]), Gtk.ResponseType.ACCEPT, "Restart Editor")
         assert self.ready(name, known) is fresh
-        print("PASS a crash during start-up restarts and opens the chosen project", flush=True)
+        print("PASS a crash " + ("after" if asked else "before") + " the page asks for its project restarts and opens the chosen project", flush=True)
         return fresh
 
     def crash_while_saving(self, window):
         """The save the lost page began ends whole before the restarted page reads the folder."""
         folder = self.host.folder_project.RootFolder
-        commit, started = folder.commit, threading.Event()
+        publish, started = folder._publish, threading.Event()   # the project is locked here
 
         def slow(*args, **options):
             started.set()
             time.sleep(4)
-            return commit(*args, **options)
-        folder.commit = slow
+            return publish(*args, **options)
+        folder._publish = slow
         try:
             self.js(window, "const h = WaffleNavHost, label = h.doc().items.find(i => i.id === 'label');"
                     "h.edit(() => { label.text = 'SAVING'; }, 'Restart probe', [label]); return true;")
@@ -224,11 +247,17 @@ class RestartProbe(Probe):
             self.begin(window, "WaffleNavHost.saveAll()")
             assert started.wait(15)
             os.kill(pid, signal.SIGKILL)
-            self.answer(self.message(window, FIRST, ["Close Window", "Restart Editor"]), Gtk.ResponseType.ACCEPT, "Restart Editor")
+            dialog = self.message(window, FIRST, ["Close Window", "Restart Editor"])
+            assert self.on_gtk(lambda: dialog.response(Gtk.ResponseType.ACCEPT) or window.get_title()) == "Waffle", "nothing is unsaved yet"
             assert b"SAVING" not in (self.work / "Gamma/Power.wsch").read_bytes(), "the save must still be running"
+            while b"SAVING" not in (self.work / "Gamma/Power.wsch").read_bytes():
+                asked = time.monotonic()
+                self.on_gtk(window.get_title)
+                assert time.monotonic() - asked < 1, "the wait for the save must not hold the windows"
+                time.sleep(0.05)
             window = self.ready("Gamma")
         finally:
-            folder.commit = commit
+            folder._publish = publish
         wait_for("the saved edit in the restarted editor", lambda: self.js(window,
                  "return WaffleNavHost.doc()?.items.find(i => i.id === 'label')?.text === 'SAVING';"))
         assert b"SAVING" in (self.work / "Gamma/Power.wsch").read_bytes()
@@ -241,6 +270,9 @@ class RestartProbe(Probe):
         self.js(window, "setTimeout(() => { for (;;); }, 200); return true;")
         time.sleep(0.6)
         xdo("key", "Shift_L")  # WebKit times its answer to an input event
+        return self.not_responding(window)
+
+    def not_responding(self, window):
         return wait_for("the not-responding dialog", lambda: self.on_gtk(lambda: next((w for w in Gtk.Window.list_toplevels()
                         if isinstance(w, Gtk.MessageDialog) and w.get_visible() and w.get_transient_for() is window), None)), 40)
 
@@ -250,14 +282,17 @@ class RestartProbe(Probe):
             self.hang(window, "HUNG " + str(turn))
             dialog = self.message(window, HUNG, ["Restart Editor", "Wait"])
             self.shot("4-not-responding-" + str(turn))
+            if turn == 1:
+                self.answer(dialog, Gtk.ResponseType.CANCEL, "Wait")
+                dialog = self.not_responding(window)
             self.answer(dialog, Gtk.ResponseType.ACCEPT, "Restart Editor")
             self.restore(self.ready("Beta"), "HUNG " + str(turn))
             self.save(window, "Beta", "HUNG " + str(turn))
             assert self.on_gtk(lambda: not [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.MessageDialog) and w.get_visible()])
-        print("PASS Restart Editor ends a page that hangs, with no second question, and works again", flush=True)
+        print("PASS Restart Editor ends a page that hangs, with no second question, and works again; Wait asks again", flush=True)
 
     def detached_windows(self, window):
-        """The window that writes the project ends: it restarts without a question and its other window follows it."""
+        """The hidden window that writes the project ends: it shows itself, restarts without a question and its other window follows it."""
         known = self.on_gtk(self.editors)
         self.value(window, """(async () => {
             WafflePrefs.set('butter.windows', true);
@@ -271,8 +306,10 @@ class RestartProbe(Probe):
         other = wait_for("the detached window", lambda: next((w for w in self.on_gtk(self.editors) if w not in known
                          and self.loaded(w) and self.js(w, mirror)), None), 30)
         self.draft(window, "SHARED")
-        old = self.grant(window)
-        self.kill(window)
+        old, pid = self.grant(window), self.process(window)
+        self.on_gtk(window.close)
+        assert not self.on_gtk(window.get_visible), "the writer is only hidden while its other window is open"
+        os.kill(pid, signal.SIGKILL)
         wait_for("a restart without a question", lambda: self.answers(window, "return !!globalThis.WaffleHost?.folderGitGrant && WaffleHost.folderGitGrant !== " + json.dumps(old) + ";"), 40)
         self.restore(window, "SHARED")
         wait_for("the detached window to work again", lambda: self.js(other, "return WaffleProjectWindowClient.status?.().writer !== 'unavailable'"
@@ -292,8 +329,9 @@ class RestartProbe(Probe):
             window = self.ready("Alpha")
             self.crash_and_restart(window)
             beta, _ = self.crash_in_two_windows(window)
-            gamma = self.crash_while_opening(beta, "Delta")
-            self.on_gtk(gamma.destroy)
+            delta = self.crash_while_opening(beta, "Delta")
+            self.on_gtk(delta.destroy)
+            self.on_gtk(self.crash_while_opening(beta, "Zeta", asked=True).destroy)
             self.hang_and_restart(beta)
             self.crash_while_saving(self.open_next(beta, self.work / "Gamma/Gamma.waffle", "Gamma"))
             self.detached_windows(self.open_next(beta, self.work / "Epsilon/Epsilon.waffle", "Epsilon"))
@@ -317,7 +355,7 @@ def main():
             private = work / name.lower()
             private.mkdir()
             os.environ[name] = str(private)
-        for name in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon"):
+        for name in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"):
             project(work / name)
         probe = RestartProbe(work, host)
         probe.shots = Path(sys.argv[1]).resolve(strict=True) if len(sys.argv) > 1 else None

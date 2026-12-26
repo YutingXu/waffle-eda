@@ -778,7 +778,8 @@ namespace Waffle.Windows.Tests
             host.EditorFailed();
             Check(host.OwnsOrOpening(chosen) && !host.OwnsOrOpening(path), "an explicit choice replaces the lost project");
             Check(!host.Restart.Offered && host.Restart.Message == "The editor closed unexpectedly again." &&
-                host.Restart.Detail == "Reopen Waffle and choose File › Recover to review your autosaved work.", "a second failure only closes the window");
+                host.Restart.Detail == "Open Waffle again and choose File › Recover to see autosaved work. " +
+                "Help › Troubleshooting › Crash diagnostics… shows the failure history.", "a second failure only closes the window");
             // The user may still restart a page that stopped answering; ids stay valid however often.
             for (int i = 2; i < 300; i++)
             {
@@ -786,6 +787,17 @@ namespace Waffle.Windows.Tests
                 var number = double.Parse(script.Substring(script.LastIndexOf('=') + 1).TrimEnd(';'));
                 if (number < 0 || number + (1 << 24) - 1 > int.MaxValue || host.Restart.Offered) { Check(false, "restart " + i + " numbers its requests from " + number); break; }
             }
+            host.Closing();
+
+            // The page ends after it asked for the project given at start, before it shows it.
+            ui = new FakeUi();
+            host = new Host(new PortableFs(), ui, new FakeGit(), Path.Combine(scratch, "restart-support"), testTranslators);
+            host.OpenAtStartup(chosen);
+            host.PageReady();
+            host.Receive(page, Msg("id", 1, "action", "open"));
+            Check(!host.HasIncoming && host.DesignPath == null && host.OwnsOrOpening(chosen), "the page has the project, and shows nothing yet");
+            host.EditorFailed();
+            Check(host.HasIncoming && host.OwnsOrOpening(chosen), "a restarted page is given it again");
             host.Closing();
 
             // The page ends while its file dialog is open and its save is being installed. The dialog then

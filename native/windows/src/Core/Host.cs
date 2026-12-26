@@ -217,12 +217,12 @@ namespace Waffle.Windows
             HostLists.Store(fs, supportFolder, CrashLog, log);
         }
 
-        /// The page's process ended. A restarted page asks for this project again, unless the user
-        /// already chose another file.
+        /// The page's process ended. A restarted page asks for the project it had, or was opening,
+        /// unless the user already chose another file.
         public void EditorFailed()
         {
-            var project = AdoptedPath;
-            if (project != null) failedProject = folders[adoptedFolder].Project;
+            var project = AdoptedPath ?? openingProjectPath;
+            if (AdoptedPath != null) failedProject = folders[adoptedFolder].Project;
             PageGone();
             if (incoming.Count == 0 && project != null) incoming = new List<string> { project };
             editorFailed = true;
