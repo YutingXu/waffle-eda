@@ -268,12 +268,13 @@ globalThis.WafflePasteSpecial = (() => {
           selSym &&= h.doc().items.find(i => i.id === selSym.id);
           try {
             const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
-            d.close();
             if (sel.value === "sheetentries") {
               let r;
-              h.edit(() => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
+              Waffle.editOrThrow(h, () => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
+              d.close();
               h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
             } else {
+              d.close();
               h.placePlan(plan);
               h.info("Smart Paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
             }

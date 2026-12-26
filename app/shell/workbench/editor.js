@@ -2632,7 +2632,7 @@
   // acts only in the project and draft that asked.
   function schCtx(change=edit){
     const target=PS.command(navHost,{edit:change,live:true});
-    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,handOver,info,draw,setTool:target.whileCurrent(setTool,false),
+    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,handOver,info,lastInfo:()=>said,draw,setTool:target.whileCurrent(setTool,false),
       selectDocument:target.whileCurrent(selectDocument),canvas,view,unit,refresh,
       activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
       choose:target.whileCurrent((id,center)=>choose(id,center)),selected:()=>active(),pickFile:WaffleIO.pickFile};
@@ -3423,10 +3423,10 @@
       assignSelection([...d.previous,...picked(view.enclosed(doc(),defs,{from:d.origin,to:pointer},lineOpts()))]);inspect();
     }
     if(d?.before){
-      // A sheet's move that would change which pins share a net goes back.
-      const why=!cancel&&!pcb()&&d.translation?d.translation.conflict({joins:true}):"";
-      if(!why&&!cancel&&!pcb()&&d.translation?.rerouted)d.says="Wires rerouted to keep the nets.";
-      if(why){cancel=true;d.says="Not moved: "+why+"."+d.free.blame+" Ctrl+drag moves objects without their wires.";}
+      // A sheet's move or resize that would change which pins share a net goes back.
+      const held=!cancel&&!pcb()&&(d.resize||d.translation),why=held?.conflict?.({joins:!d.resize});
+      if(!why&&held?.rerouted)d.says="Wires rerouted to keep the nets.";
+      if(why){cancel=true;d.says="Not moved: "+why+"."+(d.resize?"":d.free.blame+" Ctrl+drag moves objects without their wires.");}
       if(cancel){
         if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else d.translation.restore();
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit). (No drag from here: the

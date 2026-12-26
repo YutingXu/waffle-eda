@@ -75,7 +75,7 @@ globalThis.WaffleSchObjectForms = (() => {
   async function sheetEntry(ctx, p) {
     const A = globalThis.Waffle;
     let doc = ctx.doc();
-    const {edgeAt, portsOf, IO, fitSymbol, entryPort} = globalThis.WaffleSchObjects;
+    const {edgeAt, portsOf, IO, fitSymbol, entryPort, editEntries} = globalThis.WaffleSchObjects;
     const hit = borderTarget(doc, "sheetsymbol", edgeAt, ctx, p);
     if (!hit) {ctx.info("Click on the border of a sheet symbol."); return;}
     const {where} = hit;
@@ -90,9 +90,10 @@ globalThis.WaffleSchObjectForms = (() => {
     doc = ctx.doc(); symbol = doc.items.find(i => i.id === symbol.id);
     if (!symbol) return;
     if (symbol.entries.some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) {ctx.info("An entry already sits there."); return;}
-    const touched = [];
-    ctx.edit(() => {symbol.entries.push({id:A.id(), name:r.name, side:where.side, offset:where.offset, io:IO.includes(r.io) ? r.io : "unspecified"}); fitSymbol(symbol, {doc, defs:ctx.defs?.(), touched});}, undefined, () => [{doc, items:touched}]);
-    ctx.info("Entry " + r.name + " added to " + symbol.name + ".");
+    if (editEntries(ctx, symbol, () => {
+      symbol.entries.push({id:A.id(), name:r.name, side:where.side, offset:where.offset, io:IO.includes(r.io) ? r.io : "unspecified"});
+      fitSymbol(symbol);
+    })) ctx.info("Entry " + r.name + " added to " + symbol.name + ".");
   }
   async function harnessConnector(c, begin) {
     const H = globalThis.WaffleSchHarness;
@@ -123,11 +124,10 @@ globalThis.WaffleSchObjectForms = (() => {
     doc = ctx.doc(); conn = doc.items.find(i => i.id === conn.id);
     if (!conn) return;
     if ((conn.entries || []).some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) { ctx.info("An entry already sits there."); return; }
-    ctx.edit(() => {
+    if (globalThis.WaffleSchObjects.editEntries(ctx, conn, () => {
       (conn.entries ||= []).push({id: A.id(), name: r.name, side: where.side, offset: where.offset, ...(r.harnessType ? {harnessType: r.harnessType} : {})});
-      H.fitConnector(conn, {doc, defs: ctx.defs?.()});
-    }, "Add harness entry", [conn]);
-    ctx.info("Harness entry " + r.name + " added to " + conn.harnessType + ".");
+      H.fitConnector(conn);
+    }, "Add harness entry")) ctx.info("Harness entry " + r.name + " added to " + conn.harnessType + ".");
   }
   return {ask, sheetSymbol, sheetEntry, harnessConnector, harnessEntry};
 })();

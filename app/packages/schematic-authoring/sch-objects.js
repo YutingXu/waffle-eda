@@ -143,15 +143,22 @@ globalThis.WaffleSchObjects = (() => {
     const o = e.offset;
     return e.side === "right" ? [s.x + s.w, s.y + o] : e.side === "top" ? [s.x + o, s.y] : e.side === "bottom" ? [s.x + o, s.y + s.h] : [s.x, s.y + o];
   }
-  // Wires on a sheet symbol's entries follow an edit that moves them, as in a move: capture
-  // before the edit, apply() after.
-  function entryWires(doc, defs, s, selected = new Set([s.id])) {
-    const was = doc ? (s.entries || []).map(e => [e, entryPoint(s, e)]) : [];
-    const edges = was.length ? A.schematicAttachments(doc, defs || new Map(), was.map(e => e[1]), selected) : null;
-    return {get affected() {return edges?.affected || [];}, finish:() => !!edges?.finish(), apply() {
-      const to = new Map(was.map(([e, at]) => [A.pointKey(at), entryPoint(s, e)]));
-      return edges ? edges.apply(at => {const p = to.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null;}) : [];
-    }};
+  // A sheet symbol or harness connector while an edit or a grip changes its size or its entries. set(change) changes the
+  // box as it was at the start, with entries of its own; the lines on it follow and session answers for the nets, as in a move.
+  function reshaping(doc, defs, box) {
+    const session = WaffleEditSelection.translation(doc, defs || new Map(), [box], {apart:true});
+    const places = () => {
+      const spots = hotspots(box), entries = box.entries || [], pins = spots.length - entries.length;
+      return new Map(spots.map((at, n) => [entries[n - pins]?.id ?? "", at]));
+    };
+    const was = places();
+    let to = null;
+    return {session, set:change => session.turn(() => {
+      if (box.entries) box.entries = box.entries.map(e => ({...e}));
+      change(box);
+      const now = places();
+      to = new Map([...was].map(([id, at]) => [A.pointKey(at), now.get(id) || at]));
+    }, at => to.get(A.pointKey(at)), true)};
   }
   const entryAngle = side => ({left:0, right:180, top:90, bottom:270})[side] ?? 0;
   function busEntryEnd(i) {const s = i.size || GRID; return A.world([s, -s], i);}
@@ -167,14 +174,14 @@ globalThis.WaffleSchObjects = (() => {
     }
   }
   // Electrical net identifiers: [point, name]; a blank name is an anonymous node (a sheet
-  // entry), so wires ending on it join and are not dangling. Used by Waffle.connectivity
+  // entry, whose id comes third), so wires ending on it join and are not dangling. Used by Waffle.connectivity
   // and the ERC graph alike, so both see the same nets.
   function netSources(i) {
     if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
       if (i.harnessType) return [[[i.x, i.y], ""]];
       return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
     }
-    if (i.kind === "sheetsymbol") return (i.entries || []).map(e => [entryPoint(i, e), ""]);
+    if (i.kind === "sheetsymbol") return (i.entries || []).map(e => [entryPoint(i, e), "", e.id]);
     if (i.kind === "harnessconnector") return SH()?.netSources(i) || [];
     return [];
   }
@@ -288,7 +295,7 @@ globalThis.WaffleSchObjects = (() => {
     }
   }
   function itemAuthoredBounds(i, defs) {
-    if (SIZED.has(i.kind)) return i.kind === "sheetsymbol" || i.kind === "harnessconnector" ? frameBounds(i) : box(i);
+    if (SIZED.has(i.kind)) return hasEntries(i) ? frameBounds(i) : box(i);
     if (i.kind === "busentry") return A.bounds(hotspots(i));
     if (i.kind === "part" || i.points) return A.bounds(A.itemPoints(i, defs?.get?.(i.def), "schematic"));
     if (Number.isFinite(i.x) && Number.isFinite(i.y)) return [i.x, i.y, i.x, i.y];
@@ -538,6 +545,7 @@ globalThis.WaffleSchObjects = (() => {
 
   // ------------------------------------------------------------------ drag to size
   // Grips on a selected sheet symbol, text frame or image: corners and edge midpoints.
+  const hasEntries = i => i?.kind === "sheetsymbol" || i?.kind === "harnessconnector";
   const SIZED = new Set(["sheetsymbol", "harnessconnector", "textframe", "image", "compilemask", "blanket"]);
   function grips(i) {
     if (i?.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.grips(i);
@@ -560,6 +568,7 @@ globalThis.WaffleSchObjects = (() => {
     }
     return s;
   }
+  const reflowBox = box => box.kind === "harnessconnector" ? SH()?.reflow(box) : reflow(box);
   // The smallest size that holds the entries on the grid.
   function minSize(s, grid = GRID) {
     const n = side => (s.entries || []).filter(e => e.side === side).length;
@@ -573,11 +582,12 @@ globalThis.WaffleSchObjects = (() => {
     if (!g) return null;
     if (i.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.resizeAt(i,g);
     const H = i.kind === "harnessconnector" ? SH() : null;
-    const was = {x:i.x, y:i.y, w:i.w, h:i.h, ...(H ? {offset:i.offset} : {}), entries:(i.entries || []).map(e => ({...e}))};
-    const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h], absolute = was.entries.map(e => H ? H.entryPoint(was, e) : entryPoint(was, e));
-    const wires = H ? H.connectorWires(doc, defs, i) : entryWires(doc, defs, i);
+    const was = {...i, ...(i.entries && {entries:i.entries.map(e => ({...e}))})}, absolute = was.entries?.map(e => (H || {entryPoint}).entryPoint(was, e));
+    const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h];
+    const shape = i.entries && doc ? reshaping(doc, defs, i) : null, session = shape?.session;
     let changed = [i];
-    return {grip:g, get affected() {return [i, ...wires.affected];}, get changed() {return changed;}, finish:wires.finish, move(q, grid = GRID) {
+    return {grip:g, get affected() {return session?.affected || [i];}, get changed() {return changed;}, get rerouted() {return !!session?.rerouted;},
+      conflict:() => session?.conflict() || "", finish:() => !!session?.finish(), move(q, grid = GRID) {
       // The edges snap to the sheet grid when grid > 0; entries keep Altium's 2.54 mm pitch.
       const snap = v => r6(grid > 0 ? Math.round(v / grid) * grid : v);
       const cardMin = i.kind === "sheetsymbol" ? minSize(was)
@@ -594,14 +604,14 @@ globalThis.WaffleSchObjects = (() => {
         if (g.u===0) x0=x1-w; else if (g.u===1) x1=x0+w;
         if (g.v===0) y0=y1-h; else if (g.v===1) y1=y0+h;
       }
-      Object.assign(i, {x:r6(x0), y:r6(y0), w:r6(x1 - x0), h:r6(y1 - y0)});
-      if (i.entries) {
-        i.entries.forEach((e, n) => {const a = absolute[n]; e.offset = r6(e.side === "left" || e.side === "right" ? a[1] - y0 : a[0] - x0);});
-        if (H) H.reflow(i); else reflow(i);
-        changed = wires.apply(); changed &&= [i, ...changed];
-      }
+      const change = () => {
+        Object.assign(i, {x:r6(x0), y:r6(y0), w:r6(x1 - x0), h:r6(y1 - y0)});
+        i.entries?.forEach((e, n) => {const a = absolute[n]; e.offset = r6(e.side === "left" || e.side === "right" ? a[1] - y0 : a[0] - x0);});
+        if (i.entries) reflowBox(i);
+      };
+      if (shape) changed = shape.set(change); else change();
       return i;
-    }, cancel() {Object.assign(i, {x:was.x, y:was.y, w:was.w, h:was.h, ...(H ? {offset:was.offset} : {})}); i.entries?.forEach((e, n) => Object.assign(e, was.entries[n])); wires.apply(); wires.finish();}};
+    }, cancel() {if (session) session.restore(); else Object.assign(i, was);}};
   }
 
   // ------------------------------------------------------------------ validation
@@ -1147,35 +1157,34 @@ globalThis.WaffleSchObjects = (() => {
     }
     return out;
   }
-  // Mutate a sheet symbol or harness connector while keeping entry-attached wires
-  // synced and running canonical schematic wire finish (auto-junctions + orphan pruning).
-  function withEntryWires(doc, defs, box, fn, {selected} = {}) {
-    const WE = globalThis.WaffleWireEdit;
-    const beforePolys = WE?.wireSnapshot?.(doc, defs, [box]) || [];
-    const wires = box?.kind === "harnessconnector"
-      ? globalThis.WaffleSchHarness?.connectorWires?.(doc, defs, box, selected)
-      : entryWires(doc, defs, box, selected);
-    fn();
-    wires?.apply(); wires?.finish();
-    const touched = [box, ...(wires?.affected || [])];
+  // Changes the size or the entries of a sheet symbol or harness connector (change(box)) on its sheet: the lines on it
+  // follow and the wires settle. Returns what that touched. When a net would change nothing does, and it throws why.
+  function withEntryWires(doc, defs, box, change) {
+    if (!doc) {change(box); return [box];}
+    const WE = globalThis.WaffleWireEdit, {session, set} = reshaping(doc, defs, box);
+    const beforePolys = WE?.wireSnapshot?.(doc, defs, session.affected) || [];
+    set(change);
+    const refused = session.conflict();
+    if (refused) {session.restore(); throw Object.assign(Error("Nothing moved: " + refused + "."), {quiet:true});}
+    session.finish();
+    const touched = session.affected;
     if (WE?.finish) touched.push(...WE.finish(doc, defs, touched, {beforePolys}));
     globalThis.WaffleUndoStore?.wrote?.({doc, items: touched});
     return touched;
   }
+  // The same as one edit by a person, who is told why it was refused. Returns whether it was made.
+  function editEntries(c, box, change, label) {
+    let touched;
+    try {return c.edit(() => {touched = withEntryWires(c.doc(), c.defs?.(), box, change);}, label, () => touched) !== false;}
+    catch (e) {if (!e.quiet) throw e; c.info(e.message); return false;}
+  }
   function resizeBox(doc, defs, box, key, val) {
-    const mod = box?.kind === "harnessconnector" ? globalThis.WaffleSchHarness : null;
-    return withEntryWires(doc, defs, box, () => { box[key] = val; (mod ? mod.reflow : reflow)?.(box); });
+    return withEntryWires(doc, defs, box, () => {box[key] = val; reflowBox(box);});
   }
   // Grows the symbol to hold its entries; snug (placement, Fit to entries) sizes it to them exactly,
   // on the grid, no smaller than 4 x 3 grid units. A symbol without entries keeps its size.
-  // o.doc, o.defs: the symbol's sheet, whose wires follow the entries.
-  // o.touched (optional, with o.doc): a list that receives the symbol and the wires that followed it.
+  // On a sheet, inside withEntryWires.
   function fitSymbol(s, o = {}) {
-    if (o.doc) {
-      const t = withEntryWires(o.doc, o.defs, s, () => fitSymbol(s, {snug:o.snug}));
-      o.touched?.push(...t);
-      return s;
-    }
     const side = k => s.entries.filter(e => k.includes(e.side));
     const rows = Math.max(0, ...side(["left", "right"]).map(e => e.offset)), cols = Math.max(0, ...side(["top", "bottom"]).map(e => e.offset));
     const wide = k => Math.max(0, ...side([k]).map(e => textWidth(e.name, SIZE * .85) + 4));
@@ -1187,7 +1196,7 @@ globalThis.WaffleSchObjects = (() => {
   // Altium "Synchronize Sheet Entries and Ports": add entries for new child ports; report
   // entries that no longer match a port. Returns {added, unmatched}.
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
-  function syncEntries(symbol, child, parent, defs = new Map(), touched) {
+  function syncEntries(symbol, child, parent, defs, touched) {
     A.locks.automatic("synced");
     const ports = portsOf(child), names = new Set(ports.map(p => p.name));
     let added = [];
@@ -1284,7 +1293,7 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

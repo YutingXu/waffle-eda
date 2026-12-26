@@ -123,8 +123,9 @@ globalThis.WaffleNumericFields = (() => {
   }
   const lower=value=>String(value ?? "").toLowerCase();
   const padFields=new Set(["w","h","drill","slotLength","slotAngle"]),poseFields=new Set(["x","y","angle"]),boardFields=new Set([...padFields,"diameter",...poseFields]);
-  // The place of an object, and on a board its size, belong to the property writer (WafflePCBEdit.applyField).
-  const isWritten=at=>at.owner===at.object && (at.doc.kind==="pcb" ? boardFields : at.doc.kind==="schematic" ? poseFields : null)?.has(at.field);
+  // The place of an object, and its size on a board or with entries, belong to the property writer (WafflePCBEdit.applyField).
+  const isWritten=at=>at.owner===at.object && (at.doc.kind==="pcb" ? boardFields.has(at.field) : at.doc.kind==="schematic" &&
+    (poseFields.has(at.field) || ["w","h"].includes(at.field) && !!G.WaffleSchObjects?.hasEntries(at.owner)));
   const prepareWriter=at=>{
     const names=isWritten(at) ? ["WafflePCBEdit",at.doc.kind==="schematic" ? "WaffleSchPlace" : "WaffleViaStack"] : [];
     return names.every(name=>G[name]) ? undefined : G.WaffleLazy?.need(names);
@@ -344,8 +345,8 @@ globalThis.WaffleNumericFields = (() => {
   const LOCKED="The movement would change a locked object.";
   // Sets fields of objects of one document, rows of {row, owner, field, value}, on one copy of it. Returns
   // accepted, the rows with the objects they change (move: an added one has no original, a removed one is gone), and
-  // refused, the reason of each object that keeps all its values. On a board a pass sets one field of every object; a
-  // hole that waits for its land takes another. On a sheet the objects take their places together, then, when that
+  // refused, the reason of each object that keeps all its values. A pass sets one field of every object; a hole that
+  // waits for its land takes another. On a sheet the objects take their places in one pass, together, then, when that
   // would change a net, one after another; one whose wires are locked stays.
   function planEdits(project, doc, rows) {
     const writer=G.WafflePCBEdit, sheet=doc.kind==="schematic";
@@ -355,21 +356,26 @@ globalThis.WaffleNumericFields = (() => {
       if(!sheet && !owners.has(i) && !i.dimension?.refs)return i;
       const copy=owners.has(i) ? G.Waffle.clone(i) : {...i};copies.set(copy,i);return copy;
     })};
-    const poseOf=owner=>Object.fromEntries(rows.filter(r=>r.owner===owner).map(r=>[r.field,r.value ?? 0]));
+    const passOf=r=>sheet && poseFields.has(r.field) ? "pose" : r.field;
+    const poseOf=owner=>Object.fromEntries(rows.filter(r=>r.owner===owner && passOf(r)==="pose").map(r=>[r.field,r.value ?? 0]));
     for(let left=rows,single=false;left.length;) {
       const next=[], some=[...new Set(left.map(r=>r.owner))];refused.clear();
-      const passes=!sheet ? [...new Set(left.map(r=>r.field))].map(field=>({field,values:new Map(left.filter(r=>r.field===field).map(r=>[r.owner.id,r.value ?? 0]))}))
-        : (single ? some.map(owner=>[owner]) : [some]).map(list=>({field:"pose",values:new Map(list.map(owner=>[owner.id,poseOf(owner)]))}));
+      const passes=[...new Set(left.map(passOf))].flatMap(field=>{
+        const taking=left.filter(r=>passOf(r)===field);
+        if(field!=="pose")return {field,values:new Map(taking.map(r=>[r.owner.id,r.value ?? 0]))};
+        const placed=[...new Set(taking.map(r=>r.owner))];
+        return (single ? placed.map(owner=>[owner]) : [placed]).map(list=>({field,values:new Map(list.map(owner=>[owner.id,poseOf(owner)]))}));
+      });
       for(const {field,values} of passes) {
         const why=new Map(writer.applyField(draft,project,new Set(values.keys()),field,undefined,defs,{values,touched}).skipped.map(s=>[s.id,s.reason]));
-        for(const r of left)if((sheet || r.field===field) && values.has(r.owner.id) && why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
+        for(const r of left)if(passOf(r)===field && values.has(r.owner.id) && why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
       }
       if(next.length===left.length && (!sheet || single || some.length===1))break;
       left=next;single=sheet;
     }
     const kept=rows.filter(r=>!refused.has(r.owner));
     // The copy holds what a refused object took of its other values: plan the rest without it.
-    if(!sheet && refused.size && kept.length+refused.size<rows.length)return {accepted:kept.length ? planEdits(project,doc,kept).accepted : [],refused};
+    if([...refused.keys()].some(owner=>new Set(rows.filter(r=>r.owner===owner).map(passOf)).size>1))return {accepted:kept.length ? planEdits(project,doc,kept).accepted : [],refused};
     const live=new Set(draft.items), moves=[...touched].flatMap(next=>{
       const original=copies.get(next) ?? null;
       if(!live.has(next))return original ? [{original,next,gone:true,fields:[]}] : [];
