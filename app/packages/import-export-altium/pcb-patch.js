@@ -675,9 +675,7 @@ globalThis.WafflePCBPatch = (() => {
     if(c!==end)fail(key,"Invalid contour length.");
   }
   // A 3D body also places its model in board coordinates (MODEL.2D.X and Y, in mil).
-  // A turn adds to MODEL.2D.ROTATION, the body's turn in the board plane: the reader adds it to the part's own
-  // angle, so the reopened body keeps its pose on the part. (Altium's own rotate adds to MODEL.3D.ROTZ, which the
-  // reader keeps as the model's fixed rotation; about the board normal the two are the same turn.)
+  // A turn goes to MODEL.3D.ROTZ, where Altium keeps it, with any that MODEL.2D.ROTATION holds from an earlier Waffle.
   function moveBodyProps(raw,move,oldLayer,newLayer,key){
     let output=flipRegionProps(raw,oldLayer,newLayer,key);
     const field=name=>new RegExp("(^|\\|)("+name.replace(/\./g,"\\.")+"=)[^|\\x00]*","i");
@@ -694,13 +692,13 @@ globalThis.WafflePCBPatch = (() => {
       output=setProp(output,"BODYPROJECTION",bp==="1"?"0":"1",key);
     }
     if(move.hasTurn||move.flip){
-      const text=prop(raw,"MODEL\\.2D\\.ROTATION",key);
-      if(!/^-?\d+(?:\.\d+)?$/.test((text||"").trim()))fail(key,"The 3D body rotation uses an unfamiliar number format.");
+      const [flat,rotZ]=["2D\\.ROTATION","3D\\.ROTZ"].map(name=>(prop(raw,"MODEL\\."+name,key)||"0").trim());
+      if(![flat,rotZ].every(text=>/^-?\d+(?:\.\d+)?$/.test(text)))fail(key,"The 3D body rotation uses an unfamiliar number format.");
       if(prop(raw,"TEXTURE",key))fail(key,"A textured 3D body requires turning in Altium.");
-      const next=((move.flip?180-Number(text):Number(text))+move.turnDeg)%360;
-      const trimmed=text.trim(),origDec=trimmed.includes(".")?trimmed.split(".")[1].length:0;
-      const decimals=move.quarter?origDec:Math.max(3,origDec);
-      output=output.replace(field("MODEL.2D.ROTATION"),(_,p,k)=>p+k+((next+360)%360).toFixed(decimals));
+      const digits=text=>(text.split(".")[1]||"").length,turn=(move.flip?180-Number(flat):Number(flat))+move.turnDeg;
+      const next=R.bodyRotZ((prop(raw,"MODEL\\.MODELTYPE",key)||"0")==="0",prop(output,"BODYPROJECTION",key)==="1"?"Bottom":"Top",turn,Number(rotZ));
+      output=output.replace(field("MODEL.2D.ROTATION"),(_,p,k)=>p+k+(0).toFixed(digits(flat)));
+      if(next!==Number(rotZ))output=setOrAppendProp(output,"MODEL.3D.ROTZ",next.toFixed(Math.max(move.quarter?0:3,digits(flat),digits(rotZ))),key);
     }
     // The texture centre places a texture image. A body without one leaves it unused (often a tick of noise).
     if(prop(raw,"TEXTURE",key))for(const name of ["TEXTURECENTERX","TEXTURECENTERY"]){
@@ -2172,8 +2170,8 @@ globalThis.WafflePCBPatch = (() => {
             ["MODELID",stepInfo?.id||b.modelId||R.guid(item.id+"/body")],
             ["MODEL.MODELTYPE",modelType],
             ["MODEL.2D.X",milText(units(atW[0],label))],["MODEL.2D.Y",milText(units(-atW[1],label))],
-            ["MODEL.2D.ROTATION",rot2d.toFixed(3)],
-            ["MODEL.3D.ROTX",b.rotation?.[0]||0],["MODEL.3D.ROTY",b.rotation?.[1]||0],["MODEL.3D.ROTZ",b.rotation?.[2]||0],
+            ["MODEL.2D.ROTATION","0.000"],
+            ["MODEL.3D.ROTX",b.rotation?.[0]||0],["MODEL.3D.ROTY",b.rotation?.[1]||0],["MODEL.3D.ROTZ",+R.bodyRotZ(b.type==="extruded",bSide,rot2d,b.rotation?.[2]||0).toFixed(3)],
             ["MODEL.3D.DZ",milText(units(b.dz||0,label))]
           ];
           if(b.type==="extruded")bFields.push(["MODEL.EXTRUDED.MINZ",milText(units(b.minZ||0,label))],["MODEL.EXTRUDED.MAXZ",milText(units(b.maxZ||0,label))]);

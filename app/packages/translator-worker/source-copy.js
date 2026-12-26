@@ -754,8 +754,10 @@ globalThis.WaffleSourceCopy = (() => {
     return expected.every((e, k) => {
       const a = actual[k];
       if (!e || !a) return false;
-      const skip = stripSource ? new Set(["sourceRecord", "shapeRecord", "angle"]) : new Set(["angle"]);
-      return normAng(e.angle || 0, a.angle || 0) && equal(without(e, skip), without(a, skip), tol);
+      // A body's turn on the board and its model's own turn about the same axis are one pose (WaffleAltiumRecords.bodyRotZ).
+      const skip = new Set([...(stripSource ? ["sourceRecord", "shapeRecord"] : []), "angle", "rotation"]);
+      const turn = b => WaffleAltiumRecords.bodyRotZ(b.type === "extruded", b.side, b.angle || 0, b.rotation?.[2] || 0);
+      return normAng(turn(e), turn(a)) && [0, 1].every(n => (e.rotation?.[n] || 0) === (a.rotation?.[n] || 0)) && equal(without(e, skip), without(a, skip), tol);
     });
   }
   function normalizeAddedPcbShapes(shapes, side="Top") {
@@ -1067,11 +1069,9 @@ globalThis.WaffleSourceCopy = (() => {
           const flipped = flippedParts?.has(key);
           if (renamed?.size && !newRecord) expectedItem = {...expectedItem, bodies3d: expectedItem.bodies3d.map(b => projectBody(b, false, renamed))};
           if (flipped) actualItem = {...actualItem, bodies3d: actualItem.bodies3d.map(b => projectBody(b, true, null))};
-          if (isRotated || newRecord) {
-            if (!equalBodies(expectedItem.bodies3d, actualItem.bodies3d, tol, 0.0011, !!newRecord))
-              throw Error("Reopening the copy did not reproduce 3D bodies of "+describe(i)+". No file was written.");
-            ignored.add("bodies3d");
-          }
+          if (!equalBodies(expectedItem.bodies3d, actualItem.bodies3d, tol, isRotated || newRecord ? 0.0011 : 1e-9, !!newRecord))
+            throw Error("Reopening the copy did not reproduce 3D bodies of "+describe(i)+". No file was written.");
+          ignored.add("bodies3d");
         }
       }
       if (actualItem && unions?.has(i.unionId)) {

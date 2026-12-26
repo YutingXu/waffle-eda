@@ -458,6 +458,14 @@ globalThis.WaffleAltiumRecords = (() => {
       [[key + "EXPANSIONMODE", "Manual"], [key + "EXPANSION_MANUAL", mil(o[field])]] : []);
   }
 
+  // MODEL.3D.ROTZ of a 3D body turned by `turn` degrees in the board plane. Altium keeps that turn here and leaves
+  // MODEL.2D.ROTATION at 0. The model of a body on the bottom is turned over, so there it runs the other way. The
+  // outline of an extruded body is drawn already turned.
+  function bodyRotZ(extruded, side, turn, rotZ) {
+    turn = mod(turn, 360);
+    return extruded || !turn ? rotZ : mod(Math.round((rotZ + (side === "Bottom" ? -turn : turn)) * 1e6) / 1e6, 360);
+  }
+
   // A layer code from pcbLayerToByte: the layer byte, with the number of a mechanical layer above 16 over it.
   function v7LayerId(layerByte) {
     if (layerByte > 255) return 0x01020000 + (layerByte >> 8);
@@ -891,7 +899,7 @@ globalThis.WaffleAltiumRecords = (() => {
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
-    inscribedPadSize, resolveStepModel, expansionFields,
+    inscribedPadSize, resolveStepModel, expansionFields, bodyRotZ,
     typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, legacyPadShape, isRoundRectShape, textRecord, contourRecord
   });
 })();

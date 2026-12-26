@@ -13,6 +13,8 @@ for (const mod of [
 
 const clone = structuredClone;
 const close = (a, b, tol = 2e-5) => Math.abs(a - b) <= tol;
+// Altium keeps a body's turn on the board in its model's ROTZ, so only the two together are its pose on the part.
+const bodyPose = b => WaffleAltiumRecords.bodyRotZ(b.type === "extruded", b.side, b.angle, b.rotation[2]);
 const closeAng = (a, b, tol = 1e-4) => Math.abs(((a - b) % 360 + 540) % 360 - 180) <= tol;
 
 function readPcb(name, bytes) {
@@ -82,11 +84,25 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     for (let k = 0; k < u1.bodies3d.length; k++) {
       assert.ok(close(rU1.bodies3d[k].at[0], u1.bodies3d[k].at[0], 1e-5));
       assert.ok(close(rU1.bodies3d[k].at[1], u1.bodies3d[k].at[1], 1e-5));
-      assert.ok(closeAng(rU1.bodies3d[k].angle, u1.bodies3d[k].angle, 2e-3));
+      assert.ok(closeAng(bodyPose(rU1.bodies3d[k]), bodyPose(u1.bodies3d[k]), 2e-3));
     }
     // Follow-up no-op save on rotated board produces byte-identical output.
     const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
     assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+  }
+  // A board an earlier Waffle wrote has a part's turn in MODEL.2D.ROTATION. It opens as before, an unedited copy is
+  // byte-identical, and the next turn leaves the whole of it in the model's own ROTZ.
+  {
+    const text = Buffer.from(pidpPcbBytes).toString("latin1"), earlier = Buffer.from(text.replaceAll("MODEL.2D.ROTATION=0.000", "MODEL.2D.ROTATION=33.30"), "latin1");
+    const prj = readPcb("Earlier.PcbDoc", earlier), doc = prj.documents[0], u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+    const plain = base.documents[0].items.find(i => i.ref === "U1");
+    assert.ok(closeAng(bodyPose(u1.bodies3d[0]), bodyPose(plain.bodies3d[0]) + 33.3));
+    assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(doc, prj.library, earlier, {project: prj}).bytes), earlier);
+    u1.angle = (u1.angle || 0) - 20;
+    const out = WaffleSourceCopy.prepare(doc, prj.library, earlier, {project: prj}), rU1 = readPcb(out.name, out.bytes).documents[0].items.find(i => i.sourceRecord === u1.sourceRecord);
+    assert.ok(closeAng(bodyPose(rU1.bodies3d[0]), bodyPose(u1.bodies3d[0]), 2e-3));
+    const rows = Buffer.from(WaffleIO.streams(out.bytes).get("componentbodies6/data")).toString("latin1").match(/MODEL\.2D\.ROTATION=[^|]*/g);
+    assert.equal(rows.filter(r => r.endsWith("=0.00")).length, 1, "only the turned part's body changed");
   }
   console.log("PASS PCB arbitrary-angle rotations (30°, 45°, 135°, 217.5°) on PiDP11IOExpander.PcbDoc");
 }
@@ -911,7 +927,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
         pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Bottom"}],
         shapes: [],
         bodies3d: [{
-          type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+          type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
           rings: asymRings, identifier: "ASYM_LIB_BODY", modelId: R.guid("w5-bot-asym"),
           at: [1.2, -0.5], angle: 25, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1.8, color: 0x224466, opacity: 1
         }]
@@ -930,7 +946,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.equal(rb.side, "Bottom");
     assert.equal(rb.ownerSide, "Bottom");
     assert.ok(close(rb.at[0], -1.2, 1e-4) && close(rb.at[1], -0.5, 1e-4), "X-reflected at (not Y-reflected)");
-    assert.ok(closeAng(rb.angle, 155, 0.01), "angle reflected to 180 - 25 = 155°");
+    assert.ok(closeAng(-bodyPose(rb), 155, 0.01), "angle reflected to 180 - 25 = 155°, seen from above");
     assert.ok(close(rb.rings[0][1][0], -2.0, 1e-4) && close(rb.rings[0][1][1], -0.5, 1e-4), "rings X-reflected");
     console.log("PASS Finding 5: Bottom-side added part with library fp.bodies3d reflects X cleanly");
   }

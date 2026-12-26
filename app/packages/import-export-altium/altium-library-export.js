@@ -818,8 +818,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           ["MODELID", embedded?.id || b.modelId || guid(pattern + "/body/" + counts.bodies3d)],
           ["MODEL.MODELTYPE", modelType],
           ["MODEL.2D.X", mil((b.at?.[0]) || 0)], ["MODEL.2D.Y", mil(-(b.at?.[1] || 0))],
-          ["MODEL.2D.ROTATION", n4(b.angle || 0)],
-          ["MODEL.3D.ROTX", n4(b.rotation?.[0] || 0)], ["MODEL.3D.ROTY", n4(b.rotation?.[1] || 0)], ["MODEL.3D.ROTZ", n4(b.rotation?.[2] || 0)],
+          ["MODEL.2D.ROTATION", 0],
+          ["MODEL.3D.ROTX", n4(b.rotation?.[0] || 0)], ["MODEL.3D.ROTY", n4(b.rotation?.[1] || 0)], ["MODEL.3D.ROTZ", n4(AR.bodyRotZ(b.type === "extruded", b.side, b.angle || 0, b.rotation?.[2] || 0))],
           ["MODEL.3D.DZ", mil(b.dz || 0)]
         ];
         if (b.type === "extruded") fields.push(["MODEL.EXTRUDED.MINZ", mil(b.minZ || 0)], ["MODEL.EXTRUDED.MAXZ", mil(b.maxZ || 0)]);
