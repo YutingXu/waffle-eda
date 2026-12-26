@@ -1120,7 +1120,6 @@ globalThis.WaffleLazy = (() => {
     }
     const N = globalThis.WaffleNavCommon;
     for (const [name, list] of Object.entries(MENUS)) if (globalThis[name] == null) for (const [menu, action, label, o] of list) N?.menuItem?.(menu, action, label, o);
-    N?.setChecked?.("timing-vision", timingVision().always);
     N?.setChecked?.("drc-markers", toolSettings("atrium-drc-markers").visible !== false);
   }
   // Coalesce updates for newly available readers. A channel load also updates the Projects

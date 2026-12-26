@@ -498,7 +498,9 @@ globalThis.WaffleMinimap = (() => {
     if (on) { place(); schedule(); requestOverlay(); }
     else { cancelPaint(); cache=null; dragging=false; hotCluster=null; syncTip(); }
     globalThis.WaffleNavCommon?.setChecked?.("minimap", !!on);
-    try { globalThis.WaffleCamera?.setPref?.("camera.minimap", !!on); } catch {}
+    // Only a change is stored: following the preference after Restore defaults must not store it again.
+    const camera = globalThis.WaffleCamera;
+    if (camera.cfg["camera.minimap"] !== !!on) camera.setPref("camera.minimap", !!on);
   }
   function attach(Hs) {
     Hs.registerAction("minimap", () => show(!box || box.hidden));

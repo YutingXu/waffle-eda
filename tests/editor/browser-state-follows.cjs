@@ -66,7 +66,12 @@ module.exports = async browser => {
       await page.evaluate(() => { const H = WaffleNavHost, d = {...structuredClone(H.doc()), id:"added", name:"Added", items:[]}; H.edit(() => H.project().documents.push(d), "Add sheet"); H.selectDocument("added"); });
       await key("ControlOrMeta+z");
     });
-    await act("split-close"); await show("pcb");
+    await act("split-close");
+    await step("an edit that removes the shown document", () => page.evaluate(() => {
+      const H = WaffleNavHost, d = {...structuredClone(H.doc()), id:"gone", name:"Gone", items:[]}; H.edit(() => H.project().documents.push(d), "Add sheet"); H.selectDocument("gone");
+      H.edit(() => { const all = H.project().documents; all.splice(all.findIndex(d => d.id === "gone"), 1); }, "Delete sheet");
+    }));
+    await show("pcb");
 
     await step("the unrouted connections by key", () => key("n"), {unrouted:false});
     await step("and in the Connectivity dialog", async () => { await act("connectivity"); await page.getByRole("checkbox", {name:"Show unrouted connections"}).click(); await page.keyboard.press("Escape"); }, {unrouted:true});

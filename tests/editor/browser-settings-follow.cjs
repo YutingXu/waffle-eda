@@ -38,8 +38,10 @@ module.exports = async browser => {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href); await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(async () => {
       WafflePref.set("general.startPage", "never"); globalThis.WaffleStartPage?.close?.();
-      const p = Waffle.project("Settings"), port = (id, x) => ({id, kind:"port", x, y:20, text:"SIG", io:"input", width:10, angle:0});
-      const sheet = p.documents.find(d => d.kind === "schematic"); sheet.items = [port("p1", 20)]; p.documents.push({...structuredClone(sheet), id:"sheet2", name:"Second", items:[port("p2", 40)]});
+      const p = Waffle.project("Settings"), port = (id, x, text = "SIG") => ({id, kind:"port", x, y:20, text, io:"input", width:10, angle:0});
+      // The ports left and right of p1 keep its cross-reference in view.
+      const sheet = p.documents.find(d => d.kind === "schematic"); sheet.items = [port("left", 20, "L"), port("p1", 80), port("right", 140, "R")];
+      p.documents.push({...structuredClone(sheet), id:"sheet2", name:"Second", items:[port("p2", 40)]});
       await WaffleNavHost.replaceProject(p, {force:true, dirty:false}); await WaffleLazy.need(["WafflePrefs", "WafflePCBEdit", "WaffleChannelTabs", "WafflePolygonPour"]);
     });
     await show(page, "pcb"); await page.waitForFunction(() => document.querySelector("#selection-filter")); return page;
@@ -60,12 +62,15 @@ module.exports = async browser => {
   };
   try {
     const A = await open(), B = await open(), last = {}, before = await ticks(A);
+    for (const [name, S] of Object.entries(SURFACES)) if (S.change) {
+      await show1(A, S);
+      const was = await fields(A, S); await B.evaluate(S.change); await show1(B, S);
+      const now = await fields(B, S); assert.notDeepEqual(now, was, name + " shows what changed");
+      await same(name + ", changed in the other window", () => fields(A, S), now); await close(B); await close(A);
+    }
+    // (In a pass of their own: a window that changed something in the last second keeps its own change, theme.js.)
     for (const [name, S] of Object.entries(SURFACES)) {
       await show1(A, S);
-      if (S.change) {
-        const was = await fields(A, S); await B.evaluate(S.change); await show1(B, S);
-        const now = await fields(B, S); assert.notDeepEqual(now, was, name + " shows what changed"); await same(name + ", changed in the other window", () => fields(A, S), now); await close(B);
-      }
       for (const box of await A.locator(S.root).first().locator("input[type=checkbox]:enabled").all()) if (await box.isVisible()) await box.click();
       last[name] = await fields(A, S); await close(A);
     }
@@ -73,8 +78,12 @@ module.exports = async browser => {
     for (const [name, S] of Object.entries(SURFACES)) { await show1(C, S); await same(name + ", in a window opened after its switches were pressed", () => fields(C, S), last[name]); await close(C); }
     await C.close();
 
-    const stored = Object.keys(before).filter(a => !OF_THE_WINDOW.test(a)), start = await ticks(B); await show(A, "schematic"); await A.waitForTimeout(500);
-    const effects = page => page.evaluate(() => ({minimap:!!globalThis.WaffleMinimap?.isOpen(), crossRefs:!!WaffleChannelTabs.canvasOptions(WaffleNavHost, WaffleNavHost.doc()).liveCrossRefs, pours:WafflePolygonPour.live.mode()}));
+    const stored = Object.keys(before).filter(a => !OF_THE_WINDOW.test(a)), start = await ticks(B); await show(A, "schematic"); await A.evaluate(() => WaffleNavHost.act("fit")); await A.waitForTimeout(800);
+    // The drawn sheet: nothing else moves here, so only a redraw for the setting changes the picture.
+    const picture = () => A.evaluate(() => WaffleNavHost.canvas().toDataURL()), drawn = await picture();
+    await B.evaluate(() => WaffleNavHost.act("sch-cross-refs"));
+    await same("the cross-references on the open sheet", async () => (await picture()) !== drawn, true); await B.evaluate(() => WaffleNavHost.act("sch-cross-refs"));
+    const effects = page => page.evaluate(() => ({minimap:!!globalThis.WaffleMinimap?.isOpen(), pours:WafflePolygonPour.live.mode()}));
     for (const a of stored) { await B.evaluate(a => WaffleNavHost.act(a), a); await B.waitForTimeout(80); }
     await B.waitForTimeout(600); const D = await open(); await D.waitForTimeout(600); const later = await ticks(D);
     assert.deepEqual(stored.filter(a => later[a] === start[a]), [], "each is stored");
