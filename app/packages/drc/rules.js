@@ -1375,9 +1375,10 @@ globalThis.WaffleRules = (() => {
     if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
   }
-  // What can change a check without an edit: the day (=CurrentDate in board text), the language of its findings, imported
-  // copper becoming Waffle's own (polygon-pour.js adopt, in place), the 3D models and the enclosure loaded for the board, and
-  // which of the lazy modules below are loaded: those drc() and the modules it calls use when present.
+  // What can change a check without an edit: the day (=CurrentDate in board text) and the Single "\" negation preference,
+  // which letter text, the language of its findings, imported copper becoming Waffle's own (polygon-pour.js adopt, in place),
+  // the 3D models and the enclosure loaded for the board, and which of the lazy modules below are loaded: those drc() and the
+  // modules it calls use when present.
   // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
   // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
   const READ_MODULES=Object.freeze([...new Set([...Object.values(RULE_MODULES),"WaffleXSignals","WaffleRooms","WaffleRigidFlex","WaffleImpedance","WaffleStackup","WaffleStackupMaterials",
@@ -1386,7 +1387,7 @@ globalThis.WaffleRules = (() => {
     "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
     "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
     "WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
-  const surroundings=doc=>JSON.stringify([new Date().toISOString().slice(0,10),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
+  const surroundings=doc=>JSON.stringify([new Date().toISOString().slice(0,10),globalThis.WaffleSchAppearance?.singleNegation(),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
     globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,...READ_MODULES.filter(name=>globalThis[name])]);
   // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
   function firstOfEach(all,limit){
@@ -1662,22 +1663,6 @@ globalThis.WaffleRules = (() => {
   // x, y: {d, at, first, second}; first, second: the features' places, in the order of inOrder.
   const rank=(x,y)=>x.d-y.d||(x.at?0:1)-(y.at?0:1)||(x.at?x.at[0]-y.at[0]||x.at[1]-y.at[1]:0)||
     x.first-y.first||x.second-y.second;
-  // Copper features that meet: on a shared layer, at no gap (what Clearance reports as 0 mm).
-  const touching=(a,b)=>a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&
-    a.box[0]<=b.box[2]+EPS&&b.box[0]<=a.box[2]+EPS&&a.box[1]<=b.box[3]+EPS&&b.box[1]<=a.box[3]+EPS&&pieceGap(a,b,EPS).d<=EPS;
-  // The nets a part's copper shapes of no net take (extract): owner maps each of their features to its shape; a shape
-  // takes the net of the first land (lands: the part's netted pad copper, in pad order) it reaches through touching copper.
-  function padNets(lands,owner){
-    const L=lands.length,land=new Map(lands.map((f,i)=>[f,i])),node=f=>land.get(f)??L+owner.get(f),links=new Map();
-    const link=(x,y)=>{const l=links.get(x);if(l)l.push(y);else links.set(x,[y]);};
-    pairs([...lands,...owner.keys()],EPS,(a,b)=>{const x=node(a),y=node(b);if(x!==y&&(x>=L||y>=L)&&touching(a,b)){link(x,y);link(y,x);}});
-    const nets=new Map();
-    for(let i=0;i<L;i++){
-      const queue=[i];
-      for(let k=0;k<queue.length;k++)for(const y of links.get(queue[k])||[])if(y>=L&&!nets.has(y-L)){nets.set(y-L,lands[i].net);queue.push(y);}
-    }
-    return nets;
-  }
   const bare=(core,radius)=>feature(null,core,radius);
   function feature(base,core,radius){
     const b=A.bounds(core);
@@ -2054,24 +2039,12 @@ globalThis.WaffleRules = (() => {
         else copperTexts(item);
       }
       else if(kind==="part") {
-        const fp=A.placedFootprint(defs,item,doc),first=geo.copper.length;
+        const fp=A.placedFootprint(defs,item,doc);
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
-        // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
-        // Other footprint copper of no net is the copper of the part's pad it reaches, directly or through the part's
-        // other shapes (an antenna drawn as segments leaving its feed pad, a tab over a pad), as connectivity joins
-        // them; reaching none, it stays of no net. The shapes are read once of no net, and again with their nets.
-        const tie=globalThis.WaffleNetTies?.bridgeNet(item,defs),shapes=fp?.shapes||[],lands=geo.copper.slice(first).filter(f=>f.net);
-        if(tie||!lands.length)shapes.forEach((s,j)=>shape(tie&&!s.net&&s.layer?{...s,net:tie}:s,item,j));
-        else{
-          const {objects,unassigned,excluded}=geo,at=geo.copper.length,owner=new Map();
-          shapes.forEach((s,j)=>{const k=geo.copper.length;shape(s,item,j);if(!s.net&&s.layer)for(const f of geo.copper.slice(k))owner.set(f,j);});
-          const nets=owner.size?padNets(lands,owner):null;
-          if(nets?.size){
-            Object.assign(geo,{objects,unassigned,excluded});geo.copper.length=at;
-            shapes.forEach((s,j)=>shape(nets.has(j)?{...s,net:nets.get(j)}:s,item,j));
-          }
-        }
+        // Each shape with the net its copper has, so other nets keep their clearance from a net tie's bridge and from a
+        // pad's own tab.
+        WaffleLandContours.partShapes(item,defs,doc).forEach((s,j)=>shape(s,item,j));
         copperTexts(item);
       }
     }
