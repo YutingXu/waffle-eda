@@ -610,6 +610,7 @@
     if(button)globalThis.WaffleNavCommon?.shortcutTitle(button,"Save unsaved changes",shortcutBinding("save",folder()?.document(current)?.kind));
   }
   function persist(){return folder()?.flushDrafts() ?? globalThis.WaffleAutosave?.flush();}
+  const WHOLE_PROJECT="This needs the whole project. Run it in the main window.";
   const mirrorWorkspace=()=>globalThis.WaffleProjectWindowClient?.isMirror() ? globalThis.WaffleProjectWindowClient : null;
   function forwardMirror(kind,data){return mirrorWorkspace().forward(kind,data).catch(e=>{info(e.message);return false;});}
   // Null unless someone records. carry: what fn asks for later, after a wait, still belongs to the work that runs now.
@@ -1619,7 +1620,7 @@
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   // Why there is no board or sheet to place on: another window has it, or the project has none.
-  const missing=kind=>A.everyDocument(project).some(d=>d.kind===kind)?WaffleProjectWindowClient.NOT_OWN:"Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.";
+  const missing=kind=>A.everyDocument(project).some(d=>d.kind===kind)?WHOLE_PROJECT:"Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info(missing("pcb"));return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   // Whether the definition being placed is new to the library: the first part of it brings it in, in the same edit.
@@ -4114,7 +4115,7 @@
     projectEpoch:()=>activeEntry?.projectEpoch,authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
     beginFolderAdoption,canLeave:t=>!folderAdoption||t===folderAdoption,
-    requireProjectClosure:o=>folder()?.requireClosure(o)||(mirrorWorkspace()?Promise.reject(Error("This needs the whole project. Run it in the main window.")):Promise.resolve(project)),
+    requireProjectClosure:o=>folder()?.requireClosure(o)||(mirrorWorkspace()?Promise.reject(Error(WHOLE_PROJECT)):Promise.resolve(project)),
     // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).
     requireRevisions:()=>folder()?.revisionStore?.()||Promise.resolve(project.revisionStore),
     // The saved bytes of unchanged documents, which a revision's snapshot reuses (folder-project.js savedOwners).

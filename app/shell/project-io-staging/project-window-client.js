@@ -700,7 +700,7 @@ globalThis.WaffleProjectWindowClient = (() => {
     G.WaffleLazy.need("WaffleWindowsUI").then(ui => ui.installTabs(), diagnostic);
   }
 
-  return Object.freeze({NOT_OWN, receive, serve, isMirror, visibleTabs, detachedTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
+  return Object.freeze({receive, serve, isMirror, visibleTabs, detachedTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
     openAuxiliary, presenter:()=>auxiliarySnapshot && copy(auxiliarySnapshot), layouts, returnTabs, discardPending,
     status:() => ({...status, loading:[...status.loading], window:identity?.window ?? null, writerWindow:identity?.writer === true}),
     run:(command, args, context) => inWorkspace(() => layoutCommand(command, args, context.mode), context.isCurrent)});
