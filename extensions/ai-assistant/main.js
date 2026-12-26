@@ -234,7 +234,7 @@ exports.activate = async function activate(api, context) {
       if (!u.input && !u.output) { /* the server reported no usage */ }
       else if (last && state.items.indexOf(last) > state.items.map(i => i.role).lastIndexOf("user")) last.usage = u;
       else state.items.push({role: "note", text: usageText(u)});
-      if (r.stop === "max_turns") state.items.push({role: "note", text: "Stopped after " + r.turns + " tool rounds (the limit in Settings). Say \"continue\" to let it carry on."});
+      if (r.stop === "max_turns") state.items.push({role: "note", text: "Stopped after " + r.turns + (r.turns === 1 ? " tool round" : " tool rounds") + " (the limit in Settings). Say \"continue\" to let it carry on."});
       if (r.stop === "max_tokens") state.items.push({role: "note", text: "The reply reached the length limit."});
     } catch (e) {
       agent.repair(provider, state.messages);
@@ -305,7 +305,7 @@ exports.activate = async function activate(api, context) {
       const r = await tools.review(api, p);
       p.status = r.status; p.applied = r.applied; p.message = r.message;
     } catch (e) { p.status = "failed"; p.message = e.message; }
-    state.notes.push("The user reviewed proposal " + id + ": " + p.status + (p.applied ? " (" + p.applied + " changes applied)" : "") + ".");
+    state.notes.push("The user reviewed proposal " + id + ": " + p.status + (p.applied ? " (" + p.applied + (p.applied === 1 ? " change" : " changes") + " applied)" : "") + ".");
     render(true);
     return p.status;
   });
