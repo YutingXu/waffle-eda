@@ -195,6 +195,15 @@ function design() {
   assert.ok(!allowed.issues.some(i=>i.kind==="channelLimit"));
 }
 {
+  // Thirty sheets that each place the next one twice would be a thousand million instances.
+  const sheets=Array.from({length:30},(_,n)=>({...A.sheet("schematic","S"+n),id:"s"+n}));
+  sheets.forEach((d,n)=>{if(sheets[n+1])d.items=[1,2].map(k=>({id:"y"+n+"-"+k,kind:"sheetsymbol",name:"Y"+k,x:0,y:20*k,w:20,h:10,sheet:"s"+(n+1),entries:[]}));});
+  const p=A.project("Doubling");p.documents=sheets;
+  const h=H.compile(p,{scope:"hierarchical"});
+  assert.equal(h.instances.length,16384);
+  assert.equal(h.issues.filter(i=>i.kind==="channelLimit").length,1);
+}
+{
   require(require("../support/app-source-paths.cjs").appFile("multichannel.js"));
   const {p, sym}=design(), board=p.documents.find(doc=>doc.kind==="pcb");
   const opts={board:board.id,removeExtras:true};

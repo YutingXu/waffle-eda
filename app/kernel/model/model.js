@@ -130,6 +130,13 @@ globalThis.Waffle = (() => {
     return false;
   }
   const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), null, def);
+  // Altium component kinds: 1 mechanical, 2 graphical, 4 net tie (no BOM), 5 standard (no BOM).
+  function notInBOM(item, def, params = parameters(item, def)) {
+    if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
+    const kind = clean(item?.componentKind ?? def?.componentKind ?? params.COMPONENTKIND ?? params["COMPONENT KIND"]).toLowerCase();
+    if (/^(1|2|4|5|mechanical|graphical|net ?tie ?\(no ?bom\)|standard ?\(no ?bom\)|net_?tie_?no_?bom|standard_?no_?bom)$/.test(kind)) return true;
+    return truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
+  }
   // Flattened panel parts have unique occurrence IDs. Their unlinked source
   // stays an ID, never a link. The transient key is omitted by file writers.
   const occurrenceSource = Symbol("panel source part");
@@ -187,7 +194,7 @@ globalThis.Waffle = (() => {
       return links.has(source) && !direct.get(source)?.has(item.link);
     };
   }
-  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // Project files keep twelve significant digits for noninteger coordinates below 1e9.
   function projectNumber(n) {
     if (Number.isInteger(n)) return n;
@@ -558,6 +565,11 @@ globalThis.Waffle = (() => {
   }
   function sheet(kind, name) {
     return {id:id(), kind, name, grid:kind === "pcb" ? 0.25 : 1.27, items:[], outline:[], notes:[]};
+  }
+  // A new schematic sheet of a project. It joins its nets as the sheet it goes with does (its parent, else the
+  // project's first sheet): beside sheets read from KiCad, by KiCad's rules (hierarchy.js kicadNets).
+  function projectSheet(project, name, beside = project.documents.find(d => d.kind === "schematic")) {
+    return {...sheet("schematic", name), ...(beside?.netNaming === "kicad" ? {netNaming: "kicad"} : {})};
   }
   // Tabs and the Projects tree snapshot the ordered labels of both loaded documents and folder references.
   const documentMetadata = documents => documents.map(({id,kind,name,sourceName,missing}) => ({id,kind,name,sourceName,missing}));
@@ -3045,5 +3057,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

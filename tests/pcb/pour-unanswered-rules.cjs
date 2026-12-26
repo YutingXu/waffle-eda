@@ -51,6 +51,12 @@ assert.ok(WRONG > RIGHT + 5, "the rule shapes the copper: " + RIGHT + " and " + 
 const strip = c => { c.project.library.find(x => x.id === "std-r").footprint = {name: "Empty", pads: [], shapes: []}; c.defs = defsOf(c.project); };
 
 async function answerable() {
+  // A clearance rule that measures is asked of every row of the layer, far ones too (it can fail for them); others of the rows near the pour.
+  for (const [list, all] of [[GAPS, true], [[GAPS[1]], false]]) {
+    const {doc, defs, project} = board(list), areas = [];
+    PP._internal.prepare(doc, defs, doc.items.find(i => i.id === "top"), {project, byLayer: {*near(layer, area) { areas.push(area); return doc.items; }}});
+    assert.deepEqual(areas.map(b => b === null), [all]);
+  }
   // An edit the journal has not recorded yet: the outputs, Repour All and settle give the copper of the rule.
   for (const [name, get] of Object.entries({
     "the outputs": c => PP.outputCopper(c.doc, c.defs, {project: c.project}).regions,

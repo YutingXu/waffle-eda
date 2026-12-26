@@ -206,7 +206,7 @@
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },
   "packages/pcb-pours/polygon-pour.js": {
-   "count": 33,
+   "count": 32,
    "why": "Regions, islands, solve shapes, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
   },
   "packages/pcb-routing/length-tuning.js": {

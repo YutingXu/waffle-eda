@@ -192,12 +192,12 @@ globalThis.WafflePlaceholderUI = (() => {
     }
     function go(dialog) {
       if (!chosen) return false;
-      let r;
+      let r, said = "";
       const touched = GP().touching(project(), part);
       try {
         const accepted = host.edit(() => {
           let id = chosen.def_id, added = null;
-          if (chosen.lib) { added = L().addFromLibrary(chosen.lib, chosen.def, project()); id = added.id; }
+          if (chosen.lib) { ({def: added, said} = L().addComponent(chosen.lib, chosen.def, project())); id = added.id; }
           r = PH().resolve(project(), part, id, {mapping: manual});
           if (r.refused) throw Error(r.message);
           if (added) r.library.push(added);
@@ -205,7 +205,7 @@ globalThis.WafflePlaceholderUI = (() => {
         }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
         if (accepted === false) return false;
       } catch (e) { return fail(dialog, e); }
-      host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : ""));
+      host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : "") + (said ? ". " + said : ""));
     }
     if (all[0] && !all[0].missing.length) chosen = all[0];
     renderList(); renderView();
