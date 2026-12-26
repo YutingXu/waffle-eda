@@ -97,10 +97,14 @@ globalThis.WaffleTestpointManager = (() => {
     };
   }
 
+  // Where a kind is kept: on a via or a free pad, and per pin on a part.
+  const FIELDS = {fab: ["fabTestpoint", "padFabTestpoints"], assy: ["assyTestpoint", "padAssyTestpoints"]};
+  // The assignments of a kind and which are locked: what Clear all asks about.
+  const assignments = (doc, kind) => doc.items.filter(i => FIELDS[kind].some(f => i[f])).map(i => [i.id, Waffle.locks.is(i), ...FIELDS[kind].map(f => i[f])]);
+
   function applyAssignment(cand, kind, side) {
     if (side != null && !VALID_SIDES.has(side)) fail("Testpoint side must be Top, Bottom, Both, or null.");
-    const field = kind === "assy" ? "assyTestpoint" : "fabTestpoint";
-    const mapField = kind === "assy" ? "padAssyTestpoints" : "padFabTestpoints";
+    const [field, mapField] = FIELDS[kind === "assy" ? "assy" : "fab"];
     if (cand.kind === "via" || cand.kind === "pad") {
       if (side) cand.item[field] = side; else delete cand.item[field];
     } else if (cand.kind === "partPad") {
@@ -181,12 +185,12 @@ globalThis.WaffleTestpointManager = (() => {
       let hit = false;
       if (item.kind === "via" || item.kind === "pad") {
         if (onlyNets && !onlyNets.has(item.net)) continue;
-        for (const [k, f] of [["fab", "fabTestpoint"], ["assy", "assyTestpoint"]]) {
+        for (const [k, [f]] of Object.entries(FIELDS)) {
           if ((kind !== "both" && kind !== k) || !item[f]) continue;
           if (keep) locked++; else { delete item[f]; hit = true; cleared++; }
         }
       } else if (item.kind === "part") {
-        for (const [k, mapField] of [["fab", "padFabTestpoints"], ["assy", "padAssyTestpoints"]]) {
+        for (const [k, [, mapField]] of Object.entries(FIELDS)) {
           if ((kind !== "both" && kind !== k) || !item[mapField]) continue;
           for (const pin of Object.keys(item[mapField])) {
             if (onlyNets && !onlyNets.has(item.pinNets?.[pin])) continue;
@@ -298,7 +302,7 @@ globalThis.WaffleTestpointManager = (() => {
     const clearAll = {label: "Clear all", role: "utility", run: async () => {
       const {kind, selected} = state, nets = selected.size ? [...selected] : undefined;
       if (!nets) {
-        const unchanged = G.WaffleProjectSession.holdValue(board);
+        const unchanged = G.WaffleProjectSession.holdValue(() => assignments(board(), kind));
         if (!await G.WaffleShell.confirm("This clears assignments on every net, including filtered-out nets. Locked items keep their assignments.",
           {title: "Clear all " + (kind === "fab" ? "fabrication" : "assembly") + " testpoints?", confirmLabel: "Clear all", danger: true}) || !d.open) return false;
         if (!unchanged()) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
