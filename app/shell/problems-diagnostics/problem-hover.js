@@ -381,7 +381,7 @@ globalThis.WaffleProblemHover = (() => {
     if (card && !card.hidden && card.contains(e.target)) return;
     hide(true);
     last = null;
-    const scope = e.pointerType === "touch" && e.isPrimary && hover.locate(e.target);
+    const scope = e.pointerType === "touch" && e.isPrimary && !G.WaffleNavCommon.onGrip(host, e) && hover.locate(e.target);
     tap = scope ? {id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, scope} : null;
   }
   function up(e) {

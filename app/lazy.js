@@ -182,8 +182,8 @@ globalThis.WaffleLazy = (() => {
     // Timing Vision; the length engine uses its via delay model.
     WaffleTiming: {scripts: ["packages/pcb-routing/timing-vision.js"], css: ["packages/pcb-routing/timing-vision.css"], deps: ["WaffleLayer","WaffleRules"]},
     WaffleLength: {scripts: ["packages/pcb-routing/length-tuning.js"], deps: ["WaffleRules", "WaffleRegionLimits", "WaffleTiming", "WaffleXSignals"]},
-    // The Length tuning manager, the tuner's Tab dialog and a placed meander's Properties (length-tuning-ui.js) on the length engine.
-    WaffleLengthUI: {scripts: ["packages/pcb-routing/length-tuning-ui.js"], css: ["packages/pcb-routing/length-tuning.css"], deps: ["WaffleLength"]},
+    // The Length tuning manager, the tuning tools and a placed meander's handles and Properties (length-tuning-ui.js) on the length engine.
+    WaffleLengthUI: {scripts: ["packages/pcb-routing/length-tuning-ui.js"], css: ["packages/pcb-routing/length-tuning.css"], deps: ["WaffleLength", "WafflePCBEdit"]},
     WaffleDRCMarkers: {scripts: ["packages/drc/drc-markers.js"], css: ["packages/drc/drc-markers.css"], deps: ["WaffleChecks", "WaffleLandContours"]},
     // Board canvas frame shortcuts (board-layer copy, selection frames, pour index); prefetched first on load.
     WaffleCanvasBoardBatches: {scripts: ["shell/canvas-host/canvas-board-batches.js"]},
@@ -605,8 +605,7 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["Waffle3D", "WaffleSTEP", "WaffleFlexFold", "WaffleView3DMeasureLayers"]}, "view-3d");
   on(["WaffleFabProfiles"], "fabProfiles");
   on(["WaffleViaFenceUI"], "via-fence", "fence-selected", "fence-edge", "fence-area", "fence-return", "fence-regenerate", "fence-remove");
-  on(["WaffleLengthUI"], "length");
-  on(["WaffleLength"], "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "phase-tune-static", "meander-retune", "meander-regenerate", "meander-remove");
+  on(["WaffleLengthUI"], "length", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "phase-tune-static", "meander-retune", "meander-regenerate", "meander-remove");
   on(["WaffleLogo"], "logo", "waffle-icon", "waffle-typemark", "waffle-lockup", "waffle-icon-copper");
   on(["WaffleLength"], "timing-vision", "timing-vision-live");
   on(["WaffleDRCMarkers"], "drc-markers");
@@ -985,8 +984,9 @@ globalThis.WaffleLazy = (() => {
     if (!globalThis.WafflePCBTextRich && richBoard(project)) out.push("WafflePCBTextRich");
     if (!globalThis.WaffleDesignators && project?.documents?.some?.(d => d.kind === "pcb" && d.items?.some(i => i.designator)))
       out.push("WaffleDesignators");
-    if (!globalThis.WaffleLength && project?.documents?.some?.(d => d?.kind === "pcb" && (d.lengthTuning?.meanders?.length || timingVision().always)))
-      out.push("WaffleLength");
+    const boards = project?.documents?.filter?.(d => d?.kind === "pcb") || [];
+    if (!globalThis.WaffleLengthUI && boards.some(d => d.lengthTuning?.meanders?.length)) out.push("WaffleLengthUI");
+    else if (!globalThis.WaffleLength && boards.length && timingVision().always) out.push("WaffleLength");
     if (!globalThis.WaffleCanvasBoardBatches && project?.documents?.some?.(d => globalThis.WaffleCanvas?.needsBoardBatches?.(d)))
       out.push("WaffleCanvasBoardBatches");
     return out;
@@ -1086,7 +1086,8 @@ globalThis.WaffleLazy = (() => {
       ["slides-move-later", "Slides: move slide later", "View", ["Alt+Right"], "slides", {repeatable: true}],
       ["slides-remove", "Slides: remove slide", "View", ["Backspace", "Delete"], "slides"],
       ["slides-present", "Slides: present from this slide", "View", ["F5", "Mod+Enter"], "slides"]];
-    // Menu items a lazy module adds when it loads (rooms.js install): [menu, action, label, options].
+    // Menu items of lazy modules, stated here and nowhere else: [menu, action, label, options]. (A module may be here already.)
+    const shown = key => globalThis.WafflePref?.get?.(key, true) !== false;
     const MENUS = {
       WaffleCollabPresence: [["project", "collab-status", "Collaboration…", {after: "review-changes", separator: true}],
         ["project", "collab-live", "Live session…", {after: "collab-status"}], ["project", "collab-ask", "Ask to edit document", {after: "collab-live"}],
@@ -1096,8 +1097,8 @@ globalThis.WaffleLazy = (() => {
         ["design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"}]],
       WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],
       WaffleInsightsUI: [["tools", "insights-panel", "List design insights", {after: "drc-prev"}], ["tools", "insights-next", "Next insight", {after: "insights-panel"}],
-        ["tools", "insights-prev", "Previous insight", {after: "insights-next"}], ["view", "insights-markers", "Design insights", {after: "minimap", checkable: true, checked: true}]],
-      WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: true, scope: "pcb"}], ["tools", "drc-check-net", "Run DRC on net", {after: "drc-online", scope: "pcb"}],
+        ["tools", "insights-prev", "Previous insight", {after: "insights-next"}], ["view", "insights-markers", "Design insights", {after: "minimap", checkable: true, checked: shown("insights.markers")}]],
+      WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: globalThis.WaffleDRCView?.enabled() ?? true, scope: "pcb"}], ["tools", "drc-check-net", "Run DRC on net", {after: "drc-online", scope: "pcb"}],
         ["tools", "drc-clear", "Clear DRC markers", {after: "drc-check-net"}], ["tools", "drc-waivers", "DRC waivers…", {after: "drc-clear", scope: "pcb"}],
         ["tools", "drc-next", "Next violation", {after: "drc-waivers", scope: "pcb"}], ["tools", "drc-prev", "Previous violation", {after: "drc-next", scope: "pcb"}]],
       WafflePalette: [["edit", "goto-object", "Jump to object…", {after: "select-all"}],
@@ -1109,7 +1110,7 @@ globalThis.WaffleLazy = (() => {
         ["design", "rooms-lock", "Rooms: Lock / unlock rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
         ["design", "room-delete", "Rooms: Delete room", {after: "rooms-show", scope: "pcb"}]],
       WaffleTiming: [["view", "timing-vision-live", "Timing vision while routing", {after: "timing-vision", scope: "pcb", checkable: true, checked: timingVision().live !== false}]],
-      WaffleReturnPath: [["view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: globalThis.WafflePref?.get?.("routing.liveReturnPath", true) !== false}]],
+      WaffleReturnPath: [["view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: shown("routing.liveReturnPath")}]],
       WafflePCBAnnotate: [["tools", "pcb-annotate", "Annotation » Positional re-annotate PCB…", {scope: "pcb"}],
         ["tools", "board-channel-overrides", "Annotation » Board-level channel designators…"]],
       WaffleChannelTabs: [["view", "sch-cross-refs", "Port and off-sheet cross references", {scope: "schematic", checkable: true}],
@@ -1123,7 +1124,7 @@ globalThis.WaffleLazy = (() => {
       try { if (!K.command?.(id)) K.registerCommand({id, title, category, action: id, focus, ...extra, defaultKeys: keys}); } catch { /* built in */ }
     }
     const N = globalThis.WaffleNavCommon;
-    for (const [name, list] of Object.entries(MENUS)) if (globalThis[name] == null) for (const [menu, action, label, o] of list) N?.menuItem?.(menu, action, label, o);
+    for (const [menu, action, label, o] of Object.values(MENUS).flat()) N?.menuItem?.(menu, action, label, o);
     N?.setChecked?.("drc-markers", toolSettings("atrium-drc-markers").visible !== false);
     // When another window switches one of these two, the tool loads here too and shows what is stored.
     globalThis.addEventListener?.("storage", ({key}) => {

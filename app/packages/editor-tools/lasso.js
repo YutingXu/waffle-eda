@@ -56,13 +56,13 @@ globalThis.WaffleLasso = (() => {
   // ------------------------------------------------------------------ interactive tool
   let host = null, session = null;
   // editor.js liveTools. Delete takes back the last point, and with none does nothing: the selection is left alone.
-  const mode = {name: "lasso", mode: true, live: () => !!session, get drag() { return !!session?.down; }, cancel: () => stop(false),
+  const mode = {name: "lasso", mode: true, live: () => !!session, get drag() { return !!session?.down; }, press, move, drop,
+    double() { close(); return true; }, cancel() { if (session.down) { session.points.length = session.kept; session.down = session.dragging = false; refresh(); } else stop(false); },
     get commands() { return session ? {delete: takeBack} : null; }};
   function takeBack() { if (!session.down && session.points.length) { session.points.pop(); refresh(); } }
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function modeOf(e) { return e.ctrlKey || e.metaKey ? "remove" : e.shiftKey ? "add" : "replace"; }
   function activePane() { return host.panes().find(p => p.active) || null; }
-  function worldAt(pane, e) { const r = pane.canvas.getBoundingClientRect(); return pane.view.screenToWorld([e.clientX - r.left, e.clientY - r.top]); }
   function preview() {
     if (!session) return [];
     const poly = session.cursor && !session.dragging ? [...session.points, session.cursor] : session.points;
@@ -79,7 +79,7 @@ globalThis.WaffleLasso = (() => {
   function mark() { const pane = activePane(); if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"}); }
   function start() {
     if (host.addLiveTool?.(mode) === false) return;
-    session = {points: [], cursor: null, dragging: false, down: null, mode: "replace", hits: [], doc: host.currentId()};
+    session = {points: [], cursor: null, dragging: false, down: false, mode: "replace", hits: [], doc: host.currentId()};
     mark();
     hint();
   }
@@ -101,44 +101,28 @@ globalThis.WaffleLasso = (() => {
     if (session.points.length < 3) { stop(false); return; }
     stop(true);
   }
-  function onDown(e) {
-    if (!session) return;
-    const pane = activePane();
-    if (!pane || e.target !== pane.canvas) return;
-    if (e.button === 2) { e.preventDefault(); e.stopPropagation(); stop(false); return; }
-    if (e.button !== 0 || host.panHeld?.()) return;
-    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-    pane.canvas.focus?.({preventScroll: true}); // its keys come from there, not from a field used meanwhile
-    const p = worldAt(pane, e), px = 1 / (pane.view.scale?.() || 1);
+  const pixels = n => n / (host.view().scale?.() || 1);
+  function press(p, e) {
     session.mode = modeOf(e);
-    if (session.points.length >= 3 && dist(p, session.points[0]) < 8 * px) { close(); return; }
-    session.down = {p, x: e.clientX, y: e.clientY};
+    if (session.points.length >= 3 && dist(p, session.points[0]) < pixels(8)) { close(); return true; }
+    session.down = true; session.kept = session.points.length;
     if (!session.points.length) session.points.push(p);
-    try { pane.canvas.setPointerCapture?.(e.pointerId); } catch { /* synthetic events */ }
     refresh();
+    return true;
   }
-  function onMove(e) {
-    if (!session) return;
-    const pane = activePane();
-    if (!pane || (e.target !== pane.canvas && !session.down)) return;
-    const p = worldAt(pane, e), px = 1 / (pane.view.scale?.() || 1);
-    if (session.down && (e.buttons & 1)) {
-      e.stopPropagation();
-      if (!session.dragging && Math.hypot(e.clientX - session.down.x, e.clientY - session.down.y) > 4) session.dragging = true;
-      if (session.dragging && dist(p, session.points.at(-1)) > 3 * px) session.points.push(p);
+  function move(p) {
+    if (session.down) {
+      session.dragging = true;
+      if (dist(p, session.points.at(-1)) > pixels(3)) session.points.push(p);
     }
     session.cursor = p;
     refresh();
   }
-  function onUp(e) {
-    if (!session || !session.down) return;
-    e.stopPropagation();
-    const was = session.dragging; session.down = null;
-    if (was) { session.dragging = false; close(); return; }
+  function drop(p) {
+    const was = session.dragging; session.down = session.dragging = false;
+    if (was) { close(); return; }
     // A click: add a vertex (the first one was placed on press).
-    const pane = activePane(); if (!pane) return;
-    const p = worldAt(pane, e);
-    if (session.points.length && dist(p, session.points.at(-1)) > 1e-9) session.points.push(p);
+    if (dist(p, session.points.at(-1)) > 1e-9) session.points.push(p);
     refresh();
   }
   // With the keyboard on the drawing. A text field or a dialog keeps its keys, and Escape is the editor's.
@@ -177,16 +161,10 @@ globalThis.WaffleLasso = (() => {
     host.on?.("document", () => { if (session) stop(false); });
     // A pane change or a refresh of the same project (a workspace window's mirror) keeps a Lasso on its document.
     const follow = () => { if (session) { if (session.doc !== host.currentId()) stop(false); else mark(); } };
-    host.on?.("replace", d => { if (d?.sameProject) follow(); else if (session) stop(false); });
+    host.on?.("replace", follow);
     host.on?.("tool", t => { if (session && t !== "select") stop(false); });
     host.on?.("panes", follow);
     if (typeof window === "undefined") return;
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("pointermove", onMove, true);
-    window.addEventListener("pointerup", onUp, true);
-    window.addEventListener("pointercancel", () => { if (session?.down) { session.down = null; session.dragging = false; refresh(); } }, true);
-    window.addEventListener("dblclick", e => { if (session && e.target === activePane()?.canvas) { e.preventDefault(); e.stopPropagation(); close(); } }, true);
-    window.addEventListener("contextmenu", e => { if (session) { e.preventDefault(); e.stopPropagation(); stop(false); } }, true);
     window.addEventListener("keydown", onKey, true);
   }
   globalThis.WaffleNavCommon?.ready?.(attach);

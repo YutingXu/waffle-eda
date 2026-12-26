@@ -784,10 +784,6 @@ globalThis.WaffleInsightsUI = (() => {
     h.on("folder-owner", () => {const d = h.doc(); if (workerSchematic(d) || workerCreepage(d)) schedule();});
     client(h);
     if (doc) {
-      C()?.menuItem?.("tools", "insights-panel", "List design insights", {after: "drc-prev"});
-      C()?.menuItem?.("tools", "insights-next", "Next insight", {after: "insights-panel"});
-      C()?.menuItem?.("tools", "insights-prev", "Previous insight", {after: "insights-next"});
-      C()?.menuItem?.("view", "insights-markers", "Design insights", {after: "minimap", checkable: true});
       C()?.setChecked?.("insights-markers", markers);
       doc.addEventListener("pointermove", onMove, {passive: true});
       doc.addEventListener("pointerdown", onDown, true);

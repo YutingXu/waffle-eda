@@ -206,18 +206,9 @@ globalThis.WaffleMultichannelUI = (() => {
     targets(); d.showModal();
   }
   const ACTIONS = {"multichannel":() => openManager(), "mc-sync":() => runSync(), "room-replicate":() => openReplicate()};
-  let installed = false;
   function install(host) {
     HOST = host;
     for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {try {f();} catch (e) {host.info(e.message);}});
-    if (installed) return;
-    installed = true;
-    const NC = globalThis.WaffleNavCommon;
-    if (NC?.menuItem) {
-      NC.menuItem("project", "multichannel", "Multichannel…", {after:"blocks"});
-      NC.menuItem("design", "mc-sync", "Update board from channels", {separator:true});
-      NC.menuItem("design", "room-replicate", "Rooms: Copy room formats…", {after:"mc-sync", scope:"pcb"});
-    }
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});

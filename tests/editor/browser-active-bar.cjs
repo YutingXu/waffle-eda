@@ -413,15 +413,19 @@ async function extensionsAndMacros(browser) {
       const k = "schematic";
       WaffleBars.setList(k, ["bar.hello", "select", "route"]); await new Promise(r => setTimeout(r, 100));
       const moved = [...document.getElementById("tools").children].map(n => n.dataset.command || n.dataset.action);
+      // The button goes the way of a key: refused in a presentation, as any command.
+      let showing = true; WaffleNavHost.addLiveTool({name:"presentation", mode:true, viewOnly:true, live:() => showing, cancel() { showing = false; }});
+      document.querySelector('#tools .ext-tool[data-command="bar.hello"]').click();
+      const said = document.getElementById("status").textContent; showing = false;
       document.querySelector('#tools .ext-tool[data-command="bar.hello"]').click();
       let ran = 0;
       for (let i = 0; i < 40 && !ran; i++) { await new Promise(r => setTimeout(r, 100)); ran = document.body.innerText.includes("Bar hello ran") ? 1 : 0; }
       WaffleBars.setList(k, ["select", "route"]); await new Promise(r => setTimeout(r, 100));
       const parked = !document.querySelector('#tools .ext-tool[data-command="bar.hello"]');
       WaffleBars.reset(); await new Promise(r => setTimeout(r, 100));
-      return {moved, ran, parked, back:!!document.querySelector('#tools .ext-tool[data-command="bar.hello"]')};
+      return {said, moved, ran, parked, back:!!document.querySelector('#tools .ext-tool[data-command="bar.hello"]')};
     });
-    assert.deepEqual(ext, {moved:["bar.hello", "select", "route"], ran:1, parked:true, back:true}, "an extension button is an ordinary item");
+    assert.deepEqual(ext, {said:"End the presentation first.", moved:["bar.hello", "select", "route"], ran:1, parked:true, back:true}, "an extension button is an ordinary item");
     // Macros: one without parameters runs at once; one with parameters opens Run….
     await page.waitForFunction(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, null, {timeout:20000});
     const macros = await page.evaluate(async () => {

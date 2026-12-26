@@ -1,0 +1,8 @@
+{
+  "commands": [
+    {"command": "import-altium", "title": "Import Altium project or document…", "category": "File", "order": 30},
+    {"command": "export-altium", "title": "Export Altium project (ASCII, preview)…", "category": "File", "order": 150},
+    {"command": "export-schlib", "title": "Export Altium symbol library (.SchLib)…", "category": "File"},
+    {"command": "export-pcblib", "title": "Export Altium footprint library (.PcbLib)…", "category": "File"}
+  ]
+}

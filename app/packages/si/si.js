@@ -3060,6 +3060,7 @@ globalThis.WaffleSI = (() => {
           summary.textContent = R.stats.nets + " net" + (R.stats.nets === 1 ? "" : "s") + " · " + R.stats.segments + (R.stats.segments === 1 ? " segment" : " segments") + (R.notes.length ? " · " + R.notes.join(" ") : "");
         }
         function quick(net) {
+          H.putMoveBack();
           try {
             const ctx = context(H.doc(), H.defs(), opts()), n = analyzeNet(ctx, net);
             if (!last || last.document_id !== H.doc().id) last = summarize(ctx, [n], n.ms);
@@ -3074,6 +3075,7 @@ globalThis.WaffleSI = (() => {
           if (sliceTimer) { clearTimeout(sliceTimer); sliceTimer = null; }
           const my = ++job, t0 = now();
           let it;
+          H.putMoveBack();
           try { it = steps(H.doc(), H.defs(), opts()); } catch (e) { summary.textContent = e.message; return; }
           summary.textContent = "Analysing…"; statusBadge.textContent = "Running"; delete statusBadge.dataset.tone;
           const slice = () => {

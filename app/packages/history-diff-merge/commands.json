@@ -1,0 +1,26 @@
+{
+  "commands": [
+    {"command": "history-panel", "title": "History panel (undo steps, local history)", "category": "Window", "order": 3190},
+    {"command": "revisions", "title": "Board revisions…", "category": "Project", "order": 3580},
+    {"command": "revision-release", "title": "Release revision…", "category": "Project"},
+    {"command": "revision-new", "title": "Start a new revision…", "category": "Project"},
+    {"command": "revision-compare", "title": "Compare with a revision…", "category": "Project"},
+    {"command": "review-changes", "title": "Changes since last save", "category": "Project"},
+    {"command": "compare-branches", "title": "Compare branches…", "category": "Project"},
+    {"command": "changes-since-opened", "title": "What changed since I last opened", "category": "Project"},
+    {"command": "project-history", "title": "Project history", "category": "Project"},
+    {"command": "file-history", "title": "File history", "category": "Project"},
+    {"command": "object-history", "title": "Show history of this object", "category": "Project", "needs": "history"},
+    {"command": "merge-conflicts", "title": "Resolve merge conflicts…", "category": "Project"},
+    {"command": "merge-files", "title": "Merge three files…", "category": "Project"},
+    {"command": "git-merge-driver", "title": "Set up Git merge driver…", "category": "Project"},
+    {"command": "diff-compare", "title": "Compare…", "category": "Project"},
+    {"command": "diff-compare-with", "title": "Compare with…", "category": "Project"},
+    {"command": "history", "title": "History", "category": "Project", "reach": "views", "order": 3780},
+    {"command": "history-object", "title": "History of selected object", "category": "Project", "action": "object-history", "needs": "history"}
+  ],
+  "keybindings": [
+    {"command": "diff-compare", "key": "Mod+Alt+C", "order": 550},
+    {"command": "history", "key": "Mod+Alt+Z", "shared": "edit", "order": 1020}
+  ]
+}

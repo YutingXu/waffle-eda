@@ -62,7 +62,7 @@ function samples() {
         if (kind === "pcb" && tool === "sch-place") continue;
         const route = tool === "route" || tool === "route-diffpair";
         const active = {...idle, tool, carrying: ["place", "sch-place", "move-object", "paste"].includes(tool), interactive: tool !== "pan", busy: tool !== "pan", rotatable: ["place", "sch-place", "move-object"].includes(tool),
-          canProperties: kind === "pcb" ? route || tool === "via" : ["place", "sch-place", "label"].includes(tool),
+          sticky: tool === "move-object", canProperties: kind === "pcb" ? route || tool === "via" : ["place", "sch-place", "label"].includes(tool),
           tuning: tool.startsWith("length-tune")};
         states.push(active);
         if (kind === "pcb" && route && focus) states.push({...active, suggestion: true}, {...active, suggestion: true, suggestTab: true});
@@ -116,7 +116,7 @@ function replay(rec, sequence, state, mac, target = state.canvas ? canvas : pane
 
 // Navigator is captured when the formatter loads. Use separate realms to check OS
 // names instead of using the dispatch table's Mac/PC toggle for presentation.
-const keymapSource = ["theme.js", "keymap.js"].map(name => readFileSync(appFile(name), "utf8")).join("\n");
+const keymapSource = ["theme.js", "command-rows.js", "keymap.js"].map(name => readFileSync(appFile(name), "utf8")).join("\n");
 const shortcutSource = readFileSync(appFile("shell/ui/shortcut.js"), "utf8");
 const arrowMarks = {Up: "↑", Down: "↓", Left: "←", Right: "→"};
 const macKeyMarks = {...arrowMarks, Enter: "⏎", Escape: "esc", Tab: "⇥", Backspace: "⌫", Delete: "⌦",

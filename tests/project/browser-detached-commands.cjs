@@ -59,14 +59,14 @@ const commandsOf = w => w.page.evaluate(() => [...new Set([...[...document.query
 // own start of it is recorded, not run: a command that runs itself asks the hand-over there too, with what it was given.
 async function record(t) {
   await t.main.evaluate(async () => {
-    const h = WaffleNavHost, {act, handOver} = h, [rules, history] = [await WaffleLazy.need("WaffleRulesEditor"), await WaffleLazy.need("WaffleHistoryEntry")];
+    const h = WaffleNavHost, {act, handOver, executeKey} = h, [rules, history] = [await WaffleLazy.need("WaffleRulesEditor"), await WaffleLazy.need("WaffleHistoryEntry")];
     const start = (action, param) => window.__asked.push({action, param, document: h.currentId(), selection: [...h.selection()], label: h.docById(h.currentId())?.items?.some(i => i.text === action)});
     window.__asked = [];
     // (What a menu row's own function names: the subject of the rules, or of the history.)
     window.WaffleRulesEditor = {...rules, rulesFor: subject => { window.__subject = subject.component; }};
     window.WaffleHistoryEntry = {...history, open: ({target}) => { window.__subject = target.item?.ref; start("object-history"); }};
-    Object.assign(h, {act: action => { start(action); }, handOver: start});
-    window.__runAgain = () => { window.WaffleRulesEditor = rules; window.WaffleHistoryEntry = history; Object.assign(h, {act, handOver}); };
+    Object.assign(h, {act: action => { start(action); }, handOver: start, executeKey: (command, param) => start(command.action, param)});
+    window.__runAgain = () => { window.WaffleRulesEditor = rules; window.WaffleHistoryEntry = history; Object.assign(h, {act, handOver, executeKey}); };
   });
 }
 async function handedOver(t, w) {
@@ -89,7 +89,7 @@ async function handedOver(t, w) {
       }
       h.select([chosen.id], chosen.id);
       const refused = h.refusal(action);
-      if (own) WaffleKeymap.command(action).run({ids: [action]}); else h.act(action);
+      if (own) h.executeKey(WaffleKeymap.target(WaffleKeymap.command(action)), {ids: [action]}); else h.act(action);
       return [[chosen.id], refused];
     }, {action, own, edited: here && third.has(action)});
     if (refused) continue;
@@ -126,7 +126,7 @@ async function handedOver(t, w) {
   await t.main.evaluate(id => { window.__runAgain(); return WaffleNavHost.selectDocument(id); }, start);
   // The catalogue's commands run there.
   await t.said(t.main);
-  await w.page.evaluate(() => WaffleKeymap.command("butter.slides.export-pdf").run());
+  await w.page.evaluate(() => WaffleNavHost.executeKey(WaffleKeymap.target(WaffleKeymap.command("butter.slides.export-pdf"))));
   await later(t.main, () => window.__said.includes("Choose at least one slide to export."));
   await agree(t, w, "after the commands");
 }
@@ -166,7 +166,7 @@ async function chosenThere(t, w) {
   }
   await t.main.evaluate(() => window.__runAgain());
   // The main window starts at the slide that was chosen, before its own panel has listed any.
-  await w.page.evaluate(id => WaffleKeymap.command("butter.slides.present").run(id), ids.slides[2]);
+  await w.page.evaluate(id => WaffleNavHost.executeKey(WaffleKeymap.target(WaffleKeymap.command("butter.slides.present")), id), ids.slides[2]);
   await later(t.main, () => document.querySelector(".docs-stage-bar .ui-pager-position")?.textContent === "3 of 3", null, "the main window presents the chosen slide");
   await t.main.keyboard.press("Escape");
   await w.page.evaluate(() => WaffleViewsPanel.close());

@@ -853,11 +853,7 @@ globalThis.WaffleReturnPath = (() => {
       if (!rep || (!rep.issues.length && !rep.vias.length)) return null;
       return {overlay: (g, env) => drawLive(g, rep, env)};
     });
-    const C = globalThis.WaffleNavCommon, on = isLiveOn();
-    if (typeof document !== "undefined") {
-      C?.menuItem?.("view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: on});
-      C?.setChecked?.("return-path-live", on);
-    }
+    globalThis.WaffleNavCommon?.setChecked?.("return-path-live", isLiveOn());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

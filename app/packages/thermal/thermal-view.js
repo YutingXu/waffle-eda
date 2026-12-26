@@ -650,6 +650,7 @@ globalThis.WaffleThermalView = (() => {
   // Solves in a worker (WaffleJobHost), one analysis at a time. The answer is of the board as it is now, whatever is
   // edited meanwhile. Null when it was cancelled or failed; a failure has been said.
   async function analyse(kind, input) {
+    H.putMoveBack();
     const handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
     job = handle;
     const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, ui.run === activeDoc().activeElement ? ui.run : null);
