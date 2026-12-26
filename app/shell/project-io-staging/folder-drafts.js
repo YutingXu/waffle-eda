@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
+if (!globalThis.WafflePref && typeof require === "function") require("../prefs-theme-i18n/theme.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 // Private to this WebView profile. A native grant's stable directory identity scopes independent
 // copies of a design. Each editor has its own key and can retire only the version it reviewed.
@@ -86,7 +87,7 @@ globalThis.WaffleFolderDrafts = (() => {
   // in REST of its time on drafts.
   const REST = 50, LONGEST = 300000, AUTOSAVE_MINUTES = .5;
   function pause(took = 0) {
-    const minutes = Number(globalThis.WafflePref?.get("general.autosaveMinutes",AUTOSAVE_MINUTES));
+    const minutes = Number(globalThis.WafflePref.get("general.autosaveMinutes",AUTOSAVE_MINUTES));
     if (Number.isFinite(minutes) && minutes !== AUTOSAVE_MINUTES) return 60000 * Math.min(120,Math.max(AUTOSAVE_MINUTES,minutes));
     return Math.max(60000 * AUTOSAVE_MINUTES,Math.min(LONGEST,REST * took));
   }
@@ -100,12 +101,11 @@ globalThis.WaffleFolderDrafts = (() => {
     globalThis.navigator?.locks?.request?.(LOCK + JSON.stringify([writer,key]),() => closed)?.catch?.(() => {}); // silent: probe
     return () => { held.delete(writer); release(); };
   }
-  // The drafts that open projects write, in every window: writer -> project.
+  // The drafts that open projects write, in every window: writer -> project. A failure is the caller's to report: taken
+  // for "none", it would call a draft that another window is writing left behind.
   async function writers() {
-    const open = new Map(held);
-    try {
-      for (const {name} of (await globalThis.navigator.locks.query()).held) if (name.startsWith(LOCK)) open.set(...JSON.parse(name.slice(LOCK.length)));
-    } catch { /* no Web Locks */ }
+    const open = new Map(held), locks = await globalThis.navigator?.locks?.query();
+    for (const {name} of locks?.held || []) if (name.startsWith(LOCK)) open.set(...JSON.parse(name.slice(LOCK.length)));
     return open;
   }
   // The drafts to offer, newest first. A draft that was restored and then lost unsaved is in the later draft, which names

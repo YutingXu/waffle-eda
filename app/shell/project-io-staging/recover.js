@@ -109,7 +109,7 @@ globalThis.WaffleRecover = (() => {
     if (open.has(scope)) throw Error("Close " + title + " in its other window, then open it here. The draft is kept.");
     try {
       // A copy of the folder has the same project ID, so each candidate is asked which folder it is.
-      for (const recent of await native?.linkRecentProjects?.(projectId).catch(() => []) || []) {
+      for (const recent of await native?.linkRecentProjects?.(projectId) || []) {
         const folder = (await native.openRecent(recent))[0]?.folderProject;
         if (folder) await native.folderClose({grant: folder.grant});
         if (folder?.draftScope !== folderId) continue;
@@ -149,7 +149,11 @@ globalThis.WaffleRecover = (() => {
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
       const foreign = await A.foreignHeads?.() || [];
       if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
-      const {drafts = [], ...left} = await A.folderDrafts?.() || {}, discard = async head => {
+      // (The snapshots are listed all the same.)
+      let kept, unlisted;
+      try { kept = await A.folderDrafts?.(); }
+      catch (e) { fail(unlisted = "The drafts of project folders could not be listed. Reopen this window to try again. " + e.message); }
+      const {drafts = [], ...left} = kept || {}, discard = async head => {
         if (!await WaffleShell.confirm("Discard the unsaved changes of “" + (head.name || "this project") + "”? The project folder stays as it was last saved.",
           {title: "Discard draft", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
         await left.discard(head);
@@ -172,7 +176,7 @@ globalThis.WaffleRecover = (() => {
         return row;
       }), {label: "Unsaved changes in project folders"}));
       if (!groups.size && (foreign.length || drafts.length)) nodes.unshift(draftIntro);
-      if (!groups.size && !foreign.length && !drafts.length) nodes.push(left.open?.size
+      if (!groups.size && !foreign.length && !drafts.length && !unlisted) nodes.push(left.open?.size
         ? K.empty({title: "Nothing to recover", text: "Waffle keeps a draft of the unsaved changes in each open project folder."})
         : K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
       for (const [s, list] of groups) {
@@ -194,8 +198,8 @@ globalThis.WaffleRecover = (() => {
       const usage = all.length + " snapshot" + (all.length === 1 ? "" : "s") + " · " + A.fmtSize(all.reduce((n, m) => n + m.size, 0)) +
         (est?.quota ? " · storage " + gb(est.usage || 0) + " of " + gb(est.quota) + " used" : "") + (st.error ? " · " + st.error : "");
       // The storage backend is a developer's detail: it stays in the status line's tooltip.
-      const line = all.length || st.error ? K.statusLine(usage) : null;
-      if (line) line.title = usage + " · " + A.backend();
+      const line = unlisted ? K.statusLine(unlisted, {tone: "danger"}) : all.length || st.error ? K.statusLine(usage) : null;
+      if (line && !unlisted) line.title = usage + " · " + A.backend();
       if (!d.open) return;
       d.update({body: nodes, status: line, actions: all.length ? [clear, close] : [close]});
       d.querySelector(".ui-row")?.setAttribute("aria-selected", "true");

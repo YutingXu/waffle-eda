@@ -255,6 +255,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await d.locator(".ui-notice").evaluate(n => new Promise(resolve =>
       new IntersectionObserver(([seen]) => resolve(seen.intersectionRatio === 1)).observe(n))), true);
 
+    // A failure on the way is said: the recent projects cannot be read, and which drafts other windows write is not known.
+    await plain.evaluate(() => { WaffleHost.linkRecentProjects = async () => { throw Error("The recent projects cannot be read."); }; });
+    await many.hover();
+    await many.getByRole("button", {name: "Open project", exact: true}).click();
+    await d.getByText(/could not open the folder of “Project 0”\. The draft is kept\. The recent projects cannot be read\./).waitFor();
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await plain.evaluate(() => { navigator.locks.query = async () => { throw Error("No answer."); }; });
+    d = await recover(plain);
+    await d.getByText(/The drafts of project folders could not be listed\. .*No answer\./).waitFor();
+    assert.equal(await d.getByText("Project 0").count(), 0, "a draft that another window may be writing is not offered");
+    assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "the snapshots are listed all the same");
+
     // A document given up while its draft was made: the store keeps no row and no part that the header does not list.
     assert.deepEqual(await plain.evaluate(async () => {
       const {storage} = WaffleFolderDrafts, head = (stamp, ids) => ({version: 1, scope: "s", writer: "w", stamp, rows: ids.map(id => ({id})), assets: [], written: 1});
