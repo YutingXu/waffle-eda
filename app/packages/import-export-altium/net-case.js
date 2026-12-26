@@ -47,9 +47,11 @@ globalThis.WaffleAltiumNetCase = (() => {
   // The net names of a project written as new Altium files. Of the nets that Altium would join by letter case, or that
   // a board has as two, one keeps its name (one of the sheets, if they have any) and the others get a number, the same
   // on every sheet and board. Members of buses and harnesses, repeated entries and hidden pins keep theirs.
+  // Altium knows a differential pair by the ends of its names (_P and _N, + and -): they stay last, and both nets of a
+  // pair get the same number.
   // name(n): a name of a sheet as written; net(n): a board's net; joined: the nets that stay joined, by their names.
   function apartNames(project,boardNets) {
-    const sheets=new Set(project.documents.filter(d=>d.kind==="schematic")),defs=new Map(project.library.map(d=>[d.id,d])),same=n=>n;
+    const drawing=model=>new Set(model.documents.filter(d=>d.kind==="schematic")),sheets=drawing(project),defs=new Map(project.library.map(d=>[d.id,d])),same=n=>n;
     const all=spelled(sheets,defs),onBoard=new Map();
     for(const n of boardNets){const k=capitals(n);if(!onBoard.has(k))onBoard.set(k,new Set());onBoard.get(k).add(n);}
     const several=map=>[...map].filter(([,s])=>s.size>1).map(([k])=>k),apart=new Set(several(onBoard));
@@ -62,19 +64,23 @@ globalThis.WaffleAltiumNetCase = (() => {
       for(const n of spellings({items:[i]},defs))if(i.kind==="part"||i.kind==="harnessconnector"||SO.isBus(n))for(const m of SO.busMembers(n))fixed.add(m);
         else if(SO.repeatEntry(n))fixed.add(SO.repeatEntry(n));
     }
+    const known=n=>[all,onBoard].some(m=>m.get(capitals(n))?.has(n)),parts=n=>/^(.+?)(_[PN]|[+-])$/i.exec(n)?.slice(1)||[n,""];
+    const other={P:"N",N:"P",p:"n",n:"p","+":"-","-":"+"},partner=n=>{const [stem,end]=parts(n),m=end&&stem+end.slice(0,-1)+other[end.slice(-1)];return m&&known(m)?m:null;};
     for(const k of apart){
-      const drawn=all.get(k)||new Set(),list=[...new Set([...drawn,...onBoard.get(k)||[]])].sort((a,b)=>fixed.has(b)-fixed.has(a)||drawn.has(b)-drawn.has(a)||(a<b?-1:1));
+      const drawn=all.get(k)||new Set(),rank=n=>fixed.has(n)?0:fixed.has(partner(n))?1:drawn.has(n)?2:3;
+      const list=[...new Set([...drawn,...onBoard.get(k)||[]])].filter(n=>!chosen.has(n)).sort((a,b)=>rank(a)-rank(b)||(a<b?-1:1));
       for(const n of list.slice(1))if(!fixed.has(n)){
-        let next,x=2;
-        do next=n+"_"+x++;while(taken.has(capitals(next)));
-        taken.add(capitals(next));chosen.set(n,next);
+        const both=[n,partner(n)].filter(m=>m&&!fixed.has(m)&&!chosen.has(m)),numbered=x=>both.map(m=>{const [stem,end]=parts(m);return stem+"_"+x+end;});
+        let x=2;
+        while(numbered(x).some(m=>taken.has(capitals(m))))x++;
+        numbered(x).forEach((m,i)=>{taken.add(capitals(m));chosen.set(both[i],m);});
       }
     }
     if(!chosen.size)return {name:same,net:same,joined:met};
     // The new names are used only if they leave every net as it was.
     const name=n=>chosen.get(n)??n,model=renamed(project,sheets,name,same),after=WaffleHierarchy.compile(model),to=meet(after,now),back=meet(now,after);
     if([...to.values(),...back.values()].some(s=>s.size>1))return {name:same,net:same,joined:met};
-    return {name,net:n=>to.has(n)?[...to.get(n)][0]:name(n),joined:joined(model,sheets,after)};
+    return {name,net:n=>to.has(n)?[...to.get(n)][0]:name(n),joined:joined(model,drawing(model),after)};
   }
   return {joins,apartNames};
 })();

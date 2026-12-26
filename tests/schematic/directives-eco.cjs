@@ -226,6 +226,13 @@ const projOf = (name, documents, library = []) => ({format: "atrium", version: 1
   assert.match(pCombo.changes.find(c => c.action === "pcbRule" && c.object === "USB_ComboDiff").rule.scope.source, /in pair "USB_COMBO"/);
   assert.match(pCombo.changes.find(c => c.action === "pcbRule" && c.object === "USB_ComboClr").rule.scope.source, /in (?:net)?class "USB_Class"/);
 
+  // A directive on a net that is not on the board waits for an update that adds the net, and only such an update says so.
+  const live = schDoc("s-wait", "Wait", [{id: "p-w", kind: "part", def: rDef.id, ref: "R1", value: "10k", x: 0, y: 0, angle: 0},
+    wire("w-w", [-5.08, 0], [-10.16, 0]), nl("nl-w", -10.16, 0, "WAIT", {netClass: "Slow"}), nl("nl-free", 0, 20.32, "FREE", {netClass: "Slow"})]);
+  const waits = board => ECO.plan(projOf("Wait", [live, board], [rDef])).issues.filter(i => /applies once/.test(i)).map(i => /on (\S+) applies/.exec(i)[1]);
+  assert.deepEqual(waits(pcbDoc("b-wait", "Board")), ["WAIT"]);
+  assert.deepEqual(waits(pcbDoc("b-wait", "Board", [{id: "bp-w", kind: "part", def: rDef.id, ref: "R1", value: "10k", x: 10, y: 10, angle: 0, pinNets: {"1": "WAIT"}}])), []);
+
   // 3f. Case-insensitive PCB.diffPair update replaces "usb_combo" -> "USB_COMBO" without duplicates.
   const projCi = projOf("DiffCase", [schCombo, pcbDoc("b-ci", "Board")]);
   SIG.applyClasses(projCi, projCi.documents[1], {diffPairs: [{name: "usb_combo", positive: "OLD_P", negative: "OLD_N"}]});

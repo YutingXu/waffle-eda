@@ -956,7 +956,10 @@ globalThis.WaffleSCH = (() => {
       const records=decodeBinary(header),main=records.length,bytes=!legacySheet&&streams.get("additional");
       // Harnesses and blankets are in a stream of their own. An owner index counts in it when so flagged, else in FileHeader.
       let more=[];
-      if(bytes)try{more=decodeBinary(bytes);for(const r of more)if(r.LOCATIONCOUNT!=null)vertices(r);}catch{more=[];/* silent: probe (the notes say so) */simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
+      if(bytes)try{more=decodeBinary(bytes);for(const r of more){
+        if(r.LOCATIONCOUNT!=null)vertices(r);
+        if([numeric(r.DISTANCEFROMTOP)*2.54,numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,mm(r,"PRIMARYCONNECTIONPOSITION")].some(v=>Math.abs(v)>1e7))throw Error("Invalid schematic offset.");
+      }}catch{more=[];/* silent: probe (the notes say so) */simplified.add("The harnesses and blankets of this sheet are damaged and were left out.");}
       for(const r of more)if(isTrue(r.OWNERINDEXADDITIONALLIST)){const n=numeric(r.OWNERINDEX);r.OWNERINDEX=String(n>=0?n+main:-1);}
       for(const r of more)records.push(r);
       parse(records,false,"FileHeader",main);

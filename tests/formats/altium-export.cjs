@@ -1059,6 +1059,35 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   out = X.exportSchematic(p, top);
   assert.deepEqual(names(out, 25), ["D0", "d0", "d[0..1]", "D[0..1]"]);
   assert.ok(out.diagnostics.some(n => /joins/.test(n) && n.includes("D0 and d0")), out.diagnostics.join("\n"));
+  top.items.push(...wire("TP3", 60, "RST"), ...wire("TP4", 70, "rst"));
+  out = X.exportSchematic(p, top);
+  assert.ok(names(out, 25).includes("rst_2") && out.diagnostics.some(n => /joins/.test(n) && n.includes("D0 and d0")), "a pair that stays is named beside one that does not");
+
+  // The nets of a differential pair keep their ends and get one number, also where only one of them needs it.
+  top.items = ["USB_P", "USB_N", "usb_P", "usb_N", "usb_2_N", "CK+", "ck+", "ck-"].flatMap((net, k) => wire("TP" + (k + 1), 10 * k, net));
+  assert.deepEqual(names(X.exportSchematic(p, top), 25), ["USB_P", "USB_N", "usb_3_P", "usb_3_N", "usb_2_N", "CK+", "ck_2+", "ck_2-"]);
+  // A bus holds one net of the pair, so the other pair gets the number.
+  top.items = ["USB_P", "USB_N", "usb_P", "usb_N"].flatMap((net, k) => wire("TP" + (k + 1), 10 * k, net))
+    .concat({id: "hc", kind: "harnessconnector", x: 90, y: 0, w: 10, h: 10, side: "left", harnessType: "H", entries: [{id: "he", name: "usb_N", side: "left", offset: 5}]});
+  assert.deepEqual(names(X.exportSchematic(p, top), 25), ["USB_2_P", "USB_2_N", "usb_P", "usb_N"]);
+
+  // Altium's own rules name nets in several forms. One that cannot be written for certain is named in the notes.
+  const source = (name, scope) => "RECORD=Rule|RULEKIND=PlaneClearance|NAME=" + name + "|PRIORITY=1|" + scope, both = "(InNet('RST') Or InNet('rst_2'))";
+  const legacy = (kind, value) => "SCOPE1COUNT=1|SCOPE1_0_KIND=" + kind + "|SCOPE1_0_VALUE=" + value + "|SCOPE2COUNT=1|SCOPE2_0_KIND=Board|SCOPE2_0_VALUE=Board";
+  board.sourceRules = [source("Forms", "SCOPE1EXPRESSION=InNet( rst ) And Net = 'RST' Or Net=rst Or Net <> 'rst' And InComponent('InNet(x)')|SCOPE2EXPRESSION=InNet(Clk)"),
+    source("Like", "SCOPE1EXPRESSION=Net Like 'r?t'|SCOPE2EXPRESSION=All"), source("Wild", "SCOPE1EXPRESSION=InNet('rst*')|SCOPE2EXPRESSION=All"),
+    source("Version 4", legacy("Net", "rst")), source("Other", legacy("NetClass", "Reset")), source("Unknown", legacy("Custom", "rst"))];
+  p.documents = [board];
+  board.items = ["RST", "rst", "Clk"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]}));
+  out = X.exportBoard(p, board);
+  const kept = name => out.content.split("\r\n").find(l => l.includes("|NAME=" + name + "|")), scopes = name => [value(kept(name), "SCOPE1EXPRESSION"), value(kept(name), "SCOPE2EXPRESSION")];
+  assert.deepEqual(scopes("Forms"), [both + " And " + both + " Or " + both + " Or Not (" + both + ") And InComponent('InNet(x)')", "InNet(Clk)"]);
+  assert.deepEqual([scopes("Like")[0], scopes("Wild")[0], scopes("Version 4")], ["Net Like 'r?t'", "InNet('rst*')", [both, "All"]]);
+  assert.doesNotMatch(kept("Version 4"), /SCOPE1COUNT|SCOPE1_0/);
+  assert.ok(kept("Other").includes(legacy("NetClass", "Reset")) && kept("Unknown").includes(legacy("Custom", "rst")));
+  assert.match(out.diagnostics.join("\n"), /former name[^\n]*: “Like”, “Unknown”\. Check/);
+  board.items = board.items.slice(1);
+  assert.doesNotMatch(X.exportBoard(p, board).diagnostics.join("\n"), /former name/);
   // Names of one net, and of nets that Altium keeps apart too, stay as they are.
   top.items = [...wire("TP1", 0, "RST"), {id: "x", kind: "netlabel", x: 10, y: 0, text: "rst"}]; child.items = wire("TP2", 0, "Rst");
   p.documents = [top, child];

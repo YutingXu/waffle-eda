@@ -373,7 +373,8 @@ function recorder() {
   const damaged = WaffleSCH.read("B.SchDoc", new Map([["fileheader", stream(main)], ["additional", Buffer.from([255, 255, 255, 0, 1])]]), null);
   assert.equal(damaged.documents[0].items.length, 1);
   assert.match(damaged.notes.join(" "), /damaged and were left out/);
-  for (const bad of [{LOCATIONCOUNT:2e7}, {LOCATIONCOUNT:2, X1:"NaN"}]) {
+  for (const bad of [{LOCATIONCOUNT:2e7}, {LOCATIONCOUNT:2, X1:"NaN"}, {RECORD:216, OWNERINDEXADDITIONALLIST:"T", DISTANCEFROMTOP:2147483647, NAME:"SCL"},
+    {RECORD:216, OWNERINDEXADDITIONALLIST:"T", DISTANCEFROMTOP_FRAC1:"-1e300", NAME:"SCL"}, {...connector, PRIMARYCONNECTIONPOSITION:2147483647}]) {
     const one = WaffleSCH.read("B.SchDoc", new Map([["fileheader", stream(main)], ["additional", stream([...extra, {RECORD:218, ...bad}])]]), null);
     assert.equal(one.documents[0].items.length, 1, "the sheet is read without its harnesses");
     assert.match(one.notes.join(" "), /damaged and were left out/);

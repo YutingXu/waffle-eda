@@ -63,13 +63,14 @@ globalThis.WaffleECO = (() => {
       }else if(typeof i.net==="string"&&i.net)onCopper(i.net,i);
     }
   }
-  // The schematic nets with several names of which the board has one: compiled name -> the board's. Left out, and so
-  // still in conflict, where the board has two of the names as two nets, or where another net has the name as well.
+  // The nets of Altium sheets with several names, which Altium allows, of which the board has one: compiled name -> the
+  // board's. Left out, and so still in conflict, where the board has two of the names as two nets, or where another net
+  // has the name as well.
   function boardNames(nets,board,defs){
     const onBoard=new Set(),owners=new Map(),found=new Map(),see=n=>onBoard.add(n),all=n=>[...new Set([n.name,...n.names])];
     forEachBoardNet(board.items,defs,see,see);
     for(const n of nets)for(const x of all(n))owners.set(x,(owners.get(x)||0)+1);
-    for(const n of nets)if(n.conflict){const [x,...more]=all(n).filter(x=>onBoard.has(x));if(x&&!more.length&&owners.get(x)===1)found.set(n.name,x);}
+    for(const n of nets)if(n.conflict&&n.local.every(l=>/\.schdoc$/i.test(l.inst.doc.sourceName||""))){const [x,...more]=all(n).filter(x=>onBoard.has(x));if(x&&!more.length&&owners.get(x)===1)found.set(n.name,x);}
     return found;
   }
   function preview(project,scope,boardId,opts={}){
@@ -655,7 +656,7 @@ globalThis.WaffleECO = (() => {
       if(bp.locked){issues.add(board.name+" / "+bp.ref+" has no schematic component. It is locked and is kept.");continue;}
       add({action:"removeComponent",id:changeId("removeComponent",bp.id),object:bp.ref,targetId:bp.id,document:board.name,before:bp.ref,after:"",selected:cx.removals.has(bp.id)||!!opts.removeExtras});
     }
-    directives(cx,add);
+    directives(cx,add,new Set([...addNets.keys(),...[...renames.values()].map(c=>c.after)]));
     // An inline channel's room outlives its channel until removed by hand, as mc-sync reports for Repeat sheets.
     for(const r of globalThis.WaffleMultichannel?.staleRooms?.(cx.project,board)||[])issues.add("Room "+r.name+" belongs to a channel that is no longer in the schematic.");
     // A sheet's room from before the sheet became inline channels still lists footprints that now have their channel's room.
@@ -703,14 +704,13 @@ globalThis.WaffleECO = (() => {
     }
     return rule;
   }
-  function directives(cx,add){
+  // adds: the nets that this update brings to the board.
+  function directives(cx,add,adds){
     const S=globalThis.WaffleSignals;
     if(!S?.directives)return;
     const {records,issues}=S.directives(cx.project);
     for(const i of issues)cx.issues.add(i.text);
-    const onBoard=new Set();
-    for(const i of cx.board.items||[]){if(i.net)onBoard.add(i.net);for(const n of Object.values(i.pinNets||{}))if(n)onBoard.add(n);}
-    for(const r of records)if(!r.placed&&!onBoard.has(r.net)&&cx.schNets.has(r.net))cx.issues.add(r.sheetName+": the directive on "+r.net+" applies once this update adds the net to "+cx.board.name+".");
+    for(const r of records)if(!r.placed&&adds.has(r.net))cx.issues.add(r.sheetName+": the directive on "+r.net+" applies once this update adds the net to "+cx.board.name+".");
     let M=null;try{M=S.model(cx.project,cx.board);}catch{M=null;}
     for(const i of M?.issues||[])if(i.kind==="pair"||i.kind==="polarity"||i.kind==="double")cx.issues.add(i.text);
     if(!add)return;

@@ -488,10 +488,15 @@ globalThis.WaffleAltiumExport = (() => {
   }
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
-  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField, sourceScope) {
+  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField, sourceScopes) {
     const R = globalThis.WaffleRules, conversion = globalThis.WaffleAltiumRuleConversion, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
-    const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, /^SCOPE[12]EXPRESSION$/.test(key) ? sourceScope(v) : v]] : []; }));
-    const records = sources.map(line => renamed(sourceRuleFields(line)));
+    const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, v]] : []; }));
+    // Scopes by expression take the place of a rule's Version 4 conditions.
+    const setScopes = (target, scopes) => {
+      for (const key of target.keys()) if (/^SCOPE[12](?:COUNT|_\d+_\w+)$/.test(key)) target.delete(key);
+      scopes.forEach((scope, k) => target.set("SCOPE" + (k + 1) + "EXPRESSION", scope));
+    };
+    const records = sources.map(line => { const fields = renamed(sourceRuleFields(line)); sourceScopes?.(line, fields, setScopes); return fields; });
     const legacyRows = new Set(records.filter((fields,i)=>fields.has("SCOPE1COUNT") || /(?:^|\|)RECORD=Rule(?:\||$)/i.test(sources[i])));
     const writeSource = fields => write(fields,!fields.has("SCOPE1EXPRESSION") && legacyRows.has(fields));
     if (records.length && (!set || !conversion || !globalThis.WaffleAltiumRules ||
@@ -575,8 +580,7 @@ globalThis.WaffleAltiumExport = (() => {
           mergeChanges(target,base,next);
           if (original.priority !== r.priority) target.set("PRIORITY",sourcePriority(r));
           if (legacy && ["SCOPE1EXPRESSION","SCOPE2EXPRESSION"].some(k=>base.get(k)!==next.get(k))) {
-            for (const key of target.keys()) if (/^SCOPE[12](?:COUNT|_\d+_\w+)$/.test(key)) target.delete(key);
-            for (const key of ["SCOPE1EXPRESSION","SCOPE2EXPRESSION"]) target.set(key,next.get(key));
+            setScopes(target,[next.get("SCOPE1EXPRESSION"),next.get("SCOPE2EXPRESSION")]);
           }
         }
         observer?.observed(doc,r,"Design rule",fields && base && next ? "kept" : "approximated",fields && base && next ? undefined : scopeProblems?.get(r.id) || "The original rule options were retained.");
@@ -748,15 +752,40 @@ globalThis.WaffleAltiumExport = (() => {
       }
       netText.set(name, own);
     }
-    if (renamedNets.length) report("Net names a text board cannot hold are written changed: " + listed(renamedNets) + ". Check the design rules that name them.");
-    if (respelledNets.length) report(caseNote(respelledNets) + " Check the design rules that name them.");
+    if (renamedNets.length) report("Net names a text board cannot hold are written changed: " + listed(renamedNets) + ".");
+    if (respelledNets.length) report(caseNote(respelledNets));
     const netLabel = name => netText.get(name) ?? text(name);
     // A rule's net by its written name. In an Altium query a name means the nets of every letter case.
     const netQuery = !renamedNets.length && !respelledNets.length ? null : (name, anyCase) => {
       const list = netList.filter(n => anyCase ? up(n) === up(name) : n === name).map(n => "InNet('" + netLabel(n).replace(/'/g, "''") + "')");
       return list.length > 1 ? "(" + list.join(" Or ") + ")" : list[0];
     };
-    const sourceScope = query => netQuery ? query.replace(/\bInNet\s*\(\s*'((?:[^']|'')*)'\s*\)/gi, (whole, name) => netQuery(name.replace(/''/g, "'"), true) ?? whole) : query;
+    // The scopes of a source rule with the written names, where it compares a net with one name. Any other word in them
+    // that meant a net by its former name is left, and the rule is named in the notes.
+    const respelled = netList.filter(name => netLabel(name) !== name), openRules = new Set();
+    const scopeNets = /\{[^}]*\}|'(?:[^']|'')*'|\bInNet\s*\(\s*(?:'((?:[^']|'')*)'\s*|([^'(),]*))\)|\bNet\s*(=|<>)\s*(?:'((?:[^']|'')*)'|([^\s'(),<>=]+)(?=\s*(?:$|\)|&&|\|\||(?:And|Or|Xor)\b)))/gi;
+    const rewriteScope = query => {
+      let rest = "", last = 0;
+      const out = query.replace(scopeNets, (whole, quoted, plainName, op, value, word, at) => {
+        const name = (quoted ?? value)?.replace(/''/g, "'") ?? (plainName ?? word)?.trim(), found = name && netQuery(name, true);
+        rest += query.slice(last, at) + (found || whole[0] === "{" ? " " : whole); last = at + whole.length;
+        return !found || !respelled.some(n => up(n) === up(name)) ? whole : op === "<>" ? "Not (" + found + ")" : found;
+      });
+      return {out, rest: rest + query.slice(last)};
+    };
+    const matcher = globalThis.WaffleDesignQuery?.glob || (word => name => up(word) === up(name));
+    const namesFormer = scope => (scope.match(/'(?:[^']|'')*'|[^\s'(),<>=]+/g) || []).some(word => {
+      const meets = matcher(word.replace(/^'|'$/g, "").replace(/''/g, "'"));
+      return respelled.some(n => meets(n) !== meets(netLabel(n)));
+    });
+    const sourceScopes = !respelled.length ? null : (line, fields, setScopes) => {
+      const native = fields.has("SCOPE1EXPRESSION") || fields.has("SCOPE2EXPRESSION"), row = native ? null : globalThis.WaffleAltiumRules?.describe(line);
+      const before = native ? [1, 2].map(n => fields.get("SCOPE" + n + "EXPRESSION") ?? "All") : row ? [row.first, row.second] : [];
+      const after = before.map(rewriteScope), known = !before.some(scope => /^Legacy scope/.test(scope));
+      if (known && after.some((scope, k) => scope.out !== before[k])) setScopes(fields, after.map(scope => scope.out));
+      const left = known && before.length ? after.map(scope => scope.rest) : [...fields].filter(([key]) => /^SCOPE[12]_\d+_VALUE$/.test(key)).map(([, value]) => "'" + value.replace(/'/g, "''") + "'");
+      if (left.some(namesFormer)) openRules.add(fields.get("NAME") || fields.get("RULEKIND"));
+    };
     // Board: outline and layer stack.
     const board = [["RECORD", "Board"], ["KIND", "Protel_Advanced_PCB"], ["VERSION", "5.00"], ["FILENAME", text(fileName(doc.name, ".PcbDoc"))],
       ...XY("ORIGINX", "ORIGINY", doc.origin || [0, 0])];
@@ -1618,7 +1647,7 @@ globalThis.WaffleAltiumExport = (() => {
         return new Map(fields);
       }
       const noteSkipped = r => {const name = R.types[r.type]?.title || r.type; skipped.set(name, (skipped.get(name) || 0) + 1);};
-      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems, ruleLayerField, sourceScope);
+      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems, ruleLayerField, sourceScopes);
       if (skipped.size) report("Design rules with no Altium rule kind written here were left out: " + [...skipped.keys()].join(", ") + ".");
       // Classes and pairs (signals.js views: tags are net / pair classes, a diff signal is one pair per stage),
       // as Class (KIND 0 nets, 6 pairs, 10 xSignals) and DifferentialPair records; UNIQUEIDs from the import.
@@ -1638,9 +1667,10 @@ globalThis.WaffleAltiumExport = (() => {
         if (pairs.length) report("Differential pairs are written as DifferentialPair records; check them in Altium's PCB panel (Differential Pairs Editor).");
       }
     } else {
-      writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer, undefined, ruleLayerField, sourceScope);
+      writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer, undefined, ruleLayerField, sourceScopes);
       report("Only retained Altium source rules could be exported because the editable rule book was unavailable.");
     }
+    if (openRules.size) report("Source design rules may name a net by its former name in a form that is written unchanged: " + listed([...openRules].map(name => "“" + name + "”")) + ". Check their scopes.");
     // Component classes (KIND=1): user-defined doc.componentClasses plus parameter, room and sheet classes.
     {
       const srcInfo = sourceClasses || {ids: {}, autoGenerated: {}};
