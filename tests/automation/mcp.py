@@ -228,6 +228,7 @@ class MCPTests(Client, unittest.TestCase):
         original = authored_files(self.path.parent)
         project = read_design(self.path)
         pcb = next(doc["id"] for doc in project["documents"] if doc["kind"] == "pcb")
+        names = {project["name"], "VDD", "VOUT", *(doc["name"] for doc in project["documents"]), *(doc["id"] for doc in project["documents"])}
         method = "waffle/diagnostics/performance"
         self.assertEqual(self.request(method, {"action": "start"})["error"]["code"], -32002)
         init = self.request("initialize", {"protocolVersion": "2025-06-18"})["result"]
@@ -251,6 +252,7 @@ class MCPTests(Client, unittest.TestCase):
         command = "butter.motion.policy"
         self.assertEqual(self.tool("run_command", {"command": command, "args": {"requested": "full", "osReduced": True}})
                          ["untrusted_design_text"]["level"], "reduced")
+        self.tool("pdn_analyze", {"net": "VDD"}, timeout=30)
         self.assertIn("read-only", self.tool("propose_component_edits", {"changes": []}, error=True))
         snapshot = capture("snapshot")
         self.assertEqual(snapshot["version"], 1)
@@ -263,11 +265,13 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(by_key["automation", "command"]["counts"]["completed"], "1-to-4")
         self.assertEqual(by_key["drc", "check"]["counts"]["completed"], "1-to-4")
         exact = capture("snapshot", projection="exact")
-        self.assertEqual(set(exact), set(snapshot))
+        self.assertEqual(set(exact), {*snapshot, "trace"})
+        self.assertRegex(exact["trace"], r"(?m)^request \(automation\) x4, completed, \d+ ms$")
+        self.assertRegex(exact["trace"], r"(?m)^job pdn\.rail \(pdn, now\), done, \d+ ms\n  request pdn\.solve ")
         self.assertEqual(exact["version"], snapshot["version"])
         exact_rows = {(row["component"], row["operation"]): row for row in exact["rows"]}
         self.assertEqual(exact_rows.keys(), by_key.keys())
-        self.assertEqual(exact_rows["automation", "request"]["counts"]["completed"], 3)
+        self.assertEqual(exact_rows["automation", "request"]["counts"]["completed"], 4)
         self.assertEqual(exact_rows["automation", "request"]["counts"]["failed"], 1)
         self.assertEqual(exact_rows["automation", "command"]["counts"]["completed"], 1)
         self.assertEqual(exact_rows["drc", "check"]["counts"]["completed"], 1)
@@ -275,7 +279,7 @@ class MCPTests(Client, unittest.TestCase):
         self.assertIsInstance(exact_rows["automation", "request"]["runP95"], (int, float))
         for projection in (snapshot, exact):
             encoded = json.dumps(projection)
-            for value in (secret, "list_items", "run_drc", command, project["id"], pcb, str(self.path), revision(self.path)):
+            for value in (*names, secret, "list_items", "run_drc", command, project["id"], pcb, str(self.path), revision(self.path)):
                 self.assertNotIn(value, encoded)
         stopped = capture("stop", projection="exact")
         self.assertEqual(stopped, {**exact, "recording": False})
@@ -1205,6 +1209,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertTrue(waived["waived"]); self.assertTrue(waived["proposal_file"])
         self.assertEqual(revision(self.path), self.digest)
         self.assertIn("No problem with key", self.tool("waive", {"violation_key": "layout.clearance:0"}, error=True))
+        # Several at once: a waiver each, or none when one key names no problem.
+        keys = [v["key"] for v in everything["items"] if v["objects"] and v["severity"] != "hint"][:2]
+        several = self.tool("waive", {"violation_keys": keys, "note": "reviewed together"})
+        self.assertEqual([w["key"] for w in several["waivers"]], keys)
+        self.assertEqual(len({w["waiver"]["id"] for w in several["waivers"]}), 2)
+        self.assertIn("No problem with key", self.tool("waive", {"violation_keys": [keys[0], "layout.clearance:0"]}, error=True))
         listed = self.tool("waivers")
         self.assertEqual((listed["total"], listed["stale"]), (0, 0), "the saved file has no waivers yet")
 

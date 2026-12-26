@@ -50,13 +50,14 @@ globalThis.WaffleDRCFindings = (() => {
     const vipLoc = x.type === "viasUnderSmd" ? (x.otherAt ? q1 : q0) : null;
     const sig = pad ?? flex ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") :
       x.xSignal ? "xsignal:" + x.xSignal : acuteLoc ? "acute:" + acuteLoc[0] + "," + acuteLoc[1] :
-      x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : "");
+      x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : x.within ? "in:" + x.within : "");
+    // (within: which pads or shapes of its footprints it is about, Waffle.about.)
     const rule = x.ruleName || "";
     const key = NET_KEYED.has(x.type) && net ? F.keyRaw(check, rule, "", "net:" + net) : F.keyRaw(check, rule, idStr, sig);
-    // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
+    // Legacy component-wide waivers retain their original scope. New waivers use the pad key.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
-    const keys = pad ? F.padKeys(check, rule, idStr, subject) : shortNets ? [subject.island ? F.keyOf(check, rule, subject.island) : F.keyRaw(check, rule, idStr)] : null;
+    const keys = pad ? F.padKeys(check, rule, idStr, subject) : shortNets ? [subject.island ? F.keyOf(check, rule, subject.island) : F.keyRaw(check, rule, idStr)] : x.within ? [F.keyRaw(check, rule, idStr)] : null;
     // Earlier versions kept no check or place of a flex finding, so several on one object shared this key.
     const shared = flex ? F.keyRaw(check, rule, idStr) : null;
     return {key, keys, shared};
@@ -102,7 +103,7 @@ globalThis.WaffleDRCFindings = (() => {
     if (present(x.detail)) v.detail = x.detail;
     if (x.waived) v.waiver = {id: x.waived.id, state: "holds"};
     // Other keys the same finding had (a waiver made under one of them still finds it).
-    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets)) Object.defineProperty(v, "keys", A.keys);
+    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets) || x.within) Object.defineProperty(v, "keys", A.keys);
     if (x.check) Object.defineProperty(v, "shared", A.shared);
     Object.defineProperty(v, "raw", {value: x, enumerable: false});
     return v;

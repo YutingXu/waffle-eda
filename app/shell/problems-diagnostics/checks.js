@@ -81,9 +81,9 @@ globalThis.WaffleChecks = (() => {
     const d = typeof doc === "string" ? doc : doc?.id ?? null, check = "layout.fab." + i.check, q = F.point(i.at), idStr = F.pairIds(i.id, i.otherId);
     const idA = typeof i.id === "string" ? i.id : "", idB = typeof i.otherId === "string" ? i.otherId : "";
     const objects = !idA ? (idB ? [{doc: d, id: idB}] : []) : !idB || idA === idB ? [{doc: d, id: idA}] : idA < idB ? [{doc: d, id: idA}, {doc: d, id: idB}] : [{doc: d, id: idB}, {doc: d, id: idA}];
-    const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null;
-    const keys = pad ? F.padKeys(check, "", idStr, subject) : null;
-    return F.make({key: F.keyRaw(check, "", idStr, pad), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
+    const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null, sig = pad ?? (i.within ? "in:" + i.within : "");
+    const keys = pad ? F.padKeys(check, "", idStr, subject) : i.within ? [F.keyRaw(check, "", idStr)] : null;
+    return F.make({key: F.keyRaw(check, "", idStr, sig), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
       domain: "layout", doc: d, objects, at: q ? [{doc: d, point: q}] : [], subject, text: i.title + ": " + i.text,
       measure: i.actual != null && i.required != null ? {actual: i.actual, required: i.required, limit: i.limit || "min", unit: i.unit || "mm"} : null}, i);
   }
@@ -291,8 +291,7 @@ globalThis.WaffleChecks = (() => {
   // counted of each layer (counted: the layer, and its findings of the document by raw item); a layer
   // published as a change of the one counted under its key, or of a chain of changes from it (publish),
   // takes away what went and adds what came; any other is read whole. A finding that merges with others
-  // (WaffleFindings.mergesOf) is counted under its group key: once, or once per member when one engine reports it twice
-  // (pick). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
+  // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
   // merge: the others are two numbers. The merged list itself is made when it is read, as merge() makes it.
   const badRank = v => v.severity === "fatal" || v.severity === "error";
   const layerKey = l => l.scope + "|" + l.source;
@@ -347,10 +346,8 @@ globalThis.WaffleChecks = (() => {
       const g = e.keys.get(k);
       e.keyed -= g.count; if (g.bad) e.keyedBad--;
       if (!g.members.size) { e.keys.delete(k); continue; }
-      const sources = new Set();
-      let twice = false, bad = false;
-      for (const v of g.members) { if (sources.has(v.source)) twice = true; sources.add(v.source); bad ||= badRank(v); }
-      g.count = twice ? g.members.size : 1; g.bad = bad;
+      const members = [...g.members], bad = members.some(badRank);
+      g.count = F.rowsOf(members).length; g.bad = bad;
       e.keyed += g.count; if (bad) e.keyedBad++;
     }
     return report(held, doc, e.keys, e.counted, e.plain, e.plainBad, e.keyed, e.keyedBad);
@@ -407,6 +404,9 @@ globalThis.WaffleChecks = (() => {
     const clients = new Map();
     // edits: the number of edits seen (each task and timer notes it when it is made).
     let host = null, project = null, attached = false, edits = 0;
+    // In the trace a check belongs to the edit it is for: byEdit runs what the last edit's plan asks for, until it is planned.
+    const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn, call = (fn, ...a) => fn(...a);
+    let byEdit = call;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -477,7 +477,7 @@ globalThis.WaffleChecks = (() => {
           c.timer = null; workChanged(c);
           for (const d of docs) if (!wait || c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
         };
-        if (wait) { c.timer = {id:setTimeout(fire, wait), docs, edit:edits}; workChanged(c); } else fire();
+        if (wait) { c.timer = {id:setTimeout(carry(fire), wait), docs, edit:edits}; workChanged(c); } else fire();
         // Efficiency mode: the heavy pass after a quiet while, for a document still being checked or
         // one the client owes heavy work (c.owes); the timer goes once no document owes any (run()).
         if (c.heavy && efficient()) c.heavyTimer = setTimeout(() => {
@@ -500,10 +500,11 @@ globalThis.WaffleChecks = (() => {
       c.tasks.set(key, task);
       if (task !== prev) {
         const component = performanceComponent(c.id);
-        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check");
+        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check", c.id);
         workChanged(c);
       }
-      const run = deadline => {
+      const run = deadline => task.span ? task.span.turn(slice, deadline) : slice(deadline);
+      const slice = deadline => {
         if (c.tasks.get(key) !== task || task.token !== token) return; // superseded
         task.cancel = null;
         if (!visible()) { c.deferred.set(key, {task, phase}); return; }
@@ -621,7 +622,8 @@ globalThis.WaffleChecks = (() => {
       // frames.
       let owed = false, sent = false, post = null, edited = false; // edited: an owed change is more than a landed refill
       // (In a task of its own, a failure is reported as a listener's is, not thrown.)
-      const planEdits = () => {
+      const planEdits = () => { const by = byEdit; byEdit = call; by(planNow); };
+      const planNow = () => {
         if (!owed) return;
         const refill = !edited;
         owed = edited = false; sent = true;
@@ -629,7 +631,7 @@ globalThis.WaffleChecks = (() => {
         catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", detail => {
-        edits++;
+        edits++; byEdit = carry(call);
         if (detail?.source !== "pours") edited = true;
         if (owed) return;
         owed = true;
@@ -666,7 +668,7 @@ globalThis.WaffleChecks = (() => {
       // The delayed heavier pass in Efficiency mode is optional after the ordinary pass.
       return c?.enabled?.() !== false && !!(c?.timer?.docs.includes(d) || task?.d === d && !task.o.heavy);
     }
-    return Object.freeze({WAIT, attach, client, plan, queue: (id, d, phase, o) => { const c = clients.get(id); if (c && host) queue(c, d, phase || "idle", o); }, cancel, resume, pending,
+    return Object.freeze({WAIT, attach, client, plan: (id, o) => byEdit(plan, id, o), queue: (id, d, phase, o) => { const c = clients.get(id); if (c && host) queue(c, d, phase || "idle", o); }, cancel, resume, pending,
       host: () => host, clients: () => [...clients.keys()], running: id => [...(id ? [clients.get(id)] : clients.values())].some(c => c && [...c.tasks.values()].some(k => k.it && !k.done)),
       // armed: clients with a debounce or Efficiency-mode heavy timer still to fire (perf probes wait for none).
       stats: () => ({...stats, last: {...stats.last}, armed: [...clients.values()].filter(c => c.timer || c.heavyTimer).map(c => c.id)}), reset() { cancel(); clients.clear(); host = project = null; attached = false; }});
@@ -851,11 +853,17 @@ globalThis.WaffleChecks = (() => {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })();
       const p = env.mutable(), r = checkRun(p, {include_waived: true, merge: true}, env);
       // A merged problem answers to its own key and to each engine's (check with merge: false lists those).
-      const hit = r.list.find(x => x.key === a.violation_key || x.keys?.includes(a.violation_key)) || (() => { throw Error("No problem with key " + a.violation_key + ". Run check to list the current keys."); })();
-      const v = hit.members?.find(x => x.key === a.violation_key || x.keys?.includes(a.violation_key)) || hit;
-      const w = W.waive(p, v, {note: a.note || "", holds: a.holds, author: a.author});
+      const named = key => {
+        const is = x => x.key === key || x.keys?.includes(key), hit = r.list.find(is);
+        if (!hit) throw Error("No problem with key " + key + ". Run check to list the current keys.");
+        return hit.members?.find(is) || hit;
+      };
+      const done = (a.violation_keys || [a.violation_key]).map(named).map(v => {
+        const w = W.waive(p, v, {note: a.note || "", holds: a.holds, author: a.author});
+        return {key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", measure: w.measure || null}};
+      });
       env.touched();
-      return {waived: true, key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", measure: w.measure || null}};
+      return {waived: true, ...(a.violation_keys ? {waivers: done} : done[0])};
     }
     if (op === "waivers") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })(), action = a.action || "list";

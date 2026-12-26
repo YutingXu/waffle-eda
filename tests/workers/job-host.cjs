@@ -56,7 +56,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await settled(a), {value: [2, 3, "negative"], revision: 5}, "a solver's own error is the body's to judge");
     assert.deepEqual(said, ["0,3,", "0,3,add", "1,3,", "1,3,add", "2,3,"]);
     assert.equal(page.started.length, 1, "one worker for the whole job");
-    assert.match(T.tree(a.id), /^job good \(test, user\), done, \d+ ms, worker 1\n(?: {2}request add \(test\), (?:done|failed), \d+ ms\n?){3}$/);
+    assert.match(T.tree(a.id), /^job good \(test, user\), done, \d+ ms, worker 1\n {2}request add \(test\) x2, done, \d+ ms\n {2}request add \(test\), failed, \d+ ms$/);
     assert.deepEqual(spans.pop(), ["analysis compute", "start", "ready", "completed"]);
     quiet("a run");
   }

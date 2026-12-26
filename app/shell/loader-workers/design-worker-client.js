@@ -290,7 +290,7 @@ globalThis.WaffleDesignWorker = (() => {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
       return new Promise((resolve,reject)=>{
-        const span=G.WaffleDiagnostics?.performance?.queue("workers",operation);
+        const span=G.WaffleDiagnostics?.performance?.queue("workers","request",operation);
         const job={operation,copper:readsCopper(operation),args,coalesce,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
         signal?.addEventListener("abort",job.abort,{once:true});
         ask(job);

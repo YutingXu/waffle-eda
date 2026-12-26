@@ -420,7 +420,7 @@ globalThis.WaffleDRCPours = (() => {
     // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
     const plane = planeIds.has(region.polygon) && f.planeHole ? polygons.get(region.polygon) : null;
     const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(r, "poly", f.ck);
-    const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
+    const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, ...Waffle.about({id: region.polygon}, f, hole ? "hole" : ""),
       title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
     const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
     if (v || hole) return v;

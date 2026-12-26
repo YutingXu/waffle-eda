@@ -78,7 +78,7 @@ globalThis.WaffleEditPipeline = (() => {
       const token = {};
       const current = () => newest.get(key) === token;
       pending.get(key)?.span?.end("cancelled");
-      const span = globalThis.WaffleDiagnostics?.performance?.queue("editor", "request");
+      const span = globalThis.WaffleDiagnostics?.performance?.queue("editor", "request", phase);
       const job = {key, phase: rank, callback, current, short, span};
       newest.set(key, token);
       pending.set(key, job);

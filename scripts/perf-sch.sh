@@ -18,8 +18,7 @@
 #   --board nets gives the board 64 nets, --board pours also its ten poured polygons (the board of
 #   scripts/perf-canvas.sh stage 2); both then time a series of small edits (move a part, bend, add
 #   and delete a track, paste 4 objects, undo, redo): the longest main-thread task until quiet after
-#   each (editTaskMax) and its CPU (editSeriesCpuMs). PROFILE=dir saves a CPU profile of each edit
-#   window there (ed0.cpuprofile …; DevTools › Performance opens them).
+#   each (editTaskMax) and its CPU (editSeriesCpuMs). scripts/profile.cjs says what an edit does with its time.
 #   --project opens a real project read-only through File › Open (the folder's top-level Altium or
 #   KiCad files); nothing is written next to it.
 # Env: CHROME=/path/to/chrome  APP=/path/to/app  RUNS=1 (median of RUNS launches)  ONLY=camera,switch,...
@@ -98,11 +97,6 @@ def run_once():
             ms = {m["name"]: m["value"] for m in call("Performance.getMetrics")["result"]["metrics"]}
             return {"task": ms.get("TaskDuration", 0), "script": ms.get("ScriptDuration", 0), "t": ms.get("Timestamp", time.time())}
         call("Performance.enable"); call("Runtime.enable"); call("Runtime.addBinding", name="__schMark")
-        prof = os.environ.get("PROFILE")
-        if prof:
-            os.makedirs(prof, exist_ok=True); call("Profiler.enable"); call("Profiler.setSamplingInterval", interval=200)
-        def dump(kind, profile):
-            with open(os.path.join(prof, kind + ".cpuprofile"), "w") as f: json.dump(profile, f)
         for _ in range(150):
             r = call("Runtime.evaluate", expression="typeof waffleSchProbe==='function'&&!!globalThis.WaffleNavHost&&document.readyState==='complete'", returnByValue=True)
             if r.get("result", {}).get("result", {}).get("value"): break
@@ -125,9 +119,7 @@ def run_once():
             tag = marks.pop(0)
             if tag == "done": done = True; continue
             kind, edge = tag.rsplit("-", 1)
-            if prof and kind.startswith("ed") and edge == "end": dump(kind, call("Profiler.stop")["result"]["profile"])
             c = cpu()
-            if prof and kind.startswith("ed") and edge == "start": call("Profiler.start")
             if edge == "start":
                 cpuAt[kind] = c
                 # An edit window: the probe dispatches the edit only once this sample is taken.

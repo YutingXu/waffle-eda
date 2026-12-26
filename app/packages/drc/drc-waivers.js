@@ -107,6 +107,18 @@ globalThis.WaffleDRCWaivers = (() => {
     line.id = "drc-waive-help-" + ++helps; note.setAttribute("aria-label", "Note"); note.setAttribute("aria-describedby", line.id);
     return {row, note};
   }
+  // What a waiver applies to, v being a finding: that problem, or with it those of its check and rule in `list` at one of
+  // its parts, each with a waiver of its own. row is null when there is nothing to choose.
+  function applyTo(K, doc, v, list) {
+    const like = list.filter(x => x.check === v.check && x.ruleName === v.ruleName), sets = [[v]], options = [["0", "This problem only"]];
+    for (const {id} of v.objects) {
+      const part = doc.items.find(i => i.id === id && i.kind === "part"); if (!part) continue;
+      const at = new Map([v, ...like.filter(x => x.objects.some(o => o.id === id))].map(x => [x.key, x])).set(v.key, v);
+      if (at.size > 1) options.push([String(sets.push([...at.values()]) - 1), "All " + at.size + " of this rule at " + (part.ref || "this part")]);
+    }
+    const pick = K.select(options, {label:"Apply to"});
+    return {row:sets.length > 1 ? K.propRow("Apply to", pick, {help:"Each problem gets a waiver of its own."}) : null, chosen:() => sets[+pick.value]};
+  }
   // A manager can apply several edits. Advance its revision only after its own successful edit.
   function waiverEdits(host, doc) {
     const capture = () => WaffleProjectSession.capture(host, {document:true, revision:true});
@@ -119,27 +131,29 @@ globalThis.WaffleDRCWaivers = (() => {
       return true;
     }};
   }
-  // Waive… on a marker: a note, then one undoable edit.
-  async function waiveDialog(host, v, done) {
+  // Waive… on a marker: a note, then one undoable edit. list: the board's violations shown, to waive others with it.
+  async function waiveDialog(host, v, done, list = []) {
     const doc = host.doc();
     if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return null;}
     const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
     const rule = (v.ruleName || R?.types?.[v.type]?.title || v.type);
     const changes = waiverEdits(host, doc);
-    const commit = note => {
-      if (!changes.edit(() => add(doc, v, {note}))) return false;
+    const [finding] = findings(doc, [v]);
+    const commit = (note, chosen = [finding]) => {
+      if (!changes.edit(() => { for (const x of chosen) W().waive(scope(doc), x, {note, doc}); })) return false;
       done?.();
-      host.info("Waived: " + rule + ". Saved with the board; listed under Waived in Messages. It holds while the value is no worse; otherwise it is listed for review.");
+      host.info("Waived: " + rule + (chosen.length > 1 ? " (" + chosen.length + ")" : "") + ". Saved with the board; listed under Waived in Messages. It holds while the value is no worse; otherwise it is listed for review.");
       return true;
     };
     if (!S?.dialog || typeof document === "undefined") return commit("");
     const K = await kit();
     if (!changes.current()) return null;
     const {row, note} = noteRow(K, "Why it is acceptable, for example checked with the fab.");
+    const apply = applyTo(K, doc, finding, findings(doc, list));
     return S.dialog({title:"Waive violation", className:"drc-waive-dialog", labelWidth:120, body:[
       el("p", rule + " · " + (v.title || "")),
-      el("p", WAIVED_FACTS), row],
-      actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:() => commit(note.value.trim())}]});
+      el("p", WAIVED_FACTS), row, apply.row].filter(Boolean),
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:() => commit(note.value.trim(), apply.chosen())}]});
   }
   // DRC waivers…: every waiver on the board with its state; Keep (re-baseline) for a stale one, Remove; Remove stale and
   // Remove all in the footer. The tab order is main's: each row's Keep and Remove, then Remove stale, Remove all and
@@ -204,5 +218,5 @@ globalThis.WaffleDRCWaivers = (() => {
     return d;
   }
 
-  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, touched, waiveDialog, manage, noteRow, WAIVED_FACTS});
+  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, touched, waiveDialog, manage, noteRow, applyTo, WAIVED_FACTS});
 })();

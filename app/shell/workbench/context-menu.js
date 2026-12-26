@@ -1034,8 +1034,8 @@ globalThis.WaffleContextMenu = (() => {
   }
   // Waive…: a persistent waiver (drc-waivers.js, lazy) with an optional note.
   async function drcWaive(host) {
-    const v = markerNow(host);
-    if (!v || !(globalThis.WaffleDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
+    const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId()) || [];
+    if (!v || !list.includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
     if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return;}
     const current = canvasTarget(host);
     if (!globalThis.WaffleDRCWaivers && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCWaivers")) await WaffleLazy.need("WaffleDRCWaivers");
@@ -1043,7 +1043,7 @@ globalThis.WaffleContextMenu = (() => {
     const W = globalThis.WaffleDRCWaivers;
     if (!W) {host.info("Waivers are unavailable in this build."); return;}
     lastCtx = null;
-    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.());
+    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.(), list);
   }
   function attach(host) {
     host.registerAction("drc-waive", () => drcWaive(host));
