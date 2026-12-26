@@ -380,7 +380,7 @@ function readAsciiBoard(bytes) {
       let drill = mil(p.HOLESIZE), slot = null;
       const holeType = String(p.HOLETYPE || "").trim().toLowerCase().replace(/\s+hole$/, "");
       if (drill > 0 && /^(2|slot|slotted)$/.test(holeType)) {
-        const sizeX = mil(p.HOLELENGTH), sizeY = drill, holeTurn = Number(p.HOLEROTATION || 0);
+        const sizeX = mil(p.HOLEWIDTH ?? p.HOLELENGTH), sizeY = drill, holeTurn = Number(p.HOLEROTATION || 0);
         if (sizeX > 0 && sizeY > 0 && Number.isFinite(holeTurn)) {
           drill = Math.min(sizeX, sizeY);
           const path = Math.abs(sizeX - sizeY), length = drill + path;

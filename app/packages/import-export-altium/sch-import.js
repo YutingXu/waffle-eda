@@ -376,7 +376,7 @@ globalThis.WaffleSCH = (() => {
             if(ent==null&&kind==null){if(dfCount<0)break;continue;}
             dataFiles.push({entity:ent||"",kind:kind||""});
           }
-          const impl=c?{index:idx,type,name:r.MODELNAME||"",isCurrent:isTrue(r.ISCURRENT),description:r.DESCRIPTION||"",
+          const impl=c?{index:idx,type,name:type==="PCBLIB"?WaffleAltiumRecords.fullName(r.MODELNAME||"",r.DESCRIPTION):r.MODELNAME||"",isCurrent:isTrue(r.ISCURRENT),description:r.DESCRIPTION||"",
             dataFiles,pinMap:Object.create(null),params:Object.create(null)}:null;
           if(impl){modelsByRecord.set(idx,impl);c.lastImpl=impl;}
           const footprint=c && type==="PCBLIB";
@@ -385,7 +385,7 @@ globalThis.WaffleSCH = (() => {
             if(!c.footprintName || isTrue(r.ISCURRENT)){
               // A current footprint replaces an alternate read before it; the earlier alternate is still retained.
               if(c.footprintRecord!=null)mark(c.footprintRecord,"approximated",null,"Alternate footprint name retained as a component association.");
-              c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
+              c.footprintName=impl?.name||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
               if(c.footprintName)approximated("Footprint name retained as a component association.");
             }else if(r.MODELNAME){
               approximated("Alternate footprint name retained as a component association.");

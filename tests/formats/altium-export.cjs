@@ -286,7 +286,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 // The keys are those of a KiCad board: User.1 is Mechanical 32, User.11 and up Mechanical 20 and up, adhesive and Margin 17 to 19.
 {
   const project = A.project("Mechanical layers"), board = project.documents.find(d => d.kind === "pcb");
-  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32], key = n => "Mechanical " + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
+  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32, 46], key = n => (n > 32 ? "MECHANICAL" : "Mechanical ") + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
   board.items.push(...numbers.flatMap(n => [
     {id: "line" + n, kind: "graphic", layer: key(n), width: .1, points: [[1, n], [4, n]]},
     {id: "text" + n, kind: "label", layer: key(n), text: "On " + n, x: 6, y: n, size: 1, width: .1, angle: 0},
@@ -306,8 +306,10 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.match(out.content, /\|RECORD=Track\|LAYER=MECHANICAL16\|LAYER_V7=MECHANICAL32\|/);
   assert.match(out.content, /\|LAYERV7_15LAYERID=16908320\|LAYERV7_15NAME=F\.Stiffener\|LAYERV7_15MECHENABLED=TRUE/);
   assert.ok(doc.notes.some(n => /MECHANICAL20 "Fold lines".*MECHANICAL32 "F\.Stiffener"/.test(n)), "the import reads the names");
-  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener": written on the same layers/.test(n)), "the notes name the layers");
+  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener", Mechanical 46: written on the same layers/.test(n)), "the notes name the layers");
   assert.ok(!out.diagnostics.some(n => /omitted/.test(n)), out.diagnostics.join("\n"));
+  // One above 32 comes only from an Altium board, and has its row in the same table.
+  assert.match(out.content, /\|LAYERV7_16LAYERID=16908334\|LAYERV7_16NAME=Mechanical 46\|LAYERV7_16MECHENABLED=TRUE/);
   // What came from Altium goes back on the same layer.
   const again = X.exportBoard(back, doc);
   assert.deepEqual(new Set(again.content.match(/LAYER_V7=MECHANICAL\d+/g)), new Set(out.content.match(/LAYER_V7=MECHANICAL\d+/g)));
@@ -320,6 +322,20 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   // Binary footprint library: a track's layer byte and its V7 layer ID.
   const track = R => { const bytes = WaffleAltiumRecords.trackRecord([0, 0], [1, 0], WaffleAltiumRecords.pcbLayerToByte(R), .1); return [bytes[5], new DataView(bytes.buffer, bytes.byteOffset).getUint32(5 + 41, true)]; };
   assert.deepEqual([track("Mechanical 16"), track("Mechanical 32"), track("MECHANICAL20")], [[72, 0x01020010], [72, 0x01020020], [72, 0x01020014]]);
+}
+
+// A slot and a land off its hole are written under Altium's own keys, and read back.
+{
+  const project = A.project("Slots"), board = project.documents.find(d => d.kind === "pcb"), land = {w: 2, h: 1, shape: "rect", x: 1, y: .25};
+  project.library.push({id: "s", name: "S", prefix: "J", footprint: {name: "S", shapes: [], pads: [
+    {number: "1", x: 1, y: 0, w: 2, h: 1, shape: "rect", drill: .5, slotLength: 1.2, slotAngle: 0, angle: 90, layer: "Multi", stackMode: "tmb", padStack: {Top: land, Mid: land, Bottom: {...land, y: 0}}}]}});
+  board.items.push({id: "j1", kind: "part", def: "s", ref: "J1", x: 20, y: 20, angle: 30, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes), pad = back.library.find(d => d.footprint?.pads?.length).footprint.pads[0];
+  assert.match(out.content, /\|HOLETYPE=2\|HOLEWIDTH=/); assert.doesNotMatch(out.content, /HOLELENGTH/);
+  assert.match(out.content, /\|PADYOFFSET30=/); assert.doesNotMatch(out.content, /PAD[XY]OFFSET31=/);
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-4, a + " is not " + b));
+  near([pad.slotLength, pad.drill, pad.x, pad.y], [1.2, .5, 1, 0]);
+  near(["Top", "Mid", "Bottom"].flatMap(k => [pad.padStack[k].x, pad.padStack[k].y]), [1, .25, 1, .25, 1, 0]);
 }
 
 // An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
@@ -615,6 +631,22 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleAltiumRuleConversion.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
 }
 
+// The board's layer fields hold one dielectric between two copper layers and one solder mask a side. Several
+// dielectrics become one as Altium writes them, an adhesive counted, and the notes name them. A mask stays on its side.
+{
+  const p=A.project("Stack"),board=p.documents.find(d=>d.kind==="pcb"),copper=key=>({key,type:"Signal",name:key,material:"Copper",thickness:.035});
+  const diel=(name,thickness,dk,dielectric,material="FR-4")=>({type:"Dielectric",name,material,thickness,dielectric,dk}),mask={type:"Solder Mask",name:"Mask",material:"Green",thickness:.03,dk:3.8};
+  const write=layers=>{board.stackup={version:1,drillPairs:[],layers};const out=X.exportBoard(p,board);
+    return {notes:out.diagnostics,layers:WaffleIO.read(out.name,out.bytes).documents[0].stackup.layers.filter(l=>l.type!=="Overlay").map(l=>[l.type,l.material,l.dielectric,+l.thickness.toFixed(4),l.dk&&+l.dk.toFixed(3)])};};
+  const several=write([copper("Top"),diel("P1",.1,3,"Prepreg"),diel("C1",.4,4.6,"Core"),copper("Inner 1"),diel("P2",.1,4,"Prepreg"),{type:"Adhesive",name:"Bond",material:"Acrylic",thickness:.05,dk:3},copper("Bottom"),mask]);
+  assert.deepEqual(several.layers,[["Solder Mask","Solder Resist",undefined,0,3.5],["Signal","Copper",undefined,.035,undefined],["Dielectric","FR-4","Core",.5,4.157],["Signal","Copper",undefined,.035,undefined],
+    ["Dielectric","Composite dielectric","Core",.15,3.6],["Signal","Copper",undefined,.035,undefined],["Solder Mask","Green",undefined,.03,3.8]]);
+  assert.ok(several.notes.includes("The 2 dielectrics between Top and Inner 1 are written as one of the same height and capacitance (P1 0.1 mm, Dk 3; C1 0.4 mm, Dk 4.6 as 0.5 mm, Dk 4.157)."),several.notes.join("\n"));
+  const plain=write([mask,copper("Top"),diel("P",.2,4.2,"Prepreg"),copper("Bottom"),mask]);
+  assert.deepEqual(plain.layers.map(l=>l.slice(3)),[[.03,3.8],[.035,undefined],[.2,4.2],[.035,undefined],[.03,3.8]]);
+  assert.ok(!plain.notes.some(n=>/dielectric/i.test(n)));
+}
+
 // Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
 {
   const p=A.project("Kept classes"),board=p.documents.find(d=>d.kind==="pcb");
@@ -905,4 +937,30 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(current(part.ref), [["DF40", true]], "a board footprint named after the designator is not a footprint");
   assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
   assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
+}
+
+// A text board's component parameters (ParamItem records) are read as a binary board's are.
+{
+  const rows = ["RECORD=Board|KIND=Protel_Advanced_PCB|VERSION=5.00", "RECORD=Component|ID=3|LAYER=TOP|X=100mil|Y=100mil|PATTERN=R|SOURCEDESIGNATOR=R1",
+    "RECORD=ParamItem|PRIMITIVEINDEX=Component#3|NAME=Tolerance|VALUE=1%|ISIMPORTED=TRUE", "RECORD=ParamItem|PRIMITIVEINDEX=Component#9|NAME=Lost|VALUE=1|ISIMPORTED=TRUE"];
+  const read = WafflePCB.read("Parameters.PcbDoc", null, rows.map(r => "|" + r).join("\r\n"));
+  assert.deepEqual({...read.library[0].parameters}, {Tolerance: "1%"});
+  assert.ok(read.notes.some(n => /Omitted paramitem/.test(n)), "a parameter without its component is noted");
+}
+// The writer keeps a part's parameters and layer, and two nets that differ only in what the format cannot hold stay two.
+{
+  const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb");
+  project.library.push({id: "r", name: "R", prefix: "R", value: "", parameters: {Tolerance: "1%", Empty: ""}, footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
+  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}},
+    ...["A|B", "A\u00a6B", " A\u00a6B"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]})));
+  R.store(board, project, {...R.create(), netClasses: {Pair: ["A|B", "A\u00a6B"]}});
+  const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes), doc = back.documents[0], part = doc.items.find(i => i.kind === "part");
+  assert.deepEqual({...back.library[0].parameters}, {Tolerance: "1%", Empty: ""});
+  assert.equal(part.layer, "Mechanical 5");
+  const nets = doc.items.filter(i => i.kind === "track").map(i => i.net);
+  assert.deepEqual(nets, ["A\u00a6B_3", "A\u00a6B", "A\u00a6B_2"]);
+  assert.equal(part.pinNets["1"], nets[0]);
+  const pair = file.content.split(/\r?\n/).find(l => /RECORD=Class\|NAME=Pair\|/.test(l));
+  assert.ok(pair.includes("|M0=" + nets[0] + "|M1=" + nets[1] + "|"), pair);
+  assert.ok(file.diagnostics.some(n => n.includes('"A|B" as "' + nets[0] + '"')));
 }
