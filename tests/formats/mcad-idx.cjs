@@ -662,6 +662,10 @@ let saved;
   for (const x of [25, 27]) d.items.push({id: "v" + x, kind: "via", x, y: 35, diameter: .6, drill: .3, net: "GND"});
   const said = (all, change) => { const des = I.read(I.baseline(p, d, {date: DATE, pinHoles: all, vias: all}).text); change(des); return MC.compare(p, d, des).map(x => x.kind + ": " + x.label).filter(x => !/nothing to propose/.test(x)); };
   assert.deepEqual(said(true, () => {}), []);
+  // A via under another tool's identifier, or none, is the board's via at its place; one elsewhere is not.
+  const unnamed = by => x => { assert.equal(x.vias.length, 2); x.vias.forEach((v, i) => { v.ident = i ? null : {scope: "MCAD", number: "7"}; v.x += by; }); };
+  assert.deepEqual(said(true, unnamed(0)), []);
+  assert.match(said(true, unnamed(1)).join("|"), /^info: MCAD's file does not have 2 footprint or via holes[^|]*$/);
   assert.deepEqual(said(true, x => { x.vias?.pop(); x.holes = x.holes.filter(h => h.ident.number !== "pJ1/1"); }), ["info: MCAD's file does not have 2 footprint or via holes sent before (not applied; edit the board if intended)."]);
   assert.deepEqual(said(false, () => {}), [], "holes that were never sent are not missed");
 }
