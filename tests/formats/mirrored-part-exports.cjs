@@ -202,8 +202,8 @@ for (const angle of [0, 30, 90]) {
     const corners = body.trim().split("\n").map(l => l.trim().split(/\s+/).map(Number)).map(r => A.world([r[1], -r[2]], frame));
     A.bounds(corners).forEach((v, k) => near(v, pkg[k], 1e-3));
     assert.deepEqual(WaffleMCAD.compare(project, doc, WaffleIDF.read(w.emn.text, w.emp.text)).map(x => x.label), [], at + "reading it back proposes nothing");
-    // IDX uses the same reflected outline (mcad-idx.js footprintOutline).
-    const idx = WaffleIDX.footprintOutline({defs: new Map([["d1", project.library[0]]])}, {def: "d1", ref: "U1", mirror: true});
+    // IDX uses the same reflected outline (mcad.js snapshot).
+    const idx = WaffleMCAD.snapshot(project, doc).parts[0].body.outline;
     A.bounds(idx.map(([x, y]) => A.world([x, y], {x: item.x, y: item.y, angle}))).forEach((v, k) => near(v, pkg[k], 1e-3));
     assert.deepEqual(WaffleMCAD.compare(project, doc, WaffleIDX.read(WaffleIDX.baseline(project, doc, {date: "2026-11-19T12:00:00"}).text)).map(x => x.label), []);
   }

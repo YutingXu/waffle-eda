@@ -119,7 +119,7 @@ async function workerClearance() {
   const face = ST.derive(p, d, enc, {mode: "face", z: 5, up: false});
   assert.equal(face.keepouts.length, 1);
   const k = face.keepouts[0];
-  assert.ok(Math.abs(k.z1 - (5 - MC.snapshot(p, d).board.thickness)) < 1e-3);
+  assert.ok(Math.abs(k.z0 - (5 - MC.snapshot(p, d).board.thickness)) < 1e-3 && k.z1 === null, "from the underside up: there is room below it");
   assert.ok(k.points.every(q => Math.abs(Math.hypot(q[0] - 45, q[1] - 32) - 1.5) < 0.05), "the keep-out is the boss footprint (Waffle coordinates)");
   const r2 = MC.receive(p, d, face, {source: "enclosure"});
   assert.deepEqual(r2.proposals.map(x => x.kind), ["keepout-add"]);
@@ -301,6 +301,15 @@ async function workerClearance() {
   assert.match(a, /FILE_NAME\('Board\.step','2000-01-01T00:00:00'/);
   assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('R1','R1','atrium:pR1',/);
   assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('J1','J1','atrium:pJ1',/);
+  // The board says which document it is, and the file what its coordinates mean, in lines a STEP header can hold.
+  assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('PCB','PCB','atrium:pcb1',/);
+  const [, said] = /FILE_DESCRIPTION\(\((.*)\),'2;1'\);/.exec(a), lines = said.match(/'(?:[^']|'')*'/g);
+  assert.ok(lines.length === 3 && lines.every(l => l.length <= 258), said);
+  const box = [Infinity, -Infinity], step = +/lowest dielectric \(([\d.]+) mm above the outside/.exec(said)[1];
+  for (const b of S.model(mcadBoard(), "pcb1").board.bodies) { box[0] = Math.min(box[0], b.prism.z0); box[1] = Math.max(box[1], b.prism.z1); }
+  assert.equal(box[0], 0, "Z = 0 is the bottom of the substrate, as the text says");
+  const other = mcadBoard();
+  assert.match(MC.snapshot(other, other.documents[0]).frame, new RegExp("lowest dielectric \\(" + step + " mm above it\\)"), "IDX says the same step from its side");
   // Renumbering stays local: a moved part changes its own placement only, the rest keeps its text.
   const p = mcadBoard(); p.documents[0].items.find(i => i.id === "pR1").x = 11;
   const c = S.export(p, "pcb1"), la = a.split("\n"), lc = c.split("\n");

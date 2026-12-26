@@ -45,6 +45,14 @@ globalThis.WaffleGeometryMaterial = (() => {
     nominal ??= physical.length ? top - Math.min(...physical.map(row => row.z[0])) : 0;
     return {layers, copper, nominal, substrate, top};
   }
+  // The frame of a file for mechanical CAD in words, the same in the file, its export report and docs/mcad.md. STEP counts Z as
+  // datum() does, IDX and IDF from the outside of the board: step is how much higher a point is there.
+  function frame({top, nominal}, file) {
+    const step = Math.round((nominal - top) * 1e4) / 1e4 + 0, surface = "the outside of the board's bottom, solder mask included", under = "the bottom of the board's lowest dielectric";
+    const other = step ? " (" + Math.abs(step) + " mm " + (step > 0 ? "above " : "below ") : " (level with ";
+    return "Units: mm. X points right and Y up, seen from the top. Angles turn counterclockwise. Bottom components are mirrored. " + (file === "idf" ? "Mounting heights count from the board side a component is on."
+      : file === "step" ? "Z = 0 is " + under + other + surface + ", where IDX has Z = 0)." : "Z = 0 is " + surface + ". A STEP file from Waffle has Z = 0 at " + under + other + "it).");
+  }
   // Where the heights of a flex board differ from place to place, in the frame of datum(): z = 0 is the bottom of the
   // main stack's lowest dielectric, top is the top of the main stack, so a resolved depth d (rigid-flex.js) is at top - d.
   // R is the board's resolved regions (WaffleRigidFlex.regionsResolved). Null on a board without flex. A stack: {id, flex, copper (key -> z), body (its dielectrics' z), foil {Top, Bottom}
@@ -402,6 +410,6 @@ globalThis.WaffleGeometryMaterial = (() => {
       ? clip(area, index || cutterIndex(bores), Number.isFinite(z) ? [z, z] : layer.z) : area;
   }
 
-  return Object.freeze({datum, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
+  return Object.freeze({datum, frame, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
     datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, simple, crossed, places, split, carve, filmPieces: feature => filmArea(feature, true)});
 })();

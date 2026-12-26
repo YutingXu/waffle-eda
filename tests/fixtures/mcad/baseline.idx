@@ -159,7 +159,7 @@
       <pdm:ItemType>assembly</pdm:ItemType>
       <pdm:Identifier>
         <foundation:SystemScope>ATRIUM</foundation:SystemScope>
-        <foundation:Number>board</foundation:Number>
+        <foundation:Number>pcb1</foundation:Number>
         <foundation:Version>1</foundation:Version>
         <foundation:Revision>0</foundation:Revision>
         <foundation:Sequence>0</foundation:Sequence>
@@ -194,6 +194,20 @@
           <foundation:ObjectName>THICKNESS</foundation:ObjectName>
         </property:Key>
         <property:Value>1.6003</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key>
+          <foundation:SystemScope>ATRIUM</foundation:SystemScope>
+          <foundation:ObjectName>DOCUMENT_ID</foundation:ObjectName>
+        </property:Key>
+        <property:Value>pcb1</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key>
+          <foundation:SystemScope>ATRIUM</foundation:SystemScope>
+          <foundation:ObjectName>FRAME</foundation:ObjectName>
+        </property:Key>
+        <property:Value>Units: mm. X points right and Y up, seen from the top. Angles turn counterclockwise. Bottom components are mirrored. Z = 0 is the outside of the board's bottom, solder mask included. A STEP file from Waffle has Z = 0 at the bottom of the board's lowest dielectric (0.0452 mm above it).</property:Value>
       </foundation:UserProperty>
     </foundation:Item>
     <foundation:CartesianPoint id="CP_11" xsi:type="d2:EDMDCartesianPoint">
