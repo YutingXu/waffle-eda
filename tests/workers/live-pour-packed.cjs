@@ -15,7 +15,7 @@ const {thread} = require("../support/packed-mirror.cjs");
 const app = path.join(__dirname, "../../app"), quick = process.argv.includes("--quick");
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
-for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit"]) require(appFile(f + ".js"));
+for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit", "prefs"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
 const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
@@ -32,13 +32,13 @@ const bootstrap = `
   const watch = () => { const P = globalThis.WafflePackedBoard; if (P && P !== wrapped) { wrapped = P; const {make} = P; P.make = () => tables = make(); } };
   const load = globalThis.importScripts; globalThis.importScripts = (...files) => { load(...files); watch(); };
   parentPort.on("message", data => data.type === "test-bytes" ? parentPort.postMessage({type: "test-bytes", bytes: tables?.bytes() ?? null}) : globalThis.onmessage({data}));`;
-let sent = null, answers = null;
+let sent = null, answers = null, asked = null; // (asked: called once, when the next refill has been sent)
 // (no canvas, as in these workers: TrueType text without saved letters is in the stroke font on both sides)
 G.document = {baseURI: "https://waffle.test/app/index.html", createElement: () => ({getContext: () => null})};
 G.Worker = require("node:worker_threads").Worker;
 G.WaffleWorkerPool = {script() {
   const w = thread(bootstrap, {workerData: app});
-  const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); }, terminate: () => w.terminate()};
+  const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); if (data.type === "refill") { const then = asked; asked = null; then?.(); } }, terminate: () => w.terminate()};
   w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
   w.on("error", e => client.onerror?.(e));
   return client;
@@ -174,6 +174,7 @@ async function session(name, project, steps) {
   const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
   const live = () => board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved), size = p => { const [a, b, c, d] = A.bounds(p.points); return (c - a) * (d - b); };
   const copper = ["track", "via", "pad", "part"], nets = [...new Set(board.items.map(i => i.net).filter(Boolean)), "NEW"];
+  const prefer = (on = !WaffleSchAppearance.singleNegation()) => WafflePrefs.set("schematic.singleNegation", on), landed = async () => { const {live} = P._internal.keptState(); assert.ok(live.timer || live.running, name + ": a refill is asked for"); while (live.timer || live.running) await new Promise(setImmediate); };
   const row = id => board.items.find(i => i.id === id), far = project.documents.find(d => d.id === "far")?.items[0];
   const edits = {
     // What an object's text shows, and the net its copper has, without an edit of that object ("lettered").
@@ -181,7 +182,14 @@ async function session(name, project, steps) {
       "a shown part's value": () => host.edit(() => { row("cap").value = "4.7u/25V"; }), "a shown part's side": () => host.edit(() => { row("cap").layer = "Bottom"; }),
       "a sheet's shown value": () => host.edit(() => { far.value = "4.75k 1%"; }), "a project parameter": () => host.edit(() => { project.parameters = {Revision: "B27"}; }),
       "a part's designator": () => host.edit(() => { row("tabbed").ref = "J1234"; }), "the net of a tab's pad": () => host.edit(() => { row("tabbed").pinNets = {1: "A", 2: "GND"}; }), "the net of a Multi line's pad": () => host.edit(() => { row("tabbed").pinNets = {1: "A", 2: "PWR"}; }),
-      "a preference": () => { WaffleSchAppearance.singleNegation(false, true); emit(); }, "saved letters": () => host.edit(() => { board.pcbDrawing = {...board.pcbDrawing, letterSets: [{65: [9e5, board.pcbDrawing.letterSets[0][65][1]]}]}; }),
+      // (switched as in Preferences, which is no edit: nothing but the preference asks for the refill)
+      "a preference": async () => { prefer(); await landed(); }, "a preference, the state asked before": async () => { assert.equal(P.state(board, defs), "source"); prefer(); await landed(); },
+      "a preference while the worker fills": async () => {
+        const from = sent.length;
+        asked = () => prefer(); host.edit(() => { row("bar").x += .5; }); P.live.schedule(); await landed();
+        assert.ok(sent.slice(from).filter(m => m.type === "refill").length > 1, "what was lettered the other way is not taken");
+      },
+      "saved letters": () => host.edit(() => { board.pcbDrawing = {...board.pcbDrawing, letterSets: [{65: [9e5, board.pcbDrawing.letterSets[0][65][1]]}]}; }),
       "a value shown again": () => host.edit(() => { row("cap").value = "9"; }), upright: () => host.edit(() => { row("upright").upright = false; })
     }),
     move: () => host.edit(() => shift(one(copper))),
@@ -236,11 +244,12 @@ async function session(name, project, steps) {
   };
   // An object is dragged, held still and dropped: the copper solved ahead at the pause is taken at the drop. The board the
   // worker holds is then still the page's: the next refill reads nothing of the drag.
-  const drag = async (id, how, change) => {
+  // switched: the negation preference is switched between the two, and what was solved ahead is not taken.
+  const drag = async (id, how, change, switched = false) => {
     const item = row(id), was = structuredClone(item), what = "the drop of " + id + ", " + how, {hits} = P.live.speculativeStats(), put = to => { for (const k of Object.keys(item)) delete item[k]; Object.assign(item, structuredClone(to)); };
     hand = {kind: "move", before: U.mark(project), items: [item], lastDelta: [1, 0]}; change(item); pause({type: "pause"}); assert.ok(await ahead, name + ": solved ahead of " + what);
-    put(was); hand = null; host.edit(() => change(item));
-    assert.equal((await P.settle(board, defs, {project})).state, "current", what); assert.equal(P.live.speculativeStats().hits, hits + 1, name + ": taken at " + what); whole(what);
+    put(was); if (switched) prefer(); hand = null; host.edit(() => change(item));
+    assert.equal((await P.settle(board, defs, {project})).state, "current", what); assert.equal(P.live.speculativeStats().hits, hits + !switched, name + (switched ? ": not taken at " : ": taken at ") + what); whole(what);
     edits.move(); assert.equal((await P.settle(board, defs, {project})).state, "current", what); whole("an edit after " + what);
   };
   // While two parts have the name a rule is measured from, the worker says which rule stopped the pours and they keep
@@ -259,7 +268,7 @@ async function session(name, project, steps) {
   };
   for (let k = 0; k < Math.max(steps, names.length); k++) {
     const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 7))], from = sent.length, filled = answers.length;
-    edits[what]();
+    await edits[what]();
     const out = await P.settle(board, defs, {project});
     assert.equal(out.state, "current", name + ": " + what);
     told.push(what);
@@ -272,6 +281,7 @@ async function session(name, project, steps) {
     if (name === "lettered" && !k) {
       const by = (x, y) => i => { if (i.points) i.points = i.points.map(p => [p[0] + x, p[1] + y]); else { i.x += x; i.y += y; } }, near = kind => board.items.filter(i => i.kind === kind && !i.keepout).find(i => (i.x ?? i.points[0][0]) > 6 && (i.y ?? i.points[0][1]) > 6).id;
       await drag("cap", "moved", by(-7.123, 0)); await drag("cap", "turned", i => { i.angle = 90; }); await drag("cap", "flipped", i => { i.layer = "Bottom"; }); await drag("cap", "flipped back", i => { i.layer = "Top"; });
+      for (const how of ["the preference switched", "the preference switched back"]) await drag("cap", how, by(.4, .3), true);
       for (const id of ["tabbed", "shows", "own field", "void", "text Top", near("via"), near("pad"), near("track"), near("part"), board.items.find(i => i.keepout).id]) await drag(id, "moved", by(.4, .3));
     }
     if (name === "measured" && [2, 8].includes(k)) {
@@ -280,7 +290,7 @@ async function session(name, project, steps) {
       await stopped(k === 8 ? 1 : 0);
     }
   }
-  P.live.reset(); delete G.WaffleAdaptive; delete G.WaffleAdaptiveSensors; WaffleSchAppearance.singleNegation(true, true);
+  P.live.reset(); delete G.WaffleAdaptive; delete G.WaffleAdaptiveSensors; prefer(true);
   return {sent, answers, told, rows: board.items.length};
 }
 

@@ -1615,7 +1615,8 @@ globalThis.WaffleCanvas = (() => {
             const before=cache.rev;
             apply(changed,false,true);
             if(connectivity?.doc===doc && connectivity.rev===before)connectivity.rev=cache.rev;
-            if(pourCache?.doc===doc && pourCache.rev===before)pourCache.rev=cache.rev;
+            // A pour clears the ink of text on copper: its verdict stands only over other text.
+            if(pourCache?.doc===doc && pourCache.rev===before && !changed.some(i=>T.inkKey(i,doc,project,defs,layer=>WaffleLayers.index(layer)>=0)))pourCache.rev=cache.rev;
           }
         }
         cache.parameterVersions=versions;
@@ -1625,9 +1626,9 @@ globalThis.WaffleCanvas = (() => {
     function pourState(doc,defs){
       if(globalThis.WafflePourAnim?.active?.(doc))return "source";
       if(!WaffleCopper.regions(doc).length || !globalThis.WafflePCBPours)return "none";
-      const {rev,pourSig}=sync(doc,defs);
+      const {rev,pourSig}=sync(doc,defs),lettering=globalThis.WafflePCBText?.lettering();
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
-      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || !pourCache.engine&&globalThis.WafflePolygonPour){
+      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || !pourCache.engine&&globalThis.WafflePolygonPour){
         // The edit frame paints the changed objects with the retained artwork.
         // Recheck its copper signature when the save releases the projection.
         if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.pourSig&&
@@ -1636,7 +1637,7 @@ globalThis.WaffleCanvas = (() => {
         }
         // The pour engine also flags settings-only polygon changes as stale.
         const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs)?"source":"stale";
-        pourCache={doc,rev,state,pourSig,engine:!!globalThis.WafflePolygonPour};
+        pourCache={doc,rev,lettering,state,pourSig,engine:!!globalThis.WafflePolygonPour};
         if(heldPourDoc===doc)heldPourDoc=null;
       }
       return pourCache.state;

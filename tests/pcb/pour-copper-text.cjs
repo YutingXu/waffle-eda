@@ -291,6 +291,26 @@ test("a preference that letters text another way makes its pour stale without an
   } finally { WaffleSchAppearance.singleNegation(true, true);U.reset(); }
 });
 
+test("the canvas asks again whether the copper is current when its text prints something else with no edit of the board", () => {
+  for (const m of ["sch-appearance", "canvas"]) require(appFile(m + ".js"));
+  const b = board([label("bar", 6, 8, "\\RESET"), label("far", 6, 16, "{R9.Value}"), label("own", 6, 24, ".Revision"), label("silk", 6, 32, ".Note", {layer: "Top Overlay"})]), {project, doc, defs} = b;
+  const sheet = project.documents.find(d => d.kind === "schematic"), far = {id: "r9", kind: "part", def: "none", ref: "R9", value: "1k", x: 0, y: 0, angle: 0};
+  sheet.items.push(far);project.parameters = {Revision: "A", Note: "A"};
+  const ctx = new Proxy({}, {get: (o, k) => o[k] ?? (() => ({}))}), view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 570})});
+  const shown = () => { view.render(doc, defs, {grid: false, layer: "Top", project}); return view.pourState(doc, defs); };
+  const {state} = P, mode = P.live.mode();
+  P.live.setMode("manual");U.reset();U.mark(project);
+  try {
+    for (const [what, change, answer] of [["the negation preference", () => WaffleSchAppearance.singleNegation(false, true), "stale"], ["a value on a sheet", () => { far.value = "4.75k 1%"; }, "stale"],
+      ["a project parameter", () => { project.parameters = {...project.parameters, Revision: "B27"}; }, "stale"], ["a parameter only the silkscreen shows", () => { project.parameters = {...project.parameters, Note: "B27"}; }, "source"]]) {
+      P.apply(doc, defs, {project});U.record(project);view.invalidate(doc, []);
+      assert.equal(shown(), "source", "filled before " + what);
+      change();U.record(project);
+      assert.equal(shown(), answer, what);assert.equal(stale(b).length > 0, answer === "stale", what);
+    }
+  } finally { P.live.setMode(mode);WaffleSchAppearance.singleNegation(true, true);U.reset(); }
+});
+
 test("a pour with text on its copper is refused without the text module, and one without text is poured", () => {
   const with_ = board([label("text", 10, 10, "TEXT")]), without = board([label("silk", 10, 10, "TEXT", {layer: "Silk"})]);
   globalThis.WafflePCBText = undefined;
