@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const clientSource = require("node:fs").readFileSync(require.resolve("../../app/shell/project-io-staging/project-window-client.js"), "utf8");
 require("../../app/shell/project-io-staging/window-workspace.js");
 require("../../app/kernel/runtime/project-session.js");
+require("../../app/shell/project-io-staging/leave-project.js");
 
 const W = globalThis.WaffleWindowWorkspace;
 const uuid = n => "01938100-0000-7000-8000-" + String(n).padStart(12, "0");

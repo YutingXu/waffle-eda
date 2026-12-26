@@ -662,7 +662,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   // A detached window closes once the main window has every edit made in it: one that is refused keeps it open.
-  G.WaffleLeaveProject?.register("window-edits", {order:"project", ask:t => t.sameProject || !pendingEdits.size ||
+  G.WaffleLeaveProject.register("window-edits", {order:"project", ask:t => t.sameProject || !pendingEdits.size ||
     Promise.all(pendingEdits).then(() => true)});
 
   function install() {
