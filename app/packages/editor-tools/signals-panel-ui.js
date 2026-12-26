@@ -181,6 +181,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     make.open = !make.open;
     if (make.open) { make.nets = new Set(selectedNets()); make.name = ""; make.query = ""; }
     paintCreate();
+    if (make.open) ui.body.scrollTop = 0; // the form is above the list
   }
   function paintCreate() {
     const box = ui.create;

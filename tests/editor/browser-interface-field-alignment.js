@@ -164,7 +164,16 @@ async function surfaces(page, sample, profile) {
   await sample("Dock · Signals",signals,[
     {control:"Filter signals",mode:"standalone"},{control:"Show",mode:"standalone"},
   ],"signals");
+  // The form opens above a list that is long and scrolled to its end.
+  await page.evaluate(() => {
+    const host = WaffleNavHost;
+    host.edit(() => { for (let i = 0; i < 40; i++) WaffleSignalsPanel.actions.newSignal(host.project(), host.doc(), {name:"SIG" + i, nets:["SIG" + i]}); }, "Add signals");
+  });
+  await signals.locator(".sig-row").nth(39).scrollIntoViewIfNeeded();
   await click(signals.getByRole("button",{name:"Create from nets…"}));
+  await signals.locator(".sig-create").waitFor();
+  assert.ok(await signals.evaluate(panel => panel.querySelector(".sig-create").getBoundingClientRect().top >= panel.querySelector(".sig-actions").getBoundingClientRect().bottom - 1),
+    "Create from nets opens its form in view, under its button");
   await sample("Dock · Signals create from nets",signals,["Name"]);
   await closeTab(page,"signals",{touch:profile.touch});
 
