@@ -687,18 +687,20 @@ globalThis.WaffleFabOutputs = (() => {
     // drilled objects appear as antipads. A separate flash would fill each void.
     const planeLayers = WaffleCopper.planeLayers(doc);
     const pinNames = new Map();
-    function pinNameOf(defId, number) {
-      if (!pinNames.has(defId)) {
-        const def = defs.get(defId), m = new Map();
+    // By footprint: a placed alternate may map the pins to other pads.
+    function pinNameOf(part, number) {
+      const key = part.def + "\0" + (part.footprintName || "");
+      if (!pinNames.has(key)) {
+        const def = defs.get(part.def), m = new Map();
         for (const q of def?.symbol?.pins || []) {
           const pinName = String(q.name ?? "");
-          for (const padNum of A.padsForPin ? A.padsForPin(def, q.number) : [String(q.number)]) {
+          for (const padNum of A.padsForPin ? A.padsForPin(def, q.number, part) : [String(q.number)]) {
             if (!m.has(padNum)) m.set(padNum, pinName);
           }
         }
-        pinNames.set(defId, m);
+        pinNames.set(key, m);
       }
-      const name = pinNames.get(defId).get(number) || "";
+      const name = pinNames.get(key).get(number) || "";
       return name && name !== number ? name : "";
     }
     let featureSeq = 0;
@@ -744,7 +746,7 @@ globalThis.WaffleFabOutputs = (() => {
       const number = p.number != null ? String(p.number).trim() : "";
       const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid, ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
-      const pinName = parent && meta.pin != null ? pinNameOf(parent.def, meta.pin) : "";
+      const pinName = parent && meta.pin != null ? pinNameOf(parent, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
       // A land no larger than its hole is drilled away. It is plotted only when the source tool
       // plots it (pad.plotLand: Altium imports), so the copper films match that tool's.

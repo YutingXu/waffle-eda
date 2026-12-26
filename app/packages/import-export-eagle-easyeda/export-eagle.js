@@ -593,9 +593,9 @@ globalThis.WaffleEagleExport = (() => {
     return {units,shared};
   }
   // One gate's EAGLE pins: stacked pins with one label share a pin, and each gets the name it is written with.
-  function pinGroups(pins,pkg,def) {
-    const reserve = names("@"), groups = new Map();
-    const mapped = number => globalThis.Waffle?.padsForPin && def ? Waffle.padsForPin(def, number) : [number];
+  // match: the package the part is written with and the item whose footprint it is, which maps the pins to its pads.
+  function pinGroups(pins,match,def) {
+    const reserve = names("@"), groups = new Map(), pkg = match?.package;
     for (const pin of pins) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
       const key = JSON.stringify([label,pin.x,pin.y,pin.electrical]);
@@ -604,7 +604,7 @@ globalThis.WaffleEagleExport = (() => {
       groups.get(key).numbers.push(number);
     }
     return [...groups.values()].map(group=>{
-      const pads = [...new Set(group.numbers.flatMap(number=>mapped(number).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
+      const pads = [...new Set(group.numbers.flatMap(number=>Waffle.padsForPin(def,number,match?.item).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
       return {...group,pads,name:reserve(pads.length ? group.label : group.numbers[0] || group.label,"Pin")};
     });
   }
@@ -683,15 +683,16 @@ globalThis.WaffleEagleExport = (() => {
     const packageFor = (item,def,doc) => {
       const found = (item.link && linkedBoard?.refsByLink.get(item.link)) || linkedBoard?.byRef.get(item.ref);
       if (found) {packages.set(found.package.node,found.package); return found;}
-      if (def.footprint) {
-        if (!livePackages.has(def.id)) {
-          const name = reservePackage(def.footprint.name || def.name,"Package");
-          const pkg = packageGeometry(def,name,false,false,doc,sink,undefined,null,true,spare);
-          livePackages.set(def.id,pkg); packages.set(pkg.node,pkg);
+      const footprint = Waffle.resolveFootprint(def,item);
+      if (footprint) {
+        if (!livePackages.has(footprint)) {
+          const name = reservePackage(footprint.name || def.name,"Package");
+          const pkg = packageGeometry({...def,footprint},name,false,false,doc,sink,undefined,null,true,spare);
+          livePackages.set(footprint,pkg); packages.set(pkg.node,pkg);
         }
-        return {package:livePackages.get(def.id)};
+        return {package:livePackages.get(footprint),item};
       }
-      const preferred = def.footprintName || def.footprint?.name;
+      const preferred = def.footprintName;
       if (!preferred) return null;
       const original = originalPackages.get(preferred);
       if (!original) {
@@ -711,22 +712,22 @@ globalThis.WaffleEagleExport = (() => {
     };
     // Each device's gates and EAGLE pin names, which depend only on the symbol, its package and the style.
     const layouts = new Map();
-    function layout(def,pkg,alternate) {
-      const key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate]);
+    function layout(def,match,alternate) {
+      const pkg = match?.package, key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate]);
       if (!layouts.has(key)) {
         const {units,shared} = gateViews(def,alternate);
-        layouts.set(key,{units:units.map(view=>({...view,groups:pinGroups(view.pins,pkg,def)})),shared:pinGroups(shared,pkg,def)});
+        layouts.set(key,{units:units.map(view=>({...view,groups:pinGroups(view.pins,match,def)})),shared:pinGroups(shared,match,def)});
       }
       return layouts.get(key);
     }
-    function device(def,pkg,doc,alternate,passive) {
-      const passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
+    function device(def,match,doc,alternate,passive) {
+      const pkg = match?.package, passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
       const key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate,...(passiveIdx.length ? [passiveIdx] : [])]), saved = devices.get(key);
       if (saved) return saved;
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map(), library = pkg?.library || libraryName, {symbols,sets} = book(library);
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
       // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
-      const {units,shared} = layout(def,pkg,alternate);
+      const {units,shared} = layout(def,match,alternate);
       // Map uniform per-gate partSwapGroup values onto EAGLE integer gate swaplevel attributes.
       const gateSwapRaw = units.length > 1 ? units.map(({groups}) => {
         const vals = [...new Set(groups.flatMap(g => g.members).map(p => String(p.partSwapGroup ?? "").trim()).filter(v => v && v !== "0"))];
@@ -840,9 +841,9 @@ globalThis.WaffleEagleExport = (() => {
       slot.items.push({doc,item,unit});
       slotOf.set(item,slot);
     }
-    const passiveFor = (item,def,pkg) => {
+    const passiveFor = (item,def,match) => {
       const group = slotOf.get(item)?.items || [];
-      const {units,shared} = layout(def,pkg,!!item.alt), out = new Set();
+      const {units,shared} = layout(def,match,!!item.alt), out = new Set();
       const written = [...units.flatMap(view=>view.groups.map(g=>[g,false])),...shared.map(g=>[g,true])];
       for (const [{members},common] of written) for (const pin of members) {
         if (pin.electrical !== 7) continue;
@@ -861,8 +862,8 @@ globalThis.WaffleEagleExport = (() => {
       if (!def?.symbol) {say(sink,doc,item,"dropped","The component has no schematic symbol geometry.");continue;}
       const match = matches.get(item), unit = item.unit || item.part || 1;
       if (!slotOf.has(item)) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
-      const passive = passiveFor(item,def,match?.package);
-      const value = item.value ?? def.value ?? "", chosen = device(def,match?.package,doc,!!item.alt,passive);
+      const passive = passiveFor(item,def,match);
+      const value = item.value ?? def.value ?? "", chosen = device(def,match,doc,!!item.alt,passive);
       const pins = chosen.pinMaps.get(unit);
       if (!pins) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
       const groupKey = JSON.stringify([item.ref,chosen.name,value]), group = byPart.get(groupKey) || [];
