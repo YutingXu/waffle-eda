@@ -601,7 +601,7 @@ globalThis.WaffleDrawingUI = (() => {
       if (cmd.edit(() => { p.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return;
       host.selectDocument(doc.id);
       fitTo(doc);
-      host.info(doc.name + " added: " + doc.drawing.sheets.length + " sheet" + (doc.drawing.sheets.length === 1 ? "" : "s") + ", " + doc.drawing.views.length + " views.");
+      host.info(doc.name + " added: " + doc.drawing.sheets.length + " sheet" + (doc.drawing.sheets.length === 1 ? "" : "s") + ", " + WaffleI18n.plural(doc.drawing.views.length, "view") + ".");
     });
   }
   function fitTo(doc) {
@@ -843,7 +843,7 @@ globalThis.WaffleDrawingUI = (() => {
     const s = section(m.type[0].toUpperCase() + m.type.slice(1) + " dimension");
     let r = null; try { r = V().measure(m, ctx); } catch { r = null; }
     s.append(el("p", r ? "Value: " + (Array.isArray(r.value) ? r.value.map(v => v.toFixed(m.precision ?? 2)).join(", ") : (r.value ?? 0).toFixed(m.precision ?? 2)) + " mm" + (r.ok ? "" : " (feature gone: last position)") : "Its view or features are gone.", "drawing-hint"));
-    const prec = selectOf([0, 1, 2, 3, 4].map(n => [String(n), n + " decimals"]), String(m.precision ?? 2), "Precision");
+    const prec = selectOf([0, 1, 2, 3, 4].map(n => [String(n), WaffleI18n.plural(n, "decimal")]), String(m.precision ?? 2), "Precision");
     prec.onchange = () => run([{op: "set_dimension", id: m.id, precision: +prec.value}]);
     s.append(prop("Precision", prec));
     const t = el("input"); t.value = m.text || ""; t.placeholder = "<> is the value, e.g. <> ±0.1"; t.setAttribute("aria-label", "Text");

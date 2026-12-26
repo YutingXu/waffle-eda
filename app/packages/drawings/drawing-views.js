@@ -293,7 +293,7 @@ globalThis.WaffleDrawingViews = (() => {
           const max = Math.max(1, Math.min(200, view.options?.rows || 40));
           out.head = r.columns.map(c => c.label);
           out.rows = r.rows.slice(0, max).map(row => row.map(v => String(v ?? "")));
-          if (r.rows.length > max) out.note = "+ " + (r.rows.length - max) + " more lines (see the BOM output)";
+          if (r.rows.length > max) out.note = "+ " + (r.rows.length - max) + (r.rows.length - max === 1 ? " more line" : " more lines") + " (see the BOM output)";
           out.foot = null;
         }
       }
