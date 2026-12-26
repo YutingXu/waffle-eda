@@ -113,7 +113,7 @@ globalThis.WaffleSchClusters = (() => {
       const primary = parts.map(p => String(p.ref || "").trim()).filter(Boolean).sort(compareRef)[0] || parts[0].value || "Part";
       return trimLabel(parts.length === 1 ? primary : primary + " · " + parts.length + " parts");
     }
-    return members.length + " items";
+    return WaffleI18n.plural(members.length, "item");
   }
 
   const sortSections = sections => sections.sort((a, b) => (a.bounds[1] - b.bounds[1]) || (a.bounds[0] - b.bounds[0]) || a.id.localeCompare(b.id));

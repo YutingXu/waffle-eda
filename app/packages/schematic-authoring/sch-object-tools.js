@@ -241,13 +241,13 @@ globalThis.WaffleSchObjectTools = (() => {
         if (!child) {ctx.info("Target sheet is no longer a valid child schematic."); ctx.setTool("select"); break;}
         const item = make("sheetsymbol", p, {name:o.name, sheet:child.id});
         item.entries = layoutEntries(portsOf(child)); fitSymbol(item, {snug:true});
-        push(item); ctx.setTool("select"); ctx.choose?.(item.id); ctx.info(item.name + " placed" + (item.entries.length ? " with " + item.entries.length + " entries" : "") + ".");
+        push(item); ctx.setTool("select"); ctx.choose?.(item.id); ctx.info(item.name + " placed" + (item.entries.length ? " with " + WaffleI18n.plural(item.entries.length, "entry", "entries") : "") + ".");
         break;
       }
       case "harnessconnector": {
         const item = make("harnessconnector", p, o);
         push(item); ctx.setTool("select"); ctx.choose?.(item.id);
-        ctx.info("Harness connector " + item.harnessType + " placed with " + item.entries.length + " entries.");
+        ctx.info("Harness connector " + item.harnessType + " placed with " + WaffleI18n.plural(item.entries.length, "entry", "entries") + ".");
         break;
       }
       case "entry": case "harnessentry": return withForms((forms, host) => forms[s.mode === "entry" ? "sheetEntry" : "harnessEntry"](host, p));

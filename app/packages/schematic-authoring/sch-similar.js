@@ -111,7 +111,7 @@ globalThis.WaffleSchSimilar = (() => {
       summary(hits) {
         const {here, other} = split(hits), what = pin ? "pin" : singular();
         let text = here.length + " matching " + what + (here.length === 1 ? "" : "s") + " on this sheet";
-        if (pin) text += " (" + new Set(here.map(h => h.id)).size + " parts)";
+        if (pin) { const parts = new Set(here.map(h => h.id)).size; text += " (" + parts + (parts === 1 ? " part)" : " parts)"); }
         if (other.size) text += " · " + (hits.length - here.length) + " on other sheets (" + [...other].map(([id, n]) => sheetName(id) + " " + n).join(", ") + ")";
         return text + ".";
       },
@@ -123,8 +123,8 @@ globalThis.WaffleSchSimilar = (() => {
         ctx.select(ids, ids.includes(item.id) ? item.id : ids[0] || null);
         if (zoom && ids.length) ctx.zoomTo?.(ids);
         const rest = hits.filter(h => h.doc !== where).length;
-        ctx.info(ids.length + (pin ? " parts with matching pins" : " similar objects") + " selected" + (where !== d.id ? " on " + sheetName(where) : "") +
-          (rest ? "; " + rest + " more on other sheets" : "") + ". Edit them together in Properties.");
+        ctx.info(ids.length + (pin ? ids.length === 1 ? " part with matching pins" : " parts with matching pins" : ids.length === 1 ? " similar object" : " similar objects") + " selected" + (where !== d.id ? " on " + sheetName(where) : "") +
+          (rest ? "; " + rest + " more on other sheets" : "") + (ids.length === 1 ? ". Edit it in Properties." : ". Edit them together in Properties."));
       }
     });
   }

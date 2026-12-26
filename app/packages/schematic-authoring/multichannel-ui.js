@@ -147,7 +147,7 @@ globalThis.WaffleMultichannelUI = (() => {
     const picked = R().roomFor(board, {selection: h.selection()});
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
     const copper = R().roomCopper(board);
-    for (const r of rooms) refSel.add(new Option(r.name + " (" + R().members(board, r).length + " parts, " + copper.get(r).owned.length + " copper)", r.id));
+    for (const r of rooms) refSel.add(new Option(r.name + " (" + WaffleI18n.plural(R().members(board, r).length, "part") + ", " + copper.get(r).owned.length + " copper)", r.id));
     const idle = idleWhy(h.project());
     refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.channel && !idle(r))) || rooms[0]).id;
     const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);
