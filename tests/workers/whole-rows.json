@@ -242,8 +242,8 @@
    "why": "A via's display copy and stack mode edits, and stackup rows. The workers ask for neither."
   },
   "packages/pdn/pdn.js": {
-   "count": 2,
-   "why": "Parameter tables and current vectors, not rows."
+   "count": 4,
+   "why": "Parameter tables and current vectors, and solver jobs compared by value; not rows."
   },
   "packages/query/design-query-context.js": {
    "count": 2,

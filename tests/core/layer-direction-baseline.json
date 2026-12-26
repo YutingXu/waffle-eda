@@ -168,7 +168,6 @@
   "kernel/transactions/undo-store.js|WaffleSaveCache": 1,
   "kernel/transactions/undo-store.js|WaffleSchObjects": 1,
   "kernel/transactions/undo-store.js|WaffleStackup": 1,
-  "shared/geometry-graphics/copper-solver.js|WaffleDiagnostics": 1,
   "shared/geometry-graphics/copper-solver.js|WaffleStackup": 1,
   "shared/parsers/altium-records.js|WaffleLibraryStore": 1,
   "shared/parsers/kicad-records.js|WaffleTranslatorPrecision": 1,

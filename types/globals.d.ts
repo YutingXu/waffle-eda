@@ -21,7 +21,7 @@ type WaffleGen<K extends string> = K extends keyof WaffleGenerated ? WaffleGener
 // ------------------------------------------------------------------ native host (native/bridge.js)
 
 /** A File the host picked; library files picked for reloading carry their canonical path. */
-type HostFile = File & {path?: string};
+type HostFile = File & {path?: string; folderProject?: {grant: string; draftScope?: string}};
 /**
  * window.WaffleHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
  * frozen. In a browser it is undefined: always test `globalThis.WaffleHost` (or `?.`) first.
@@ -90,6 +90,8 @@ interface WaffleHostAPI {
   startRecoverySession(session: string): void;
   recentFiles(): unknown[];
   refreshRecentFiles(): Promise<unknown[]>;
+  linkRecentProjects(projectId: string): Promise<{name: string; path: string}[]>;
+  folderClose(o: {grant: string}): Promise<unknown>;
   openRecent(entry: {path: string} | string, options?: {activate?: boolean}): Promise<HostFile[]>;
   readFile(path: string): Promise<HostFile>;
   /** run:external (app/external-tools.js): programs the user chose; the host keeps the paths. */
@@ -970,6 +972,8 @@ declare var WaffleInsightsUI: WaffleGen<"WaffleInsightsUI">; // app/insights-ui.
 declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium reader load independently.
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
+declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
+declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
 declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
@@ -1268,6 +1272,7 @@ declare var WaffleToolWindow: WaffleGen<"WaffleToolWindow">; // app/shell/workbe
 declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
 declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
 declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;
+declare var WaffleTrace: WaffleGen<"WaffleTrace">; // app/kernel/trace/trace.js
 declare var WaffleTranslatorAdapters: WaffleGen<"WaffleTranslatorAdapters">; // app/translator-adapters.js
 declare var WaffleTranslatorClient: WaffleGen<"WaffleTranslatorClient">; // app/import-worker-client.js
 declare var WaffleTranslatorExports: WaffleGen<"WaffleTranslatorExports">; // app/translator-exports.js
@@ -1335,7 +1340,6 @@ declare function importScripts(...urls: string[]): void;
 declare function WaffleFieldSolverServe(scope: any, api: any): void;
 declare function WaffleCopperRasterCore(): any;
 declare function WaffleSolverServe(scope: any, core: any): void;
-declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
 declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;
