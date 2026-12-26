@@ -1514,6 +1514,10 @@ globalThis.WafflePCB = (() => {
       obj={kind:"pad",x,y,shape,...land,...hole,number:p.NAME||p.DESIGNATOR||"",angle:-Number(p.ROTATION||0),layer:l};
       if(obj.shape==="roundrect" && p.CRPERCENTAGE!=null && Number.isFinite(+p.CRPERCENTAGE) && +p.CRPERCENTAGE>=0 && +p.CRPERCENTAGE<=100)
         obj.roundrectRadiusRatio=+p.CRPERCENTAGE/200;
+      for(const [k,row] of Object.entries(obj.padStack||{})){
+        const percent=p[(k==="Top"?"TOPLAYER":k==="Bottom"?"BOTTOMLAYER":"MIDLAYER"+(k==="Mid"?1:k.slice(6)))+"CRPCT"];
+        if(row.shape==="roundrect"&&percent!=null&&+percent>=0&&+percent<=100)row.roundrectRadiusRatio=+percent/200;
+      }
       if(land.holeOnly && p.PLATED!=null)obj.plated=yes(p.PLATED);
       offsetAt=k=>[mm(p["PADXOFFSET"+k]),-mm(p["PADYOFFSET"+k])];
     } else if(type==="via"){

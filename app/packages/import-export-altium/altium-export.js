@@ -1086,8 +1086,13 @@ globalThis.WaffleAltiumExport = (() => {
         return;
       }
       if (o.kind === "circle") {
-        arcRecord({kind:"arc", c:world([o.x,o.y]), r:o.r, start:0, end:360, ccw:true}, layer, o.width ?? .12, o.net, owner, extra);
-        if (o.fill) report("Filled circles export as their outline."); return;
+        const r = o.r + (o.width > 0 ? o.width / 2 : 0), c = world([o.x, o.y]);
+        if (o.fill && r > 0) {
+          // A full arc is only a ring: the disc is a region of two half circles, up to the outer edge of its line.
+          const half = (start, end) => ({kind: "arc", c, r, start, end, ccw: true});
+          regionRecord([], {contour: [half(0, 180), half(180, 360)], cutouts: []}, layer, o.net, owner, "region", extra); return;
+        }
+        arcRecord({kind:"arc", c, r:o.r, start:0, end:360, ccw:true}, layer, o.width ?? .12, o.net, owner, extra); return;
       }
       const arc = Atr.pathArc(o);
       if (arc && !o.fill) { arcRecord(Atr.transformArc(arc, world, angle, mirror), layer, o.width ?? .1, o.net, owner, extra); return; }
@@ -1162,10 +1167,17 @@ globalThis.WaffleAltiumExport = (() => {
       const padH = o.holeOnly ? 0 : (customPoly ? anchorSize : h);
       push([["RECORD", "Pad"], ...ownerField(owner), ...netField(net), ["NAME", text(o.number ?? "")], ["LAYER", layer], ...XY("X", "Y", at),
         ["XSIZE", mil(padW)], ["YSIZE", mil(padH)], ...stack, ...maskFields(o),
-        ["SHAPE", shape || "RECTANGLE"], ...(shape === "ROUNDEDRECTANGLE" && o.roundrectRadiusRatio != null ? [["CRPERCENTAGE", +((A().padCornerRatio(o) * 200).toFixed(6))]] : []),
+        ["SHAPE", shape || "RECTANGLE"], ...(corner != null ? [["CRPERCENTAGE", corner]] : []),
         ["HOLESIZE", mil(drill)], ...(o.slotLength > drill ? [["HOLETYPE", 2], ["HOLEWIDTH", mil(o.slotLength)], ["HOLEROTATION", observer?.precision?.angle(source, "slotAngle") ?? rot(o.slotAngle || 0)]] : []),
         ["ROTATION", observer?.precision?.angle(source) ?? rot((o.angle || 0) + angle)], ["PLATED", TRUE(o.plated !== false)], ...testpointFields(o), ["DAISYCHAIN", "Load"],
         ...(customTag ? [["WAFFLE.CUSTOMPAD", customTag], ["WAFFLE.CUSTOMPADW", mil(w)], ["WAFFLE.CUSTOMPADH", mil(h)]] : [])]);
+      // One corner stands for the whole pad (CRPERCENTAGE). Altium keeps the corner of a layer that has another in fields of its own.
+      const corner = shape === "ROUNDEDRECTANGLE" && o.roundrectRadiusRatio != null ? +AR.cornerPercent(o, o).toFixed(6) : null;
+      const corners = !stack.length || customPoly ? [] : Object.entries(o.padStack || {}).filter(([, row]) => AR.isRoundRectShape(row?.shape)).map(([k, row]) => [k, +AR.cornerPercent(o, row).toFixed(6)]);
+      if (corners.some(([, pct]) => pct !== corner)) for (const [k, pct] of corners) {
+        const first = k === "Mid" ? 1 : altiumCopperIndex(k);
+        if (first >= 0) for (let n = first; n <= (k === "Mid" ? 30 : first); n++) stack.push([(n === 0 ? "TOPLAYER" : n === 31 ? "BOTTOMLAYER" : "MIDLAYER" + n) + "CRPCT", pct]);
+      }
       counts.pads++;
       if (customPoly) {
         const padFrame = {x: o.x, y: o.y, angle: o.angle || 0};

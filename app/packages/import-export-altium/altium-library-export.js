@@ -756,12 +756,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const simplified = (p.stackMode && p.stackMode !== "simple") || p.backdrill || (p.shape && p.shape !== "round");
           if (simplified) {
             counts.simplifiedVias++;
-            report("Footprint via stack, shape or backdrill settings were simplified in the binary .PcbLib record.");
+            report("Footprint via shape or backdrill settings were simplified in the binary .PcbLib record.");
           }
           primitives.push(AR.viaRecord(p, [p.x, p.y]));
           counts.vias++;
           fpPadIdx++;
-          onFeature?.("Via", simplified ? "approximated" : "kept", padRef, simplified ? "Footprint via stack, shape or backdrill simplified in binary .PcbLib." : undefined);
+          onFeature?.("Via", simplified ? "approximated" : "kept", padRef, simplified ? "Footprint via shape or backdrill simplified in binary .PcbLib." : undefined);
           continue;
         }
         const drill = p.drill || 0;

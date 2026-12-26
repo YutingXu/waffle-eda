@@ -607,7 +607,8 @@ globalThis.WaffleAltiumRecords = (() => {
     return typedRecord(6, geom);
   }
   const testHead = o => ({tentTop: !!o.tent?.top, tentBottom: !!o.tent?.bottom, testTop: !!o.fabTestpoint && o.fabTestpoint !== "Bottom", testBottom: !!o.fabTestpoint && o.fabTestpoint !== "Top"});
-  // A via with one diameter on every layer (geom[74] 0 = simple stack, 32 per-layer diameters from 75).
+  // A via: geom[74] is the stack mode (0 one diameter, 2 a diameter for each layer, as Altium's boards have it), with the
+  // diameters of Top, Mid 1 to 30 and Bottom from 75. 0 is a layer without a land.
   function viaRecord(o, pos, head = {}, u = ticks) {
     const geom = new Uint8Array(316), dv = primitiveHeader(geom, 74, {...head, ...testHead(o)});
     const dia = u(o.diameter, true), drill = u(o.drill, true);
@@ -621,7 +622,13 @@ globalThis.WaffleAltiumRecords = (() => {
       dv.setInt32(54, u(o.maskExpansion), true);
       geom[66] = 2;
     }
-    for (let i = 0; i < 32; i++) dv.setInt32(75 + i * 4, dia, true);
+    const first = o.fromLayer || "Top", last = o.toLayer || "Bottom", stacked = (o.stackMode === "tmb" || o.stackMode === "full") && o.padStack;
+    if (stacked) geom[74] = 2;
+    for (let i = 0; i < 32; i++) {
+      const key = i === 0 ? "Top" : i === 31 ? "Bottom" : "Inner " + i;
+      const land = stacked?.[o.stackMode === "full" ? key : key === first ? "Top" : key === last ? "Bottom" : "Mid"]?.diameter;
+      dv.setInt32(75 + i * 4, land >= 0 ? u(land) : dia, true);
+    }
     return typedRecord(3, geom);
   }
   // Rounded-rectangle corner as Altium's percentage of the short side's half, which binary files hold as a whole number.
@@ -993,7 +1000,7 @@ globalThis.WaffleAltiumRecords = (() => {
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
     inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
-    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

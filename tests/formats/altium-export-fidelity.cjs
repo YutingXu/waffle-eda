@@ -506,7 +506,8 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const drawn = fp => fp.shapes.filter(s => s.layer === "Top" && !s.fill && s.points && s.r == null).map(s => (s.arc ? "arc " : "line ") + s.width.toFixed(2)).sort();
   assert.deepEqual(drawn(read), ["arc 0.40", ...Array(4).fill("line 0.40")]);
   assert.deepEqual(drawn(back).filter(s => s.endsWith("0.40")), drawn(read));
-  assert.deepEqual(A.bounds(read.shapes.find(s => s.fill && A.bounds(s.points)[0] > 18).points).map(v => +v.toFixed(3)), [18.9, -1.1, 21.1, 1.1]);
+  // A filled circle is a filled shape in both, not a ring.
+  for (const fp of [read, back]) A.bounds(fp.shapes.find(s => s.fill && A.bounds(s.points)[0] > 18).points).forEach((v, k) => assert.ok(Math.abs(v - [18.9, -1.1, 21.1, 1.1][k]) < .005));
   for (const fp of [read, back]) {
     assert.equal(fp.shapes.find(s => s.layer === "Silk" && s.points).width, 0);
     const [bottom, right] = ["BOT", "RIGHT"].map(t => fp.shapes.find(s => s.text === t));
@@ -1144,4 +1145,22 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   }
 
   console.log("PASS deep regressions + round-2 fixes + round-2/3 reviewer checks");
+}
+
+// A footprint via keeps its land on each layer in the library, and a pad its corner on each layer in a text board.
+{
+  const lands = {Top: {diameter: .8}, Mid: {diameter: .5}, Bottom: {diameter: .9}}, row = (shape, ratio) => ({w: 2, h: 1.6, shape, ...(ratio && {roundrectRadiusRatio: ratio})});
+  const pads = [{number: "1", x: 5, y: 0, w: 2, h: 1.6, drill: .6, layer: "Multi", shape: "roundrect", roundrectRadiusRatio: .25, stackMode: "tmb", padStack: {Top: row("roundrect", .1), Mid: row("round"), Bottom: row("roundrect", .4)}},
+    {kind: "via", x: 0, y: 0, diameter: .9, drill: .3, fromLayer: "Top", toLayer: "Bottom", stackMode: "tmb", padStack: lands}];
+  const project = A.project("Stacks"), board = project.documents.find(d => d.kind === "pcb");
+  project.library.push({id: "s", name: "S", prefix: "U", value: "", footprint: {name: "S", pads, shapes: []}});
+  board.items.push({id: "u", kind: "part", def: "s", ref: "U1", value: "v", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
+  const lib = X.exportPcbLib(project, {name: "Stacks"}), text = X.exportBoard(project, board);
+  const [inLib, inText] = [lib, text].map(o => WaffleIO.read(o.name, o.bytes).library[0].footprint.pads);
+  for (const read of [inLib, inText]) {
+    const via = read.find(p => p.kind === "via"), pad = read.find(p => p.number === "1");
+    assert.deepEqual(Object.values(via.padStack).map(l => +l.diameter.toFixed(3)), [.8, .5, .9]);
+    assert.deepEqual([pad.padStack.Top, pad.padStack.Bottom].map(l => l.roundrectRadiusRatio), [.1, .4]);
+  }
+  assert.ok(!lib.diagnostics.some(n => /via/i.test(n)));
 }
