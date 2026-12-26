@@ -150,17 +150,25 @@ globalThis.WaffleProjectSession = (() => {
   // Unlike hold(), a result computed from an object cannot be applied to its
   // replacement, even if undo restored the same project or edit counter.
   // object: false is for work that reads the project again when it applies: like holdDraft(), it follows the
-  // project to a new object (Undo, a workspace window's refresh). A host without epochs has only the object.
+  // project, and its document, to a new object (Undo, a workspace window's refresh). A host without epochs has only
+  // the object.
   function capture(host, {revision = false, document = false, draft = true, object = true} = {}) {
     const id = host.activeProjectId?.(), project = host.project(), folder = host.folderProject?.();
     const working = draftState(project);
     const epoch = () => host.projectEpoch ? host.projectEpoch() : host.session?.(id)?.projectEpoch;
     const generation = epoch(), stamp = revision && authoredRevision(host);
-    const docId = document && host.currentId?.(), doc = document && host.doc?.();
+    const documentId = () => host.currentId?.() ?? host.doc?.()?.id, docId = document && documentId(), doc = document && host.doc?.();
     const exact = object || generation === undefined;
     return () => host.activeProjectId?.() === id && epoch() === generation &&
       (!exact || host.project() === project) && host.folderProject?.() === folder && (!draft || sameDraft(working, host.project())) &&
-      (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
+      (!revision || authoredRevision(host) === stamp) && (!document || (documentId() === docId && (!exact || host.doc?.() === doc)));
+  }
+
+  // Whether what an editor replaces as a whole is still what it was opened on: read() gives it from the project as it
+  // is now. A command's edit lands on that project, so an editor that writes back all it read asks this first.
+  function holdValue(read) {
+    const held = JSON.stringify(read());
+    return () => JSON.stringify(read()) === held;
   }
 
   // Whether the project and draft in front now are in front still, through edits and Undo.
@@ -185,21 +193,33 @@ globalThis.WaffleProjectSession = (() => {
     return end;
   }
 
-  // Commands keep their exact document across lazy loads and edits. A tab that
-  // checks its own target can follow navigation within the same project object.
-  // Live tools that re-read targets after undo can instead hold the session.
+  // What a command or its dialog holds, across lazy loads and edits: the project and draft, and with `document` the tab
+  // it was asked from, all by id. The same project can come back as new objects while a dialog is open (a workspace
+  // window's refresh after each edit in any window), so project, doc and defs are those of now: read them from the
+  // command where they are used, and keep ids of what is in them. Once it is no longer current they stay the last ones
+  // it had. Extend a command with Object.assign: a spread copy would keep the objects of that moment.
+  // live follows the person to another tab of the project.
   // whileCurrent(fn, refused) is fn while the command is current; afterwards it changes nothing, says why and returns
   // `refused`. edit is guarded so: a refused edit returns false, as a locked or read-only one does.
   // editDocument(doc, fields, fn) edits those fields of one document, whichever tab is in front, under its own locks.
   function command(host, {live = false, document = true, edit = host.edit} = {}) {
-    const isCurrent = live ? inFront(host) : capture(host, {document});
+    const isCurrent = live ? inFront(host) : capture(host, {document, object: false}), at = {project: host.project(), doc: host.doc(), defs: host.defs?.()};
+    const now = () => {
+      if (isCurrent()) {
+        at.project = host.project();
+        at.doc = at.project.documents?.find(d => d.id === at.doc?.id) || at.doc;
+        at.defs = host.defs?.();
+      }
+      return at;
+    };
     const whileCurrent = (fn, refused) => (...args) => {
       if (isCurrent()) return fn(...args);
       host.info?.("The project or document changed.");
       return refused;
     };
     const guarded = whileCurrent((...args) => edit.apply(host, args), false);
-    return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, lastInfo: host.lastInfo, isCurrent, whileCurrent,
+    return {get project() { return now().project; }, get doc() { return now().doc; }, get defs() { return now().defs; },
+      info: host.info, lastInfo: host.lastInfo, isCurrent, whileCurrent,
       authoredRevision: () => authoredRevision(host),
       edit: guarded,
       editDocument: (doc, fields, fn) => guarded(fn, undefined, [{doc, items: [], fields}], {documents: [doc.id]})};
@@ -304,5 +324,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, command, whenLeft, authoredRevision, holdRevision, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, command, whenLeft, authoredRevision, holdRevision, holdValue, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
 })();

@@ -2491,7 +2491,7 @@
     // Showing an item or arming a part follows the person to another tab of the project and draft that asked: the
     // Library panel outlives a change of document, and select opens the document the item is in.
     const front=PS.command(navHost,{live:true});
-    return {...target,refresh,revision:()=>revision,folderProject:session,
+    return Object.assign(target,{refresh,revision:()=>revision,folderProject:session,
       exportBinaryCopy:WaffleIO.exportBinaryCopy,
       onBinaryCopySaved:saved=>{
         const at=typeof saved==="number"?saved:saved?.revision;
@@ -2517,13 +2517,13 @@
       showCatalogue:front.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
       units:unit(),documentKind:()=>doc().kind,placeDef:front.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
       place:target.whileCurrent((items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message)),
-      placePlan:target.whileCurrent(placePlan),fit,pickPoint:target.whileCurrent(pickPoint,NO_POINT)};
+      placePlan:target.whileCurrent(placePlan),fit,pickPoint:target.whileCurrent(pickPoint,NO_POINT)});
   }
   // What via fences need from the editor, for their commands and for a selected fence's Properties.
   function fenceCtx(){
     const target=PS.command(navHost,{live:true});
-    return {...target,pickPoint:target.whileCurrent(pickPoint,NO_POINT),revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
-      preview:p=>{fencePreview=p;draw();},select:target.whileCurrent(selectItems)};
+    return Object.assign(target,{pickPoint:target.whileCurrent(pickPoint,NO_POINT),revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
+      preview:p=>{fencePreview=p;draw();},select:target.whileCurrent(selectItems)});
   }
   function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
   // For a command that reads the finished design. One that comes late leaves the tool taken up since.
@@ -2546,7 +2546,7 @@
     const selection=[...selectedIds];
     endTool();
     const target=PS.command(navHost);
-    return run(feature,{...target,selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)});
+    return run(feature,Object.assign(target,{selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)}));
   }
   // Runs a command once its code (names, or the promise of it) is here. Repeats coalesce only in the document that
   // asked: another project shares the load and owns its replay. was: the status text to return to, which is what stood
@@ -2792,7 +2792,7 @@
     case "polygon-pour":case "repour":
       boardCommand(a,"WafflePolygonPourUI",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
-      settle();boardCommand(a,"WaffleViaFenceUI",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
+      settle();boardCommand(a,"WaffleViaFenceUI",f=>f.command(a,fenceCtx()));break;
     case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
     case "add-schematic":addDocument("schematic");break;case "add-pcb":addDocument("pcb");break;
     case "rename-document":fileDialog("renameDocument",[navHost]);break;
@@ -3703,13 +3703,14 @@
         const next=param===-1?[...sizes].reverse().find(n=>n<g-1e-9)??sizes.at(-1):sizes.find(n=>n>g+1e-9)??sizes[0];
         edit(()=>{doc().grid=next;},undefined,[{doc:doc(),items:[],fields:["grid"]}]);info(gridText());return;}
       case "grid-picker":case "grid-custom":{
-        const d=doc(),target={scope:"document",documentId:d.id,path:["grid"]};
-        WaffleEditorKeys.gridPicker(d.grid,action==="grid-custom",(value,entry)=>{
-          const fields=globalThis.WaffleNumericFields;
+        const target={scope:"document",documentId:doc().id,path:["grid"]};
+        WaffleEditorKeys.gridPicker(doc().grid,action==="grid-custom",(value,entry)=>{
+          const fields=globalThis.WaffleNumericFields,d=docById(target.documentId);
+          if(!d)return;
           // The grid, and what was typed for it (kept with the document or the project).
           if(value!==d.grid || entry || fields?.stored(project,target))edit(()=>{d.grid=value;fields?.remember(project,target,entry);},undefined,[{doc:d,items:[],fields:["grid"]},{fields:["numericExpressions"]}]);
           info(gridText());
-        },{unit:unit(),kind:d.kind,target});return;}
+        },{unit:unit(),kind:doc().kind,target});return;}
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
       case "view-2d":close3D();if(globalThis.WaffleStackup?.isPlanning()){WaffleStackup.setPlanning(false);inspect();}info("2D layout mode");draw();return;
@@ -3934,6 +3935,7 @@
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
   const pcbEditContext={doc,onLost:WaffleEditorKeys.onLost,defs:()=>defs,
+    activeProjectId:()=>activeEntry?.id||null,projectEpoch:()=>activeEntry?.projectEpoch,authoredRevision:()=>authoredRevision,folderProject:folder,
     // selectable with the view's options read once, for a pass over many objects (an object snap).
     selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
