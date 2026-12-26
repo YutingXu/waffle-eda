@@ -66,6 +66,26 @@ const replacement = P.encode([box(11, 25, 19, 33).flat()], stored.layer, stored.
 stored.data = replacement.data;
 assert.deepEqual(P.outputCopper(restored, null, {solve: false}).pending, ["untouched"]);
 assert.deepEqual(P.outputCopper(restored, null).regions, initial.pcbDrawing.pours);
+// A board that came with its copper: the output takes the stamp the state just checked. It still fills what an edit
+// changed and a pour whose last refill failed.
+{
+  const arrive = change => {
+    const b = clone(initial), d = b.pcbDrawing;
+    for (const k of ["pourSignatures", "pourSignatureVersion"]) delete d[k];
+    for (const i of b.items) delete i.copperBasis;
+    d.sourceFill = true; b.sourcePourSignature = WafflePCBPours.signature(b, null);
+    change?.(b, d);
+    const text = JSON.stringify(b), out = P.outputCopper(b, null), want = clone(b);
+    delete want.pcbDrawing.sourceFill; fill(want);
+    assert.equal(JSON.stringify(b), text);
+    assert.deepEqual(out.regions.map(P.rings), want.pcbDrawing.pours.map(P.rings));
+    return out.filled;
+  };
+  const all = ["upstream", "downstream", "untouched"];
+  assert.deepEqual(arrive(), []);
+  assert.deepEqual(arrive(b => { b.items[0].net = "VCC"; }), all);
+  assert.deepEqual(arrive((b, d) => WaffleCopper.setUnverified(d, ["untouched"])), ["untouched"]);
+}
 // A board mirror keeps each item's signature text between stamps (pcb-pours.js signatureSteps, memo):
 // the stamp is the one a plain walk gives, after rows are replaced, added and removed.
 {

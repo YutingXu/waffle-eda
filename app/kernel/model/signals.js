@@ -530,13 +530,15 @@ globalThis.WaffleSignals = (() => {
     if (c) sourceCache.set(lines, c);
     return c;
   }
+  // m[k], made when it is missing: a design may name a net or a class "constructor".
+  const slot = (m, k, make) => Object.hasOwn(m, k) ? m[k] : m[k] = make();
   const sortedMap = m => { const o = {}; for (const k of Object.keys(m || {}).sort(cmp)) o[k] = [...new Set((m[k] || []).map(String))].sort(cmp); return o; };
   // The canonical form of class keys: what round trips compare.
   function canonicalLegacy(L) {
     const xc = {};
-    for (const [k, v] of Object.entries(L.xSignalClasses || {})) (xc[k] ||= []).push(...(v || []));
+    for (const [k, v] of Object.entries(L.xSignalClasses || {})) slot(xc, k, Array).push(...(v || []));
     const xs = (L.xSignals || []).map(x => {
-      if (x?.class) (xc[x.class] ||= []).push(x.name);
+      if (x?.class) slot(xc, x.class, Array).push(x.name);
       const e = {name: x.name, from: {ref: x.from?.ref, pin: String(x.from?.pin)}, to: {ref: x.to?.ref, pin: String(x.to?.pin)}};
       if (x.through?.length) e.through = [...x.through]; if (x.nets?.length) e.nets = [...x.nets];
       return e;
@@ -560,7 +562,7 @@ globalThis.WaffleSignals = (() => {
     const bid = board?.id || "__project__";
     const tagOf = (name, as) => { let t = tags.get(name); if (!t) tags.set(name, t = {name, as: {net: null, pair: null, xsignal: null}}); Object.assign(t.as, as); return t; };
     // Net classes: net-level tags.
-    for (const [c, members] of Object.entries(L.netClasses)) { tagOf(c, {net: c}); for (const n of members) (nets[n] ||= []).push(c); }
+    for (const [c, members] of Object.entries(L.netClasses)) { tagOf(c, {net: c}); for (const n of members) slot(nets, n, Array).push(c); }
     // Pairs: diff signals, one stage, no spanning.
     const pairSig = new Map();
     for (const p of L.diffPairs) {
@@ -1146,15 +1148,15 @@ globalThis.WaffleSignals = (() => {
     const legacy = () => {
       if (legacyView) return legacyView;
       const netClasses = {}, diffPairClasses = {}, xSignalClasses = {};
-      const add = (m, k, v) => { (m[k] ||= new Set()).add(v); };
+      const members = () => new Set(), add = (m, k, v) => slot(m, k, members).add(v);
       // Tags whose net records are all scoped to other boards: their (declared) class is not this board's.
       const away = new Map();
       for (const v of Object.values(store.nets || {})) for (const r of [].concat(v)) for (const tn of r.tags) { const k = lower(tn), here = forBoard(r, board); away.set(k, (away.get(k) ?? true) && !here); }
       for (const t of store.tags || []) {
         const n = exportName(t, "net"), p = exportName(t, "pair"), x = exportName(t, "xsignal"), fixed = !!t.as;
-        if (n !== null && (fixed && t.as.net) && away.get(lower(t.name)) !== true) netClasses[n] ||= new Set();
-        if (p !== null && (fixed && t.as.pair)) diffPairClasses[p] ||= new Set();
-        if (x !== null && (fixed && t.as.xsignal)) xSignalClasses[x] ||= new Set();
+        if (n !== null && (fixed && t.as.net) && away.get(lower(t.name)) !== true) slot(netClasses, n, members);
+        if (p !== null && (fixed && t.as.pair)) slot(diffPairClasses, p, members);
+        if (x !== null && (fixed && t.as.xsignal)) slot(xSignalClasses, x, members);
         for (const m of t.altium?.pairMembers || []) if (p) add(diffPairClasses, p, m);
         for (const m of t.altium?.xsignalMembers || []) if (x) add(xSignalClasses, x, m);
       }
