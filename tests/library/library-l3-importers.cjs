@@ -642,6 +642,7 @@ async function run() {
     const prevClient = globalThis.WaffleTranslatorClient;
     globalThis.WaffleTranslatorClient = {
       pathOf: f => f.name,
+      open: async f => ({name: f.name, bytes: new Uint8Array(await f.arrayBuffer())}),
       detect: async (name, bytes) => WaffleTranslatorRegistry.detect(name, bytes),
       import: async (input, opts) => WaffleTranslators.import(input, opts)
     };

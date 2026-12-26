@@ -4,7 +4,8 @@ if (!globalThis.WaffleTrace && typeof require === "function") require("../trace/
 // WaffleJobHost (the page: workers, timers, promises) and runNow (MCP, workers, tests: straight through).
 // This file decides and does nothing itself: it names no timer, promise, worker or part of the page.
 //
-//   work({id, owner, compute})      compute(input, onProgress) -> value: pure, the same function in a worker and here
+//   work({id, owner, compute})      compute(input, onProgress) -> value: pure, the same function in a worker and here.
+//                                   A work without it is never done here
 //   kind({id, owner, run, worker, name, record})  run(input) is a generator; worker is {source() -> text, file}, the one
 //                                   worker that answers every work the body asks for. name: what the user calls the job
 //                                   ("analysis"), for its driver's messages; record: the area its time is recorded under

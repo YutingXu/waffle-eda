@@ -3,8 +3,8 @@
 // The public PiDP11 project must arrive in sync, including Altium's automatic net names.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "import-link",
-  "altium-rules", "connectivity", "rules", "pcb-appearance", "pcb-edit", "eco", "translator-table", "translator-registry",
-  "import-worker-client", "import-reports", "design-reader"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "altium-rules", "connectivity", "rules", "pcb-appearance", "pcb-edit", "eco", "translator-table", "translator-registry", "jobs",
+  "import-worker-client", "translator-jobs", "import-reports", "design-reader"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const ALTIUM = path.join(__dirname,"../fixtures/altium/pidp11-io-expander"), DEMO = path.join(__dirname,"../fixtures/import");
 const file = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir,name)))});
 

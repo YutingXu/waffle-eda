@@ -14,7 +14,8 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
       window.exchangeRequests = [];
       const send = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function(message,...args) {
-        if (message?.operation?.startsWith("translate-")) window.exchangeRequests.push([message.operation,message.translator || message.options?.translator || "auto"]);
+        const job = message?.job;
+        if (job?.operation?.startsWith("translate-")) window.exchangeRequests.push([job.operation,job.translator || job.options?.translator || "auto"]);
         return send.call(this,message,...args);
       };
     });
