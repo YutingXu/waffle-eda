@@ -552,6 +552,47 @@ function buildWorldScene(project, doc) {
   near(botSeated.centroid[2], boardBot.centroid[2], 1e-3, "bottom tilted STEP model sits flush on board bottom");
 }
 
+// ---- 9b. What a face snap says is what it did --------------------------------------------
+// Snaps a face of U1 (given by its normal) to the board top. Afterwards: the plan, and how far the scene's U1 stands off.
+function snapU1(set, axis, sign) {
+  const {project, doc, ctx} = makeBoardFixture(), item = doc.items.find(i => i.ref === "U1"), def = ctx.defsOf().get(item.def);
+  Object.assign(item, {x: 30, y: 10, angle: 0});
+  delete item.model3d; delete def.model3d; delete def.footprint.model3d; delete def.footprint.bodies3d;
+  set(item, def, doc); U.record(project);
+  const before = JSON.stringify(item), built = buildWorldScene(project, doc), at = b => b.scene.parts.filter(p => p.id === item.id);
+  const top = E.extractPlanarFaces(built.scene.batches.find(b => b.kind === "board").instances[0]).find(f => f.normal[2] > 0.999);
+  const face = E.extractPlanarFaces(at(built)[0]).find(f => f.normal[axis] * sign > 0.9);
+  const plan = E.computeFaceSnapTransform(face, top, {doc, project, defs: ctx.defsOf(), item, def, thickness: built.scene.thickness, seatingZ: at(built)[0].matrix[14]}, {mode: "mate"});
+  if (plan.ok) E.applyFaceSnap(ctx, plan, {moved() {}, ended() {}});
+  const {batch: {positions: P}, matrix: M} = at(buildWorldScene(project, doc))[0], z = [];
+  for (let i = 0; i < P.length; i += 3) z.push(M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14] - top.centroid[2]);
+  return {plan, moved: JSON.stringify(item) !== before, z: z.sort((a, b) => a - b)};
+}
+{
+  const extruded = {type: "extruded", side: "Top", ownerSide: "Top", sourceRecord: "b0", identifier: "B", minZ: 0, maxZ: 2, angle: 0, at: [0, 0], rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]};
+  const step = {type: "step", modelId: "m", side: "Top", ownerSide: "Top", sourceRecord: "b1", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0};
+  const bodies = (...list) => (item, def) => { def.footprint.bodies3d = JSON.parse(JSON.stringify(list)); def.footprint.bodyModels = [{id: "m", stepText: boxStep(-1, -1, 0, 1, 1, 3, "Both")}]; };
+  // An extruded body stands upright, alone or beside a STEP body. Its bottom can be seated; its wall cannot be laid down.
+  for (const list of [[extruded], [extruded, step], [step, extruded]]) {
+    const wall = snapU1(bodies(...list), 0, 1);
+    assert.equal(wall.plan.ok, false, "a wall of an extruded body is refused");
+    assert.match(wall.plan.message, /^U1 has an extruded 3D body, which cannot be tilted\./);
+    assert.equal(wall.moved, false);
+  }
+  const seated = snapU1(bodies({...extruded, minZ: .6, maxZ: 2.6}), 2, -1);
+  assert.equal(seated.plan.ok, true); near(seated.z[0], 0, 1e-4, "its bottom is seated");
+  // A model that leans by less than a degree is levelled, not only lowered: 0.3 degrees are 0.2 mm over 40 mm.
+  for (const tilt of [0.02, 0.3, 0.8, 0.9]) {
+    const {plan, z} = snapU1(item => { item.model3d = {stepText: boxStep(-20, -2, 0, 20, 2, 3, "Long"), offset: [0, 0, 1], rotation: [0, tilt, 0]}; }, 2, -1);
+    assert.equal(plan.ok, true);
+    near(z[0], 0, 1e-3, tilt + " degrees, lowest corner"); near(z[z.length / 2 - 1], 0, 1e-3, tilt + " degrees, highest corner of the bottom");
+  }
+  // A part with bodies is drawn with those, not with its model: a snap does not set the model nobody sees.
+  const both = snapU1((item, def, doc) => { bodies(step)(item, def); item.model3d = {stepText: boxStep(-9, -9, 0, 9, 9, 9, "Unseen"), offset: [0, 0, 0], rotation: [0, 0, 0]}; }, 0, 1);
+  assert.equal(both.plan.ok, true); assert.ok(both.plan.bodies3d && !both.plan.model3d);
+  near(both.z[0], 0, 1e-3, "the drawn body lies on its side");
+}
+
 // ---- 10. Interactive controller state machine smoke test (headless mock) -----------------
 {
   const {project, doc, ctx} = makeBoardFixture();
