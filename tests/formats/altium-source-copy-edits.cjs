@@ -1522,7 +1522,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const streams = bytes => new Map([...WaffleIO.streams(bytes)]);
   // A project imported before these fields were read has the plain name and no stamp, and stays as it is.
   const earlier = bytes => { const read = WafflePCB.read("Edited.PcbDoc", streams(bytes), null, {fullRecords: false}), project = Waffle.project("Edited", read.library); project.documents = read.documents; project.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); return project; };
-  for (const [open, name, stamp] of [[bytes => readPcb("Edited.PcbDoc", bytes), "基板_Ω", 1], [earlier, "??_?", undefined]]) {
+  for (const [open, name, stamp] of [[bytes => readPcb("Edited.PcbDoc", bytes), "基板_Ω", WafflePCB.recordVersion], [earlier, "??_?", undefined]]) {
     const project = open(wide), board = project.documents[0];
     assert.deepEqual([nameOf(project, "U1"), board.sourceRecordVersion], [name, stamp]);
     assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(board, project.library, wide, {project}).bytes), Buffer.from(wide), "an unedited copy is the source");
@@ -1560,7 +1560,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const own = edit(twoNets, () => {});
   assert.deepEqual(Buffer.from(own.copy.bytes), Buffer.from(twoNets));
   assert.deepEqual(["电源", "接地"].map(n => uses(own.doc, n)), named.slice(0, 2).map(n => uses(source, n)));
-  assert.equal(own.doc.sourceRecordVersion, 1);
+  assert.equal(own.doc.sourceRecordVersion, WafflePCB.recordVersion);
   const track = doc => doc.items.find(i => i.kind === "track" && !i.arc && i.net !== "电源");
   const joined = edit(twoNets, doc => { track(doc).net = "电源"; });
   assert.equal(uses(joined.doc, "电源"), uses(own.doc, "电源") + 1);

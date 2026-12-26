@@ -1165,12 +1165,12 @@ globalThis.WafflePCB = (() => {
       ...(rows.some(r=>r.w>0 && drill>0 && drill>=Math.min(r.w,r.h)-1e-6)?{plotLand:true}:{})};
   }
   // A pad's or via's lands by layer, from a row for each of Altium's 32 signal layers (0 top, 1 to 30 mid, 31 bottom).
-  // mids: the mid layers the board has. Layers that are alike need no row of their own.
+  // mids: the mid layers the board has. Layers that are alike (alikeAt: what is compared) need no row of their own.
   const allMids=Array.from({length:30},(_,i)=>i+1);
   const stackKey=k=>k===0?"Top":k===31?"Bottom":"Inner "+k;
-  function stackRows(rowAt,mids){
-    const inner=mids.map(rowAt),first=JSON.stringify(inner[0]);
-    if(inner.every(r=>JSON.stringify(r)===first))return {stackMode:"tmb",padStack:{Top:rowAt(0),Mid:inner[0]||rowAt(1),Bottom:rowAt(31)}};
+  function stackRows(rowAt,mids,alikeAt=rowAt){
+    const inner=mids.map(rowAt),alike=mids.map(k=>JSON.stringify(alikeAt(k)));
+    if(alike.every(r=>r===alike[0]))return {stackMode:"tmb",padStack:{Top:rowAt(0),Mid:inner[0]||rowAt(1),Bottom:rowAt(31)}};
     return {stackMode:"full",padStack:Object.fromEntries([0,...mids,31].map(k=>[stackKey(k),rowAt(k)]))};
   }
   // The reading of a board's pads and vias that a new import makes and is stamped with (sourceRecordVersion). 0: as before
@@ -1217,7 +1217,9 @@ globalThis.WafflePCB = (() => {
     if(!owned){report("Copper off its hole placed on the hole, in pads outside a component");return false;}
     const landAt=k=>obj.padStack?.[k]||obj,offs=new Map(keys.map(k=>[k,offsetAt(at(k))]));
     if(version<2){
-      const open=keys.filter(k=>landAt(k).w>0&&offs.get(k).some(Boolean)&&!holdsHole(landAt(k),obj,offs.get(k)));
+      // Where there is no land, the hole stands for it.
+      for(const k of keys)if(!(landAt(k).w>0))offs.set(k,[0,0]);
+      const open=keys.filter(k=>offs.get(k).some(Boolean)&&!holdsHole(landAt(k),obj,offs.get(k)));
       if(open.length)report(offHoleNote);
       for(const k of open)offs.set(k,[0,0]);
       if(![...offs.values()].some(o=>o.some(Boolean)))return false;
@@ -1306,12 +1308,12 @@ globalThis.WafflePCB = (() => {
       const midRow=k=>shaped({w:tickMM(detail.getInt32(4*(k-2),true)),h:tickMM(detail.getInt32(116+4*(k-2),true)),shape:padShape(padDetails[230+k])},padDetails[230+k],k);
       const rowAt=k=>k===0?stackRow(21,49,0):k===31?stackRow(37,51,31):full&&k>1?midRow(k):stackRow(29,50,k);
       // A size that is not above 0 is no land.
-      const fullRow=k=>{
-        const r=rowAt(k),land=r.w>0&&r.h>0?r:{...r,w:0,h:0};
-        return fullRecords<2&&!(land.w>0&&holdsHole(land,hole))?rowAt(0):land;
-      };
+      const statedRow=k=>{const r=rowAt(k);return r.w>0&&r.h>0?r:{...r,w:0,h:0};};
+      const replaced=k=>{const r=statedRow(k);return fullRecords<2&&!(r.w>0&&holdsHole(r,hole));},fullRow=k=>replaced(k)?rowAt(0):statedRow(k);
+      // Its offset is that of the land the file states, not of the normal one in its place.
+      if(fullRecords&&padDetails?.length>=531)offsetAt=k=>full&&replaced(k)?[0,0]:[tickMM(detail.getInt32(275+4*k,true)),-tickMM(detail.getInt32(403+4*k,true))];
       if(full&&fullRecords<2&&[...layers?.mids||allMids,31].some(k=>{const a=rowAt(k),b=fullRow(k);return a.w!==b.w||a.h!==b.h;}))report(noLandNote("Pads"));
-      const stack=full?stackRows(fullRow,layers?.mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
+      const stack=full?stackRows(fullRow,layers?.mids||allMids,k=>[fullRow(k),offsetAt?.(k)]):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
       const land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
       if(!land){report("Pads without top geometry");return null;}
       obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L)};
@@ -1325,7 +1327,6 @@ globalThis.WafflePCB = (() => {
       if(land.holeOnly)obj.plated=!!geom[60];
       if(full)recovered=true;
       else if(geom[62]>1)report("Full pad stacks simplified");
-      if(fullRecords&&padDetails?.length>=531)offsetAt=k=>[tickMM(detail.getInt32(275+4*k,true)),-tickMM(detail.getInt32(403+4*k,true))];
       if(geom[49]===3)report("Octagonal pads simplified");
     } else if(type===3){
       obj={kind:"via",x,y,diameter:L(21),drill:L(25),layer:"Multi",fromLayer:layer(geom[29]),toLayer:layer(geom[30]),...binaryMask(geom,type,L)};
@@ -2758,5 +2759,5 @@ globalThis.WafflePCB = (() => {
     if(flats.damaged||shapes.damaged)return null;
     return pairedRegions(flats.rows,shapes.rows,!!fullRecords,()=>{}).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
   }
-  return {read,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
+  return {read,recordVersion,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();

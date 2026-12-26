@@ -1194,7 +1194,11 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const tmb = "|PADMODE=1|TOPXSIZE=1mm|TOPYSIZE=1mm|MIDXSIZE=1e999mm|MIDYSIZE=1e999mm|BOTXSIZE=1mm|BOTYSIZE=1mm";
     const easy = [{name: "demo-easyeda-pcb.json", bytes: enc.encode(new TextDecoder().decode(bin("../demo-easyeda-pcb.json"))
       .replace(/PAD~[^"#]*/g, m => { const f = m.split("~"); f[17] = f[18] = "1e308"; return f.join("~"); }))}];
-    for (const [files, n] of [[kicad('0.5 (offset 1e308 0)) (layers "*.Cu" "*.Mask")'), 3], [kicad('0.5) (layers "*.Cu" "*.Mask") (padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 1 1)) (layer "B.Cu" (shape circle) (size 1 1) (offset 1e308 0)))'), 1],
+    const line = v => kicad('0.5) (layers "*.Cu" "*.Mask")) (fp_line (start 0 0) (end 2 0) (stroke (width 0.2) (type solid)) (layers "F.Cu" "F.Mask") (solder_mask_margin ' + v + ')');
+    const lineOf = r => r.library[0].footprint.shapes.find(q => q.kind === "line" || q.points);
+    assert.equal(lineOf(I.readSet(line("0.1"))[0]).maskExpansion, .1);
+    assert.equal(lineOf(I.readSet(line("1e308"))[0]).maskExpansion, undefined);
+    for (const [files, n] of [[line("1e308"), 1], [kicad('0.5 (offset 1e308 0)) (layers "*.Cu" "*.Mask")'), 3], [kicad('0.5) (layers "*.Cu" "*.Mask") (padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 1 1)) (layer "B.Cu" (shape circle) (size 1 1) (offset 1e308 0)))'), 1],
       [altium(full("1e999")), 1], [altium(full("-1e999")), 1], [altium(tmb), 1], [easy, 12]]) {
       const [r] = I.readSet(files); valid([r]);
       assert.ok(r.documents[0].notes.includes(n + " mask, paste or land value(s) that are no usable number were left out."), files[0].name + " " + r.documents[0].notes.join(" / "));

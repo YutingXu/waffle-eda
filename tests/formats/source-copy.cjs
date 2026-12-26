@@ -746,10 +746,12 @@ if(process.argv.includes("--fixtures")){
     add("ExtendedPrimitiveInformation",Buffer.concat([mask("Region",0,.05),mask("Fill",0,.0508)]));
     return Buffer.from(CFB.write(ole,{type:"buffer"}));
   };
-  const bytes=board(),name="Fields.PcbDoc",fresh=imported(name,bytes);
-  // What an earlier Waffle kept of the same file.
-  const older=()=>{const p=clone(fresh),r=WafflePCB.read(name,WaffleIO.streams(bytes),null,{fullRecords:false,sourceSha256:digest(bytes)});
-    p.library=r.library;p.documents=r.documents.map(d=>({...d,id:fresh.documents[0].id,sourceSha256:digest(bytes)}));return Waffle.validate(p);};
+  const bytes=board(),name="Fields.PcbDoc",now=imported(name,bytes);
+  assert.equal(now.documents[0].sourceRecordVersion,WafflePCB.recordVersion);
+  // The same file as each reading has it (pcb-import.js recordVersion): 0 is what an earlier Waffle kept.
+  const reading=(fullRecords,source=bytes,project=now)=>{const p=clone(project),r=WafflePCB.read(name,WaffleIO.streams(source),null,{fullRecords});
+    p.library=r.library;p.documents=r.documents.map(d=>({...d,id:project.documents[0].id,sourceSha256:digest(source)}));return Waffle.validate(p);};
+  const fresh=reading(1);
   const of=(p,kind)=>p.documents[0].items.filter(i=>i.kind===kind),r4=v=>Math.round(v*1e4)/1e4;
   const padsOf=p=>p.library.flatMap(d=>d.footprint?.pads||[]);
   assert.equal(fresh.documents[0].sourceRecordVersion,1);
@@ -770,7 +772,7 @@ if(process.argv.includes("--fixtures")){
   for(const land of Object.values(owned.padStack))assert.deepEqual([r4(Math.hypot(land.x,land.y)),r4(land.w),r4(land.h)],[.25,1,2]);
   const filled=of(fresh,"graphic").filter(i=>i.layer==="Top");
   assert.deepEqual(filled.map(i=>[i.sourceRecord,r4(i.maskExpansion)]),[["fills6/data#0",.0508],["regions6/data#0",.05]],"one region, and both openings");
-  const past=older(),doc=past.documents[0];
+  const past=reading(0),doc=past.documents[0];
   assert.equal(doc.sourceRecordVersion,undefined);
   assert.deepEqual(of(past,"label").map(i=>i.text),["22kO","PLAIN"]);
   assert.ok(!doc.items.some(i=>i.stackMode||i.maskExpansion!==undefined)&&!padsOf(past).some(p=>p.padStack));
@@ -779,21 +781,19 @@ if(process.argv.includes("--fixtures")){
 
   // The reading for the time when a hole without a land is copper everywhere (pcb-import.js recordVersion): each land as the
   // file states it. A project stamped with the reading before it still compares its copy with that one.
-  const next=clone(fresh);
+  const next=reading(2);
   {
-    const r=WafflePCB.read(name,WaffleIO.streams(bytes),null,{fullRecords:2});
-    next.library=r.library;next.documents=r.documents.map(d=>({...d,id:fresh.documents[0].id,sourceSha256:digest(bytes)}));Waffle.validate(next);
     assert.equal(next.documents[0].sourceRecordVersion,2);
     assert.deepEqual(of(next,"via").map(v=>r4(v.padStack?.Mid.diameter??v.diameter)),[.9,0,.6,.2]);
     const {x,y,padStack:{Mid}}=padsOf(next)[1];assert.equal(r4(Math.hypot(Mid.x-x,Mid.y-y)),1.5);
-    assert.ok(!r.notes.some(n=>/without a land/.test(n)));
+    assert.ok(!next.documents[0].notes.some(n=>/without a land/.test(n)));
   }
   // All three copies are the file itself, and take the edit of any other object and of these.
   for(const project of [fresh,past,next]){
     assertNoop(project,bytes);
     const edit=(kind,n,change,records)=>{
       const p=clone(project),item=of(p,kind)[n];change(item);
-      const copy=prepare(p,bytes),again=imported(name,Buffer.from(copy.bytes));
+      const copy=prepare(p,bytes),again=reading(1,Buffer.from(copy.bytes));
       assert.deepEqual(copy.records,records);
       return of(again,kind)[n];
     };
@@ -829,7 +829,7 @@ if(process.argv.includes("--fixtures")){
       return footprint.pads.filter(q=>q.padStack).flatMap(q=>["Top","Bottom"].map(k=>Waffle.world([q.padStack[k].x,q.padStack[k].y],frame).map(r4)));};
     const defs=new Map(p.library.map(q=>[q.id,q]));
     WaffleBoardEdit.applyTransform(d,p,WaffleBoardEdit.transformPlan(d,defs,[part.id],{mirror:true}),defs);
-    const copy=prepare(p,bytes),again=imported(name,Buffer.from(copy.bytes)),back=again.documents[0].items.find(i=>i.kind==="part");
+    const copy=prepare(p,bytes),again=reading(1,Buffer.from(copy.bytes)),back=again.documents[0].items.find(i=>i.kind==="part");
     assert.equal(back.layer,"Bottom");
     assert.deepEqual(lands(again,back),lands(p,side()));
     assert.notDeepEqual(lands(again,back),lands(fresh,of(fresh,"part")[0]));
@@ -845,7 +845,7 @@ if(process.argv.includes("--fixtures")){
       for(let k=0;k<29;k++)for(const o of [0,116])d.setInt32(at+o+4*k,ticks(mid),true);
       [top,top,mid,mid,low,low].forEach((mm,k)=>d.setInt32(g+21+4*k,ticks(mm),true));});
     const read=(pads,options)=>WafflePCB.read(name,new Map([["board6/data",new Uint8Array(props("VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm"))],
-      ["vias6/data",R.concatBytes([via(8,-2,.6,2,all(.6,0,.6)),via(9,-2,.6,2,all(.6,0,.5)),via(10,-2,.6,1,all(.6,.5,.6))])],["pads6/data",R.concatBytes(pads)]]),null,options);
+      ["vias6/data",R.concatBytes([via(8,-2,.6,2,all(.6,0,.6)),via(9,-2,.6,2,all(.6,0,.5)),via(10,-2,.6,1,all(.6,.5,.6))])],["pads6/data",R.concatBytes(pads)]]),null,{fullRecords:1,...options});
     const out=read([bare(2,0,1.5),bare(2,1.2,1.5),bare(0,1.2,1.5)]),said=out.notes.filter(n=>/without a land/.test(n)),[pad,,hole]=out.documents[0].items.filter(i=>i.kind==="pad");
     assert.equal(said.length,2,out.notes.join("\n"));
     assert.match(said.find(n=>/^Vias/.test(n)),/Import the board again when Waffle supports holes without a land \(2\)\.$/);assert.match(said.find(n=>/^Pads/.test(n)),/\(1\)\.$/);
@@ -859,6 +859,23 @@ if(process.argv.includes("--fixtures")){
     assert.deepEqual(size(kept),odd.map(()=>"0.9 1.5x1.5 2x2"));
     assert.deepEqual(size(stated),["0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0.6x0.6","0.9 1.5x1.5 1.5x0.6"]);
     assert.ok(kept.notes.some(n=>/^Pads without a land .*\(6\)\.$/.test(n)),kept.notes.join("\n"));
+  }
+  // A layer with the normal land for want of its own has it on the hole, not at the offset that the file states there.
+  {
+    const component=props("SOURCEDESIGNATOR=J1|PATTERN=F|X=400mil|Y=400mil|LAYER=TOP|ROTATION=0");
+    const offsets=(mid,all,fullRecords)=>{
+      const o={number:"1",x:10.16,y:-10.16,w:4,h:4,drill:.9,owner:0,angle:0};
+      const pad=padAt(o,(d,g,at)=>{if(mid==="tmb"){d.setUint8(g+62,1);for(const k of [29,33])d.setInt32(g+k,0,true);}
+        else{fullStack(d,g,at);for(const k of [0,116])d.setInt32(at+4*3+k,ticks(mid),true);}
+        for(let k=0;k<32;k++)if(all||k===5)d.setInt32(at+275+4*k,ticks(.3),true);});
+      const p=WafflePCB.read(name,new Map([["board6/data",props("VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm")],["components6/data",component],["pads6/data",pad]]),null,{fullRecords}).library[0].footprint.pads[0];
+      return ["Top","Mid","Inner 4","Inner 5"].filter(k=>p.padStack[k]).map(k=>[k,r4(p.padStack[k].w),r4((p.padStack[k].x??p.x)-p.x)]);
+    };
+    assert.deepEqual(offsets(0,true,1),[["Top",4,.3],["Inner 4",1.5,.3],["Inner 5",4,0]]);
+    assert.deepEqual(offsets(0,true,2),[["Top",4,.3],["Inner 4",1.5,.3],["Inner 5",0,.3]]);
+    assert.deepEqual(offsets(4,false,1),[["Top",4,0],["Inner 4",1.5,0],["Inner 5",4,.3]],"a land that holds the hole stays where it is");
+    assert.deepEqual(offsets(1.5,false,1),[["Top",4,0],["Inner 4",1.5,0],["Inner 5",1.5,.3]],"alike but for its place");
+    assert.deepEqual(offsets("tmb",true,1),[["Top",4,.3],["Mid",0,0]],"a layer without a land that keeps it");
   }
   // A board with none of them is stored without the stamp.
   assert.equal(imported(name,board(["Tracks6"])).documents[0].sourceRecordVersion,undefined);

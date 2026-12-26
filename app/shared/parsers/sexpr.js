@@ -660,7 +660,7 @@ globalThis.WaffleImportFormats = (() => {
         if (g.pins) { g.pins = keep(g.pins, okXY); for (const pin of g.pins) { str(pin, "number"); str(pin, "name"); } }
         if (g.pads) g.pads = keep(g.pads, p => okXY(p) && fin(p.w) && p.w > 0 && fin(p.h) && p.h > 0 && (p.drill == null || fin(p.drill) && p.drill >= 0) &&
           (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint)));
-        for (const p of g.pads || []) settled += settleLands(p);
+        for (const o of [...g.shapes, ...g.pads || []]) settled += settleLands(o);
       }
       // The text of a skipped pin goes with it.
       if (def.schDrawing?.pins) def.schDrawing.pins = def.schDrawing.pins.filter(t => okPoint(t.start) && okPoint(t.end));
