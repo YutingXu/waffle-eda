@@ -574,6 +574,21 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(board.appliedSourceRuleRecords,[1,2]);
 }
 
+// A board keeps the priorities of the rules it took, also when an import today would take more of its records.
+{
+  const p=A.project("Earlier import"),board=p.documents.find(d=>d.kind==="pcb");
+  const width=(name,priority,scope)=>"RULEKIND=Width|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|MINLIMIT=6mil|PREFEREDWIDTH=10mil|MAXLIMIT=20mil|NAME="+name+"|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All";
+  board.sourceRules=[width("Pair of nets",1,"InNet('A','B')"),width("Supply",2,"InNet('VCC')"),width("General",3,"All")];
+  const written=()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.first,r.fields.MINLIMIT]);
+  assert.equal(WaffleImportRules.apply(board,p).converted,3);
+  const original=written();
+  // As an import that kept the first record as a source rule left it.
+  board.appliedSourceRuleRecords=[2,3];
+  p.rules.list=p.rules.list.filter(r=>r.origin?.record!==1);
+  for(const r of p.rules.list)if(r.origin?.record)r.priority=r.origin.record-1;
+  assert.deepEqual(written(),original);
+}
+
 // An editable layer width table writes Altium's corresponding dimensions in the ASCII file.
 {
   const p=A.project("Layer widths"),board=p.documents.find(d=>d.kind==="pcb");

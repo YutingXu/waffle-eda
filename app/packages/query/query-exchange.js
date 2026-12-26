@@ -87,13 +87,15 @@ globalThis.WaffleQueryExchange = (() => {
     {insignalname:"InSignal", intag:"HasTag", indiffpair:"InDifferentialPair", indiffpairclass:"InDifferentialPairClass", inpart:"InComponent", ondocument:"OnSheet", inpolygonnamed:"InNamedPolygon", withinroom:"InRoom"});
   // Functions with more than one argument: [min, max]. Every other function takes one.
   const ARITY = {HasPad:[1, 2]};
+  // The membership functions an Altium scope may give a list of names, as in OnLayer('Top Layer', 'Bottom Layer').
+  const LISTS = new Set(["InNet", "InComponent", "InNetClass", "InComponentClass", "OnLayer", "InDifferentialPair", "InDifferentialPairClass", "InxSignal", "InxSignalClass"]);
   const PROPERTIES = canon(["CompPinCount", "Width", "HoleSize", "PadIsPlated", "Diameter", "Layer", "Net", "Designator", "Comment", "Footprint", "Name", "Text", "X", "Y", "Rotation", "Length", "Kind", "Locked", "Side", "PinNumber", "Signal", "Polarity"],
     {hole:"HoleSize", drill:"HoleSize", holediameter:"HoleSize", size:"Diameter", viadiameter:"Diameter", ref:"Designator", value:"Comment", objectkind:"Kind", angle:"Rotation", pin:"PinNumber", padnumber:"PinNumber", netname:"Net"});
   function canon(list, aliases) {const m = new Map(list.map(n => [n.toLowerCase(), n])); for (const [k, v] of Object.entries(aliases)) m.set(k, v); return m;}
   const NAMES = () => ({predicates:[...new Set(PREDICATES.values())], functions:[...new Set(FUNCTIONS.values())], properties:[...new Set(PROPERTIES.values())]});
 
   // ------------------------------------------------------------------ parser
-  function parse(text) {
+  function parse(text, foreign = false) {
     const toks = tokenize(text);
     let p = 0, depth = 0;
     const peek = () => toks[p], end = () => text.length;
@@ -183,7 +185,7 @@ globalThis.WaffleQueryExchange = (() => {
           }
           expect(")", "a closing parenthesis");
           if (FUNCTIONS.has(lower)) {
-            const [lo, hi] = ARITY[fn] || [1, 1];
+            const [lo, hi] = foreign && LISTS.has(fn) ? [1, MAX_ARGS] : ARITY[fn] || [1, 1];
             if (args.length < lo || args.length > hi) throw new QueryError(hi === 1 ? fn + " takes one argument, as in " + fn + "('x')." : fn + " takes " + lo + " to " + hi + " arguments, as in " + fn + "('U1', '1').", tok.at);
             return {t:"fn", name:fn, arg:String(args[0].v), args:args.map(a => String(a.v)), literals:args, at:tok.at, end:toks[p-1].at+1};
           }
@@ -277,7 +279,7 @@ globalThis.WaffleQueryExchange = (() => {
     if (typeof input !== "string") return refused("query-source","A scope must contain text.",[0,0]);
     if (!foreign && nativeInput(input)) return {ok:true,scope:{languageVersion:1,source:input},map:[{native:[0,input.length],original:[0,input.length],identity:true}],diagnostics:[]};
     let ast;
-    try {ast = parse(input);} catch (e) {
+    try {ast = parse(input, foreign);} catch (e) {
       const at = Math.max(0,e.at ?? 0), token = /^[\wµ]+/u.exec(input.slice(at));
       return refused(foreign ? "unsupported-altium-scope" : "filter-syntax",e.message,[at,Math.min(input.length,at + (token?.[0].length || 1))]);
     }
@@ -299,6 +301,9 @@ globalThis.WaffleQueryExchange = (() => {
       }
       return (n.raw ?? String(n.v)) + (unit ? " " + unit : "");
     }
+    // Altium's OnLayer reads the layer an object is set to, and a via or a through pad is set to Multi-Layer. A single layer
+    // by Altium's own name still takes them in, as it did before lists and stack-up names could be read.
+    const ownLayer=n=>foreign && n.name === "OnLayer" && (n.listed || options.standardLayer?.(n.arg) === false);
     function relation(n,prefix,v) {
       add(prefix+" "); add(text(v),n.literals?.at(-1) || n);
     }
@@ -339,12 +344,23 @@ globalThis.WaffleQueryExchange = (() => {
         if (["IsSOIC","IsLCC","IsBGA"].includes(n.name)) unsupported(n,n.name+" classifies a component by its Altium pad arrangement. The verified package classifier is unavailable.");
         unsupported(n,"The source predicate "+n.name+" has no verified native equivalent.");
       }
+      if (LISTS.has(n.name) && n.args.length > 1) {
+        // Altium: an object in any of them.
+        add("("); n.literals.forEach((literal,i)=>{if (i) add(" or "); write({...n,arg:String(literal.v),args:[String(literal.v)],literals:[literal],listed:true});}); add(")"); return;
+      }
+      const wildcard=foreign && LISTS.has(n.name) && n.arg.includes("*");
       if (n.name === "InNet" || n.name === "InComponent") {
         const net=n.name==="InNet";
+        if (wildcard) {
+          // "*" alone and "?" have no confirmed reading in Altium's documentation.
+          if (/^\**$/.test(n.arg) || n.arg.includes("?")) unsupported(n,"The name pattern "+n.arg+" has no verified native equivalent.");
+          relation(n,net ? "net.name like" : "component.designator like",n.arg);return;
+        }
         relation(n,foreign ? (net ? "net.name =" : "component.designator =") : (net ? "in net" : "in component"),n.arg);return;
       }
       if (!foreign && n.name === "HasFootprint") {relation(n,"footprint like",n.arg); return;}
       if (!foreign && n.name === "InNamedPolygon") {add('(kind = "polygon" and '); relation(n,"in polygon",n.arg); add(")"); return;}
+      if (wildcard) unsupported(n,"A name pattern in "+n.name+" has no verified native equivalent.");
       if (relations[n.name] && (!foreign || sourceRelations.has(n.name))) {
         if (n.name === "HasPad" && n.args.length === 2) {
           add("(component.designator = "); add(text(n.args[0]),n.literals[0]); add(" and "); relation(n,"in pad",n.args[1]); add(")"); return;
@@ -354,14 +370,21 @@ globalThis.WaffleQueryExchange = (() => {
         if (n.name === "OnLayer" && mapLayer) {
           arg=mapLayer(arg); if (!arg) unsupported(n,"The source layer "+n.arg+" could not be mapped to a physical layer.");
         }
-        relation(n,relations[n.name][1],arg); return;
+        const own=ownLayer(n);
+        if (own) add("(");
+        relation(n,relations[n.name][1],arg);
+        if (own) add(" and not multilayer)");
+        return;
       }
       unsupported(n,"The source function "+n.name+" has no verified native equivalent.");
     }
     try {
       if (ast.t === "pred" && ast.name === "All") add("object",ast);
       else if (ast.t === "pred" && kinds[ast.name]?.length === 1 && (!foreign || sourceKinds.has(ast.name))) add(kinds[ast.name][0],ast);
-      else {add(ast.t === "fn" && relations[ast.name] && ast.name !== "HasPad" ? "object " : "object where ");write(ast);}
+      else {
+        const relationOnly=ast.t === "fn" && relations[ast.name] && ast.args.length === 1 && ast.name !== "HasPad" && !ownLayer(ast);
+        add(relationOnly ? "object " : "object where ");write(ast);
+      }
     } catch (e) {if (!e.code) throw e; return {ok:false,diagnostics:[e],map:[]};}
     if(source.length>2000) return refused("query-expansion-limit","The expanded query is too costly for a native scope.",[0,input.length]);
     return {ok:true,scope:{languageVersion:1,source},map,diagnostics:[]};
@@ -435,6 +458,7 @@ globalThis.WaffleQueryExchange = (() => {
         const s=named(f==="Net" ? "net" : "component",val,n);
         return op==="=" ? s : "Not ("+s+")";
       }
+      if (["Net","Designator"].includes(f) && op === "Like" && !val.includes("?")) return named(f==="Net" ? "net" : "component",val,n);
       const field=sourceFields[f]; if (!field) unsupported(n,"Altium has no verified field mapping for "+n.field+".");
       if (f === "PadIsPlated") {
         if (!/^(true|false)$/i.test(String(val)) || !["=","<>"].includes(op)) unsupported(n,"Unsupported Altium plating check.");

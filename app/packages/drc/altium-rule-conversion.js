@@ -6,7 +6,7 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 // without it. Import (import-rules.js), the Altium exporter and the Rules editor's Altium Source Rules load this file.
 //   fromAltium(line, board?)                  -> {rule} or {rule: null, reason}
 //   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
-//   replaceWithSource(set, lines, board?)     -> {set, origins, report, converted, total, types}
+//   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types}
 //   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
   const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule} = globalThis.WaffleRules;
@@ -53,10 +53,23 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   // The Waffle layer a board's source rule records mean by an Altium layer name (MIDLAYER2, MID LAYER 2), or
   // null for none of its signal layers: the Altium exporter renames a retained record's per-layer fields with it.
   const sourceLayerOf=board=>{const map=sourceLayerMap(board);return text=>sourceLayer(text,map);};
-  function altiumScope(expr,layerMap){
+  // The layer an Altium scope names: by Altium's own name for it, or by the name the stack-up gives it. Null when two
+  // layers answer to the name.
+  function scopeLayer(board,layerMap){
+    const named=new Map();
+    if(board?.stackup?.source==="Altium")for(const l of board.stackup.layers||[])if(l.key&&["Signal","Plane"].includes(l.type)){
+      const name=String(l.name||"").trim().toLowerCase();
+      if(name)named.set(name,named.has(name)?null:l.key);
+    }
+    return text=>{
+      const name=text.trim().toLowerCase(),key=sourceLayer(text,layerMap);
+      return !named.has(name)||key===named.get(name)?key:key?null:named.get(name);
+    };
+  }
+  function altiumScope(expr,layerOf){
     // @ts-ignore CommonJS entry point. Browser and worker loaders declare the translator.
     if (!globalThis.WaffleQueryExchange && typeof module!=="undefined" && typeof require==="function") require("../query/query-exchange.js");
-    return globalThis.WaffleQueryExchange?.fromAltium(expr,{layer:name=>sourceLayer(name,layerMap)}) ||
+    return globalThis.WaffleQueryExchange?.fromAltium(expr,{layer:layerOf,standardLayer:name=>!!altiumLayer(name)}) ||
       {ok:false,diagnostics:[{code:"query-reader-unavailable",message:"The Altium scope translator is unavailable.",span:[0,String(expr).length]}]};
   }
   const sourceSelector=scope=>globalThis.WaffleDesignQueryRecord?.toSelector(scope);
@@ -104,20 +117,23 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     const kind=String(row.kind).toLowerCase(),type=ORDER.find(t=>TYPES[t].altium.toLowerCase()===kind);
     if(own(sourceOnly,kind))return notMapped(sourceOnly[kind]);
     if(!type||!own(FROM_ALTIUM,type)&&!["short","unrouted","routingPriority","routingLayers","routingTopology","layerPairs","supplyNets","modifiedPolygon","acuteAngle","viasUnderSmd"].includes(type))return notMapped("Waffle has no "+(row.kind||"unnamed")+" source rule conversion.");
-    const t=TYPES[type],first=translated?.[0] || altiumScope(altiumRuleScope(row,1),layerMap);
+    const t=TYPES[type],first=translated?.[0] || altiumScope(altiumRuleScope(row,1),scopeLayer(board,layerMap));
     if(!first.ok)return notMapped("Scope 1: "+first.diagnostics[0].message);
     const scope=first.scope;
     if(p.LAYERKIND&&!/^SameLayer$/i.test(p.LAYERKIND))return notMapped("Layer relationship "+p.LAYERKIND+" has no equivalent for this rule.");
     if(p.ENABLED!=null&&altiumBool(p.ENABLED)==null)return notMapped("The source enable setting is unrecognised.");
     if(row.priority&&!/^\d+$/.test(row.priority))return notMapped("The source priority is unrecognised.");
     const props={enabled:row.enabled,comment:(p.COMMENT||p.DESCRIPTION||"").slice(0,4000),scope},warnings=[];
+    const rooms=board?[...[scope,translated?.[1]?.scope].map(s=>s?.source||"").join(" ").matchAll(/\bin room "((?:[^"\\]|\\.)*)"/g)].map(m=>m[1]):[];
+    if(rooms.some(name=>!board.rooms?.some(r=>r.name?.toLowerCase()===name.toLowerCase())))
+      warnings.push("The scope names a room. Altium rooms are not imported, so nothing is in it.");
     if(t.two){
-      const second=translated?.[1] || altiumScope(altiumRuleScope(row,2),layerMap);
+      const second=translated?.[1] || altiumScope(altiumRuleScope(row,2),scopeLayer(board,layerMap));
       if(!second.ok)return notMapped("Scope 2: "+second.diagnostics[0].message);
       props.scope2=second.scope;
     } else if(!/^all$/i.test(altiumRuleScope(row,2))){
       // Pours connect to pads/vias on their own net. This secondary membership can be projected onto the polygon.
-      const second=translated?.[1] || altiumScope(altiumRuleScope(row,2),layerMap);
+      const second=translated?.[1] || altiumScope(altiumRuleScope(row,2),scopeLayer(board,layerMap));
       if(!second.ok)return notMapped("Scope 2: "+second.diagnostics[0].message);
       const other=second.scope;
       if(type==="polygonConnect"&&sourceSelector(scope)?.kind==="all"&&["net","netclass"].includes(sourceSelector(other)?.kind))props.scope=other;
@@ -313,11 +329,13 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   }
   // Keep the original record order for display and for ties. A lower-priority fallback must not
   // acquire a higher-priority source-only rule's domain when converting the rule book.
-  function sourceConversions(sources,board){
-    const layers=sourceLayerMap(board),selection=sources===board?.sourceRules&&!board?.sourceRulesReplaced?board?.sourceRuleChecks:null;
+  // adopted (record numbers, optional): the records a board took its rules from. They alone are converted, also where
+  // an import today would leave one as a source rule, so that their priorities are the ones the board got.
+  function sourceConversions(sources,board,adopted){
+    const layers=sourceLayerMap(board),layerOf=scopeLayer(board,layers),selection=sources===board?.sourceRules&&!board?.sourceRulesReplaced?board?.sourceRuleChecks:null;
     const rows=(sources||[]).map((line,index)=>{
       const row=WaffleAltiumRules.describe(line);
-      const translated=[1,2].map(side=>altiumScope(altiumRuleScope(row,side),layers));
+      const translated=[1,2].map(side=>altiumScope(altiumRuleScope(row,side),layerOf));
       const scopeDiagnostics=translated.flatMap((result,i)=>result.diagnostics.map(d=>({...d,side:i+1})));
       const id=selection?.kinds[index],checks=id!=null?{kindId:id,batch:selection.batch.includes(id),online:selection.online.includes(id)}:null;
       return {index,line,name:row.name,kind:row.kind,first:row.first,second:row.second,enabled:row.enabled,netScope:row.fields.NETSCOPE,
@@ -339,6 +357,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       }
       return null;
     }
+    if(adopted){for(const r of rows)if(!adopted.has(r.index+1))r.rule=null;return rows;}
     const blockers=new Map();
     for(const r of [...rows].sort((a,b)=>a.priority-b.priority)){
       if(!r.enabled)continue;
@@ -367,8 +386,8 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     }));
   }
   const sourceReport=(sources,board)=>reportRows(sourceConversions(sources,board));
-  function replaceWithSource(set,sources,board){
-    const rows=sourceConversions(sources,board),converted=rows.filter(x=>x.rule),types=new Set(converted.map(x=>x.rule.type)),origins=new Map(),priorities=new Map();
+  function replaceWithSource(set,sources,board,adopted){
+    const rows=sourceConversions(sources,board,adopted),converted=rows.filter(x=>x.rule),types=new Set(converted.map(x=>x.rule.type)),origins=new Map(),priorities=new Map();
     set.list=set.list.filter(r=>!types.has(r.type));
     const taken=new Set(set.list.map(r=>r.name.toLowerCase()));
     converted.sort((a,b)=>a.priority-b.priority).forEach(x=>{

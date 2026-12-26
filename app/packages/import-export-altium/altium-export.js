@@ -445,7 +445,7 @@ globalThis.WaffleAltiumExport = (() => {
     if (records.length && conversion && globalThis.WaffleAltiumRules) {
       const defaults = R.migrate(null);
       for (const rule of defaults.list) {stock.set(rule.id, rule); stockByTypeAndName.set(slot(rule), rule);}
-      const baseline = conversion.replaceWithSource(defaults, sources, doc);
+      const baseline = conversion.replaceWithSource(defaults, sources, doc, doc.appliedSourceRuleRecords?.length ? new Set(doc.appliedSourceRuleRecords) : undefined);
       for (const rule of baseline.set.list) {
         const n = baseline.origins.get(rule.id);
         if (n) {

@@ -288,6 +288,20 @@ for(const side of [1,2]){
   assert.deepEqual(WaffleAltiumRuleConversion.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 2')"),layerDoc).rule.scope,WaffleDesignQueryRecord.selector("layer","Inner 4"));
 }
 
+// A scope names a layer by Altium's name for it or by the name the stack-up gives it. Two layers of that name name none.
+{
+  const layer=(key,name,type="Signal")=>({key,name,type}),named=(...layers)=>({kind:"pcb",stackup:{source:"Altium",layers}});
+  const board=named(layer("Top","L1"),layer("Inner 1","GND plane","Plane"),layer("Inner 2","L3 PWR"),layer("Bottom","L4"));
+  const scope=(name,on=board)=>WaffleAltiumRuleConversion.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('"+name+"')"),on).rule?.scope.source;
+  assert.equal(scope("L3 PWR"),'object where (on layer "Inner 2" and not multilayer)');assert.equal(scope("gnd plane"),'object where (on layer "Inner 1" and not multilayer)');
+  assert.equal(scope("Bottom Layer"),'object on layer "Bottom"');assert.equal(scope("L5"),undefined);
+  assert.equal(scope("L1",named(layer("Top","L1"),layer("Bottom","L1"))),undefined,"one name for two layers");
+  assert.equal(scope("Mid-Layer 1",named(layer("Top","T"),layer("Inner 1","A"),layer("Inner 2","Mid-Layer 1"),layer("Bottom","B"))),undefined,"a layer named as another one is called");
+  // No Altium room is on the board: the report says that such a scope reaches nothing.
+  const room=n=>WaffleAltiumRuleConversion.sourceReport([good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=WithinRoom('R1')")],n)[0];
+  assert.match(room(board).reason,/names a room/);assert.equal(room({...board,rooms:[{name:"r1"}]}).status,"supported");
+}
+
 // Component body mode 3 has explicit geometry eligibility. Its source cannot be
 // reproduced by running a collision check on every generated footprint box.
 {
