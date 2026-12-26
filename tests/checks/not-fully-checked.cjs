@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const H = require("../pcb/support/copper-truth/host.cjs"), P = require("../support/app-source-paths.cjs");
 P.need("WaffleCollision3D", "WaffleMCAD", "WaffleMCADStep");
-for (const name of ["output-jobs", "release", "drc-findings", "checks"]) require(P.appFile(name + ".js"));
+for (const name of ["output-jobs", "release", "drc-findings", "checks", "drc-view"]) require(P.appFile(name + ".js"));
 const R = WaffleRules, all = () => WaffleDesignQueryRecord.selector("all");
 function project({model, enclosure} = {}) {
   const doc = Waffle.sheet("pcb", "Board"), shape = {kind: "path", layer: "Mechanical 13", closed: true, points: [[-1, -1], [1, -1], [1, 1], [-1, 1]]};
@@ -45,4 +45,19 @@ for (const [name, [p, why]] of Object.entries(cases)) {
   }
   if (why) assert.match(gate.summary, why); else assert.equal(gate.summary, "No violations on Board.");
 }
-console.log("PASS not-fully-checked: run_drc, run_checks, release check, report and output job");
+// Copper of a shape no check can measure leaves the spacing checks open, and only those. The DRC messages say so.
+const V = WaffleDRCView, board = () => {
+  const p = project(), doc = p.documents[0], set = R.stored(doc, p);
+  doc.items.push({id: "x", kind: "graphic", layer: "Top", net: "A", points: [[1, 1], [5, 5]], width: 0}, {id: "t", kind: "track", layer: "Top", net: "B", points: [[1, 15], [5, 15]], width: 0.2});
+  set.list.push(...R.create().list.filter(r => r.type === "clearance" || r.type === "width"));
+  R.store(doc, p, set);
+  return p;
+};
+{
+  const p = board(), of = rules => { const r = H.mcp(p, "drc", rules ? {rules} : {}).result; return [r.total, r.passed, (r.unassessed || []).map(u => u.type)]; };
+  assert.deepEqual([["componentClearance"], ["width"], ["clearance"], undefined].map(of), [[0, true, []], [0, true, []], [0, false, ["clearance"]], [0, false, ["clearance"]]]);
+  const doc = p.documents[0], result = WaffleDRC.batch(doc, new Map(p.library.map(d => [d.id, d])), R.stored(doc, p), {project: p, checkMode: "all"});
+  const rows = V.toMessages(result, {doc, expanded: true}).filter(m => m.source === "Rule summary").map(m => m.text);
+  assert.deepEqual([rows.filter(t => /: not checked in full$/.test(t)).length, rows.filter(t => /: passed$/.test(t)).length, rows.some(t => /^2 rules passed/.test(t))], [1, 2, true], rows.join("\n"));
+}
+console.log("PASS not-fully-checked: run_drc, run_checks, release check, report, output job and messages");

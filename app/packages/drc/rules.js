@@ -329,6 +329,8 @@ globalThis.WaffleRules = (() => {
   const NET_SCOPED_TYPES=Object.freeze(["unrouted","length","matchedLengths","delay","matchedDelays","relativeDelay","viaCount","smtToPlane","fabricationTestpointUsage","assemblyTestpointUsage"]);
   const NET_SCOPED_SET=new Set(NET_SCOPED_TYPES);
   const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","relativeDelay","componentClearance","viaCount","smtToPlane","fabricationTestpointUsage","assemblyTestpointUsage"]);
+  // Checks that measure from every piece of copper on the board.
+  const COPPER_GAPS=["clearance","sameNetClearance","zClearance","creepage","boardOutlineClearance"];
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition","componentArea"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
@@ -3345,7 +3347,12 @@ globalThis.WaffleRules = (() => {
     if(begin("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else skip("parallelSegment","Parallel segment checks need the parallel segment module (parallel-segment.js)");}
     if(begin("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,most:R.most,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else skip("returnPath","Return path checks need the return path module (return-path.js)");}
     if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+" copper objects without a net were "+(pairedClearance?"checked for clearance against copper of a net, not against each other.":"not checked for clearance."));
-    if(geo.excluded)skip("clearance",geo.excluded+" copper objects with unsupported shapes were not checked");
+    if(geo.excluded){
+      const text=geo.excluded+" copper objects with unsupported shapes were not checked.";
+      notes.push(text);
+      // Data for the checks asked for that measure all copper: no other one misses these objects.
+      for(const type of COPPER_GAPS)if(active(type))unassessed.push({type,text:TYPES[type].title+": "+text});
+    }
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&!unheld.has(r.id)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));

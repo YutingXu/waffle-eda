@@ -603,6 +603,16 @@ test("pending DRC worker and short checks ignore a replacement board with matchi
   });
 }));
 
+test("a net check that could not measure all copper does not say passed", async () => withClean(async () => {
+  const {project, doc, defs} = makeBoardProject("NetNotFull", [], {items: [track("t1", "A", [[0, 0], [5, 0]]), {id: "x", kind: "graphic", layer: "Top", net: "B", points: [[0, 9], [5, 9]], width: 0}]}, R.create()), host = makeHost({project, doc, defs});
+  startOnline(host, doc);
+  await V.checkNet("A");
+  assert.equal(host.state.infos.at(-1), "Net A: no DRC violations. Not everything was checked: Clearance: 1 copper objects with unsupported shapes were not checked.");
+  doc.items.pop(); rec(project, doc, []);
+  await V.checkNet("A");
+  assert.equal(host.state.infos.at(-1), "Net A: no DRC violations");
+}));
+
 test("WaffleDRCView.checkNet netWideOnly, partial opts.types, unchecked board, and short preservation", async () => withClean(async () => {
   const def = makePadDef(), r = R.create();
   r.list.push(makeRule("len1", "length", "Len", {scope: Q("all"), min: 20, max: 100}), makeRule("via1", "viaCount", "MaxVias", {scope: Q("all"), max: 0}));
