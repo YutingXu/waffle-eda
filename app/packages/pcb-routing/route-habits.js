@@ -259,8 +259,8 @@ globalThis.WaffleRouteHabits = (() => {
     for (const [cls, c] of Object.entries(p.classes)) {
       const ls = Object.entries(c.layers).sort((a, b) => b[1] - a[1]), t = ls.reduce((s, x) => s + x[1], 0);
       const ws = Object.entries(c.widths).sort((a, b) => b[1] - a[1]);
-      out.push(cls + ": " + c.routes + " routes; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
-        (ws.length ? "; width " + ws[0][0] + " mm" : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + " small pads" : ""));
+      out.push(cls + ": " + c.routes + (c.routes === 1 ? " route" : " routes") + "; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
+        (ws.length ? "; width " + ws[0][0] + " mm" : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + (c.neck.seen === 1 ? " small pad" : " small pads") : ""));
     }
     const dirs = Object.entries(p.dirs).map(([l, d]) => { const t = d.h + d.v + d.d || 1; return l + " " + Math.round(100 * d.h / t) + "% horizontal, " + Math.round(100 * d.v / t) + "% vertical"; });
     if (dirs.length) out.push("Directions: " + dirs.join("; ") + ".");

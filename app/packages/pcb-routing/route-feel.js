@@ -1108,7 +1108,7 @@ globalThis.WaffleRouteFeel = (() => {
         const plan = WaffleRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
         if (plan.add.length && !applied(host, doc, plan)) return;
         host.info(plan.tabs + " " + shape + " tab" + (plan.tabs === 1 ? "" : "s") + " added" +
-          (plan.skipped.length ? " · " + plan.skipped.length + " positions skipped" : "") +
+          (plan.skipped.length ? " · " + WaffleI18n.plural(plan.skipped.length, "position") + " skipped" : "") +
           (plan.uncoupledAdded > 0 ? " · +" + ui.len(plan.uncoupledAdded) + " uncoupled" : ""));
       }
     } catch (error) {host.info(error.message);}

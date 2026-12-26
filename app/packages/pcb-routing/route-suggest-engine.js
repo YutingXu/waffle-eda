@@ -478,19 +478,19 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     if (main && bias.layers && ev.layers && bias.layers[main] >= 0.5) out.push("Prefers " + main + (ev.cls ? " for " + ev.cls : "") + " (learned from " + ev.layers + " route" + (ev.layers === 1 ? "" : "s") + ")");
     if (a.legs.length) {
       const w = a.legs[0].width, r = rules.width(net, a.legs[0].layer, q.from);
-      if (finite(bias.width) && Math.abs(bias.width - w) < 1e-9 && Math.abs(r.preferred - w) > 1e-9) out.push("Width " + fmt(w) + " mm" + (ev.cls ? " for " + ev.cls : "") + ", within the rule's " + fmt(r.min) + "–" + fmt(r.max) + " mm (learned from " + (ev.widths || 0) + " routes)");
+      if (finite(bias.width) && Math.abs(bias.width - w) < 1e-9 && Math.abs(r.preferred - w) > 1e-9) out.push("Width " + fmt(w) + " mm" + (ev.cls ? " for " + ev.cls : "") + ", within the rule's " + fmt(r.min) + "–" + fmt(r.max) + " mm (learned from " + (ev.widths || 0) + (ev.widths === 1 ? " route)" : " routes)"));
       else out.push("Width " + fmt(w) + " mm from the Width rule");
     }
     if (cornerRule.style) out.push(cornerName(cornerRule.style) + " corners from the Routing Corners rule");
-    else if (bias.corner && ev.corners) out.push(cornerName(bias.corner) + " corners (learned from " + ev.corners + " corners)");
+    else if (bias.corner && ev.corners) out.push(cornerName(bias.corner) + " corners (learned from " + ev.corners + (ev.corners === 1 ? " corner)" : " corners)"));
     if (a.viaCount === 0 && finite(bias.viaScale) && bias.viaScale > 1.05 && ev.vias) out.push("Avoids vias (you use " + ev.viaRate + " per route)");
     if (a.kind === "fewer-vias") out.push("No layer change");
     if (a.kind === "layer") out.push("Moves to " + (a.layers.find(l => !q.bestLayers?.includes(l)) || a.layers[0]));
     if (a.modify?.length) out.push("Pushes " + a.modify.length + " track" + (a.modify.length === 1 ? "" : "s") + " aside (proposal)");
     if (a.tuned) out.push("Meanders added for the length target");
     if (a.lengthTarget) out.push("Length " + fmt(a.lengthTarget.total) + " mm in " + fmt(a.lengthTarget.min) + "–" + fmt(a.lengthTarget.max) + " mm" + (a.lengthTarget.label ? " (" + a.lengthTarget.label + ")" : ""));
-    if (bias.exitAxis && ev.exit) out.push("Leaves the pad along its long side (learned from " + ev.exit + " routes)");
-    if (bias.fanOut && a.viaCount && ev.fan) out.push("Fans out away from the part (learned from " + ev.fan + " vias)");
+    if (bias.exitAxis && ev.exit) out.push("Leaves the pad along its long side (learned from " + ev.exit + (ev.exit === 1 ? " route)" : " routes)"));
+    if (bias.fanOut && a.viaCount && ev.fan) out.push("Fans out away from the part (learned from " + ev.fan + (ev.fan === 1 ? " via)" : " vias)"));
     if (q.pair) out.push("Coupled pair, gap " + fmt(q.pair.gap) + " mm");
     return out;
   }
