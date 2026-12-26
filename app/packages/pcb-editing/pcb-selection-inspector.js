@@ -342,12 +342,14 @@ globalThis.WafflePCBSelectionInspector = (() => {
     }
 
     // ---------- snap popover (status bar)
+    let showSnap = null; // while it is open: shows the settings as they are now
     function snapPopover(anchor) {
       const K = globalThis.WaffleUIKit;
       if (!K) { WaffleLazy.need("WaffleUIKit").then(() => snapPopover(anchor), e => ctx.info(e.message)); return; }
       const old = document.querySelector(".pcb-edit-snap-pop");
       old?.dispatchEvent(new Event("dismiss-snap"));
-      const check = (key, label, meta) => K.checkbox(label, {checked: snapPrefs[key], meta, onChange: on => { changeSnap(key, on); if (key === "grid") ctx.setGridSnap?.(on); }});
+      const boxes = {};
+      const check = (key, label, meta) => boxes[key] = K.checkbox(label, {checked: snapPrefs[key], meta, onChange: on => changeSnap(key, on)});
       const Keys = globalThis.WaffleKeymap, key = Keys?.hintKey("snap-object", "pcb");
       const hint = key ? WaffleShortcut.render(key, {variant: "inline-keycap"}) : null;
       hint?.setAttribute("aria-hidden", "true");
@@ -355,17 +357,24 @@ globalThis.WafflePCBSelectionInspector = (() => {
       globalThis.WaffleNavCommon?.shortcutTitle(objects.querySelector("input"), "Snap to objects", key);
       const distance = K.field({type: "number", unit: "px", value: snapPrefs.radius, label: "Snap distance in pixels"}), n = distance.querySelector("input");
       n.min = "2"; n.max = "40";
-      n.onchange = () => {changeSnap("radius", n.value); n.value = String(snapPrefs.radius);};
+      let shown = n.value;
+      n.onchange = () => {changeSnap("radius", n.value); n.value = shown = String(snapPrefs.radius);};
       const listeners = new AbortController(), surface = globalThis.WaffleSurfaceMotion, back = globalThis.WaffleShell.opener(anchor);
       const pop = K.popover({title: "Snap options", onClose: () => { close(); back?.focus?.(); }, body: [check("grid", "Snap to grid"), objects,
         K.section("Object hotspots", {quiet: true}, ...[["pads", "Pad centres"], ["vias", "Via centres"], ["tracks", "Track vertices"], ["outline", "Board outline vertices"]].map(([k, label]) => check(k, label))),
         K.propRow("Distance", distance)]});
+      const show = showSnap = () => {
+        for (const [key, box] of Object.entries(boxes)) box.querySelector("input").checked = snapPrefs[key];
+        const typed = n.value !== shown; shown = String(snapPrefs.radius);
+        if (!typed) n.value = shown;
+      };
       pop.classList.add("pcb-edit-snap-pop");
       pop.dataset.anchor = "bottom";
       document.body.append(pop);
       const b = anchor?.getBoundingClientRect?.(); if (b) { pop.style.left = Math.max(4, b.left) + "px"; pop.style.bottom = (innerHeight - b.top + 6) + "px"; globalThis.WaffleWorkbench?.fitMenu?.(pop); }
       function close(instant = false) {
         listeners.abort();
+        if (showSnap === show) showSnap = null;
         if (surface) surface.popover(pop, false, {instant, done:() => pop.remove()});
         else pop.remove();
       }
@@ -376,7 +385,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       pop.querySelector("input")?.focus();
       surface?.popover(pop, true, {instant:!!old});
     }
-    return {inspectItem, inspectMulti, findSimilarDialog, snapPopover};
+    return {inspectItem, inspectMulti, findSimilarDialog, snapPopover, snapChanged: () => showSnap?.()};
   }
   return {install};
 })();
