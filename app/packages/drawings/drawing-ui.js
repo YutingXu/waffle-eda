@@ -927,8 +927,8 @@ globalThis.WaffleDrawingUI = (() => {
       shell();
     });
     document.addEventListener("pointermove", e => {
-      const d = state.tool && liveDoc(), c = d && e.target === H.canvas() && e.target;
-      if (!c) return;
+      const d = state.tool && liveDoc(), c = d && H.canvas();
+      if (!c || e.target !== c) return;
       const r = c.getBoundingClientRect();
       hover(sheetAt(H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]), d), e); H.redraw();
     }, true);
