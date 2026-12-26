@@ -740,14 +740,16 @@ async function viewportGeometry(scope) {
   });
 }
 
-// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py).
-const MINIMUM_WINDOW = {width:770, height:500};
+// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py), and one between it
+// and the 1024 px that the walks use: a layout made for the smallest window must also hold just above it.
+const MINIMUM_WINDOW = {width:770, height:500}, SMALL_WINDOWS = [MINIMUM_WINDOW, {width:850, height:600}];
 
 // Whether a surface can be used in the room it has:
 // - every control lies inside each box that clips it, or inside one that scrolls to it, and inside the window;
 // - a column never presses a child below the child's own content, unless the child scrolls;
 // - a pane that scrolls shows at least two rows of its content, and does not scroll sideways by a sliver;
-// - a row's icon, texts and badges lie beside each other, and no text is stacked word by word in a strip.
+// - a row's icon, texts and badges lie beside each other, and no text is stacked word by word in a strip;
+// - the label of a button, segment, tab, chip or badge stays inside its own box.
 function measureFit(root) {
   const CONTROL = "button,input,select,textarea,a[href],summary,[role=button],[role=tab],[role=switch],[role=combobox]";
   const HIDDEN = ".visually-hidden,.sr-only,[inert]", result = [];
@@ -817,6 +819,11 @@ function measureFit(root) {
     if (!/[\p{L}\p{N}]/u.test(run.data) || node.closest("svg,option,textarea") || !shown(node)) continue;
     const rects = textRects(run), width = Math.max(...rects.map(rect => rect.right)) - Math.min(...rects.map(rect => rect.left));
     if (rects.length > 3 && width < 72) add("text stacked in a strip", node, rects.length - 3, {width, tolerance:0});
+    // A part that cuts its own text (an ellipsis) keeps it inside: that text is measured by measureCutText.
+    const control = node.closest("button,.ui-segment,[role=tab],.ui-chip,.ui-badge"), box = control?.getBoundingClientRect();
+    let own = node;
+    while (control && own !== control && style(own).overflowX === "visible") own = own.parentElement;
+    if (control && style(own).overflowX === "visible") add("label runs out of its control", control, Math.max(0, ...rects.flatMap(rect => [box.left - rect.left, rect.right - box.right])));
   }
   return result;
 }
@@ -830,11 +837,11 @@ async function fit(page, session, scope) {
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
-// Both walks measure every surface in the smallest window as well, after opening it in their own, so a surface that
+// Both walks measure every surface in the small windows as well, after opening it in their own, so a surface that
 // keeps the size or the place it had there fails too. A popover or menu belongs to the control it opened from and is
 // measured where it opened: open it in the smallest window (inMinimumWindow) to have it measured there.
 async function fitMinimum(page, session, scope) {
-  const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW;
+  const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW, result = [];
   // A dialog or tool (not a panel's content, which its dock scrolls) also lies inside the window itself.
   const own = await scope.evaluate(node => node.hasAttribute("data-geometry-surface"));
   const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope)].map(metric => ({...metric, smallest:true}));
@@ -842,9 +849,12 @@ async function fitMinimum(page, session, scope) {
   if (size.width === width && size.height === height ||
     await scope.evaluate(node => !!node.closest(".ui-popover,.work-menu,.clip-picker,[popover]"))) return measure();
   try {
-    await page.setViewportSize(MINIMUM_WINDOW);
-    await settle(page);
-    return await scope.isVisible() ? await measure() : [];
+    for (const small of SMALL_WINDOWS) {
+      await page.setViewportSize(small);
+      await settle(page);
+      if (await scope.isVisible()) result.push(...(await measure()).map(metric => ({...metric, window:small.width})));
+    }
+    return result;
   } finally {
     await page.setViewportSize(size);
     await settle(page);

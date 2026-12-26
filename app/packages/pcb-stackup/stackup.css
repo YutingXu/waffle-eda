@@ -47,7 +47,8 @@
 .stk-sep {width:1px;height:20px;align-self:center;background:var(--line);margin:0 var(--s-2)}
 .stk-imp {display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--s-12);align-items:start;min-height:100%}
 .stk-imp:has(> .stk-imp-side[hidden]) {grid-template-columns:minmax(0,1fr)}
-.stk-imp-side {align-self:stretch;contain:size;overflow:auto}
+/* The box takes the 8 px its list overhangs by, so the list fits inside it. */
+.stk-imp-side {align-self:stretch;contain:size;overflow:auto;margin-inline:calc(-1 * var(--s-8));padding-inline:var(--s-8)}
 .stk-imp-main {min-width:0}
 .stk-imp-wide {grid-column:1 / -1;min-width:0}
 .stk-imp-wide:empty {display:none}

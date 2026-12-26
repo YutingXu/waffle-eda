@@ -41,6 +41,11 @@
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
 
+/* Below the tool's own 840 px, the table keeps the width of its columns and the detail gives way. */
+@container ui-tool (min-width: 755px) and (max-width: 837px) {
+  .si-workspace {grid-template-columns:512px minmax(0,1fr)}
+}
+
 @container ui-tool (max-width: 754px) {
   .si-workspace {display:flex;flex-direction:column;overflow-y:auto}
   .si-main {flex:1 0 220px;min-height:220px}
