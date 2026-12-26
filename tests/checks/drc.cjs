@@ -150,6 +150,26 @@ close(of(out,"clearance")[0].actual,.05);
 assert.equal(of(run([pad("o","A",0,0,2,1,"oval"),track("t","B",[[1.25,-2],[1.25,2]],.2)]),"clearance").length,1,"capsule end cap");
 assert.equal(of(run([pad("o","A",0,0,2,1,"oval"),track("t","B",[[1.4,-2],[1.4,2]],.2)]),"clearance").length,0);
 
+// An arc track is measured along its arc, not along the chords it is held as (up to 1 um from it): a gap at the limit
+// passes on both sides of the arc, one 0.5 um short of it is found on both, and so is a pair's gap between two arcs.
+{
+  const arcTrack=(id,net,r,width=.2)=>{const arc={kind:"arc",c:[20,20],r,start:0,end:90,ccw:true};return {...track(id,net,Waffle.arcProjection(arc),width),arc};};
+  const at=(net,r,angle)=>{const [x,y]=Waffle.arcPoint({c:[20,20],r},angle);return via("v",net,x,y);};
+  const only=withRules(c=>{for(const r of c.list)r.enabled=r.type==="clearance";});
+  for(const r of [1,4,30])for(const side of [-1,1])for(let k=0;k<12;k++){
+    const found=gap=>of(run([arcTrack("a","A",r),at("B",r+side*(.1+gap+.3),41+k*.37)],only),"clearance");
+    assert.equal(found(.2).length,0,"a via at the limit beside an arc of radius "+r);
+    const [short,...more]=found(.1995);
+    assert.ok(short&&!more.length,"a via 0.5 um too close to an arc of radius "+r);assert.ok(Math.abs(short.actual-.1995)<=.001);
+  }
+  for(const [gap,count] of [[.2,0],[.1995,1]])
+    assert.equal(of(run([arcTrack("a","A",3),arcTrack("b","B",3.2+gap)],only),"clearance").length,count,"two arcs "+gap+" mm apart");
+  const paired=withRules(c=>{c.diffPairs=[{name:"D",positive:"A",negative:"B"}];for(const r of c.list)r.enabled=r.type==="diffPairsRouting";
+    Object.assign(c.list.find(r=>r.type==="diffPairsRouting"),{gapMin:.2,gapPreferred:.2,maxUncoupled:null});});
+  for(const [gap,count] of [[.2,0],[.1995,1]])
+    assert.equal(of(run([arcTrack("a","A",3),arcTrack("b","B",3.2+gap)],paired),"diffPairsRouting").length,count,"a pair of arcs "+gap+" mm apart");
+}
+
 // Short-circuit and un-routed nets reuse the connectivity graph.
 out=run([track("s1","A",[[0,0],[2,0]]),track("s2","B",[[1,-1],[1,1]]),pad("p1","C",10,0),pad("p2","C",14,0)]);
 assert.equal(of(out,"short").length,1);assert.match(of(out,"short")[0].detail,/A, B/);

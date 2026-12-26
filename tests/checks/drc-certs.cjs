@@ -126,6 +126,22 @@ const swept = store => {for (const _ of store.sweep()); assert.equal(store.memor
 }
 
 {
+  // An arc is held as chords up to 1 um from it. A pair that close to its gap is decided along the arc, and again when
+  // a rule edit gives it another gap: a gap passed at one limit fails at the next one 0.5 um up, on both sides of the arc.
+  const doc = Waffle.sheet("pcb", "Arcs"), rules = R.defaults(), arc = {kind: "arc", c: [20, 20], r: 5, start: 0, end: 90, ccw: true};
+  doc.items = [{id: "arc", kind: "track", layer: "Top", width: .2, net: "a", arc, points: Waffle.arcProjection(arc)}];
+  for (let k = 0; k < 8; k++) for (const side of [-1, 1]) {
+    const [x, y] = Waffle.arcPoint({c: arc.c, r: arc.r + side * .6}, 5.3 + k * 10.7);
+    doc.items.push({id: "v" + k + side, kind: "via", net: "b" + k + side, x, y, diameter: .6, drill: .3, layer: "Multi"});
+  }
+  const set = R.migrate(rules), gap = v => {set.list.find(r => r.type === "clearance").gap = v; return clone(set);};
+  const store = C.create(doc, new Map(), gap(.2)), count = (v, what) => {assert.ok(!store.setRules(gap(v)).rebuild); return same(store, doc, new Map(), gap(v), what);};
+  assert.equal(same(store, doc, new Map(), gap(.2), "arcs at the limit"), 0);
+  assert.deepEqual([.2005, .2, .21, .1995, .2005].map(v => count(v, "arcs at " + v)), [16, 0, 16, 0, 16]);
+  console.log("ok - a gap beside an arc is decided along the arc, at each limit a rule edit sets");
+}
+
+{
   // A footprint's copper of no net takes the net of the part's pad it touches, in the store as in the batch DRC.
   const doc = Waffle.sheet("pcb", "Footprint copper"), rules = R.defaults(), pads = [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 5, y: 0, w: 2, h: 2, shape: "rect", layer: "Top"}];
   const defs = new Map([["F", {id: "F", footprint: {pads, shapes: [{kind: "track", layer: "Top", width: .2, points: [[0, 0], [0, -1.25], [6, -1.25]]},

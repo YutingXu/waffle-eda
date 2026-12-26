@@ -1632,8 +1632,43 @@ globalThis.WaffleRules = (() => {
     const parts=fillPieces(shape.core);
     return parts?.length?compound(clean,parts.map(core=>feature(clean,core,shape.radius))):null;
   }
-  // Gap between features, either of which may be a compound of convex pieces.
+  // An arc track is held as chords no farther than CHORD from its arc. Each chord keeps the arc ({c, r}).
+  const CHORD=.001;
+  function arcChord(base,core,radius,arc){
+    const f=feature(base,core,radius),m=mid(core[0],core[1]),bulge=arc.r-dist(arc.c,m),[x0,y0,x1,y1]=f.box;
+    return Object.assign(f,{arc,box:[x0-bulge,y0-bulge,x1+bulge,y1+bulge]});
+  }
+  // The gap between two features (no compounds) along their arcs, where they have one.
+  function arcGap(a,b){
+    const sides=f=>Array.from({length:sideCount(f)},(_,k)=>({p:sideA(f,k),q:sideB(f,k),arc:f.arc}));
+    // The point of e's circle towards (sign -1: away from) x, if it is on e's part of the circle.
+    const onArc=(e,x,sign=1)=>{
+      const {c,r}=e.arc,l=dist(c,x);if(!l)return null;
+      const at=[c[0]+sign*r*(x[0]-c[0])/l,c[1]+sign*r*(x[1]-c[1])/l],m=mid(e.p,e.q),mx=m[0]-c[0],my=m[1]-c[1];
+      return (at[0]-c[0])*mx+(at[1]-c[1])*my>=mx*mx+my*my?at:null;
+    };
+    const nearest=(e,x)=>e.arc?onArc(e,x)||(dist(x,e.p)<=dist(x,e.q)?e.p:e.q):project(x,e.p,e.q);
+    // Where e can be closest to f: its ends, and on an arc the points in line with the other centre or square to the other side.
+    const candidates=(e,f)=>[e.p,e.q,...!e.arc?[]:f.arc?[onArc(e,f.arc.c),onArc(e,f.arc.c,-1)]:[onArc(e,project(e.arc.c,f.p,f.q))]].filter(Boolean);
+    let d=Infinity;
+    for(const e of sides(a))for(const f of sides(b)){
+      for(const x of candidates(e,f))d=Math.min(d,dist(x,nearest(f,x)));
+      for(const x of candidates(f,e))d=Math.min(d,dist(x,nearest(e,x)));
+    }
+    return Math.max(0,d-a.radius-b.radius);
+  }
+  // Gap between features, either of which may be a compound of convex pieces. An arc's chords decide where the gap is;
+  // when their distance is too close to the limit for them to tell which side it is on, the arc gives the distance.
+  const nearLimit=(d,limit,arcs)=>arcs>0&&d>0&&Math.abs(d-limit)<=arcs*CHORD;
+  const arcsIn=(a,b)=>(a.arc?1:0)+(b.arc?1:0);
   function pieceGap(a,b,limit){
+    const g=chordGap(a,b,limit),arcs=arcsIn(a,b);
+    if(!nearLimit(g.d,limit,arcs)||boreGap(a,b)||boreGap(b,a))return g;
+    let d=Infinity;
+    for(const p of a.pieces||[a])for(const q of b.pieces||[b])d=Math.min(d,arcGap(p,q));
+    return {...g,d};
+  }
+  function chordGap(a,b,limit){
     if(!a.pieces&&!b.pieces)return gap(a,b);
     for(const [ink,other] of [[a,b],[b,a]]){
       if(!ink.regions)continue;
@@ -1887,11 +1922,12 @@ globalThis.WaffleRules = (() => {
       const base={...subject,obj,label};
       if((physical||options.padSlots)&&i.kind==="pad"&&Number.isSafeInteger(slot))base.padIndex=slot;
       if(i.kind==="track"){
-        const points=WaffleGeometryCurves.pathPoints(i,.001),pts=parent?points.map(p=>A.world(p,parent)):points;
-        if(!copperOnly&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,width:i.width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
+        const points=WaffleGeometryCurves.pathPoints(i,CHORD),pts=parent?points.map(p=>A.world(p,parent)):points;
+        const curve=!i.fill&&i.arc?A.pathArc(i):null,arc=curve&&{c:parent?A.world(curve.c,parent):curve.c,r:curve.r};
+        if(!copperOnly&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,...(arc&&{arc}),width:i.width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
         if(!net)geo.unassigned++;
         if(!(i.width>0)||pts.length<2){geo.excluded++;return;}
-        for(let n=1;n<pts.length;n++)geo.copper.push(feature(base,[pts[n-1],pts[n]],i.width/2));
+        for(let n=1;n<pts.length;n++)geo.copper.push(arc?arcChord(base,[pts[n-1],pts[n]],i.width/2,arc):feature(base,[pts[n-1],pts[n]],i.width/2));
         if(i.closed&&!A.same(pts[0],pts.at(-1)))geo.copper.push(feature(base,[pts.at(-1),pts[0]],i.width/2));
         return;
       }
@@ -3001,7 +3037,7 @@ globalThis.WaffleRules = (() => {
       const list=byNet.get(t.net)||byNet.set(t.net,[]).get(t.net),cut=globalThis.WaffleRigidFlex?.piecesAlong;
       for(let n=1;n<t.points.length;n++){const a=t.points[n-1],b=t.points[n],pieces=cut?cut(board,[a,b]):null;
         if(pieces)for(const q of pieces)list.push({t,a:q.a,b:q.b,w:t.width,layer:t.item.layer||"Top",stack:q.stack});
-        else list.push({t,a,b,w:t.width,layer:t.item.layer||"Top",stack:null});}}
+        else list.push({t,a,b,w:t.width,layer:t.item.layer||"Top",stack:null,arc:t.arc});}}
     for(const p of R.pairs.values()){
       if(netSet&&!netSet.has(p.positive)&&!netSet.has(p.negative))continue;
       const P=byNet.get(p.positive)||[],N=byNet.get(p.negative)||[];if(!P.length&&!N.length)continue;
@@ -3030,7 +3066,7 @@ globalThis.WaffleRules = (() => {
             m=ruleAt(a.layer,a.stack);
             if(m&&boundedSegment(a)){
               const reach=Math.max(0,m.c.gapMin,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0);
-              const pad=a.w/2+reach+EPS;
+              const pad=a.w/2+reach+2*CHORD;
               loX=Math.min(a.a[0],a.b[0])-pad;loY=Math.min(a.a[1],a.b[1])-pad;
               hiX=Math.max(a.a[0],a.b[0])+pad;hiY=Math.max(a.a[1],a.b[1])+pad;
             }
@@ -3041,7 +3077,8 @@ globalThis.WaffleRules = (() => {
             (b.a[1]<loY-r&&b.b[1]<loY-r)||(b.a[1]>hiY+r&&b.b[1]>hiY+r);
           // The legacy zero branch can report a crossing for disjoint nearly collinear segments.
           if(outside&&boundedSegment(b)&&!strictCrossing(a.a,a.b,b.a,b.b))continue;
-          const c=closestSegments(a.a,a.b,b.a,b.b),g=Math.max(0,c.d-a.w/2-b.w/2);
+          const c=closestSegments(a.a,a.b,b.a,b.b),chords=Math.max(0,c.d-a.w/2-b.w/2);
+          const piece=s=>({core:[s.a,s.b],radius:s.w/2,arc:s.arc}),g=nearLimit(chords,m.c.gapMin,arcsIn(a,b))?arcGap(piece(a),piece(b)):chords;
           if(g+EPS<m.c.gapMin){const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
             if(!prev||g<prev.actual)gaps.set(key,{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+(m.pf?zText(m.pf,{w:a.w,s:g}):""),what:"Pair gap",actual:g,required:m.c.gapMin,limit:"min",at:mid(c.pa,c.pb)});}
           // Impedance profile: coupled (parallel, near) segments wider apart than the profile allows.
@@ -3556,7 +3593,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcsIn,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
