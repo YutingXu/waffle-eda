@@ -202,7 +202,7 @@ for(const side of [1,2]){
 
 // Altium's board-owned DRC selections do not control the rule book or router.
 {
-  for(const name of ["nav-common","drc-view"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  for(const name of ["nav-common","drc-view","constraints"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   const p=A.project("Checks"),b=A.sheet("pcb","Source checks"),native=A.sheet("pcb","Native checks");p.documents=[b,native];
   const base="MINLIMIT=0.40mm|MAXLIMIT=0.50mm";
   b.sourceRules=[src("Width","Width",base,"All","All",2),
@@ -218,8 +218,8 @@ for(const side of [1,2]){
   assert.deepEqual(adopted.report.map(r=>[r.enabled,r.checks]),[
     [true,{kindId:2,batch:true,online:false}],[false,{kindId:2,batch:true,online:false}],[true,{kindId:0,batch:false,online:true}]]);
   // The board's own selection, and the checks its source has no rule for.
-  const byRule=["annularRing","diffPairsRouting","holeSize","holeToHole","silkToMask","silkToSilk","viaStyle"];
-  assert.deepEqual(b.ruleCheckSelection,{batch:[...byRule,"clearance"].sort(),online:[...byRule,"width"]});
+  const byRule=["annularRing","diffPairsRouting","holeSize","holeToHole","silkToMask","silkToSilk","viaStyle"].map(t=>t+"Defaults");
+  assert.deepEqual(b.ruleCheckSelection,{batch:[...byRule,"clearance"].sort(),online:[...byRule,"width"].sort()});
   require("../support/drc-geometry.cjs");
   const check=(p,b,native)=>{
     const first=batch(p,b),byType=r=>[...new Set(r.violations.map(v=>v.type))].sort();
@@ -319,14 +319,47 @@ for(const side of [1,2]){
   const types=({p,b},options={})=>[...new Set(WaffleDRC.batch(b,new Map(),R.stored(b,p),{project:p,...options}).violations.map(v=>v.type))].filter(t=>t!=="unrouted").sort();
   const plain=board();
   assert.equal(plain.r.converted,1);
-  assert.deepEqual(plain.b.ruleCheckSelection.batch,["annularRing","diffPairsRouting","holeToHole","silkToMask","silkToSilk","viaStyle","width"]);
+  assert.deepEqual(plain.b.ruleCheckSelection.batch,["annularRing","diffPairsRouting","holeToHole","silkToMask","silkToSilk","viaStyle","width"].map(t=>t+"Defaults"));
   assert.deepEqual(plain.b.ruleCheckSelection.online,plain.b.ruleCheckSelection.batch);
   assert.deepEqual(types(plain),[]);assert.deepEqual(types(plain,{checkMode:"all"}),["annularRing","width"]);
   assert.match(plain.r.unchecked,/^Not checked.*Width \(“Odd width” was not converted\).*Minimum Annular Ring \(no such source rule\).*Checked at Waffle's default: Clearance[^,]* \(“Odd gap” was not converted\)\.$/);
   const changed=board(p=>WaffleProjectRules.edit(p,book=>{book.list.find(r=>r.type==="annularRing").min=.08;}));
-  assert.ok(!changed.b.ruleCheckSelection.batch.includes("annularRing"));assert.deepEqual(types(changed),["annularRing"]);
+  assert.ok(!changed.b.ruleCheckSelection.batch.includes("annularRingDefaults"));assert.deepEqual(types(changed),["annularRing"]);
   const none=board((p,b)=>{b.sourceRules.shift();});
   assert.deepEqual([none.r.converted,none.r.unchecked,none.b.ruleCheckSelection],[0,undefined,undefined],"no rule taken, no default switched off");
+
+  // The kind stays off only while Waffle's unchanged default is its one rule on the board. A rule that comes by any route
+  // is checked, with no change of the selection; a check the user has switched off stays off.
+  const P=WaffleProjectRules,C=WaffleConstraints,width=set=>set.list.find(r=>r.type==="width");
+  const note=({p,b})=>WaffleDRC.batch(b,new Map(),R.stored(b,p),{project:p}).notes.find(n=>/^Not checked/.test(n))||"";
+  const online=({p,b})=>WaffleDRCOnline.create().update(b,new Map(),R.stored(b,p),{project:p}).violations.some(v=>v.type==="width");
+  const edit=(x,change)=>{const set=R.migrate(R.stored(x.b,x.p));change(set);R.store(x.b,x.p,set);};
+  const own=(more={})=>R.make("width","Own",{min:.2,preferred:.2,max:null,...more});
+  const routes={
+    added:x=>edit(x,set=>R.placeRule(set.list,own(),1)),
+    "added with the default's values":x=>edit(x,set=>R.placeRule(set.list,R.make("width","Own"),1)),
+    duplicated:x=>edit(x,set=>R.placeRule(set.list,{...A.clone(width(set)),id:A.id(),name:"Width_1"},1)),
+    changed:x=>edit(x,set=>{width(set).min=.2;}),
+    enabled:x=>{edit(x,set=>R.placeRule(set.list,own({enabled:false}),1));assert.ok(!online(x),"a disabled rule");
+      edit(x,set=>{set.list.find(r=>r.name==="Own").enabled=true;});},
+    "in a rule set switched on":x=>{edit(x,set=>{set.ruleSets=[{name:"Fine",enabled:false}];R.placeRule(set.list,own({set:"Fine"}),1);});assert.ok(!online(x),"a rule set that is off");
+      edit(x,set=>{set.ruleSets.find(s=>s.name==="Fine").enabled=true;});},
+    "a net's constraint":x=>edit(x,set=>C.setCell(set,"nets",{name:"A"},"widthMin",.2)),
+    "in the rule book":x=>P.edit(x.p,book=>{book.list.push({...own(),priority:1});}),
+    "with a merged rule book":x=>{const other=A.clone(x.p);P.edit(other,book=>{book.list.push({...own(),priority:1});});x.p.rules=other.rules;},
+  };
+  for(const [route,run] of Object.entries(routes)){
+    const x=board(),selection=JSON.stringify(x.b.ruleCheckSelection);
+    assert.ok(!online(x),route);assert.match(note(x),/default rules for them: Width, /,route);
+    run(x);A.validate(x.p);
+    assert.deepEqual(types(x),["width"],route);assert.ok(online(x),route);assert.doesNotMatch(note(x),/Width/,route);
+    assert.equal(JSON.stringify(x.b.ruleCheckSelection),selection,route);
+    for(const mode of ["batch","online"])x.b.ruleCheckSelection[mode].push("width");
+    assert.ok(!online(x)&&!types(x).length,route+", switched off by the user");
+  }
+  // The default as the project file gives it back is still the default.
+  const saved=require("../support/native-cad.cjs").nativeRoundTrip(plain.p),again={p:saved,b:saved.documents[0]};
+  assert.deepEqual(again.b.ruleCheckSelection,plain.b.ruleCheckSelection);assert.deepEqual(types(again),[]);assert.ok(!online(again));
 }
 
 // Settings that change what a record's numbers mean are read, or named in the report.

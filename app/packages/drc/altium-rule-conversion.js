@@ -7,10 +7,10 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 //   fromAltium(line, board?)                  -> {rule} or {rule: null, reason}
 //   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
 //   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types, defaults}
-//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off; defaultsNote(defaults) -> what the user is told
+//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off while the board has no rule of its own for them; defaultsNote(defaults) -> what the user is told
 //   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
-  const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, migrate} = globalThis.WaffleRules;
+  const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, stockRule, WHILE_DEFAULT} = globalThis.WaffleRules;
 
   // ---------------------------------------------------------------- Altium source records
   function altiumLength(text,signed,upper=MAX_LENGTH){
@@ -414,10 +414,9 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   // The kinds of a set that only Waffle's unchanged default rules hold after its source rules are in: {type, record?}, with the
   // name of the enabled source rule that was not converted. Limits the board was not made to are not its rules.
   function defaultsLeft(set,rows,types){
-    const canonical=({id,...rule})=>JSON.stringify(Object.keys(rule).sort().map(k=>[k,rule[k]])),stock=new Set(migrate(null).list.map(canonical));
     return ["clearance",...BY_RULE].flatMap(type=>{
       const rules=set.list.filter(r=>r.type===type&&r.enabled);
-      if(types.has(type)||!rules.length||!rules.every(r=>stock.has(canonical(r))))return [];
+      if(types.has(type)||!rules.length||!rules.every(stockRule))return [];
       const kind=TYPES[type].altium.toLowerCase(),record=rows.filter(r=>r.enabled&&r.kind.toLowerCase()===kind).sort((a,b)=>a.priority-b.priority)[0];
       return [{type,...(record&&{record:record.name})}];
     });
@@ -425,13 +424,13 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   function withoutDefaults(selection,defaults){
     const off=defaults.map(d=>d.type).filter(t=>BY_RULE.includes(t));
     if(!off.length)return selection;
-    const add=(list,types)=>[...new Set([...(list||[]),...types])].sort();
-    return {batch:add(selection?.batch,off),online:add(selection?.online,off)};
+    const add=(list=[])=>[...new Set([...list,...off.filter(t=>!list.includes(t)).map(t=>t+WHILE_DEFAULT)])].sort();
+    return {batch:add(selection?.batch),online:add(selection?.online)};
   }
   function defaultsNote(defaults){
     const say=d=>TYPES[d.type].title+" ("+(d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
     const off=defaults.filter(d=>BY_RULE.includes(d.type)),kept=defaults.filter(d=>!BY_RULE.includes(d.type));
-    return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". Design › Rules › Check Selection turns these checks on.",
+    return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". A rule of the kind, or Design › Rules › Check Selection, turns the check on.",
       kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+"."].filter(Boolean).join(" ");
   }
   function replaceWithSource(set,sources,board,adopted){

@@ -7,7 +7,7 @@ globalThis.WaffleRulesEditor = (() => {
   const A=globalThis.Waffle;
   const {kit:{compile,extract,EPS},types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,clearanceKey:clearKey,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit},
-    validate,migrate,fromFile,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,scopeQuery,layerLabel,
+    validate,migrate,fromFile,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,checkOff,offByDefault,WHILE_DEFAULT,scopeQuery,layerLabel,
     constraintLabel,sentence,
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
@@ -80,8 +80,12 @@ globalThis.WaffleRulesEditor = (() => {
       return batch.length||online.length?{batch,online}:null;
     };
     let checkSel=readCheckSel(doc.ruleCheckSelection),checkSelBase=JSON.stringify(normalizeCheckSel(checkSel));
-    const isBatchExcluded=t=>checkSel.batch.has(t);
-    const isOnlineExcluded=t=>!BATCH_ONLY.has(t)&&checkSel.online.has(t);
+    const rulesInEffect=()=>({...working,list:working.list.filter(r=>extras.get(r.id)?.severity!=="off")});
+    const isBatchExcluded=t=>checkOff([...checkSel.batch],t,rulesInEffect);
+    const isOnlineExcluded=t=>!BATCH_ONLY.has(t)&&checkOff([...checkSel.online],t,rulesInEffect);
+    const selectCheck=(mode,t,on)=>{if(on){checkSel[mode].delete(t);checkSel[mode].delete(t+WHILE_DEFAULT);}else checkSel[mode].add(t);};
+    const defaultReason=t=>["batch","online"].some(mode=>offByDefault([...checkSel[mode]],t,rulesInEffect))?
+      "The board has only Waffle's default rule for this check. Changing it or adding a rule turns the check on.":"";
     const excludedCheckCount=()=>{let n=0;for(const t of ALL_CHECK_TYPES)if(isBatchExcluded(t)||isOnlineExcluded(t))n++;return n;};
     const fieldDrafts=new Map(),scopeControllers=[];
     const disposeScopes=()=>{while(scopeControllers.length){try{scopeControllers.pop()?.dispose?.();}catch{}}};
@@ -395,6 +399,7 @@ globalThis.WaffleRulesEditor = (() => {
           }
         }else{
           nameCell.append(button(title,()=>select({kind:"type",type}),"rules-link"));
+          const reason=defaultReason(type);if(reason)nameCell.append(el("div",reason,"rules-check-note"));
         }
         const activeCell=el("td",builtin?"Built-in":String(rulesOf(type).filter(r=>ruleActive(working,r)&&extras.get(r.id)?.severity!=="off").length),"rules-col-center rules-priority-col");
         const onlineCell=el("td",null,"rules-col-center");
@@ -406,15 +411,15 @@ globalThis.WaffleRulesEditor = (() => {
           box.append(cb,el("span","Batch only"));
           onlineCell.append(box);
         }else{
-          const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.checked=!checkSel.online.has(type);
+          const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.checked=!isOnlineExcluded(type);
           cb.setAttribute("aria-label",title+" Online DRC");
-          cb.onchange=()=>{if(cb.checked)checkSel.online.delete(type);else checkSel.online.add(type);tr.classList.toggle("is-muted",rowMuted());paintTree();};
+          cb.onchange=()=>{selectCheck("online",type,cb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
           onlineCell.append(cb);
         }
         const batchCell=el("td",null,"rules-col-center");
-        const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";bcb.checked=!checkSel.batch.has(type);
+        const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";bcb.checked=!isBatchExcluded(type);
         bcb.setAttribute("aria-label",title+" Batch DRC");
-        bcb.onchange=()=>{if(bcb.checked)checkSel.batch.delete(type);else checkSel.batch.add(type);tr.classList.toggle("is-muted",rowMuted());paintTree();};
+        bcb.onchange=()=>{selectCheck("batch",type,bcb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
         batchCell.append(bcb);
         tr.append(nameCell,activeCell,onlineCell,batchCell);
         tbody.append(tr);
@@ -446,18 +451,19 @@ globalThis.WaffleRulesEditor = (() => {
           onlineRow.title="Only checked during batch Design Rule Check.";
           onlineRow.append(onlineCb,el("span","Online DRC (batch only)"));
         }else{
-          onlineCb.checked=!checkSel.online.has(type);
+          onlineCb.checked=!isOnlineExcluded(type);
           onlineCb.setAttribute("aria-label",t.title+" Online DRC");
-          onlineCb.onchange=()=>{if(onlineCb.checked)checkSel.online.delete(type);else checkSel.online.add(type);paintTree();};
+          onlineCb.onchange=()=>{selectCheck("online",type,onlineCb.checked);paintTree();};
           onlineRow.append(onlineCb,el("span","Online DRC"));
         }
         const batchRow=el("label",null,"ui-checkbox-row"),batchCb=el("input",null,"ui-checkbox");
-        batchCb.type="checkbox";batchCb.checked=!checkSel.batch.has(type);
+        batchCb.type="checkbox";batchCb.checked=!isBatchExcluded(type);
         batchCb.setAttribute("aria-label",t.title+" Batch DRC");
-        batchCb.onchange=()=>{if(batchCb.checked)checkSel.batch.delete(type);else checkSel.batch.add(type);paintTree();};
+        batchCb.onchange=()=>{selectCheck("batch",type,batchCb.checked);paintTree();};
         batchRow.append(batchCb,el("span","Batch DRC"));
         modes.append(onlineRow,batchRow);
         pane.append(modes);
+        const reason=defaultReason(type);if(reason)pane.append(el("p",reason,"rules-help"));
       }
       pane.append(tools);
       pane.append(rs.length?ruleTable(rs,{order:true}):el("p","No "+t.title+" rules. Nothing is checked for this rule type.","rules-help"));
@@ -489,10 +495,10 @@ globalThis.WaffleRulesEditor = (() => {
         const dot=el("span",null,"ui-dot");dot.setAttribute("aria-hidden","true");
         const msg=onlineOff&&batchOff?"Online and Batch DRC are off for "+t.title+" on this board."
           :onlineOff?"Online DRC is off for "+t.title+" on this board."
-          :"Batch DRC is off for "+t.title+" on this board.";
+          :"Batch DRC is off for "+t.title+" on this board.",reason=defaultReason(r.type);
         const actions=el("div",null,"ui-notice-actions"),jump=button("Check selection",()=>select({kind:"checks"}));
         jump.dataset.variant="quiet";jump.dataset.size="sm";actions.append(jump);
-        notice.append(dot,el("div",msg,"ui-notice-text"),actions);
+        notice.append(dot,el("div",msg+(reason&&" "+reason),"ui-notice-text"),actions);
         pane.append(notice);
       }
       const form=el("div",null,"rules-form"),name=el("input"),comment=el("input"),enabled=el("input");

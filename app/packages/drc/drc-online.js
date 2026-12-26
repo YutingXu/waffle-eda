@@ -741,6 +741,8 @@ globalThis.WaffleDRCOnline = (() => {
       if (changed.has("width")) for (const view of [compiled, state.compiled].filter(Boolean))
         for (const [type, rs] of Object.entries(view.byType)) if (rs.some(r => [r.scopePlan, r.scope2Plan].some(p => p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       for (const t of changed) if (!SELF.has(t)) return null;
+      const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
+      if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
       const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;

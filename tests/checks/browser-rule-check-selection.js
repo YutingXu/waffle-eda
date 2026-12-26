@@ -193,6 +193,30 @@ async function run(browser) {
     await draft.getByRole("button", {name:"Save and run DRC"}).click();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch:[], online:["width"]});
     assert.equal(await draft.count(), 1, "the superseded command stopped before closing and running DRC");
+    await draft.evaluate(d => d.close());
+
+    // An import leaves a check off while the board has only Waffle's default rule of the kind. The editor says so and why,
+    // and a new rule turns the check on, with no change of the selection.
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      h.edit(() => {h.doc().ruleCheckSelection = {batch:["widthDefaults"], online:["widthDefaults"]};});
+    });
+    const imported = await openRules("checks"), widthOf = mode => imported.getByRole("checkbox", {name:"Width " + mode + " DRC", exact:true});
+    assert.deepEqual([await widthOf("Online").isChecked(), await widthOf("Batch").isChecked()], [false, false]);
+    await imported.getByText(/only Waffle's default rule for this check/).waitFor();
+    await imported.getByRole("button", {name:"Width", exact:true}).click();
+    await imported.getByText(/only Waffle's default rule for this check/).waitFor();
+    await imported.getByRole("button", {name:"New rule", exact:true}).click();
+    assert.equal(await imported.locator(".rules-check-notice").count(), 0, "the new rule is checked");
+    await imported.getByRole("button", {name:"Save", exact:true}).click();
+    await imported.waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch:["widthDefaults"], online:["widthDefaults"]});
+    await page.waitForFunction(() => (WaffleDRCView.violations("board-1") || []).some(v => v.type === "width"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => {
+      const list = WaffleDRCView.violations("board-1") || [];
+      return list.some(v => v.type === "clearance") && !list.some(v => v.type === "width");
+    });
     assert.deepEqual(errors, [], "no uncaught page errors");
     console.log("PASS browser-rule-check-selection: Check Selection UI, inline type toggles, rule notice, online vs batch DRC, Undo, Enable all");
   } finally {

@@ -2380,8 +2380,24 @@ globalThis.WaffleRules = (() => {
   }
   function checkSelected(doc,type,options={}){
     const mode=checkMode(options);
-    return (!options.types||options.types.includes(type))&&optedIn(type,options)&&!doc?.ruleCheckSelection?.[mode]?.includes(type);
+    return (!options.types||options.types.includes(type))&&optedIn(type,options)&&!checkOff(doc?.ruleCheckSelection?.[mode],type,()=>stored(doc,options.project));
   }
+  // A list of doc.ruleCheckSelection names the checks that are off. "width" is switched off, by the user or the board's
+  // source. "widthDefaults" (an import, altium-rule-conversion.js) is off for as long as the board has no Width rule but
+  // Waffle's unchanged defaults: any other rule in effect, however it came, is checked.
+  const WHILE_DEFAULT="Defaults";
+  let stock=null;
+  function stockRule(rule){
+    const text=({id,priority,...r})=>JSON.stringify(Object.keys(r).filter(k=>r[k]!==undefined).sort().map(k=>[k,r[k]]));
+    return (stock??=new Set(create().list.map(text))).has(text(rule));
+  }
+  // rules(): the board's rule set, or null for the default one.
+  function offByDefault(list,type,rules){
+    if(!list?.includes(type+WHILE_DEFAULT)||list.includes(type))return false;
+    const set=rules()??create(),held=set.list.filter(r=>r.type===type&&ruleActive(set,r));
+    return held.length>0&&held.every(stockRule);
+  }
+  const checkOff=(list,type,rules)=>!!list&&(list.includes(type)||offByDefault(list,type,rules));
 
   // ---------------------------------------------------------------- design rule check
   // The Short-Circuit findings of a connectivity result's shorts, for the rules R holds: flag(rule,
@@ -2582,11 +2598,15 @@ globalThis.WaffleRules = (() => {
     const netSet=/** @type {Set<string>} */ (rawNetFilter?(options.expandNets===false?rawNetFilter:expandNetClosure(scopeDoc,defs,compiled,rawNetFilter,options)):null);
     const NET_SKIP=new Set(["silkToSilk","silkToMask","componentHeight","componentClearance","dfaSpacing","modifiedPolygon","solderMaskSliver","fabricationTestpoint","assemblyTestpoint"]);
     const baseTypes=options.types??(netSet?ORDER.filter(t=>!NET_SKIP.has(t)):ORDER);
-    const mode=checkMode(options),excluded=scopeDoc.ruleCheckSelection?.[mode],
-      only=options.types||excluded||netSet?new Set(baseTypes.filter(t=>!excluded?.includes(t))):null;
+    const mode=checkMode(options),selection=scopeDoc.ruleCheckSelection?.[mode],off=t=>checkOff(selection,t,()=>set),
+      only=options.types||selection||netSet?new Set(baseTypes.filter(t=>!off(t))):null;
     const active=t=>(!only||only.has(t))&&R.byType[t].length>0;
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],stats={candidates:0};
-    if(excluded?.length&&mode==="batch")notes.push("Using the board's batch check selection (Design › Rules › Check Selection).");
+    if(selection?.length&&mode==="batch"){
+      const unowned=ORDER.filter(t=>offByDefault(selection,t,()=>set));
+      if(selection.some(t=>!t.endsWith(WHILE_DEFAULT)))notes.push("Using the board's batch check selection (Design › Rules › Check Selection).");
+      if(unowned.length)notes.push("Not checked, as the board has only Waffle's default rules for them: "+unowned.map(t=>TYPES[t].title).join(", ")+". Add a rule, or turn the check on under Design › Rules › Check Selection.");
+    }
     let netIdx=options.netIndex??null,xsAll=null;
     const getXsAll=()=>xsAll??=globalThis.WaffleXSignals?.list?.(scopeDoc,undefined,options.project)||[];
     const hasFilterHit=v=>!netSet||violationNets(v,v.net&&!v.xSignal&&!v.otherId&&!v.subject?.nets?null:(netIdx??=itemNetIndex(scopeDoc)),R,v.xSignal?getXsAll:null).some(n=>netSet.has(n));
@@ -2683,7 +2703,7 @@ globalThis.WaffleRules = (() => {
     const IMP=globalThis.WaffleImpedance;
     const zText=(p,v)=>{const z=IMP?.solve?.({...p.geom,...v});return z?.ok?" · Z "+(v.s!=null?z.zdiff:z.z).toFixed(1)+" Ω (profile "+p.target+" Ω ±"+p.tolerance+" %)":"";};
     // The rule for its pair holds the width of a pair's track, and Width does not, wherever the pair check runs.
-    const pairsChecked=!options.legacyLabels&&!excluded?.includes("diffPairsRouting");
+    const pairsChecked=!options.legacyLabels&&!off("diffPairsRouting");
     if(active("width"))for(const t of geo.tracks){
       if(netSet&&!netSet.has(t.net))continue;
       const pair=pairsChecked&&R.pairOfNet.get(t.net);if(pair&&pairRule(R,pair,t.item.layer||"Top"))continue;
@@ -3607,7 +3627,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumPairRules,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,offByDefault,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},
