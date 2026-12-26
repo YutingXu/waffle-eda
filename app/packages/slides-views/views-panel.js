@@ -593,6 +593,7 @@ globalThis.WaffleViewsPanel = (() => {
     finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
   }
   async function exportSlidesPptx() {
+    if (host.handOver("pptx.exportSlides")) return;
     const total = slides.total;
     if (!total) return;
     slides.notice = null; ui.slides.notice();

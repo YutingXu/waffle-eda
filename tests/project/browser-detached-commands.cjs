@@ -1,10 +1,10 @@
 "use strict";
 // What a person can do in a detached window (issue 879), in two real windows of one folder project with two sheets and
 // two boards:
-//   1. every command about the whole project (keymap.js PROJECT_COMMANDS), and from a sheet every one that opens the
-//      board, goes to the main window, which comes to the front with the document and the selection it was started on,
-//      after the edits made before it, also from a menu row with a function of its own; a command left to the window
-//      of a sheet asks for a board only where the main window does with that sheet in front;
+//   1. every command about the whole project (keymap.js PROJECT_COMMANDS), and every one that opens a board or a sheet
+//      from a window without one, goes to the main window, which comes to the front with the document and the selection
+//      it was started on, after the edits made before it, also from a menu row with a function of its own; a command left
+//      to the window asks for a board or a sheet only where the main window does with that document in front;
 //   2. what stands in the main window's way there is named in both windows, a panel already open there stays, and closing
 //      the document there leaves it as it is in its own window;
 //   3. every change that belongs to the window's document is taken, and both windows show it; any other is refused;
@@ -157,6 +157,11 @@ async function chosenThere(t, w) {
       await panel.locator('.ui-thumb[data-id="' + ids.slides[2] + '"]').click({button: "right"});
       await w.page.getByRole("menuitem", {name: /^Present from here/}).click();
     }],
+    ["pptx.exportSlides", undefined, async () => {
+      await panel.getByRole("button", {name: "Export…", exact: true}).click();
+      await w.page.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…"}).click();
+    }],
+    ["pptx.exportSlides", undefined, () => w.page.evaluate(() => [...document.querySelectorAll('.menubar .ext-menuitem')].find(b => b.textContent.startsWith("Slides (PowerPoint)")).click())],
     ["drawing-templates", undefined, () => drawing.page.getByRole("button", {name: "Templates…", exact: true}).click()]
   ]) {
     await t.main.evaluate(() => { window.__asked.length = 0; });
@@ -172,24 +177,30 @@ async function chosenThere(t, w) {
   await w.page.evaluate(() => WaffleViewsPanel.close());
 }
 
-// 1: what a sheet's window runs itself.
-async function boardsKnown(t, w) {
-  const commands = (await commandsOf(w)).filter(c => !c.over && !/^(?:close-|quit|save|butter\.|waffle-|layout-)/.test(c.action)).map(c => c.action);
+// 1: what a window runs itself: a board or a sheet is asked for, also by a dialog's Place, only where the main window asks.
+async function othersKnown(t, w) {
+  // (No board offers sch-calculation. The symbol and footprint editors save here, and their Place says where it can.)
+  const commands = (await commandsOf(w)).filter(c => !c.over && !/^(?:close-|quit|save|butter\.|waffle-|layout-|sch-calculation$|(?:symbol|footprint)-editor$)/.test(c.action)).map(c => c.action);
   const asks = (page, action) => page.evaluate(async action => {
     const h = WaffleNavHost;
     if (h.refusal(action)) return;
     window.__said.length = 0; h.act(action);
     await new Promise(resolve => setTimeout(resolve, 40));
     while (/^Loading/.test(document.querySelector("#status").textContent)) await new Promise(resolve => setTimeout(resolve, 40));
-    for (const d of document.querySelectorAll("dialog[open]")) { window.__said.push(d.innerText); d.close(); }
+    for (const d of document.querySelectorAll("dialog[open]")) {
+      window.__said.push(d.innerText);
+      const place = [...d.querySelectorAll("button:enabled")].find(b => /\bplace\b/i.test(b.textContent));
+      if (place) { place.click(); await new Promise(resolve => setTimeout(resolve, 40)); }
+      d.close();
+    }
     h.setTool("select");
-    return window.__said.splice(0).find(text => /(?:open|add) a (?:board|pcb)|(?:project has|there is) no(?:ne)? .*(?:board|pcb)|none yet/i.test(text));
+    return window.__said.splice(0).find(text => /(?:open|add) a (?:board|pcb|schematic)|(?:project has|there is) no(?:ne)? .*(?:board|pcb|schematic)|project has none|in the main window/i.test(text));
   }, action);
   const front = await t.main.evaluate(() => WaffleNavHost.currentId());
   await t.main.evaluate(id => WaffleNavHost.selectDocument(id), w.tab);
   for (const action of commands) {
     const said = await asks(w.page, action);
-    if (said) assert.equal(said, await asks(t.main, action), action + ": the project has two boards");
+    if (said) assert.equal(said, await asks(t.main, action), action + ": the project has two boards and two sheets");
   }
   await t.main.evaluate(id => WaffleNavHost.selectDocument(id), front);
 }
@@ -388,9 +399,10 @@ module.exports = async function detachedCommands(browser) {
     await chosenThere(t, sheet);
     await reviewed(t, board);
     for (const w of [sheet, board]) { await keeps(t, w); await closes(t, w); }
-    const last = await t.detach(ids.second); // (Every command leaves its panels and overlays there.)
-    await boardsKnown(t, last);
-    assert.deepEqual([...t.mainErrors, ...sheet.errors, ...board.errors, ...last.errors], []);
+    // (Every command leaves its panels and overlays there.)
+    const last = [await t.detach(ids.second), await t.detach(ids.other)];
+    for (const w of last) await othersKnown(t, w);
+    assert.deepEqual([...t.mainErrors, ...[sheet, board, ...last].flatMap(w => w.errors)], []);
   } finally { await t.stop(); }
   console.log("detached window commands passed");
 };

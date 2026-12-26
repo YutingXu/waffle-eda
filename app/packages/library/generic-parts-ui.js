@@ -138,17 +138,9 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
 
   // ------------------------------------------------------------------ placing
-  function needSheet(host) {
-    if (host.doc()?.kind === "schematic") return true;
-    const sheet = host.project().documents.find(d => d.kind === "schematic");
-    if (!sheet) { host.info("Add a schematic sheet first."); return false; }
-    host.selectDocument(sheet.id);
-    return true;
-  }
   // Start Place Component with the value and ratings as the placement template. A definition the library
   // does not have yet comes with the first part placed (editor.js bringing).
   function startPlace(host, spec) {
-    if (!needSheet(host)) return;
     let def;
     try { def = GP().make(spec, host.project()); } catch (e) { host.info(e.message); return; }
     def = host.defs().get(def.id) || def;

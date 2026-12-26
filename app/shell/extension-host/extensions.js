@@ -1479,7 +1479,8 @@ globalThis.WaffleExtensions = (() => {
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
     finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
-  const run = (id, ...args) => execute(id, ...args).catch(() => {});
+  // What a person starts: a panel's button, or a command without a key map row. (A detached window hands a command about the whole project over.)
+  const run = (id, ...args) => host?.handOver?.(id, undefined, () => run(id, ...args)) || execute(id, ...args).catch(() => {});
   // A press on a command's menu row, Active Bar button or status item goes the way of its key (editor.js executeKey).
   function press(id, args = []) {
     const {keyed} = registry.commands.get(id) || {};
