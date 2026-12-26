@@ -96,8 +96,8 @@ The same gestures work on every canvas, however dense the design:
 
 ## 5. Check
 
-- Online DRC is on by default. Zoom out on a PCB and nearby violations share a marker for the most severe finding in view. Hover to inspect the group, or zoom in to separate nearby locations. You can also select an individual finding in **Messages → Problems**.
-- A badge with a double outline points to a problem on the schematic. Click it to open the finding at its source. Purple diamonds are Design insights. Both types of marker also group nearby findings as you zoom out on the board.
+- Online DRC is on by default. Zoom out on a PCB and nearby violations share a marker for the most severe finding in view. Hover to inspect the group, or zoom in to separate nearby locations. A click on a marker selects the part, track or symbol under it; click the selected object again to open the finding. Where only a pour or the bare board is under the marker, the first click opens it. You can also select an individual finding in **Messages → Problems**.
+- A badge with a double outline points to a problem on the schematic. Open it to go to the finding at its source. Purple diamonds are Design insights. Both types of marker also group nearby findings as you zoom out on the board.
 - **Tools → Run design rule check** (`T` `D`) runs every rule and lists the results in Messages; the rules that passed collapse into one row (click it to list them). Choose **Report…** for an HTML report.
 - Missing Courtyard (placed footprints without a courtyard outline) is off by default: Altium Designer has no such check, and many imported footprints have none. Turn it on in **Preferences → Design checks → Report footprints without a courtyard**.
 - **Shift+H** toggles the heads-up display (deltas, net and layer under the cursor).
