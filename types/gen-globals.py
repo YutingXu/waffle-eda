@@ -26,7 +26,7 @@ APP = os.path.join(ROOT, "app")
 # Generated bundles that repeat other modules' globals.
 SKIP = {"worker-source.js"}
 # A global set at the top level (members read from its IIFE) or inside a function (declared only).
-ASSIGN = re.compile(r'^([ \t]*)globalThis\.(Waffle\w*)\s*=(?!=)\s*(\(\s*\(\s*\)\s*=>\s*\{|\(function\s*\(\s*\)\s*\{)?', re.M)
+ASSIGN = re.compile(r'^([ \t]*)globalThis\.(Waffle\w*)\s*=(?!=)\s*(\(\s*\(\s*\)\s*=>\s*\{|\(function\s*\(\s*\)\s*\{|\w+;)?', re.M)
 # A global that a script sets through another name for globalThis has a second shape (i18n-core.js replaces the shim).
 RESET = re.compile(r'\b(?!globalThis\b)[A-Za-z_]\w*\.(Waffle\w*)\s*=(?!=)')
 # A script that adds members to another module: Object.assign(globalThis.WaffleX, ...), or a const that holds it.
@@ -49,7 +49,8 @@ def scan_globals():
             continue
         src = open(path, encoding="utf-8").read()
         for m in ASSIGN.finditer(src):
-            out.append((m.group(2), base, src, m.end() if m.group(3) and not m.group(1) else None))
+            made = m.group(3) and (m.group(3)[-1] == ";" or not m.group(1))
+            out.append((m.group(2), base, src, m.end() if made else None))
     return out
 
 
@@ -161,7 +162,9 @@ def named_object(src, name):
 
 
 def exported(src, body):
-    """Member names of the object that the IIFE body returns at depth 0, itself or by its name. None when unreadable."""
+    """Member names of the object that a global is assigned: an IIFE returns it, or it has a name. None when unreadable."""
+    if src[body - 1] == ";":
+        return named_object(src, re.search(r'(\w+);$', src[:body]).group(1))
     close = match_brace(src, body - 1)
     if close < 0:
         return None
