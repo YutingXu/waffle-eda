@@ -24,7 +24,7 @@
   "app/packages/insights/insights-intent.js": 4,
   "app/packages/insights/naming.js": 1,
   "app/packages/insights/net-intent-index.js": 1,
-  "app/packages/library/library-diff.js": 2,
+  "app/packages/library/library-diff.js": 1,
   "app/packages/library/library-sources-ui.js": 1,
   "app/packages/mcad-dxf/step-export.js": 1,
   "app/packages/notebook-authoring/sheet-overview.js": 1,
