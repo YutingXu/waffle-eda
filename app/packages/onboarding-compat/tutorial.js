@@ -601,7 +601,7 @@ globalThis.WaffleTutorial = (() => {
       }
       if (s.id === "fab") {
         const status = d.getElementById("status")?.textContent || "";
-        if (/^Exported .+\(\d+ files\)/.test(status)) c.ran.fab = {status};
+        if (/^Exported .+\(\d+ files?\)/.test(status)) c.ran.fab = {status};
       }
     }
     c.schedule();

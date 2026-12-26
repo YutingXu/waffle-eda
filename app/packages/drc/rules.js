@@ -2428,7 +2428,7 @@ globalThis.WaffleRules = (() => {
       const p=pm&&compiled?.pairs?.get?.(pm[1]);
       if(p){add(p.positive);add(p.negative);}
     }
-    const nm=/^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(v.title||"");
+    const nm=/^Net (.+?)(?: between | against | relative to | \(\d+ vias?\)| missing | has |$)/.exec(v.title||"");
     if(nm)add(nm[1]);
     if(v.type==="smtToPlane"){
       add(index?.byId?.get?.(v.otherId));
