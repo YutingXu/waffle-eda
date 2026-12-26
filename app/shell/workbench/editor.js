@@ -1043,7 +1043,7 @@
   // Ends what is live on a design that is being replaced or was left behind: nothing is kept. (What is on the cursor
   // goes with the tool: resetTools.)
   function dropLive(why="the project changed in another window"){
-    const live=liveTool(),name=live?.name;
+    const live=liveTool(),name=live?.name||pickResolve&&"point pick";
     dropDrag();if(live!==held)live?.cancel();
     if(name)noteEnded("The "+name+" was cancelled: "+why+".");
   }
