@@ -302,15 +302,36 @@ globalThis.WaffleSTEPImport = (() => {
       chunks.push(text.slice(from));
       return chunks.join("");
     }
+    // Where the statement at i ends if it is the one looked for, else -1. Space, a byte order mark and comments may come first.
+    function statement(text, i, what) {
+      for (;;) {
+        while (i < text.length && /\s/.test(text[i])) i++;
+        if (text[i] !== "/" || text[i + 1] !== "*") break;
+        i = commentEnd(text, i);
+      }
+      what.lastIndex = i;
+      return what.test(text) ? what.lastIndex : -1;
+    }
+    function afterStatement(text, i) {
+      for (; i < text.length && text[i] !== ";"; i++) {
+        if (text[i] === "'") i = stringEnd(text, i);
+        else if (text[i] === "/" && text[i + 1] === "*") i = commentEnd(text, i) - 1;
+      }
+      return i + 1;
+    }
+    // Past the start of a data section, which may name itself and its schemas: DATA; or DATA('part',('SCHEMA'));
+    const dataAt = (text, i) => statement(text, i, /DATA\s*(?=[;(])/y) < 0 ? -1 : afterStatement(text, i);
     function read(text, L, writer = false, bodyOnly = false) {
       let i = 0;
       if (!bodyOnly) {
         if (typeof text !== "string") throw new Limit("The STEP model is not text.");
         if (text.length > L.bytes) throw new Limit("The STEP model is larger than " + Math.round(L.bytes / 1048576) + " MB.");
-        if (!writer && !/^\s*ISO-10303-21\s*;/.test(text.slice(0, 256))) throw new Limit("Not an ISO 10303-21 (STEP) file.");
-        const ds = text.search(/\bDATA\s*;/);
-        if (ds < 0) throw new Limit(writer ? "The STEP text has no DATA section." : "The STEP file has no DATA section.");
-        i = text.indexOf(";", ds) + 1;
+        i = statement(text, 0, /ISO-10303-21\s*;/y);
+        if (i < 0) throw new Limit(writer ? "not an ISO 10303-21 file" : "Not an ISO 10303-21 (STEP) file.");
+        for (let ds = -1; ds < 0; i = ds < 0 ? afterStatement(text, i) : ds) {
+          if (i >= text.length) throw new Limit(writer ? "The STEP text has no DATA section." : "The STEP file has no DATA section.");
+          ds = dataAt(text, i);
+        }
         if (writer) text = withoutComments(text, i);
       }
       const n = text.length;
@@ -414,10 +435,11 @@ globalThis.WaffleSTEPImport = (() => {
         ws();
         if (i >= n) throw Error("The STEP DATA section is not terminated.");
         if (writer ? /^ENDSEC$/i.test(text.slice(i, i + 6)) : text.startsWith("ENDSEC", i)) {
-          if (!writer) break;
           i += 6; ws();
-          if (text[i] === ";") break;
-          throw Error("The STEP DATA section is not terminated.");
+          if (writer && text[i] !== ";") throw Error("The STEP DATA section is not terminated.");
+          const more = dataAt(text, i + 1); // the third edition allows several
+          if (more < 0) break;
+          i = more; continue;
         }
         if (text[i] !== "#") throw Error("Bad instance near offset " + i);
         i++; const id = digits(); ws();

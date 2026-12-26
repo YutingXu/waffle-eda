@@ -186,6 +186,18 @@ function cylinderModel(r=2,h=5){
     f.add(`REPRESENTATION_RELATIONSHIP('','',${f.shape([f.cube()])},${frame})`);
     assert.equal(SI.tessellate(f.text()).stats.solids,1);
   }
+  // Text that Part 21 allows: a comment first, DATA; inside a header string, and data sections that name their schema.
+  {
+    const f=new StepModel();f.product(f.shape([f.cube()]),"part");
+    const text=f.text(),split=text.indexOf("#2=("),S=WaffleSTEP;
+    for(const [name,t] of Object.entries({comment:"\ufeff/* made; by 'hand */ "+text,string:text.replace("FILE_NAME(''","FILE_NAME('it''s; DATA; here'"),
+      sections:(text.slice(0,split)+"ENDSEC;\nDATA('b',('AUTOMOTIVE_DESIGN'));\n"+text.slice(split)).replace("DATA;","DATA /* a */ ('a',('AUTOMOTIVE_DESIGN'));")})){
+      assert.equal(SI.tessellate(t).stats.faces,6,name);assert.equal(S.readModel(t).tops.length,1,name);
+    }
+    assert.throws(()=>SI.tessellate("/* ISO-10303-21; */ DATA;"),/Not an ISO 10303-21/);
+    assert.throws(()=>SI.tessellate("ISO-10303-21;HEADER;FILE_NAME('DATA;');ENDSEC;"),/no DATA section/);
+    assert.throws(()=>S.readModel("solid x"),/not an ISO 10303-21 file/);
+  }
   // Shapes in shapes in shapes, and styles that share styles: a few kB that stand for billions of steps.
   {
     const nest=new StepModel();let shape=nest.shape([nest.axes()]);

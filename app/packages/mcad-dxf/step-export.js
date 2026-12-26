@@ -508,7 +508,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Text-level entity list for a merge: [{id, body}] plus the parsed map.
   function readModel(text) {
     if (text.length > MODEL_LIMITS.bytes) throw Error("the model is larger than " + Math.round(MODEL_LIMITS.bytes / 1048576) + " MB");
-    if (!/^\s*ISO-10303-21\s*;/.test(text.slice(0, 256))) throw Error("not an ISO 10303-21 file");
     const records = reader.readWriter(text, MODEL_LIMITS);
     const list = records.map(({id, body}) => ({id, body}));
     const parsed = new Map(records.map(({id, entity}) => [id, entity]));
