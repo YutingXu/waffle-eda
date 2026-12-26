@@ -334,7 +334,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   const defs=new Map(), rules={clearance:.05,trackWidth:.08};
   const session=(layer,y,mode="stop",world)=>R.begin(board,defs,{net:"SIGNAL",layer,start:[-3,y],width:.08,
     mode,corner:"any",rules,world,pushBudgetMs:35,moveBudgetMs:35});
-  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"ok"],["Inner 1",0,"blocked"],["Inner 2",0,"ok"],["Bottom",0,"ok"]]) {
+  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"ok"],["Inner 1",0,"blocked"],["Inner 2",.4,"ok"],["Inner 2",0,"blocked"],["Bottom",0,"ok"]]) {
     const r=session(layer,y).move([3,y]);
     assert.equal(r.status,expected,layer+" via obstacle at y="+y);
     assert.equal(near(r.end,[3,y]),expected==="ok");
@@ -351,6 +351,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   }
   assert.equal(clears(world,"Inner 1",.4),true,"transient inner obstacle keeps the narrow land");
   assert.equal(clears(world,"Top",.4),false,"transient Top obstacle keeps the large land");
+  assert.deepEqual([.1,.4].map(d=>clears(world,"Inner 2",d)),[false,true],"the barrel without a land moves along");
   assert.ok(route.click().anchored);
   const original = Waffle.clone(via), plan=route.commit(), U=WaffleUndoStore, history=[], future=[];
   const project={format:"atrium",version:1,name:"Via stack",documents:[board],library:[]};
