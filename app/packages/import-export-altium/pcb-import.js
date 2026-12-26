@@ -2057,7 +2057,7 @@ globalThis.WafflePCB = (() => {
         const plain=exact.find(([k])=>k==="PATTERN")?.[1]??p.PATTERN??"",full=R.fullName(plain,field(p,"FOOTPRINTDESCRIPTION"));
         if(full!==plain)exact.push(["PATTERN",full]);
       }
-      if(exact.length){p={...p,...Object.fromEntries(exact)};if(streams&&!isLib)doc.sourceRecordVersion=1;}
+      if(exact.length){p={...p,...Object.fromEntries(exact)};if(streams&&!isLib)doc.sourceRecordVersion=Number(fullRecords);}
       const part=newPart(p,i);part.def.sourceName=name;
       if(p.HEIGHT!=null&&p.HEIGHT!==""){
         try{
@@ -2371,8 +2371,8 @@ globalThis.WafflePCB = (() => {
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
       const plainNets=fullRecords&&netNames(streams,false);
-      netNames(streams,fullRecords,sharedNet).forEach((net,i)=>{
-        nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=1;
+      netNames(streams,!!fullRecords,sharedNet).forEach((net,i)=>{
+        nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
         evidence?.("Net",dataPath("nets")+"#"+i,"kept");
       });
       if(drillDrawing && board.DRILLSYMBOLASENUM==="0"){

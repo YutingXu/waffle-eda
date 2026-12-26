@@ -1559,7 +1559,7 @@ globalThis.WafflePCBPatch = (() => {
       if(!ownerPads.has(owner))ownerPads.set(owner,[]);
       ownerPads.get(owner).push(idx);
     });
-    const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion===1);
+    const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion>0);
     const byPadIndex=new Map();
     for(const edit of padEdits){
       const owner=ownerByRec.get(edit.componentSourceRecord);
@@ -1905,7 +1905,7 @@ globalThis.WafflePCBPatch = (() => {
         if(!usedUids.has(u)){usedUids.add(u);return u;}
       }
     };
-    const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion===1);
+    const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion>0);
     const secCount=sec=>{
       const hdr=replacements.get(sec+"/header")||streams.get(sec+"/header");
       if(hdr?.length===4)return new DataView(hdr.buffer,hdr.byteOffset,hdr.byteLength).getUint32(0,true);
