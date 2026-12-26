@@ -1618,7 +1618,9 @@
     window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed&&!globalThis.WaffleNumericFields?.isReplay?.(e))flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
-  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
+  // Why there is no board or sheet to place on: another window has it, or the project has none.
+  const missing=kind=>A.everyDocument(project).some(d=>d.kind===kind)?WaffleProjectWindowClient.NOT_OWN:"Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.";
+  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info(missing("pcb"));return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   // Whether the definition being placed is new to the library: the first part of it brings it in, in the same edit.
   let bringing=false;
@@ -1664,7 +1666,7 @@
     if(!A.geometries(def,kind)){info("This component has no "+(kind==="pcb"?"footprint":"symbol")+".");return false;}
     if(doc().kind!==kind){
       const target=kind==="pcb"?A.currentBoard(project,current):A.preferredDocument(project,kind,current);
-      if(!target){info("Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.");return false;}
+      if(!target){info(missing(kind));return false;}
       selectDocument(target.id);
     }
     if(close&&dialog?.open)dialog.close();
