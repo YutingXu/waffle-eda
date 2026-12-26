@@ -5,6 +5,8 @@
 // Undo), findings, a library and a setting arrive, and the project is refreshed as from another window. After each the
 // text, the caret, the keyboard and the scroll are as they were, and the design has no half value. Then Enter gives it to
 // the project in front. A name field that was only opened creates nothing.
+// "numbers" leaves a number for the next field while the module that reads numbers is still loading, so that the number is
+// given under what is typed next. "units" changes the units after each length was given: none is read in the other unit.
 // Run: node tests/editor/browser-typed-text.js [group ...]; the groups are below, each fixture group (fixtures: all of them) and "<kind> dialogs".
 const assert = require("node:assert/strict");
 const {chromium} = require("../support/playwright.cjs");
@@ -18,18 +20,22 @@ function inPage() {
   const name = n => (n.getAttribute("aria-label") || [...(n.labels || [])].map(l => l.textContent).join(" ") || document.getElementById(n.getAttribute("aria-labelledby"))?.textContent || n.placeholder || "").replace(/\s+/g, " ").trim();
   const text = n => n.isContentEditable ? n.textContent : n.value;
   // (A field is known by its name and its row, as K.keepFocus knows it.)
-  const id = n => [n.localName, name(n).replace(/\d+/g, "#"), n.closest("[data-key]")?.dataset.key || ""].join("|");
+  const id = n => [n.localName, name(n).replace(/\d+/g, "#").replace(/\((mm|mil)\)/, "").trim(), n.closest("[data-key]")?.dataset.key || ""].join("|");
   const fields = within => [...document.querySelector(within)?.querySelectorAll(TEXT) || []].filter(n => seen(n) && !n.disabled && !n.readOnly);
+  const isNumber = n => n.type === "number" || n.inputMode === "decimal" || n.inputMode === "numeric" || n.matches(".ui-field-number");
+  const unit = n => /\b(mm|mil)\b/.exec([name(n), n.placeholder, n.parentElement.textContent].join(" "))?.[1];
   const design = () => JSON.stringify(WaffleNavHost.project(), (key, v) => typeof v === "number" ? +v.toFixed(6) : v);
   let count = 0;
   globalThis.Typed = {
     fields: within => [...new Set(fields(within).map(id))],
+    numbers: (within, yes = true) => [...new Set(fields(within).filter(n => isNumber(n) === yes && n.type !== "search").map(id))],
+    length(within, field) { const n = fields(within).find(n => id(n) === field); return n && {text:n.value, unit:unit(n)}; },
     // Points at a field, and says what to type in it: a value the design does not hold yet.
     aim(within, field) {
       const n = fields(within).find(n => id(n) === field); if (!n) return null;
       n.focus(); if (document.activeElement !== n) return null; // behind a dialog
       n.scrollIntoView({block:"nearest", behavior:"instant"});
-      const number = n.type === "number" || n.inputMode === "decimal" || n.inputMode === "numeric", all = design(); let mark;
+      const number = isNumber(n), all = design(); let mark;
       do mark = String(2003 + 7 * ++count); while (mark.endsWith("0") || all.includes(mark));
       const r = n.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 40), y = r.top + Math.min(r.height / 2, 12), top = document.elementFromPoint(x, y);
       return {x, y, press:top === n || n.contains(top), text:number ? "1." + mark : "Qz" + mark, mark};
@@ -54,9 +60,11 @@ function inPage() {
         globalThis.WaffleChecks?.publish?.("project", "typed-text", [], x => x, {at:++count});
         dispatchEvent(new Event("waffle-library-sources"));
         WafflePrefs.set("general.autosaveMinutes", 3 + count % 5); WaffleTheme.set({accent:count % 2 ? "#112233" : "#aa2233"});
-      } else { // as project-window-client.js shows the project of the window that owns it
+      } else if (kind === "other units") await h.act("toggle-units");
+      else { // as project-window-client.js shows the project of the window that owns it
         const view = h.captureViewState(), selection = h.selection(), project = structuredClone(h.project());
         const other = project.documents.find(d => d.id === board?.id)?.items.findLast(i => "x" in i); if (other) other.x += .5;
+        if (kind === "refreshed in other units") project.units = project.units === "mil" ? "mm" : "mil";
         await h.replaceProject(project, {force:true, dirty:false, workspaceMirror:true, sameRevision:false, document:h.currentId()});
         h.applyViewState({...view, selection});
       }
@@ -66,12 +74,15 @@ function inPage() {
 
 const count = {fields:0};
 const settle = page => page.waitForTimeout(320);
-async function type(page, within, field) {
+async function type(page, within, field, press = true) {
   const to = await page.evaluate(([within, field]) => Typed.aim(within, field), [within, field]); if (!to) return null;
-  if (to.press) await page.mouse.click(to.x, to.y);
+  if (to.press && press) await page.mouse.click(to.x, to.y);
   await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type(to.text); await page.keyboard.press("ArrowLeft"); await page.waitForTimeout(40);
   return {...to, before:await page.evaluate(within => Typed.now(within), within), given:await page.evaluate(mark => Typed.holds(mark), to.mark)};
 }
+const enter = async (page, mark) => { await page.keyboard.press("Enter"); await settle(page); return page.evaluate(mark => Typed.holds(mark), mark); };
+// (Some fields give nothing: a search, a value that is refused or rounded. This one, with nothing else happening?)
+const gives = async (page, within, field) => { const alone = await type(page, within, field); return !!alone && enter(page, alone.mark); };
 // Types in each field of what `within` shows, and lists what each kind of update loses. open() shows it (again). given:
 // whether Enter is to give the value. done: the fields checked already, by the group.
 async function check(page, within, surface, faults, {open = async () => {}, given = true, done = new Set(), most = 40, updates = ["held", "refreshed"]} = {}) {
@@ -80,7 +91,6 @@ async function check(page, within, surface, faults, {open = async () => {}, give
     done.add(field);
     const fault = text => { faults.push(`${surface} / ${field.split("|")[1] || field}: ${text}`); if (show) console.log("  " + faults.at(-1)); };
     const shown = async () => { if (!(await page.evaluate(within => Typed.fields(within), within)).includes(field)) await open(); };
-    const enter = async mark => { await page.keyboard.press("Enter"); await settle(page); return page.evaluate(mark => Typed.holds(mark), mark); };
     for (const update of updates) {
       await shown();
       const typed = await type(page, within, field); if (!typed) { done.delete(field); break; }
@@ -94,11 +104,9 @@ async function check(page, within, surface, faults, {open = async () => {}, give
       else if (now.at !== before.at) fault(`${update}, the caret went from ${before.at} to ${now.at}`);
       else if (before.scroll.some((v, i) => Math.abs(v - (now.scroll[i] ?? 0)) > 3)) fault(`${update}, scrolled from ${before.scroll} to ${now.scroll}`);
       if (!typed.given && await page.evaluate(mark => Typed.holds(mark), typed.mark)) fault(`${update}, half a value is in the design`);
-      if (given && now.field === before.field && !typed.given && !await enter(typed.mark)) {
-        // (Some fields give nothing: a search, a value that is refused. This one, with nothing else happening?)
+      if (given && now.field === before.field && !typed.given && !await enter(page, typed.mark)) {
         await page.keyboard.press("Escape"); await shown();
-        const alone = await type(page, within, field);
-        if (alone && await enter(alone.mark)) fault(`${update}, Enter gave nothing to the project`);
+        if (await gives(page, within, field)) fault(`${update}, Enter gave nothing to the project`);
       }
       if (given) await page.evaluate(() => { document.activeElement.blur(); });
     }
@@ -109,17 +117,18 @@ const act = (page, action) => page.evaluate(async action => { const module = Waf
 const go = (page, kind) => page.evaluate(kind => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === kind).id), kind);
 const dock = id => `[data-dock-panel="${id}"]`, tool = id => `[data-tool-surface="${id}"]`;
 
-async function properties(page, faults, kind) {
+// What Properties can show of a document: [name, open].
+async function objects(page, kind) {
   await go(page, kind);
-  for (const item of [null, ...await page.evaluate(() => [...new Set(WaffleNavHost.doc().items?.map(i => i.kind))]), "two parts"]) {
-    const open = () => page.evaluate(async item => {
-      const h = WaffleNavHost, all = h.doc().items || []; WaffleDock.reveal("properties");
-      h.select((item === "two parts" ? all.filter(i => i.kind === "part").slice(0, 2) : all.filter(i => i.kind === item).slice(0, 1)).map(i => i.id));
-      await new Promise(done => setTimeout(done, 250));
-      for (const more of document.querySelectorAll("#inspector details:not([open])")) more.open = true;
-    }, item);
-    await check(page, "#inspector", `Properties of ${item || "nothing"}, ${kind}`, faults, {open});
-  }
+  return (await page.evaluate(() => [null, ...new Set(WaffleNavHost.doc().items?.map(i => i.kind)), "two parts"])).map(item => [`Properties of ${item || "nothing"}, ${kind}`, page => page.evaluate(async item => {
+    const h = WaffleNavHost, all = h.doc().items || []; WaffleDock.reveal("properties");
+    h.select((item === "two parts" ? all.filter(i => i.kind === "part").slice(0, 2) : all.filter(i => i.kind === item).slice(0, 1)).map(i => i.id));
+    await new Promise(done => setTimeout(done, 250));
+    for (const more of document.querySelectorAll("#inspector details:not([open])")) more.open = true;
+  }, item)]);
+}
+async function properties(page, faults, kind) {
+  for (const [name, open] of await objects(page, kind)) await check(page, "#inspector", name, faults, {open:() => open(page)});
 }
 
 async function boardShape(page, tab) {
@@ -185,11 +194,58 @@ async function preferences(page, faults) {
     open:async () => { await page.evaluate(id => { WafflePrefs.open(id); }, id); await page.locator(`.prf-dialog[open] .prf-page[data-shown="${id}"] .prf-page-body`).waitFor(); await settle(page); }});
 }
 
-const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences"];
+// Every surface with fields of its own: [name, within, open, options].
+const surfaces = async page => [
+  ...(await objects(page, "pcb")).map(([name, open]) => [name, "#inspector", async page => { await go(page, "pcb"); await open(page); }]),
+  ...(await objects(page, "schematic")).map(([name, open]) => [name, "#inspector", async page => { await go(page, "schematic"); await open(page); }]),
+  ...Object.entries(seeded).map(([name, [within, open, options]]) => [name, within, open, options])
+];
+async function numbers(page, faults, fresh) {
+  for (const [name, within, open, {given = true} = {}] of await surfaces(page)) for (const text of [true, false]) await fresh(["WafflePrefs", "WaffleUIKit"], async page => {
+    const fault = what => faults.push(`${name}: a number, then a ${text ? "text" : "number"}: ${what}`);
+    let arrive, asked = false; const arrived = new Promise(done => { arrive = done; });
+    await page.route(/numeric-fields\.js/, async route => { asked = true; await arrived; await route.continue(); });
+    await open(page);
+    const [all, next] = await page.evaluate(([within, text]) => [Typed.numbers(within), Typed.numbers(within, !text)], [within, text]);
+    const from = all.at(-1), to = next.find(field => field !== from); if (!from || !to) return;
+    if (await page.evaluate(() => !!globalThis.WaffleNumericFields)) { fault("the module that reads numbers was there already"); return; }
+    const left = await type(page, within, from), typed = left && await type(page, within, to, false); if (!typed || typed.before.text !== typed.text || !asked) return;
+    count.fields++; arrive(); await page.waitForFunction(() => globalThis.WaffleNumericFields); await settle(page); await settle(page);
+    const now = await page.evaluate(within => Typed.now(within), within), where = `${from.split("|")[1]}, then ${to.split("|")[1]}: `;
+    if (now.field !== typed.before.field) fault(where + `the keyboard is on ${now.field}`);
+    else if (now.text !== typed.before.text) fault(where + `"${typed.before.text}" is "${now.text}"`);
+    else if (given) {
+      const landed = await page.evaluate(mark => Typed.holds(mark), left.mark), entered = await enter(page, typed.mark);
+      for (const [field, ok] of [[from, landed], [to, entered]]) if (!ok) { await page.keyboard.press("Escape"); await open(page); if (await gives(page, within, field)) fault(where + field.split("|")[1] + " gave nothing to the project"); }
+    }
+  });
+}
+
+async function units(page, faults) {
+  for (const [name, within, open] of await surfaces(page)) for (const update of ["other units", "refreshed in other units"]) {
+    await open(page);
+    for (const field of await page.evaluate(within => Typed.numbers(within).filter(field => Typed.length(within, field).unit), within)) {
+      if (!await page.evaluate(([within, field]) => Typed.length(within, field), [within, field])) await open(page);
+      const typed = await type(page, within, field); if (typed?.before.text !== typed?.text || !typed) continue;
+      // (Given, for units that change here; half typed, for those another window changes.)
+      if (update === "other units") { await page.keyboard.press("Tab"); await settle(page); }
+      const read = () => page.evaluate(([within, field]) => Typed.length(within, field), [within, field]), before = await read(); if (!before?.text) continue;
+      count.fields++; await page.evaluate(update => Typed.update(update), update); await settle(page);
+      const now = await read();
+      if (now && now.unit !== before.unit && now.text === before.text) faults.push(`${name} / ${field.split("|")[1]}: ${update}, ${before.text} ${before.unit} is ${now.text} ${now.unit}`);
+      await page.keyboard.press("Escape"); await page.evaluate(() => { document.activeElement.blur(); });
+    }
+    await geometry.dismiss(page);
+  }
+}
+
+const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences", "numbers", "units"];
 const groups = {
   ...Object.fromEntries(kinds.slice(0, 3).map(kind => [kind + " properties", (page, session, faults) => properties(page, faults, kind)])),
   panels: async (page, session, faults) => panels(page, faults),
   preferences: async (page, session, faults) => preferences(page, faults),
+  numbers: (page, session, faults, fresh) => numbers(page, faults, fresh),
+  units: (page, session, faults) => units(page, faults),
   ...Object.fromEntries(["every panel", ...Object.keys(seeded)].map(name => [name, async (page, session, faults) => panels(page, faults, name)]))
 };
 // Dialogs and tools by the geometry fixtures. (Enter may press a dialog's button: what it gives is the panels' check.)
@@ -214,13 +270,17 @@ module.exports = async function run(browser, ...names) {
   const all = [], only = names.flatMap(name => name === "fixtures" ? geometry.fixtureGroups : name);
   for (const group of only) assert.ok(groups[group], "a group is one of: " + Object.keys(groups).join(", "));
   for (const group of only.length ? only : [...own, ...geometry.fixtureGroups, ...kinds.map(kind => kind + " dialogs")]) {
-    const {page, context, session, errors} = await geometry.openFixture(browser, profile), faults = [], start = Date.now(); count.fields = 0;
-    try {
-      await geometry.demo(page); await geometry.prepareDialogProject(page);
-      await page.evaluate(() => WaffleLazy.need(["WafflePrefs", "WaffleUIKit", "WaffleNumericFields"])); await page.evaluate(inPage);
-      await groups[group](page, session, faults);
-    } catch (error) { faults.push(`${group}: ${error.message.split("\n")[0]}`); } finally { await context.close(); }
-    faults.push(...errors);
+    const faults = [], start = Date.now(); count.fields = 0;
+    const fresh = async (modules, run) => {
+      const {page, context, session, errors} = await geometry.openFixture(browser, profile);
+      try {
+        await geometry.demo(page); await geometry.prepareDialogProject(page);
+        await page.evaluate(modules => WaffleLazy.need(modules), modules); await page.evaluate(inPage);
+        await run(page, session);
+      } catch (error) { faults.push(`${group}: ${error.message.split("\n")[0]}`); } finally { await context.close(); }
+      faults.push(...errors);
+    };
+    await fresh(["WafflePrefs", "WaffleUIKit", "WaffleNumericFields"], (page, session) => groups[group](page, session, faults, fresh));
     if (!count.fields) faults.push(`${group}: no field was typed in`);
     console.log(`typed text, ${group}: typed ${count.fields} times, ${faults.length} faults, ${((Date.now() - start) / 1000).toFixed(0)} s`);
     all.push(...faults);

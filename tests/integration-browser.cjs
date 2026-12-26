@@ -968,6 +968,7 @@ const groups={
     typedText("Fixtures","fixtures"),
     typedText("BoardDialogs","pcb dialogs","panel dialogs"),
     typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
+    typedText("Numbers","numbers","units"),
   ],
 };
 
