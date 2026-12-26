@@ -155,6 +155,38 @@ require("../support/async-suite.cjs")(async () => {
       });
       assert.deepEqual([/changed/.test(r.error), r.cancelled], [true, false], r.error);
     }
+    { // What a check stands on: a worker that made nothing, the page's modules and settings, and one state of the design.
+      const r = await page.evaluate(async () => {
+        const H = WaffleNavHost, p = H.project(), S = WaffleReleaseSession, set = {name: "Rules", outputs: [{id: "b", kind: "bom", enabled: true}, {id: "i", kind: "ipc2581", enabled: true}, {id: "d", kind: "drc", enabled: false}, {id: "r", kind: "readme", enabled: true}], package: {mode: "folder"}, folder: "x"};
+        const out = {}, count = async (...jobs) => { const W = S.open(); K.workers = 0; for (const job of jobs) if (typeof job === "function") job(); else await W[job](p, set, K.opts).done; W.close(); return K.workers; };
+        // During the worker's checks: once, at its first word of them.
+        const during = async act => { const W = S.open(), h = W.check(p, set, K.opts), end = K.end(h); let once = false; h.subscribe(x => { if (x.total > 1 && !once) { once = true; act(); } }); const {error} = await end; W.close(); return error; };
+        out.workers = [await count("check", "check"), await count("preview", "check")];
+        const T = WaffleTranslatorClient; WaffleTranslatorClient = {...T, userSettings: () => ({...T.userSettings(), text: {...T.userSettings().text, singleNegation: K.turned ?? T.userSettings().text.singleNegation}})};
+        out.settings = await count("check", () => { K.turned = !T.userSettings().text.singleNegation; }, "check"); WaffleTranslatorClient = T;
+        const absent = [...WaffleRelease.GATE_MODULES, ...WaffleRules.readModules].find(n => !globalThis[n]) || "WaffleFabOutputs", kept = globalThis[absent];
+        out.modules = await during(() => { globalThis[absent] = kept ? undefined : {}; }); globalThis[absent] = kept;
+        const doc = p.documents.find(d => d.kind === "pcb"), id = crypto.randomUUID();
+        out.edit = await during(() => H.edit(() => { doc.items.push({id, kind: "track", layer: "Top", net: "", width: .2, points: [[1, 3], [2, 3]]}); }, "Meanwhile", [{doc, items: [id]}])); H.act("undo");
+        // A job with an output off: its steps are those that are on, and one that cannot read its sources fails alone.
+        const W = S.open(), named = W.release(p, set, K.opts), heard = K.watch(named); await named.done; W.close();
+        out.steps = [...new Set(heard.filter(x => x.index > 1).map(x => x.index + "/" + x.total + " " + x.label))]; out.name = p.name;
+        WaffleTranslatorClient = {...T, exportOptions: async () => { throw Error("The source cannot be read."); }};
+        const V = S.open(); out.source = (await V.release(p, set, K.opts).done).packages[0].report.outputs.map(o => [o.kind, o.status, /cannot be read/.test(o.message)]); V.close(); WaffleTranslatorClient = T;
+        // The worker dies halfway: a new one makes it all again, and the bar waits for it.
+        const Start = Worker, all = []; globalThis.Worker = class extends Start { constructor(...a) { super(...a); all.push(this); } };
+        const U = S.open(), h = U.release(p, K.set, K.opts), said = K.watch(h); let killed = 0;
+        h.subscribe(x => { if (x.index > 6 && !killed) { killed = all.length; all.at(-1).onerror(new Event("error", {cancelable: true})); } });
+        out.lost = [!!(await K.end(h)).value, killed, all.length > killed, said.every((x, i) => !i || x.at >= said[i - 1].at)]; U.close(); globalThis.Worker = Start;
+        const now = performance.now; let ticks = now.call(performance); performance.now = () => ticks += 20;   // each part of the copy takes a turn
+        const held = S.copy(p); performance.now = now; H.edit(() => { p.name += " "; }, "Name", [{fields: ["name"]}]); out.copy = await held; H.act("undo"); return out;
+      });
+      assert.deepEqual([r.workers, r.settings], [[1, 2], 2], "a check has a worker that made nothing, and one with the settings of now");
+      assert.match(r.modules, /other modules than this window/); assert.match(r.edit, /changed during pre-flight/);
+      assert.deepEqual(r.steps.map(x => x.split(" ").slice(0, 2).join(" ")), ["2/6 Bill", "3/6 IPC-2581", "4/6 README", "5/6 " + r.steps[3].split(" ")[1]], JSON.stringify(r.steps));
+      assert.deepEqual(r.source, [["bom", r.source[0][1], false], ["ipc2581", "error", true], ["drc", "skipped", false], ["readme", "ok", false]]);
+      assert.deepEqual(r.lost, [true, 1, true, true]); assert.equal(r.copy, null);
+    }
     // The two dialogs on it. Each worker answers slowly here, so that a release can be met at work.
     const shot = async name => { if (process.env.SCREENS) await page.screenshot({path: path.join(process.env.SCREENS, name + ".png")}); };
     const footer = d => d.locator(".ui-split-foot"), press = (d, name) => footer(d).getByRole("button", {name, exact: true}).click();

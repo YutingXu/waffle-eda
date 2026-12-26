@@ -976,16 +976,19 @@ globalThis.WaffleOutputJobs = (() => {
     return settleStep(r, step, p.res, ms());
   }
   // opts.made(out, set): the result, or the thrown error, of an output made before the run (a PDF, which the page
-  // draws); undefined for every other. opts.tell({index, total, label, id}): before each output.
-  // opts.each({..., row, files}): after it, with its line of the report and its files.
+  // draws); undefined for every other. opts.tell({index, total, label, id}): before each output
+  // that is on. opts.each({..., row, files}): after it, with its line of the report and its files.
   function run(project, ref, opts = {}) {
     const started = Date.now(), r = begin(project, ref, opts);
     r.made = opts.made;
-    for (const [index, step] of r.steps.entries()) {
-      const id = step.out.id;
-      opts.tell?.({index, total: r.steps.length, label: step.label, id});
+    const total = r.steps.filter(s => s.out.enabled).length;
+    let index = 0;
+    for (const step of r.steps) {
+      if (!step.out.enabled) { make(r, step); continue; }   // only its line in the report
+      const id = step.out.id, at = {index: index++, total, label: step.label, id};
+      opts.tell?.(at);
       const row = make(r, step);
-      opts.each?.({index, total: r.steps.length, label: step.label, id, row, files: r.entries.filter(e => e.output === id).map(e => ({name: e.path, data: e.data}))});
+      opts.each?.({...at, row, files: r.entries.filter(e => e.output === id).map(e => ({name: e.path, data: e.data}))});
     }
     return finish(r, opts, started);
   }

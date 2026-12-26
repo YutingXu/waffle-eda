@@ -539,11 +539,14 @@ globalThis.WaffleRelease = (() => {
     const scope = scopeOf(selected);
     const rulesH = sourceBoards.length > 1 ? hash(sourceBoards.map(d => [d.id, rulesHash(project, d)])) : rulesHash(project, board);
     const packages = [], files = [];
+    // One step for each output that is on, and one to pack each package.
+    const sizes = planned.map(x => x.set.outputs.filter(o => o.enabled).length + 1), steps = sizes.reduce((a, b) => a + b, 0);
+    let before = 0;
     for (const [t, {tg, name, named, set}] of planned.entries()) {
-      let done = 0, total = 0;   // one step for each output, and one to pack the package
       const run = Jo.run(project, set, {date, revision, ruleChecks, odbEnabled, provenance, translate, made, calculationSnapshot,
-        tell: tell && (e => { done = t * (e.total + 1); total = planned.length * (e.total + 1); tell({index: done + e.index, total, label: e.label}); done += e.total; })});
-      tell?.({index: done, total, label: name});
+        tell: tell && (e => tell({index: before + e.index, total: steps, label: e.label}))});
+      tell?.({index: before + sizes[t] - 1, total: steps, label: name});
+      before += sizes[t];
       const r = run.report;
       // The runner already hashed the exact bytes shipped in folder packages.
       const fileRows = [], byName = new Map(run.files.map(file => [file.name, {file}]));
