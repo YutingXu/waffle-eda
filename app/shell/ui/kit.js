@@ -1114,17 +1114,18 @@ globalThis.WaffleUIKit = (() => {
   }
 
   // The hold of redraw() on a container: the field with text not given yet, a press or a composition in progress, what was
-  // drawn last (shown), where it is scrolled, and the draw that is owed.
+  // drawn last (shown) and in which units, where it is scrolled, and the draw that is owed.
   const holds = new WeakMap(), TYPED = "textarea,input:not([type=checkbox],[type=radio],[type=button])";
   // (A closed project is not kept for what was drawn of it.)
   const note = x => x && typeof x === "object" ? {ref: new WeakRef(x)} : {value: x}, is = (was, x) => was.ref ? was.ref.deref() === x : was.value === x;
+  const unitsNow = () => G.WaffleNavHost?.units?.();
   const entering = i => G.WaffleNumericFields ? G.WaffleNumericFields.entering(i) : !!i?.waffleNumericEdited;
   const refused = i => i.getAttribute("aria-invalid") === "true" && entering(i) && !G.WaffleNumericFields?.inFlight().length;
   function holdOf(container) {
     if (holds.has(container)) return holds.get(container);
     const active = container.ownerDocument.activeElement, on = (type, run, capture = true) => container.addEventListener(type, run, capture);
     // (A field that already has the keyboard may have been typed in before this listens.)
-    const s = {typed: container.contains(active) && active.matches(TYPED) ? active : null, shown: null, busy: false, press: null, composing: false, scrolled: new Set(), owed: null, pay};
+    const s = {typed: container.contains(active) && active.matches(TYPED) ? active : null, shown: null, units: unitsNow(), busy: false, press: null, composing: false, scrolled: new Set(), owed: null, pay};
     function pay() {
       setTimeout(async () => {
         s.busy = !!s.press;
@@ -1135,10 +1136,11 @@ globalThis.WaffleUIKit = (() => {
         if (draw && !stays && container.isConnected) redraw(container, draw, subject, {...options, read: true});
       });
     }
-    on("input", e => { s.typed = e.target; });
+    // (Only the field with the keyboard is being typed in: a number that was left sends its events once it has been read.)
+    on("input", e => { if (e.target === container.ownerDocument.activeElement) s.typed = e.target; });
     on("compositionstart", () => { s.composing = true; }); on("compositionend", () => { s.composing = false; });
     // (A value given as the browser moves the keyboard on is drawn once it has moved.)
-    on("change", e => { s.typed = null; s.busy ||= e.isTrusted && e.target.matches(TYPED); pay(); });
+    on("change", e => { if (s.typed === e.target) s.typed = null; s.busy ||= e.isTrusted && e.target.matches(TYPED); pay(); });
     on("keydown", e => { if ((e.key === "Enter" || e.key === "Escape") && !e.isComposing) { s.typed = null; pay(); } });
     on("focusout", pay);
     on("scroll", e => { s.scrolled.add(e.target); });
@@ -1158,15 +1160,16 @@ globalThis.WaffleUIKit = (() => {
    *  - The same objects, and a field with text that was not given yet (or a press or a composition in progress): the draw is
    *    owed. It runs once, when the value is given, cancelled or left. Returns false.
    *  - Other objects under the same name (a refresh from another window): it runs now, and what was typed is typed again in
-   *    the new field, whose handlers know the live project. Another name: the text goes with its field.
+   *    the new field, whose handlers know the live project. Another name, or other units (the number would be another
+   *    length): the text goes with its field.
    *  The old field gives nothing as it goes. Focus, caret and scroll stay (keepFocus). Returns true.
    *  A search field acts on each key, so it holds nothing: draw it with its text. An open K.nameRow holds for as long as the
    *  name stays: what follows it reads the live project. late: controls may come after draw() returns. keep(control, alike):
    *  whether the focused control gets the keyboard back (always, without it). */
   function redraw(container, draw, subject, options = {}) {
     const s = holdOf(container), d = container.ownerDocument, from = container.contains(d.activeElement) ? d.activeElement : null;
-    const {late, keep, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of;
-    const same = alike && (!s.shown || s.shown.length === reads.length + 1 && reads.every((x, i) => is(s.shown[i + 1], x)));
+    const {late, keep, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of, units = unitsNow();
+    const same = alike && s.units === units && (!s.shown || s.shown.length === reads.length + 1 && reads.every((x, i) => is(s.shown[i + 1], x)));
     const typed = !!from && (s.typed === from || entering(from));
     // (A number that was just left is read before it is given. One refused before this was asked shows as refused again.)
     const unread = same && !read && [...container.querySelectorAll("input")].some(i => i !== from && entering(i) && !refused(i));
@@ -1181,10 +1184,10 @@ globalThis.WaffleUIKit = (() => {
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && typed ? from.value : undefined}); else draw();
+      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && typed && s.units === units ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
     // (Asked again: drawing may choose what is shown.)
-    const [name, ...now] = subject(); s.shown = [name, ...now.map(note)];
+    const [name, ...now] = subject(); s.shown = [name, ...now.map(note)]; s.units = units;
     s.scrolled.clear();
     for (const [cls, at, top, left] of inner) { const n = container.getElementsByClassName(cls)[at]; if (n) { n.scrollTop = top; n.scrollLeft = left; s.scrolled.add(n); } }
     for (const [n, top] of outer) if (n.scrollTop !== top) {
