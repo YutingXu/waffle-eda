@@ -49,6 +49,13 @@ globalThis.WaffleShell = (() => {
     label.className = "section-toggle ui-disclosure-marker";
     label.setAttribute("aria-expanded", String(!collapsed));
     while (header.firstChild) label.append(header.firstChild);
+    // The title stays on one line; what a narrow dock cuts is in its tooltip, as for a library section title.
+    for (const text of [...label.childNodes].filter(n => n.nodeType === 3 && n.data.trim())) {
+      const title = doc.createElement("span");
+      title.className = "ui-section-title";
+      text.replaceWith(title);
+      title.append(text);
+    }
     header.append(label);
     label.addEventListener("click", event => { event.stopPropagation(); onToggle(label); });
     label.addEventListener("keydown", event => {

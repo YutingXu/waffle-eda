@@ -919,6 +919,7 @@ globalThis.WaffleDatasheetReader = (() => {
       (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
     }});
     Object.assign(card.style, {position: "absolute", zIndex: "var(--z-popover)"});
+    card.style.setProperty("--ui-popover-room", "100%");
 
     const position = () => {
       if (!card.isConnected || !mark.isConnected) return;

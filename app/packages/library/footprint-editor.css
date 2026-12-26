@@ -27,3 +27,10 @@
 .ed-pin-table input[data-col=length] {inline-size:54px}
 /* The pin list's paste box: the surface sizes it (a Library editor tab is no dialog, whose boxes have no grip). */
 textarea.se-paste {resize:none}
+/* A tab beside both side bars in a small window: the inspector goes under the canvas, and the body scrolls to it. */
+@container (max-width:559px) {
+  .ed-body {grid-template-columns:148px minmax(0,1fr);grid-template-rows:max(200px,60%) auto;overflow:auto}
+  .ed-inspector {grid-column:1 / -1;min-block-size:auto;border-inline-start:0;border-block-start:1px solid var(--line)}
+  .ed-body > .ed-inspector > .ui-workspace-controls {flex:none;max-block-size:none;overflow:visible}
+  .ed-body .fe-hint {white-space:nowrap}
+}

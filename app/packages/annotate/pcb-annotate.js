@@ -281,7 +281,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const rail = el("div", null, "ui-workspace-controls");
     rail.append(K.section("Order of processing", {}, order), K.section("Board options", {}, ...optRows));
 
-    const wrap = K.analysisTable(["Lock", "Side", "Current", "Proposed", "Back-annotation"], null, null, {tableClass: "ui-table"});
+    const wrap = K.analysisTable(["Lock", "Side", "Current", "Proposed", "Back-annotation"], null, null, {tableClass: "ui-table pcb-ann-table"});
     const table = wrap.firstElementChild, tbody = table.tBodies[0], issuesEl = el("div");
     table.querySelector("th").title = "Locked designators are never changed";
     const stage = el("div", null, "ui-workspace-stage");

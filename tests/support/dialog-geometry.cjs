@@ -264,8 +264,13 @@ function fieldClipResults(items) {
 
 // Text still cut for other causes (issue 528), as [surface, field, box or cut text, reason], for each walk. The lists
 // can only shrink: a full run fails on an entry that it no longer sees cut.
+const SMALLEST = " in the smallest window"; // names a leftover that only fitMinimum measures
+const BADGE_ROW = "a row's badges leave its title and detail little room: a row's own order of what gives way is still to be settled";
 const CUT_LEFTOVERS = {
   dialogs:[
+    ["Component library" + SMALLEST, ".ui-row-title", BADGE_ROW],
+    ["Component library" + SMALLEST, ".ui-row-detail", BADGE_ROW],
+    ["Rules and constraints" + SMALLEST, ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Apply fab profile · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
     ["Extensions", ".ui-row-detail / Waffle samples · 1.0.0", "the unpacked extension's own tooltip hides the cut text"],
@@ -273,17 +278,19 @@ const CUT_LEFTOVERS = {
     ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],
   ],
   docks:[
+    ["Dock · Library search and source" + SMALLEST, ".ui-row-title", BADGE_ROW],
+    ["Dock · Library search and source" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Dock · calculators at 1024", "Layer", "a long option; its tooltip shows it in full"],
     ["Drawing · sheet and title block", "Sheet 1 orientation", "two selects share the row; the tooltip shows the option in full"],
-    ["Narrow · Rules", ".ui-status-text", "at 700 px the footer's status line gives way to its buttons"],
+    ["Narrow · Rules", ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Panel · selected board cell", "Board in this cell", "a long board name; its tooltip shows it in full"],
     ["Schematic · generic resistor", "E-series", "a long option at 1280 px; its tooltip shows it in full"],
     ["Schematic · generic resistor", "Description value", "a long value scrolls inside its field"],
   ],
 };
-const CUT_KINDS = new Set(["field value clipped", "cut text missing from its tooltip", "cut text squeezed out of view"]);
+const CUT_KINDS = new Set(["field value clipped", "cut text missing from its tooltip", "cut text squeezed out of view", "field value squeezed out of view"]);
 const cutEntry = (surface, metric) => entry => CUT_KINDS.has(metric.kind) && metric.actual > TOLERANCE &&
-  entry[0] === surface && [metric.box, metric.label].includes(entry[1]);
+  (entry[0] === surface || metric.smallest && entry[0] === surface + SMALLEST) && [metric.box, metric.label].includes(entry[1]);
 
 function allowedCut(walk, surface, metric) {
   return CUT_LEFTOVERS[walk].some(cutEntry(surface, metric));
@@ -301,7 +308,7 @@ function staleCuts(walk, rows) {
 // scroll. A field's own text belongs to the clipped-field measurement above.
 const CUT_TEXT_ROOM = 24;
 
-function measureCutText(root, room) {
+function measureCutText(root, {room, whole}) {
   const {hosts, controls, quiet} = WaffleLazy.tooltipTargets, own = "[title],[data-tooltip],[data-tooltip-label]";
   const plain = text => text.replace(/\s+/g, " ").trim();
   // The drawn text of a box, with the keys in it: one space between the caps of a key sequence.
@@ -340,7 +347,7 @@ function measureCutText(root, room) {
       const label = `${where} / ${text}`;
       result.push({kind:"cut text missing from its tooltip", label, box:where, said, actual:Number(!full), expected:0});
       if (!box.closest(".ui-dialog-status")) result.push({kind:"cut text squeezed out of view", label, box:where, room:box.clientWidth,
-        actual:Math.max(0, (box.matches(".ui-section-title,.ui-stat-label,.ui-stat-value") ? box.scrollWidth : room) - box.clientWidth), expected:0});
+        actual:Math.max(0, (whole && box.matches(whole) ? box.scrollWidth : room) - box.clientWidth), expected:0});
       break;
     }
   }
@@ -349,9 +356,9 @@ function measureCutText(root, room) {
   return result;
 }
 
-async function cutText(scope) {
+async function cutText(scope, whole = ".ui-section-title,.ui-stat-label,.ui-stat-value") {
   await scope.evaluate(() => WaffleLazy.need("WaffleTooltip"));
-  return scope.evaluate(measureCutText, CUT_TEXT_ROOM);
+  return scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole});
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {
@@ -733,6 +740,139 @@ async function viewportGeometry(scope) {
   });
 }
 
+// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py), and one between it
+// and the 1024 px that the walks use: a layout made for the smallest window must also hold just above it.
+const MINIMUM_WINDOW = {width:770, height:500}, SMALL_WINDOWS = [MINIMUM_WINDOW, {width:850, height:600}];
+
+// Whether a surface can be used in the room it has:
+// - every control lies inside each box that clips it, or inside one that scrolls to it, and inside the window;
+// - a column never presses a child below the child's own content, unless the child scrolls;
+// - a pane that scrolls shows at least two rows of its content, and does not scroll sideways by a sliver;
+// - a row's icon, texts and badges lie beside each other, and no text is stacked word by word in a strip;
+// - the label of a button, segment, tab, chip or badge stays inside its own box.
+function measureFit(root) {
+  const CONTROL = "button,input,select,textarea,a[href],summary,[role=button],[role=tab],[role=switch],[role=combobox]";
+  const HIDDEN = ".visually-hidden,.sr-only,[inert]", result = [];
+  const shown = node => node.getClientRects().length && node.checkVisibility({visibilityProperty:true}) && !node.closest(HIDDEN);
+  const name = node => node.localName + (node.classList.length ? "." + [...node.classList].slice(0, 2).join(".") : "");
+  const say = node => (node.getAttribute("aria-label") || node.textContent || node.placeholder || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const add = (kind, node, actual, more) => result.push({kind, label:`${name(node)} / ${say(node)}`, actual, expected:0, tolerance:2, ...more});
+  const scrolls = value => /auto|scroll/.test(value), style = getComputedStyle;
+  const textRects = node => {
+    const range = document.createRange(); range.selectNodeContents(node);
+    return [...range.getClientRects()].filter(rect => rect.width > 1 && rect.height > 1);
+  };
+  // The part of a row's text that its own box leaves in view.
+  const drawn = node => {
+    const box = node.getBoundingClientRect(), clips = style(node).overflowX !== "visible";
+    return textRects(node).map(({left, right, top, bottom}) => clips ? {left:Math.max(left, box.left), right:Math.min(right, box.right), top, bottom} : {left, right, top, bottom});
+  };
+  // How far `node` sticks out of the boxes that clip it, on the axes where nothing scrolls to it.
+  const cut = node => {
+    const box = node.getBoundingClientRect(), past = {x:0, y:0}, free = {x:false, y:false};
+    let by = "";
+    for (let clip = node.parentElement; clip; clip = clip.parentElement) {
+      const css = style(clip), edge = clip === document.documentElement ? {left:0, top:0, right:innerWidth, bottom:innerHeight} : clip.getBoundingClientRect();
+      for (const [axis, start, end, overflow] of [["x", "left", "right", css.overflowX], ["y", "top", "bottom", css.overflowY]]) {
+        if (free[axis] || css.display === "contents") continue;
+        if (scrolls(overflow)) free[axis] = true;
+        else if (overflow !== "visible" || clip === document.documentElement) {
+          const over = Math.max(edge[start] - box[start], box[end] - edge[end]);
+          if (over > past[axis]) { past[axis] = over; by = name(clip); }
+        }
+      }
+      if (css.position === "fixed" || clip.matches(":modal,:popover-open")) clip = document.body;
+    }
+    return {actual:Math.max(past.x, past.y), by};
+  };
+  for (const node of root.querySelectorAll(CONTROL)) if (shown(node)) {
+    const {actual, by} = cut(node);
+    add("control out of reach", node, actual, {by});
+  }
+  for (const node of [root, ...root.querySelectorAll("*")]) {
+    if (!shown(node) || node.closest("svg,select,textarea")) continue;
+    const css = style(node);
+    if (scrolls(css.overflowY) && node.scrollHeight > node.clientHeight + 4) add("scrolling pane too low", node, Math.max(0, 48 - node.clientHeight), {content:node.scrollHeight});
+    const over = node.scrollWidth - node.clientWidth;
+    if (scrolls(css.overflowX) && over > 0) {
+      add("scrolls sideways by a sliver", node, over < 24 ? over : 0);
+      add("scrolling pane too narrow", node, Math.max(0, 120 - node.clientWidth), {content:node.scrollWidth});
+    }
+    if (css.display.endsWith("flex") && css.flexDirection.startsWith("column") || css.display.endsWith("grid")) for (const child of node.children) {
+      const own = style(child);
+      if (!shown(child) || scrolls(own.overflowY) || /absolute|fixed/.test(own.position) || !/^(flex|grid|block)$/.test(own.display) || child.matches(CONTROL)) continue;
+      const bottoms = [...child.childNodes].flatMap(part => part.nodeType === 3 ? textRects(part) :
+        part.nodeType === 1 && shown(part) && !/absolute|fixed/.test(style(part).position) ? [part.getBoundingClientRect()] : []).map(rect => rect.bottom);
+      if (bottoms.length) add("content pressed out of its box", child, Math.max(0, Math.max(...bottoms) - child.getBoundingClientRect().bottom), {tolerance:4});
+    }
+  }
+  for (const row of root.querySelectorAll(".ui-row")) if (shown(row)) {
+    const parts = [...row.querySelectorAll(".ui-row-icon,.ui-row-title,.ui-row-detail,.ui-row-meta,.ui-badge")].filter(shown)
+      .map(node => ({node, rects:node.matches(".ui-row-icon,.ui-badge") ? [node.getBoundingClientRect()] : drawn(node)}));
+    for (const [index, a] of parts.entries()) for (const b of parts.slice(index + 1)) if (!a.node.contains(b.node))
+      add("row parts overlap", row, Math.max(0, ...a.rects.flatMap(p => b.rects.map(q =>
+        Math.min(p.right - q.left, q.right - p.left, p.bottom - q.top - 2, q.bottom - p.top - 2)))), {parts:[name(a.node), name(b.node)]});
+  }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const run = walker.currentNode, node = run.parentElement;
+    if (!/[\p{L}\p{N}]/u.test(run.data) || node.closest("svg,option,textarea") || !shown(node)) continue;
+    const rects = textRects(run), width = Math.max(...rects.map(rect => rect.right)) - Math.min(...rects.map(rect => rect.left));
+    if (rects.length > 3 && width < 72) add("text stacked in a strip", node, rects.length - 3, {width, tolerance:0});
+    // A part that cuts its own text (an ellipsis) keeps it inside: that text is measured by measureCutText.
+    const control = node.closest("button,.ui-segment,[role=tab],.ui-chip,.ui-badge"), box = control?.getBoundingClientRect();
+    let own = node;
+    while (control && own !== control && style(own).overflowX === "visible") own = own.parentElement;
+    if (control && style(own).overflowX === "visible") add("label runs out of its control", control, Math.max(0, ...rects.flatMap(rect => [box.left - rect.left, rect.right - box.right])));
+  }
+  return result;
+}
+
+// In the smallest window a field, a title and a stat may be cut, like any other text: 24 px of it stay in view.
+async function fit(page, session, scope) {
+  const fieldTexts = fieldClipResults(await fields(page, session, scope)).map(metric => ({...metric, kind:"field value squeezed out of view",
+    actual:Math.max(0, Math.min(CUT_TEXT_ROOM, metric.text) - metric.room)}));
+  return [...await scope.evaluate(measureFit), ...fieldTexts, ...await cutText(scope, null)];
+}
+
+const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+// Both walks measure every surface in the small windows as well, after opening it in their own, so a surface that
+// keeps the size or the place it had there fails too. A popover or menu belongs to the control it opened from and is
+// measured where it opened: open it in the smallest window (inMinimumWindow) to have it measured there.
+async function fitMinimum(page, session, scope) {
+  const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW, result = [];
+  // A dialog or tool (not a panel's content, which its dock scrolls) also lies inside the window itself.
+  const own = await scope.evaluate(node => node.hasAttribute("data-geometry-surface"));
+  const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope)].map(metric => ({...metric, smallest:true}));
+  if (size.width < width) return [];
+  if (size.width === width && size.height === height ||
+    await scope.evaluate(node => !!node.closest(".ui-popover,.work-menu,.clip-picker,[popover]"))) return measure();
+  try {
+    for (const small of SMALL_WINDOWS) {
+      await page.setViewportSize(small);
+      await settle(page);
+      if (await scope.isVisible()) result.push(...(await measure()).map(metric => ({...metric, window:small.width})));
+    }
+    return result;
+  } finally {
+    await page.setViewportSize(size);
+    await settle(page);
+  }
+}
+
+// A walk's fixture once more, opened in the smallest window.
+function inMinimumWindow(page, {name, open, finish}) {
+  let size;
+  return {name:name + SMALLEST, async open() {
+    size = page.viewportSize();
+    await page.setViewportSize(MINIMUM_WINDOW);
+    return open();
+  }, async finish() {
+    try { await finish?.(); } finally { await page.setViewportSize(size); }
+  }};
+}
+
 // A library editor's Insert at pointer launcher (touch only, library-panel-ui.js) sits on its canvas's bottom-end
 // corner, 12 px in, and covers none of the editor's controls: it once covered the footer's last button.
 async function assertLauncher(target) {
@@ -788,4 +928,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts};
+  sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
+  fitMinimum, inMinimumWindow};

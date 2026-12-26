@@ -89,10 +89,11 @@ globalThis.WaffleSignalsPanelUI = (() => {
       flipBtn, moreBtn);
     const create = el("div", null, "sig-create"); create.hidden = true;
     const input = el("div", null, "sig-input"); input.hidden = true;
-    const list = el("div", null, "sig-list pane-scroll"); list.setAttribute("role", "tree"); list.setAttribute("aria-label", "Signals"); list.tabIndex = 0;
-    panel.append(head, tabs, tools, actionsBar, input, create, list, naming);
+    const list = el("div", null, "sig-list"), body = el("div", null, "sig-body pane-scroll"); list.setAttribute("role", "tree"); list.setAttribute("aria-label", "Signals"); list.tabIndex = 0;
+    body.append(create, list);
+    panel.append(head, tabs, tools, actionsBar, input, body, naming);
     nav.append(panel);
-    ui = {count, find, search, filter, list, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
+    ui = {count, find, search, filter, list, body, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
     list.addEventListener("keydown", keys);
     const spec = {id: "signals", title: "Signals", element: panel, area: "right", action: "signals-panel"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
@@ -181,6 +182,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     make.open = !make.open;
     if (make.open) { make.nets = new Set(selectedNets()); make.name = ""; make.query = ""; }
     paintCreate();
+    if (make.open) ui.body.scrollTop = 0; // the form is above the list
   }
   function paintCreate() {
     const box = ui.create;
@@ -285,7 +287,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
       const selected = b.dataset.view === state.view;
       b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1;
     }
-    ui.tools.hidden = ui.actionsBar.hidden = ui.list.hidden = naming; ui.naming.hidden = !naming;
+    ui.tools.hidden = ui.actionsBar.hidden = ui.body.hidden = ui.list.hidden = naming; ui.naming.hidden = !naming;
     if (ui.flipBtn) ui.flipBtn.hidden = !(sel?.type === "signal" && sel.kind === "diff");
     if (naming || !make.open) ui.create.hidden = true;
     if (naming) { paintNaming(); return; }

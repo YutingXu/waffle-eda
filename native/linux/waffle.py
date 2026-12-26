@@ -1845,6 +1845,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     application.add_window(window)
     window.set_icon_name("org.waffle.editor")
     window.set_default_size(1250, 800)
+    window.set_size_request(770, 500)  # the smallest window, as on macOS and Windows
     window.add(editor)
     # X11 without a compositor ignores top-level opacity.
     map_on_reveal = not window.is_composited()

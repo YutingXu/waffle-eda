@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 
 const {fixture:datasheetPdf} = require("./datasheet-pdf.cjs");
+const {inMinimumWindow} = require("./dialog-geometry.cjs");
 
 const directory = path.join(__dirname, "../fixtures/format-2/notebook");
 const manifest = "Notebook.waffle";
@@ -81,6 +82,25 @@ function cases(page) {
     await reader.locator(".docs-page img").first().waitFor();
   };
 
+  const snip = {name:"Preview a snip of an open datasheet page", async open() {
+    await openDatasheet();
+    await button(reader, "Snip").click();
+    const box = await reader.evaluate(panel => {
+      const view = panel.querySelector(".docs-pages").getBoundingClientRect();
+      const shown = [...panel.querySelectorAll(".docs-page")].find(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= view.top - 2 && rect.top < view.bottom - 80 && node.querySelector("img");
+      }).getBoundingClientRect();
+      return {x:shown.x, y:shown.y, width:shown.width, height:shown.height};
+    });
+    await page.mouse.move(box.x + 12, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * .7, box.y + box.height * .3, {steps:5});
+    await page.mouse.up();
+    await page.getByRole("dialog", {name:"Snip", exact:true}).locator("canvas:not(.ui-skeleton)").waitFor();
+  }, async finish() {
+    await button(reader, "Snip").click();
+  }};
   return [
     {name:"Edit a saved calculation with a bound assertion", async open() {
       await openNotebook(page);
@@ -182,25 +202,7 @@ function cases(page) {
       await dialog.getByRole("textbox", {name:"Name of pin 1", exact:true}).waitFor();
       await dialog.getByRole("checkbox", {name:"Two-row header footprint", exact:true}).waitFor();
     }},
-    {name:"Preview a snip of an open datasheet page", async open() {
-      await openDatasheet();
-      await button(reader, "Snip").click();
-      const box = await reader.evaluate(panel => {
-        const view = panel.querySelector(".docs-pages").getBoundingClientRect();
-        const shown = [...panel.querySelectorAll(".docs-page")].find(node => {
-          const rect = node.getBoundingClientRect();
-          return rect.top >= view.top - 2 && rect.top < view.bottom - 80 && node.querySelector("img");
-        }).getBoundingClientRect();
-        return {x:shown.x, y:shown.y, width:shown.width, height:shown.height};
-      });
-      await page.mouse.move(box.x + 12, box.y + 10);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width * .7, box.y + box.height * .3, {steps:5});
-      await page.mouse.up();
-      await page.getByRole("dialog", {name:"Snip", exact:true}).locator("canvas:not(.ui-skeleton)").waitFor();
-    }, async finish() {
-      await button(reader, "Snip").click();
-    }},
+    snip, inMinimumWindow(page, snip),
     {name:"Confirm embedding an open datasheet in the saved project", async open() {
       await openDatasheet();
       // Only the desktop asset transport is substituted; the confirmation comes before any of it is used.

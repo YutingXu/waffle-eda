@@ -442,8 +442,9 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-settings-group-head) > :is(.ui-section-actions) {display:flex;align-items:center;gap:var(--s-4)}
 
 /* ---- List row and tree row --------------------------------------------------------------------- */
-/* One row: [leading icon] title + optional detail line, [meta], [actions shown on hover or focus]. */
-:is(.ui-list) {display:grid;align-content:start;gap:0;min-inline-size:0;margin:0;padding:0;list-style:none}
+/* One row: [leading icon] title + optional detail line, [meta], [actions shown on hover or focus]. In a list of limited
+   height the rows keep their own height and the list scrolls: a two-line row never shrinks to fit. */
+:is(.ui-list) {display:grid;grid-auto-rows:max-content;align-content:start;gap:0;min-inline-size:0;margin:0;padding:0;list-style:none}
 /* A list of K.rows (K.list, data-columns) lends its columns to its rows (subgrid), so the meta and action columns line
    up from row to row, whether a row has actions or not; a row with nothing before its text (no icon, box or handle)
    starts the text on the row's 8 px inset, under a section head's text. Trees and reorderable lists keep their own
@@ -464,7 +465,8 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 .ui-list[data-columns][data-reorder]:not([data-layout],[role=tree]) > .ui-row:not(.ui-tree-row) > :is(.ui-row-meta,.ui-row-actions) {justify-self:end}
 /* A tree K.list: the rows share the meta and action columns (E3), and keep their depth: the disclosure, icon and text
    share the leading column, each offset by the row's depth and what comes before it (the 12 px disclosure, a 16 px
-   icon, 6 px gaps), so they sit where a tree row's own columns put them. */
+   icon, 6 px gaps), so they sit where a tree row's own columns put them. A row whose lead holds more than one 16 px
+   icon gives its width in --ui-row-lead. */
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) {display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:var(--s-6)}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) > * {grid-column:1 / -1}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) > .ui-tree-row {grid-template-columns:subgrid;padding-inline-start:var(--s-8)}
@@ -474,13 +476,13 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) > .ui-tree-row > .ui-row-text {justify-self:stretch;
   padding-inline-start:calc(var(--ui-depth) * var(--s-16) + var(--s-12) + 2 * var(--s-6))}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) > .ui-tree-row:has(> .ui-row-icon) > .ui-row-text {
-  padding-inline-start:calc(var(--ui-depth) * var(--s-16) + var(--s-12) + var(--s-16) + 2 * var(--s-6))}
+  padding-inline-start:calc(var(--ui-depth) * var(--s-16) + var(--s-12) + var(--ui-row-lead,var(--s-16)) + 2 * var(--s-6))}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) > .ui-tree-row > .ui-row-meta {grid-area:1 / 2;justify-self:end}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]) > .ui-tree-row > .ui-row-actions {grid-area:1 / 3;justify-self:end}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]):not(:has(> .ui-row > .ui-row-actions)) {grid-template-columns:minmax(0,1fr) auto}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
-   frame stays plain. Its rows keep their own height: a two-line row never shrinks to fit. */
-.ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:auto;grid-auto-rows:max-content}
+   frame stays plain. */
+.ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:hidden auto}
 @media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ui-list-row-height,var(--ctl-h-lg)))}}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
@@ -510,6 +512,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row) > :is(.ui-row-lead) {justify-self:center;margin:0}
 :is(.ui-row) > :is(.ui-row-icon):not(.ui-row-icons,.ui-dot,.ui-row-lead,.ui-thumb,.ui-shortcut) {inline-size:var(--s-16);block-size:var(--s-16)}
 :is(.ui-row-icons) {display:inline-flex;align-items:center;gap:var(--s-2);color:var(--icon-ink)}
+.ui-tree-row:has(> .ui-row-icons) {--ui-row-lead:calc(2 * var(--chrome-glyph-dense) + var(--s-2))}
 :is(.ui-row-icons) > .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
 :is(.ui-row-icons) > .icon[data-absent] {opacity:.22;color:var(--muted)}
 :is(.ui-row) > :is(.ui-row-text) {grid-column:2;display:grid;min-inline-size:0}
@@ -732,12 +735,14 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 /* Toolbar buttons keep their width and one line, in a toolbar and in a dialog's toolbar band; fields and the search
    give way first. */
 :is(.ui-toolbar,.ui-sheet-toolbar) > :is(.ui-button,.ui-icon-button,.ui-segmented,.ui-checkbox-row) {flex:none;white-space:nowrap}
-.ui-sheet-toolbar > .ui-checkbox-row[data-detail] {flex:1 1 0;min-inline-size:0;white-space:normal}
+.ui-sheet-toolbar > .ui-checkbox-row[data-detail] {flex:1 1 240px;min-inline-size:0;white-space:normal}
 .ui-sheet-toolbar > .ui-checkbox-row[hidden] {display:none}
 /* Let a quiet action start any flex line on the text edge. Within a line the preceding item's margin
    compensates for the button's outdent, keeping the normal gap without measuring line breaks. */
-.ui-toolbar[data-wrap] > .ui-button[data-variant=quiet] {margin-inline-start:calc(-1 * (var(--ctl-px) + 1px))}
-.ui-toolbar[data-wrap] > :has(+ .ui-button[data-variant=quiet]) {margin-inline-end:calc(var(--ctl-px) + 1px)}
+.ui-sheet-toolbar {--ui-line-outdent:calc(var(--ctl-px) + 1px)}
+:is(.ui-toolbar[data-wrap],.ui-sheet-toolbar) > .ui-button[data-variant=quiet] {margin-inline-start:calc(-1 * var(--ui-line-outdent,calc(var(--ctl-px) + 1px)))}
+:is(.ui-toolbar[data-wrap],.ui-sheet-toolbar) > :has(+ .ui-button[data-variant=quiet]:not([hidden])) {margin-inline-end:var(--ui-line-outdent,calc(var(--ctl-px) + 1px))}
+.ui-sheet-toolbar > .ui-toolbar-sep:has(+ .ui-button[data-variant=quiet]:not([hidden])) {margin-inline-end:calc(var(--ui-line-outdent) + var(--s-2))}
 /* A field with its caption (K.toolbarField): the caption in the property row's caption face. */
 :is(.ui-toolbar-field) {display:inline-flex;align-items:center;gap:var(--s-6);flex:none;min-inline-size:0}
 :is(.ui-toolbar-field) > span:first-child {color:var(--muted);font-size:var(--fs-12);white-space:nowrap}
@@ -805,8 +810,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   padding:var(--s-12) var(--s-16);border-block-start:1px solid var(--line);background:var(--panel);
 }
 :is(.ui-split-foot-start,.ui-split-foot-end) {display:flex;align-items:center;gap:var(--s-8);min-inline-size:0;margin:0}
-/* A toolbar band under a dialog's head (and a sheet editor's): quiet buttons, selects, search and fields. */
-.ui-sheet-toolbar {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-6) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft)}
+/* A toolbar band under a dialog's head (and a sheet editor's): quiet buttons, selects, search and fields. It wraps as
+   a toolbar with data-wrap does: one line wherever it fits. */
+.ui-sheet-toolbar {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4) var(--s-8);padding:var(--s-6) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft)}
 /* The builder's banded frame (WaffleShell.dialog): between the head (and its tabs and toolbar) and the foot, one body
    region that scrolls with a 16 px inset; a split layout in it fills it edge to edge. */
 .shell-dialog.ui-split-dialog > .ui-dialog-body {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-16)}
@@ -846,6 +852,10 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   display:grid;grid-template-columns:var(--ui-manager-side,240px) minmax(0,1fr);
   flex:1 1 auto;min-block-size:0;overflow:hidden;
 }
+/* A column that scrolls never presses a part below its content: the column scrolls instead. A part that fills or
+   scrolls itself says so in its own rule, which wins (a lone section title says otherwise only for a heading's row). */
+:where(.ui-panel-body,.ui-manager-side-list,.ui-manager-detail,.ui-workspace-controls,.ui-workspace-stage) > :where(*) {flex-shrink:0}
+:is(.ui-panel-body,.ui-manager-side-list,.ui-manager-detail,.ui-workspace-controls,.ui-workspace-stage) > .ui-section-title {flex-shrink:0}
 :is(.ui-manager-side) {
   display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:hidden;
   background:var(--chrome);border-inline-end:1px solid var(--line);
@@ -953,18 +963,27 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-stat-value)[data-tone=warning] {color:var(--warning)}
 :is(.ui-stat-value)[data-tone=danger] {color:var(--error)}
 
-:is(.ui-split-dialog)[data-docked=true] :is(.ui-split-manager,.ui-split-workspace) {grid-template-columns:minmax(0,1fr);overflow:auto}
-:is(.ui-split-dialog)[data-docked=true] :is(.ui-manager-side,.ui-workspace-controls) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
-:is(.ui-split-dialog)[data-docked=true] :is(.ui-manager-main,.ui-workspace-stage) {overflow:visible}
-@media (max-width:720px) {
-  :is(.ui-split-manager,.ui-split-workspace) {grid-template-columns:minmax(0,1fr);overflow:auto}
-  :is(.ui-manager-side,.ui-workspace-controls) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
-  :is(.ui-manager-main,.ui-workspace-stage) {overflow:visible}
+/* A split follows the width of the surface that holds it, the container ui-split: a large or workspace dialog's body, or
+   a tool. Below 720 px its panes stack, each as tall as its content, and scroll as one. In the smallest window (770 px:
+   a 720 px dialog, a 754 px tool) two panes still fit, the rail at its own width, but not three: a workspace inside a
+   manager stacks. A feature's own inner columns stack at the same 754 px, or at the width they need. A medium dialog
+   keeps its two panes at its own 560 px, so it is measured only in a window too narrow for them, or docked to a side. */
+.shell-dialog[data-size] > .ui-dialog-body,.shell-dialog[data-docked=true] > .ui-dialog-body {container:ui-split / inline-size}
+@media (max-width:720px) {.shell-dialog.ui-split-dialog > .ui-dialog-body {container:ui-split / inline-size}}
+@container ui-split (max-width:754px) {
+  .ui-split-manager .ui-split-workspace {grid-template-columns:minmax(0,1fr);overflow:auto}
+  .ui-split-manager .ui-workspace-controls {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
+  .ui-split-manager .ui-workspace-stage {min-block-size:auto;overflow:visible}
+}
+@container ui-split (max-width:719px) {
+  :is(.ui-dialog-body,.ui-tool-surface) :is(.ui-split-manager,.ui-split-workspace) {grid-template-columns:minmax(0,1fr);overflow:auto}
+  :is(.ui-dialog-body,.ui-tool-surface) :is(.ui-manager-side,.ui-workspace-controls) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
+  :is(.ui-dialog-body,.ui-tool-surface) :is(.ui-manager-main,.ui-workspace-stage) {min-block-size:auto;overflow:visible}
 }
 
 /* ---- Tool surface: dockable, tearable CAD tool host (container-name: ui-tool) ----------------- */
 :is(.ui-tool-surface) {
-  container-type:inline-size;container-name:ui-tool;
+  container:ui-tool ui-split / inline-size;
   display:flex;flex-direction:column;inline-size:100%;block-size:100%;min-inline-size:0;min-block-size:0;
   overflow:hidden;background:var(--surface);color:var(--ink);
 }
@@ -1025,11 +1044,6 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) + :is(.ui-tool-controls) {margin-inline-start:0}
 /* Responsive container query breakpoints driven by actual panel width (not viewport width). */
 :is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) {padding:0;display:flex;flex-direction:column;overflow:hidden}
-@container ui-tool (max-width:719px) {
-  :is(.ui-tool-surface) :is(.ui-split-manager,:is(.ui-split-workspace)) {grid-template-columns:minmax(0,1fr);overflow:auto}
-  :is(.ui-tool-surface) :is(.ui-manager-side,:is(.ui-workspace-controls)) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
-  :is(.ui-tool-surface) :is(.ui-manager-main,:is(.ui-workspace-stage)) {overflow:visible}
-}
 @container ui-tool (max-width:599px) {
   :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-8);gap:var(--s-4)}
   :is(.ui-tool-surface) > :is(.ui-tool-content) {padding:var(--s-8)}

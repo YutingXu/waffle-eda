@@ -17,6 +17,10 @@
 @container (width < 290px) {
   .sch-channels-card .ui-prop-row:has(> .ui-segmented) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
 }
+/* A touch stepper in the card of the smallest window does too: its two buttons leave the value no room beside a caption. */
+@media (any-pointer:coarse) {
+  @container (width < 200px) {.sch-channels-card .ui-prop-row:has(> .ui-stepper) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}}
+}
 /* The repeater (K.popover): the body scrolls; its warnings and footer stay below it. Its nets are two even columns. */
 .sch-channels-card:has(> .sch-channels-body) {display:flex;flex-direction:column;overflow:hidden}
 .sch-channels-body {flex:0 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
