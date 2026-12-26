@@ -9,6 +9,7 @@ if (typeof require === "function") {
   if (!globalThis.WaffleRooms) require("../pcb-editing/rooms.js");
   if (!globalThis.WaffleComponentClasses) require("../pcb-editing/component-classes.js");
   if (!globalThis.WafflePCBDraw) require("../pcb-editing/pcb-draw.js");
+  if (!globalThis.WaffleSchAppearance) require("../schematic-authoring/sch-appearance.js");
   if (!globalThis.WaffleRules) require("./rules.js");
   if (!globalThis.WaffleProjectRules) require("../../kernel/records/project-rules.js");
 }
@@ -48,9 +49,11 @@ if (typeof require === "function") {
 globalThis.WaffleDRCPours = (() => {
   const G = globalThis, R = () => G.WaffleRules, P = () => G.WafflePCBPours;
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
-  // The modules that the check, or what it reads of the rules engine, takes a part of its answer from.
-  const NEEDS = Object.freeze(["Waffle", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleSpatial", "WaffleBoardShape", "WaffleSignals", "WaffleNetTies", "WafflePCBPours",
-    "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WaffleLandContours", "WafflePCBDraw", "WaffleRules", "WaffleProjectRules"]);
+  // The modules that the check, or what it reads of the rules engine, takes a part of its answer from; and the one that
+  // holds the Single "\" negation preference, by which the rules engine letters copper text in the same whole check.
+  const NEEDS = Object.freeze(["Waffle", "WaffleLayers", "WafflePackedBoard", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleGeometryCurves", "WaffleSpatial", "WaffleBoardShape",
+    "WaffleSignals", "WaffleNetTies", "WafflePCBPours", "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WafflePCBAppearance", "WaffleResolvedLand", "WaffleLandContours",
+    "WafflePCBDraw", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
   function loaded() {
     const absent = NEEDS.filter(name => !G[name]);
     if (absent.length) throw Error("Poured copper cannot be checked: " + absent.join(", ") + (absent.length > 1 ? " are" : " is") + " not loaded.");
@@ -427,8 +430,8 @@ globalThis.WaffleDRCPours = (() => {
     const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})});
     return ordered(g.copper, g.holes);
   }
-  // One item's, from a thread's feature table (WaffleRules.kit.featureTable), its copper text left out (a pour
-  // clears no text here); kept as long as the table's entry.
+  // One item's, from a thread's feature table (WaffleRules.kit.featureTable), its copper text left out (this
+  // check does not measure poured copper against it); kept as long as the table's entry.
   const CLEARED = new WeakMap();
   function clearedOf(doc, defs, item, features, project) {
     const e = features.of(doc, defs, item, project);

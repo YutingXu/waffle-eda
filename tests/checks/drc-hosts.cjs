@@ -90,6 +90,14 @@ function opened(source, name, G = globalThis) {
   const project = G === globalThis ? source : G.JSON.parse(JSON.stringify(source)), board = project.documents.find(d => d.name === name);
   return {project, board, defs: new G.Map(project.library.map(d => [d.id, d])), rules: G.WaffleRules.stored(board, project)};
 }
+// How many findings a host has for a track where the bar over a copper text stands: the Single "\" negation preference,
+// on by default, letters it so.
+function overlined(G) {
+  const board = G.JSON.parse(JSON.stringify({id: "text", kind: "pcb", name: "Text", outline: [[0, 0], [20, 0], [20, 20], [0, 20]], items: [
+    {id: "name", kind: "label", layer: "Top", x: 5, y: 10, angle: 0, size: 2, text: "\\RESET"},
+    {id: "over", kind: "track", net: "N", layer: "Top", width: .2, points: [[6, 7.4], [10, 7.4]]}]}));
+  return G.WaffleRules.checkBoard(board, new G.Map(), G.WaffleRules.defaults()).violations.length;
+}
 const {before, after} = projects();
 const manual = found(after, globalThis);
 if (process.argv.includes("--project")) {
@@ -130,6 +138,7 @@ require("../support/async-suite.cjs")(async () => {
     const {project, defs, board, rules} = opened(after, "Scopes", G), early = G.WaffleRules.checkBoard(board, defs, rules, {project});
     assert.deepEqual([early.complete, early.violations.filter(v => v.poured).length, early.notes.includes("Poured copper checks are waiting for the design rules.")], [false, 0, true]);
     assert.ok(WaffleLazy.validatorsFor(after).includes("WaffleDesignQuery"));
+    assert.equal(overlined(G), 1);
     assert.deepEqual(found(after, host(page("WaffleRules", "WaffleDesignQuery"))), manual);
   });
   await test("the board worker finds the same", () => {
@@ -138,6 +147,7 @@ require("../support/async-suite.cjs")(async () => {
     vm.runInContext(WaffleDRCWorkerSource, G);
     assert.deepEqual(absent(G), []);
     assert.deepEqual(found(after, G), manual);
+    assert.equal(overlined(G), 1);
   });
   await test("the release worker finds the same", async () => {
     const G = host(["packages/fab-outputs/release-worker.js"]);
@@ -147,13 +157,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(reply.type, "ready", reply.message);
     assert.deepEqual(absent(G), []);
     assert.deepEqual(found(after, G), manual);
+    assert.equal(overlined(G), 1);
   });
   await test("CommonJS that loads the rules alone finds the same", () => {
     const out = execFileSync(process.execPath, ["-e", `const {appFile} = require(${JSON.stringify(require.resolve("../support/app-source-paths.cjs"))});
       for (const m of ["model", "rules", "project-rules", "signals"]) require(appFile(m + ".js"));
-      const project = JSON.parse(require("node:fs").readFileSync(0, "utf8")), mm = ${mm}, found = ${found};
-      console.log(JSON.stringify(found(project, globalThis)));`], {input: JSON.stringify(after), encoding: "utf8"});
-    assert.deepEqual(JSON.parse(out), manual);
+      const project = JSON.parse(require("node:fs").readFileSync(0, "utf8")), mm = ${mm}, found = ${found}, overlined = ${overlined};
+      console.log(JSON.stringify([found(project, globalThis), overlined(globalThis)]));`], {input: JSON.stringify(after), encoding: "utf8"});
+    assert.deepEqual(JSON.parse(out), [manual, 1]);
   });
   await test("a comparison in the page and in its worker finds what the poured copper of the later version breaks", async () => {
     // The comparison lists the findings of the Clearance rules.
@@ -177,6 +188,10 @@ require("../support/async-suite.cjs")(async () => {
     const without = (name, fn) => { const was = globalThis[name]; delete globalThis[name]; try { return fn(); } finally { globalThis[name] = was; } };
     for (const name of WaffleDRCPours.NEEDS) for (const check of [WaffleDRCPours.verify, (...a) => WaffleDRCPours.session().steps(...a).next()])
       assert.throws(() => without(name, () => check(board, defs, rules, {project: after})), {message: "Poured copper cannot be checked: " + name + " is not loaded."});
+    // No other module loaded here has a part in its answer, but for the compiler of rule scopes, which the check waits for.
+    const others = Object.keys(globalThis).filter(name => /^Waffle/.test(name) && !WaffleDRCPours.NEEDS.includes(name) && !/^WaffleD(RCPours|esignQuery)/.test(name));
+    assert.ok(others.length > 9, others.join());
+    for (const name of others) assert.deepEqual(without(name, () => found(after, globalThis)), manual, "without " + name);
     const result = without("WaffleNetTies", () => WaffleDiff.compare(before, after, {drc: true})), {changes, stats} = result;
     const failed = ["The design rule check failed for 5 boards: their violations are not compared."];
     assert.equal(changes.filter(c => c.category === "drc").length, 0);
