@@ -58,7 +58,7 @@ globalThis.WaffleDRCView = (() => {
     if (split) result = split.result;
     for (const v of result.violations) rows.push({class:v.type === "unrouted" || v.warning ? "Warning" : "Error", source:(v.ruleSet ? v.ruleSet + " › " : "") + (v.ruleName || v.source || v.type), text:plain(v) + measure(v, unit),
       document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v});
-    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:checker().describe(r, rules, unit) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
+    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:(checker()?.describe?.(r, rules, unit) || r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
       document:doc?.name || "", documentId:doc?.id, time});
     for (const r of result.rules) if (r.count) rows.push(rule(r));
     if (passed.length) {
