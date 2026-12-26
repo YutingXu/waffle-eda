@@ -589,6 +589,17 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(written(),original);
 }
 
+// Lengths taken from a record in delay units by an earlier import: the rule stays the board's, and its record is written as it was.
+{
+  const p=A.project("Earlier delays"),board=p.documents.find(d=>d.kind==="pcb");
+  const record=units=>"RULEKIND=Length|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|MINLIMIT=0mil|MAXLIMIT=100000mil|MAXDELAY=150.0|USEDELAYUNITS="+units+"|NAME=Delay|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All";
+  board.sourceRules=[record("FALSE")];assert.equal(WaffleImportRules.apply(board,p).converted,1);
+  board.sourceRules=[record("TRUE")];
+  const file=X.exportBoard(p,board);
+  assert.deepEqual(WafflePCB.asciiRuleRecords(file.content).map(line=>WaffleAltiumRules.describe(line).fields),board.sourceRules.map(line=>WaffleAltiumRules.describe(line).fields));
+  assert.ok(!file.diagnostics.some(d=>/“Delay”/.test(JSON.stringify(d))));
+}
+
 // An editable layer width table writes Altium's corresponding dimensions in the ASCII file.
 {
   const p=A.project("Layer widths"),board=p.documents.find(d=>d.kind==="pcb");

@@ -302,6 +302,23 @@ for(const side of [1,2]){
   assert.match(room(board).reason,/names a room/);assert.equal(room({...board,rooms:[{name:"r1"}]}).status,"supported");
 }
 
+// Settings that change what a record's numbers mean are read, or named in the report.
+{
+  const report=line=>WaffleAltiumRuleConversion.sourceReport([line])[0],read=line=>WaffleAltiumRuleConversion.fromAltium(line).rule;
+  const via=src("RoutingVias","Templates","MINWIDTH=50mil|WIDTH=50mil|MAXWIDTH=50mil|MINHOLEWIDTH=28mil|HOLEWIDTH=28mil|MAXHOLEWIDTH=28mil|USEVIATEMPLATES=TRUE");
+  const {diameterMin,diameterPreferred,diameterMax,holeMin,holePreferred,holeMax}=read(via);
+  assert.deepEqual([diameterMin,diameterPreferred,diameterMax,holeMin,holePreferred,holeMax],[null,1.27,null,null,.7112,null]);
+  assert.match(report(via).reason,/templates/);assert.equal(report(via.replace("TEMPLATES=TRUE","TEMPLATES=FALSE")).status,"supported");
+  for(const line of [src("Length","Delay","MINLIMIT=0mil|MAXLIMIT=100000mil|USEDELAYUNITS=TRUE|MINDELAY=120.0|MAXDELAY=150.0"),
+    src("MatchedLengths","Skew","TOLERANCE=1000mil|USEDELAYUNITS=TRUE|DELAYTOLERANCE=5.0")]){
+    assert.equal(report(line).status,"source-only");assert.match(report(line).reason,/delays/);
+    assert.equal(report(line.replace("UNITS=TRUE","UNITS=FALSE")).status,"supported");
+  }
+  const stack=value=>src("Width","Substack","MINLIMIT=5mil|PREFEREDWIDTH=6mil|MAXLIMIT=20mil|TOPLAYER_MINWIDTH=4mil|TOPLAYER_{6F}_MINWIDTH="+value+"mil");
+  assert.equal(report(stack(4)).status,"supported");assert.match(report(stack(8)).reason,/single layer stacks/);
+  assert.match(report(good.replace("MINLIMIT","CHECKCONNECTEDCOPPER=TRUE|MINLIMIT")).reason,/connected copper/);
+}
+
 // Component body mode 3 has explicit geometry eligibility. Its source cannot be
 // reproduced by running a collision check on every generated footprint box.
 {

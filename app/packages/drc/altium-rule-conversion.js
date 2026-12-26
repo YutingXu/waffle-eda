@@ -111,7 +111,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     // Modern records can omit an irrelevant side. An explicitly empty expression is not All.
     return value || (own(row.fields,key)||own(row.fields,"%UTF8%"+key) ? "" : "All");
   }
-  function convertAltium(row,board,layerMap=sourceLayerMap(board),translated){
+  function convertAltium(row,board,layerMap=sourceLayerMap(board),translated,adopted=false){
     const p=Object.assign(Object.create(null),row.fields);
     for(const [k,v] of Object.entries(row.fields))if(k.startsWith("%UTF8%"))p[k.slice(6)]=v;
     const kind=String(row.kind).toLowerCase(),type=ORDER.find(t=>TYPES[t].altium.toLowerCase()===kind);
@@ -178,6 +178,9 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       warnings.push("Checks copper and available overlay primitives at the outline and cutouts. Cavity and split edges and unimported artwork require Altium.");
     }
     if(type==="unrouted"&&altiumBool(p.CHECKBADCONNECTIONS))warnings.push("Disconnected nets are checked. Altium's additional incomplete-connection test is unavailable.");
+    // A rule in delay units keeps lengths too, but Altium does not use them. A board that took them before still has its rule.
+    if((type==="length"||type==="matchedLengths")&&altiumBool(p.USEDELAYUNITS||"FALSE")!==false&&!adopted)
+      return notMapped("The source limits are delays. The lengths beside them in the record are not in use.");
     if(type==="matchedLengths"&&[p.CHECKDIFFPAIRVSDIFFPAIR,p.CHECKXSIGNALS,p.CHECKOTHERS].some(v=>v!=null)){
       // A scope selecting only xSignals has no standalone nets or differential pairs to compare.
       const xs=["xsignal","xsignalclass"].includes(sourceSelector(scope)?.kind);
@@ -190,6 +193,10 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       if(raw!=null&&v==null)return notMapped(f.label+" "+raw+" is not a length Waffle can read.");
       if(v!=null)props[key]=v;else if(!f.optional)return notMapped("The record has no "+f.label.toLowerCase()+".");
       else props[key]=null;
+    }
+    if(type==="viaStyle"&&altiumBool(p.USEVIATEMPLATES||"FALSE")!==false){
+      for(const key of ["diameterMin","diameterMax","holeMin","holeMax"])props[key]=null;
+      warnings.push("The source allows the vias of named templates. The preferred size places vias, and via sizes are not checked.");
     }
     if(type==="silkToSilk"&&props.gap>0)warnings.push("Checks overlay lines between different owners. Text and additional legend geometry are retained in the source rule.");
     if(type==="componentClearance"&&!(props.gap>0&&props.vertical>0))return notMapped("A zero-gap or zero-height contact requires an exact face intersection test.");
@@ -221,6 +228,13 @@ globalThis.WaffleAltiumRuleConversion = (() => {
         if(type==="width"||value!==props[base])(layers[l]||(layers[l]={}))[key]=value;
       }
       if(Object.keys(layers).length)props.layers=layers;
+      // The values one layer stack (substack) has of its own, as TOPLAYER_{...}_MINWIDTH.
+      if(Object.entries(p).some(([field,raw])=>{
+        const m=/^(TOPLAYER|BOTTOMLAYER|MIDLAYER\d+)_\{[^}]*\}_(MINWIDTH|PREFWIDTH|MAXWIDTH|MINGAP|PREFGAP|MAXGAP)$/.exec(field);
+        const key=m&&fields[m[2]],base=key&&layerValueKey(type,key),l=m&&sourceLayer(m[1],layerMap);
+        return l&&t.fields.some(f=>f.key===base)&&altiumLength(raw)!==(layers[l]?.[key]??props[base]);
+      }))warnings.push("The source has other values for single layer stacks. Waffle uses the values of the whole board.");
+      if(type==="width"&&altiumBool(p.CHECKCONNECTEDCOPPER||"FALSE")!==false)warnings.push("Checks each track. The source also checks the width of connected copper.");
     }
     if(type==="clearance"){
       if(p.IGNOREPADTOPADCLEARANCEINFOOTPRINT!=null){
@@ -339,7 +353,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       const scopeDiagnostics=translated.flatMap((result,i)=>result.diagnostics.map(d=>({...d,side:i+1})));
       const id=selection?.kinds[index],checks=id!=null?{kindId:id,batch:selection.batch.includes(id),online:selection.online.includes(id)}:null;
       return {index,line,name:row.name,kind:row.kind,first:row.first,second:row.second,enabled:row.enabled,netScope:row.fields.NETSCOPE,
-        checks,scopeDiagnostics,...convertAltium(row,board,layers,translated),priority:Number(row.priority)||0};
+        checks,scopeDiagnostics,...convertAltium(row,board,layers,translated,adopted?.has(index+1)),priority:Number(row.priority)||0};
     });
     // A source rule on a known-absent class or physical layer cannot shadow the fallback.
     const classNames=new Set((board?.sourceClasses||[]).map(l=>/(?:^|\|)NAME=([^|]*)/i.exec(String(l))?.[1]?.trim().toLowerCase()).filter(Boolean));
