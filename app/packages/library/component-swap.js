@@ -119,14 +119,17 @@ globalThis.WaffleSwap = (() => {
     }
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
-    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),refAt:p.refAt,valueAt:p.valueAt,
+    // An angle and text offsets go with the drawing of a footprint, and an imported bottom one is drawn half a turn round.
+    const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs);
+    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
-      const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle},flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
+      const def=defs.get(p.def),q=places[(i+1)%parts.length],flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
+      const half=(over(p)!==flips)!==q.over&&(flips||q.side===sideOf(p)),set={angle:half?(q.angle+180)%360:q.angle},offset=at=>at?half?[0-at[0],0-at[1]]:at.slice():null;
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
-      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
-      if(opts.text){set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;}
+      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,set.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
+      if(opts.text){set.refAt=offset(q.refAt);set.valueAt=offset(q.valueAt);}
       ops.push({doc:doc.id,id:p.id,...(flips&&{side:q.side}),set});
       if(kind==="schematic")moves.push(...pinMoves(p,def,kind,set));
     });
@@ -344,8 +347,8 @@ globalThis.WaffleSwap = (() => {
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
       if(set.def&&docs.get(op.doc)?.kind==="pcb"){
-        const library=[],def=B().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
-        set={...set,def:def.id};if(library.length)touched?.push({library});
+        const library=[],board=docs.get(op.doc),def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library);
+        set={...set,def:def.id};touched?.push({...(library.length&&{library}),...(board.pcbDrawing?.annotations?.[item.sourceRecord]&&{doc:board,fields:["pcbDrawing"]})});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
     }

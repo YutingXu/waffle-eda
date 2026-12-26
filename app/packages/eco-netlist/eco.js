@@ -1087,12 +1087,10 @@ globalThis.WaffleECO = (() => {
       expect(targetFp,"Footprint "+c.after+" is not in the library.");
       let note="";
       // A bottom-side part takes the mirrored definition of the new footprint (board-edit.js).
-      if(bp.layer==="Bottom"){
-        const B=globalThis.WaffleBoardEdit;
-        if(B){d=B.counterpart(env.project,d,null,{inner:B.innerCount(env.board,env.lib),library:env.library});env.lib.set(d.id,d);note="Mirrored for the bottom side";}
-        else note="Placed with the top-side footprint; flip it twice to mirror it.";
-      }
-      bp.def=d.id;
+      const B=globalThis.WaffleBoardEdit;
+      if(B){d=B.redefine(env.board,env.project,bp,d,env.library);env.lib.set(d.id,d);}
+      else bp.def=d.id;
+      if(bp.layer==="Bottom")note=B?"Mirrored for the bottom side":"Placed with the top-side footprint; flip it twice to mirror it.";
       if(c.footprintName)bp.footprintName=c.footprintName;else delete bp.footprintName;
       const resolved=A.placedFootprint(envDefs(env),bp);
       const keep=new Set((resolved?.pads||[]).map(p=>String(p.number)));
@@ -1218,7 +1216,7 @@ globalThis.WaffleECO = (() => {
         expect(base?.symbol&&fp,"The component or footprint is no longer in the library.");
         d={...JSON.parse(JSON.stringify(base)),id:c.def,name:c.name,footprint:JSON.parse(JSON.stringify(fp)),footprintName:fp.name};
         delete d.footprints;delete d.activeFootprint;
-        delete d.mirrorOf;delete d.mirrorSig;env.project.library.push(d);env.lib.set(d.id,d);env.library.push(d);
+        delete d.mirrorOf;delete d.mirrorSig;delete d.modelTurned;delete d.turnedOver;env.project.library.push(d);env.lib.set(d.id,d);env.library.push(d);
       }
       expect(d.symbol,"The new definition has no symbol.");
       for(const p of g){

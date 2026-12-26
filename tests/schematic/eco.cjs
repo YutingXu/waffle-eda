@@ -290,6 +290,19 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const d=p.library.find(x=>x.id===bR.def);assert.equal(d.mirrorOf,"r-1206");assert.equal(bR.layer,"Bottom");
   assert.equal(byAction(E.plan(p,{board:pcb.id}),"footprint").length,0);
 }
+// A bottom part of an imported board has its footprint turned over top to bottom, the new one is turned over left to
+// right: the part gets another angle, and its pads stay where they are.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const bR=parts(pcb).find(i=>i.ref==="R1"),std=p.library.find(d=>d.id==="std-r"),half=q=>({...q,x:0-q.x,y:0-q.y,angle:((q.angle||0)+180)%360});
+  const big={...A.clone(std),id:"r-new",name:"R new"};big.footprint.name="R_new";
+  const over=A.pcbMirror.footprint(std.footprint);p.library.push(big,{...A.clone(std),id:"r-below",name:"R below",footprint:{...over,pads:over.pads.map(half)}});
+  Object.assign(bR,{def:"r-below",layer:"Bottom",angle:30});
+  const pads=()=>p.library.find(d=>d.id===bR.def).footprint.pads.map(q=>[q.number,...A.world([q.x,q.y],bR).map(v=>+v.toFixed(6))]),was=pads();
+  sch.items.find(i=>i.ref==="R1").def="r-new";
+  E.execute(p,E.plan(p,{board:pcb.id}));
+  assert.equal(p.library.find(d=>d.id===bR.def).mirrorOf,"r-new");assert.deepEqual(pads(),was);assert.equal(bR.angle,210);
+}
 // M2. Pad rows against a new footprint wait for the footprint change.
 {
   const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
