@@ -350,7 +350,7 @@ globalThis.WaffleDiffView = (() => {
     close(true);
     const t0 = now();
     const prefs = store.get(PREF_KEY, {});
-    const model = M().create(b.project, a.project, {from: b.label || "Before", to: a.label || "After", missingSide: !!(b.missing || a.missing)});
+    const model = M().create(b.project, a.project, {from: b.label || "Before", to: a.label || "After", missingSide: !!(b.missing || a.missing), unit: host.units?.()});
     S = {model, b, a, t0, refresh: o.refresh, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
       blink: {on: false, auto: motion(), delay: null}, cam: null, doc: null, current: null, list: [], pointer: null, hidden: new Map(),
       filter: {severities: new Set(M().SEVERITIES.filter(x => x !== "cosmetic" || !prefs.hideCosmetic)), statuses: new Set(M().STATUSES), hideCosmetic: false, query: "", kind: "", net: "", layer: "", scope: "all"},
@@ -1427,7 +1427,7 @@ globalThis.WaffleDiffView = (() => {
           for (const i of parts.slice(start,start+25)) {
             const p = i.points?.[0] || [i.x,i.y];
             list.append(el("li",[M().kindLabel(i.kind),i.ref || i.net || i.text,
-              p.every(Number.isFinite) ? "(" + p.map(v => Number(v.toFixed(4))).join(", ") + ") mm" : ""].filter(Boolean).join(" · ")));
+              p.every(Number.isFinite) ? G.Waffle.units.sentence([G.Waffle.units.point(p, 4)], host.units?.()) : ""].filter(Boolean).join(" · ")));
           }
           prev.disabled = start === 0; next.disabled = start+25 >= parts.length;
         }
@@ -1567,7 +1567,7 @@ globalThis.WaffleDiffView = (() => {
     if (kind === "routing") {
       const [t, tb] = tableOf(["Net", "Board", "Before", "After", "Δ length", "Vias", "Δ vias"], [2, 3, 4, 5, 6]);
       t.classList.add("dv-route");
-      const f = v => (Math.round(v * 100) / 100).toFixed(2), signed = (v, text) => v > 0 ? "+" + text : v < 0 ? "−" + text.replace("-", "") : text;
+      const f = v => G.Waffle.units.readout(v, host.units?.(), 2), signed = (v, text) => v > 0 ? "+" + text : v < 0 ? "−" + text.replace("-", "") : text;
       for (const x of S.model.routing.slice(0, 200)) {
         const tr = el("tr"), dl = x.lengthAfter - x.lengthBefore, dv = x.viasAfter - x.viasBefore, tone = v => v > 0 ? "is-number is-up" : v < 0 ? "is-number is-down" : "is-number";
         // The row filters the change list to its net.
@@ -1575,8 +1575,8 @@ globalThis.WaffleDiffView = (() => {
         tr.tabIndex = 0;
         tr.onclick = () => { S.filter.net = x.net; setPop(false, true); refresh(); };
         tr.onkeydown = e => { if (e.key === "Enter") tr.click(); };
-        tr.append(cell(x.net), cell(x.docName), cell(f(x.lengthBefore) + " mm", "is-number"), cell(f(x.lengthAfter) + " mm", "is-number"),
-          cell(signed(dl, f(dl)) + " mm", tone(dl)), cell(x.viasBefore + " → " + x.viasAfter, "is-number"), cell(signed(dv, String(dv)), tone(dv)));
+        tr.append(cell(x.net), cell(x.docName), cell(f(x.lengthBefore), "is-number"), cell(f(x.lengthAfter), "is-number"),
+          cell(signed(dl, f(dl)), tone(dl)), cell(x.viasBefore + " → " + x.viasAfter, "is-number"), cell(signed(dv, String(dv)), tone(dv)));
         tb.append(tr);
       }
       show("Routing delta per net", [t], true);

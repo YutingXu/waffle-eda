@@ -1645,8 +1645,8 @@ globalThis.WaffleSI = (() => {
         const p = list[i], x = p[side], span = p.referenceSpan ?? p;
         if (!x.layer || !p.checks[side === "up" ? 0 : 1] || p.antipad || (p.referenceSpan && list[i - 1]?.referenceSpan === span)) continue;
         if (x.status === "void" || x.status === "partial") {
-          if (span.len >= ctx.opts.minVoid) events.push({kind: x.status === "void" ? "void" : "partial", net, id: s.id, layer: s.layer, ref: x.layer, length: r4(span.len), at: lerp(span.a, span.b, .5), a: span.a, b: span.b,
-            detail: x.status === "void" ? "No copper on " + x.layer + " under " + r4(span.len) + " mm of track" : "The track edge overhangs the copper on " + x.layer});
+          if (span.len >= ctx.opts.minVoid) events.push(Waffle.units.record({kind: x.status === "void" ? "void" : "partial", net, id: s.id, layer: s.layer, ref: x.layer, length: r4(span.len), at: lerp(span.a, span.b, .5), a: span.a, b: span.b,
+            detail: x.status === "void" ? ["No copper on " + x.layer + " under ", span.len, " of track"] : "The track edge overhangs the copper on " + x.layer}, "detail"));
         } else if (x.status === "split") events.push({kind: "split", net, id: s.id, layer: s.layer, ref: x.layer, length: r4(span.len), at: lerp(span.a, span.b, .5), a: span.a, b: span.b, detail: "The track straddles a split between nets on " + x.layer});
         if (x.net != null && x.status !== "void") {
           if (lastNet != null && x.net !== lastNet) events.push({kind: "split-crossing", net, id: s.id, layer: s.layer, ref: x.layer, at: p.a, a: p.a, b: p.a, from: lastNet, to: x.net,
@@ -1698,19 +1698,18 @@ globalThis.WaffleSI = (() => {
       if (n.worstDev != null && n.target && Math.abs(n.worstDev) > n.tolerance) {
         const p = [...n.results.values()].flat().filter(x => x.dev != null && !x.antipad).sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev))[0];
         out.push({kind: "impedance", severity: Math.abs(n.worstDev) > 2 * n.tolerance ? "Error" : "Warning", net: n.net, id: p?.id ?? null, at: p ? lerp(p.a, p.b, .5) : null,
-          title: "Impedance " + n.net, detail: (n.pair ? "Zdiff" : "Z") + " " + r2(p?.z) + " Ω vs " + n.target + " Ω ±" + n.tolerance + " % (" + (n.worstDev > 0 ? "+" : "") + n.worstDev + " %), " + n.outside + " mm outside"});
+          title: "Impedance " + n.net, detail: [(n.pair ? "Zdiff" : "Z") + " " + r2(p?.z) + " Ω vs " + n.target + " Ω ±" + n.tolerance + " % (" + (n.worstDev > 0 ? "+" : "") + n.worstDev + " %), ", n.outside, " outside"]});
       }
     }
-    for (const e of rep.events) out.push({kind: "reference", severity: e.kind === "partial" ? "Warning" : "Error", net: e.net, id: e.id, at: e.at, title: "Reference plane " + e.net, detail: e.detail});
+    for (const e of rep.events) out.push({kind: "reference", severity: e.kind === "partial" ? "Warning" : "Error", net: e.net, id: e.id, at: e.at, title: "Reference plane " + e.net, detail: e.said?.detail || e.detail});
     for (const r of rep.returns) if (r.status !== "ok") out.push({kind: "return-path", severity: r.status === "fail" ? "Error" : "Warning", net: r.net, id: r.via, at: r.at, title: "Return path " + r.net,
-      detail: r.kind === "missing-via" ? "Layer change " + r.from + "→" + r.to + ": no stitching via within " + rep.options.returnRadius + " mm"
-        : r.kind === "net-change" ? "Reference changes net at " + r.from + "→" + r.to + ": no stitching capacitor within " + rep.options.capRadius + " mm"
-        : r.kind === "unassigned-plane" ? "Layer change " + r.from + "→" + r.to + ": reference plane net is unassigned; assign a board net to each plane layer"
+      detail: r.kind === "missing-via" ? ["Layer change " + r.from + "→" + r.to + ": no stitching via within ", rep.options.returnRadius] : r.kind === "net-change" ? ["Reference changes net at " + r.from + "→" + r.to + ": no stitching capacitor within ", rep.options.capRadius] : r.kind === "unassigned-plane" ? "Layer change " + r.from + "→" + r.to + ": reference plane net is unassigned; assign a board net to each plane layer"
         : "No reference plane on one side of the layer change"});
     for (const x of rep.crosstalk) if (x.status !== "ok") out.push({kind: "crosstalk", severity: "Warning", net: x.victim, id: null, at: x.stretches[0]?.a || null, title: "Crosstalk " + x.victim + " ↔ " + x.aggressor,
-      detail: "Estimated NEXT " + x.nextPct + " %, FEXT " + x.fextPct + " % over " + x.length + " mm (" + x.relation + " layer, min gap " + x.minGap + " mm)"});
+      detail: ["Estimated NEXT " + x.nextPct + " %, FEXT " + x.fextPct + " % over ", x.length, " (" + x.relation + " layer, min gap ", x.minGap, ")"]});
     for (const p of rep.pairs) if (p.status === "fail") out.push({kind: "diff-pair", severity: "Warning", net: p.positive, id: null, at: p.runs[0]?.a || null, title: "Diff pair " + p.name,
-      detail: "Uncoupled " + p.uncoupled + " mm exceeds " + p.maxUncoupled + " mm"});
+      detail: ["Uncoupled ", p.uncoupled, " exceeds ", p.maxUncoupled]});
+    for (const v of out) Waffle.units.record(v, "detail");
     return out;
   }
 
@@ -2861,14 +2860,14 @@ globalThis.WaffleSI = (() => {
   function loadPrefs() { try { return JSON.parse(globalThis.localStorage?.getItem(PREF) || "{}") || {}; } catch { return {}; } }
   function savePrefs(o) { try { globalThis.localStorage?.setItem(PREF, JSON.stringify(o)); } catch { /* private mode */ } }
   // SVG plot of a net's impedance along its length with the target band.
-  function plot(n, doc = document) {
+  function plot(n, doc = document, unit = "mm") {
     const NS = "http://www.w3.org/2000/svg", W = 360, Hh = 152, L = 38, R = 10, T = 10, B = 22;
     const svg = doc.createElementNS(NS, "svg");
     svg.setAttribute("viewBox", "0 0 " + W + " " + Hh); svg.setAttribute("class", "si-plot"); svg.setAttribute("role", "img");
     const s = (tag, a, text) => { const x = doc.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); if (text != null) x.textContent = text; svg.append(x); return x; };
     const prof = n.profile.filter(p => p.z != null), len = Math.max(n.length, 1e-3);
-    const length = n.unmodeled > 0 ? r4(n.length - n.unmodeled) + " of " + n.length : n.length;
-    const description = prof.length ? (n.zMin ?? "–") + " to " + (n.zMax ?? "–") + " Ω over " + length + " mm" : "No impedance model";
+    const U = Waffle.units, say = mm => U.format(mm, unit, unit === "mil" ? 1 : 2), length = n.unmodeled > 0 ? U.value(n.length - n.unmodeled, unit) + " of " + U.format(n.length, unit) : U.format(n.length, unit);
+    const description = prof.length ? (n.zMin ?? "–") + " to " + (n.zMax ?? "–") + " Ω over " + length : "No impedance model";
     svg.setAttribute("aria-label", "Impedance along " + n.net + ": " + description);
     if (!prof.length) { s("text", {x: W / 2, y: Hh / 2, "text-anchor": "middle", class: "si-plot-muted"}, "No impedance model along this net"); return svg; }
     let lo = Math.min(...prof.map(p => p.z)), hi = Math.max(...prof.map(p => p.z));
@@ -2881,9 +2880,9 @@ globalThis.WaffleSI = (() => {
       s("line", {x1: L, x2: W - R, y1: Y(t), y2: Y(t), class: "si-target"});
     }
     for (const z of [lo + pad, (lo + hi) / 2, hi - pad]) { s("text", {x: L - 4, y: Y(z) + 3, "text-anchor": "end", class: "si-axis"}, z.toFixed(0)); }
-    s("text", {x: L, y: Hh - 5, class: "si-axis"}, "0"); s("text", {x: W - R, y: Hh - 5, "text-anchor": "end", class: "si-axis"}, r2(n.length) + " mm");
+    s("text", {x: L, y: Hh - 5, class: "si-axis"}, "0"); s("text", {x: W - R, y: Hh - 5, "text-anchor": "end", class: "si-axis"}, say(n.length));
     s("line", {x1: L, x2: L, y1: T, y2: Hh - B, class: "si-axis-line"}); s("line", {x1: L, x2: W - R, y1: Hh - B, y2: Hh - B, class: "si-axis-line"});
-    for (const p of prof) s("line", {x1: X(p.d0), x2: X(p.d1), y1: Y(p.z), y2: Y(p.z), class: "si-step si-" + p.status}).append(Object.assign(doc.createElementNS(NS, "title"), {textContent: p.layer + " · " + p.z + " Ω · " + r2(p.d0) + "–" + r2(p.d1) + " mm"}));
+    for (const p of prof) s("line", {x1: X(p.d0), x2: X(p.d1), y1: Y(p.z), y2: Y(p.z), class: "si-step si-" + p.status}).append(Object.assign(doc.createElementNS(NS, "title"), {textContent: p.layer + " · " + p.z + " Ω · " + say(p.d0) + "–" + say(p.d1)}));
     return svg;
   }
   function open(host) {
@@ -2917,7 +2916,7 @@ globalThis.WaffleSI = (() => {
         const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title, {doc: tDoc()});
         const prefs = {...loadPrefs()};
         const U = globalThis.Waffle?.units, unit = U ? U.normal(H.project()?.units) : "mm";
-        const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : r4(mm) + " mm";
+        const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : r4(mm) + " mm", told = x => Waffle.units.told(x, "detail", unit);
 
         const statusBadge = el("span", "Analysing…", "ui-badge");
         const status = WaffleUIKit.statusLine("");
@@ -2928,9 +2927,9 @@ globalThis.WaffleSI = (() => {
         // Three toolbar bands: the SI physics, the impedance targets (and their fallback), the canvas overlays.
         const inputs = {};
         const makeField = (k, label, u, dv) => {
-          const wrap = WaffleUIKit.field({type: "number", value: String(prefs[k] ?? dv), unit: u, label: label + " (" + u + ")", doc: tDoc()}), inp = wrap.querySelector("input");
+          const wrap = WaffleUIKit.field({type: "number", value: String(u === unit ? U.value(prefs[k] ?? dv, unit) : prefs[k] ?? dv), unit: u, label: label + " (" + u + ")", doc: tDoc()}), inp = wrap.querySelector("input");
           inp.step = "any"; inp.min = "0"; inp.dataset.numericUnit = u; inputs[k] = inp;
-          inp.onchange = () => { prefs[k] = inp.value === "" ? null : +inp.value; savePrefs(prefs); refreshTargetBadges(); run(); };
+          inp.onchange = () => { prefs[k] = inp.value === "" ? null : u === unit ? U.toMm(+inp.value, unit) : +inp.value; savePrefs(prefs); refreshTargetBadges(); run(); };
           return WaffleUIKit.toolbarField(label, wrap);
         };
         // A band's caption beside what is not a field (text, badges, chips): the toolbar field's face, not a label.
@@ -2939,7 +2938,7 @@ globalThis.WaffleSI = (() => {
         const physics = band("Analysis settings");
         physics.append(
           makeField("rise", "Rise time", "ns", .5),
-          makeField("returnRadius", "Return via max", "mm", 1),
+          makeField("returnRadius", "Return via max", unit, 1),
           makeField("maxCrosstalk", "Crosstalk limit", "%", 5)
         );
 
@@ -3027,7 +3026,7 @@ globalThis.WaffleSI = (() => {
         const toMessages = button("Send to messages", () => {
           const M = globalThis.WaffleMessages;
           if (!M || !last) { H.info("Messages are not available."); return; }
-          M.set("SI", last.violations.map(v => ({class: v.severity, source: "SI", text: v.title + ": " + v.detail, document: H.project().documents.find(x => x.id === last.document_id)?.name || "", objectId: v.id, point: v.at})));
+          M.set("SI", last.violations.map(v => ({class: v.severity, source: "SI", text: v.title + ": " + told(v), document: H.project().documents.find(x => x.id === last.document_id)?.name || "", objectId: v.id, point: v.at})));
           M.show?.(H.messageContext?.());
         }, "ui-button", "List the SI findings in the Messages panel");
         toMessages.dataset.variant = "secondary";
@@ -3044,7 +3043,7 @@ globalThis.WaffleSI = (() => {
           refreshTargetBadges();
           paint();
         });
-        function opts() { const o = {project: H.project(), revision: H.revision()}; for (const k of Object.keys(inputs)) { const v = inputs[k].value; o[k] = v === "" ? null : +v; } return o; }
+        function opts() { const o = {project: H.project(), revision: H.revision()}; for (const k of Object.keys(inputs)) { const v = inputs[k].value; o[k] = v === "" ? null : k === "returnRadius" ? U.toMm(+v, unit) : +v; } return o; }
         function selectedNet() {
           const ids = new Set(H.selection()), it = H.doc().items.find(i => ids.has(i.id) && i.net);
           return it?.net || H.highlight?.() || null;
@@ -3145,7 +3144,7 @@ globalThis.WaffleSI = (() => {
           badges.push(sb);
           const modelled = n.profile.some(p => p.z != null);
           const profile = WaffleUIKit.section("Impedance profile" + (n.pair ? " (Zdiff)" : ""), {quiet: true},
-            modelled ? plot(n, tDoc()) : WaffleUIKit.empty({text: "No impedance model along this net."}));
+            modelled ? plot(n, tDoc(), unit) : WaffleUIKit.empty({text: "No impedance model along this net."}));
 
           const metrics = el("div", null, "si-metrics");
           // A value with a state (the worst deviation against its tolerance) is a badge in that state's tone.
@@ -3169,7 +3168,7 @@ globalThis.WaffleSI = (() => {
             note.dataset.tone = tone;
             const dot = el("span", null, "ui-dot", {"aria-hidden": "true"}); dot.dataset.tone = tone;
             const bodyTxt = el("div", null, "ui-notice-text");
-            bodyTxt.append(el("p", (wf.title ? wf.title + ": " : "") + wf.detail));
+            bodyTxt.append(el("p", (wf.title ? wf.title + ": " : "") + told(wf)));
             note.append(dot, bodyTxt);
             detailPane.append(note);
           }
@@ -3212,7 +3211,7 @@ globalThis.WaffleSI = (() => {
                 numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
             r => { locate(r.n.results.keys().next().value?.id, null, r.n.net); paint(); }, "No signal nets routed"));
           if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e.net === focusNet, e,
-            cells: [e.net, e.kind, e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", e.detail, "si-detail-col")]})),
+            cells: [e.net, e.kind, e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", told(e), "si-detail-col")]})),
             r => { locate(r.e.id, r.e.at, r.e.net); paint(); }, "No reference plane discontinuities"));
           if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", ["Distance", "num"], "By", "Status"], R.returns.map(x => ({status: x.status, selected: x.net === focusNet, x,
             cells: [x.net, x.from + " → " + x.to, x.kind, numTd(x.distance != null ? fmt(x.distance) : "—"), x.by || "—", statusPill(x.status)]})),

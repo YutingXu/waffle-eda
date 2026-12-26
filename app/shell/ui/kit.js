@@ -261,13 +261,14 @@ globalThis.WaffleUIKit = (() => {
     });
     return Object.assign(box, {input, decrease: buttons[0], increase: buttons[1]});
   }
-  /** Nullable engineering number. Blank stays null, explicit zero stays 0, and the callback runs from onchange. */
-  function nullableNumber(value, onValue, {label, unit, min, placeholder, doc: targetDoc} = {}) {
-    const input = field({type: "number", value: value == null ? "" : value, placeholder, label, doc: targetDoc});
+  /** Nullable engineering number. Blank stays null, explicit zero stays 0, and the callback runs from onchange.
+   *  length: the unit a length is shown and typed in ("mil"); the value and the callback stay in mm. */
+  function nullableNumber(value, onValue, {label, unit, length, min, placeholder, doc: targetDoc} = {}) {
+    const U = G.Waffle?.units, input = field({type: "number", value: value == null ? "" : length ? U.value(value, length) : value, placeholder, label, doc: targetDoc});
     input.step = "any";
     if (min != null) input.min = min;
-    if (unit) input.dataset.numericUnit = unit;
-    input.onchange = () => onValue(input.value === "" ? null : +input.value);
+    if (length || unit) input.dataset.numericUnit = length || unit;
+    input.onchange = () => onValue(input.value === "" ? null : length ? U.toMm(+input.value, length) : +input.value);
     return input;
   }
   /** Tool-panel (.ui-tool-*) label and visible unit. A preset numericUnit is left in place. */

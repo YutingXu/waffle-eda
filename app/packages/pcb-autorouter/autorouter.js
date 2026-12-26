@@ -1802,7 +1802,8 @@ globalThis.WaffleAutorouter = (() => {
       }
       if (list.length) job.pairs = list;
     }
-    if (!rules.available) notes.push("Clearance " + baseClr + " mm and track width " + nets[0].w + " mm are built-in defaults.");
+    if (!rules.available) notes.push(["Clearance ", baseClr, " and track width ", nets[0].w, " are built-in defaults."]);
+    Waffle.units.record(notes, ...notes.keys());
     return {job, board:doc, netNames, nets, layers, conns, notes, inspected, rules, baseClr};
   }
 
@@ -2059,7 +2060,7 @@ globalThis.WaffleAutorouter = (() => {
     "Retry (finer grid, global routing guides) if incomplete", "Push-and-shove completion", "Gloss, length tuning, teardrops", "Proposal preview"];
   let active = null;
   async function open(ctx) {
-    const doc = ctx.doc, defs = ctx.defs, fmt = lengths(ctx.project);
+    const doc = ctx.doc, defs = ctx.defs, fmt = lengths(ctx.project), unit = Waffle.units.normal(ctx.units ?? ctx.project?.units);
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to autoroute."); return; }
     if (active?.isConnected) { active.showModal?.(); return active; }
     const K = await WaffleLazy.need("WaffleUIKit");
@@ -2149,14 +2150,14 @@ globalThis.WaffleAutorouter = (() => {
     const compList = chooser("Components", partList.map(p => [p.id, p.ref, Waffle.placedFootprint(defs, p, doc)?.name || p.value || "", selParts.has(p.id)]));
     const area = sel.area || (doc.outline?.length ? A().bounds(doc.outline) : [0, 0, 10, 10]);
     const areaFields = ["X1", "Y1", "X2", "Y2"].map((k, i) => {
-      const box = K.field({type: "number", value: String(Math.round(area[i] * 1000) / 1000), unit: "mm"}), f = box.querySelector("input");
-      f.dataset.numericUnit = "mm"; f.step = "0.1";
+      const box = K.field({type: "number", value: String(Waffle.units.value(area[i], unit, 3)), unit}), f = box.querySelector("input");
+      f.dataset.numericUnit = unit; f.step = unit === "mil" ? "any" : "0.1";
       return [K.propRow(k, box), f];
     });
     const areaRows = el("div"); areaRows.append(...areaFields.map(([row]) => row));
     const scopeHelp = {all: "Routes every unrouted connection on the board (" + airwires.length + ").",
       net: "Routes every connection of the chosen nets.", connection: "Routes the chosen connections only.",
-      component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area (mm). The area starts from the selection."};
+      component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area. The area starts from the selection."};
     const choosers = {net: netList, connection: connList, component: compList, area: areaRows};
     const scopeBar = K.segmented(scopes, {value: scope, label: "Scope", onChange: v => { scope = v; showScope(); }});
     scopeBar.dataset.fill = "";
@@ -2192,7 +2193,7 @@ globalThis.WaffleAutorouter = (() => {
       if (scope === "net") { const nets = netList.picked(); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
       if (scope === "connection") { const c = connList.picked().map(i => airwires[+i]); if (!c.length) throw Error("Choose at least one connection."); return {connections: c.map(a => ({from: a.from, to: a.to}))}; }
       if (scope === "component") { const c = compList.picked(); if (!c.length) throw Error("Choose at least one component."); return {components: c}; }
-      if (scope === "area") { const v = areaFields.map(([, f]) => +f.value); if (v.some(x => !Number.isFinite(x))) throw Error("Enter the area corners in mm."); return {area: [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]}; }
+      if (scope === "area") { const v = areaFields.map(([, f]) => Waffle.units.toMm(+f.value, unit)); if (v.some(x => !Number.isFinite(x))) throw Error("Enter the area corners in " + unit + "."); return {area: [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]}; }
       return {};
     }
     // The footer: Stop · Close · Route <scope>. Reviewing a v2 proposal adds Compare…, Discard and Accept, which
@@ -2323,7 +2324,7 @@ globalThis.WaffleAutorouter = (() => {
         var prep = prepare(work, defs, {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked,
           router: {...st.router, timeLimit: Math.max(5, +limit.value || 120) * 1000}});
       } catch (e) { message(e.message, "ar-warn"); return; }
-      for (const n of prep.notes) message(n, "ar-warn");
+      for (const i of prep.notes.keys()) message(Waffle.units.told(prep.notes, i, unit), "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
       message("Starting " + st.name + ": " + prep.conns.length + (prep.conns.length === 1 ? " connection" : " connections") + " on " + used.length + (used.length === 1 ? " layer" : " layers") + ".");
       working(true); setProgress(0);

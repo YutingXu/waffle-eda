@@ -278,9 +278,12 @@ globalThis.WafflePrefs = (() => {
     if (options.name) b.setAttribute("aria-label", options.name);
     return setting(container, caption, b, options);
   }
-  // Preference rows: [key, label, help?, {options, unit, step, keywords}]; returns the input.
+  // Preference rows: [key, label, help?, {options, unit, step, keywords}] → the input.
   function row(container, key, label, help, o = {}) {
     const K = kit(), d = DEFAULTS[key], id = "prf-" + key.replace(/\W/g, "-");
+    // A length is kept in mm, and shown and typed in the open project's unit.
+    const U = Waffle.units, unit = o.unit === "mm" ? U.normal(host()?.units?.()) : o.unit, mil = unit === "mil";
+    const shown = v => String(mil ? U.value(v, unit) : v), typed = () => mil && input.value ? U.toMm(+input.value, unit) : input.value;
     let input, control;
     if (typeof d === "boolean") {
       control = K.switchRow(label, {checked: !!get(key), hideLabel: true});
@@ -291,18 +294,18 @@ globalThis.WafflePrefs = (() => {
       input.addEventListener("change", () => commit(key, typeof d === "number" ? +input.value : input.value, input));
     } else {
       // The shown page adopts it as a stepper, unit inside (prefs-controls.js).
-      input = el("input", "ui-field"); input.type = "number"; input.step = String(o.step || "any"); const r = RANGES[key]; if (r) { input.min = String(r[0]); input.max = String(r[1]); }
-      if (o.unit === "mm" || o.unit === "%") input.dataset.numericUnit = o.unit;
-      input.dataset.increment = String(o.unit === "mm" ? .01 : 1); input.dataset.defaultValue = String(d);
-      input.value = String(get(key));
-      input.addEventListener("change", () => { commit(key, input.value, input); input.value = String(get(key)); });
-      control = o.unit ? [input, el("span", "ui-field-unit prf-unit", o.unit)] : input;
+      input = el("input", "ui-field"); input.type = "number"; input.step = mil ? "any" : String(o.step || "any"); const r = RANGES[key]; if (r) [input.min, input.max] = r.map(shown);
+      if (o.unit === "mm" || unit === "%") input.dataset.numericUnit = unit;
+      input.dataset.increment = String(unit === "mm" ? .01 : 1); input.dataset.defaultValue = shown(d);
+      input.value = shown(get(key));
+      input.addEventListener("change", () => { commit(key, typed(), input); input.value = shown(get(key)); });
+      control = unit ? [input, el("span", "ui-field-unit prf-unit", unit)] : input;
     }
     input.id = id;
     const r = setting(container, label, control, {id, help, search: label + " " + (help || "") + " " + key + " " + (o.keywords || ""),
       modified: get(key) !== d, onReset() {
         reset([key]);
-        if (input.type === "checkbox") input.checked = !!get(key); else input.value = String(get(key));
+        if (input.type === "checkbox") input.checked = !!get(key); else input.value = shown(get(key));
         r.setModified(false); input.focus();
       }});
     r.querySelector(".ui-settings-reset").setAttribute("aria-label", "Reset " + label + " to default");
@@ -358,7 +361,7 @@ globalThis.WafflePrefs = (() => {
     const milOpts = (list, key) => {
       const a = list.slice(), cur = key ? +get(key) : 0;
       if (cur > 0 && !a.some(v => Math.abs(v - cur) < 1e-9)) a.push(cur);
-      return a.sort((x, y) => x - y).map(v => [v, Math.round(v / .0254 * 100) / 100 + " mil (" + +v.toFixed(3) + " mm)"]);
+      return a.sort((x, y) => x - y).map(v => [v, Waffle.units.format(v, "mil") + " (" + Waffle.units.format(v, "mm") + ")"]);
     };
     row(g, "schematic.grid", "Snap grid", null, {options: milOpts(globalThis.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54], "schematic.grid")});
     row(g, "schematic.visibleGrid", "Visible grid", null, {options: [[0, "Match snap grid"], ...milOpts([1.27, 2.54, 5.08], "schematic.visibleGrid")]});

@@ -981,6 +981,7 @@ void main(){
     // The pane's board can change: each board keeps its own fold, and one without bend lines is flat.
     const fold = {t: 0, anim: null, board: null, project: null}, folds = new Map();
     let foldSrc = null;
+    const foldNotes = () => { const notes = foldPlan()?.notes || []; return notes.map((_, i) => Waffle.units.told(notes, i, displayUnit())); };
     const foldPlan = () => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, new Map((foldSrc.project?.library || []).map(x => [x.id, x]))); } catch { return null; } };
     const foldLabel = to => { foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold"; };
     function foldBoard(d, project, has) {
@@ -1098,7 +1099,7 @@ void main(){
         scene = buildScene({parts}); scene.notes = out.notes; scene.thickness = foldSrc?.c.model.board.thickness || 1.6; R.upload(scene); colorsDirty = true;
         const b = res.bbox || [0, 0, 0, 0, 0, 0];
         preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + (res.stats.solids === 1 ? " solid" : " solids") + " · " + (out.stats.entities || 0) + (out.stats.entities === 1 ? " entity" : " entities") + " · " + (out.text.length / 1024).toFixed(0) + " KB · " +
-          [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(1)).join(" × ") + " mm · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
+          [0, 1, 2].map(k => Waffle.units.reading(b[k + 3] - b[k], displayUnit(), 1)).join(" × ") + " " + displayUnit() + " · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
         if (editCtrl?.mode?.()) editCtrl.setMode(null);
         editCtrl?.onSceneRebuild?.();
         hudText(); fit(); invalidate();
@@ -1214,7 +1215,7 @@ void main(){
         const fs = K.slider({value: fold.t, min: 0, max: 1, step: 0.01, label: "Fold sequence", output: v => Math.round(v * 100) + " %", onInput: v => setFold(v, false)});
         const previewButton = small(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "preview");
         previewButton.setAttribute("aria-pressed", String(!!preview));
-        const notes = foldPlan()?.notes || [];
+        const notes = foldNotes();
         body.push(section("Rigid-flex", K.propRow("Fold", fs), ...(notes.length ? [K.notice({tone: "warning", items: notes})] : []), buttons(previewButton)));
       }
       const shortcut = globalThis.WaffleKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
@@ -1718,7 +1719,7 @@ void main(){
       if (hover) { const it = docOf()?.items?.find(i => i.id === hover.id); hud.textContent = [hover.ref, it?.value, hover.side, hover.boundsOnly ? "model box" : "", coll.ids.has(hover.id) ? "collides" : ""].filter(Boolean).join(" · "); return; }
       const warnings = (built.mesh?.layers && wantLayers() ? built.mesh.layerWarnings : []).concat(built.mesh?.bodyWarnings || []);
       // What the fold could not do as drawn; the view options list all of it.
-      const bends = !preview && fold.t > 0 && foldSrc && foldPlan()?.notes || [], more = bends.length - 1;
+      const bends = !preview && fold.t > 0 && foldSrc ? foldNotes() : [], more = bends.length - 1;
       const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + (warnings.length - 1 === 1 ? " more shape" : " more shapes") + " could not be displayed." : warnings[0],
         more > 0 ? bends[0] + " View lists " + more + " more " + (more === 1 ? "note" : "notes") + " on bends." : bends[0]].filter(Boolean).join(" ");
       const busy = !text && showProgress && pendingText();

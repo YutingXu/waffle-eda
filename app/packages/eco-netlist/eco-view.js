@@ -580,7 +580,7 @@ globalThis.WaffleECOView = (() => {
       }
       const sameSource=duplicates([...r.sources.map(s=>s.ref), ...ms.filter(m=>!reviewed.has(m.source)).map(m=>m.sourceRef)]);
       const sameTarget=duplicates([...r.targets.map(t=>t.ref), ...ms.filter(m=>!targets.has(m.target)).map(m=>m.targetRef)]);
-      const at=point=>point?" ("+point.map(n=>+n.toFixed(2)).join(", ")+" mm)":"";
+      const at=point=>point?" "+Waffle.units.sentence([Waffle.units.point(point,2)],ctx.units):"";
       const coordinates=(row,repeated)=>repeated.has(up(row.ref))?at(row.at):"";
       const name=t=>[t.ref,t.value,t.footprint].filter(Boolean).join(" · ")+coordinates(t,sameTarget);
       for(const entry of records.slice(matchPage*size,(matchPage+1)*size)){

@@ -308,7 +308,7 @@ globalThis.WaffleCalculatorPanel = (() => {
     return result;
   }
   function rowText(r,unit) {
-    return r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : r.text;
+    return r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : U.told(r,"text",unit);
   }
   // The results under a Result head: each answer a headline row (a second unit under it), the rest read-only rows,
   // and the chart method's modifiers a closed section of their four factors.
@@ -327,7 +327,7 @@ globalThis.WaffleCalculatorPanel = (() => {
       } else rows.push(Kit().propRow(label,text));
     }
     if (rows.length) out.append(section("Result", {quiet: true}, ...rows));
-    for (const w of result.warnings) out.append(notice("calc-warn","warning",w).node);
+    for (const k of result.warnings.keys()) out.append(notice("calc-warn","warning",U.told(result.warnings,k,unit)).node);
   }
   function compute() {
     let result, error;

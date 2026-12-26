@@ -161,7 +161,7 @@ globalThis.WaffleDRCWaivers = (() => {
     if (!S?.dialog || typeof document === "undefined") return commit("", host.info);
     const K = await kit();
     if (!changes.current()) {host.info(CHANGED); return null;}
-    return ask(S, K, host, {title:"Waive violation", lead:rule + " · " + (v.title || ""), help:"Why it is acceptable, for example checked with the fab.", finding, list:like, commit});
+    return ask(S, K, host, {title:"Waive violation", lead:rule + " · " + Waffle.units.told(v, "title", host.units?.()), help:"Why it is acceptable, for example checked with the fab.", finding, list:like, commit});
   }
   // DRC waivers…: every waiver on the board with its state; Keep (re-baseline) for a stale one, Remove; Remove stale and
   // Remove all in the footer. The tab order is main's: each row's Keep and Remove, then Remove stale, Remove all and

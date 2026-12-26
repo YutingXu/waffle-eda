@@ -509,8 +509,8 @@ globalThis.WaffleWelcome = (() => {
       if (!p) { card.append(el("strong", null, "Generic"), el("span", null, "Design rules, layer stack and outputs start from Waffle's defaults. Design › Apply fab profile… applies a fab house to a board at any time.")); return; }
       const lim = p.limits || {}, bd = p.build || {};
       card.append(el("strong", null, p.name), el("span", null, p.summary || ""));
-      const dl = el("dl", "wl-keys");
-      for (const [k, v] of [["Layers", p.layers], ["Track / space", val(lim.track) && val(lim.space) ? val(lim.track) + " / " + val(lim.space) + " mm" : ""], ["Thickness", val(bd.thickness) ? val(bd.thickness) + " mm" : ""], ["Finish", val(bd.finish)]])
+      const dl = el("dl", "wl-keys"), length = mm => Waffle.units.format(mm, value("units"));
+      for (const [k, v] of [["Layers", p.layers], ["Track / space", val(lim.track) && val(lim.space) ? length(val(lim.track)) + " / " + length(val(lim.space)) : ""], ["Thickness", val(bd.thickness) ? length(val(bd.thickness)) : ""], ["Finish", val(bd.finish)]])
         if (v) dl.append(el("dt", null, k), el("dd", null, String(v)));
       card.append(dl);
     };

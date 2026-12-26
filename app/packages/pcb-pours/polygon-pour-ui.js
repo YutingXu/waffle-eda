@@ -53,9 +53,10 @@ globalThis.WafflePolygonPourUI=(()=>{
       fields.set(key,{input,kind:"length",label,blank:opts.blank});
       return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:unit})));
     };
-    const number=(key,label,suffix)=>{
-      const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:String(+(+S[key]).toFixed(6)),"aria-label":label,"aria-description":suffix||undefined});
-      fields.set(key,{input,kind:"number",label});
+    const number=(key,label,area)=>{
+      const suffix=area?unit+"²":undefined;
+      const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:String(area?A.units.fromMm2(+S[key],unit):+(+S[key]).toFixed(6)),"aria-label":label,"aria-description":suffix||undefined});
+      fields.set(key,{input,kind:area?"area":"number",label});
       if(!suffix)return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),input);
       return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:suffix})));
     };
@@ -143,7 +144,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     const fillModes=[["solid","Solid (Copper)"],["hatched","Hatched (Tracks)"],["outline","Outline Only"]];
     const fillSeg=el("div",{class:"ui-segmented pp-fill-seg",role:"radiogroup","aria-label":"Fill mode"});
     const solidOnlyRows=[
-      pair(number("islandAreaThreshold","Min island","mm²"),length("neckWidth","Remove necks",{blank:true,placeholder:"Off"})),
+      pair(number("islandAreaThreshold","Min island",true),length("neckWidth","Remove necks",{blank:true,placeholder:"Off"})),
       pair(length("arcApproximation","Arc approx."),length("minPrimLength","Min primitive"))
     ];
     const hatchTrackRow=length("hatchWidth","Track width");
@@ -224,8 +225,8 @@ globalThis.WafflePolygonPourUI=(()=>{
         }else{
           const t=String(raw).trim();
           if(!t&&f.blank){out[key]=null;continue;}
-          const v=f.kind==="length"?parse(t):Number(t);
-          if(!finite(v)||(key!=="pourIndex"&&v<0)||Math.abs(v)>1000)throw Error(f.label+" needs a value between 0 and 1000.");
+          const v=f.kind==="length"?parse(t):f.kind==="area"?A.units.toMm2(Number(t),unit):Number(t);
+          if(!finite(v)||(key!=="pourIndex"&&v<0)||Math.abs(v)>1000)throw Error(f.label+" needs a value between 0 and "+(f.kind==="length"?A.units.format(1000,unit):f.kind==="area"?A.units.fromMm2(1000,unit)+" "+unit+"²":1000)+".");
           out[key]=v;
         }
       }
@@ -248,7 +249,7 @@ globalThis.WafflePolygonPourUI=(()=>{
       if(out.clearance===null)out.clearance=undefined;
       out.connectOverrides=Object.keys(overrides).length?{...overrides}:undefined;
       out.fillMode=fillMode;out.hatchAngle=+out.hatchAngle;
-      if(out.neckWidth===null||out.neckWidth===0)out.neckWidth=undefined;else if(out.neckWidth>5)throw Error("Remove necks needs a width up to 5 mm.");
+      if(out.neckWidth===null||out.neckWidth===0)out.neckWidth=undefined;else if(out.neckWidth>5)throw Error("Remove necks needs a width up to "+A.units.format(5,unit)+".");
       if(out.fillMode==="outline"&&!(out.hatchWidth>0))throw Error("Outline Only needs a Track width above zero.");
       if(out.fillMode==="hatched"&&!(out.hatchWidth>0&&out.hatchWidth<out.hatchPitch))throw Error("Hatch Track width must be above zero and below the Grid size.");
       return out;

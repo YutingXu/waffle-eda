@@ -333,8 +333,9 @@ globalThis.WaffleTableEditor=(()=>{
         return next;
       });
     }
-    const columnWidth=input("Column width","","number",v=>apply("Resize table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,widthNm:Math.round(Number(v)*1e6)}:c)}),"mm");
-    const rowHeight=input("Row height","","number",v=>apply("Resize table row",{...state,rows:state.rows.map(r=>r.id===selected.rowId?{...r,heightNm:Math.round(Number(v)*1e6)}:r)}),"mm");
+    const U=G.Waffle.units,unit=U.normal(project.units),nm=v=>Math.round(U.toMm(Number(v),unit)*1e6);
+    const columnWidth=input("Column width","","number",v=>apply("Resize table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,widthNm:nm(v)}:c)}),unit);
+    const rowHeight=input("Row height","","number",v=>apply("Resize table row",{...state,rows:state.rows.map(r=>r.id===selected.rowId?{...r,heightNm:nm(v)}:r)}),unit);
     const columnTitle=input("Column title","","text",title=>apply("Rename table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,title}:c)}));
     const columnUnit=input("Column unit","","text",unit=>{if(unit&&!G.WaffleCalculationCore.units(unit))throw Error("Choose a known quantity unit.");apply("Set table column unit",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,unit}:c)});});
     const columnFilter=input("Column filter","","search",filter=>apply("Filter table column",{...state,columns:state.columns.map(c=>{
@@ -351,7 +352,7 @@ globalThis.WaffleTableEditor=(()=>{
       const column=state.columns[T.index(state).columns.get(selected.columnId)],row=state.rows[T.index(state).rows.get(selected.rowId)];
       if(!column||!row)return;
       for(const [field,value] of [[columnTitle,column.title],[columnUnit,column.unit||""],[columnFilter,column.filter||""],
-        [sortField,column.sortDirection==="asc"?"1":column.sortDirection==="desc"?"-1":""],[columnWidth,(column.widthNm??14e6)/1e6],[rowHeight,(row.heightNm??4.5e6)/1e6]])
+        [sortField,column.sortDirection==="asc"?"1":column.sortDirection==="desc"?"-1":""],[columnWidth,U.value((column.widthNm??14e6)/1e6,unit)],[rowHeight,U.value((row.heightNm??4.5e6)/1e6,unit)]])
         if(document.activeElement!==field)field.value=String(value);
     };
     const insertImage=button("Insert image",async()=>{

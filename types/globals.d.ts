@@ -155,6 +155,10 @@ interface WaffleBoardTransform {
 }
 type AssemblyVariant = NonNullable<Project["variants"]>[number];
 type VariantRef = string | {id: string} | null;
+/** A length, an area or a point said in a sentence, in millimetres; `digits` of a millimetre are kept; style: "+" with its sign, "0" with its zeros, "#" without its unit. */
+interface Figure {mm?: number; mm2?: number; at?: readonly number[]; digits?: number; style?: string}
+/** Text and figures by turns; a bare number is a length. */
+type Said = string | number | Figure | null | undefined | Said[];
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -281,7 +285,17 @@ interface WaffleModelAPI {
     parse(text: unknown, unit?: string): number;
     readout(mm: number, unit?: string, digits?: number): string;
     reading(mm: number, unit?: string, digits?: number): string;
-    sentence(parts: (string | number)[], unit?: string): string;
+    fromMm2(mm2: number, unit?: string): number;
+    toMm2(value: number, unit?: string): number;
+    length(mm: number, digits?: number, style?: string): Figure;
+    area(mm2: number, digits?: number, style?: string): Figure;
+    point(at: readonly number[], digits?: number, style?: string): Figure;
+    sentence(said: Said, unit?: string): string;
+    phrase(t: (key: string, args?: object) => string, key: string, args: object): Said[];
+    record<T extends object>(x: T, ...fields: (string | number)[]): T;
+    refusal(said: Said, props?: object): Error;
+    plain(x: unknown): string;
+    told(x: object, field: string | number, unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };

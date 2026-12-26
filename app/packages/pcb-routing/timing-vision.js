@@ -544,7 +544,7 @@ globalThis.WaffleTiming = (() => {
       const x = t(net);
       if (!(x.length > EPS)) continue;
       const low = num(r.min) && x.delay + EPS < r.min, high = num(r.max) && x.delay - EPS > r.max;
-      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: "Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (" + x.length.toFixed(3) + " mm)",
+      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: ["Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (", Waffle.units.length(x.length, 3, "0"), ")"],
         delay: {actual: x.delay, required: low ? r.min : r.max, limit: low ? "min" : "max"}, unit: "ps", at: x.at});
     }
     if (active("matchedDelays")) {

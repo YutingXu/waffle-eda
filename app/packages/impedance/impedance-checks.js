@@ -62,7 +62,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       if (!low && !high) continue;
       out.push({check: "impedanceWindow", severity: "warning", id: t.id, net: t.net, layer: t.layer, at: t.points?.length > 1 ? mid(t.points[0], t.points[1]) : t.points?.[0],
         actual: t.width, required: low ? v.warnMinWidth : v.warnMaxWidth, limit: low ? "min" : "max", window: v.window, tolerance: v.tolerance,
-        message: "Width " + r3(t.width) + " mm is inside ±" + v.tolerance + " % but outside the ±" + v.window + " % design window (" + r3(v.warnMinWidth) + "–" + r3(v.warnMaxWidth) + " mm)."});
+        message: ["Width ", Waffle.units.length(t.width, 3), " is inside ±" + v.tolerance + " % but outside the ±" + v.window + " % design window (", Waffle.units.length(v.warnMinWidth, 3, "#"), "–", Waffle.units.length(v.warnMaxWidth, 3), ")."]});
     }
     return out;
   }
@@ -111,7 +111,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       if (!(run.length > budget + EPS)) continue;
       out.push({check: "neckBudget", severity: "error", id: [...run.ids][0], ids: [...run.ids], end: run.end.id, net: run.end.net, at: run.end.at,
         actual: r3(run.length), required: budget, limit: "max",
-        message: "Neck-down at " + (run.end.label || run.end.id) + ": " + r3(run.length) + " mm narrower than the window, budget " + budget + " mm per end."});
+        message: ["Neck-down at " + (run.end.label || run.end.id) + ": ", Waffle.units.length(run.length, 3), " narrower than the window, budget ", budget, " per end."]});
     }
     return out;
   }
@@ -180,7 +180,7 @@ globalThis.WaffleImpedanceChecks = (() => {
         close();
         if (total > 0) out.push({check: "missingReference", severity: "error", id: t.id, net: t.net, layer: t.layer, reference: ref, at: first,
           actual: r3(total), longest: r3(worst), width: r3(2 * off),
-          message: r3(total) + " mm of " + t.net + " on " + t.layer + " has no reference copper on " + ref + " across " + r3(2 * off) + " mm (w + 2·3h)."});
+          message: [Waffle.units.length(total, 3), " of " + t.net + " on " + t.layer + " has no reference copper on " + ref + " across ", Waffle.units.length(2 * off, 3), " (w + 2·3h)."]});
       }
     }
     return out;
@@ -217,13 +217,13 @@ globalThis.WaffleImpedanceChecks = (() => {
           if (near != null && near <= d + EPS) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "via", referenceNet: na, references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: r3(d), limit: "max",
-            message: via.net + " changes " + from + " → " + to + " and its reference " + A.layer + " → " + B.layer + " with no " + na + " stitching via within " + r3(d) + " mm."});
+            message: [via.net + " changes " + from + " → " + to + " and its reference " + A.layer + " → " + B.layer + " with no " + na + " stitching via within ", Waffle.units.length(d, 3), "."]});
         } else {
           const near = caps.filter(c => c.nets.has(na) && c.nets.has(nb)).map(c => dist(c.at, via.at)).sort((x, y) => x - y)[0];
           if (near != null && near <= capDistance + EPS) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "cap", referenceNets: [na, nb], references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: capDistance, limit: "max",
-            message: via.net + " changes " + from + " → " + to + "; its reference changes net (" + na + " → " + nb + ") with no stitching capacitor within " + capDistance + " mm."});
+            message: [via.net + " changes " + from + " → " + to + "; its reference changes net (" + na + " → " + nb + ") with no stitching capacitor within ", capDistance, "."]});
         }
       }
     }
@@ -310,7 +310,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       const t = byId.get(v.id) || tracks.find(x => x.net === v.net), r = t && ruleOf.get(t.id);
       if (!r) continue;
       const {check, severity, message, ...rest} = v;
-      flag(r, {...rest, title: (t.label || t.id) + " · " + message, what: WHAT[check], detail: message, check, ...(severity === "warning" ? {severity} : null), profile: t.profile});
+      flag(r, {...rest, title: [(t.label || t.id) + " · ", message], what: WHAT[check], detail: message, check, ...(severity === "warning" ? {severity} : null), profile: t.profile});
       count++;
     }
     return count;

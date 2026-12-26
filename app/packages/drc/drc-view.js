@@ -41,8 +41,9 @@ globalThis.WaffleDRCView = (() => {
   const rulesOf = (doc, project) => R().stored(doc, project) || R().defaults();
 
   // ------------------------------------------------------------------ messages
+  const checker = () => globalThis.WaffleDRC;
   function measure(v, unit) {
-    try {return globalThis.WaffleDRC?.message ? WaffleDRC.message(v, unit) : (R().types[v.type]?.title || v.type) + ": " + v.title;}
+    try {return checker()?.message ? checker().message(v, unit) : (R().types[v.type]?.title || v.type) + ": " + v.title;}
     catch {return v.title || v.type;}
   }
   // Plain words first for the most common newcomer message, then the Altium-style detail.
@@ -52,12 +53,12 @@ globalThis.WaffleDRCView = (() => {
   }
   // Rules that passed collapse into one Info row; choosing it lists them (expanded: true).
   // Waived violations (doc.drcWaivers) collapse into a "Waived (N)" row; waivedOpen lists them.
-  function toMessages(result, {doc, unit = "mm", expanded = false, waivedOpen = false} = {}) {
+  function toMessages(result, {doc, unit = "mm", rules = null, expanded = false, waivedOpen = false} = {}) {
     const rows = [], time = new Date(), split = waivers(doc) ? WaffleDRCWaivers.apply(doc, result) : null, waived = split?.waived || [];
     if (split) result = split.result;
     for (const v of result.violations) rows.push({class:v.type === "unrouted" || v.warning ? "Warning" : "Error", source:(v.ruleSet ? v.ruleSet + " › " : "") + (v.ruleName || v.source || v.type), text:plain(v) + measure(v, unit),
       document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v});
-    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:(r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
+    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:(checker()?.describe?.(r, rules, unit) || r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
       document:doc?.name || "", documentId:doc?.id, time});
     for (const r of result.rules) if (r.count) rows.push(rule(r));
     if (passed.length) {
@@ -73,7 +74,7 @@ globalThis.WaffleDRCView = (() => {
       if (waivedOpen) for (const {violation:v, waiver:w} of waived) rows.push({class:"Info", source:"Waived · " + (v.ruleName || v.type), text:"Waived · " + measure(v, unit) + (w.note ? " · " + w.note : ""),
         document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v, waiver:w.id});
     }
-    for (const n of result.notes || []) rows.push({class:"Info", source:"DRC", text:n, document:doc?.name || "", documentId:doc?.id, time});
+    for (const n of (result.notes || []).keys()) rows.push({class:"Info", source:"DRC", text:Waffle.units.told(result.notes, n, unit), document:doc?.name || "", documentId:doc?.id, time});
     return rows;
   }
 
@@ -557,7 +558,7 @@ globalThis.WaffleDRCView = (() => {
         return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
           e => finish(e.cancelled ? null : e));
       }
-      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules, d);
+      const rules = rulesOf(d, project), api = checker(), prepared = api.prepare(rules, d);
       if (prepared) return later(prepared, complete);
       const entry = U?.changed?.(d), defs = owner.defs();
       try {
@@ -596,7 +597,7 @@ globalThis.WaffleDRCView = (() => {
         if (enabled && (hosted() ? !seeded : state.engine.at()==null)) schedule();
         owner.invalidate();
         let expanded = false, unit = owner.units();
-        const messages = () => toMessages(result, {doc:d, unit, expanded, waivedOpen});
+        const messages = () => toMessages(result, {doc:d, unit, rules:rulesOf(d, project), expanded, waivedOpen});
         const activate = m => {
           if (!batchCurrent(d)) return false;
           if (m?.ruleSummary) expanded = !expanded;
@@ -635,7 +636,7 @@ globalThis.WaffleDRCView = (() => {
   async function report(d, result, unit) {
     // Waived violations stay in the report, in their own section marked waived.
     const split = waivers(d) ? WaffleDRCWaivers.apply(d, result) : null;
-    let html = WaffleDRC.report(split ? split.result : result, {board:d.name, project:host.project().name, unit, rules:R().effective?.(d, host.project()), ruleSet:globalThis.WaffleRuleSets?.label(host.project(), d) || ""});
+    let html = checker().report(split ? split.result : result, {board:d.name, project:host.project().name, unit, rules:R().effective?.(d, host.project()), ruleSet:globalThis.WaffleRuleSets?.label(host.project(), d) || ""});
     if (split?.waived.length) html = html.replace("</body></html>", WaffleDRCWaivers.reportSection(split.waived, unit) + "</body></html>");
     try {const saved = await host.exportFile((d.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + " DRC.html", html); if (saved !== false) host.info("Design rule check report exported");}
     catch (e) {host.info(e.message);}
@@ -1329,7 +1330,7 @@ globalThis.WaffleDRCView = (() => {
         await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
         if (!current()) return null;
       }
-      const rules = opts.rules || rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api?.prepare?.(rules, d);
+      const rules = opts.rules || rulesOf(d, project), api = checker(), prepared = api?.prepare?.(rules, d);
       if (prepared) await prepared;
       if (!current()) return null;
       compiled ||= R().compiled(d, {rules, defs, project});

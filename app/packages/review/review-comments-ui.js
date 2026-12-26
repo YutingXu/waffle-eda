@@ -241,7 +241,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
         const b = await host.pickPoint("Click the opposite corner.", {from: a});
         if (!b || !cmd.isCurrent() || host.doc() !== doc) return;
         const bx = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-        composeFor(cmd, doc, [{kind: "area", label: "Area " + (+(bx[2] - bx[0]).toFixed(2)) + " × " + (+(bx[3] - bx[1]).toFixed(2)) + " mm", at: [(bx[0] + bx[2]) / 2, bx[1]], box: bx}]);
+        composeFor(cmd, doc, [{kind: "area", label: Waffle.units.sentence(["Area ", Waffle.units.length(bx[2] - bx[0], 2), " × ", Waffle.units.length(bx[3] - bx[1], 2)], host.units?.()), at: [(bx[0] + bx[2]) / 2, bx[1]], box: bx}]);
         return;
       }
       const at = await host.pickPoint("Click a part, net, track or point to comment on. Esc cancels.");

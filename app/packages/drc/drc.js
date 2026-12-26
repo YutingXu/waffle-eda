@@ -78,14 +78,14 @@ globalThis.WaffleDRC = (() => {
   function measure(v,unit){
     const f=x=>R().units.formatValue(x,unit,v.unit,true);
     if(v.required!=null&&v.actual!=null)return (v.what?v.what+" ":"")+f(v.actual)+(v.limit==="max"?" > ":" < ")+f(v.required)+(v.target!=null?" (target "+f(v.target)+")":"");
-    if(v.actual!=null)return R().units.detail(v,unit)+" "+f(v.actual);
-    return R().units.detail(v,unit);
+    if(v.actual!=null)return Waffle.units.told(v,"detail",unit)+" "+f(v.actual);
+    return Waffle.units.told(v,"detail",unit);
   }
   // "Clearance Constraint: (0.15mm < 0.2mm) Between Track (Top Layer) GND ↔ Pad U1-3 (Top Layer) VCC"
   function message(v,unit){
-    const type=R().types[v.type],detail=measure(v,unit).trim();
-    if(!type)return [v.title,detail].filter(Boolean).join(" · ");
-    return type.title+" Constraint: ("+detail+") "+v.title;
+    const type=R().types[v.type],detail=measure(v,unit).trim(),title=Waffle.units.told(v,"title",unit);
+    if(!type)return [title,detail].filter(Boolean).join(" · ");
+    return type.title+" Constraint: ("+detail+") "+title;
   }
   function group(result){
     const byRule=new Map(result.rules.map(r=>[r.id,{rule:r,items:[]}]));
@@ -95,11 +95,12 @@ globalThis.WaffleDRC = (() => {
 
   const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
   // Self-contained HTML report: summary, rules checked, then violations by rule.
+  const describe=(r,rules,unit)=>{const full=rules?.list.find(x=>x.id===r.id);return full?R().describe(full,unit):r.description||r.name;};
   function report(result,{board="Board",project="",unit="mm",rules=null,ruleSet="",date=new Date()}={}){
-    const fmt=x=>R().units.format(x,unit,true),describe=r=>{const full=rules?.list.find(x=>x.id===r.id);return full?R().describe(full,unit):r.description;};
-    const rows=result.rules.map(r=>"<tr><td>"+(r.ruleSet?"<small>"+esc(r.ruleSet)+" › </small>":"")+esc(describe(r))+"</td><td class=n>"+r.count+"</td></tr>").join("");
-    const sections=group(result).filter(g=>g.rule.count).map(g=>"<h2>"+esc(describe(g.rule))+(g.rule.ruleSet?" <small>· rule set "+esc(g.rule.ruleSet)+"</small>":"")+" <small>("+g.rule.count+")</small></h2><table><thead><tr><th>Objects</th><th>Measured</th><th>Location ("+unit+")</th></tr></thead><tbody>"+
-      g.items.map(v=>"<tr><td>"+esc(v.title)+"</td><td>"+esc(measure(v,unit).trim())+"</td><td class=n>"+(v.at?esc(fmt(v.at[0])+", "+fmt(v.at[1])):"")+"</td></tr>").join("")+
+    const fmt=x=>R().units.format(x,unit,true);
+    const rows=result.rules.map(r=>"<tr><td>"+(r.ruleSet?"<small>"+esc(r.ruleSet)+" › </small>":"")+esc(describe(r,rules,unit))+"</td><td class=n>"+r.count+"</td></tr>").join("");
+    const sections=group(result).filter(g=>g.rule.count).map(g=>"<h2>"+esc(describe(g.rule,rules,unit))+(g.rule.ruleSet?" <small>· rule set "+esc(g.rule.ruleSet)+"</small>":"")+" <small>("+g.rule.count+")</small></h2><table><thead><tr><th>Objects</th><th>Measured</th><th>Location ("+unit+")</th></tr></thead><tbody>"+
+      g.items.map(v=>"<tr><td>"+esc(Waffle.units.told(v,"title",unit))+"</td><td>"+esc(measure(v,unit).trim())+"</td><td class=n>"+(v.at?esc(fmt(v.at[0])+", "+fmt(v.at[1])):"")+"</td></tr>").join("")+
       "</tbody></table>"+(g.rule.count>g.items.length?"<p>Only the first "+g.items.length+" violations are listed.</p>":"")).join("");
     return "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Design Rule Check · "+esc(board)+"</title><style>"+
       ":root{color-scheme:light dark;--ink:#1d2125;--muted:#5d666e;--line:#d6dadf;--paper:#fff;--soft:#f2f4f6;--bad:#b42318}"+
@@ -110,7 +111,7 @@ globalThis.WaffleDRC = (() => {
       ".total{font-size:15px;margin:12px 0}.total b{color:"+(result.total?"var(--bad)":"inherit")+"}ul{color:var(--muted)}"+
       "</style></head><body><h1>Design Rule Check</h1><p class=meta>"+esc(project?project+" · ":"")+esc(board)+(ruleSet?" · rule set "+esc(ruleSet):"")+" · "+esc(date.toISOString().replace("T"," ").slice(0,19))+" UTC · units "+unit+"</p>"+
       "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
-      (result.notes.length?"<ul>"+result.notes.map(n=>"<li>"+esc(n)+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
+      (result.notes.length?"<ul>"+result.notes.map((n,i)=>"<li>"+esc(Waffle.units.told(result.notes,i,unit))+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
-  return {run,batch,checkNets,prepare,report,message};
+  return {run,batch,checkNets,prepare,describe,report,message};
 })();

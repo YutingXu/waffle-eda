@@ -219,7 +219,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const say=v=>{
         for(const n of said)n.remove();said.length=0;
         const made=document.createDocumentFragment();
-        if(v.bad)for(const m of v.bad)made.append(el("p",m.text,m.level==="error"?"side-note ui-prop-error":"side-note"));
+        if(v.bad)for(const m of v.bad)made.append(el("p",Waffle.units.told(m,"text",ctx.unit()),m.level==="error"?"side-note ui-prop-error":"side-note"));
         else row(made,"Rings",v.rings);
         said.push(...made.childNodes);more.before(made);
       };

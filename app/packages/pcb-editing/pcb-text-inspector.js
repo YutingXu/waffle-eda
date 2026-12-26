@@ -171,8 +171,8 @@ globalThis.WafflePCBTextInspector = (() => {
         texts.push(WaffleI18n.plural(l.strokes.length, "stroke") + " · " + WaffleI18n.plural(l.polygons.length, "region") + " · " + WaffleI18n.plural(l.vertices, "vertex", "vertices"));
         if (l.unsupported) texts.push(l.unsupported + " character" + (l.unsupported === 1 ? " is" : "s are") + " not in the stroke font and plot as \"?\".");
         if (l.fallback) texts.push(l.fallback);
-        if (p.font === "stroke" && p.width < .1) texts.push("Stroke width is below 0.1 mm; check the fabricator's minimum silkscreen line.");
-        if (p.font !== "barcode" && p.height < .6) texts.push("Text height is below 0.6 mm and may not be legible.");
+        if (p.font === "stroke" && p.width < .1) texts.push("Stroke width is below " + Waffle.units.format(.1, unit) + "; check the fabricator's minimum silkscreen line.");
+        if (p.font !== "barcode" && p.height < .6) texts.push("Text height is below " + Waffle.units.format(.6, unit) + " and may not be legible.");
         for (const n of texts) made.push(el("p", n, "side-note pcbtext-note"));
       } catch (e) { made.push(el("p", e.message, "side-note pcbtext-note")); }
       for (const n of said) n.remove();

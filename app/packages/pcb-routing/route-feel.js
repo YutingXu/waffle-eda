@@ -661,7 +661,7 @@ globalThis.WaffleRouteFeel = (() => {
   const sameSuggestedVia = (a, b) => (!a && !b) || (!!a && !!b && a.net === b.net && a.at?.[0] === b.at?.[0] && a.at?.[1] === b.at?.[1] && a.from === b.from && a.to === b.to && a.diameter === b.diameter);
   const returnPathTipKey = r => r?.summary && (r.tone === "warn" || r.tone === "fail") ? r.tone + "\u0001" + r.summary : "";
   function returnPath(rep) {
-    const next = rep ? {summary: rep.summary || "", chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
+    const next = rep ? {summary: globalThis.Waffle.units.told(rep, "summary", host()?.units?.()), chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
     const prev = S.returnPath;
     if (!prev && !next) return;
     if (prev && next && prev.summary === next.summary && prev.chip === next.chip && prev.tone === next.tone && sameSuggestedVia(prev.suggestedVia, next.suggestedVia)) return;

@@ -529,7 +529,9 @@ globalThis.WaffleFabOutputs = (() => {
     const {project, doc} = boardFor(input, requested, options), defs = new Map(project.library.map(d => [d.id, d]));
     const film = options?.provenance && globalThis.WaffleTranslatorPrecision?.forExport(project, options.provenance, "gerber");
     const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.WaffleTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
-    const notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
+    // A note with a length in it is given as parts (Waffle.units): the files read it in mm, and warnings() in a reader's unit.
+    const notes = Object.assign(new Map(), {said: {}});
+    const note = (m, n = 1) => { const text = Waffle.units.sentence(m); if (text !== m) notes.said[text] = m; notes.set(text, (notes.get(text) || 0) + n); };
     const cu = outputCopper(project, doc, defs, options);
     const {physical, stack, pours, missing, layerIssues} = admitCopper(doc, defs, cu);
     const material = globalThis.WaffleGeometryMaterial, stackIndex = new Map(stack.map((l, i) => [l, i]));
@@ -901,8 +903,8 @@ globalThis.WaffleFabOutputs = (() => {
     if (pours === "current" && options?.pourCheck !== false && globalThis.WaffleDRCPours && globalThis.WaffleRules) {
       try {
         pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
-        if (pourClearance.length) note("Poured copper is closer to other copper than the Clearance rules allow (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: " +
-          pourClearance[0].title + ", " + (Math.round(pourClearance[0].actual * 1e4) / 1e4) + " mm where " + pourClearance[0].required + " mm is required). Fix the pour's clearance or the copper, repour and check again.");
+        if (pourClearance.length) note(["Poured copper is closer to other copper than the Clearance rules allow (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: ",
+          pourClearance[0].said?.title ?? pourClearance[0].title, ", ", pourClearance[0].actual, " where ", pourClearance[0].required, " is required). Fix the pour's clearance or the copper, repour and check again."]);
       } catch (e) { note("Poured copper could not be checked against the Clearance rules: " + e.message); }
     }
     return prepareDrills({doc, defs, project, stack, stackStored: physical.stored, physicalStack:physical.resolved, getDrillPairs,
@@ -984,7 +986,7 @@ globalThis.WaffleFabOutputs = (() => {
     o.layers = {...defaults().layers, ...(options?.layers || {})};
     if (!GERBER_FORMATS[o.units]) throw Error("Gerber units must be mm or in.");
     if (!GERBER_FORMATS[o.units].includes(o.format)) o.format = GERBER_FORMATS[o.units][0];
-    if (!Number.isFinite(o.profileWidth) || o.profileWidth <= 0) throw Error("Enter a positive profile stroke width in mm.");
+    if (!Number.isFinite(o.profileWidth) || o.profileWidth <= 0) throw Error("Enter a positive profile stroke width.");
     const profileDiameter = trim(o.profileWidth * gerberScale(o.units));
     if (profileDiameter === "0" || profileDiameter.includes("e")) throw Error("The profile stroke width cannot be written in the selected Gerber units.");
     if (!DRILL_FORMATS[o.drillUnits]) throw Error("Drill units must be mm or in.");
@@ -2157,7 +2159,7 @@ globalThis.WaffleFabOutputs = (() => {
     // Notes on stored pick and place rules, once per plan: the readme and the package both report them.
     return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
-  const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
+  const warnings = (model, unit) => [...model.notes].map(([m, n]) => Waffle.units.sentence(model.notes.said?.[m] ?? m, unit) + (n > 1 ? " (" + n + " instances)" : ""));
   // Copper, solder mask and coverlay are always plotted by default: an empty mask
   // file still tells the fabricator that side is fully covered, and an empty
   // coverlay file that the stack's coverlay has nothing left.
@@ -2285,9 +2287,11 @@ globalThis.WaffleFabOutputs = (() => {
     const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
     // A checkbox in a row's value column; the row's caption names it (as a switch in a prop row is named).
     const check = (on, label, onChange) => { const box = K.checkbox("", {checked: on}), input = box.querySelector("input"); input.setAttribute("aria-label", label); input.onchange = onChange; return box; };
-    const number = (value, label) => {
-      const box = K.field({type: "number", value: String(value), unit: "mm", label}), input = box.querySelector("input");
-      input.dataset.numericUnit = "mm";
+    // A length kept in mm, shown and typed in the project's unit.
+    const U = Waffle.units, unit = U.normal(ctx.project.units);
+    const number = (mm, label) => {
+      const box = K.field({type: "number", value: Number.isFinite(mm) ? String(U.value(mm, unit)) : "", unit, label}), input = box.querySelector("input");
+      input.dataset.numericUnit = unit; input.step = "any";
       return [box, input];
     };
     const row = (caption, control, help) => K.propRow(caption, control, help ? {help} : {});
@@ -2368,22 +2372,22 @@ globalThis.WaffleFabOutputs = (() => {
       stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
         (model.pours === "current" ? " · " + model.pourRegions + (model.pourRegions === 1 ? " pour region" : " pour regions") : model.pours === "pending" ? " · copper pours filling" : "");
       // The warnings: one notice holding a list, one item per warning.
-      const items = warnings(model);
+      const items = warnings(model, unit);
       warn.replaceChildren(...(items.length ? [K.notice({tone: "warning", items})] : []));
       renderGerber(); renderDrill(); renderAssembly();
       show(current);
       say(message);
     }
-    function change(fn) { return e => { choice++; fn(e.target); remember(); say(""); }; }
+    function change(fn) { return e => { choice++; say(""); fn(e.target); remember(); }; }
     function renderGerber() {
       const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.units, "Gerber units", change(t => { options.units = t.value; options.format = GERBER_FORMATS[t.value][0]; renderGerber(); }));
       const format = select(GERBER_FORMATS[options.units].map(f => [f, LEGACY_FORMATS.has(f) ? f + " (legacy, low resolution)" : f]), settle({units: options.units, format: options.format}).format, "Gerber format", change(t => { options.format = t.value; }));
       const origin = select(originChoices(model.doc), options.origin === "user" ? "auto" : options.origin, "Origin", change(t => { options.origin = t.value; }));
-      const [widthBox, width] = number(Number.isFinite(options.profileWidth) ? options.profileWidth : "", "Profile stroke width");
-      width.step = "any"; width.min = "0";
+      const [widthBox, width] = number(options.profileWidth, "Profile stroke width");
+      width.min = "0";
       width.onchange = change(t => {
-        options.profileWidth = t.validity.badInput ? NaN : t.value === "" ? DEFAULT_PROFILE_WIDTH : t.valueAsNumber;
-        if (t.value === "" && !t.validity.badInput) t.value = String(DEFAULT_PROFILE_WIDTH);
+        options.profileWidth = t.validity.badInput ? NaN : t.value === "" ? DEFAULT_PROFILE_WIDTH : U.toMm(t.valueAsNumber, unit);
+        if (t.value === "" && !t.validity.badInput) t.value = String(U.value(DEFAULT_PROFILE_WIDTH, unit));
       });
       const stem = K.field({value: options.fileStem || "", label: "File names"});
       stem.spellcheck = false; stem.placeholder = baseName(model.doc.name);
@@ -2404,8 +2408,9 @@ globalThis.WaffleFabOutputs = (() => {
         layers.append(box);
       }
       const [maskBox, mask] = number(options.maskExpansion, "Mask expansion"), [pasteBox, paste] = number(options.pasteExpansion, "Paste expansion");
-      mask.step = paste.step = "0.0254"; mask.min = paste.min = "-1"; mask.max = paste.max = "1";
-      const numeric = (key, input) => change(() => { const v = Number(input.value); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say("Enter an expansion between -1 and 1 mm."); });
+      if (unit === "mm") mask.step = paste.step = "0.0254";
+      mask.min = paste.min = String(U.value(-1, unit)); mask.max = paste.max = String(U.value(1, unit));
+      const numeric = (key, input) => change(() => { const v = U.toMm(Number(input.value), unit); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say(U.sentence(["Enter an expansion between ", U.length(-1, undefined, "#"), " and ", 1, "."], unit)); });
       mask.onchange = numeric("maskExpansion", mask); paste.onchange = numeric("pasteExpansion", paste);
       const masks = [];
       if (model.expansionRules) masks.push(row("Override rules", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),

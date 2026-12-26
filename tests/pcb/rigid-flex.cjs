@@ -685,8 +685,8 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","route-feel","
     const from=Rt.begin(notch(),none,{layer:"Top",start:[10,5],net:"S",mode:"push"});from.move([30,5]);
     const moved=from.switchLayer("Inner 1");assert.equal(moved.ok,true);assert.ok(moved.via.x<=19.7+1e-6&&moved.via.x>19);
     const all=regions(board(),[["Flex","flex",[[0,0],[60,0],[60,20],[0,20]]]]);RF.addBend(all,{a:[30,0],b:[30,20],angle:90,radius:1});S.touch(all);
-    const at=x=>{const r=Rt.begin(all,none,{layer:"Top",start:[5,5],net:"S",mode:"push"});r.move([x,5]);r.click();return r.addVia();};
-    assert.equal(at(15).ok,true);assert.match(at(30).message,/^The Flex Via Keepout rule keeps vias 1 mm from bend /);
+    const at=(x,unit)=>{const r=Rt.begin(all,none,{layer:"Top",start:[5,5],net:"S",mode:"push",unit});r.move([x,5]);r.click();return r.addVia();};
+    assert.equal(at(15).ok,true);assert.match(at(30).message,/^The Flex Via Keepout rule keeps vias 1 mm from bend /);assert.match(at(30,"mil").message,/ keeps vias 39\.37 mil from bend /);
   }
   // A pushed track stays out of the notch too.
   {

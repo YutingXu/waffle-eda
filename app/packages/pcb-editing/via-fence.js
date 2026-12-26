@@ -923,7 +923,7 @@ globalThis.WaffleViaFence = (() => {
   // Violations in the WaffleRules.drc shape (without rule fields).
   function returnPathCheck(board, defs, o = {}) {
     return returnPaths(board, defs, o).filter(c => !c.ok).map(c => ({id:c.id, title:"Via " + c.net + " (" + c.layers.join(" → ") + ")",
-      detail:"No return via of " + c.referenceNets.join("/") + " within " + c.required + " mm" + (c.nearest != null ? " (nearest " + c.nearest + " mm)" : ""),
+      detail:["No return via of " + c.referenceNets.join("/") + " within ", c.required, c.nearest != null ? [" (nearest ", c.nearest, ")"] : ""],
       what:"Return via distance", actual:c.nearest ?? Infinity, required:c.required, limit:"max", at:c.at}));
   }
   function planReturn(env, spec, P, fenceId, st, prev) {

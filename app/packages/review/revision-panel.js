@@ -129,7 +129,7 @@ globalThis.WaffleRevisionPanel = (() => {
         if(!active())return;
         const engine=globalThis.WaffleDiff;
         const diff=engine?await engine.compareAsync(input.before,input.after,{},active):null;if(!active())return;
-        const report=await review.compareAsync(input.before,input.after,active,{match:!!engine,matching:diff?.matching});if(!report||!active())return;
+        const report=await review.compareAsync(input.before,input.after,active,{match:!!engine,matching:diff?.matching,unit:ctx.units});if(!report||!active())return;
         fromName=input.from;toName=input.to;workingTarget=input.working;lastPair=input;visual.disabled=false;
         result=report;semantic=diff;paintOverview();
         await populateScopes(report,active);if(!active())return;

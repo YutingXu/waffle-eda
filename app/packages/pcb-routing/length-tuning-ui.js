@@ -108,12 +108,13 @@ globalThis.WaffleLengthUI = (() => {
     if (ctx.isCurrent?.() === false) return;
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets or groups"; search.setAttribute("aria-label", "Filter nets or groups");
     const style = K.select(Object.entries(STYLE_NAMES), {label: "Pattern"});
-    const amp = unitField(K, "Amplitude", "mm", "1.0"), gap = unitField(K, "Gap", "mm", "0.3");
+    const unit = () => Waffle.units.normal(ctx.project?.units), length = input => Waffle.units.toMm(+input.value, unit()) || undefined;
+    const amp = unitField(K, "Amplitude", unit()), gap = unitField(K, "Gap", unit());
     for (const field of [amp.input, gap.input]) {
-      Object.assign(field, {type: "number", step: "any", min: "0"}); field.dataset.numericUnit = "mm";
+      Object.assign(field, {type: "number", step: "any", min: "0"}); field.dataset.numericUnit = unit();
       field.oninput = () => field.setCustomValidity(field.valueAsNumber === 0 ? "Enter a positive length." : "");
     }
-    amp.input.value = "1.0"; gap.input.value = "0.3";
+    amp.input.value = Waffle.units.reading(1, unit(), 1); gap.input.value = Waffle.units.reading(.3, unit(), 1);
     const vias = K.checkbox("Via length", {checked: true}), viaBox = vias.querySelector("input");
     const rounding = K.select(ROUNDINGS.map(v => [v, v + " %"]), {label: "Rounding"}); rounding.title = "Corner rounding of sawtooth teeth, 0–50 % in 5 % steps";
     const miter = miterInput(K, .5), sided = K.select([["1", "One-sided"], ["2", "Two-sided"]], {label: "Sides"});
@@ -128,7 +129,7 @@ globalThis.WaffleLengthUI = (() => {
     const head = K.section("Meander pattern", {}, pattern);
     const report = el("div"); report.setAttribute("aria-live", "polite");
     let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0, d = null, body = [], status = "";
-    const unit = () => ctx.project?.units, opts = () => ({vias: viaBox.checked, unit: unit(), revision: ctx.revision?.()});
+    const opts = () => ({vias: viaBox.checked, unit: unit(), revision: ctx.revision?.()});
     const cacheKey = () => (ctx.revision?.() ?? board().items?.length ?? 0) + "|" + viaBox.checked;
     const clearEvalCache = () => { evalCache = null; placedCache = null; };
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
@@ -251,7 +252,7 @@ globalThis.WaffleLengthUI = (() => {
       const fields=globalThis.WaffleNumericFields;
       if(fields?.pending(d) && !await fields.flush(d))return;
       for (const field of [amp.input, gap.input, miter.input]) if (!field.disabled && !field.reportValidity()) return;
-      const res = autoTune(board(), ctx.defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.input.value || undefined, gap: +gap.input.value || undefined,
+      const res = autoTune(board(), ctx.defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: length(amp.input), gap: length(gap.input),
         sides: +sided.value, miter: miter.input.valueAsNumber / 100, rounding: +rounding.value || 0, ...(phaseBox.checked ? {phase: {tolerance: .025, distance: 5}} : {})});
       const touched = touchedOf(board(), res.plan);
       const netCount = new Set(touched.map(i => i.net)).size;

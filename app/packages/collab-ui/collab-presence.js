@@ -811,7 +811,7 @@ globalThis.WaffleCollabPresence = (() => {
         const texts = new Set();
         for (const {gone, sides: [before, after, now]} of edits) {
           const missing = new Set(gone ? [] : changes(now, after).map(target));
-          for (const c of changes(before, after)) if (gone || missing.has(target(c))) texts.add(c.text);
+          for (const c of changes(before, after)) if (gone || missing.has(target(c))) texts.add(Waffle.units.told(c, "text", host?.units?.()));
         }
         const all = [...texts], who = S.peers.get(by)?.name || "Someone else";
         if (all.length) say(who + " changed " + name + " at the same time, and " + (S.peers.has(by) ? "their" : "that") + " version was kept. Not in it: " + all.slice(0, 3).join("; ") +

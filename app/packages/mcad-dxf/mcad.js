@@ -95,9 +95,11 @@ globalThis.WaffleMCAD = (() => {
     const slot = normSlot(h.slot);
     return {x: r4(h.x), y: r4(h.y), d: r4(h.d), plated: !!h.plated, ...(slot && {slot})};
   }
+  // A proposal says its lengths as parts (Waffle.units), as its board keeps them in mm for whoever reads it.
+  const length = v => A().units.length(v, 3), bare = v => A().units.length(v, 3, "#"), where = (x, y) => [bare(x), ", ", bare(y)];
   function holeDesc(h) {
     const slot = normSlot(h.slot);
-    return slot ? "slot " + fmt(h.d) + "x" + fmt(slotMetrics(h.d, slot).length) + " mm" : "Ø" + fmt(h.d) + " mm";
+    return slot ? ["slot ", bare(h.d), "x", length(slotMetrics(h.d, slot).length)] : ["Ø", length(h.d)];
   }
   function holeOf(pad, parent, datum) {
     const M = G.WaffleGeometryMaterial;
@@ -318,11 +320,11 @@ globalThis.WaffleMCAD = (() => {
       seen.add(key);
       const line = f.line && Math.max(...[[f.line[0], cur.a], [f.line[1], cur.b]].map(([p, q]) => Math.hypot(p[0] - q[0], p[1] - q[1])));
       const changed = f.kind === "bend" ? [f.angle != null && Math.abs(f.angle - cur.angle) > ANG && "angle " + fmt(cur.angle) + "° → " + fmt(f.angle) + "°",
-        f.radius != null && Math.abs(f.radius - cur.radius) > same && "radius " + fmt(cur.radius) + " → " + fmt(f.radius) + " mm", line > tol && "moved"]
+        f.radius != null && Math.abs(f.radius - cur.radius) > same && ["radius ", bare(cur.radius), " → ", length(f.radius)], line > tol && "moved"]
         : [!samePoly(f.area, cur.area, tol) && "shape", f.flex != null && f.flex !== cur.flex && (f.flex ? "now flexible" : "now rigid"),
           Math.hypot(f.z[0] - cur.z[0], f.z[1] - cur.z[1]) > Math.max(same, 1e-3) && "height"];
-      const list = changed.filter(Boolean).join(", ");
-      if (list) add("info", key, f.ident, "MCAD changed " + what + ": " + list + " (not applied; edit it in Waffle if intended).", null, null);
+      const list = changed.filter(Boolean).flatMap((x, i) => i ? [", ", x] : [x]);
+      if (list.length) add("info", key, f.ident, ["MCAD changed " + what + ": ", list, " (not applied; edit it in Waffle if intended)."], null, null);
     }
   }
   // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, flex?, removed:[ident], responses, notes}
@@ -334,7 +336,7 @@ globalThis.WaffleMCAD = (() => {
     // can state (a section through single-precision STEP triangles, rounded to 0.1 um, then fitted, is good to about 1 um).
     const snap = snapshot(project, doc, opts), out = [], tol = opts.tolerance ?? 0.01, same = Math.max(EPS, opts.precision ?? 0);
     const seen = new Set();
-    const add = (kind, key, ident, label, before, after, extra) => out.push({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra});
+    const add = (kind, key, ident, label, before, after, extra) => out.push(A().units.record({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra}, "label"));
     const refs = new Map();
     for (const p of snap.parts) { const l = refs.get(p.ref); if (l) l.push(p); else refs.set(p.ref, [p]); }
     // A designator the board repeats (REF**, or none) names the nearest of its parts not yet matched; an empty one only a part in place.
@@ -421,14 +423,14 @@ globalThis.WaffleMCAD = (() => {
         key = (sameD.find(x => Boolean(x.slot) === Boolean(h.slot)) || sameD[0] || (h.slot && near.find(x => x.slot)))?.key;
       }
       const cur = key && snap.index.get(key);
-      if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
+      if (!cur) { add("hole-add", null, h.ident, ["New " + (h.plated ? "plated" : "non-plated") + " ", h.slot ? holeDesc(h) : ["hole Ø", length(h.d)], " at ", where(h.x, h.y)], null, holePayload(h)); continue; }
       seen.add(key);
       if (opts.ignorePlating || h._fromCutout) h = {...h, plated: cur.plated};
       if (Math.hypot(h.x - cur.x, h.y - cur.y) <= same && Math.abs(h.d - cur.d) <= same && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
       if (cur.owner) { add("info", key, h.ident, "MCAD changed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null); continue; }
       const slotChanged = !sameSlot(h.slot, cur.slot, Math.max(tol, EPS));
-      const label = (h.slot || cur.slot ? "Slot " + holeDesc(cur) + " → " + holeDesc(h) : "Hole Ø" + fmt(cur.d) + " → Ø" + fmt(h.d) + " mm")
-        + (Math.hypot(h.x - cur.x, h.y - cur.y) > same ? ", moved" : slotChanged ? ", changed" : "");
+      const label = [h.slot || cur.slot ? ["Slot ", holeDesc(cur), " → ", holeDesc(h)] : ["Hole Ø", bare(cur.d), " → Ø", length(h.d)],
+        Math.hypot(h.x - cur.x, h.y - cur.y) > same ? ", moved" : slotChanged ? ", changed" : ""];
       add("hole-change", key, h.ident, label, holePayload(cur), holePayload(h));
     }
     // Keep-outs and keep-ins.
@@ -437,11 +439,11 @@ globalThis.WaffleMCAD = (() => {
       if (!key) { const near = snap.keepouts.find(x => !seen.has(x.key) && samePoly(x.points, k.points, tol)); if (near) key = near.key; }
       const cur = key && snap.index.get(key);
       const after = {points: k.points.map(p => [r4(p[0]), r4(p[1])]), kind: k.kind || "component", z0: fin(k.z0) ? r4(k.z0) : 0, z1: fin(k.z1) ? r4(k.z1) : null, layer: k.layer || null};
-      const what = (after.kind === "keepin" ? "Keep-in" : "Keep-out (" + after.kind + ")") + (after.z1 != null ? " up to " + fmt(after.z1) + " mm" : "");
-      if (!cur) { add("keepout-add", null, k.ident, "New " + what.toLowerCase().replace(/^keep/, "keep"), null, after); continue; }
+      const kind = after.kind === "keepin" ? "Keep-in" : "Keep-out (" + after.kind + ")", height = after.z1 != null ? [" up to ", length(after.z1)] : "";
+      if (!cur) { add("keepout-add", null, k.ident, ["New " + kind.toLowerCase(), height], null, after); continue; }
       seen.add(key);
       if (samePoly(cur.points, after.points, EPS * 10) && cur.kind === after.kind && (cur.z1 ?? null) === (after.z1 ?? null) && (cur.z0 || 0) === (after.z0 || 0)) continue;
-      add("keepout-change", key, k.ident, what + " changed", {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1, layer: cur.layer}, after);
+      add("keepout-change", key, k.ident, [kind, height, " changed"], {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1, layer: cur.layer}, after);
     }
     compareFlex(doc, design, snap, {seen, add, tol, same});
     // Removals: explicit (a change set's deleted items) or, in a full data set, objects MCAD no longer has.
@@ -459,11 +461,11 @@ globalThis.WaffleMCAD = (() => {
     for (const key of gone) {
       const cur = snap.index.get(key);
       if (!cur) continue;
-      if (cur.d != null && !cur.owner) add("hole-remove", key, identOf(doc, key), "Remove " + (cur.slot ? holeDesc(cur) : "hole Ø" + fmt(cur.d) + " mm") + " at " + fmt(cur.x) + ", " + fmt(cur.y), holePayload(cur), null);
-      else if (cur.points) add("keepout-remove", key, identOf(doc, key), "Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(cur.points).map(fmt).join(", "), {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1}, null);
+      if (cur.d != null && !cur.owner) add("hole-remove", key, identOf(doc, key), ["Remove ", cur.slot ? holeDesc(cur) : ["hole Ø", length(cur.d)], " at ", where(cur.x, cur.y)], holePayload(cur), null);
+      else if (cur.points) add("keepout-remove", key, identOf(doc, key), ["Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at ", where(...centroid(cur.points))], {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1}, null);
       else if (cur.ref != null || cur.a || cur.area) add("info", key, identOf(doc, key), "MCAD removed " + (cur.ref ?? key.split(":")[0] + " " + cur.name) + " (not applied; delete it in Waffle if intended).", null, null);
     }
-    for (const n of design.notes || []) add("info", null, null, String(n), null, null);
+    for (const n of design.notes || []) add("info", null, null, Array.isArray(n) ? n : String(n), null, null);
     return out;
   }
   const fmt = v => String(Math.round(v * 1000) / 1000);

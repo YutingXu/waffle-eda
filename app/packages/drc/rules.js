@@ -32,7 +32,7 @@ globalThis.WaffleRules = (() => {
   const plain=o=>o!==null && typeof o==="object" && !Array.isArray(o);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
-  const fail=message=>{throw Object.assign(Error(message),{quiet:true});}; // a refusal: the caller shows the reason
+  const fail=message=>{throw A.units.refusal(message,{quiet:true});}; // a refusal: the caller shows the reason
   const now=()=>globalThis.performance?.now?performance.now():Date.now();
   function setOwn(o,k,v){Object.defineProperty(o,k,{value:v,enumerable:true,writable:true,configurable:true});return v;}
   const newId=()=>globalThis.Waffle.id();
@@ -59,8 +59,6 @@ globalThis.WaffleRules = (() => {
     }
     return formatLength(value,unit,compact);
   }
-  // A check gives a sentence with lengths in it as parts (Waffle.units.sentence). The finding keeps it in mm as `detail` and its parts as `said`; whoever shows it asks here for the reader's unit.
-  const detailText=(v,unit)=>v.said?A.units.sentence(v.said,unit):v.detail||"";
 
   // ---------------------------------------------------------------- version 1
   const specs=[
@@ -75,7 +73,7 @@ globalThis.WaffleRules = (() => {
     for(const {key,title} of specs) {
       if(!own(group,key)&&!all)continue;
       const v=group[key];
-      if(typeof v!=="number"||!Number.isFinite(v)||v<=0||v>MAX_LENGTH)throw Error(title+" must be greater than zero and at most 1000 mm.");
+      if(typeof v!=="number"||!Number.isFinite(v)||v<=0||v>MAX_LENGTH)throw A.units.refusal([title+" must be greater than zero and at most ",MAX_LENGTH,"."]);
     }
   }
   function checkNets(nets){
@@ -371,7 +369,7 @@ globalThis.WaffleRules = (() => {
     if(v===null||v===undefined){if(f.optional)return;fail(where+" requires a value.");}
     if(typeof v!=="number"||!Number.isFinite(v))fail(where+" must be a number.");
     const upper=f.upper??MAX_LENGTH;
-    if(f.signed?Math.abs(v)>100:(v<0||v>upper))fail(where+(f.signed?" must be between -100 and 100 mm.":" must be between 0 and "+upper+" mm."));
+    if(f.signed?Math.abs(v)>100:(v<0||v>upper))fail([where+" must be between ",A.units.length(f.signed?-100:0,4,"#")," and ",f.signed?100:upper,"."]);
   }
   const layerValueKey=(type,key)=>type==="width"?WIDTH_LAYER_VALUES[key]:key;
   function checkRanges(r){
@@ -402,11 +400,11 @@ globalThis.WaffleRules = (() => {
       if(!plain(v)||Object.keys(v).length>CLEAR_PAIRS.length)fail(where+" must map object kind pairs to gaps.");
       for(const [k,g] of Object.entries(v)){
         if(!CLEAR_PAIR_SET.has(k))fail(where+" has an unknown object kind pair "+k+".");
-        if(typeof g!=="number"||!Number.isFinite(g)||g<0||g>MAX_LENGTH)fail(where+" · "+k+" must be between 0 and 1000 mm.");
+        if(typeof g!=="number"||!Number.isFinite(g)||g<0||g>MAX_LENGTH)fail([where+" · "+k+" must be between 0 and ",MAX_LENGTH,"."]);
       }
       return;
     }
-    if(f.kind==="dfaMatrix"){if(!Array.isArray(v)||v.length>400||v.some(e=>!plain(e)||Object.keys(e).some(k=>!["a","b","gap"].includes(k))||![e.a,e.b].every(t=>t==="any"||f.types.includes(t))||typeof e.gap!=="number"||!(e.gap>=0)||e.gap>100))fail(where+" must list package type pairs with a gap from 0 to 100 mm.");return;}
+    if(f.kind==="dfaMatrix"){if(!Array.isArray(v)||v.length>400||v.some(e=>!plain(e)||Object.keys(e).some(k=>!["a","b","gap"].includes(k))||![e.a,e.b].every(t=>t==="any"||f.types.includes(t))||typeof e.gap!=="number"||!(e.gap>=0)||e.gap>100))fail([where+" must list package type pairs with a gap from ",0," to ",100,"."]);return;}
     if(f.kind==="connectTable"){
       if(!plain(v))fail(where+" must map object kinds to values.");
       const fields=TYPES.polygonConnect.fields;
@@ -2543,8 +2541,7 @@ globalThis.WaffleRules = (() => {
     function flag(r,v){
       if(netSet&&!hasFilterHit(v))return;
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
-      if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v,
-        ...(Array.isArray(v.detail)?{said:v.detail,detail:A.units.sentence(v.detail)}:null)});
+      if(++t.count<=cap)violations.push(A.units.record({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v},"detail","title"));
     }
     R.measurementIssues.clear();
     let netDoc=null;
@@ -2843,7 +2840,7 @@ globalThis.WaffleRules = (() => {
     const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
     if(flexBoard&&(begin("flexRouting")||begin("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets,coverlayLeft:options.coverlayLeft});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
-    const flexNotes=notes.slice(flexFrom);
+    const flexNotes=notes.slice(flexFrom); A.units.record(flexNotes,...flexNotes.keys());
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(begin("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
@@ -2886,7 +2883,7 @@ globalThis.WaffleRules = (() => {
     if(begin("length")||begin("matchedLengths")){
       const lengths=globalThis.WaffleLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights,...(netSet?{nets:netSet}:null)}):null;
       if(!lengths)notes.push("Length checks need the length module (length-tuning.js).");
-      else if(!boardThickness(doc))notes.push("Board thickness is unknown, so via heights use a 1.6 mm board.");
+      else if(!boardThickness(doc))notes.push(["Board thickness is unknown, so via heights use a ",1.6," board."]);
       if(lengths&&active("length"))for(const e of lengths.values()){
         const r=R.first("length",{...netSubject(e.net),length:e.length});if(!r)continue;
         if(e.length+EPS<r.min)flag(r,{id:e.id,net:e.net,title:"Net "+e.net,what:"Length",actual:e.length,required:r.min,limit:"min",at:e.first});
@@ -2898,7 +2895,7 @@ globalThis.WaffleRules = (() => {
         const r=R.byType.matchedLengths.find(x=>x.id===g.ruleId),len=n=>(mx(n)?.length??lengths.get(n)?.length)||0,seenXs=new Set();
         const target=Math.max(...g.nets.map(len));
         for(const n of g.nets){const e=lengths.get(n),xs=mx(n);if(xs){if(seenXs.has(xs.xSignal))continue;seenXs.add(xs.xSignal);}if(target-len(n)>r.tolerance+EPS)
-          flag(r,{id:e?.id,net:n,title:"Net "+n+" against longest "+formatLength(target,"mm"),what:"Length",actual:len(n),required:target-r.tolerance,target,limit:"min",at:e?.first});}
+          flag(r,{id:e?.id,net:n,title:["Net "+n+" against longest ",target],what:"Length",actual:len(n),required:target-r.tolerance,target,limit:"min",at:e?.first});}
         if(r.withinPair)for(const p of g.pairs){const skew=Math.abs(len(p.positive)-len(p.negative));
           if(skew>r.pairTolerance+EPS){const e=lengths.get(p.positive)||lengths.get(p.negative);
             flag(r,{id:e?.id,title:"Differential pair "+p.name+" ("+p.positive+" / "+p.negative+")",what:"Intra-pair skew",actual:skew,required:r.pairTolerance,limit:"max",at:e?.first,subject:{nets:[p.positive,p.negative].filter(Boolean)}});}}
@@ -2923,6 +2920,7 @@ globalThis.WaffleRules = (() => {
       if(encRow)summary.push(encRow);
     }
     const total=summary.reduce((n,r)=>n+r.count,0);
+    A.units.record(notes,...notes.keys());
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,flexNotes,emptyScopes:empty,
       ...(netSet?{checkedNets:[...netSet]}:null),
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};
@@ -3556,7 +3554,7 @@ globalThis.WaffleRules = (() => {
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
-    units:{parse:parseLength,format:formatLength,formatValue,detail:detailText,value:lengthValue,initial:initialUnit,remember:rememberUnit},
+    units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},
     // The Rules and Constraints Editor (rules-editor.js) reads these too.
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,flexAsked,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn,

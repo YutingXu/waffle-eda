@@ -281,8 +281,44 @@ globalThis.Waffle = (() => {
     // A length that moves as it is read: `digits` of a millimetre or one fewer of a mil, its zeros kept. reading: the number alone.
     const readout = (mm, unit, digits = 3) => format(mm, unit, digits - (normal(unit) === "mil" ? 1 : 0), {fixed: true});
     const reading = (mm, unit, digits) => readout(mm, unit, digits).split(" ")[0];
-    // A sentence with lengths in it, given as text and millimetres by turns.
-    const sentence = (parts, unit) => parts.map(p => typeof p === "number" ? format(p, unit) : p).join("");
+    // What says a length is made as parts, for whoever shows it to give in the reader's unit: text and, by turns, millimetres (a
+    // number), a length, an area or a point. `digits` of a millimetre are kept, or one fewer of a mil; style: "+" gives the sign, "0" the zeros at the end, "#" the number without its unit.
+    const how = (digits, style) => ({...(digits != null && {digits}), ...(style && {style})});
+    const length = (mm, digits, style) => ({mm, ...how(digits, style)}), area = (mm2, digits, style) => ({mm2, ...how(digits, style)}), point = (at, digits, style) => ({at, ...how(digits, style)});
+    function figure({mm, mm2, at, digits, style}, unit) {
+      const u = normal(unit), has = c => !!style?.includes(c), sign = v => has("+") ? (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) : String(v);
+      const of = v => has("0") ? reading(v, u, digits) : sign(value(v, u, digits == null ? digits : Math.max(0, digits - (u === "mil" ? 1 : 0))));
+      const end = name => has("#") ? "" : " " + name;
+      if (at) return "(" + at.map(of).join(", ") + ")" + end(u);
+      if (mm2 == null) return of(mm) + end(u);
+      if (u === "mm") return sign(Number(mm2.toFixed(digits ?? 2)) + 0) + end("mm²");
+      const in2 = mm2 / 645.16;
+      return sign(Number(in2.toFixed((digits ?? 2) + 1)) || Number(in2.toPrecision(2))) + end("in²");
+    }
+    // An area typed in a field: in mm or in square mils.
+    const fromMm2 = (mm2, unit) => normal(unit) === "mil" ? Number((mm2 / MIL / MIL).toFixed(2)) : Number(mm2.toFixed(6)), toMm2 = (v, unit) => normal(unit) === "mil" ? v * MIL * MIL : v;
+    const sentence = (said, unit) => Array.isArray(said) ? said.map(p => sentence(p, unit)).join("") : typeof said === "number" ? format(said, unit) :
+      said && typeof said === "object" ? figure(said, unit) : String(said ?? "");
+    // The parts of a translated text (a define() table's t), some of whose arguments are a length, an area or a point.
+    function phrase(t, key, args) {
+      const figures = [], plain = {...args};
+      for (const k in plain) if (plain[k] && typeof plain[k] === "object") plain[k] = "\u0001" + (figures.push(plain[k]) - 1) + "\u0001";
+      return t(key, plain).split("\u0001").map((s, i) => i % 2 ? figures[s] : s);
+    }
+    // A finding keeps the fields given as parts in mm, as reports, keys and MCP read them, and their parts in `said`; told: such a field in a reader's unit.
+    function record(x, ...fields) {
+      const said = {};
+      for (const f of fields) if (x[f] && typeof x[f] === "object") {
+        if ([x[f]].flat(Infinity).some(p => typeof p === "number" || p && typeof p === "object")) said[f] = x[f];
+        x[f] = sentence(x[f]);
+      }
+      return Object.keys(said).length ? Object.assign(x, {said}) : x;
+    }
+    // An error whose reason names a length: `message` in mm, told(error, "message", unit) in the reader's unit.
+    const refusal = (said, props) => record(Object.assign(Error(), props, {message:said}), "message");
+    // JSON of a reply or a report: the fields in mm, without their parts.
+    const plain = x => JSON.stringify(x, (k, v) => k === "said" && typeof v === "object" ? undefined : v);
+    const told = (x, field, unit) => sentence(x.said?.[field] ?? x[field], unit);
     function parse(text, unit = "mm") {
       const m = String(text ?? "").trim().toLowerCase().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|"|µm|μm|um|cm)?$/);
       if (!m) return NaN;
@@ -299,7 +335,7 @@ globalThis.Waffle = (() => {
       const family = kind === "schematic" ? kind : "pcb", display = normal(unit), {min,max} = gridLimits(family);
       return lists[family][display].map(n => toMm(n,display)).filter(n => n >= min && n <= max);
     }
-    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, readout, reading, sentence, parse, gridLimits, presets};
+    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, gridLimits, presets};
   })();
   const rad = a => a * Math.PI / 180;
   function rotate(p, a) {

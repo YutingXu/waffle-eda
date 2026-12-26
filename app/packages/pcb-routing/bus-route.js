@@ -1354,7 +1354,7 @@ globalThis.WaffleBusRoute = (() => {
           }
           placed = {t, tails, spliced, mp};
         }
-        if (!placed) return rollback(viaDenied || "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
+        if (!placed) return rollback(Waffle.units.sentence(viaDenied, o.unit) || "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
         st.undo.push(snapshot());
         L.tails = placed.tails;
         L.lines = placed.spliced;
@@ -1456,7 +1456,7 @@ globalThis.WaffleBusRoute = (() => {
           if (st.cursor) st.last = compute(st.cursor);
           result(st.last);
           const nextRef = board.items.find(i => i.id === more[0])?.ref;
-          return {ok: true, anchored: true, done: false, reached: true, visited: ref, next: nextRef, swaps: [], message: "Fly-by: " + (ref || "load") + " reached (stub 0 mm); on to " + (nextRef || "the next load") + "."};
+          return {ok: true, anchored: true, done: false, reached: true, visited: ref, next: nextRef, swaps: [], message: "Fly-by: " + (ref || "load") + " reached (stub " + Waffle.units.format(0, o.unit) + "); on to " + (nextRef || "the next load") + "."};
         }
         st.dests = starts.map(q => ({at: q.at})); st.done = true;
         result(st.last);
@@ -2115,7 +2115,7 @@ globalThis.WaffleBusRoute = (() => {
     const live = current && host.liveRoute?.()?.preview?.bus ? current : null;
     panelShown = !!live;
     if (!live) { old?.remove(); return; }
-    const b = host.liveRoute().preview.bus, sig = [b.orderFixed, b.neck, b.pattern, b.hop, b.width, b.gap, b.order.join(","), b.next].join("|");
+    const b = host.liveRoute().preview.bus, sig = [host.units(), b.orderFixed, b.neck, b.pattern, b.hop, b.width, b.gap, b.order.join(","), b.next].join("|");
     if (old && !force && old.dataset.sig === sig) return;
     const s = live, sec = document.createElement("section");
     sec.dataset.sig = sig;
@@ -2125,18 +2125,18 @@ globalThis.WaffleBusRoute = (() => {
     const C = globalThis.WaffleNavCommon;
     const field = (label, input, unit) => { const l = C.el("label", null, "ui-prop-row"); input.classList.add("ui-field"); input.setAttribute("aria-label", label);
       l.append(C.el("span", unit ? label.slice(0, -unit.length - 3) : label), unit ? C.measure(input, unit) : input); sec.append(l); return input; };
-    const num = (label, value, fn, disabled) => { const i = document.createElement("input"); i.type = "number"; i.step = "0.005"; i.min = "0"; i.dataset.numericUnit = "mm"; i.value = String(+value.toFixed(3)); i.disabled = !!disabled;
-      i.onchange = () => { const v = parseFloat(i.value); if (Number.isFinite(v) && v >= 0) { fn(v); s.refresh(); host.redraw?.(); panelSync(true); } }; return field(label, i, "mm"); };
+    const U = Waffle.units, unit = host.units(), num = (label, value, fn, disabled) => { const i = document.createElement("input"); i.type = "number"; i.step = unit === "mil" ? "any" : "0.005"; i.min = "0"; i.dataset.numericUnit = unit; i.value = String(U.value(value, unit, unit === "mil" ? 2 : 3)); i.disabled = !!disabled;
+      i.onchange = () => { const v = U.toMm(parseFloat(i.value), unit); if (Number.isFinite(v) && v >= 0) { fn(v); s.refresh(); host.redraw?.(); panelSync(true); } }; return field(label + " (" + unit + ")", i, unit); };
     const fixed = b.orderFixed;
     const neckKey = busShortcut("neck");
     const withKey = (input, label, key) => {
       if (key) {const badge = WaffleShortcut.render(key, {variant:"inline"});badge.setAttribute("aria-hidden", "true");input.closest(".ui-prop-row").firstElementChild.append(" ", badge);}
       C.shortcutTitle(input, label, key);
     };
-    const width = num("Member width (mm)", b.width, v => s.setWidth(v), fixed);
+    const width = num("Member width", b.width, v => s.setWidth(v), fixed);
     if (fixed) C.shortcutTitle(width, "Set before the first click. Then use Neck down", neckKey);
     else width.title = "Width of every member (pairs keep their pair width)";
-    num("Gap (mm)", b.gap, v => s.setGap(v), fixed).title = "Edge-to-edge gap between neighbours; never below the clearance rule";
+    num("Gap", b.gap, v => s.setGap(v), fixed).title = "Edge-to-edge gap between neighbours; never below the clearance rule";
     const neck = C.appendSwitchRow(sec, "Neck down", !!b.neck, () => busKey("neck"));
     withKey(neck, "Neck down", neckKey);
     const pat = document.createElement("select");

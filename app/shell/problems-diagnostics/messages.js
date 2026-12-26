@@ -146,12 +146,12 @@ globalThis.WaffleMessages = (() => {
   let problemCache = {key:null, rows:[]};
   function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
-    if (v.source !== "drc" || !v.raw || !globalThis.WaffleDRC?.message) return v.text;
+    if (v.source !== "drc" || !v.raw || !globalThis.WaffleDRC?.message) return WaffleFindings.text(v, unit);
     try {
       const message = WaffleDRC.message(v.raw, unit), original = v.member?.text;
       // Keep the limit attribution added by the merge while formatting the rule's measurements in the user's units.
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
-    } catch {return v.text;}
+    } catch {return WaffleFindings.text(v, unit);}
   }
   // A finding's text, object and point for the view are read from the finding when the view first reads them
   // (it keeps a row for every finding and paints the few in view): accessors the rows share, which a read or a
