@@ -4,7 +4,7 @@
 // footprint editor; the STEP export copies embedded models verbatim (step-export.js).
 //
 // STEP is untrusted input. The reader caps the text size, the entity count, the nesting depth
-// of entity arguments, reference-chain depth, faces, loop points and triangles, and a worker
+// of entity arguments, reference-chain depth, faces, loop points, triangles and repeated parts, and a worker
 // watchdog stops a slow job. Nothing is evaluated: the text is tokenised into plain values.
 //
 // Supported (tessellated exactly, to a chord tolerance):
@@ -34,7 +34,7 @@ globalThis.WaffleSTEPImport = (() => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
   function STEPCore() {
     // A 32 MB file of real records (40 to 60 bytes each) holds up to about 800000 entities; each costs about 0.6 kB here.
-    const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000};
+    const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000, visits: 10000000};
     const TAU = Math.PI * 2;
     class Limit extends Error {}
 
@@ -410,6 +410,10 @@ globalThis.WaffleSTEPImport = (() => {
       const E = readImport(text, L);
       const stats = {entities: E.size, solids: 0, faces: 0, planar: 0, cylindrical: 0, spherical: 0, faceted: 0, approximated: 0, skipped: 0, triangles: 0, ms: 0};
       const get = r => r && r.r != null ? E.get(r.r) : null;
+      // A small file can place a shape in a shape many times over, level upon level: count the work, in boundary
+      // points read. Placing a shape costs about as much as 20 of them. The largest real model needs under 400000.
+      let visits = 0;
+      const PLACING = 20, visit = n => { if ((visits += n) > L.visits) throw new Limit("The STEP model repeats its parts too often to be read."); return true; };
       const args = (e, type) => !e ? null : e.t === type ? e.a : e.t === "" ? e.parts[type] || null : null;
       const isA = (e, type) => !!e && (e.t === type || e.t === "" && !!e.parts[type]);
       // A single STEP assembly can mix mm and inch representations. Points,
@@ -465,20 +469,21 @@ globalThis.WaffleSTEPImport = (() => {
       }
       const matOf = f => [f.x[0], f.y[0], f.z[0], f.o[0], f.x[1], f.y[1], f.z[1], f.o[1], f.x[2], f.y[2], f.z[2], f.o[2]];
 
-      // Colours: STYLED_ITEM -> ... -> COLOUR_RGB, walked with a depth cap.
-      const colourOf = new Map();
+      // Colours: STYLED_ITEM -> ... -> COLOUR_RGB, walked with a depth cap. Each entity is walked once; one met again
+      // while it is being walked has no colour.
+      const colourOf = new Map(), rgbOf = new Map();
       function findRGB(v, depth) {
         if (depth > 24 || v == null) return null;
         if (Array.isArray(v)) { for (const x of v) { const c = findRGB(x, depth + 1); if (c) return c; } return null; }
-        if (v.r != null) {
-          const e = E.get(v.r);
-          if (!e) return null;
+        const e = get(v);
+        if (!e) return null;
+        if (!rgbOf.has(v.r)) {
+          rgbOf.set(v.r, null);
           const rgb = args(e, "COLOUR_RGB");
-          if (rgb) return [+rgb[1] || 0, +rgb[2] || 0, +rgb[3] || 0].map(x => Math.max(0, Math.min(1, x)));
-          if (args(e, "DRAUGHTING_PRE_DEFINED_COLOUR")) return null;
-          return findRGB(e.t ? e.a : Object.values(e.parts), depth + 1);
+          rgbOf.set(v.r, rgb ? [+rgb[1] || 0, +rgb[2] || 0, +rgb[3] || 0].map(x => Math.max(0, Math.min(1, x)))
+            : args(e, "DRAUGHTING_PRE_DEFINED_COLOUR") ? null : findRGB(e.t ? e.a : Object.values(e.parts), depth + 1));
         }
-        return null;
+        return rgbOf.get(v.r);
       }
       for (const e of E.values()) {
         const a = args(e, "STYLED_ITEM") || args(e, "OVER_RIDING_STYLED_ITEM");
@@ -545,7 +550,7 @@ globalThis.WaffleSTEPImport = (() => {
         if (seen.size > 20000) throw new Limit("The STEP model places more than 20000 representations.");
         if (!repTf.has(id)) repTf.set(id, []);
         repTf.get(id).push(M);
-        for (const c of children.get(id) || []) queue.push({id: c.child, M: mul(M, c.M), d: d + 1});
+        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1});
       }
 
       // ---------------------------------------------------------- curves
@@ -618,7 +623,7 @@ globalThis.WaffleSTEPImport = (() => {
         if (!ba) return null;
         const lp = get(ba[1]), flip = ba[2]?.e === "F", out = [];
         let curved = false, la;
-        if ((la = args(lp, "POLY_LOOP"))) { for (const r of la[1] || []) { const p = point(r); if (p) out.push(p); } }
+        if ((la = args(lp, "POLY_LOOP"))) { visit(la[1]?.length || 0); for (const r of la[1] || []) { const p = point(r); if (p) out.push(p); } }
         else if ((la = args(lp, "EDGE_LOOP"))) {
           for (const oe of la[1] || []) {
             const o = args(get(oe), "ORIENTED_EDGE");
@@ -631,6 +636,7 @@ globalThis.WaffleSTEPImport = (() => {
             if (opts.faceResult && !isA(get(ec[3]), "LINE")) curved = true;
             if (o[4]?.e === "F") seg = seg.slice().reverse();
             for (let k = 0; k < seg.length - 1; k++) out.push(seg[k]);
+            visit(seg.length);
             if (out.length > L.loopPoints) throw new Limit("A face of the STEP model has more than " + L.loopPoints + " boundary points.");
           }
         } else return null;
@@ -837,6 +843,7 @@ globalThis.WaffleSTEPImport = (() => {
         if ((a = args(e, "BREP_WITH_VOIDS"))) { stats.solids++; shellFaces(a[1], M, c); for (const v of a[2] || []) shellFaces(v, M, c); return; }
         if ((a = args(e, "SHELL_BASED_SURFACE_MODEL"))) { stats.solids++; for (const s of a[1] || []) shellFaces(s, M, c); return; }
         if ((a = args(e, "MAPPED_ITEM"))) {
+          visit(PLACING);
           const map = args(get(a[1]), "REPRESENTATION_MAP");
           if (!map) return;
           if (!isA(get(a[2]), "AXIS2_PLACEMENT_3D") || !isA(get(map[0]), "AXIS2_PLACEMENT_3D")) untransformed++;

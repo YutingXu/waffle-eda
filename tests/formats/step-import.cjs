@@ -119,6 +119,16 @@ function cylinderModel(r=2,h=5){
   const cyc=wrap(`#10=SHAPE_REPRESENTATION('',(),#2);#11=SHAPE_REPRESENTATION('',(),#2);#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);
 #12=(REPRESENTATION_RELATIONSHIP('','',#10,#11)SHAPE_REPRESENTATION_RELATIONSHIP());#13=(REPRESENTATION_RELATIONSHIP('','',#11,#10)SHAPE_REPRESENTATION_RELATIONSHIP());`);
   const r=SI.tessellate(cyc);assert.equal(r.parts.length,0);assert.match(r.notes.join(" "),/bounding box/);
+  // Shapes in shapes in shapes, and styles that share styles: a few kB that stand for billions of steps.
+  {
+    const nest=new StepModel();let shape=nest.shape([nest.axes()]);
+    for(let level=0;level<7;level++)shape=nest.shape(nest.mapped(shape,...Array.from({length:30},(_,i)=>[i,0,level])));
+    assert.throws(()=>SI.tessellate(nest.text()),/repeats its parts too often/);
+    const deep=new StepModel(),cube=deep.cube();deep.shape([cube]);let style=deep.add("CURVE_STYLE('',$,$,$)");
+    for(let level=0;level<10;level++)style=deep.add(`PRESENTATION_STYLE_ASSIGNMENT((${Array(30).fill(style)}))`);
+    deep.add(`STYLED_ITEM('',(${style}),${cube})`);
+    assert.equal(SI.tessellate(deep.text()).stats.faces,6);
+  }
   // load() never throws: errors come back as a result for the bounding-box fallback.
   let got=null;SI.load("not a step").then(x=>{got=x;});
   setTimeout(()=>{assert.ok(got&&got.error,"load reports the error");},0);
