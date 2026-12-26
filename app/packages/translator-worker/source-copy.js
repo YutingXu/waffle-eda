@@ -467,7 +467,7 @@ globalThis.WaffleSourceCopy = (() => {
       smartUnions:doc.sourceMeanderVersion===1,
       rigidFlex:doc.sourceFlexVersion===1,
       highLayers:doc.sourceLayerVersion===1,
-      fullRecords:doc.sourceRecordVersion===1,
+      fullRecords:doc.sourceRecordVersion||0,
       bodyGeometry:!!doc.bodyModelVersion,
       hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")
     };

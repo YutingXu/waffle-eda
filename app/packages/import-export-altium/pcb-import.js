@@ -1173,19 +1173,34 @@ globalThis.WafflePCB = (() => {
     if(inner.every(r=>JSON.stringify(r)===first))return {stackMode:"tmb",padStack:{Top:rowAt(0),Mid:inner[0]||rowAt(1),Bottom:rowAt(31)}};
     return {stackMode:"full",padStack:Object.fromEntries([0,...mids,31].map(k=>[stackKey(k),rowAt(k)]))};
   }
-  // Until pours, checks and connectivity know a plated hole without a land as copper, a layer whose land the file states
-  // as 0 gets the object's normal land, as it always had here, and the import says so. The file's record keeps its 0.
-  const noLandNote=what=>what+" without a land on some layers got their normal land there. Import the board again when Waffle supports holes without a land";
+  // The reading of a board's pads and vias that a new import makes and is stamped with (sourceRecordVersion). 0: as before
+  // the stamp. 1: each layer's own lands, but a layer where the hole is not inside its land keeps the pad's or via's normal
+  // land, on the hole, and the import says so: pours, checks and connectivity do not know a plated hole without a land as
+  // copper. The file's record keeps its values. 2: those lands as the file states them.
+  // When the barrel of a plated hole is copper everywhere, set this to 2. Do not take the reading of 1 away, and do not
+  // change it without a new number: a project stamped 1 compares its Altium copy with that reading, and without it every
+  // copy of the project would be refused.
+  const recordVersion=1;
+  const again=". Import the board again when Waffle supports holes without a land";
+  const noLandNote=what=>what+" without a land that holds their hole on some layers got their normal land there"+again;
+  const offHoleNote="Drilled pads with a hole that is not inside their land on some layers got that land on the hole"+again;
+  // Whether a land holds the whole hole. off: the land's middle from the hole, in the pad's own axes.
+  function holdsHole(land,hole,off=[0,0]){
+    const r=hole.drill/2,least=Math.min(land.w,land.h),corner=land.shape==="rect"?0:land.shape==="roundrect"?land.roundrectRadiusRatio??.25:.5;
+    const round=Math.max(least*corner-r,0),past=(at,size)=>Math.max(Math.abs(at)-(size/2-r-round),0);
+    return least/2>=r-1e-6&&A.drillCore(hole,[-off[0],-off[1]],0).every(([x,y])=>Math.hypot(past(x,land.w),past(y,land.h))<=round+1e-6);
+  }
   // A via's diameters by layer (0: no land there), within its span. diameter is the largest of them, as the readers that
   // know one diameter expect, or the via's own where no layer has a land. stack: the board's, whose order also has the
   // internal planes: a via can end on one, and Altium gives no diameter for it.
-  function viaLands({diameter,fromLayer,toLayer},stated,stack,report){
+  function viaLands({diameter,drill,fromLayer,toLayer},stated,stack,report,version){
     const mids=stack?.mids||allMids,order=stack?.order||[0,...allMids,31].map(stackKey),signal=[0,...mids,31];
     const place=name=>order.indexOf(String(name).replace(/^plane(\d+)$/i,(_,n)=>layer(38+Number(n))));
     const ends=[place(fromLayer),place(toLayer)].sort((a,b)=>a-b),through=ends[0]===0&&ends[1]===order.length-1;
     const inside=ends[0]<0?order:order.slice(ends[0],ends[1]+1),span=signal.filter(k=>inside.includes(stackKey(k)));
-    const normal=diameter>0?diameter:Math.max(...span.map(stated)),diameterAt=k=>stated(k)||normal;
-    if(span.some(k=>stated(k)===0))report(noLandNote("Vias"));
+    const normal=diameter>0?diameter:Math.max(...span.map(stated)),open=k=>version<2&&!(stated(k)>=drill-1e-6&&stated(k)>0);
+    const diameterAt=k=>open(k)?normal:stated(k);
+    if(span.some(k=>diameterAt(k)!==stated(k)))report(noLandNote("Vias"));
     const sizes=span.map(diameterAt),largest=Math.max(...sizes);
     if(largest>0&&sizes.every(d=>d===largest))return {diameter:largest};
     const row=k=>({diameter:diameterAt(k)});
@@ -1194,18 +1209,25 @@ globalThis.WafflePCB = (() => {
   }
   // Copper off the hole: offsetAt gives a layer's offset in the pad's own turned axes. A surface pad is where its land is.
   // A drilled pad stays on its hole and each land has its place in the pad stack, which only a footprint's pads move with.
-  function offsetLands(obj,offsetAt,owned,report){
+  function offsetLands(obj,offsetAt,owned,report,version){
     const drilled=obj.drill>0,at=key=>key==="Top"?0:key==="Bottom"?31:key==="Mid"?1:Number(key.slice(6));
     const rows=drilled&&obj.padStack||{Top:{},Mid:{},Bottom:{}},keys=drilled?Object.keys(rows):["Top"];
     if(obj.kind!=="pad"||obj.holeOnly||!keys.some(k=>offsetAt(at(k)).some(Boolean)))return false;
     if(!drilled){[obj.x,obj.y]=A.world(offsetAt(0),obj);return true;}
     if(!owned){report("Copper off its hole placed on the hole, in pads outside a component");return false;}
+    const landAt=k=>obj.padStack?.[k]||obj,offs=new Map(keys.map(k=>[k,offsetAt(at(k))]));
+    if(version<2){
+      const open=keys.filter(k=>landAt(k).w>0&&offs.get(k).some(Boolean)&&!holdsHole(landAt(k),obj,offs.get(k)));
+      if(open.length)report(offHoleNote);
+      for(const k of open)offs.set(k,[0,0]);
+      if(![...offs.values()].some(o=>o.some(Boolean)))return false;
+    }
     if(!obj.padStack){
       const land={w:obj.w,h:obj.h,shape:obj.shape,...(obj.roundrectRadiusRatio!=null?{roundrectRadiusRatio:obj.roundrectRadiusRatio}:{})};
       for(const k of keys)rows[k]={...land};
       obj.stackMode="tmb";obj.padStack=rows;
     }
-    for(const k of keys)[rows[k].x,rows[k].y]=A.world(offsetAt(at(k)),obj);
+    for(const k of keys)[rows[k].x,rows[k].y]=A.world(offs.get(k),obj);
     return true;
   }
   const textJustifications=["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"];
@@ -1222,7 +1244,7 @@ globalThis.WafflePCB = (() => {
     if(number>16){const own="MECHANICAL"+number;if(WaffleAltiumRecords.highMechanical(own))return own;}
     return layer(geom[0]);
   }
-  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null,{highLayers=true,fullRecords=true,stack:layers=null}={}) {
+  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null,{highLayers=true,fullRecords=recordVersion,stack:layers=null}={}) {
     const type=bytes[c.i++], b=block(bytes,c);
     let geom=b,number="",padDetails;
     if(type===2){
@@ -1280,11 +1302,16 @@ globalThis.WafflePCB = (() => {
       const stackRow=(offset,shape,k)=>shaped({w:L(offset),h:L(offset+4),shape:padShape(geom[shape])},geom[shape],k);
       // A full stack has mid layer 1 where the other modes have every mid layer, and the 29 below it in the extended block.
       // (One without a top land is read as a hole alone, as it always was.)
-      const full=fullRecords&&geom[62]===2&&drill>0&&!!detail&&(w!==0||h!==0),bare=k=>{const r=rowAt(k);return r.w===0&&r.h===0;};
+      const full=fullRecords&&geom[62]===2&&drill>0&&!!detail&&w>0&&h>0;
       const midRow=k=>shaped({w:tickMM(detail.getInt32(4*(k-2),true)),h:tickMM(detail.getInt32(116+4*(k-2),true)),shape:padShape(padDetails[230+k])},padDetails[230+k],k);
       const rowAt=k=>k===0?stackRow(21,49,0):k===31?stackRow(37,51,31):full&&k>1?midRow(k):stackRow(29,50,k);
-      if(full&&[...layers?.mids||allMids,31].some(bare))report(noLandNote("Pads"));
-      const stack=full?stackRows(k=>rowAt(bare(k)?0:k),layers?.mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
+      // A size that is not above 0 is no land.
+      const fullRow=k=>{
+        const r=rowAt(k),land=r.w>0&&r.h>0?r:{...r,w:0,h:0};
+        return fullRecords<2&&!(land.w>0&&holdsHole(land,hole))?rowAt(0):land;
+      };
+      if(full&&fullRecords<2&&[...layers?.mids||allMids,31].some(k=>{const a=rowAt(k),b=fullRow(k);return a.w!==b.w||a.h!==b.h;}))report(noLandNote("Pads"));
+      const stack=full?stackRows(fullRow,layers?.mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
       const land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
       if(!land){report("Pads without top geometry");return null;}
       obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L)};
@@ -1304,7 +1331,7 @@ globalThis.WafflePCB = (() => {
       obj={kind:"via",x,y,diameter:L(21),drill:L(25),layer:"Multi",fromLayer:layer(geom[29]),toLayer:layer(geom[30]),...binaryMask(geom,type,L)};
       // The stack mode, and a diameter for each signal layer.
       if(fullRecords&&geom.length>=203&&(geom[74]===1||geom[74]===2)){
-        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers,report);
+        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers,report,fullRecords);
         if("padStack" in lands||lands.diameter!==obj.diameter){Object.assign(obj,lands);recovered=true;}
       }
     } else if(type===4){
@@ -1494,7 +1521,7 @@ globalThis.WafflePCB = (() => {
     }
     return fields;
   }
-  function asciiObject(p,report,stack=null) {
+  function asciiObject(p,report,stack=null,fullRecords=recordVersion) {
     const type=p.RECORD.toLowerCase(),l=layer(p.LAYER),[x,y]=unitPoint(p);
     let obj,offsetAt;
     if(type==="track")obj=path([unitPoint(p,"X1","Y1"),unitPoint(p,"X2","Y2")],l,mm(p.WIDTH));
@@ -1567,7 +1594,7 @@ globalThis.WafflePCB = (() => {
       }else if(!modeText&&/^[12]$/.test(p.PADMODE?.trim()||"")){
         // Designer's own keys for the same.
         const size=k=>p[k===0?"TOPLAYERSIZE":k===31?"BOTTOMLAYERSIZE":"MIDLAYER"+k+"SIZE"];
-        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack,report));
+        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack,report,fullRecords));
       }
       if(p.IPC4761 && /^(I|II|III|IV|V|VI|VII)$/.test(p.IPC4761)){
         obj.ipc4761=p.IPC4761;
@@ -1923,7 +1950,7 @@ globalThis.WafflePCB = (() => {
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fullRecords=true,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -2059,10 +2086,10 @@ globalThis.WafflePCB = (() => {
     function put(row,partOverride=null,sourceRecord=null,ref=sourceRecord) {
       if(!row)return;
       const {obj,owner,net}=row;
-      const recovered=row.offsetAt&&offsetLands(obj,row.offsetAt,!!(partOverride||parts.get(owner)),report)||row.recovered;
+      const recovered=row.offsetAt&&offsetLands(obj,row.offsetAt,!!(partOverride||parts.get(owner)),report,fullRecords)||row.recovered;
       // Stamped, as the locks are below: an import from before these fields were read has no stamp, and its Altium copy
-      // re-reads the source without them (source-copy.js passes fullRecords: false).
-      if(recovered&&streams&&!isLib)doc.sourceRecordVersion=1;
+      // re-reads the source without them (source-copy.js passes the stamp as fullRecords). See recordVersion.
+      if(recovered&&streams&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
       if(drillMap && obj.drill>0 && (obj.kind==="pad" || obj.kind==="via")){
         const key=/^(pads|vias)6?\/data#(\d+)$/.exec(sourceRecord||"");
         if(key){
@@ -2181,7 +2208,7 @@ globalThis.WafflePCB = (() => {
             continue;
           }
           const target=primitive(t[0].toUpperCase()+t.slice(1),at(p),warn=>{
-            const row=asciiObject(p,warn,stack);
+            const row=asciiObject(p,warn,stack,fullRecords);
             if(row){row.uid=p.UNIQUEID;if(zone){row.pourId=zone.id;row.pourNet=zone.net;}}
             return row;
           },null,null);
@@ -2450,7 +2477,7 @@ globalThis.WafflePCB = (() => {
         let complete=!!(raw?.length&&!flats.damaged || authored?.length&&!shapes.damaged);
         for(const {flat,shape,byRow} of pairedRegions(flats.rows,shapes.rows,fullRecords)){
           const r=flat||shape,{p,net,owner,poly}=r;
-          if(byRow)doc.sourceRecordVersion=1;
+          if(byRow)doc.sourceRecordVersion=Number(fullRecords);
           if(flat&&shape)pairs++;
           const kind=regionKind(p,r.layer,r.keep);
           // A flat record with its authored contour was once unreadable, so imports name the shape record.
@@ -2689,7 +2716,7 @@ globalThis.WafflePCB = (() => {
   // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
   // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged. fullRecords: as the
   // import that is asked about was read.
-  function regionTwins(streams,fullRecords=true){
+  function regionTwins(streams,fullRecords=recordVersion){
     const get=key=>streams.get(key+"6/data")||streams.get(key+"/data");
     const flats=regionRecords(get("regions"),false,()=>{}),shapes=regionRecords(get("shapebasedregions"),true,()=>{});
     if(flats.damaged||shapes.damaged)return null;

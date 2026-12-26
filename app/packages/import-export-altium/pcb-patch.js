@@ -1163,7 +1163,7 @@ globalThis.WafflePCBPatch = (() => {
         if(!row||!origBytes)fail(label,"The matching source record is missing.");
         // Write the new object's own fields over a lone copy of the template, through the edit code.
         const single=new Map(streams);single.set(path,origBytes.slice(row.at,row.end));
-        const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}],context.afterDoc?.sourceRecordVersion===1);
+        const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}],context.afterDoc?.sourceRecordVersion>0);
         const record=edit.replacements.get(path)||single.get(path),index=pieces.length;
         pieces.push(record);
         appended.set(item.id,path+"#"+index);records.push(path+"#"+index);
@@ -1485,7 +1485,7 @@ globalThis.WafflePCBPatch = (() => {
         const g=binGroup(path,types[sec]),off=sec==="tracks6"?36:48;
         g.data.setUint32(g.rows[idx].geom.start+off,nextN,true);g.touched=true;
       }else{
-        twins??=WafflePCB.regionTwins(streams,context.afterDoc.sourceRecordVersion===1);
+        twins??=WafflePCB.regionTwins(streams,context.afterDoc.sourceRecordVersion>0);
         const flat=sec==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===idx);
         if(!pair)fail(label,"The paired region records are ambiguous.");
         setRegionUnion(path,idx,nextN);
@@ -1593,7 +1593,7 @@ globalThis.WafflePCBPatch = (() => {
       });
     }
     if(!byPadIndex.size)return {replacements,records,changes};
-    const rebuilt=new Map(),fullRecords=context.afterDoc?.sourceRecordVersion===1;
+    const rebuilt=new Map(),fullRecords=context.afterDoc?.sourceRecordVersion>0;
     for(const [idx,{before,after,fields,label}] of [...byPadIndex.entries()].sort((a,b)=>a[0]-b[0])){
       const row=padRows[idx];
       const patched=patchPadFrame(padSrc,row,before,after,fields,resolveNet,label,fullRecords?landShift(padSrc,row,fields,label):[0,0]);
@@ -2275,7 +2275,7 @@ globalThis.WafflePCBPatch = (() => {
       if(edit.before.kind==="part")partEdits.push(edit);else if(edit.before.kind==="polygon")polygonEdits.push(edit);else copperEdits.push(edit);
     }
     const afterUnions=new Map(streams);for(const [path,bytes] of unionResult.replacements)afterUnions.set(path,bytes);
-    const result=standalone(afterUnions,copperEdits,context.afterDoc?.sourceRecordVersion===1);
+    const result=standalone(afterUnions,copperEdits,context.afterDoc?.sourceRecordVersion>0);
     for(const [path,bytes] of unionResult.replacements)if(!result.replacements.has(path))result.replacements.set(path,bytes);
     result.records.unshift(...unionResult.records);result.changes.unshift(...unionResult.changes);
     result.appended=new Map();result.renamed=new Map();result.unions=unionResult.newUnions;
