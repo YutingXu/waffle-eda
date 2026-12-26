@@ -394,4 +394,20 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
     assert.doesNotMatch(none.warnings, /is empty/);
   }
 }
+// Lines too coarse for an arc leave as the lines they are, on a layer, in a footprint and as the board; the points of a true arc leave as one.
+{
+  const turn = (n, r, sweep) => Array.from({length: n + (sweep < 360)}, (_, i) => i * sweep / n * Math.PI / 180).map(t => [r * Math.cos(t), r * Math.sin(t)]);
+  for (const mode of ["polyline", "primitives"]) for (const [name, points, closed, arcs] of [["18-gon", turn(18, 20, 360), true, 0], ["fan", [...turn(5, 5, 90), [0, 0]], true, 0], ["circle", turn(100, 5, 360), true, 2], ["bend", turn(40, 5, 90), false, 1]]) {
+    const doc = A.sheet("pcb", name), path = {layer: "Silk", width: .1, points, closed};
+    doc.items.push({id: "g", kind: "graphic", ...path}, {id: "u", kind: "part", def: "f", ref: "F1", x: 0, y: 0, angle: 0});
+    if (closed) S.apply(doc, {contour: S.polySegments(points, true), cutouts: [S.polySegments(turn(18, 1, 360).map(([x, y]) => [x + 1.5, y + 1.5]), true)]});
+    const defs = new Map([["f", {id: "f", name: "F", prefix: "F", footprint: {pads: [], shapes: [{kind: "path", ...path}]}}]]), layers = X.layersOf(doc, defs).map(l => l.name);
+    const read = o => X.segments(X.read(X.exportBoard(doc, defs, {mode, ...o}).text)), drawn = read({layers, outline: false}).map(s => s.seg);
+    assert.equal(drawn.filter(g => g.kind === "arc").length, 2 * arcs, name + " " + mode);
+    for (const p of drawn.flatMap(g => S.ends(g))) assert.ok(points.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3), name + " " + mode);
+    if (!closed) continue;
+    const {contour, cutouts} = S.fromSegments(read({})).shape;
+    assert.deepEqual([contour.length, cutouts.map(c => c.length), S.area({contour, cutouts}).toFixed(4)], [points.length, [18], S.area(doc.boardShape).toFixed(4)], name + " " + mode);
+  }
+}
 console.log("dxf tests passed");

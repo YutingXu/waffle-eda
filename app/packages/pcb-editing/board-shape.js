@@ -102,6 +102,7 @@ globalThis.WaffleBoardShapeAuthoring = (() => {
     return out;
   }
   // chordTolerance: a run of lines becomes an arc only when all of it stays within that of the arc, points and chords alike.
+  // The default is what two outlines may differ by and still be one (mcad.js). Waffle's own curves are flattened to TOL.
   function polySegments(points, closed, opt = {}) {
     let q = dedupe(points, closed);
     if (q.length < 2) return [];
@@ -124,7 +125,7 @@ globalThis.WaffleBoardShapeAuthoring = (() => {
       if (j - i >= 3) {
         const full = closed && i === 0 && j === L;
         const k = full ? circle3(q[0], q[Math.floor(L / 3)], q[Math.floor(2 * L / 3)]) : runCircle(q, i, j);
-        if (k && opt.chordTolerance != null && !chordsWithin(q, i, j, k, opt.chordTolerance)) {
+        if (k && !chordsWithin(q, i, j, k, opt.chordTolerance ?? 0.01)) {
           for (; i < j; i++) out.push(line(q[i], q[i + 1]));
           continue;
         }
