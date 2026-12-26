@@ -52,6 +52,17 @@ globalThis.WaffleUIGallery = (() => {
       m.append(item("Cut", "Mod+X"), item("Copy", "Mod+C"), item("Paste", "Mod+V", true), k.el("hr"), item("Properties…"));
       return m;
     };
+    // A long job in a surface's footer (K.jobProgress): Run starts one that lasts eight seconds.
+    const jobFooter = () => {
+      const foot = k.el("div", "ui-split-foot"), start = k.el("div", "ui-split-foot-start"), end = k.el("div", "ui-split-foot-end"), status = k.statusLine("Ready to run"), run = b("Run Checks", {run: () => {
+        let finish = null, tell = null, done = 0;
+        const total = 8, job = {done: new Promise(resolve => { finish = resolve; }), cancel: () => finish("Checks cancelled"), subscribe: fn => { tell = () => fn({done, total}); tell(); }};
+        const back = k.jobProgress(status, job, () => "Checking nets", run), timer = setInterval(() => { if (++done < total) tell(); else finish("Checks finished"); }, 1000);
+        run.disabled = true;
+        job.done.then(text => { clearInterval(timer); run.disabled = false; status.querySelector(".ui-status-text").textContent = text; back(run); });
+      }});
+      start.append(status); end.append(run); foot.append(start, end); foot.style.inlineSize = "100%"; return foot;
+    };
     // The problem marker card (problem-hover.js): severity dot, title, one line, the objects and small actions.
     const problemCard = () => {
       const t = k.el("div", "ui-tooltip is-card ui-gallery-static"), head = k.el("div", "ui-tooltip-head"), dot = k.el("span", "ui-dot");
@@ -510,7 +521,7 @@ globalThis.WaffleUIGallery = (() => {
           w.append(svg, k.overlayLabel("U3")); return w; }))),
       family("progress", "Progress and spinners", "A bar when progress is measurable, a spinner for a short unmeasured wait.",
         specimen("Determinate", k.progress({value: .4, label: "Exporting ODB++"})), specimen("Indeterminate", k.progress({label: "Reading datasheet"})),
-        specimen("Spinners", k.spinner(), k.spinner({size: "sm"})), specimen("Placeholder", (() => { const s = k.el("div", "ui-skeleton ui-gallery-skeleton"); return s; })())),
+        specimen("A long job in a footer", jobFooter()), specimen("Spinners", k.spinner(), k.spinner({size: "sm"})), specimen("Placeholder", (() => { const s = k.el("div", "ui-skeleton ui-gallery-skeleton"); return s; })())),
       family("thumb", "Thumbnails", "Pages, slides, history steps and views; current has the accent ring.",
         specimen("Tiles", k.el("div", "ui-thumbs ui-gallery-thumbs")),
         specimen("Printed pages", pageArt, pageZoom, k.thumb({label: "Sheet 1", face: "print", art: art("1.414 / 1")})),

@@ -224,7 +224,7 @@ require("../support/async-suite.cjs")(async () => {
       "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI WaffleContextMenu WaffleNumericFields WaffleSelectPopup WaffleMotionUI WaffleSignalsPanel WaffleInsights",
       "edits and routes": "WaffleBoardShapeAuthoring WaffleBoardShapeEditing WafflePinSwap WaffleRouteSuggest WafflePCBEdit WaffleDesignators WaffleDesignatorPlan WaffleTeardrops",
       "the electrical rules of the rule book": "WaffleERC",
-      "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient",
+      "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient WaffleJobs WaffleJobHost WaffleTrace",
       "the same answer, kept up to date": "WaffleConnectivityLive",
       "import, export and tables": "WaffleBase64 WaffleXML WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
     };
