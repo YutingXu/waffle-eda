@@ -1175,15 +1175,13 @@ globalThis.WafflePCB = (() => {
   }
   // The reading of a board's pads and vias that a new import makes and is stamped with (sourceRecordVersion). 0: as before
   // the stamp. 1: each layer's own lands, but a layer where the hole is not inside its land keeps the pad's or via's normal
-  // land, on the hole, and the import says so: pours, checks and connectivity do not know a plated hole without a land as
-  // copper. The file's record keeps its values. 2: those lands as the file states them.
-  // When the barrel of a plated hole is copper everywhere, set this to 2. Do not take the reading of 1 away, and do not
-  // change it without a new number: a project stamped 1 compares its Altium copy with that reading, and without it every
-  // copy of the project would be refused.
-  const recordVersion=1;
-  const again=". Import the board again when Waffle supports holes without a land";
-  const noLandNote=what=>what+" without a land that holds their hole on some layers got their normal land there"+again;
-  const offHoleNote="Drilled pads with a hole that is not inside their land on some layers got that land on the hole"+again;
+  // land, on the hole. 2: no land there, or one smaller than the hole, as the file states it: the wall of a plated hole is
+  // copper of its net (WaffleResolvedLand.bare). A land that is wide enough but leaves part of its hole out is put on the
+  // hole in every reading: pours, checks and connectivity do not know the rest of that wall as copper.
+  // Do not take an earlier reading away, and do not change one without a new number: a project compares its Altium copy
+  // with the reading of its stamp, and without it every copy of the project would be refused.
+  const recordVersion=2;
+  const offHoleNote="Drilled pads with a hole that is not inside their land on some layers got that land on the hole";
   // Whether a land holds the whole hole. off: the land's middle from the hole, in the pad's own axes.
   function holdsHole(land,hole,off=[0,0]){
     const r=hole.drill/2,least=Math.min(land.w,land.h),corner=land.shape==="rect"?0:land.shape==="roundrect"?land.roundrectRadiusRatio??.25:.5;
@@ -1193,14 +1191,13 @@ globalThis.WafflePCB = (() => {
   // A via's diameters by layer (0: no land there), within its span. diameter is the largest of them, as the readers that
   // know one diameter expect, or the via's own where no layer has a land. stack: the board's, whose order also has the
   // internal planes: a via can end on one, and Altium gives no diameter for it.
-  function viaLands({diameter,drill,fromLayer,toLayer},stated,stack,report,version){
+  function viaLands({diameter,drill,fromLayer,toLayer},stated,stack,version){
     const mids=stack?.mids||allMids,order=stack?.order||[0,...allMids,31].map(stackKey),signal=[0,...mids,31];
     const place=name=>order.indexOf(String(name).replace(/^plane(\d+)$/i,(_,n)=>layer(38+Number(n))));
     const ends=[place(fromLayer),place(toLayer)].sort((a,b)=>a-b),through=ends[0]===0&&ends[1]===order.length-1;
     const inside=ends[0]<0?order:order.slice(ends[0],ends[1]+1),span=signal.filter(k=>inside.includes(stackKey(k)));
     const normal=diameter>0?diameter:Math.max(...span.map(stated)),open=k=>version<2&&!(stated(k)>=drill-1e-6&&stated(k)>0);
     const diameterAt=k=>open(k)?normal:stated(k);
-    if(span.some(k=>diameterAt(k)!==stated(k)))report(noLandNote("Vias"));
     const sizes=span.map(diameterAt),largest=Math.max(...sizes);
     if(largest>0&&sizes.every(d=>d===largest))return {diameter:largest};
     const row=k=>({diameter:diameterAt(k)});
@@ -1209,21 +1206,19 @@ globalThis.WafflePCB = (() => {
   }
   // Copper off the hole: offsetAt gives a layer's offset in the pad's own turned axes. A surface pad is where its land is.
   // A drilled pad stays on its hole and each land has its place in the pad stack, which only a footprint's pads move with.
-  function offsetLands(obj,offsetAt,owned,report,version){
+  function offsetLands(obj,offsetAt,owned,report){
     const drilled=obj.drill>0,at=key=>key==="Top"?0:key==="Bottom"?31:key==="Mid"?1:Number(key.slice(6));
     const rows=drilled&&obj.padStack||{Top:{},Mid:{},Bottom:{}},keys=drilled?Object.keys(rows):["Top"];
     if(obj.kind!=="pad"||obj.holeOnly||!keys.some(k=>offsetAt(at(k)).some(Boolean)))return false;
     if(!drilled){[obj.x,obj.y]=A.world(offsetAt(0),obj);return true;}
     if(!owned){report("Copper off its hole placed on the hole, in pads outside a component");return false;}
     const landAt=k=>obj.padStack?.[k]||obj,offs=new Map(keys.map(k=>[k,offsetAt(at(k))]));
-    if(version<2){
-      // Where there is no land, the hole stands for it.
-      for(const k of keys)if(!(landAt(k).w>0))offs.set(k,[0,0]);
-      const open=keys.filter(k=>offs.get(k).some(Boolean)&&!holdsHole(landAt(k),obj,offs.get(k)));
-      if(open.length)report(offHoleNote);
-      for(const k of open)offs.set(k,[0,0]);
-      if(![...offs.values()].some(o=>o.some(Boolean)))return false;
-    }
+    // Where there is no land, the hole stands for it.
+    for(const k of keys)if(!(landAt(k).w>0))offs.set(k,[0,0]);
+    const open=keys.filter(k=>offs.get(k).some(Boolean)&&!holdsHole(landAt(k),obj,offs.get(k)));
+    if(open.length)report(offHoleNote);
+    for(const k of open)offs.set(k,[0,0]);
+    if(![...offs.values()].some(o=>o.some(Boolean)))return false;
     if(!obj.padStack){
       const land={w:obj.w,h:obj.h,shape:obj.shape,...(obj.roundrectRadiusRatio!=null?{roundrectRadiusRatio:obj.roundrectRadiusRatio}:{})};
       for(const k of keys)rows[k]={...land};
@@ -1312,7 +1307,6 @@ globalThis.WafflePCB = (() => {
       const replaced=k=>{const r=statedRow(k);return fullRecords<2&&!(r.w>0&&holdsHole(r,hole));},fullRow=k=>replaced(k)?rowAt(0):statedRow(k);
       // Its offset is that of the land the file states, not of the normal one in its place.
       if(fullRecords&&padDetails?.length>=531)offsetAt=k=>full&&replaced(k)?[0,0]:[tickMM(detail.getInt32(275+4*k,true)),-tickMM(detail.getInt32(403+4*k,true))];
-      if(full&&fullRecords<2&&[...layers?.mids||allMids,31].some(k=>{const a=rowAt(k),b=fullRow(k);return a.w!==b.w||a.h!==b.h;}))report(noLandNote("Pads"));
       const stack=full?stackRows(fullRow,layers?.mids||allMids,k=>[fullRow(k),offsetAt?.(k)]):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
       const land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
       if(!land){report("Pads without top geometry");return null;}
@@ -1332,7 +1326,7 @@ globalThis.WafflePCB = (() => {
       obj={kind:"via",x,y,diameter:L(21),drill:L(25),layer:"Multi",fromLayer:layer(geom[29]),toLayer:layer(geom[30]),...binaryMask(geom,type,L)};
       // The stack mode, and a diameter for each signal layer.
       if(fullRecords&&geom.length>=203&&(geom[74]===1||geom[74]===2)){
-        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers,report,fullRecords);
+        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers,fullRecords);
         if("padStack" in lands||lands.diameter!==obj.diameter){Object.assign(obj,lands);recovered=true;}
       }
     } else if(type===4){
@@ -1599,7 +1593,7 @@ globalThis.WafflePCB = (() => {
       }else if(!modeText&&/^[12]$/.test(p.PADMODE?.trim()||"")){
         // Designer's own keys for the same.
         const size=k=>p[k===0?"TOPLAYERSIZE":k===31?"BOTTOMLAYERSIZE":"MIDLAYER"+k+"SIZE"];
-        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack,report,fullRecords));
+        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack,fullRecords));
       }
       if(p.IPC4761 && /^(I|II|III|IV|V|VI|VII)$/.test(p.IPC4761)){
         obj.ipc4761=p.IPC4761;
@@ -2098,7 +2092,7 @@ globalThis.WafflePCB = (() => {
     function put(row,partOverride=null,sourceRecord=null,ref=sourceRecord) {
       if(!row)return;
       const {obj,owner,net}=row;
-      const recovered=row.offsetAt&&offsetLands(obj,row.offsetAt,!!(partOverride||parts.get(owner)),report,fullRecords)||row.recovered;
+      const recovered=row.offsetAt&&offsetLands(obj,row.offsetAt,!!(partOverride||parts.get(owner)),report)||row.recovered;
       // Stamped, as the locks are below: an import from before these fields were read has no stamp, and its Altium copy
       // re-reads the source without them (source-copy.js passes the stamp as fullRecords). See recordVersion.
       if(recovered&&streams&&!isLib)doc.sourceRecordVersion=Number(fullRecords);

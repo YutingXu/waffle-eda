@@ -758,7 +758,7 @@ if(process.argv.includes("--fixtures")){
   assert.deepEqual(of(fresh,"label").map(i=>i.text),["22k\u03a9","PLAIN"]);
   const [three,mixed,plain,small]=of(fresh,"via");
   assert.deepEqual([three.stackMode,r4(three.diameter),...["Top","Mid","Bottom"].map(k=>r4(three.padStack[k].diameter))],["tmb",.9,.6,.9,.6]);
-  assert.deepEqual([mixed.stackMode,r4(mixed.diameter)],[undefined,.6],"no land on a layer: the via's normal one until Waffle supports holes without a land");
+  assert.deepEqual([mixed.stackMode,r4(mixed.diameter)],[undefined,.6],"no land on a layer: the via's normal one, as an import read it before a bare hole was copper");
   assert.deepEqual([plain.stackMode,r4(plain.diameter)],[undefined,.6],"a simple via has no stack");
   assert.deepEqual([small.stackMode,r4(small.diameter)],[undefined,.6],"a land smaller than the hole is as none");
   const [surface,full]=of(fresh,"pad");
@@ -767,7 +767,6 @@ if(process.argv.includes("--fixtures")){
   const [owned,off]=padsOf(fresh);
   // 0.5 mm of the hole's 3 mm would be outside the land.
   assert.deepEqual([off.number,off.padStack,off.stackMode,r4(off.w),r4(off.drill)],["5",undefined,undefined,4,3]);
-  assert.ok(fresh.documents[0].notes.some(n=>/^Drilled pads with a hole that is not inside their land .* holes without a land \(1\)\.$/.test(n)));
   assert.deepEqual([r4(owned.x),r4(owned.y)],[0,0]);
   for(const land of Object.values(owned.padStack))assert.deepEqual([r4(Math.hypot(land.x,land.y)),r4(land.w),r4(land.h)],[.25,1,2]);
   const filled=of(fresh,"graphic").filter(i=>i.layer==="Top");
@@ -779,14 +778,15 @@ if(process.argv.includes("--fixtures")){
   assert.deepEqual([r4(of(past,"pad")[0].x),r4(of(past,"pad")[0].y)],[14,-4]);
   assert.equal(of(past,"graphic").filter(i=>i.layer==="Top").length,3,"the region was drawn twice");
 
-  // The reading for the time when a hole without a land is copper everywhere (pcb-import.js recordVersion): each land as the
-  // file states it. A project stamped with the reading before it still compares its copy with that one.
+  // The reading since a hole without a land is copper of its net (pcb-import.js recordVersion): no land where the file
+  // states none. A project stamped with the reading before it still compares its copy with that one.
   const next=reading(2);
   {
     assert.equal(next.documents[0].sourceRecordVersion,2);
     assert.deepEqual(of(next,"via").map(v=>r4(v.padStack?.Mid.diameter??v.diameter)),[.9,0,.6,.2]);
-    const {x,y,padStack:{Mid}}=padsOf(next)[1];assert.equal(r4(Math.hypot(Mid.x-x,Mid.y-y)),1.5);
-    assert.ok(!next.documents[0].notes.some(n=>/without a land/.test(n)));
+    // (A land that leaves part of its hole out stays on the hole, and the import says so.)
+    assert.equal(padsOf(next)[1].padStack,undefined);
+    assert.deepEqual(next.documents[0].notes.filter(n=>/on the hole|without a land/.test(n)),["Drilled pads with a hole that is not inside their land on some layers got that land on the hole (1)."]);
   }
   // All three copies are the file itself, and take the edit of any other object and of these.
   for(const project of [fresh,past,next]){
@@ -839,16 +839,15 @@ if(process.argv.includes("--fixtures")){
     const p=imported(name,bytes),d=p.documents[0];d.items=d.items.filter(i=>i.kind!=="via");
     const copy=prepare(p,bytes);assert.equal(of(imported(name,Buffer.from(copy.bytes)),"via").length,0);
   }
-  // The import says how many vias and pads have a land that the file does not give them. One without a top land is a hole alone.
+  // A pad without a top land is a hole alone. No reading speaks of lands that it left out.
   {
     const bare=(top,mid,low)=>padAt({number:"4",x:16,y:-16,w:2,h:2,drill:.9,angle:0},(d,g,at)=>{fullStack(d,g,at);
       for(let k=0;k<29;k++)for(const o of [0,116])d.setInt32(at+o+4*k,ticks(mid),true);
       [top,top,mid,mid,low,low].forEach((mm,k)=>d.setInt32(g+21+4*k,ticks(mm),true));});
     const read=(pads,options)=>WafflePCB.read(name,new Map([["board6/data",new Uint8Array(props("VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm"))],
       ["vias6/data",R.concatBytes([via(8,-2,.6,2,all(.6,0,.6)),via(9,-2,.6,2,all(.6,0,.5)),via(10,-2,.6,1,all(.6,.5,.6))])],["pads6/data",R.concatBytes(pads)]]),null,{fullRecords:1,...options});
-    const out=read([bare(2,0,1.5),bare(2,1.2,1.5),bare(0,1.2,1.5)]),said=out.notes.filter(n=>/without a land/.test(n)),[pad,,hole]=out.documents[0].items.filter(i=>i.kind==="pad");
-    assert.equal(said.length,2,out.notes.join("\n"));
-    assert.match(said.find(n=>/^Vias/.test(n)),/Import the board again when Waffle supports holes without a land \(2\)\.$/);assert.match(said.find(n=>/^Pads/.test(n)),/\(1\)\.$/);
+    const out=read([bare(2,0,1.5),bare(2,1.2,1.5),bare(0,1.2,1.5)]),[pad,,hole]=out.documents[0].items.filter(i=>i.kind==="pad");
+    for(const fullRecords of [1,2])assert.ok(!read([bare(2,0,1.5)],{fullRecords}).notes.some(n=>/without a land/.test(n)));
     assert.deepEqual(["Top","Mid","Bottom"].map(k=>r4(pad.padStack[k].w)),[2,2,1.5]);assert.deepEqual([hole.holeOnly,hole.padStack],[true,undefined]);
     const lands=out.documents[0].items.filter(i=>i.kind==="via").map(v=>["Top","Inner 1","Bottom"].map(l=>r4(WaffleViaStack.padOn(v,l).diameter)));
     assert.deepEqual(lands,[[.6,.6,.6],[.6,.6,.5],[.6,.5,.6]]);
@@ -858,7 +857,6 @@ if(process.argv.includes("--fixtures")){
     const kept=read(rows),stated=read(rows,{fullRecords:2}),size=out=>out.documents[0].items.filter(i=>i.kind==="pad").map(p=>[r4(p.drill),...["Inner 2","Inner 3"].map(k=>[p.padStack[k].w,p.padStack[k].h].map(r4).join("x"))].join(" "));
     assert.deepEqual(size(kept),odd.map(()=>"0.9 1.5x1.5 2x2"));
     assert.deepEqual(size(stated),["0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0.6x0.6","0.9 1.5x1.5 1.5x0.6"]);
-    assert.ok(kept.notes.some(n=>/^Pads without a land .*\(6\)\.$/.test(n)),kept.notes.join("\n"));
   }
   // A layer with the normal land for want of its own has it on the hole, not at the offset that the file states there.
   {
@@ -872,7 +870,7 @@ if(process.argv.includes("--fixtures")){
       return ["Top","Mid","Inner 4","Inner 5"].filter(k=>p.padStack[k]).map(k=>[k,r4(p.padStack[k].w),r4((p.padStack[k].x??p.x)-p.x)]);
     };
     assert.deepEqual(offsets(0,true,1),[["Top",4,.3],["Inner 4",1.5,.3],["Inner 5",4,0]]);
-    assert.deepEqual(offsets(0,true,2),[["Top",4,.3],["Inner 4",1.5,.3],["Inner 5",0,.3]]);
+    assert.deepEqual(offsets(0,true,2),[["Top",4,.3],["Inner 4",1.5,.3],["Inner 5",0,0]]);
     assert.deepEqual(offsets(4,false,1),[["Top",4,0],["Inner 4",1.5,0],["Inner 5",4,.3]],"a land that holds the hole stays where it is");
     assert.deepEqual(offsets(1.5,false,1),[["Top",4,0],["Inner 4",1.5,0],["Inner 5",1.5,.3]],"alike but for its place");
     assert.deepEqual(offsets("tmb",true,1),[["Top",4,.3],["Mid",0,0]],"a layer without a land that keeps it");
