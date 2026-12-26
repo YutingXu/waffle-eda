@@ -1970,7 +1970,7 @@ globalThis.WaffleRules = (() => {
           points=C.project([{...edge,radius:item.r,sweep:-360}],item.r,{minSegments:24,maxSegments:24}).slice(0,-1);
         }
         if(parent)points=points.map(p=>A.world(p,parent));
-        const side=layer==="Silk"?0:127,base={obj,id:owner,group:owner,free:!parent,layer,side,net:"",span:[side,side],label};
+        const side=layer==="Silk"?0:127,base={obj,id:owner,group:owner,free:!parent,layer,side,net:"",span:[side,side],label,...(parent&&{art:item,of:parent})};
         // A filled overlay graphic is ink over its whole area, as Altium's overlay regions are.
         const area=item.fill&&filled(base,item,points,parent,r,r);
         if(area){geo.silk.push(area);return;}
@@ -1992,7 +1992,7 @@ globalThis.WaffleRules = (() => {
         const lettered=T.placedInk(placed,doc,options.project);
         if(!lettered)continue;
         const {source,layer}=placed,idx=copperIndex(layer);
-        const base={...copperSubject(source,parent,"text"),obj,layer,span:[idx,idx],
+        const base={...copperSubject(source,parent,"text"),...(parent&&{art:{number:placed.member.join(":")}}),obj,layer,span:[idx,idx],
           label:"Text "+JSON.stringify(source.text)+(parent?" "+parent.ref:"")+" ("+layerLabel(layer)+")"};
         const ink=textInk(base,lettered.ink);
         geo.copper.push(...ink.strokes,...ink.glyphs);
@@ -2604,7 +2604,7 @@ globalThis.WaffleRules = (() => {
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
           const g=pairGap(a,b,need);if(g.d+EPS>=need)return;
-          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...(r.objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
+          best(found,pairKey(a.obj,b.obj),{r,...A.about(a,b),title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...(r.objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
@@ -2613,7 +2613,7 @@ globalThis.WaffleRules = (() => {
             if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
             const r=ruleOf(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
-            best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
+            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
         }
         // In board order, as the certificate store lists them.
@@ -2665,8 +2665,8 @@ globalThis.WaffleRules = (() => {
     }
     if(begin("holeSize"))for(const h of geo.holes){
       const r=R.first("holeSize",h);if(!r)continue;const d=h.radius*2;
-      if(r.min!=null&&d+EPS<r.min)flag(r,{id:h.id,title:h.label,what:"Hole",actual:d,required:r.min,limit:"min",at:h.at});
-      else if(r.max!=null&&d-EPS>r.max)flag(r,{id:h.id,title:h.label,what:"Hole",actual:d,required:r.max,limit:"max",at:h.at});
+      if(r.min!=null&&d+EPS<r.min)flag(r,{...A.about(h),title:h.label,what:"Hole",actual:d,required:r.min,limit:"min",at:h.at});
+      else if(r.max!=null&&d-EPS>r.max)flag(r,{...A.about(h),title:h.label,what:"Hole",actual:d,required:r.max,limit:"max",at:h.at});
     }
     if(begin("annularRing"))for(const h of geo.holes){
       if(h.ring==null)continue;const r=R.first("annularRing",h);
@@ -2689,7 +2689,7 @@ globalThis.WaffleRules = (() => {
           return;
         }
         const {d,at}=pairGap(a,b,r.gap);if(d+EPS>=r.gap)return;
-        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.what+" hole "+a.label+" ↔ "+b.what+" hole "+b.label,actual:d,required:r.gap,limit:"min",at,otherAt:b.at},a,b,i,j);
+        best(found,pairKey(a.obj,b.obj),{r,...A.about(a,b),title:a.what+" hole "+a.label+" ↔ "+b.what+" hole "+b.label,actual:d,required:r.gap,limit:"min",at,otherAt:b.at},a,b,i,j);
       });
       flagBest(found.values());
     }
@@ -2699,7 +2699,7 @@ globalThis.WaffleRules = (() => {
         for(const side of ["Top","Bottom"]){
           if(i.fabTestpoint!==side&&i.fabTestpoint!=="Both")continue;
           const idx=copperIndex(side),r=R.first("fabricationTestpoint",{...o,layer:side,span:[idx,idx]});if(!r)continue;
-          const location={id:o.id,title:o.label+" · "+side+" fabrication testpoint",at:o.at};
+          const location={...A.about(o),title:o.label+" · "+side+" fabrication testpoint",at:o.at};
           if(!r[side==="Top"?"allowTop":"allowBottom"])flag(r,{...location,detail:"Fabrication testpoint side is disallowed"});
           const land=i.kind==="via"?globalThis.WaffleViaStack?.padOn(i,side)??{diameter:i.diameter,shape:i.shape||"round"}:null;
           const size=land?(land.shape==="round"?land.diameter:null):i.shape==="round"&&Math.abs(i.w-i.h)<EPS?i.w:null;
@@ -2767,7 +2767,7 @@ globalThis.WaffleRules = (() => {
         const legacy=r.exposedCopper==null,surface=legacy?p.land:r.exposedCopper?p.exposed:p;
         if(!surface||legacy&&p.land.maskOnly)return;
         const g=pieceGap(s,surface,r.gap+(legacy?p.expansion:0)),d=legacy?Math.max(0,g.d-p.expansion):g.d;if(d+EPS>=r.gap)return;
-        best(found,pairKey(s.obj,p.obj),{r,id:s.id,otherId:p.id,title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at},s,p,i,j);
+        best(found,pairKey(s.obj,p.obj),{r,...A.about(s,p),title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at},s,p,i,j);
       },geo.silk.length);
       flagBest(found.values());
     }
@@ -2784,7 +2784,7 @@ globalThis.WaffleRules = (() => {
         if(a.side!==b.side||a.free&&b.free)return;
         const r=R.either("silkToSilk",a,b);if(!r)return;
         const g=pairGap(a,b,r.gap);if(g.d+EPS>=r.gap)return;
-        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:r.gap,limit:"min",at:g.at,otherAt:g.at},a,b,i,j);
+        best(found,pairKey(a.obj,b.obj),{r,...A.about(a,b),title:a.label+" ↔ "+b.label,actual:g.d,required:r.gap,limit:"min",at:g.at,otherAt:g.at},a,b,i,j);
       },null,owner);
       flagBest(found.values());
     }
@@ -2865,7 +2865,7 @@ globalThis.WaffleRules = (() => {
             const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
             for(const t of P.thermals(view,defs,{project:options.project,compiled,memo,connect:cx})){
               const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
-              if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
+              if(t.connected<r.minEntries)flag(r,{...A.about({id:t.id,parent:t.parent,item:t.pad}),title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
                 detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
             }
             options.thermalsBy?.set(polygon.id,violations.slice(start));
@@ -2942,13 +2942,13 @@ globalThis.WaffleRules = (() => {
     for(const c of C){
       if(off.has(c.obj))continue;const at=c.at||c.core[0],cutout=holes.some(h=>inRing(at,h)),out=cutout||!inRing(at,ol);off.set(c.obj,out);
       const r=out&&R.first("boardOutlineClearance",c);
-      if(r?.gap>0)found.set(c.obj,{r,id:c.id,title:c.label+(cutout?" inside a board cutout":" outside the board outline"),what:"Board edge",actual:0,required:r.gap,limit:"min",at});
+      if(r?.gap>0)found.set(c.obj,{r,...A.about(c),title:c.label+(cutout?" inside a board cutout":" outside the board outline"),what:"Board edge",actual:0,required:r.gap,limit:"min",at});
     }
     stats.candidates+=pairs(C.concat(E),reach,(c,e)=>{
       if(off.get(c.obj))return;
       const r=R.first("boardOutlineClearance",c);if(!r)return;
       const g=pieceGap(c,e,r.gap);if(g.d+EPS>=r.gap)return;
-      const p=found.get(c.obj);if(!p||g.d<p.actual)found.set(c.obj,{r,id:c.id,title:c.label+" ↔ "+e.label,what:"Board edge",actual:g.d,required:r.gap,limit:"min",at:g.at});
+      const p=found.get(c.obj);if(!p||g.d<p.actual)found.set(c.obj,{r,...A.about(c),title:c.label+" ↔ "+e.label,what:"Board edge",actual:g.d,required:r.gap,limit:"min",at:g.at});
     },C.length);
     for(const {r,...v} of found.values())flag(r,v);
     if(!legend)return;
