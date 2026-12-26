@@ -1,0 +1,490 @@
+"use strict";
+// Product assemblies: which boards of other Waffle projects a product is made of, at which revision, and how their
+// contacts meet. The product holds rows of its own (assembly.<uuid>, interface.<uuid>); a child project is only read.
+//
+//   assembly.<uuid>   {format:"waffle-assembly-1", type:"source", name, project:{id, path}, pcb, revision:{id, root, letter} | "working"}
+//                     {format, type:"instance", name, source, variant: id | null, pose?:{datum, on:{instance, contact} | null, at, turn}}
+//                     {format, type:"mate", name, from:[instance, interface], to:[instance, interface],
+//                      pins:[{from: contact, to: contact, via?: harness part}], harness?:{name, parts:[{id, comment, footprint, mpn, manufacturer, quantity}]}}
+//   interface.<uuid>  {format:"waffle-interface-1", name, pcb, project?, contacts:[{id, name, role, required, ownerId, terminal?, land?}]}
+//                     in the child, frozen with each revision; or, with project, in the product for a child released without one
+//
+// children, where a function takes it: Map(source row ID -> {owner} | {missing: reason, text}). owner is the child project
+// with its revisions and the chunks of the chosen one, or the saved project for "working". Changed children are a new Map.
+//
+// A contact is found by its object's ID and its pad number. A pad's own ID does not survive a flip or a footprint replaced
+// from the library, and in a frozen revision it can come back on another pad, so it is not stored.
+//
+// Nothing here throws for what a file holds: a row or child that cannot be read becomes a problem and a finding, and the
+// answer says that it is not complete.
+globalThis.WaffleAssembly = (() => {
+  const G = globalThis, A = G.Waffle, PCB = G.WafflePCBAppearance, Land = G.WaffleResolvedLand, Mask = G.WaffleMaskOpenings, ERC = G.WaffleERC, {canon} = G.WaffleRevisionStore;
+  const ROW = "waffle-assembly-1", FACE = "waffle-interface-1";
+  const LIMIT = Object.freeze({source: 64, instance: 200, mate: 500, interfaces: 64, contacts: 2000, name: 160, path: 1024});
+  const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, KEY = /^(assembly|interface)\.(.+)$/;
+  const fail = message => { throw Error(message); };
+  const plain = v => !!v && typeof v === "object" && !Array.isArray(v);
+  const text = (v, max = LIMIT.name) => typeof v === "string" && !!v.trim() && v.length <= max;
+  const optional = (v, max) => v === undefined || v === "" || text(v, max);
+  const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  const same = (a, b) => canon(a) === canon(b);
+  const add = (map, key, make) => { let value = map.get(key); if (value === undefined) map.set(key, value = make()); return value; };
+
+  // ------------------------------------------------------------------ rows
+  // Each check returns what is wrong with a row, or null.
+  const triple = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  const side = v => Array.isArray(v) && v.length === 2 && v.every(id => UUID.test(id));
+  const unique = list => new Set(list.map(v => v.id)).size === list.length;
+  const CHECK = {
+    source: r => !text(r.name) ? "has no name" : !text(r.project?.id) || !optional(r.project.path, LIMIT.path) || !text(r.pcb) ? "does not name a project and a board" :
+      r.revision !== "working" && !(text(r.revision?.id) && /^[0-9a-f]{32}$/.test(r.revision.root)) ? "does not name a revision" : null,
+    instance: r => !text(r.name) ? "has no name" : !UUID.test(r.source) ? "does not name its board" : r.variant !== null && !text(r.variant) ? "does not name its variant" :
+      r.pose !== undefined && !pose(r.pose) ? "has a damaged position" : null,
+    mate: r => {
+      if (!text(r.name)) return "has no name";
+      if (!side(r.from) || !side(r.to)) return "does not name two connectors";
+      if (!Array.isArray(r.pins) || r.pins.length > LIMIT.contacts || !r.pins.every(p => text(p?.from) && text(p.to))) return "has a damaged list of pins";
+      const parts = r.harness === undefined ? [] : r.harness?.parts;
+      if (!Array.isArray(parts) || r.harness && !text(r.harness.name) || parts.length > LIMIT.contacts || !unique(parts) || !parts.every(p => text(p?.id) &&
+        ["comment", "footprint", "mpn", "manufacturer"].every(k => optional(p[k], LIMIT.path)) && Number.isInteger(p.quantity) && p.quantity > 0)) return "has a damaged harness";
+      return r.pins.every(p => p.via === undefined || parts.some(q => q.id === p.via)) ? null : "names a harness part that is not in its list";
+    },
+    interface: r => !text(r.name) ? "has no name" : !text(r.pcb) || r.project !== undefined && !text(r.project) ? "does not name its board" :
+      !Array.isArray(r.contacts) || r.contacts.length > LIMIT.contacts || !unique(r.contacts) || !r.contacts.every(c => text(c?.id) && text(c.name) && optional(c.role) && text(c.ownerId) &&
+        (c.terminal === undefined || typeof c.terminal === "string" && c.terminal.length <= LIMIT.name)) ? "has a damaged list of contacts" : null
+  };
+  const pose = p => plain(p) && (p.datum === null || text(p.datum)) && (p.on === null || UUID.test(p.on?.instance) && text(p.on.contact)) && triple(p.at) && triple(p.turn);
+  const WORD = {source: "The board", instance: "The installed board", mate: "The connection", interface: "The interface", assembly: "The assembly row"};
+  const called = (kind, row, id) => WORD[kind] + " " + (text(row?.name) ? row.name : id);
+
+  // One row's type and problem. newer: this build cannot tell what the row says.
+  function inspect(prefix, id, row) {
+    const face = prefix === "interface", kind = face ? "interface" : row?.type;
+    if (!UUID.test(id) || !plain(row)) return {reason: "damaged", text: called(prefix, row, id) + " is damaged."};
+    if (row.format !== (face ? FACE : ROW) || !Object.hasOwn(CHECK, kind) || !face && kind === "interface")
+      return text(row.format) && (face || text(row.type)) ? {reason: "newer", text: called(prefix, row, id) + " was made by a newer Waffle."} :
+        {reason: "damaged", text: called(prefix, row, id) + " is damaged."};
+    const wrong = CHECK[kind](row);
+    return wrong ? {kind, reason: "damaged", text: called(kind, row, id) + " " + wrong + "."} : {kind};
+  }
+  // problems: [{key, id, reason: "damaged" | "newer" | "limit" | "orphan", text}]. A row with one is in no map, but an orphan.
+  // readOnly: a newer row is there, so no edit here may assume what the assembly means.
+  function read(project) {
+    const maps = {source: new Map(), instance: new Map(), mate: new Map(), interface: new Map()}, problems = [], faces = new Map();
+    for (const key of Object.keys(project).filter(k => KEY.test(k)).sort(order)) {
+      const [, prefix, id] = KEY.exec(key), row = project[key], {kind, reason, text} = inspect(prefix, id, row);
+      if (reason) { problems.push({key, id, reason, text}); continue; }
+      const board = kind === "interface" ? JSON.stringify([row.project ?? null, row.pcb]) : null, count = board ? faces.get(board) || 0 : maps[kind].size;
+      const limit = board ? LIMIT.interfaces : LIMIT[kind];
+      if (count >= limit) { problems.push({key, id, reason: "limit", text: called(kind, row, id) + " is past the limit of " + limit + " and is not read."}); continue; }
+      if (board) faces.set(board, count + 1);
+      maps[kind].set(id, {...row, id});
+    }
+    for (const row of maps.instance.values()) if (!maps.source.has(row.source) && !problems.some(p => p.id === row.source))
+      problems.push({key: "assembly." + row.id, id: row.id, reason: "orphan", text: called("instance", row) + " uses a board that is no longer in this product."});
+    return {sources: maps.source, instances: maps.instance, mates: maps.mate, interfaces: maps.interface, problems, readOnly: problems.some(p => p.reason === "newer")};
+  }
+
+  // ------------------------------------------------------------------ the contacts of one board
+  // land: the copper's own shape (WaffleResolvedLand.geometry), placed by at, angle and mirror. covered: solder mask is on
+  // every outer face the land has. Only what can be touched is a contact: a pad on an outer layer or with a plated hole.
+  function boardContacts(project, pcb, variant) {
+    const board = project.documents.find(d => d.kind === "pcb" && d.id === pcb), defs = new Map(project.library.map(d => [d.id, d]));
+    const fitted = G.WaffleVariants.includer(project, variant ?? null, defs), items = new Map(board.items.map(i => [i.id, i])), found = new Map();
+    let rules, linked, typed;
+    const covered = (pad, part, layer) => (layer === "Multi" ? Mask.FACES : [layer]).every(face => {
+      rules ??= Mask.rulesForView(board, project);
+      const opening = Mask.pad(pad, part, face, rules.mask);
+      return !opening || Mask.decide(opening, Mask.DEFAULTS).covered;
+    });
+    function contact(pad, part, owner) {
+      const layer = G.WaffleLayers.padLayer(part, pad), land = Land.geometry(pad);
+      if (!land || layer !== "Multi" && !Mask.FACES.includes(layer) || pad.drill > 0 && !PCB.padPlated(pad, part, layer)) return [];
+      return [{ownerId: owner.id, ...(part && {terminal: String(pad.number ?? ""), ref: part.ref ?? ""}), net: PCB.padNet(pad, part) || "", side: layer,
+        ...Land.place(land, part), land, fitted: part ? fitted(part) : true, covered: covered(pad, part, layer)}];
+    }
+    const rowsOf = item => item?.kind === "pad" ? contact(item, null, item) : item?.kind !== "part" ? [] :
+      (A.placedFootprint(defs, item, board)?.pads || []).filter(p => p.kind !== "via" && !p.thermalVia).flatMap(p => contact(p, item, item));
+    // The symbol behind a board part: its own, its original's when it is a mirrored copy, else the linked schematic part's.
+    function symbolOf(part) {
+      const def = defs.get(part.def), original = def?.symbol ? def : defs.get(def?.mirrorOf);
+      if (original?.symbol) return original;
+      linked ??= new Map(project.documents.filter(d => d.kind === "schematic").flatMap(d => d.items.filter(i => i.kind === "part" && i.link).map(i => [i.link, i.def])));
+      return defs.get(linked.get(G.WaffleMultichannel.baseLink(part.link)));
+    }
+    return {
+      has: id => items.has(id),
+      of: id => add(found, id, () => rowsOf(items.get(id))),
+      all: () => board.items.flatMap(rowsOf),
+      // net -> the fitted pins on it whose electrical type is known
+      pins() {
+        if (typed) return typed;
+        typed = new Map();
+        for (const part of board.items) if (part.kind === "part" && fitted(part)) {
+          const def = symbolOf(part), pins = new Map((def?.symbol.pins || []).map(p => [String(p.number), p]));
+          if (pins.size) for (const [number, net] of Object.entries(part.pinNets || {})) {
+            const type = net ? ERC.pinType(pins.get(A.pinForPad(def, number, part))) : undefined;
+            if (type !== undefined) add(typed, net, () => []).push({object: part.id, terminal: number, ref: part.ref ?? "", net, type});
+          }
+        }
+        return typed;
+      }
+    };
+  }
+  const contacts = (project, pcb, variant) => boardContacts(project, pcb, variant).all();
+
+  // ------------------------------------------------------------------ the chosen boards
+  const REASON = {
+    "not-read": "has not been read", "not-found": "was not found", "no-access": "is in a folder that is not open here", "wrong-project": "is another project than the one chosen",
+    "own-project": "has the project ID of this product, which cannot contain itself", "revision-missing": "no longer has the chosen revision",
+    "revision-changed": "has another design under the chosen revision", damaged: "is damaged", "newer-format": "was saved by a newer Waffle", "pcb-missing": "no longer has the chosen board",
+    "variant-missing": "no longer has the chosen variant", unreleased: "is not released"
+  };
+  const reasonOf = error => /^(?:unsupported-|read-only-format)/.test(error?.code || "") || /newer Waffle/.test(error?.message) ? "newer-format" : "damaged";
+  // The decoded revisions of one set of loaded children, kept as long as the caller keeps the set.
+  const decoded = new WeakMap(), designsOf = children => add(decoded, children, () => new Map());
+  // Why a loaded child is not the chosen one: {reason, detail}, or null.
+  function refused(product, source, child, release) {
+    const {revision} = source, {owner} = child;
+    if (source.project.id === product.id) return {reason: "own-project"};
+    if (!owner) return {reason: Object.hasOwn(REASON, child.missing) ? child.missing : "not-read", detail: child.text};
+    if (owner.id !== source.project.id) return {reason: "wrong-project"};
+    if (revision === "working") return release ? {reason: "unreleased"} : null;
+    const away = G.WaffleRevisionStore.unavailable(owner).find(x => x.id === revision.id), entry = owner.revisions?.find(r => r.id === revision.id);
+    if (away) return {reason: reasonOf({message: away.reason}), detail: away.reason};
+    if (!entry) return {reason: "revision-missing"};
+    if (entry.root !== revision.root) return {reason: "revision-changed"};
+    return release && entry.status !== "released" ? {reason: "unreleased"} : null;
+  }
+  // One read of a product with its loaded children: selected: Map(instance ID -> a selection of WaffleProjectSelection),
+  // missing: [{source, instance?, reason, text}], contact(instance, contact, interface?) below.
+  function open(product, children, {release = false} = {}) {
+    const model = read(product), selected = new Map(), missing = [], faces = new Map(), boards = new Map();
+    for (const source of model.sources.values()) {
+      const reject = ({reason, detail}, instance) => missing.push({source: source.id, ...(instance && {instance: instance.id}), reason,
+        text: source.name + " " + REASON[reason] + (instance ? " (installed as " + instance.name + ")" : "") + (detail ? ": " + detail.replace(/[.\s]+$/, "") : "") + "."});
+      const wrong = refused(product, source, children.get(source.id) || {missing: "not-read"}, release);
+      if (wrong) { reject(wrong); continue; }
+      const {owner} = children.get(source.id), revision = source.revision === "working" ? undefined : source.revision;
+      const choose = placed => G.WaffleProjectSelection.resolve({project: product}, {release, designs: designsOf(children),
+        children: s => s.path.length ? [] : placed.map(({id, variant}) => ({id, variant, project: owner, revision}))}).slice(1);
+      try {
+        const [{source: design}] = choose([{id: source.id, variant: null}]);
+        if (!design.documents.some(d => d.kind === "pcb" && d.id === source.pcb)) { reject({reason: "pcb-missing"}); continue; }
+        const placed = [];
+        for (const row of model.instances.values()) if (row.source === source.id) {
+          if (row.variant !== null && !design.variants?.some(v => v.id === row.variant)) reject({reason: "variant-missing"}, row);
+          else placed.push(row);
+        }
+        const own = read(design), mine = new Map();
+        // A child's interfaces, and those the product keeps for it.
+        for (const face of [...model.interfaces.values()].filter(f => f.project === source.project.id).concat([...own.interfaces.values()].filter(f => f.project === undefined)))
+          if (face.pcb === source.pcb) mine.set(face.id, face);
+        faces.set(source.id, {own, mine});
+        for (const s of choose(placed)) {
+          const views = add(boards, s.project, () => new Map());
+          selected.set(s.path[0], {...s, board: source.pcb, contacts: add(views, source.pcb, () => boardContacts(s.project, source.pcb, s.variant?.id ?? null))});
+        }
+      } catch (error) { reject({reason: reasonOf(error), detail: error.message}); }
+    }
+    return {...model, selected, missing, faces, contact: (instance, id, face) => contactAt({model, selected, faces}, instance, id, face)};
+  }
+  // The place a stored contact names: {found: "yes", end, pads}, {found: "unread"} when its board could not be read, or
+  // {found: "instance" | "interface" | "contact" | "pad" | "nets"}: what is gone, or that its pads are on several nets.
+  // pads: the copper it is, one or more pads of one number; end.at is the one nearest the board's origin.
+  function contactAt({model, selected, faces}, instance, id, face) {
+    const row = model.instances.get(instance), source = model.sources.get(row?.source), unread = v => model.problems.some(p => p.id === v);
+    const end = {instance, interface: face, contact: id};
+    if (!row) return {found: unread(instance) ? "unread" : "instance", end};
+    Object.assign(end, source && {project: source.project.id, pcb: source.pcb});
+    const chosen = selected.get(instance);
+    if (!chosen) return {found: "unread", end};
+    const {own, mine} = faces.get(source.id), holder = face === undefined ? [...mine.values()].find(f => f.contacts.some(c => c.id === id)) : mine.get(face);
+    if (!holder) return {found: face !== undefined && (unread(face) || own.problems.some(p => p.id === face)) ? "unread" : face === undefined ? "contact" : "interface", end};
+    const contact = holder.contacts.find(c => c.id === id);
+    if (!contact) return {found: "contact", end};
+    Object.assign(end, {interface: holder.id, name: contact.name, role: contact.role || "", required: contact.required === true, object: contact.ownerId,
+      ...(contact.terminal !== undefined && {terminal: contact.terminal})});
+    const pads = chosen.contacts.of(contact.ownerId).filter(p => p.terminal === contact.terminal).sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at) || order(a.at[0], b.at[0]));
+    if (!pads.length) return {found: "pad", end};
+    if (pads.some(p => p.net !== pads[0].net)) return {found: "nets", end};
+    const {ref, net, side, at} = pads[0], bare = contact.land === true || contact.terminal === undefined;
+    return {found: "yes", pads, end: Object.assign(end, {...(ref !== undefined && {ref}), net, side, at, fitted: bare || pads[0].fitted}), covered: bare && pads.every(p => p.covered)};
+  }
+  function select(product, children, options) {
+    const {selected, missing} = open(product, children, options);
+    return {selected: [...selected.values()], missing};
+  }
+
+  // ------------------------------------------------------------------ the report
+  // complete is false as soon as one row or child could not be read: then no missing finding means that all is well.
+  // sources: [{source, letter, status, newer?: a later released revision, reason?, from: "disk"}]
+  // rows:    [{mate, from: End, to: End, state: "joined" | "through" | "open" | "unknown", reason?, via?}]
+  // nets:    [{members: [{instance, net, contacts}]}], every net a sound contact is on
+  // findings:[{key, kind, severity, overridable, reason?, text, ends: [End], values?}]
+  // End:     {instance, interface, contact, project, pcb, name, role, required, object, terminal, ref, net, side, at, fitted}
+  // Everything is in the order of the row IDs, so renaming a row, or another order of the rows in the file, changes nothing.
+  const FINAL = new Set(["row-unreadable", "child-unavailable", "child-unreleased"]);
+  const LACK = {unfitted: "is not fitted", "no-net": "has no net", mask: "is covered by solder mask"};
+  const LOST = {instance: "is on an installed board that was removed", interface: "is in an interface that no longer exists", contact: "is no longer in its interface",
+    pad: "no longer has its pad on the board", nets: "has pads on different nets"};
+  const place = (instance, net) => JSON.stringify([instance, net]);
+  const lack = ({end, covered}) => !end.fitted ? "unfitted" : !end.net ? "no-net" : covered ? "mask" : null;
+  const plainRole = v => (v || "").replace(/\s+/g, "").toLowerCase();
+
+  function sourceState(source, children, missing) {
+    const lost = missing.find(m => m.source === source.id && !m.instance), state = {source: source.id, letter: source.revision.letter ?? null, status: "working", from: "disk"};
+    if (lost) return {...state, status: "unavailable", reason: lost.reason};
+    if (source.revision === "working") return state;
+    const all = children.get(source.id).owner.revisions, when = r => [r.released || r.date || "", all.indexOf(r)], later = (a, b) => order(when(a)[0], when(b)[0]) || when(a)[1] - when(b)[1];
+    const pin = all.find(r => r.id === source.revision.id), newer = all.filter(r => r.status === "released" && later(r, pin) > 0).sort(later).pop();
+    return {...state, letter: pin.letter, status: pin.status, ...(newer && {newer: {id: newer.id, root: newer.root, letter: newer.letter}})};
+  }
+  // Pins of different boards on one joined net that the connection matrix does not allow together.
+  function pinClash(members, selected) {
+    const pins = members.flatMap(m => (selected.get(m.instance).contacts.pins().get(m.net) || []).map(p => ({...p, instance: m.instance}))), on = new Map();
+    for (const p of pins) add(on, p.type, () => new Set()).add(p.instance);
+    const ends = [];
+    let severity = null;
+    for (const {type, ...pin} of pins) {
+      const levels = [...on].filter(([, where]) => where.size > 1 || !where.has(pin.instance)).map(([other]) => ERC.MATRIX[ERC.pairKey(type, other)]).filter(Boolean);
+      if (!levels.length) continue;
+      severity = severity === "Error" || levels.includes("Error") ? "Error" : "Warning";
+      ends.push({...pin, type: ERC.PIN_TYPES[type]});
+    }
+    return severity && {severity, ends};
+  }
+  function report(product, children) {
+    const view = open(product, children), {sources, instances, mates, problems, selected, missing, faces} = view;
+    const rows = [], findings = [], mated = new Set(), direct = new Map(), joined = G.WaffleGeometry.keyedUnionFind(), sound = new Map();
+    const say = (kind, severity, ids, text, ends = [], more) => findings.push({key: JSON.stringify([kind, ...ids]), kind, severity, overridable: !FINAL.has(kind), text, ends, ...more});
+    const label = end => {
+      const row = instances.get(end.instance), mine = faces.get(row?.source)?.mine;
+      return [row?.name || "A removed board", mine?.size > 1 && mine.get(end.interface)?.name, end.name || "contact"].filter(Boolean).join(" ");
+    };
+    const reported = [...sources.values()].map(s => sourceState(s, children, missing));
+    for (const p of problems) say("row-unreadable", "Error", [p.id], p.text, [], {reason: p.reason});
+    for (const m of missing) say("child-unavailable", "Error", [m.source, ...(m.instance ? [m.instance] : [])], m.text, [], {reason: m.reason});
+    let unread = problems.length + missing.length;
+    for (const {source, letter, status, newer} of reported) {
+      const {name} = sources.get(source), own = faces.get(source)?.own;
+      if (own) for (const p of own.problems.filter(p => p.key.startsWith("interface."))) { unread++; say("row-unreadable", "Error", [source, p.id], name + ": " + p.text, [], {reason: p.reason}); }
+      if (own && status !== "released") say("child-unreleased", "Hint", [source], status === "working" ? name + " uses the working design, not a revision." :
+        name + " Rev " + letter + " is not released: " + G.WaffleRevisionStore.statusLabel(status) + ".");
+      if (newer) say("child-newer", "Hint", [source], name + " Rev " + newer.letter + " is released. This product uses Rev " + letter + ".", [], {values: [letter, newer.letter]});
+      if (own?.sources.size) say("child-nested", "Hint", [source], name + " has an assembly of its own. Its boards are not included here.");
+    }
+
+    for (const mate of mates.values()) for (const {from, to, via} of mate.pins) {
+      const pair = [view.contact(mate.from[0], from, mate.from[1]), view.contact(mate.to[0], to, mate.to[1])], ends = pair.map(c => c.end), ids = [mate.id, from, to];
+      const row = {mate: mate.id, from: ends[0], to: ends[1], state: "joined", ...(via !== undefined && {via})};
+      rows.push(row);
+      for (const end of ends) {
+        mated.add(place(end.instance, end.contact));
+        if (!mate.harness) add(direct, place(end.instance, end.contact), () => []).push(end);
+      }
+      const lost = pair.filter(c => c.found in LOST);
+      if (lost.length) {
+        Object.assign(row, {state: "open", reason: "missing"});
+        say("contact-missing", "Error", ids, mate.name + ": " + lost.map(c => label(c.end) + " " + LOST[c.found]).join(", and ") + ".", ends, {reason: lost[0].found});
+      }
+      if (pair.some(c => c.found !== "yes")) { if (!lost.length) row.state = "unknown"; continue; }
+      const [a, b] = ends, bad = pair.filter(lack);
+      if (a.role && b.role && plainRole(a.role) !== plainRole(b.role))
+        say("role-mismatch", "Error", ids, mate.name + ": " + label(a) + " is " + a.role + ", but " + label(b) + " is " + b.role + ".", ends, {values: [a.role, b.role]});
+      if (bad.length) {
+        Object.assign(row, {state: "open", reason: lack(bad[0])});
+        if (a.required || b.required) say("contact-open", "Error", ids, mate.name + ": " + label(a) + " to " + label(b) + " is open. " +
+          bad.map(c => label(c.end) + " " + LACK[lack(c)]).join(", and ") + ".", ends, {reason: row.reason});
+        continue;
+      }
+      for (const end of ends) add(add(sound, end.instance, () => new Map()), end.net, () => new Map()).set(end.contact, end);
+      if (via === undefined) joined.join(place(a.instance, a.net), place(b.instance, b.net)); else row.state = "through";
+    }
+
+    for (const [key, ends] of direct) if (ends.length > 1) say("contact-twice", "Error", JSON.parse(key), label(ends[0]) + " touches " + ends.length + " contacts at once.", ends.slice(0, 1));
+    // A mate that could not be read may hold the pair, so this waits until every row is read.
+    if (problems.every(p => p.reason === "orphan")) for (const instance of selected.keys()) for (const face of faces.get(instances.get(instance).source).mine.values())
+      for (const c of face.contacts) if (c.required === true && !mated.has(place(instance, c.id))) {
+        const {end} = view.contact(instance, c.id, face.id);
+        say("contact-open", "Error", [instance, c.id], label(end) + " is required, but nothing connects to it.", [end], {reason: "unmated"});
+      }
+
+    const groups = new Map();
+    for (const instance of [...sound.keys()].sort(order)) for (const net of [...sound.get(instance).keys()].sort(order))
+      add(groups, joined.root(place(instance, net)), () => []).push({instance, net, ends: [...sound.get(instance).get(net).values()].sort((a, b) => order(a.contact, b.contact))});
+    const nets = [...groups.values()];
+    for (const members of nets) {
+      const apart = new Map();
+      for (const m of members) add(apart, m.instance, () => []).push(m);
+      for (const [instance, own] of apart) if (own.length > 1) say("nets-joined", "Warning", [instance, ...own.map(m => m.net)],
+        instances.get(instance).name + " keeps " + own.map(m => m.net).join(" and ") + " apart, but the connections of this product join them.", own.flatMap(m => m.ends), {values: own.map(m => m.net)});
+      const clash = apart.size > 1 && pinClash(members, selected);
+      if (clash) say("pin-conflict", clash.severity, clash.ends.flatMap(e => [e.instance, e.object, e.terminal]), "These pins are on one net: " +
+        clash.ends.slice(0, 6).map(e => instances.get(e.instance).name + " " + e.ref + "." + e.terminal + " (" + e.type + ")").join(", ") + (clash.ends.length > 6 ? " and " + (clash.ends.length - 6) + " more" : "") + ".", clash.ends);
+    }
+    const rank = {Error: 0, Warning: 1, Hint: 2};
+    return {complete: !unread, sources: reported, rows, nets: nets.map(members => ({members: members.map(({instance, net, ends}) => ({instance, net, contacts: ends.map(e => e.contact)}))})),
+      findings: findings.sort((a, b) => rank[a.severity] - rank[b.severity] || order(a.key, b.key))};
+  }
+
+  // What differs between two reports, one entry per connection: [{mate, before: Row | null, after: Row | null}]. A wire
+  // moved to another contact is one change: its row is found again by the contact it starts at.
+  function changes(before, after) {
+    const wires = new Map(), out = [], end = (row, k) => row[k].contact;
+    for (const [which, {rows}] of [["before", before], ["after", after]]) for (const row of rows)
+      add(wires, JSON.stringify([row.mate, end(row, "from")]), () => ({before: [], after: []}))[which].push(row);
+    for (const {before: was, after: now} of wires.values()) {
+      const left = was.filter(a => {
+        const at = now.findIndex(b => end(a, "to") === end(b, "to"));
+        if (at < 0) return true;
+        const [b] = now.splice(at, 1);
+        if (!same(a, b)) out.push({mate: a.mate, before: a, after: b});
+        return false;
+      });
+      for (let i = 0; i < Math.max(left.length, now.length); i++) out.push({mate: (left[i] || now[i]).mate, before: left[i] ?? null, after: now[i] ?? null});
+    }
+    return out;
+  }
+  // The whole path of one contact: its joined net (null when it has none), every row on the path, open ones too, and
+  // the harness parts on it: [{mate, part}].
+  function trace({rows, nets}, instance, contact) {
+    const at = new Map(nets.flatMap(group => group.members.map(m => [place(m.instance, m.net), group]))), groupOf = e => at.get(place(e.instance, e.net));
+    const touches = e => e.instance === instance && e.contact === contact, start = nets.find(g => g.members.some(m => m.instance === instance && m.contacts.includes(contact))) ?? null;
+    const reached = new Set(start && [start]);
+    for (const group of reached) for (const {state, from, to} of rows) if (state === "through") {
+      if (groupOf(from) === group) reached.add(groupOf(to));
+      if (groupOf(to) === group) reached.add(groupOf(from));
+    }
+    const path = rows.filter(r => [r.from, r.to].some(e => touches(e) || reached.has(groupOf(e))));
+    return {group: start, rows: path, through: path.filter(r => r.via !== undefined).map(r => ({mate: r.mate, part: r.via}))};
+  }
+
+  // ------------------------------------------------------------------ edits
+  // Each works on a draft of the rows: {product, rows, any(id), view(), put(prefix, row, id?), drop(key)} and returns the undo label.
+  const copy = v => JSON.parse(JSON.stringify(v));
+  const need = (map, id, what) => map.get(id) || fail("There is no " + what + " " + id + " in this product.");
+  const known = (draft, [instance]) => need(draft.rows.instances, instance, "installed board").name;
+  // The source row for a board at a revision: the one already there, or a new one.
+  function sourceFor(draft, {name, project, pcb, revision}) {
+    const at = r => r === "working" ? r : r.id + " " + r.root;
+    for (const s of draft.rows.sources.values()) if (s.project.id === project.id && s.pcb === pcb && at(s.revision) === at(revision)) return s.id;
+    return draft.put("assembly", {type: "source", name, project, pcb, revision});
+  }
+  const EDITS = {
+    // One more installed board. variant is always given: null is the base design.
+    add_board(draft, {name, project, pcb, revision, variant}) {
+      if (project?.id === draft.product.id) fail("A product cannot contain itself.");
+      if (variant === undefined) fail("Choose a variant for " + name + ", or the base design.");
+      draft.put("assembly", {type: "instance", name, source: sourceFor(draft, {name: project?.name ?? name, project: {id: project?.id, path: project?.path ?? ""}, pcb, revision}), variant});
+      return "add board";
+    },
+    // Fields of one source, instance or connection. null takes a field away, except a variant, where it is the base.
+    set(draft, {id, values}) {
+      const row = draft.any(id), next = {...row};
+      for (const [k, v] of Object.entries(values)) {
+        if (["id", "type", "format"].includes(k)) fail("The " + k + " of a row cannot be changed.");
+        if (v === null && k !== "variant") delete next[k]; else next[k] = v;
+      }
+      if (next.type === "mate") for (const end of [next.from, next.to]) known(draft, end);
+      draft.put("assembly", next, id);
+      return "change " + row.name;
+    },
+    // A board goes with its connections, the position of what stands on it, and a source nobody else uses.
+    remove(draft, {id}) {
+      const {sources, instances, mates, interfaces, problems} = draft.rows, broken = problems.find(p => p.id === id && p.reason !== "orphan");
+      if (broken) { draft.drop(broken.key); return "remove damaged row"; }
+      if (interfaces.has(id)) {
+        const users = [...mates.values()].filter(m => m.from[1] === id || m.to[1] === id);
+        if (users.length) fail(interfaces.get(id).name + " is used by " + users.map(m => m.name).join(", ") + ". Remove the connection first.");
+        draft.drop("interface." + id);
+        return "remove interface";
+      }
+      const row = draft.any(id), gone = new Set(sources.has(id) ? [...instances.values()].filter(i => i.source === id).map(i => i.id) : instances.has(id) ? [id] : []);
+      for (const each of new Set([id, ...gone])) draft.drop("assembly." + each);
+      for (const m of mates.values()) if (gone.has(m.from[0]) || gone.has(m.to[0])) draft.drop("assembly." + m.id);
+      for (const {pose, ...i} of instances.values()) if (!gone.has(i.id) && gone.has(pose?.on?.instance)) draft.put("assembly", i, i.id);
+      if (instances.has(id) && ![...instances.values()].some(i => i.id !== id && i.source === row.source) && sources.has(row.source)) draft.drop("assembly." + row.source);
+      return "remove " + row.name;
+    },
+    // from, to: [instance, interface]. With id, the connection is replaced.
+    connect(draft, {id, name, from, to, pins, harness}) {
+      if (id !== undefined) need(draft.rows.mates, id, "connection");
+      const ends = [from, to].map(end => known(draft, end)), wires = pins.map(({from, to, via}) => ({from, to, ...(via != null && {via})}));
+      if (new Set(wires.map(p => place(p.from, p.to))).size < wires.length) fail("The same two contacts are connected twice.");
+      draft.put("assembly", {type: "mate", name: name ?? ends.join(" to "), from, to, pins: wires, ...(harness && {harness})}, id);
+      return id === undefined ? "connect boards" : "change connection";
+    },
+    // The wires of one connection made again between other interfaces, by contact name. to: [{name, from, to}]
+    copy_pairing(draft, {mate, to}) {
+      const model = need(draft.rows.mates, mate, "connection"), {instances} = draft.rows;
+      const names = ([instance, face]) => {
+        known(draft, [instance]);
+        const row = draft.view().faces.get(instances.get(instance).source)?.mine.get(face) || fail("The contacts of " + known(draft, [instance]) + " cannot be read.");
+        if (new Set(row.contacts.map(c => c.name)).size < row.contacts.length) fail(row.name + " has two contacts with one name.");
+        return row;
+      };
+      const match = (was, now) => {
+        const a = new Map(names(was).contacts.map(c => [c.id, c.name])), face = names(now), b = new Map(face.contacts.map(c => [c.name, c.id]));
+        return id => b.get(a.get(id)) ?? fail(known(draft, now) + " " + face.name + " has no contact called " + (a.get(id) ?? id) + ".");
+      };
+      for (const {name, from, to: other} of to) {
+        const left = match(model.from, from), right = match(model.to, other);
+        draft.put("assembly", {...model, name: name ?? names(from).name, from, to: other, pins: model.pins.map(p => ({...p, from: left(p.from), to: right(p.to)}))});
+      }
+      return "copy pairing";
+    },
+    // Another revision for every board of a source, or only for the instances named, which then get a source of their own.
+    update_revision(draft, {source, revision, instances}) {
+      const row = need(draft.rows.sources, source, "board"), users = [...draft.rows.instances.values()].filter(i => i.source === source);
+      for (const id of instances || []) if (!users.some(i => i.id === id)) fail("There is no installed board " + id + " of " + row.name + ".");
+      if (!instances || users.every(i => instances.includes(i.id))) draft.put("assembly", {...row, revision}, source);
+      else {
+        const {id, ...rest} = row, next = sourceFor(draft, {...rest, revision});
+        for (const i of users) if (instances.includes(i.id)) draft.put("assembly", {...i, source: next}, i.id);
+      }
+      return "change revision of " + row.name;
+    },
+    place(draft, {instance, pose}) {
+      const {pose: old, ...row} = need(draft.rows.instances, instance, "installed board");
+      if (pose?.on) { known(draft, [pose.on.instance]); if (pose.on.instance === instance) fail(row.name + " cannot stand on itself."); }
+      draft.put("assembly", {...row, ...(pose && {pose})}, instance);
+      return "place " + row.name;
+    },
+    // Contacts and their roles: of a board of this project, or, with project, of a child released without them.
+    publish(draft, {id, name, pcb, project, contacts}) {
+      const old = id === undefined ? {} : need(draft.rows.interfaces, id, "interface"), items = project === undefined && draft.product.documents.find(d => d.kind === "pcb" && d.id === pcb)?.items;
+      if (project === undefined && !items) fail("There is no board " + pcb + " in this project.");
+      if (new Set(contacts.map(c => c.name)).size < contacts.length) fail("Two contacts have the same name.");
+      const lost = items && contacts.find(c => !items.some(i => i.id === c.ownerId));
+      if (lost) fail(lost.name + " is on an object that is not on this board.");
+      draft.put("interface", {...old, name, pcb, ...(project !== undefined && {project}), contacts: contacts.map(c => ({...c, id: c.id ?? G.WaffleUUID.next()}))}, id);
+      return "publish " + name;
+    }
+  };
+  // One edit: {op, …} with the arguments above. Everything is checked first, then the rows change in place. children is
+  // only read by copy_pairing. Returns {keys: the changed row keys, label}.
+  function edit(product, {op, ...args}, children = new Map()) {
+    const before = read(product), next = {...product}, changed = new Set();
+    if (!Object.hasOwn(EDITS, op)) fail("There is no assembly edit called " + op + ".");
+    if (before.readOnly) fail("Part of this assembly was made by a newer Waffle, so it is read-only here.");
+    const label = EDITS[op]({
+      product, rows: before, view: () => open(product, children),
+      any: id => before.sources.get(id) || before.instances.get(id) || need(before.mates, id, "row"),
+      put(prefix, {id: own, ...row}, id = G.WaffleUUID.next()) {
+        const key = prefix + "." + id;
+        next[key] = copy({...row, format: prefix === "interface" ? FACE : ROW});
+        changed.add(key);
+        return id;
+      },
+      drop(key) { delete next[key]; changed.add(key); }
+    }, args);
+    const old = new Set(before.problems.map(p => p.key + p.reason)), wrong = read(next).problems.find(p => !old.has(p.key + p.reason));
+    if (wrong) fail(wrong.text);
+    const keys = [...changed].filter(k => k in product !== k in next || !same(product[k], next[k])).sort(order);
+    for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
+    return {keys, label};
+  }
+  return Object.freeze({ROW, FACE, LIMIT, read, contacts, select, report, changes, trace, edit});
+})();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleAssembly;
