@@ -253,7 +253,7 @@ globalThis.WaffleImpedancePlan = (() => {
     if (opts.suggestions !== false) for (const t of todo) t.row.suggestions = suggest(stack, t.sub, t.row, {...t.ctx, reachableLayers});
     for (const r of rows) delete r.geometryRaw;
     return {spec, kind, profile: bound ? bound.id : null, limits: L, reachable: rows.length > 0 && rows.every(r => r.reachable), layers: rows,
-      summary: rows.length ? rows.filter(r => r.reachable).length + " of " + rows.length + " layer rows reach " + (bound ? bound.target : spec.target) + " Ω" : "No targeted layers."};
+      summary: rows.length ? rows.filter(r => r.reachable).length + " of " + rows.length + (rows.length === 1 ? " layer row reaches" : " layer rows reach") + " " + (bound ? bound.target : spec.target) + " Ω" : "No targeted layers."};
   }
 
   // ---- MCP impedance_plan (read-only) ----
