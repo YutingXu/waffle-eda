@@ -247,7 +247,7 @@
   "packages/pcb-editing/pcb-edit.js|WaffleTooltip": 1,
   "packages/pcb-editing/pcb-edit.js|WaffleUI": 2,
   "packages/pcb-editing/pcb-edit.js|document": 9,
-  "packages/pcb-editing/pcb-edit.js|localStorage": 5,
+  "packages/pcb-editing/pcb-edit.js|localStorage": 1,
   "packages/pcb-editing/pcb-edit.js|requestAnimationFrame": 1,
   "packages/pcb-editing/pcb-text-rich.js|document": 1,
   "packages/pcb-editing/pcb-text.js|WaffleNavHost": 1,

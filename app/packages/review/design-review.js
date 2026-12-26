@@ -18,6 +18,7 @@ globalThis.WaffleDesignReview = (() => {
       el("p",count(result.excluded,"unsupported copper object")+" excluded. "+count(result.unassigned,"unassigned copper object")+" checked for physical contact."),
       ...result.sourceNotes.map(note=>el("p",note)));
     const unrouted=K.checkbox("Show unrouted connections",{checked:ctx.showUnrouted(),onChange:(on,box)=>{ctx.toggleUnrouted();box.checked=ctx.showUnrouted();}});
+    const unfollow=globalThis.WaffleNavHost.on("unrouted",()=>{unrouted.querySelector("input").checked=ctx.showUnrouted();});
     function locate(id,at){d.close();ctx.locate(id,at);}
     function pair(issue,label){
       // (a short through copper of no net names that copper alone)
@@ -50,7 +51,7 @@ globalThis.WaffleDesignReview = (() => {
     // Enter in the filter commits nothing; Escape closes, as before.
     d=globalThis.WaffleShell.dialog({title:"Board connectivity · "+ctx.doc.name,frame:"banded",toolbar:[WaffleUI.searchField(search)],body:[list,coverage],
       footStart:[unrouted],status:count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection"),
-      initialFocus:search,onClose:()=>disposeQF?.(),actions:[{label:"Close",role:"primary",default:false}]});
+      initialFocus:search,onClose:()=>{unfollow();disposeQF?.();},actions:[{label:"Close",role:"primary",default:false}]});
   }
   // Export design: the choices (documents, format) beside the export notes, the counts or the work under way as the
   // footer's status. Enter in the format select exports, as before.

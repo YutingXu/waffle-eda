@@ -957,6 +957,12 @@ globalThis.WaffleLazy = (() => {
   const richShapes = f => f?.shapes?.some?.(richText);
   const richBoard = project => !!project?.documents?.some?.(d => d?.kind === "pcb" && (d.items?.some?.(i => richText(i) || richShapes(i?.footprint)) ||
     Object.values(d.pcbDrawing?.annotations || {}).some(rows => Array.isArray(rows) && rows.some(richText)))) || !!project?.library?.some?.(def => richShapes(def?.footprint));
+  // What Timing vision and DRC markers have stored: their menu entries show it before the tool loads.
+  function toolSettings(key) {
+    try { return JSON.parse(globalThis.localStorage?.getItem(key) || "null") || {}; }
+    catch { return {}; } // silent: probe: storage is off, or the text is the tool's to report
+  }
+  const timingVision = () => toolSettings("atrium-timing-vision");
   function boardRenderers(project) {
     const out = [];
     // Reference-only board rows need no geometry. Materialized owners can inspect
@@ -977,7 +983,7 @@ globalThis.WaffleLazy = (() => {
     if (!globalThis.WafflePCBTextRich && richBoard(project)) out.push("WafflePCBTextRich");
     if (!globalThis.WaffleDesignators && project?.documents?.some?.(d => d.kind === "pcb" && d.items?.some(i => i.designator)))
       out.push("WaffleDesignators");
-    if (!globalThis.WaffleLength && project?.documents?.some?.(d => d?.kind === "pcb" && d.lengthTuning?.meanders?.length))
+    if (!globalThis.WaffleLength && project?.documents?.some?.(d => d?.kind === "pcb" && (d.lengthTuning?.meanders?.length || timingVision().always)))
       out.push("WaffleLength");
     if (!globalThis.WaffleCanvasBoardBatches && project?.documents?.some?.(d => globalThis.WaffleCanvas?.needsBoardBatches?.(d)))
       out.push("WaffleCanvasBoardBatches");
@@ -1100,6 +1106,7 @@ globalThis.WaffleLazy = (() => {
       WaffleRooms: [["design", "room-move", "Rooms: Move room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit rooms to components", {after: "room-move", scope: "pcb"}],
         ["design", "rooms-lock", "Rooms: Lock / unlock rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
         ["design", "room-delete", "Rooms: Delete room", {after: "rooms-show", scope: "pcb"}]],
+      WaffleTiming: [["view", "timing-vision-live", "Timing vision while routing", {after: "timing-vision", scope: "pcb", checkable: true, checked: timingVision().live !== false}]],
       WaffleReturnPath: [["view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: globalThis.WafflePref?.get?.("routing.liveReturnPath", true) !== false}]],
       WafflePCBAnnotate: [["tools", "pcb-annotate", "Annotation » Positional re-annotate PCB…", {scope: "pcb"}],
         ["tools", "board-channel-overrides", "Annotation » Board-level channel designators…"]],
@@ -1115,6 +1122,7 @@ globalThis.WaffleLazy = (() => {
     }
     const N = globalThis.WaffleNavCommon;
     for (const [name, list] of Object.entries(MENUS)) if (globalThis[name] == null) for (const [menu, action, label, o] of list) N?.menuItem?.(menu, action, label, o);
+    N?.setChecked?.("drc-markers", toolSettings("atrium-drc-markers").visible !== false);
   }
   // Coalesce updates for newly available readers. A channel load also updates the Projects
   // tree, so it supersedes a board-only redraw in the same batch.

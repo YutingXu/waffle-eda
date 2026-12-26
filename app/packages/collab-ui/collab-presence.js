@@ -401,8 +401,15 @@ globalThis.WaffleCollabPresence = (() => {
   // accessible name, "Your display name", under the shorter caption.
   function nameInput() {
     const input = el("input", null, "ui-field");
-    input.type = "text"; input.maxLength = 64; input.value = pref(PREF_NAME, "") || ""; input.placeholder = "How others see you";
+    input.type = "text"; input.maxLength = 64; input.placeholder = "How others see you";
     input.onchange = () => setPref(PREF_NAME, input.value.trim().slice(0, 64));
+    // A name set elsewhere shows at once, unless another one is being typed.
+    let shown = input.value = pref(PREF_NAME, "") || "";
+    const off = G.WafflePrefs?.on?.(PREF_NAME, () => {
+      if (!input.isConnected) { off?.(); return; }
+      const typed = input.value !== shown; shown = pref(PREF_NAME, "") || "";
+      if (!typed) input.value = shown;
+    });
     return input;
   }
   function nameRow(K) {
