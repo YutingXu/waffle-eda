@@ -79,7 +79,8 @@
       const carries=nodes=>{for(const n of nodes){if(n.nodeType!==1)continue;if(controlActions.has(n.dataset.action))return true;
         for(const m of n.querySelectorAll("[data-action]"))if(controlActions.has(m.dataset.action))return true;}return false;};
       controlSeen=records=>{if(!controlsStale)for(const r of records)if(r.type==="attributes"||carries(r.addedNodes)||carries(r.removedNodes)){controlsStale=true;break;}};
-      controlWatch=new MutationObserver(controlSeen);
+      // A control that joins after the last sync, with a lazy module's menu rows, takes its state in the next frame.
+      controlWatch=new MutationObserver(records=>{controlSeen(records);if(controlsStale){chromeTools=true;viewsLater();}});
       controlWatch.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["data-action"]});
     }
     if(controlWatch)controlSeen(controlWatch.takeRecords());else controlsStale=true;
