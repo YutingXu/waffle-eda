@@ -1123,6 +1123,11 @@ globalThis.WaffleLazy = (() => {
     const N = globalThis.WaffleNavCommon;
     for (const [name, list] of Object.entries(MENUS)) if (globalThis[name] == null) for (const [menu, action, label, o] of list) N?.menuItem?.(menu, action, label, o);
     N?.setChecked?.("drc-markers", toolSettings("atrium-drc-markers").visible !== false);
+    // When another window switches one of these two, the tool loads here too and shows what is stored.
+    globalThis.addEventListener?.("storage", ({key}) => {
+      const name = {"atrium-timing-vision": "WaffleTiming", "atrium-drc-markers": "WaffleDRCMarkers"}[key], H = globalThis.WaffleNavHost;
+      if (name && !has(name)) need(name).then(() => H.invalidate(), e => H.info(e.message));
+    });
   }
   // Coalesce updates for newly available readers. A channel load also updates the Projects
   // tree, so it supersedes a board-only redraw in the same batch.

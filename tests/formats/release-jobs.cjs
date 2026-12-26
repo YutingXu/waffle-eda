@@ -171,7 +171,7 @@ require("../support/async-suite.cjs")(async () => {
     const rest = texts.filter(([, text]) => /WafflePrefs?\b(?!\)?\??\.(?:get|set|on)\b|\s*(?:\|\||\?\?)\s*globalThis\.WafflePrefs?\)\??\.get)/.test(text)).map(([name]) => name);
     assert.deepEqual(rest, ["packages/pcb-pours/polygon-pour.js", "packages/si/return-path.js"], "the editor's live pours follow the preferences; the other only asks whether there are any");
     assert.deepEqual(texts.filter(([, text]) => /localStorage/.test(text)).map(([name]) => name).sort(), ["packages/drawings/drawing-templates.js", "packages/drc/rules.js", "packages/fab-outputs/fab-profiles.js",
-      "packages/pcb-routing/timing-vision.js", "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
+      "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
   }
 
   // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.

@@ -586,11 +586,8 @@ globalThis.WaffleTiming = (() => {
 
   // ------------------------------------------------------------------ UI
   let host = null, always = false, live = true, hud = null, lastPointer = null, hoverNet = null, raf = 0;
-  try {
-    const s = JSON.parse(globalThis.localStorage?.getItem("atrium-timing-vision") || "null");
-    if (s) { always = !!s.always; live = s.live !== false; }
-  } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-timing-vision", JSON.stringify({always, live})); } catch { /* storage unavailable */ } };
+  // Both settings are one copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
+  let shared = null;
   const TOOLS = new Set(["route", "route-diffpair", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase"]);
   const busy = () => !!host && TOOLS.has(host.tool?.());
   const on = () => always || live && busy();
@@ -752,11 +749,19 @@ globalThis.WaffleTiming = (() => {
   }
   const later = () => { if (!raf) raf = (globalThis.requestAnimationFrame || (f => setTimeout(f, 16)))(refreshHud); };
 
-  function setAlways(v) { always = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision", always); host?.invalidate(); later(); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
-  function setLive(v) { live = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision-live", live); host?.invalidate(); later(); }
+  function showSettings() {
+    const C = globalThis.WaffleNavCommon;
+    C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live); host?.invalidate(); later();
+  }
+  function set(change) { if (shared) shared.change(change); else change(); showSettings(); }
+  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
+  function setLive(v) { set(() => { live = !!v; }); }
 
   function attach(h) {
     host = h;
+    shared = h.shared?.("atrium-timing-vision", {changed: showSettings, text: () => JSON.stringify({always, live}),
+      read(text) { const s = JSON.parse(text || "{}"); always = !!s.always; live = s.live !== false; }});
+    shared?.sync();
     host.registerAction("timing-vision", () => setAlways(!always));
     host.registerAction("timing-vision-live", () => setLive(!live));
     host.addRenderer((d, info) => {
