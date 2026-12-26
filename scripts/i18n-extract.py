@@ -55,7 +55,7 @@ SOURCES = [
     ("app/packages/onboarding-compat/welcome.js", "start", "literals"),
     ("app/packages/editor-tools/templates.js", "start", "literals"),
     ("app/*.js", "menu", MENU_ITEM),
-    ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*,\s*\{'),
+    ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*(?:,\s*\{|\])'),
     ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
     ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
     ("app/shell/workbench/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),

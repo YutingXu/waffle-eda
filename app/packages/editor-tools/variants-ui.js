@@ -548,7 +548,6 @@ globalThis.WaffleVariantsUI = (() => {
   function install(h) {
     host = h;
     h.registerAction?.("variants", manage);
-    globalThis.WaffleNavCommon?.menuItem?.("project", "variants", "Variants…", {after: "compare"});
     if (hasDOM()) installSwitcher();
     h.on?.("change", () => syncSwitcher(false));
     let cache = {project: null, key: "", boxes: []};

@@ -552,16 +552,16 @@
     "board-channel-overrides"
    ],
    "labels": [
-    "Annotation \u00bb Board-level channel designators\u2026",
-    "Board-level channel designators\u2026"
+    "Board-level channel designators\u2026",
+    "Annotation \u00bb Board-level channel designators\u2026"
    ],
    "menus": [
     "tools"
    ],
    "reason": "edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators.",
    "sources": [
-    "packages/annotate/pcb-annotate.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -1477,14 +1477,17 @@
    "action": "collab-live",
    "commands": [],
    "labels": [
-    "Share project or join a live session"
+    "Share project or join a live session",
+    "Live session\u2026"
    ],
    "menus": [
-    "toolbar"
+    "toolbar",
+    "project"
    ],
    "reason": "Opens the editor\u2019s live session dialog. Hosting or joining uses the active editor window, user consent and session credentials.",
    "sources": [
-    "index.html"
+    "index.html",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -1717,16 +1720,16 @@
     "component-classes"
    ],
    "labels": [
-    "Classes\u2026",
-    "Component classes\u2026"
+    "Component classes\u2026",
+    "Classes\u2026"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/component-classes-ui.js menuItem",
     "packages/pcb-editing/component-classes-ui.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "component_classes"
@@ -2762,10 +2765,13 @@
    "labels": [
     "Run DRC on net"
    ],
-   "menus": [],
+   "menus": [
+    "tools"
+   ],
    "sources": [
     "packages/drc/drc-view.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "run_drc"
@@ -2778,11 +2784,14 @@
    "labels": [
     "Clear DRC markers"
    ],
-   "menus": [],
+   "menus": [
+    "tools"
+   ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc.",
    "sources": [
     "packages/drc/drc-view.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -2843,11 +2852,14 @@
    "labels": [
     "Next violation"
    ],
-   "menus": [],
+   "menus": [
+    "tools"
+   ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
     "packages/drc/drc-inspector.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -2859,11 +2871,14 @@
    "labels": [
     "Online DRC"
    ],
-   "menus": [],
+   "menus": [
+    "tools"
+   ],
    "reason": "per-user editor preference stored in the browser; no design change. Checks run with run_drc.",
    "sources": [
     "packages/drc/drc-view.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -2875,11 +2890,14 @@
    "labels": [
     "Previous violation"
    ],
-   "menus": [],
+   "menus": [
+    "tools"
+   ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
     "packages/drc/drc-inspector.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -2897,10 +2915,15 @@
   {
    "action": "drc-waivers",
    "commands": [],
-   "labels": [],
-   "menus": [],
+   "labels": [
+    "DRC waivers\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
    "sources": [
-    "packages/drc/drc-view.js registerAction"
+    "packages/drc/drc-view.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "drc_waivers"
@@ -2933,8 +2956,8 @@
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/dynamic-symbol.js menuItem",
-    "packages/schematic-authoring/dynamic-symbol.js registerAction"
+    "packages/schematic-authoring/dynamic-symbol.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -2981,8 +3004,8 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/dynamic-symbol.js menuItem",
-    "packages/schematic-authoring/dynamic-symbol.js registerAction"
+    "packages/schematic-authoring/dynamic-symbol.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -4267,10 +4290,13 @@
    "labels": [
     "Jump to location\u2026"
    ],
-   "menus": [],
+   "menus": [
+    "edit"
+   ],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -4282,10 +4308,13 @@
    "labels": [
     "Jump to object\u2026"
    ],
-   "menus": [],
+   "menus": [
+    "edit"
+   ],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -4726,17 +4755,17 @@
     "insights-markers"
    ],
    "labels": [
-    "Design insights",
-    "Show design insights"
+    "Show design insights",
+    "Design insights"
    ],
    "menus": [
     "view"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights.",
    "sources": [
-    "packages/insights/insights-ui.js menuItem",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -4746,17 +4775,17 @@
     "insights-next"
    ],
    "labels": [
-    "Next insight",
-    "Next design insight"
+    "Next design insight",
+    "Next insight"
    ],
    "menus": [
     "tools"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
-    "packages/insights/insights-ui.js menuItem",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -4772,9 +4801,9 @@
     "tools"
    ],
    "sources": [
-    "packages/insights/insights-ui.js menuItem",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "list_insights"
@@ -4785,17 +4814,17 @@
     "insights-prev"
    ],
    "labels": [
-    "Previous insight",
-    "Previous design insight"
+    "Previous design insight",
+    "Previous insight"
    ],
    "menus": [
     "tools"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
-    "packages/insights/insights-ui.js menuItem",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js"
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -5531,8 +5560,8 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel-ui.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "replicate_layout"
@@ -5832,8 +5861,8 @@
     "project"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel-ui.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "replicate_layout"
@@ -6198,16 +6227,16 @@
     "pcb-annotate"
    ],
    "labels": [
-    "Annotation \u00bb Positional re-annotate PCB\u2026",
-    "Positional re-annotate PCB\u2026"
+    "Positional re-annotate PCB\u2026",
+    "Annotation \u00bb Positional re-annotate PCB\u2026"
    ],
    "menus": [
     "tools"
    ],
    "reason": "renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints.",
    "sources": [
-    "packages/annotate/pcb-annotate.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -7129,8 +7158,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc.",
    "sources": [
-    "packages/si/return-path.js menuItem",
-    "packages/si/return-path.js registerAction"
+    "packages/si/return-path.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -7273,15 +7302,15 @@
     "rooms:room-delete"
    ],
    "labels": [
-    "Rooms: Delete room",
-    "Delete room"
+    "Delete room",
+    "Rooms: Delete room"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/rooms.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "room"
@@ -7311,15 +7340,15 @@
     "rooms:room-move"
    ],
    "labels": [
-    "Rooms: Move room",
-    "Move room"
+    "Move room",
+    "Rooms: Move room"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/rooms.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "move_component"
@@ -7366,15 +7395,15 @@
     "multichannel:room-replicate"
    ],
    "labels": [
-    "Rooms: Copy room formats\u2026",
-    "Copy room formats (replicate layout)\u2026"
+    "Copy room formats (replicate layout)\u2026",
+    "Rooms: Copy room formats\u2026"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel-ui.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "tool",
    "target": "replicate_layout"
@@ -7385,15 +7414,15 @@
     "rooms:rooms-fit"
    ],
    "labels": [
-    "Rooms: Fit rooms to components",
-    "Fit rooms to components"
+    "Fit rooms to components",
+    "Rooms: Fit rooms to components"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/rooms.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "rooms_fit"
@@ -7404,15 +7433,15 @@
     "rooms:rooms-lock"
    ],
    "labels": [
-    "Rooms: Lock / unlock rooms",
-    "Lock or unlock rooms"
+    "Lock or unlock rooms",
+    "Rooms: Lock / unlock rooms"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/rooms.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "rooms_lock"
@@ -7423,16 +7452,16 @@
     "rooms:rooms-show"
    ],
    "labels": [
-    "Rooms: Show rooms",
-    "Show rooms"
+    "Show rooms",
+    "Rooms: Show rooms"
    ],
    "menus": [
     "design"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "packages/pcb-editing/rooms.js menuItem",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -8308,7 +8337,7 @@
     "tools"
    ],
    "sources": [
-    "packages/schematic-authoring/channel-tabs.js menuItem"
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "sheet_cross_refs"
@@ -8339,7 +8368,7 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. Shows live port and off-sheet cross-references; headless sheet_cross_refs writes them into the design.",
    "sources": [
-    "packages/schematic-authoring/channel-tabs.js menuItem"
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -8725,13 +8754,17 @@
     "channels:repeat"
    ],
    "labels": [
-    "Repeat selection as channels\u2026"
+    "Repeat selection as channels\u2026",
+    "Repeat as channels\u2026"
    ],
-   "menus": [],
+   "menus": [
+    "edit"
+   ],
    "reason": "repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.",
    "sources": [
     "packages/schematic-authoring/channels.js registerAction",
-    "lazy.js"
+    "lazy.js",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -8902,7 +8935,7 @@
     "tools"
    ],
    "sources": [
-    "packages/schematic-authoring/channel-tabs.js menuItem"
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "sheet_cross_refs"
@@ -10948,8 +10981,8 @@
     "project"
    ],
    "sources": [
-    "packages/editor-tools/variants-ui.js menuItem",
-    "packages/editor-tools/variants-ui.js registerAction"
+    "packages/editor-tools/variants-ui.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "command",
    "target": "set_variant"

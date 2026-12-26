@@ -355,6 +355,17 @@ globalThis.WaffleKeymap = (() => {
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press {mirror-x} or {mirror-y}.",f=>f.kind!=="schematic"||some(f)||f.held],
     corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
   };
+  // What is wrong with the reach, the need, the edits or the repeat that a command states, here, in a module or in an
+  // extension's manifest, or "".
+  const STATED={reach:Object.keys(REACH),needs:Object.keys(SELECTION),edits:["selection","turn","document","setting"]};
+  function commandProblem(spec){
+    for(const [field,names] of Object.entries(STATED)){
+      const value=spec[field];
+      if(value==null||value===""||names.includes(value)||field==="needs"&&typeof value[1]==="function")continue;
+      return field+" "+JSON.stringify(value)+" is unknown. Use one of: "+names.join(", ")+".";
+    }
+    return spec.repeatable==null||typeof spec.repeatable==="boolean"?"":"repeatable must be true or false.";
+  }
   const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true,...(d==="nudge"?{edits:"selection",needs:"some"}:{})});
   const BUILTIN=[
     ["new","New project…","File",{reach:"views"}],["open","Open…","File",{reach:"views"}],["import-altium","Import Altium project or document…","File"],["import-report","Import report","Reports"],["save","Save project","File",{reach:"fields"}],["close-project","Close project","File"],
@@ -552,24 +563,27 @@ globalThis.WaffleKeymap = (() => {
   const CATEGORIES=["File","Edit","Place","Routing","Cursor","View","Window","Design","Tools","Project","Reports","Help","Extensions"];
   const commands=new Map();
   let commandOrder=0;
+  // What the editor runs and asks for a command: the command itself where it has a run of its own, else its action. (So a
+  // name that an extension gives its command never stands for the editor's action of that name.)
+  const target=command=>command.run?command:command.action;
   // The needs by action: every row of an action has the same.
   let needing=null;
-  const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs).map(c=>[c.action,c.needs]));
-  // "" when the command can act on this document and selection, else what to tell the user.
+  const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs&&!c.run).map(c=>[c.action,c.needs]));
+  // "" when what is run (target) can act on this document and selection, else what to tell the user.
   function refusal(action,facts){
-    if(facts.kind!=="pcb"&&BOARD_TOOLS.test(action))return NO_BOARD;
-    const [say,test]=needs().get(action)||[];
+    if(facts.kind!=="pcb"&&!action?.run&&BOARD_TOOLS.test(action))return NO_BOARD;
+    const [say,test]=(action?.run?action.needs:needs().get(action))||[];
     return !test||test(facts)?"":phrase(typeof say==="function"?say(facts):say,{kind:facts.kind});
   }
 
   function addCommand(spec,builtin){
+    const problem=commandProblem(spec);if(problem)throw Error("Command "+spec.id+": "+problem);
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
     const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,keysFrom:spec.keysFrom,owner:spec.owner||"",palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
     cmd.reach=REACH[spec.reach||"lists"];cmd.needs=typeof spec.needs==="string"?SELECTION[spec.needs]:spec.needs;
-    if(cmd.reach===undefined||spec.needs&&!cmd.needs)throw Error("Command "+spec.id+" names an unknown reach or need.");
     cmd.whenTest=compileWhen(cmd.when);
     commands.set(cmd.id,cmd);needing=null;return cmd;
   }
@@ -763,12 +777,14 @@ globalThis.WaffleKeymap = (() => {
     ["T G C","polygon-combine","pcb"],
     ["T G U","polygon-subtract","pcb"]
   ];
+  // The one reader of a key row, from a list as above or as a module's command states it.
+  const keyRow=({key,when,label,anyShift,lead,was,wasWhen},order)=>({key,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!lead,...((was??wasWhen)!==undefined&&{was:was??key,wasWhen})});
   function table0(list){
     const m=new Map();
     list.forEach((row,order)=>{
-      const last=row.at(-1),marked=typeof last==="object"&&last,[key,id,when,label,anyShift]=marked?row.slice(0,-1):row,{lead,was,wasWhen}=marked||{};
+      const last=row.at(-1),marked=typeof last==="object"&&last,[key,id,when,label,anyShift]=marked?row.slice(0,-1):row;
       if(!m.has(id))m.set(id,[]);
-      m.get(id).push({key,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!lead,...((was??wasWhen)!==undefined&&{was:was??key,wasWhen})});
+      m.get(id).push(keyRow({key,when,label,anyShift,...marked},order));
     });
     return m;
   }
@@ -1383,6 +1399,8 @@ globalThis.WaffleKeymap = (() => {
   function replaceBinding(id,row,key,when,press){return editBinding(id,row,(list,i)=>{list[i]={key,when:when??row.when,press};});}
   function removeBinding(id,row){return editBinding(id,row,(list,i)=>list.splice(i,1));}
   function setWhen(id,row,when){return editBinding(id,row,(list,i,own)=>{if(own)own.when=String(when||"");});}
+  // `defaultKeys`: a key, or a row {key, when, label, anyShift, lead, was, wasWhen} as in DEFAULTS, or a list of them.
+  // `run`: what it does, where that is no action of the editor (target, editor.js executeKey).
   // `keysFrom` says whose keys the command brings, where they are not Waffle's own: those of the "user" (a macro's shortcut)
   // win over a set's, as any key the user set, and those of an "extension" stay beside a set's, listed as a clash.
   // `owner` names the extension or macros it comes from: they cannot take a command that is not theirs. A key that cannot
@@ -1394,7 +1412,7 @@ globalThis.WaffleKeymap = (() => {
     if(prior&&spec.owner&&prior.owner!==spec.owner)throw Error("Command "+spec.id+" belongs to "+(prior.owner||"Waffle")+".");
     const cmd=addCommand({...spec,category:spec.category||"Extensions"},false),lost=[];
     const keys=spec.defaultKeys==null?[]:Array.isArray(spec.defaultKeys)?spec.defaultKeys:[spec.defaultKeys];
-    const list=keys.flatMap((k,i)=>{const row={key:k.key??k,when:k.when||"",order:1e5+i},{key,problem}=readKey(row.key,row.when);if(key)return [row];lost.push(problem);return [];});
+    const list=keys.flatMap((k,i)=>{const row=keyRow(typeof k==="string"?{key:k}:k,1e5+i),{key,problem}=readKey(row.key,row.when);if(key)return [row];lost.push(problem);return [];});
     defaults.set(spec.id,list);renew(spec.id);
     changed();
     return {
@@ -1403,9 +1421,8 @@ globalThis.WaffleKeymap = (() => {
     };
   }
   function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);renew(id);changed();return true;}
-  // Run a resolved binding: extension commands run themselves; editor commands go through
-  // the editor's action switch.
-  function invoke(rec,run){const c=rec.command;if(c.run)c.run(c.param);else run(c.action,c.param);}
+  // Run a resolved binding by the editor's one way in for commands (editor.js executeKey), whoever brought the command.
+  function invoke({command},run){run(target(command),command.param);}
 
   // Load the shortcut recorder on first use.
   let openDialog=null;
@@ -1431,9 +1448,9 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    needs,refusal,
+    target,needs,refusal,commandProblem,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
-    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){for(const c of commands.values())if(c.edits&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
+    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),

@@ -499,15 +499,6 @@ globalThis.WaffleRooms = (() => {
     host.addRenderer(render);
     host.addLiveTool?.(held);
     host.on("document", () => {drag = null;});
-    const NC = globalThis.WaffleNavCommon;
-    if (NC?.menuItem) {
-      NC.menuItem("design", "room-move", "Rooms: Move room", {scope:"pcb"});
-      NC.menuItem("design", "rooms-fit", "Rooms: Fit rooms to components", {after:"room-move", scope:"pcb"});
-      NC.menuItem("design", "rooms-lock", "Rooms: Lock / unlock rooms", {after:"rooms-fit", scope:"pcb"});
-      NC.menuItem("design", "rooms-show", "Rooms: Show rooms", {after:"rooms-lock", scope:"pcb", checkable:true});
-      NC.menuItem("design", "room-delete", "Rooms: Delete room", {after:"rooms-show", scope:"pcb"});
-      NC.setChecked?.("rooms-show", shown);
-    }
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});

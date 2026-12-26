@@ -192,9 +192,9 @@ def scan_lazy(found):
     registrations = json.loads(raw)
     # Keep the existing static row descriptions for actions with concrete declarations.
     declared = set(found)
+    # (The menu rows of the lazy modules are stated there and nowhere else.)
     for menu, action, label in registrations["menus"]:
-        if action not in declared:
-            add(found, action, "lazy.js menuItem", label, menu)
+        add(found, action, "lazy.js menuItem", label, menu)
     for cid, action, title in registrations["commands"]:
         if action not in declared:
             add(found, action, "lazy.js registerCommand", title, command=cid)
