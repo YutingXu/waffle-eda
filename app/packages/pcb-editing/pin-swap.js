@@ -657,8 +657,9 @@ globalThis.WafflePinSwap = (() => {
     const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return null; }
     // The swaps apply to this board even while another document is in front.
     const cmd = WaffleProjectSession.command(host, {document: false});
+    let unfollow = null;
     const sel = host.selection().filter(id => d.items.some(i => i.id === id && i.kind === "part"));
-    const run = (routed) => optimise(d, host.defs(), {parts: sel.length ? sel : null, includeRouted: routed});
+    const run = (routed) => optimise(cmd.doc, cmd.defs, {parts: sel.length ? sel : null, includeRouted: routed});
     return WaffleShell.openTool({
       id: "pin-swap",
       isCurrent: cmd.isCurrent,
@@ -679,11 +680,11 @@ globalThis.WafflePinSwap = (() => {
           needECO().then(() => { if (commit(on, on.length + " swap" + (on.length === 1 ? "" : "s") + " applied", cmd)) sctx.close(); }, e => host.info(e.message));
         }});
         function paint() {
-          const items = run(routedBox.checked);
-          proposal = {list: items, checked: new Set(items)};
+          const off = new Set(proposal?.list.filter(p => !proposal.checked.has(p)).map(p => p.label)), items = run(routedBox.checked);
+          proposal = {list: items, checked: new Set(items.filter(p => !off.has(p.label)))};
           results.replaceChildren(items.length ? K.list(items.map(p => {
             const gain = "−" + (p.before.length - p.after.length).toFixed(2) + " mm" + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : "");
-            const row = K.checkbox((p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, {checked: true, meta: gain,
+            const row = K.checkbox((p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, {checked: proposal.checked.has(p), meta: gain,
               onChange: on => { if (on) proposal.checked.add(p); else proposal.checked.delete(p); total(); host.redraw(); }});
             row.onpointerenter = () => host.redraw();
             return row;
@@ -700,9 +701,10 @@ globalThis.WafflePinSwap = (() => {
         content.append(intro, routed, results);
         start.append(status); end.append(apply); footer.append(start, end);
         paint();
+        unfollow = host.on?.("replace", detail => { if (detail?.sameProject && cmd.isCurrent()) paint(); });
         return {content, footer};
       },
-      onClose() { proposal = null; host.redraw(); }
+      onClose() { unfollow?.(); proposal = null; host.redraw(); }
     });
   }
   // Diff-pair router hint: is swapping these two pins of a part allowed? (pin swap suggestion)

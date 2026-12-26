@@ -107,13 +107,16 @@ globalThis.WaffleDRCWaivers = (() => {
     line.id = "drc-waive-help-" + ++helps; note.setAttribute("aria-label", "Note"); note.setAttribute("aria-describedby", line.id);
     return {row, note};
   }
-  // A manager can apply several edits. Advance its revision only after its own successful edit.
-  function waiverEdits(host, doc) {
-    const capture = () => WaffleProjectSession.capture(host, {document:true, revision:true});
+  // A waiver belongs to the measurement it was asked for, so the board must still be as it was; an edit of another
+  // sheet leaves it so. A manager can apply several edits, and goes on from its own.
+  function waiverEdits(host) {
+    const PS = WaffleProjectSession, held = PS.capture(host, {document:true, object:false});
+    const capture = () => { const same = PS.holdValue(() => host.doc()); return () => held() && same(); };
     let current = capture();
     return {current: () => current(), edit(fn, report = host.info) {
       if (!current()) return false;
-      try { Waffle.editOrThrow(host, fn, undefined, touched(doc)); }
+      const doc = host.doc();
+      try { Waffle.editOrThrow(host, () => fn(doc), undefined, touched(doc)); }
       catch (e) { report(e.message); return false; }
       current = capture();
       return true;
@@ -121,13 +124,12 @@ globalThis.WaffleDRCWaivers = (() => {
   }
   // Waive… on a marker: a note, then one undoable edit.
   async function waiveDialog(host, v, done) {
-    const doc = host.doc();
     if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return null;}
     const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
     const rule = (v.ruleName || R?.types?.[v.type]?.title || v.type);
-    const changes = waiverEdits(host, doc);
+    const changes = waiverEdits(host);
     const commit = note => {
-      if (!changes.edit(() => add(doc, v, {note}))) return false;
+      if (!changes.edit(doc => add(doc, v, {note}))) return false;
       done?.();
       host.info("Waived: " + rule + ". Saved with the board; listed under Waived in Messages. It holds while the value is no worse; otherwise it is listed for review.");
       return true;
@@ -150,7 +152,7 @@ globalThis.WaffleDRCWaivers = (() => {
     const shownNow = (V?.violations?.(doc.id) || []).concat((V?.waived?.(doc.id) || []));
     const rows0 = list(doc, shownNow);
     if (!S?.dialog || typeof document === "undefined") {const stale = rows0.filter(w => w.state === "stale").length; host.info(rows0.length + " DRC waiver" + (rows0.length === 1 ? "" : "s") + " on this board" + (stale ? ", " + stale + " to review." : ".")); return null;}
-    const changes = waiverEdits(host, doc), K = await kit();
+    const changes = waiverEdits(host), K = await kit();
     if (!changes.current()) return null;
     const STATE = {holds:["Holds", "success"], stale:["Stale: review it", "warning"], unused:["Unused: the violation is gone"]};
     let rows = rows0, d = null;
@@ -162,7 +164,7 @@ globalThis.WaffleDRCWaivers = (() => {
       done?.(); host.info(message);
       return true;
     };
-    const removeRows = (items, message) => edit(() => remove(doc, items.map(w => w.id)), message);
+    const removeRows = (items, message) => edit(doc => remove(doc, items.map(w => w.id)), message);
     const named = (b, name) => { b.setAttribute("aria-label", name); return b; };
     // The list and the count; a row's own Keep and Remove leave the dialog open, the focus on the next row's first action.
     const view = (focusAt = -1) => {
@@ -172,7 +174,7 @@ globalThis.WaffleDRCWaivers = (() => {
       const items = rows.map((w, n) => {
         const actions = [], what = (w.rule || globalThis.WaffleFindings.title(w.check)) + " · " + (w.title || w.objects.join(", "));
         if (w.state === "stale") actions.push(named(K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
-          if (!edit(() => W().keep(scope(doc), w.id, W().named(w, findings(doc, shownNow))), "Waiver kept at today's value.")) return;
+          if (!edit(doc => W().keep(scope(doc), w.id, W().named(w, findings(doc, shownNow))), "Waiver kept at today's value.")) return;
           rows = rows.map(x => x === w ? {...x, state:"holds"} : x); render(n);
         }}), "Keep waiver for " + what));
         actions.push(named(K.button("Remove", {size:"sm", run:() => {

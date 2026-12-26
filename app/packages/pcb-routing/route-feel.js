@@ -1088,7 +1088,7 @@ globalThis.WaffleRouteFeel = (() => {
     }
     if (single) {singleTracks(action, host, ui, doc, selected); return;}
     if (retracing) {
-      const current = WaffleProjectSession.capture(host, {document: true, revision: true});
+      const current = WaffleProjectSession.capture(host, {document: true, object: false});
       ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => {
         if (!current()) return;
         const ids = host.selection();

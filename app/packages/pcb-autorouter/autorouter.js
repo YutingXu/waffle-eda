@@ -2257,7 +2257,7 @@ globalThis.WaffleAutorouter = (() => {
       working(true); setProgress(0);
       let lastPhase = "";
       try {
-        job = V2().start(ctx.doc, defs, options, {onProgress: e => {
+        job = V2().start(ctx.doc, ctx.defs, options, {onProgress: e => {
           if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
           if (e.landed) V2().preview.landed(ctx.doc, e.landed, e.layers, e.widths);
           phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
@@ -2304,7 +2304,7 @@ globalThis.WaffleAutorouter = (() => {
         startV2(sc, st, used, directions, Math.max(5, +limit.value || 120) * 1000);
         return;
       }
-      const revision = ctx.revision?.();
+      const revision = ctx.revision?.(), {doc, defs} = ctx;
       const t0 = Date.now();
       let work = doc, remove = [], fan = null;
       report.replaceChildren();
@@ -2338,7 +2338,7 @@ globalThis.WaffleAutorouter = (() => {
         if (!current()) return;
         const out = plan(prep, result, {remove,original:doc});
         if (fan) { out.add.unshift(...fan.add); out.report.fanout = fan.report; }
-        flexCheck(doc, ctx.defs, out, {project: ctx.project});
+        flexCheck(ctx.doc, ctx.defs, out, {project: ctx.project});
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }
         if (out.add.length || out.remove.length) Waffle.editOrThrow(ctx, () => apply(ctx.doc, out), undefined, planHint(ctx.doc, out));
         showReport(out.report, Date.now() - t0);
@@ -2377,7 +2377,7 @@ globalThis.WaffleAutorouter = (() => {
   }
 
   // Editor workflow entries, one per Route » Auto route command (see the integration notes).
-  const scoped = scope => ({open: ctx => open({...ctx, scope})});
+  const scoped = scope => ({open: ctx => open(Object.assign(ctx, {scope}))});
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
 

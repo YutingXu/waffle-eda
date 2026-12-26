@@ -40,14 +40,15 @@ globalThis.WaffleRulesEditor = (() => {
     if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
-    const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
+    let {project}=ctx;
+    const D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
     // Project options is modal: of several clicks while its file loads, only the last opens it.
     const ercOptions=()=>{
       const turn=++ercTurn;
       return globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>turn===ercTurn?WaffleERCUI.options(ctx):null,e=>ctx.info?.(e.message));
     };
-    const doc=A.currentBoard(project,ctx.doc);
+    let doc=A.currentBoard(project,ctx.doc);
     if(!doc){if(E)return ercOptions();ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
     const V=globalThis.WaffleDocViews;
     if(openEditor){
@@ -89,8 +90,22 @@ globalThis.WaffleRulesEditor = (() => {
     const newer=(project?.atriumCompat?.rules?.[""]?.rules||[]).map(([,r])=>r).filter(r=>plain(r)&&!P?.isErc(r.type)&&(!P||P.appliesToBoard(r,doc.id)));
     const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
     const editorProject=globalThis.WaffleNavHost?.project?.()===project?()=>globalThis.WaffleNavHost.project():null;
-    const current=()=>openEditor===d&&d.open&&ctx.isCurrent?.()!==false&&(!editorProject||editorProject()===project)&&project.documents.includes(doc);
-    let openedSources=sourceView().sourceRules||emptySources, sources=openedSources, pickedRuleFile;
+    const current=()=>{
+      if(openEditor!==d||!d.open||ctx.isCurrent?.()===false)return false;
+      follow();
+      return (!editorProject||editorProject()===project)&&project.documents.includes(doc);
+    };
+    const sourcesNow=()=>sourceView().sourceRules||emptySources;
+    let openedSources=sourcesNow(), sources=openedSources, pickedRuleFile;
+    // The project came back as new objects (a workspace window's refresh): the editor goes on with them. Rules or source
+    // rules that changed on the way are not what it was opened on, and store() refuses.
+    function follow(){
+      if(ctx.project===project)return;
+      const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),rules=()=>[P?.book(project),stored(doc,project)],held=stored(doc,project)===openedRules&&rules(),heldSources=sourcesNow()===openedSources;
+      project=ctx.project;doc=project.documents.find(x=>x.id===doc.id)||doc;
+      if(held&&same(held,rules()))openedRules=stored(doc,project);
+      if(heldSources&&same(openedSources,sourcesNow())){const mine=sources!==openedSources;openedSources=sourcesNow();if(!mine)sources=openedSources;}
+    }
     let unit=initialUnit(ctx),sel=subject?{kind:"for"}:{kind:"root"},sourceQuery="";
     const components=[...new Set(doc.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
     const componentClassNames=globalThis.WaffleComponentClasses?[...WaffleComponentClasses.map(doc,project).keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})):[];
@@ -917,7 +932,7 @@ globalThis.WaffleRulesEditor = (() => {
       const limitsChanged=json!==baseline||extrasNow!==extrasBase||ercNow!==ercBase,sourcesChanged=sources!==openedSources;
       const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
       const writesRules=limitsChanged||calculationChanged||fieldDrafts.size;
-      if(!current()||(sourceView().sourceRules||emptySources)!==openedSources||
+      if(!current()||sourcesNow()!==openedSources||
           (writesRules&&stored(doc,project)!==openedRules)||
           (checkSelChanged&&JSON.stringify(normalizeCheckSel(readCheckSel(doc.ruleCheckSelection)))!==checkSelBase))
         throw Error("The board or its original rules have changed. Reopen the Rules editor to use the current source.");
@@ -957,7 +972,7 @@ globalThis.WaffleRulesEditor = (() => {
           if(doc.sourceRules!==undefined)doc.sourceRules=sources.slice();
           else globalThis.WaffleImportReports.setSourceRules(doc,sources,pickedRuleFile);
           pickedRuleFile=undefined;
-          openedSources=sources=sourceView().sourceRules||emptySources;
+          openedSources=sources=sourcesNow();
           for(const r of project.rules?.list||[]){
             const o=r.origin;
             if(o?.kind==="import"&&o.tool==="Altium"&&o.board===doc.id&&Number.isInteger(o.record)&&o.record>=1&&o.record<=sources.length)adopted.add(o.record);

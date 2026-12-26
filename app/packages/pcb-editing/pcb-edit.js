@@ -1074,7 +1074,7 @@ globalThis.WafflePCBEdit = (() => {
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
         case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
         case "teardrops":
-          if (globalThis.WaffleTeardrops) WaffleTeardrops.open({...WaffleProjectSession.command(ctx), selection: [...ctx.selection()]});
+          if (globalThis.WaffleTeardrops) WaffleTeardrops.open(Object.assign(WaffleProjectSession.command(ctx), {selection: [...ctx.selection()]}));
           else ctx.info("This feature is unavailable in this build.");
           return true;
       }
