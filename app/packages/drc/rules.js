@@ -764,6 +764,9 @@ globalThis.WaffleRules = (() => {
     "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref","field:pin","field:pin.number"]);
   const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
   const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
+  // What it reads of an object that states its net as a name and no pair (extract's features): the net alone, with its signal.
+  const SIGNAL_READS = new Set(["field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals"]);
+  const namedNetRead = k => netRead(k) || SIGNAL_READS.has(k);
   const keyRead = k => netRead(k) || KEY_READS.has(k) || k.startsWith("kind:") && !PART_TYPE_KINDS.has(k);
   // Ordinary optional fields may be absent. Only a measurement the evaluated
   // condition actually needed makes a check incomplete.
@@ -845,7 +848,24 @@ globalThis.WaffleRules = (() => {
         return profileAt(r,o.layer,cx?.doc,profiles,stack)?.minWidth ?? widthAt(r,o.layer).min;
       }
     }));
-    const never = () => false, matcher = s => plans(s).plan?.matches ?? never;
+    // What a scope says of an object, asked once for each net where it reads no more of the object than that (what it
+    // compares a net with was read when this was compiled, as for the keys below).
+    const netTests=new Map();
+    function askOf(plan){
+      if(!plan.dependencies.length||!plan.dependencies.every(namedNetRead))return plan.matches;
+      let test=netTests.get(plan);
+      if(!test){
+        const known=new Map();
+        netTests.set(plan,test=o=>{
+          if(typeof o.net!=="string"||o.pair!=null||o.kind==="net")return plan.matches(o);
+          let v=known.get(o.net);if(v===undefined)known.set(o.net,v=plan.matches(o));
+          return v;
+        });
+        test.byNet=true;
+      }
+      return test;
+    }
+    const never = () => false, matcher = s => {const {plan}=plans(s);return plan?askOf(plan):never;};
     const measurementIssues=new Map();
     function missing(rule,side,plan,o){
       const d=plan.requiredMissing?.(o);
@@ -854,7 +874,7 @@ globalThis.WaffleRules = (() => {
       if(!measurementIssues.has(key))measurementIssues.set(key,{...scopeDiagnostic(rule,side,d),objectId:o.id});
     }
     function single(rule,side,p){
-      if(!needsMeasurement(p))return p.matches;
+      if(!needsMeasurement(p))return askOf(p);
       return o=>{const v=scopeTest(p,o);if(v===null)missing(rule,side,p,o);return v===true;};
     }
     const off=disabledRuleSets(set);
@@ -955,7 +975,7 @@ globalThis.WaffleRules = (() => {
       return null;
     }
     function pairMatches(r,a,b){
-      if(!r.measured)return r.m1(a)&&r.m2(b)||r.m1(b)&&r.m2(a);
+      if(!r.measured)return r.m2.byNet?r.m2(b)&&r.m1(a)||r.m2(a)&&r.m1(b):r.m1(a)&&r.m2(b)||r.m1(b)&&r.m2(a);
       const p=r.scopePlan,q=r.scope2Plan, x=scopeTest(p,a), y=scopeTest(q,b);
       if(x===true&&y===true)return true;
       const u=scopeTest(p,b),v=scopeTest(q,a);
@@ -980,9 +1000,9 @@ globalThis.WaffleRules = (() => {
       let r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
         remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       if(type==="clearance"&&r&&above().size)r=leastAbove(r,a,b);
-      if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
-      return r;
+      return r&&footprintPads(r,a,b)?null:r;
     }
+    const footprintPads=(r,a,b)=>r.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component;
     const clearanceRule=(a,b)=>pair("clearance",a,b);
     // Whether a Clearance rule holds a pair, asked for no check of it: a rule preview counts what clearanceRule is asked.
     const heldApart=(a,b)=>!!pair("clearance",a,b);
@@ -990,7 +1010,7 @@ globalThis.WaffleRules = (() => {
     // (origin.above of that rule, altium-rule-conversion.js): rule id -> [{gap, objects, scopes, pairs}]. Waffle cannot tell
     // whether they do, so the least gap holds there, as a copy of the rule (its base). pairs: only the two nets of one pair ("same"), or of two pairs ("other").
     let aboves=null;
-    const lesser=new Map();
+    const lesser=new Map(); // by rule
     function above(){
       if(aboves)return aboves;
       aboves=new Map();
@@ -1003,14 +1023,76 @@ globalThis.WaffleRules = (() => {
       }
       return aboves;
     }
-    function leastAbove(r,a,b){
-      const list=above().get(r.id);if(!list)return r;
-      const p=pairOfNet.get(a.net),q=pairOfNet.get(b.net);
-      const held=list.filter(x=>(!x.pairs||p&&q&&(x.pairs==="same"?p===q&&a.net!==b.net:p!==q))&&(x.m1(a)&&x.m2(b)||x.m1(b)&&x.m2(a)));
-      if(!held.length)return r;
-      const key=r.id+"\u0001"+held.map(x=>list.indexOf(x)).join();
-      if(!lesser.has(key))lesser.set(key,{...r,...leastClearance([r,...held]),base:r});
-      return lesser.get(key);
+    const leastAbove=(r,a,b)=>{const list=above().get(r.id);return list?lessOf(r,list,a,b,x=>x.m1(a)&&x.m2(b)||x.m1(b)&&x.m2(a)):r;};
+    function lessOf(r,list,a,b,holds){
+      let key="",p=null,q=null;
+      for(let k=0;k<list.length;k++){
+        const x=list[k];
+        if(x.pairs){
+          p??=pairOfNet.get(a.net)||false;q??=pairOfNet.get(b.net)||false;
+          if(!p||!q||(x.pairs==="same"?p!==q||a.net===b.net:p===q))continue;
+        }
+        if(holds(x,a,b))key+=k+",";
+      }
+      if(!key)return r;
+      let kept=lesser.get(r);if(!kept)lesser.set(r,kept=new Map());
+      let less=kept.get(key);
+      if(!less)kept.set(key,less={...r,...leastClearance([r,...key.slice(0,-1).split(",").map(k=>list[+k])]),base:r});
+      return less;
+    }
+    // The Clearance rules of the objects of `list` (extract's features, which stand while it is used).
+    //   least(first(i, j), i, j)  what clearanceRule gives for list[i] and list[j]. First is the rule that holds the two; what
+    //                             the rules above it can hold (above) only lessens its gaps.
+    //   reaches(limit)            how far each object is held from any other at most; limit(r, a, b) is what a rule asks of
+    //                             two kinds.
+    // A scope is asked once for each object, or once for each net where it reads no more than that. Where one must measure
+    // there is no first, and clearanceRule tells.
+    function clearanceTable(list){
+      const measured=byType.clearance.some(r=>r.measured),always=()=>true;
+      const asked=new Map();let ids=null,count=0;
+      function netIds(){
+        if(ids)return ids;
+        const known=new Map();ids=new Int32Array(list.length);
+        list.forEach((o,i)=>{const k=typeof o.net==="string"&&o.pair==null?o.net:o;let id=known.get(k);if(id===undefined)known.set(k,id=known.size);ids[i]=id;});
+        count=known.size;return ids;
+      }
+      // Whether a scope holds object i; null for all objects.
+      function side(scope){
+        if(allScope(scope))return null;
+        const plan=plans(scope).plan;if(!plan)return never;
+        let test=asked.get(plan);
+        if(!test){
+          const at=plan.dependencies.every(namedNetRead)?netIds():null,known=new Uint8Array(at?count:list.length);
+          asked.set(plan,test=i=>{const k=at?at[i]:i;return (known[k]||=plan.matches(list[i])?2:1)===2;});
+          test.byNet=!!at;
+        }
+        return test;
+      }
+      // (Either order of a rule's scopes is the same rule: a is the one that is asked for less.)
+      const row=r=>{
+        if(r.measured)return {r,a:always,b:always};
+        const a=side(r.scope),b=side(r.scope2);
+        return !a||b&&!a.byNet&&b.byNet?{r,a:b,b:a}:{r,a,b};
+      };
+      const holds=({a,b},i,j)=>!a||a(i)&&(!b||b(j))||a(j)&&(!b||b(i));
+      const rows=byType.clearance.map(r=>({...row(r),above:above().get(r.id)?.map(x=>({...x,...row(x)}))}));
+      function first(i,j){for(const x of rows)if(holds(x,i,j))return x;return null;}
+      function least({r,above},i,j){
+        if(above)r=lessOf(r,above,list[i],list[j],y=>holds(y,i,j));
+        return footprintPads(r,list[i],list[j])?null:r;
+      }
+      function reaches(limit){
+        const kinds=[...new Set(list.map(o=>o.ck))],most=r=>new Map(kinds.map(a=>[a,Math.max(0,...kinds.map(b=>limit(r,a,b)))]));
+        // (One of a rule's two sides reaches out to the other.)
+        const out=new Float64Array(list.length),all=new Map(kinds.map(k=>[k,0])),some=[];
+        for(const {r,a} of rows){
+          const m=most(r);
+          if(a)some.push([a,m]);else for(const [k,v] of m)if(v>all.get(k))all.set(k,v);
+        }
+        list.forEach((o,i)=>{let v=all.get(o.ck);for(const [by,m] of some){const w=m.get(o.ck);if(w>v&&by(i))v=w;}out[i]=v;});
+        return out;
+      }
+      return {first:measured?null:first,least,reaches};
     }
     // A directional rule holds one object against a set of references on the board (Return Path Vias:
     // a via against the reference nets; Relative Delay: a signal against its reference signals). The
@@ -1239,7 +1321,7 @@ globalThis.WaffleRules = (() => {
       return {pair:r,width:byType.width.find(w=>/^(?:fab|fp)-/.test(presetRuleKey(w)??"")&&w.m1(t))??null};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,heldApart,isStock,altium,trackWidth,above,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceTable,heldApart,isStock,altium,trackWidth,above,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
   }
 
   // ---------------------------------------------------------------- query API
@@ -2835,43 +2917,40 @@ globalThis.WaffleRules = (() => {
     const pairedClearance=active("clearance")&&needsClearancePairs(R.byType.clearance);
     if(active("clearance")){
       const CR=R.byType.clearance;
-      // The Clearance rules that name each object: in a scope that is not every object, or one that must measure. A pair
-      // of which neither object is named has the first of the other rules.
-      const sides=CR.map(r=>[r,...!allScope(r.scope)?[r.m1]:[],...!allScope(r.scope2)?[r.m2]:[]]),named=new Map();
-      const everyone=sides.filter(s=>s.length===1).map(([r])=>r),some=sides.filter(s=>s.length>1);
-      const namedBy=o=>{
-        let l=some.length?named.get(o):some;
-        if(!l)named.set(o,l=some.filter(([r,...tests])=>r.measured||tests.some(test=>test(o))).map(([r])=>r));
-        return l;
-      };
-      const asked=everyone[0]?.ignoreFootprintPadPairs||R.above().has(everyone[0]?.id);
-      const ruleOf=(a,b)=>asked||namedBy(a).length||namedBy(b).length?R.clearanceRule(a,b):everyone[0];
-      // The pairs of a list that a rule can hold apart, at most most(rule). Each box grows by what the rules can ask of its
-      // object beyond the least they ask of any, so that one wide rule does not widen the search around every object. Where the
-      // rules ask much the same of all, the objects are not asked first.
-      const within=(list,most,visit,split)=>{
-        const gaps=CR.map(most),rest=Math.max(0,...everyone.map(most)),even=Math.max(0,...gaps)<=1.5*Math.min(...gaps);
-        const asks=some.length&&!even?list.map(o=>{const l=namedBy(o);return l.length?l.reduce((v,r)=>Math.max(v,most(r)),rest):rest;}):null;
-        const reach=asks?asks.reduce((a,b)=>Math.min(a,b),Infinity):Math.max(0,...gaps);
-        const grown=asks?list.map((o,i)=>{const e=asks[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;}):list;
-        stats.candidates+=pairs(grown,reach,(a,b,i,j)=>visit(list[i],list[j],i,j),split);
+      // The pairs of a list nearer to each other than the rule that holds them asks, by limit(rule, kind, kind), box to box:
+      // visit(a, b, i, j, rule, limit). Each box grows by what the rules can ask of its object beyond the least they ask of
+      // any, so that one wide rule does not widen the search around every object, and a pair farther apart than the rules ask
+      // of either object is not asked for its rule.
+      const within=(list,limit,candidate,visit,split)=>{
+        const table=R.clearanceTable(list),asks=table.reaches(limit),reach=asks.reduce((a,b)=>Math.min(a,b),Infinity);
+        const grown=asks.some(v=>v>reach)?list.map((o,i)=>{const e=asks[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;}):list;
+        const beyond=(p,q,d)=>p[0]-q[2]>=d||q[0]-p[2]>=d||p[1]-q[3]>=d||q[1]-p[3]>=d;
+        stats.candidates+=pairs(grown,reach,(_,__,i,j)=>{
+          const a=list[i],b=list[j];
+          if(!candidate(a,b)||beyond(a.box,b.box,Math.max(asks[i],asks[j])))return;
+          let r=null;
+          if(table.first){
+            const first=table.first(i,j);
+            if(!first||!options.onRulePair&&beyond(a.box,b.box,limit(first.r,a.ck,b.ck)))return;
+            r=table.least(first,i,j);
+          }else r=R.clearanceRule(a,b);
+          if(!r)return;
+          options.onRulePair?.(r,a,b);
+          const need=limit(r,a.ck,b.ck);
+          if(need>0&&!beyond(a.box,b.box,need))visit(a,b,i,j,r,need);
+        },split);
       };
       if(pairedClearance){
         const F=geo.copper,found=new Map();
-        within(F,clearanceMax,(a,b,i,j)=>{
-          if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
-          const r=ruleOf(a,b);if(!r)return;
-          const need=clearanceGap(r,a.ck,b.ck);
-          if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
+        within(F,clearanceGap,(a,b)=>!(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b)),(a,b,i,j,r,need)=>{
           const g=pairGap(a,b,need);if(g.d+EPS>=need)return;
           best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...((r.base??r).objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
         if(geo.holes.length&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
-          within(F.concat(geo.holes),r=>Math.max(0,...Object.keys(r.objects||{}).filter(k=>k.endsWith("-hole")).map(k=>r.objects[k])),(c,h,i,j)=>{
-            if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
-            const r=ruleOf(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
+          within(F.concat(geo.holes),(r,a,b)=>(a==="hole")!==(b==="hole")&&clearanceLimit(r,a,b)||0,
+            (c,h)=>!(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c)),(c,h,i,j,r,need)=>{
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
             best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
           },F.length);

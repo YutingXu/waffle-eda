@@ -3462,6 +3462,8 @@ globalThis.WafflePolygonPour=(()=>{
   // A drilled pad with its land on one copper layer: a pour on another layer meets its hole alone, as it does
   // that of a pad on Multi whose land was removed there.
   const oneLand=p=>p.kind!=="via"&&WaffleLayers.index(p.layer)>=0&&WaffleLayers.holeSpan(p)!==null;
+  // Whether a drilled pad may have no land wider than its hole on some layer.
+  const mayLackLand=p=>p.holeOnly===true||[p,...Object.values(p.stackMode&&p.padStack||{})].some(q=>q&&p.drill>=Math.min(q.w??p.w,q.h??p.h)-1e-5);
   // Whether a pad or via on the layer `named` (WaffleLayers.padLayer) has a land or a hole for a pour on `layer`.
   const reachesLayer=(p,named,layer)=>WaffleLayers.onLayer(named,layer,p)||oneLand(p);
   function padOnLayer(p,parent,layer){
@@ -7701,7 +7703,7 @@ globalThis.WafflePolygonPour=(()=>{
   // land (oneLand; null for any other) and the box of the hole on the board. null for none.
   function landlessHoles(i,defs){
     const part=i.kind==="part"?i:null,out=[];
-    for(const p of part?partFp(defs,i)?.pads||[]:i.kind==="pad"?[i]:[])if(p.drill>0&&(oneLand(p)||p.holeOnly||p.stackMode||p.drill>=Math.min(p.w,p.h)-1e-5)){
+    for(const p of part?partFp(defs,i)?.pads||[]:i.kind==="pad"?[i]:[])if(p.drill>0&&(oneLand(p)||mayLackLand(p))){
       const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=world(+p.x||0,+p.y||0,part);
       out.push({row:i,layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
     }
