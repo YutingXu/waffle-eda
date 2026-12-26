@@ -30,7 +30,12 @@ globalThis.WaffleSchPlace = (() => {
     try {globalThis.localStorage?.setItem(KEY, JSON.stringify(next));} catch {}
     return prefs();
   }
-  const toggleAutoIncrement = () => { const v = !prefs().autoIncrement; if (!globalThis.WafflePref) return setPrefs({autoIncrement:v}).autoIncrement; WafflePref.set("general.autoIncrement", v); return prefs().autoIncrement; };
+  // Auto-increment is a preference; the key above holds the step (and both where there are no preferences).
+  function setAutoIncrement(v) {
+    if (globalThis.WafflePref) WafflePref.set("general.autoIncrement", v); else setPrefs({autoIncrement:v});
+    return prefs().autoIncrement;
+  }
+  const toggleAutoIncrement = () => setAutoIncrement(!prefs().autoIncrement);
 
   // ------------------------------------------------------------------ names
   // The trailing number steps: R1 -> R2, D0 -> D1, NET_A1 -> NET_A2, D09 -> D10. Names
@@ -558,7 +563,7 @@ globalThis.WaffleSchPlace = (() => {
     const named = {label:"netlabel", power:"power", port:"port", offsheet:"offsheet"}[kind], nameField = named && form.querySelector("input[type=text]");
     if (nameField) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(nameField, {kind:named, project:ctx.project}), () => {});
     section.querySelector(".ui-section-title").textContent = title;
-    check("Auto-increment", prefs().autoIncrement, v => {setPrefs({autoIncrement:v});});
+    check("Auto-increment", prefs().autoIncrement, setAutoIncrement);
     const go = K.button("Resume", {variant: "primary", size: "sm"}); go.type = "submit";
     row("", go);
     // The keys while placing, in inline keycaps: Enter resumes as the button does.

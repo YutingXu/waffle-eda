@@ -11663,6 +11663,8 @@ globalThis.WafflePolygonPour=(()=>{
     // A drag starts without an editor event: the first pointer move of a drag starts the tile loop.
     try{globalThis.document?.addEventListener?.("pointermove",dragWatch,{capture:true,passive:true});}catch{/* no DOM */}
     // Preferences › PCB › Interactive editing (prefs.js): repour after edits, and while dragging.
+    // The mode is kept from here on, so that the listener tells a change made elsewhere from setLiveMode's own.
+    live.mode=liveMode();
     try{
       const prefs=globalThis.WafflePrefs;
       prefs?.on?.("pcb.livePours",e=>{if((e.value==="manual"?"manual":"live")!==liveMode())setLiveMode(e.value);});

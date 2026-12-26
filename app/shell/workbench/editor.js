@@ -2519,7 +2519,7 @@
         }
       },
       connections:()=>view.boardConnectivity(doc(),defs),
-      showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
+      showUnrouted:()=>showUnrouted,toggleUnrouted:()=>dispatchAction("unrouted"),
       locate:front.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
       select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
       showCatalogue:front.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
@@ -4322,4 +4322,6 @@
   try{installedExtensions=JSON.parse(localStorage.getItem("atrium.extensions.v1")||"[]").some(row=>row?.enabled!==false);}catch{}
   if(extensionHost&&installedExtensions)WaffleLazy.need("WaffleExtensions").then(attachExtensions,e=>info(e.message));
   globalThis.WaffleWorkbench?.onOpen?.(()=>syncChecks());
+  // Preferences load once the page has. A sheet redraws its cross-references when another window turns them on or off.
+  addEventListener("load",()=>WaffleLazy.need("WafflePrefs").then(P=>P.on("schematic.crossReferences",()=>globalThis.WaffleChannelTabs?.crossRefsChanged(navHost)),e=>info(e.message)));
 })();

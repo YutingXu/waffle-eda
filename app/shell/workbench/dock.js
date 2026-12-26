@@ -1131,6 +1131,12 @@ globalThis.WaffleDock = (() => {
     };
     draw();
     const auto = K.switchRow("Switch layout by document kind", {checked: !!pref(AUTO, false), hideLabel: true, onChange: setAuto});
+    // A layout saved or deleted in another window, and the switch, however it was changed.
+    const off = globalThis.WafflePrefs?.on?.(({key, remote}) => {
+      if (!place.isConnected) off?.();
+      else if (key === NAMED && remote) draw();
+      else if (key === AUTO) auto.querySelector("input").checked = !!pref(AUTO, false);
+    });
     return dialog({title: "Workspace layouts", body: [place,
       K.settingRow("Switch layout by document kind", auto, {help: "Schematic capture for sheets, PCB routing for boards"})],
     actions: [{label: "Close", role: "primary"}]});
