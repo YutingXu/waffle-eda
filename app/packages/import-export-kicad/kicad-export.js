@@ -313,7 +313,8 @@ globalThis.WaffleKiCad = (() => {
       if(!own.has(key)){c.name="Waffle net rules "+(own.size+1);c.nets=[];own.set(key,c);kicadClasses.push(c);}
       own.get(key).nets.push(net);patterns.push({netclass:own.get(key).name,pattern:net});assigned.add(net);
     }
-    if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+[...own.values()].reduce((s,c)=>s+c.nets.length,0)+" nets).");
+    const ownNets=[...own.values()].reduce((s,c)=>s+c.nets.length,0);
+    if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+ownNets+(ownNets===1?" net).":" nets)."));
     // KiCad holds the two nets of a pair to the pair's gap where it is the smaller: 0 would let their pours touch.
     for(const c of kicadClasses)c.diff_pair_gap??=c.clearance;
     // KiCad's board minimum holds every object: only a rule for all of them sets one, no higher than any other rule

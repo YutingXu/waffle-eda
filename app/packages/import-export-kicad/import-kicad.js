@@ -945,9 +945,8 @@ globalThis.WaffleKiCadImport = (() => {
     if (L.artwork.size) notes.add([...L.artwork.values()].reduce((a, b) => a + b) + " stored zone fill(s) on non-copper layers imported as artwork (" +
       [...L.artwork].map(([key, n]) => WaffleLayers.name(key) + " " + n).join(", ") + ")");
     for (const [key, names] of L.used) if (names.size > 1) notes.add("Objects on " + [...names].sort().join(" and ") + " import on one layer, " + WaffleLayers.name(key));
-    const knownPads = partsOf(doc).length;
-    notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
-      doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
+    const counted = (n, noun) => n + " " + noun + (n === 1 ? "" : "s"), items = kind => counted(doc.items.filter(i => i.kind === kind).length, kind === "polygon" ? "zone" : kind);
+    notes.add("Imported " + counted(partsOf(doc).length, "footprint") + ", " + items("track") + ", " + items("via") + " and " + items("polygon"));
     joinPads(L.pours, padsOf, notes);
     padClearances.set(doc, clearances);
     // The project the board joins signs its stored fill, over the rules it gives it (pcb-pours.js keepSigned).
