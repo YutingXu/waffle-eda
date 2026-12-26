@@ -242,7 +242,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     const out = [], X = G.WaffleNetIntentIndex, {project} = ctx();
     for (const o of X?.offers?.(project) || []) {
       const r = el("div", null, "sig-offer"), what = o.value ? o.value + " " + ({diff: "pair", bus: "bus"}[o.kind] || o.kind) : o.kind;
-      r.append(el("span", "You declined " + o.declined + " " + what + " suggestions and accepted none."),
+      r.append(el("span", "You declined " + o.declined + " " + what + (o.declined === 1 ? " suggestion" : " suggestions") + " and accepted none."),
         btn("Stop suggesting them", () => run(p => X.conventionEdits.stopSuggesting(p, o)), "Signals › Naming lists what is not suggested"), btn("Keep suggesting", () => run(p => X.conventionEdits.clearTally(p, o.key)), null, "sig-btn", "quiet"));
       out.push(r);
     }
