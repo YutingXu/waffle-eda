@@ -3518,9 +3518,9 @@
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())WaffleRouteFeel.spaceTapped(action,keyEvent);
     const own=(param===undefined||action==="nudge"||action==="length-key")&&toolCommand(action);
     if(own){own(param);return;}
-    // A command that runs itself (a module's, an extension's, a macro) is asked the same, but neither the 3D view nor a
-    // module still to load has it.
-    const run=WaffleKeymap.command(action)?.run;
+    // A command that runs itself (a module's, an extension's, a macro) comes as itself (keymap.js target). It is asked the
+    // same, but neither the 3D view nor a module still to load has it.
+    const run=action?.run;
     if(action==="escape"&&escapeLoading()||!run&&in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
     // At rest a key that also means Pan turns when it is let go. What is in the hand turns at once.
     if(/^rotate(?:-c?cw)?$/.test(action)&&keyEvent&&tool==="select"&&!drag&&!carrying()&&!in3D(activePane)&&WaffleKeymap.pansToo(keyEvent,keyState(keyEvent))){

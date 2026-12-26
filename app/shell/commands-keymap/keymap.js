@@ -563,14 +563,16 @@ globalThis.WaffleKeymap = (() => {
   const CATEGORIES=["File","Edit","Place","Routing","Cursor","View","Window","Design","Tools","Project","Reports","Help","Extensions"];
   const commands=new Map();
   let commandOrder=0;
+  // What the editor runs and asks for a command: the command itself where it has a run of its own, else its action. (So a
+  // name that an extension gives its command never stands for the editor's action of that name.)
+  const target=command=>command.run?command:command.action;
   // The needs by action: every row of an action has the same.
   let needing=null;
-  const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs).map(c=>[c.action,c.needs]));
-  // "" when the command can act on this document and selection, else what to tell the user. (A command that runs itself is
-  // none of the board tools, whatever its name.)
+  const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs&&!c.run).map(c=>[c.action,c.needs]));
+  // "" when what is run (target) can act on this document and selection, else what to tell the user.
   function refusal(action,facts){
-    if(facts.kind!=="pcb"&&BOARD_TOOLS.test(action)&&!commands.get(action)?.run)return NO_BOARD;
-    const [say,test]=needs().get(action)||[];
+    if(facts.kind!=="pcb"&&!action?.run&&BOARD_TOOLS.test(action))return NO_BOARD;
+    const [say,test]=(action?.run?action.needs:needs().get(action))||[];
     return !test||test(facts)?"":phrase(typeof say==="function"?say(facts):say,{kind:facts.kind});
   }
 
@@ -1398,7 +1400,7 @@ globalThis.WaffleKeymap = (() => {
   function removeBinding(id,row){return editBinding(id,row,(list,i)=>list.splice(i,1));}
   function setWhen(id,row,when){return editBinding(id,row,(list,i,own)=>{if(own)own.when=String(when||"");});}
   // `defaultKeys`: a key, or a row {key, when, label, anyShift, lead, was, wasWhen} as in DEFAULTS, or a list of them.
-  // `run`: what it does, where the editor has no action of that name (editor.js executeKey).
+  // `run`: what it does, where that is no action of the editor (target, editor.js executeKey).
   // `keysFrom` says whose keys the command brings, where they are not Waffle's own: those of the "user" (a macro's shortcut)
   // win over a set's, as any key the user set, and those of an "extension" stay beside a set's, listed as a clash.
   // `owner` names the extension or macros it comes from: they cannot take a command that is not theirs. A key that cannot
@@ -1420,7 +1422,7 @@ globalThis.WaffleKeymap = (() => {
   }
   function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);renew(id);changed();return true;}
   // Run a resolved binding by the editor's one way in for commands (editor.js executeKey), whoever brought the command.
-  function invoke({command},run){run(command.action,command.param);}
+  function invoke({command},run){run(target(command),command.param);}
 
   // Load the shortcut recorder on first use.
   let openDialog=null;
@@ -1446,9 +1448,9 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    needs,refusal,commandProblem,
+    target,needs,refusal,commandProblem,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
-    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){for(const c of commands.values())if(c.edits&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
+    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),

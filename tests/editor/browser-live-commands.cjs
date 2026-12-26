@@ -412,7 +412,7 @@ module.exports = async function liveCommands(browser) {
     await inPage(async () => { await T.setup("pcb"); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); }); await wait(300);
     await act("move-object", 250); assert.match(await status(), /^3D Move mode/, "control: a draft takes it"); await inPage(() => T.setup("pcb"));
   });
-  // A module's, an extension's or a macro's command: the same questions as for the editor's own, from its key and by its name.
+  // A module's, an extension's or a macro's command: the same questions as for the editor's own, from its key and as a button hands it over.
   await table("a command with its own run is asked what all are asked", async () => {
     await inPage(async () => {
       await T.setup("pcb"); T.ran = [];
@@ -422,13 +422,13 @@ module.exports = async function liveCommands(browser) {
     });
     const KEYS = {look:"Alt+Shift+F6", edit:"Alt+Shift+F7", need:"Alt+Shift+F9"};
     const ran = async (name, want, why) => {
-      for (const [how, go] of [["key", () => key(KEYS[name])], ["name", () => inPage(a => { WaffleNavHost.executeKey(a); }, "test-" + name)]]) {
+      for (const [how, go] of [["key", () => key(KEYS[name])], ["button", () => inPage(a => { WaffleNavHost.executeKey(WaffleKeymap.command(a)); }, "test-" + name)]]) {
         await inPage(() => { T.ran.length = 0; WaffleNavHost.info("-"); }); await go(); await wait(30);
         assert.deepEqual(await inPage(() => T.ran), want ? [name] : [], name + " by " + how + ", " + why + ": " + await status());
       }
       return status();
     };
-    await ran("look", true, "at rest"); assert.equal(await inPage(() => WaffleNavHost.executeKey("test-look")), "look", "what it returns reaches the caller");
+    await ran("look", true, "at rest"); assert.equal(await inPage(() => WaffleNavHost.executeKey(WaffleKeymap.command("test-look"))), "look", "what it returns reaches the caller");
     assert.equal(await ran("need", false, "with nothing selected"), "Select an object first.");
     await inPage(() => WaffleNavHost.select(["r1"], "r1")); await ran("need", true, "with a part selected");
     await inPage(() => T.START.route()); await ran("look", true, "while routing"); assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route", "one that only reads leaves the route");
@@ -439,6 +439,43 @@ module.exports = async function liveCommands(browser) {
     await inPage(async () => { await T.setup("pcb", {released:true}); }); await ran("look", true, "on a released board");
     await inPage(async () => { await T.setup("schematic"); }); await ran("look", true, "on a sheet");
     await inPage(async () => { await T.setup("pcb"); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); }); await wait(300); await ran("look", true, "in the 3D view");
+  });
+  // About thirty actions of the editor are no command's name, so an extension can give its own command such a name.
+  await table("an extension's command with the name of an action leaves the editor's own alone", async () => {
+    await inPage(async () => {
+      await T.setup("pcb", {ids:["r1"]}); T.ran = [];
+      for (const id of ["nudge", "rooms-lock"]) WaffleKeymap.registerCommand({id, title:"Own " + id, needs:"net", owner:"a.b", run:() => { T.ran.push(id); }});
+    });
+    const x = () => inPage(() => WaffleNavHost.doc().items.find(i => i.id === "r1").x);
+    await key("ControlOrMeta+ArrowRight"); assert.equal(await x(), 10.5, "the key moves the part: " + await status());
+    await inPage(() => WaffleNavHost.executeKey("rooms-lock")); assert.match(await status(), /^Locked 1 room/);
+    const row = key => inPage(async key => {
+      await WaffleLazy.need("WafflePalette"); const e = WafflePalette.entries(">").find(e => e.key === key), off = e.disabled; await e.run(); return off;
+    }, key);
+    assert.equal(await row("cmd:rooms:rooms-lock"), false); assert.match(await status(), /^Unlocked 1 room/);
+    assert.deepEqual(await inPage(() => T.ran), []);
+    assert.equal(await row("cmd:rooms-lock"), true); assert.equal(await status(), "Select an object on a net first.");
+    await inPage(() => WaffleNavHost.select(["t"], "t")); assert.equal(await row("cmd:rooms-lock"), false); assert.deepEqual(await inPage(() => T.ran), ["rooms-lock"]);
+  });
+  await table("a macro ends the route in the hand only when a step of it edits", async () => {
+    await inPage(async () => {
+      await T.setup("pcb"); WafflePrefs.set("butter.macros", true); await T.until(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, "macros");
+    });
+    const STEPS = {rules:[{command:"butter.macros.check-design-rules", args:{}}], thin:[{command:"butter.macros.check-design-rules", args:{}}, {command:"butter.macros.set-track-width", args:{width:.3}}]};
+    // (The macros are the project's: each start has a fresh one.)
+    const run = async (alias, start) => {
+      await inPage(async ([start, alias, steps]) => {
+        await T.START[start](); await WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:alias, alias, steps}});
+        await T.until(() => WaffleKeymap.command("butter.macros.alias." + alias), "saved");
+      }, [start, alias, STEPS[alias]]);
+      const [was, tracks] = await inPage(() => [T.live(), WaffleNavHost.doc().items.length]);
+      await inPage(a => { WaffleNavHost.info("-"); WaffleNavHost.executeKey(WaffleKeymap.command("butter.macros.alias." + a)); }, alias);
+      const now = await inPage(() => [T.live(), WaffleNavHost.doc().items.length]);
+      await inPage(() => T.until(() => T.status() !== "-", "answered")); return [now[0] === was, now[1] - tracks];
+    };
+    assert.deepEqual(await run("rules", "route"), [true, 0], "one that only reads leaves the route");
+    assert.deepEqual(await run("rules", "object"), [true, 0], "and what is held");
+    assert.equal((await run("thin", "route"))[0], false, "one that edits ends the route first");
   });
   const TOOLS = ["drawing-dim-linear", "drawing-dim-radial", "drawing-dim-ordinate", "drawing-text", "drawing-line", "drawing-table", "drawing-view"];
   const drawing = released => inPage(async released => {

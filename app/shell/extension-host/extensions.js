@@ -177,7 +177,7 @@ globalThis.WaffleExtensions = (() => {
         fail("command " + cmd.command + " argsSchema must be a bounded plain JSON object.");
       if (cmd.examples !== undefined && (!Array.isArray(cmd.examples) || cmd.examples.length > 16 || !boundedCommandMeta(cmd.examples)))
         fail("command " + cmd.command + " examples must be a bounded JSON array of at most 16 entries.");
-      // (One installed before keeps loading; the key map then says what is wrong and has no such command.)
+      // (One installed before keeps loading, without what is wrong: registerContributions.)
       const problem = KM && KM.commandProblem(cmd);
       if (problem) fail("command " + cmd.command + ": " + problem);
     }
@@ -1481,7 +1481,8 @@ globalThis.WaffleExtensions = (() => {
   const run = (id, ...args) => execute(id, ...args).catch(() => {});
   // A press on a command's menu row, Active Bar button or status item goes the way of its key (editor.js executeKey).
   function press(id, args = []) {
-    if (registry.commands.get(id)?.keyed) nav().executeKey(id, args); else run(id, ...args);
+    const {keyed} = registry.commands.get(id) || {};
+    if (keyed) nav().executeKey(keyed, args); else run(id, ...args);
   }
 
   // Ordinary extension packages never request the notebook worker bridge.
@@ -1527,9 +1528,14 @@ globalThis.WaffleExtensions = (() => {
       if (e.id === "waffle.calculators" || registry.commands.get(cmd.command).owner !== e.id) continue;
       try {
         const keys = (c.keybindings || []).filter(k => k.command === cmd.command).map(k => ({key: k.key, when: k.when || ""}));
-        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", reach: cmd.reach, repeatable: cmd.repeatable, needs: cmd.needs, edits: cmd.edits,
+        const stated = {};
+        for (const field of ["reach", "repeatable", "needs", "edits"]) {
+          const one = {[field]: cmd[field]}, problem = KM.commandProblem(one);
+          if (problem) e.keyNotes.push("Command " + cmd.command + ": " + problem); else Object.assign(stated, one);
+        }
+        e.keymap.push(KM.registerCommand({...stated, id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "",
           run: (args = []) => run(cmd.command, ...args), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
-        registry.commands.get(cmd.command).keyed = true;
+        registry.commands.get(cmd.command).keyed = KM.command(cmd.command);
       } catch (err) { e.keyNotes.push(err.message); }
     }
     for (const item of Object.values(c.menus || {}).flat()) e.keyNotes.push(KM.whenProblem(item.when));

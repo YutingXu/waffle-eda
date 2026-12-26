@@ -753,6 +753,13 @@ const done=(async()=>{
   assert.deepEqual(prompts,["install:proj.tool"],"trusting shows the permissions");
   assert.equal(await X.execute("proj.hello"),project.name);
   A.validate(project);
+  // One from before the key map read what a command states: it keeps its command, key and menu row, without what nobody knows, and says so.
+  host.edit(()=>{project.extensions=[bundled,{manifest:{...bundled.manifest,id:"proj.old",activationEvents:["onCommand:old.go"],
+    contributes:{commands:[{command:"old.go",title:"Go",edits:true,needs:"some"}],keybindings:[{command:"old.go",key:"Ctrl+Alt+F8"}]}},files:bundled.files}];});
+  await X.trust("proj.old");
+  {const c=WaffleKeymap.command("old.go");assert.deepEqual([c?.edits,c?.owner,WaffleKeymap.refusal(c,{kind:"pcb",items:[]}),WaffleKeymap.bindingsFor("old.go").map(b=>b.key)],["","proj.old","Select an object first.",["Ctrl+Alt+F8"]]);}
+  await wait(0);assert.ok(X.logs("proj.old").some(l=>l.level==="warn"&&/^Command old\.go: edits true is unknown\. /.test(l.text)));
+  host.edit(()=>{project.extensions=[bundled];});assert.equal(WaffleKeymap.command("old.go"),null);
 
   // ======================= security regressions (attacks must fail)
   const proj=(id,files,perms=["read:project"],extra={})=>({manifest:{id,name:id,version:"1.0.0",apiVersion:1,main:"main.js",permissions:perms,...extra},files});

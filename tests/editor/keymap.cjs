@@ -554,12 +554,18 @@ KM.useStorage(memory());
 // ------------------------------------------------------------ extension commands
 let ran=0;const reg=KM.registerCommand({id:"ext.hello",title:"Say hello",defaultKeys:"Alt+H",when:"pcb",run:()=>ran++});
 assert.equal(KM.resolve("Alt+H",pcb),"ext.hello");assert.equal(KM.resolve("Alt+H",sch),null);
-// The keys hand it to the editor by its name, as any command; the editor asks what it asks of all, and then runs it (executeKey).
+// The keys hand it to the editor as itself; the editor asks what it asks of all, and then runs it (executeKey).
 const asked=[],h=WaffleEditorKeys.create((action,param)=>asked.push([action,param]),()=>{});
-h.handle(event("h",{altKey:true},"canvas"),{...pcb,documentId:"b"});assert.deepEqual([asked,ran],[[["ext.hello",undefined]],0]);
+h.handle(event("h",{altKey:true},"canvas"),{...pcb,documentId:"b"});assert.deepEqual([asked,ran],[[[KM.command("ext.hello"),undefined]],0]);
 // Its name says nothing about it: only the editor's own board tools are refused on a sheet.
-{const own=KM.registerCommand({id:"fence-report",title:"Fence report",run(){}});assert.equal(KM.refusal("fence-report",{kind:"schematic"}),"");own.dispose();
-  assert.notEqual(KM.refusal("fence-report",{kind:"schematic"}),"");}
+{const own=KM.registerCommand({id:"fence-report",title:"Fence report",run(){}});assert.equal(KM.refusal(KM.command("fence-report"),{kind:"schematic"}),"");
+  assert.notEqual(KM.refusal("fence-report",{kind:"schematic"}),"");own.dispose();}
+// It never stands for the editor's action of that name, which many commands have (nudge-left, rooms:rooms-lock): what runs, what it needs and what it edits stay apart.
+{const run=()=>{},before=["nudge","room-delete"].map(a=>[KM.edits(a),KM.refusal(a,{kind:"pcb",items:[]}),KM.needs().get(a)]);
+  const own=["nudge","room-delete"].map(id=>KM.registerCommand({id,title:id,run,needs:"part",edits:"setting",owner:"a.b"}));
+  assert.deepEqual(["nudge","room-delete"].map(a=>[KM.edits(a),KM.refusal(a,{kind:"pcb",items:[]}),KM.needs().get(a)]),before);
+  assert.equal(KM.target(KM.command("nudge-left")),"nudge");const nudge=KM.command("nudge");assert.equal(KM.target(nudge),nudge);
+  assert.deepEqual([KM.edits(nudge),KM.refusal(nudge,{kind:"pcb",items:[],parts:[]})],["setting","Select a component first."]);own.forEach(o=>o.dispose());}
 // A module's key row has all that a built-in one has.
 {const row=KM.registerCommand({id:"ext.row",title:"Long title",defaultKeys:[{key:"P F24",label:"Short",anyShift:true,lead:true},"Mod+F24"]});
   const [a,b]=KM.table().byCommand.get("ext.row");assert.deepEqual([a.label,a.anyShift,a.lead,b.label,b.anyShift,b.lead],["Short",true,true,undefined,false,false]);
