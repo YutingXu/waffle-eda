@@ -50,7 +50,7 @@ globalThis.WaffleDRCPours = (() => {
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
   // The modules that the check, or what it reads of the rules engine, takes a part of its answer from.
   const NEEDS = Object.freeze(["Waffle", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleSpatial", "WaffleBoardShape", "WaffleSignals", "WaffleNetTies", "WafflePCBPours",
-    "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WafflePCBDraw", "WaffleRules", "WaffleProjectRules"]);
+    "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WaffleLandContours", "WafflePCBDraw", "WaffleRules", "WaffleProjectRules"]);
   function loaded() {
     const absent = NEEDS.filter(name => !G[name]);
     if (absent.length) throw Error("Poured copper cannot be checked: " + absent.join(", ") + (absent.length > 1 ? " are" : " is") + " not loaded.");
@@ -524,8 +524,9 @@ globalThis.WaffleDRCPours = (() => {
   function ownClearances(K, C, polygons) {
     const out = [];
     for (const p of polygons.values()) {
-      // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (against()).
-      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.cutout || p.shelved || p.keepout || p.powerPlane) continue;
+      // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (against()), and a
+      // least clearance only raises the rule's.
+      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.clearanceMode === "minimum" || p.cutout || p.shelved || p.keepout || p.powerPlane) continue;
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
       const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {imagined: true, net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");
@@ -654,6 +655,13 @@ globalThis.WaffleDRCPours = (() => {
     }
     return {table, finder, read, looks: () => areas.looks + points.looks + listed};
   }
+  // How far a region's neighbours are searched, and the cells of the objects and of the copper's edges. asked: [rule, the
+  // most it asks]; own: the distances of the internal planes. The cells go by the rules that hold for every object: a wide
+  // rule for a few objects does not make them coarse for all.
+  function distances(K, asked, own) {
+    const most = list => Math.max(2 * CONTACT, ...own, ...list.map(([, gap]) => gap)), usual = most(asked.filter(([r]) => K.allScope(r.scope) && K.allScope(r.scope2)));
+    return {reach: most(asked), cell: Math.max(1, usual * 4), gcell: Math.max(.5, usual * 2)};
+  }
   // One check of the board's poured copper, for a batch and the online session: what it reads once, region() and
   // outside() that measure, and findings() that turns what they found into violations. A fact found is {region, rec,
   // cx, cy} (rec: what the region was measured against; cx, cy: the cell of the region's scan that holds it) with
@@ -663,8 +671,8 @@ globalThis.WaffleDRCPours = (() => {
     const edges = on.boardOutlineClearance ? K.boardEdges(doc) : null;
     // An internal plane's own clearance is part of the search distance.
     const own = [...polygons.values()].filter(p => p.powerPlane).flatMap(p => [on.clearance && p.clearance, edges && p.boardClearance]).filter(Number.isFinite);
-    const reach = Math.max(2 * CONTACT, ...on.clearance ? rules("clearance").map(K.clearanceMax) : [], ...edges ? rules("boardOutlineClearance").map(r => r.gap) : [], ...own);
-    const cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2), grown = (b, d = reach) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+    const {reach, cell, gcell} = distances(K, [...on.clearance ? rules("clearance").map(r => [r, K.clearanceMax(r)]) : [], ...edges ? rules("boardOutlineClearance").map(r => [r, r.gap]) : []], own);
+    const grown = (b, d = reach) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
     const ties = G.WaffleNetTies.drcTies(doc, defs), places = new Map(regions.map((r, k) => [r, k]));
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));

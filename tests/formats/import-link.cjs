@@ -51,4 +51,13 @@ for(const first of ["pcb","schematic"]){
   const b=imp("pcb","Main",[["R1","0603",["1","2"]]],{sourceProject:"Main"});
   assert.equal(L.reconcile(p,[s,b]).linked,0);
 }
+{
+  // Two files of a child sheet's name: the symbol opens the first, and one note names the file.
+  const {p,imp}=fixture(),top=imp("schematic","Top",[]),first=imp("schematic","Child",[]),second=imp("schematic","Old",[]);
+  second.sourceName="old/Child.SchDoc";
+  for(const id of ["s1","s2"])top.items.push({id,kind:"sheetsymbol",x:0,y:0,w:10,h:10,name:id,entries:[],file:"Child.SchDoc"});
+  const {notes}=L.reconcile(p,p.documents);
+  assert.deepEqual(top.items.map(s=>s.sheet),[first.id,first.id]);
+  assert.deepEqual(notes.filter(n=>/Child\.SchDoc/.test(n)),["Several sheets have the file name of a child sheet; its sheet symbols open the first · Child.SchDoc."]);
+}
 console.log("PASS separate imports in either order, stable links, pin/package compatibility, ambiguous hierarchy, explicit counterpart preservation and safe placeholder cleanup");

@@ -96,8 +96,8 @@ function makeScopedBoard() {
   // Overlapping pours: Top GND & SIG (depends on earlier), Bottom GND & SIG
   doc.items = [
     Object.assign(PP.make(rect(2, 2, 78, 58), {layer: "Top", net: "GND", pourIndex: 0, clearance: null, removeDeadCopper: true}), {id: "poly-top-gnd"}),
-    Object.assign(PP.make(rect(10, 8, 52, 42), {layer: "Top", net: "SIG", pourIndex: 1, clearance: null, removeDeadCopper: false}), {id: "poly-top-sig"}),
-    Object.assign(PP.make(rect(4, 4, 76, 56), {layer: "Bottom", net: "GND", pourIndex: 2, clearance: null, removeDeadCopper: false}), {id: "poly-bot-gnd"}),
+    Object.assign(PP.make(rect(10, 8, 52, 42), {layer: "Top", net: "SIG", pourIndex: 1, clearance: .3, clearanceMode: "minimum", removeDeadCopper: false}), {id: "poly-top-sig"}),
+    Object.assign(PP.make(rect(4, 4, 76, 56), {layer: "Bottom", net: "GND", pourIndex: 2, clearance: .1, clearanceMode: "minimum", removeDeadCopper: false}), {id: "poly-bot-gnd"}),
     Object.assign(PP.make(rect(28, 22, 70, 52), {layer: "Bottom", net: "PWR_A", pourIndex: 3, clearance: null, removeDeadCopper: false}), {id: "poly-bot-pwr"}),
     // Anchor for `near` distance rule + parts for InComponentClass & SeriesPins signals
     {id: "anchor-u1", kind: "part", def: thDef.id, layer: "Top", x: 20, y: 20, angle: 0, ref: "U1", pinNets: {1: "GND", 2: "SIG"}},
@@ -142,6 +142,8 @@ function makeScopedBoard() {
     const anchoredNear = () => DQ.bind("object near U1 within 3.2 mm", DQ.context(project, doc)).record;
     const paramThin = () => DQ.bind("track where width < project.MinTrace", DQ.context(project, doc)).record;
     book.list.push(
+      // Below the wider ones after it, and so below the least clearances of the two minimum pours too (rules.js replaces).
+      {...base, id: "r-low", name: "Low", priority: 1, gap: 0.08, scope: Q.selector("net", "BG1"), scope2: all},
       {...base, id: "r-net", name: "Special Net", priority: 2, gap: 0.65, scope: Q.selector("net", "SPECIAL_NET"), scope2: all},
       {...base, id: "r-netclass", name: "HV Class", priority: 3, gap: 0.85, scope: Q.selector("netclass", "HighVolt"), scope2: all},
       {...base, id: "r-compclass", name: "Power Comp Class", priority: 4, gap: 0.75, scope: Q.selector("componentclass", "PowerParts"), scope2: all},

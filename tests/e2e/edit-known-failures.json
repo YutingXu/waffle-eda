@@ -3,7 +3,7 @@
  "failures": [
   {
    "project": "demo-kicad",
-   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds. The KiCad save now writes demo.kicad_pcb's chamfered rectangle, trapezoid and custom pad as the records they were read from (chamfered_rect with its ratio and corners, trapezoid with rect_delta, custom with its 0.5 mm rect anchor), and the saved file equals the original (untouched.pads passes). Waffle's model holds each of the three as its exact outline (shape custom, w and h the outline's extent), so the saved file against the model reports them as three missing and three extra pads. It passes once the oracle compares those shapes by outline, or the model gains them as native shapes",
+   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds. The KiCad save now writes demo.kicad_pcb's chamfered rectangle, trapezoid and custom pad as the records they were read from (a chamfered roundrect with its ratio and corners, trapezoid with rect_delta, custom with its 0.5 mm rect anchor), and the saved file equals the original (untouched.pads passes). Waffle's model holds each of the three as its exact outline (shape custom, w and h the outline's extent), so the saved file against the model reports them as three missing and three extra pads. It passes once the oracle compares those shapes by outline, or the model gains them as native shapes",
    "checks": [
     "clean.kicad.pads",
     "slide.kicad.pads",
@@ -49,7 +49,7 @@
   },
   {
    "project": "census-kicad-edit",
-   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds (same limit as demo-kicad). census.kicad_pcb's U1.2 chamfered_rect, U1.3 trapezoid and U1.5 custom pad are exported with their exact shapes and pass untouched.pads; the oracle compares Waffle's custom-extent model against the saved KiCad pad records and reports three missing and three extra pads",
+   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds (same limit as demo-kicad). census.kicad_pcb's U1.2 chamfered roundrect, U1.3 trapezoid and U1.5 custom pad are exported with their exact shapes and pass untouched.pads; the oracle compares Waffle's custom-extent model against the saved KiCad pad records and reports three missing and three extra pads",
    "checks": [
     "clean.kicad.pads",
     "slide.kicad.pads",

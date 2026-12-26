@@ -161,7 +161,7 @@ globalThis.WafflePCBPours=(()=>{
   // only when rules or smart connections read it. Sorted object keys keep a
   // saved/reopened Git-friendly project identical to its in-memory version.
   const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","footprintName","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
-  const zoneFields=["outline","priority","pourIndex","clearance","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
+  const zoneFields=["outline","priority","pourIndex","clearance","clearanceMode","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
   // signatureSteps yields every `chunk` items (live pours hash in idle slices); signature drains it.
   // memo (a board mirror whose edits replace item objects, never change them): an object the caller
   // keeps between calls. It holds each item's and each footprint's text, so an edit builds the text
@@ -386,6 +386,19 @@ globalThis.WafflePCBPours=(()=>{
       drawing.sourceHatchSignature=stamp;
       delete doc.sourcePourSignature;
     }
+  }
+  // work changes names and rules that a signature reads, but no copper: the boards whose signature held before it are
+  // signed again after it, once for a work within another. A board just read from KiCad holds and has no signature
+  // yet: its stamp is all zeros (import-kicad.js).
+  let resigning=false;
+  function keepSigned(boards,library,work,project){
+    if(resigning)return work();
+    const defs=()=>new Map(library.map(d=>[d.id,d])),now=defs(),held=boards.filter(d=>d.kind==="pcb"&&(/^0+$/.test(d.sourcePourSignature)||matchesSignature(d,now,project)));
+    resigning=true;
+    let result;
+    try{result=work();}finally{resigning=false;}
+    if(held.length){const after=defs();for(const d of held)storeSignature(d,after,project);}
+    return result;
   }
   // ---- runs
   // A region's stored bytes are its rings in canonical order (the outer ring, then the holes sorted by
@@ -1439,7 +1452,7 @@ globalThis.WafflePCBPours=(()=>{
   // Where a pour comes in the order they are filled, and every pour of a board in it, shelved ones too.
   const pourIndexOf=p=>Number.isFinite(+p.pourIndex)?+p.pourIndex:Number.isFinite(+p.priority)?+p.priority:0;
   const pourOrder=doc=>(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
-  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,pourIndexOf,pourOrder,
+  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,pourIndexOf,pourOrder,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

@@ -414,7 +414,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         bus: new Set(["points", "width", "schPaint"]),
         graphic: new Set(["points", "width", "arc", "closed", "fill", "strokeOutline", "regionShape", "teardrop", "teardropTrack", "teardropAnchor",
           "teardropStyle", "sourcePour", "fillRect", "r", "style", "schPaint"]),
-        polygon: new Set(["points", "width", "outline", "name", "clearance", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
+        polygon: new Set(["points", "width", "outline", "name", "clearance", "clearanceMode", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
           "reliefConductorWidth", "reliefEntries", "reliefAirGap", "reliefAngle", "minPrimLength", "arcApproximation", "islandAreaThreshold",
           "boardClearance", "pourIndex", "priority", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "neckWidth",
           "connectOverrides", "sourcePourOver", "powerPlane", "regionShape", "closed", "poured", "regions", "islands", "pourSignature"]),
@@ -710,8 +710,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (p.documents.some(d => String(d.name || "").toLowerCase() === key)) fail("A document is already named " + name + ".");
       const setup = a.size != null || a.orientation != null;
       if (setup && a.kind !== "schematic") fail((a.size != null ? "size" : "orientation") + " sets up a schematic sheet; kind is \"" + a.kind + "\", so leave it out or use kind \"schematic\".");
-      const d = A().sheet ? A().sheet(a.kind, name) : null;
-      if (!d) fail("This build cannot create documents.");
+      const d = a.kind === "schematic" ? A().projectSheet(p, name) : A().sheet(a.kind, name);
       const sheet = setup ? appearance().setSheetSetup(d, a) : null;
       p.documents.push(d);
       return {document_id: d.id, kind: d.kind, name: d.name, ...(sheet ? {sheet} : {})};
