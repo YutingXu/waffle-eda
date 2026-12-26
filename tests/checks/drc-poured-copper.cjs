@@ -162,6 +162,12 @@ test("a keep-out finds the poured copper of its layers, a pour's and an imported
   assert.equal(poured(b).length, 1, "a keep-out for vias alone");
 });
 
+test("a pour's own clearance below the rule is a finding, a least clearance (a KiCad zone's) is not: it only raises the rule's", () => {
+  const b = mode => fill(board([pour("p", "GND", [2, 2, 18, 12], {clearance: .1, ...mode}), track("t", "B", [[4, 6], [10, 6]])]));
+  assert.deepEqual(poured(b()).map(v => v.what), ["Polygon clearance", "Pour clearance"]);
+  assert.deepEqual(poured(b({clearanceMode: "minimum"})), []);
+});
+
 test("a waiver holds after a repour, on a pour and on copper with none, and covers no other copper", () => {
   const b = fill(board([pour("p", "GND", [2, 2, 18, 12], {clearance: .1}), track("t", "B", [[4, 6], [10, 6]])], [region("A", [25, 5, 30, 8]), region("A", [25, 10, 30, 13])]));
   b.d.pcbDrawing.pours = [...b.d.pcbDrawing.pours, ...[[25, 5, 30, 8], [25, 10, 30, 13]].map(box => region("A", box))].filter((r, k, list) => r.polygon || list.findIndex(x => String(x.bounds) === String(r.bounds)) === k);
