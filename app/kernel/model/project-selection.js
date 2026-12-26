@@ -3,6 +3,7 @@
 // its direct placements, using already opened sources. Paths contain local
 // placement IDs, never project names, board IDs or array positions. Working
 // designs are borrowed for this read. Use snapshots to compare across edits.
+// A placement may name the one board of its project it installs, by document ID.
 if (!globalThis.WaffleRevisionStore && typeof require === "function") require("./revision-store.js");
 globalThis.WaffleProjectSelection = (() => {
   const R = globalThis.WaffleRevisionStore;
@@ -12,7 +13,7 @@ globalThis.WaffleProjectSelection = (() => {
     const pending = [{link: root, path: []}];
     // A frozen design is decoded once even when several placements use it
     // with different variants. Views share the design and its documents.
-    function select({project: owner, revision, variant}, path) {
+    function select({project: owner, revision, variant, board}, path) {
       if (!Array.isArray(owner?.documents)) throw Error("Missing project at " + path.join("/") + ".");
       if (ancestors.has(owner.id || owner)) throw Error("Project cycle at " + path.join("/") + ".");
       if (owner.variantApplied !== undefined) throw Error("Select a variant from the original project.");
@@ -45,7 +46,9 @@ globalThis.WaffleProjectSelection = (() => {
         }
         views.set(id, project);
       }
-      return {path, owner, source, project, revision: entry, variant: chosen};
+      if (board != null && !source.documents.some(d => d.kind === "pcb" && d.id === board))
+        throw Error("There is no board " + board + " in " + owner.name + " at " + path.join("/") + ".");
+      return {path, owner, source, project, revision: entry, variant: chosen, board: board ?? null};
     }
 
     while (pending.length) {

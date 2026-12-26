@@ -20,8 +20,8 @@ globalThis.WaffleRevisions = (() => {
     const lines = new Map(), reports = new Map(), notFitted = [], excluded = [];
     // Keep just the grouped refs, so repeated positions reuse collection and
     // grouping without retaining the BOM's applied model or its query indexes.
-    function prepare(project) {
-      const {parts, dnp} = B.collect(project);
+    function prepare(project, board) {
+      const {parts, dnp} = B.collect(project, board === null ? {} : {board});
       const rows = parts.map(e => {
         const comment = clean(e.comment), footprint = clean(e.footprint), mpn = clean(e.mpn);
         const manufacturer = clean(e.manufacturer), key = JSON.stringify([comment, footprint, mpn, manufacturer]);
@@ -35,10 +35,12 @@ globalThis.WaffleRevisions = (() => {
       });
       return {rows, omitted: dnp.map(e => e.ref)};
     }
-    for (const {project, path, variant: chosen} of selected) {
+    for (const {project, path, variant: chosen, board} of selected) {
       if (chosen && !G.WaffleVariants) fail("Assembly variants need variants.js.");
-      if (!reports.has(project)) reports.set(project, prepare(project));
-      const {rows, omitted} = reports.get(project);
+      let boards = reports.get(project);
+      if (!boards) reports.set(project, boards = new Map());
+      if (!boards.has(board)) boards.set(board, prepare(project, board));
+      const {rows, omitted} = boards.get(board);
       for (const {line, ref} of rows) {
         line.designators.push(ref);
         if (children) line.occurrences.push({path, ref});
