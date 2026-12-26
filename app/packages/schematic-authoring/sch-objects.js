@@ -221,12 +221,14 @@ globalThis.WaffleSchObjects = (() => {
     return {w, h, points:chevronPoints(w, t, left, right), textX:globalLabel ? (w + (Number(left) - Number(right)) * t) / 2 : w / 2};
   }
   const textWidth = (text, size = SIZE) => String(text || "").length * size * .62;
+  // A rule's figures are drawn in the project's unit, close to it ("0.2mm", "8mil").
+  const page = () => globalThis.WaffleNavHost, shownUnit = () => A.units.normal(page()?.units?.()), short = mm => A.units.value(mm, shownUnit()) + shownUnit();
   const RULE_TAGS = {
-    width: r => "Width" + ((r.preferred ?? r.min) != null ? " " + (r.preferred ?? r.min) + "mm" : ""),
-    clearance: r => "Clr" + (r.gap != null ? " " + r.gap + "mm" : ""),
-    diffPairsRouting: r => { const w = r.widthPreferred ?? r.widthMin, g = r.gapPreferred ?? r.gapMin; return "Diff" + (w != null ? " " + w + (g != null ? "/" + g : "") + "mm" : ""); },
-    length: r => "Len" + (r.max != null ? " ≤" + r.max + "mm" : ""),
-    matchedLengths: r => "Match ±" + (r.tolerance ?? 0.254) + "mm"
+    width: r => "Width" + ((r.preferred ?? r.min) != null ? " " + short(r.preferred ?? r.min) : ""),
+    clearance: r => "Clr" + (r.gap != null ? " " + short(r.gap) : ""),
+    diffPairsRouting: r => { const w = r.widthPreferred ?? r.widthMin, g = r.gapPreferred ?? r.gapMin; return "Diff" + (w == null ? "" : " " + (g == null ? short(w) : A.units.value(w, shownUnit()) + "/" + short(g))); },
+    length: r => "Len" + (r.max != null ? " ≤" + short(r.max) : ""),
+    matchedLengths: r => "Match ±" + short(r.tolerance ?? 0.254)
   };
   function directiveText(i) {
     if (typeof i.text === "string" && i.text.trim()) return i.text.trim();
@@ -764,7 +766,7 @@ globalThis.WaffleSchObjects = (() => {
   // A sheet that keeps its painted layer (a dense sheet, a slow paint) still shows the fallback drawn
   // before the module arrived: the open sheets are painted afresh, not from that layer.
   function repaintSheets() {
-    const host = globalThis.WaffleNavHost;
+    const host = page();
     let open = false;
     for (const {docId} of host?.panes?.() || []) {
       if (host.docById(docId)?.kind === "schematic") { host.invalidateDocument(docId,true); open = true; }

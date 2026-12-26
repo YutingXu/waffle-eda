@@ -124,7 +124,7 @@ globalThis.WaffleMathEditor = (() => {
       const keyboard = el("div", "math-symbols");
       keyboard.setAttribute("role", "group");
       keyboard.setAttribute("aria-label", "Math symbols");
-      const sizeBox = K.field({type: "number", value: size, unit: "mm", label: "Size"}),
+      const U = globalThis.Waffle.units, unit = U.normal(host.units?.()), sizeBox = K.field({type: "number", value: U.value(size, unit), unit, label: "Size"}),
         sizeInput = sizeBox.querySelector("input");
       sizeInput.min = "0";
       sizeInput.step = "any";
@@ -292,7 +292,7 @@ globalThis.WaffleMathEditor = (() => {
           return;
         }
         const tex = source.value,
-          em = Number(sizeInput.value),
+          em = U.toMm(Number(sizeInput.value), unit),
           l = M.layout(tex, { display: true });
         const dims = M.noteDimensions(l, em);
         let item;

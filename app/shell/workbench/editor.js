@@ -2990,7 +2990,7 @@
     try{
       const board=doc();
       const options={
-        revision,project,enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,
+        revision,project,unit:unit(),enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,
         mode:routePrefs.mode,corner:routePrefs.corner,shift:!!d.shift,
         onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=d.preview=p;if(p.statusText)info(p.statusText);drawPointer();navEmit("move-preview",d);}}
       };
