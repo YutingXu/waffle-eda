@@ -665,6 +665,22 @@ globalThis.WaffleAltiumExport = (() => {
     for (const l of copper) { if (l.planeNet) netSet.add(l.planeNet); if (l.net) netSet.add(l.net); }
     const netNames = [...netSet].sort(), netId = new Map(netNames.map((s, k) => [s, k]));
     const netField = net => net && netId.has(net) ? [["NET", netId.get(net)]] : [];
+    // Each net's name in the file. The format cannot hold a line break or a "|", nor a space at an end: two names that
+    // differ only there get a number, so that they stay two nets. Names that need no change keep theirs.
+    const netText = new Map(), plain = name => text(name).trim(), taken = new Set(netNames.filter(name => plain(name) === name)), renamedNets = [];
+    for (const name of netNames) {
+      const base = plain(name);
+      let own = base;
+      if (base !== name) {
+        for (let n = 2; !own || taken.has(own); n++) own = base + "_" + n;
+        taken.add(own);
+        renamedNets.push('"' + name.replace(/\s/g, " ") + '" as "' + own + '"');
+      }
+      netText.set(name, own);
+    }
+    if (renamedNets.length) report("Net names a text board cannot hold are written changed: " + renamedNets.slice(0, 8).join(", ") +
+      (renamedNets.length > 8 ? " and " + (renamedNets.length - 8) + " more" : "") + ". Check the design rules that name them.");
+    const netLabel = name => netText.get(name) ?? text(name);
     // Board: outline and layer stack.
     const board = [["RECORD", "Board"], ["KIND", "Protel_Advanced_PCB"], ["VERSION", "5.00"], ["FILENAME", text(fileName(doc.name, ".PcbDoc"))],
       ...XY("ORIGINX", "ORIGINY", doc.origin || [0, 0])];
@@ -781,7 +797,7 @@ globalThis.WaffleAltiumExport = (() => {
         const list = planePolys.get(key) || [];
         const planeNet = layer?.planeNet || layer?.net || (list.length === 1 && list[0].net) || "";
         if (planeNet) planeNetByKey.set(key, planeNet);
-        board.push(["PLANE" + planeNum + "NETNAME", text(planeNet || "(No Net)")]);
+        board.push(["PLANE" + planeNum + "NETNAME", planeNet ? netLabel(planeNet) : "(No Net)"]);
       }
       if (next) {
         const list = stack?.layers || [], a = list.indexOf(layer), b = list.findIndex(l => l.key === chain[k + 1]);
@@ -863,7 +879,7 @@ globalThis.WaffleAltiumExport = (() => {
     for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.[AR.pcbLayerFromAltium(56 + k)]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
     push(board);
     const boardLine = lines.length - 1;
-    netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", text(name)]]); counts.nets++; });
+    netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", netText.get(name)]]); counts.nets++; });
     // Primitives. owner: component ID or null.
     const ownerField = owner => owner == null ? [] : [["COMPONENT", owner]];
     const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && copperLayerOf(i.layer));
@@ -892,7 +908,7 @@ globalThis.WaffleAltiumExport = (() => {
       for (const pair of contourFields(edges)) settings.push(pair);
       if (zone.sourcePourOver?.sameNet === zone.pourOverSameNet && [0,1,2].includes(zone.sourcePourOver?.style))
         settings.push(["POUROVERSTYLE",zone.sourcePourOver.style]);
-      settings.push(["SHELVED",TRUE(!!zone.shelved)],["RESTORELAYER","UNKNOWN"],["RESTORENET",zone.net || ""],
+      settings.push(["SHELVED",TRUE(!!zone.shelved)],["RESTORELAYER","UNKNOWN"],["RESTORENET",netLabel(zone.net || "")],
         ["ARCRESOLUTION",mil(zone.arcApproximation ?? .0127)], ["REMOVEISLANDSBYAREA",TRUE(zone.islandAreaThreshold > 0)],
         ["AREATHRESHOLD",zone.islandAreaThreshold > 0 ? zone.islandAreaThreshold / AR.TICK_SQ : 0],
         ["REMOVENECKS",TRUE(zone.neckWidth > 0)],["NECKWIDTHTHRESHOLD",mil(zone.neckWidth || 0)],
@@ -1304,10 +1320,12 @@ globalThis.WaffleAltiumExport = (() => {
         const hidden=i.hiddenBoardLabels||[];
         const nameOn=i.showRef ?? (!!i.designator || (linked?linked.some(a=>a.field==="ref"):true));
         const commentOn=i.showValue ?? (linked?linked.some(a=>a.field==="value"):false);
-        push([["RECORD", "Component"], ["ID", id], ["LAYER", side === "Bottom" ? "BOTTOM" : "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", text(fp.name || def.name || "Footprint")], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined],
+        push([["RECORD", "Component"], ["ID", id], ["LAYER", layerOf(i.layer) || "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", text(fp.name || def.name || "Footprint")], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined],
           ["SOURCEDESIGNATOR", text(i.ref || "")], ["SOURCECOMMENT", text(i.value || "")], ["SOURCEUNIQUEID", heldPath(i) || "\\" + linkId(i.link || i.id)], ["SOURCEFOOTPRINTLIBRARY", "Atrium.PcbLib"],
           ["NAMEON", TRUE(nameOn)], ["COMMENTON", TRUE(commentOn)], ["LOCKED", TRUE(!!i.locked)], ["UNIONINDEX", unionIndex.get(i.unionId)]]);
         counts.components++;
+        for (const [name, value] of Object.entries({...def?.parameters, ...i.parameters}))
+          if (name && value != null && typeof value !== "object") push([["RECORD", "ParamItem"], ["PRIMITIVEINDEX", "Component#" + id], ["NAME", text(name)], ["VALUE", text(value)], ["ISIMPORTED", "TRUE"]]);
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
         const partBodies = i.bodies3d?.length ? i.bodies3d : fp.bodies3d;
         if (partBodies?.length) {
@@ -1514,8 +1532,8 @@ globalThis.WaffleAltiumExport = (() => {
       if (set) {
         const pairs = R.diffPairs(doc, {project}), pairClasses = {};
         for (const p of pairs) for (const c of p.classes || []) (pairClasses[c] ||= []).push(p.name);
-        for (const [name, nets] of Object.entries(R.netClasses(doc, {project}))) if (!/^all nets$/i.test(name)) cls(0, name, nets);
-        for (const p of pairs) { push([["RECORD", "DifferentialPair"], ["NAME", text(p.name)], ["POSITIVENETNAME", text(p.positive)], ["NEGATIVENETNAME", text(p.negative)],
+        for (const [name, nets] of Object.entries(R.netClasses(doc, {project}))) if (!/^all nets$/i.test(name)) cls(0, name, nets.map(netLabel));
+        for (const p of pairs) { push([["RECORD", "DifferentialPair"], ["NAME", text(p.name)], ["POSITIVENETNAME", netLabel(p.positive)], ["NEGATIVENETNAME", netLabel(p.negative)],
           ["UNIQUEID", src["pair:" + p.name] || uniqueId(doc.id + "/pair/" + p.name)]]); counts.pairs = (counts.pairs || 0) + 1; }
         for (const [name, list] of Object.entries(pairClasses)) cls(6, name, list);
         const S = globalThis.WaffleSignals, M = S ? S.model(project, doc) : null;
