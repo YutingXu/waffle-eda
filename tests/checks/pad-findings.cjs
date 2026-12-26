@@ -4,7 +4,7 @@
 // Run: node tests/checks/pad-findings.cjs
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "design-query-record", "project-rules", "stackup", "pcb-appearance", "rules", "viastack", "creepage", "same-net-clearance", "z-clearance", "more-rules", "dfm", "drc-findings", "checks", "waivers", "board-edit", "pcb-text"]) require(appFile(m + ".js"));
+for (const m of ["model", "design-query-record", "project-rules", "stackup", "pcb-appearance", "rules", "viastack", "creepage", "same-net-clearance", "z-clearance", "more-rules", "dfm", "drc-findings", "dfm-findings", "checks", "waivers", "board-edit", "pcb-text"]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const A = Waffle, R = WaffleRules, W = WaffleWaivers, F = WaffleFindings;
 const pad = (number, x, y, more) => ({kind: "pad", number, layer: "Top", x, y, w: .5, h: .5, shape: "rect", ...more});
@@ -29,7 +29,7 @@ function drc(p) {
   return R.drc(board(p), defs(p), R.stored(board(p), p), {project: p, limit: 1e5, checkMode: "all"}).violations;
 }
 const rows = p => drc(p).map(v => WaffleDRCFindings.fromDRC(v, board(p)));
-const dfmRows = p => WaffleDFM.run(board(p), defs(p), {minHole: .8, holeToHolePad: 1.2, viaToTrack: .5, pthToTrack: .5, maskWeb: .6, silkToPad: .2, preset: "fab"}, {project: p}).issues.map(i => WaffleChecks.fromDFM(i, board(p), "fab"));
+const dfmRows = p => WaffleDFM.run(board(p), defs(p), {minHole: .8, holeToHolePad: 1.2, viaToTrack: .5, pthToTrack: .5, maskWeb: .6, silkToPad: .2, preset: "fab"}, {project: p}).issues.map(i => WaffleDFMFindings.fromDFM(i, board(p), "fab"));
 const keysOf = list => list.map(v => v.key).sort();
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -79,7 +79,7 @@ function small(pads, {shapes = [], list = [], limits, y = -.5, dx = 0, turn = 0,
   track.points = [[-1, y], [8, y]].map(q => A.world(q, U));
   b.rules = p.rules = {format: "atrium-rules", version: 3, units: "mm", list};
   const find = () => [...R.drc(b, defs(p), R.stored(b, p), {project: p, limit: 1e5, checkMode: "all"}).violations.map(v => WaffleDRCFindings.fromDRC(v, b)),
-    ...limits ? WaffleDFM.run(b, defs(p), {preset: "fab", ...limits}, {project: p}).issues.map(i => WaffleChecks.fromDFM(i, b, "fab")) : []];
+    ...limits ? WaffleDFM.run(b, defs(p), {preset: "fab", ...limits}, {project: p}).issues.map(i => WaffleDFMFindings.fromDFM(i, b, "fab")) : []];
   return {p, b, find, of: check => find().filter(v => v.check === check)};
 }
 test("a part taken to the other side keeps its waiver", () => {

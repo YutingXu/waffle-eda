@@ -29,7 +29,7 @@ globalThis.WaffleNavHost = {project: () => project, doc: () => shown, panes: () 
   on(name, fn, o) { if (name === "document") doc.push(fn); if (name === "change") (o?.frame ? framed : now).push(fn); },
   stageEdit(phase, key, fn) { const job = {key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
 globalThis.WaffleDesignWorker = {run: () => { asked++; return new Promise(resolve => { answer = resolve; }); }};
-for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
 const U = WaffleUndoStore;
 U.reset(); U.touch(project); U.sync(project);
 globalThis.document = page; // (the modules above read none)

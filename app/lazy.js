@@ -152,7 +152,7 @@ globalThis.WaffleLazy = (() => {
     WaffleBase64: {scripts:["shared/encoding-crypto/base64.js"]},
     WaffleSHA256: {scripts:["shared/encoding-crypto/sha256.js"]},
     WaffleSourceFile: {scripts:["kernel/format2/source-file.js"],deps:["WaffleSHA256"]},
-    WaffleImport: {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/parsers/altium-records.js", "shared/parsers/altium-ids.js", "packages/import-export-altium/sch-import.js", "shared/parsers/sexpr.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js", "shared/parsers/altium-typefaces.js", "packages/import-export-altium/pcb-import.js", "packages/import-export-altium/sch-patch.js", "packages/import-export-altium/pcb-patch.js",
+    WaffleImport: {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/parsers/altium-records.js", "shared/parsers/altium-ids.js", "packages/import-export-altium/sch-import.js", "shared/parsers/sexpr.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js", "shared/parsers/altium-typefaces.js", "packages/import-export-altium/pcb-import.js", "packages/import-export-altium/net-case.js", "packages/import-export-altium/sch-patch.js", "packages/import-export-altium/pcb-patch.js",
       "packages/translator-worker/source-copy.js", "packages/import-export-altium/library-import-altium.js"], deps: ["WaffleAltiumStackup", "WaffleFormat2Units", "WaffleTranslatorClient", "WaffleImportLink", "WaffleAltiumRules", "WaffleBoardShapeSources", "WaffleSourceFile", "WafflePCBPours", "WaffleLibraryPairing"]},
     WaffleImportFormats: {scripts: ["shared/parsers/sexpr.js", "shared/parsers/kicad-records.js", "packages/import-export-kicad/import-kicad.js", "packages/import-export-eagle-easyeda/import-eagle.js", "packages/import-export-eagle-easyeda/import-easyeda-log.js", "packages/import-export-eagle-easyeda/import-easyeda.js", "packages/import-export-kicad/library-import-kicad.js"], deps:["WaffleBase64", "WaffleFlexTransfer", "WaffleSchCurves", "WaffleBoardShapeSources", "WafflePolygonPour", "WafflePCBPours", "WaffleLibraryPairing", "WaffleComponentFamilies", "WaffleDesignQueryRecord", "WaffleLandContours"]},
     // Folder libraries and library import (Library panel).
@@ -198,6 +198,8 @@ globalThis.WaffleLazy = (() => {
     WaffleWaivers: {scripts: ["kernel/findings/waivers.js"], deps: ["WaffleFindings"]},
     WaffleDRCFindings: {scripts: ["packages/drc/drc-findings.js"], deps: ["WaffleFindings"]},
     WaffleERCFindings: {scripts: ["packages/erc/erc-findings.js"], deps: ["WaffleFindings"]},
+    WaffleDFMFindings: {scripts: ["packages/dfm-dfa/dfm-findings.js"], deps: ["WaffleFindings"]},
+    WaffleInsightsFindings: {scripts: ["packages/insights/insights-findings.js"], deps: ["WaffleFindings"]},
     WaffleDRCWaivers: {scripts: ["packages/drc/drc-waivers.js"], css: ["packages/drc/drc-markers.css"], deps: ["WaffleWaivers", "WaffleDRCFindings"]},
     WaffleDRCInspector: {scripts: ["packages/drc/drc-inspector.js"], css: ["packages/drc/drc-inspector.css"], deps: ["WaffleDRCMarkers", "WaffleDRCFixesUI"]},
     // Imported board rules (import-rules.js): after an import, "Use the board's rules?" in Messages.
@@ -358,7 +360,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSTEP: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/step-export.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBase64", "WaffleRigidFlex", "WaffleVariants", "WaffleBoardShapeAuthoring", "WaffleGeometryMaterial", "WaffleSTEPImport"]},
     // STEP component models for the 3D view (step-import.js: bounded reader and tessellator, run in a
     // worker) and 3D component clearance (collision-3d.js: the componentClearance rule, 3D view collisions).
-    WaffleSTEPImport: {scripts: ["packages/mcad-dxf/step-import.js"], deps: ["WaffleWorkerPool"]},
+    WaffleSTEPImport: {scripts: ["packages/mcad-dxf/step-triangulation.js", "packages/mcad-dxf/step-import.js"], deps: ["WaffleWorkerPool"]},
     WaffleCollision3D: {scripts: ["packages/view3d/collision-3d.js"], deps: ["WaffleSTEP", "WaffleFlexFold", "WaffleSTEPImport"]},
     WaffleMaskOpenings: {scripts: ["kernel/geometry/mask-openings.js"], deps: ["WaffleRules", "WaffleViaStack"]},
     WafflePickAndPlace: {scripts: ["packages/fab-outputs/pick-and-place.js"]},
@@ -367,7 +369,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLogo: {scripts: ["packages/editor-tools/logo-creator.js"], deps: ["WaffleVectorize", "WaffleBoardMarks"]},
     WaffleBoardMarks: {scripts: ["packages/editor-tools/board-marks.js"]},
     WaffleMessages: {scripts: ["shell/problems-diagnostics/messages.js"], css: ["packages/erc/erc.css"], deps: ["WaffleSpatialMotion", "WaffleFindings"]},
-    WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "packages/erc/erc-live.js", "packages/schematic-authoring/sch-markers.js", "packages/eco-netlist/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover", "WaffleDRCFindings", "WaffleERCFindings"]},
+    WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "packages/erc/erc-live.js", "packages/dfm-dfa/dfm-live.js", "packages/schematic-authoring/sch-markers.js", "packages/eco-netlist/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover", "WaffleDRCFindings", "WaffleERCFindings", "WaffleDFMFindings", "WaffleInsightsFindings"]},
     WaffleERC: {scripts: ["packages/erc/erc.js"], deps: ["WaffleMessages", "WaffleMultichannel"]},
     WaffleERCUI: {scripts: ["packages/erc/erc-ui.js"], deps: ["WaffleERC", "WaffleMessages"]},
     WaffleNoteFields: {scripts: ["kernel/records/note-fields.js"]},
@@ -418,7 +420,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLibraryPanelUI: "WaffleLibrary", WaffleFootprintWizard: "WaffleLibrary", WaffleFootprintWizardUI: "WaffleLibrary", WaffleFootprintEditor: "WaffleLibrary", WaffleSymbolEditor: "WaffleLibrary"};
   // The global each file defines; a file whose global already exists is never injected.
   const DEFINES = {"shared/encoding-crypto/vendor/cfb.min.js": "CFB", "packages/import-export-altium/sch-import.js": "WaffleSCH", "packages/import-export-altium/pcb-import.js": "WafflePCB", "shared/encoding-crypto/sha256.js": "WaffleSHA256", "kernel/format2/source-file.js": "WaffleSourceFile",
-    "packages/import-export-altium/sch-patch.js": "WaffleSchPatch", "packages/import-export-altium/pcb-patch.js": "WafflePCBPatch", "packages/translator-worker/source-copy.js": "WaffleSourceCopy", "worker-source.js": "WaffleImportWorkerSource",
+    "packages/import-export-altium/net-case.js": "WaffleAltiumNetCase", "packages/import-export-altium/sch-patch.js": "WaffleSchPatch", "packages/import-export-altium/pcb-patch.js": "WafflePCBPatch", "packages/translator-worker/source-copy.js": "WaffleSourceCopy", "worker-source.js": "WaffleImportWorkerSource",
     "packages/mcad-dxf/step-export.js": "WaffleSTEP", "packages/import-export-altium/altium-library-export.js": "WaffleAltiumLibraryExport", "packages/import-export-altium/altium-export.js": "WaffleAltiumExport", "shared/encoding-crypto/vendor/zipjs-deflate.js": "WaffleZipDeflate", "shared/parsers/sexpr.js": "WaffleImportFormats", "packages/import-export-kicad/import-kicad.js": "WaffleKiCadImport", "packages/import-export-eagle-easyeda/import-eagle.js": "WaffleEagleImport", "packages/import-export-eagle-easyeda/import-easyeda-log.js": "WaffleEasyEDALog", "packages/import-export-eagle-easyeda/import-easyeda.js": "WaffleEasyEDAImport", "packages/import-export-kicad/library-import-kicad.js": "WaffleLibraryImportKiCad", "packages/library/library-sources.js": "WaffleLibrarySources",
     "packages/translator-worker/import-worker-client.js": "WaffleImport", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-autorouter/autorouter.js": "WaffleAutorouter",
     "packages/pcb-autorouter/fanout.js": "WaffleFanout", "packages/ai-assistant/ai.js": "WaffleAI", "packages/import-export-kicad/kicad-footprint.js": "WaffleKiCadFootprint", "packages/import-export-kicad/kicad-export.js": "WaffleKiCad",
@@ -429,7 +431,7 @@ globalThis.WaffleLazy = (() => {
     "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "shell/extension-host/extension-palette.js": "WaffleExtensionPalette", "shell/extension-host/extensions.js": "WaffleExtensions", "shell/commands-keymap/scripting.js": "WaffleScripting",
     "packages/library/library-panel.js": "WaffleLibrary", "packages/library/library-panel-ui.js": "WaffleLibraryPanelUI", "packages/library/footprint-wizard.js": "WaffleFootprintWizard", "packages/library/footprint-wizard-ui.js": "WaffleFootprintWizardUI", "packages/library/footprint-editor.js": "WaffleFootprintEditor", "packages/library/symbol-editor.js": "WaffleSymbolEditor", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex"};
   for (const [name, m] of Object.entries(MODULES)) if (m.scripts.length === 1) DEFINES[m.scripts[0]] ??= name;
-  Object.assign(DEFINES, {"shell/problems-diagnostics/checks.js": "WaffleChecks", "packages/erc/erc-live.js": "WaffleERCLive", "shell/problems-diagnostics/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
+  Object.assign(DEFINES, {"shell/problems-diagnostics/checks.js": "WaffleChecks", "packages/erc/erc-live.js": "WaffleERCLive", "packages/dfm-dfa/dfm-live.js": "WaffleDFMLive", "shell/problems-diagnostics/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
   Object.assign(ALIAS, {WaffleDrawingFab: "WaffleDrawing", WaffleDrawingTemplates: "WaffleDrawing", WaffleDrawingViews: "WaffleDrawing", WaffleDrawingTitleBlockUI: "WaffleDrawingUI", WaffleFontDejaVuSans: "WafflePDFFonts"});
 
   // Editor action -> modules it needs. {pcb:[...]} limits the need to one document kind.
@@ -487,8 +489,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleViaStubs"], "via-stubs");
   register("WaffleFabPresets", {scripts: ["packages/fab-outputs/fab-presets.js"], css: ["packages/fab-outputs/fab-presets.css"], deps: ["WaffleRules"]}, ["fab-preset"]); // fab-presets: + data, dfm.js
   register("WaffleFabPresetsJLCPCB", {scripts: ["packages/fab-outputs/presets/jlcpcb.js"], deps: ["WaffleFabPresets"]});
-  register("WaffleDFM", {scripts: ["packages/dfm-dfa/dfm.js"], deps: ["WaffleFabPresetsJLCPCB", "WaffleMessages", "WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"]}, ["dfm-check"]);
-  on(["WaffleOutputJobs", "WaffleFabOutputs"], "dfm-check"); // mask openings as the board's Gerber job set plots them (dfm.js maskPolicies)
+  register("WaffleDFM", {scripts: ["packages/dfm-dfa/dfm.js"], deps: ["WaffleFabPresetsJLCPCB", "WaffleMessages", "WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"]});
+  on(["WaffleChecks", "WaffleDFM"], "dfm-check");
   // Design › HDI via setup… (hdi.js; the HDI model and checks are in viastack.js). hdi-ui
   register("WaffleHDI", {scripts: ["packages/pcb-stackup/hdi.js"], css: ["packages/pcb-stackup/hdi.css"], deps: ["WaffleViaStack", "WaffleRules"]}, ["hdi-setup"]);
   // SI-lite and component stress (si.js, stress.js): Tools menu, loaded on first use.
@@ -527,7 +529,7 @@ globalThis.WaffleLazy = (() => {
   // so the schematic module loads only for the action on a sheet).
   register("WaffleImportReports", {scripts: ["shell/project-io-staging/import-reports.js"], css: ["shell/project-io-staging/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
   register("WaffleAltiumBridge", {scripts: ["packages/import-export-altium/altium-bridge.js"], deps:["WaffleTranslatorRegistry"]}, ["import-altium"]);
-  register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleFlexTransfer", "WaffleRigidFlex", "WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WaffleAltiumRuleConversion", "WafflePCBDraw"]});
+  register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/net-case.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleFlexTransfer", "WaffleRigidFlex", "WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleSchHarness", "WaffleZip", "WaffleRules", "WaffleAltiumRuleConversion", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["packages/import-export-altium/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium", "export-schlib", "export-pcblib"]);
   register("WaffleKiCadLibraryUI", {scripts: ["packages/import-export-kicad/kicad-library-ui.js"], deps: ["WaffleTranslatorClient", "WaffleZip"]}, ["export-kicad-sym", "export-kicad-mod"]);
   // Design review comments (review-comments.js, and its panel and composer review-comments-ui.js).

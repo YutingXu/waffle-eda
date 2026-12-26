@@ -3917,8 +3917,9 @@ globalThis.WafflePolygonPour=(()=>{
     }else if(!list.length)gapFn=(net,kind,item)=>raised(.2,kind,item);
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
-      gapFn=(net,kind,item,parent,at,core,radius=0)=>{
-        if(unscoped)return raised(K.clearanceGap(unscoped,"poly",kind),kind,item);
+      const gapOf=(rule,ck,landless)=>landless&&!options.asBefore?K.landlessGap(rule,compiled,landless):K.clearanceGap(rule,"poly",ck);
+      gapFn=(net,kind,item,parent,at,core,radius=0,landless="")=>{
+        if(unscoped)return raised(gapOf(unscoped,kind,landless),kind,item);
         const ck=kind||"track";
         if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
         if(!item&&ck==="poly")item={kind:"polygon",layer:poly.layer,net};
@@ -3927,7 +3928,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(ck==="via"&&item&&(item.stackMode&&item.stackMode!=="simple"||item.backdrill||item.shape&&item.shape!=="round"))other.span=subject.span;
         const rule=winner(subject,other);
         // A polygon still cuts around mechanical holes using its normal gap when no hole cell is authored.
-        const gap=rule?K.clearanceGap(rule,"poly",ck):.2;
+        const gap=rule?gapOf(rule,ck,landless):.2;
         return rule?.replaces?gap:raised(gap,kind,item);
       };
     }
@@ -4658,7 +4659,7 @@ globalThis.WafflePolygonPour=(()=>{
     const net=P.net,tol=P.arcApproximation,layer=P.layer;
     const connect=options.connect||(net?connectContext(doc,defs,options):null);
     // areaPrevious: the clearance lives as long as the refill, and must not hold the preparation it replaces.
-    const gapFor=clearanceFor(doc,P,{...options,areaPrevious:null,connect,defs,owner:polygon}), trace=options.traceClearance,{asBefore}=options,inkBefore=asBefore===BEFORE_HOLES||asBefore===BEFORE_INK;
+    const gapFor=clearanceFor(doc,P,{...options,areaPrevious:null,connect,defs,owner:polygon}), trace=options.traceClearance,{asBefore}=options,inkBefore=isBefore(asBefore,BEFORE_INK),barrelsBefore=isBefore(asBefore,BEFORE_BARRELS);
     const clearance=trace?(...args)=>{const gap=gapFor(...args);trace(gap);return gap;}:gapFor;
     const shapes=[],input=[],anchors=[],spokes=[],uClass=new Map();
     // options.keyed (tile repour): every shape and anchor records the item it comes from
@@ -4935,21 +4936,24 @@ globalThis.WafflePolygonPour=(()=>{
     function pad(p,parent,link,index){
       const on=WaffleLayers.padLayer(parent,p);
       if(asBefore===BEFORE_HOLES?!WaffleLayers.onLayer(on,layer,p):!reachesLayer(p,on,layer))return;
-      let pc=runLand(options.byLayer?.memo,doc,p,parent,layer,index);if(!pc||asBefore&&pc.unseen)return;
+      let pc=runLand(options.byLayer?.memo,doc,p,parent,layer,index);if(!pc||barrelsBefore&&pc.unseen)return;
       const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
       if(!near(clipBox([...pc.center,...pc.center],extent)))return;
       const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
       // A bare barrel of the pour's net is joined as its land would be; of another net it is a hole of that net.
-      const bare=pc.bare&&!asBefore,wall=bare&&samePolygonNet(itemNet);
+      const bare=pc.bare&&!barrelsBefore,wall=bare&&samePolygonNet(itemNet);
       if(wall)pc=barrelLand(p,pc);
       const hole=pc.holeOnly;
+      // What has its hole here and no land, for the gap its rule asks (landlessGap).
+      const landless=(hole||wall)&&WaffleLayers.holeOn(p,parent,layer,doc)?p.kind==="via"?"via":"pad":"";
       if(P.powerPlane&&pc.drill>0){
         const joined=!hole&&p.plated!==false&&samePolygonNet(itemNet);
         pc=drilledShape(p,pc,joined?P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0:0);
         if(!joined){obstacle(pc.core,pc.radius,clearance(itemNet||"","hole",p,parent,pc.center,pc.core,pc.radius));return;}
       }
       if(hole||(pc.drill>0&&p.plated===false)){
-        const drill=drilledShape(p,pc),c=clearance(bare?itemNet:"","hole",p,parent,pc.center,drill.core,drill.radius);
+        // (A bare barrel and an unplated hole have the net of their pad: signed in bareTerms.)
+        const named=bare||p.plated===false&&!asBefore,drill=drilledShape(p,pc),c=clearance(named?itemNet||"":"","hole",p,parent,pc.center,drill.core,drill.radius,landless);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
         // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
@@ -4968,7 +4972,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
         if(d.style==="relief")relief(pc,d,link);
-        else if(d.style==="none")landObstacle(pc,clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius));
+        else if(d.style==="none")landObstacle(pc,clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius,wall&&landless));
         else anchor(pc.core,pc.radius,link);
         return;
       }
@@ -7988,8 +7992,9 @@ globalThis.WafflePolygonPour=(()=>{
   const mirrorBoard=(doc,entries)=>{if(entries)mirrorBoards.set(doc,entries);else mirrorBoards.delete(doc);};
   // Copper that this engine pours otherwise than an earlier build did signs a word of its own beside the others, which say
   // what that build read (options.asBefore): BEFORE_HOLES before the first of these changes, BEFORE_INK before the second,
-  // BEFORE_BARRELS before the third. Each reads all that came after it as before too.
-  const BEFORE_HOLES=1,BEFORE_INK=2,BEFORE_BARRELS=3;
+  // BEFORE_BARRELS before the third, BEFORE_LANDLESS before the hole of a pad or via that has no land on its layer kept the
+  // greater of two gaps (landlessGap in rules.js). Each reads all that came after it as before too (isBefore).
+  const BEFORE_HOLES=1,BEFORE_INK=2,BEFORE_BARRELS=3,BEFORE_LANDLESS=4,isBefore=(asBefore,change)=>asBefore>0&&asBefore<=change;
   // The clearance gaps rows are given by the pour p (rowTerms' compute).
   const gapsOf=(doc,defs,p,options,chunk)=>function*(rows,emit){let row=null;yield* prepareSteps(doc,defs,p,{...options,items:rows,noGlobals:true,arcs:false,
     slices:chunk!==Infinity,stats:{},traceClearance:gap=>emit(row,gap),traceItem:i=>{row=i;}});};
@@ -8001,18 +8006,21 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // ---- A pour used to fill across the hole of a drilled pad whose land is on another copper layer. A pour with such a
   // hole in its area, off the land's layer, signs one more word: its fill from before reads stale. So does a pour to which
-  // a clearance rule whose scope is a query gives other gaps now, and the word holds those. Every other pour signs as it
-  // did, and so does copper that came with the board (regionSignatureSteps).
+  // a clearance rule whose scope is a query gives other gaps now, or a rule from Altium at a hole without a land,
+  // and the word holds those. Every other pour signs as it did, and so does copper that came with the board
+  // (regionSignatureSteps).
   const holeWords=new WeakMap(); // by a pour's words, which are the same object while nothing near it changed
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const holes=[...basis.holes.values()].flat();if(!holes.length)return;
-    const h=fastHasher(true,null,basis.version<6);
+    const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
+    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.landlessGap(r,C,kind)>K.clearanceGap(r,"poly","hole")));}return asks;};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(word===undefined){
         const reached=holes.filter(q=>!missesSignatureArea(q.box,0,b.area)),near=reached.filter(q=>q.layer!==null),S=sumOf();
-        // (Text and footprint copper as before in both readings: b.words does not tell when they change.)
+        // (Text and footprint copper as before in these readings: b.words does not tell when they change.)
         if(b.regionGap&&near.length)yield* addGapChange(S,h,[...new Set(near.map(q=>q.row))],doc,defs,b.p,options,BEFORE_HOLES,BEFORE_INK,chunk);
+        if(reached.length&&padsAsk())yield* addGapChange(S,h,[...new Set(reached.map(q=>q.row))],doc,defs,b.p,options,BEFORE_LANDLESS,0,chunk);
         holeWords.set(b.words,word={holes:S.n||near.some(q=>q.layer!==b.p.layer)?S:null,bare:yield* bareTerms(h,b.p,reached,doc,defs,options)});
         if(chunk!==Infinity)yield;
       }
@@ -8020,15 +8028,15 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){if(!(e instanceof RuleError))throw e;b.words=null;} // (as in sumBasisSteps)
   }
   // A pour used to run over the bare barrel of a via (WaffleResolvedLand.bare) with no land at all, to keep clear of any
-  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net as that to
-  // a hole of no net. A pour that does otherwise there now signs one more word, of what it reads at the barrels its
-  // outline comes near enough to for that to change its copper or what it joins: how it connects to one of its net, how
-  // far it keeps from any other. null for every other pour.
+  // other bare barrel of its own net (a plane without its expansion), and to ask the gap to one of another net, or to an
+  // unplated hole of any net, as that to a hole of no net. A pour that does otherwise there now signs one more word, of
+  // what it reads at the holes its outline comes near enough to for that to change its copper or what it joins: how it
+  // connects to one of its net, how far it keeps from any other. null for every other pour.
   function* bareTerms(h,polygon,reached,doc,defs,options){
     const holes=[];
     for(const {row,index} of reached){
       const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=padOnLayer(doc,p,parent,polygon.layer);
-      if(pc?.bare)holes.push({p,parent,index:parent?index:null,pc});
+      if(pc&&(pc.bare||p.plated===false))holes.push({p,parent,index:parent?index:null,pc});
     }
     if(!holes.length)return null;
     const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf(),outline=P.outline.flatMap(q=>[+q[0],+q[1]]);
@@ -8040,7 +8048,12 @@ globalThis.WafflePolygonPour=(()=>{
         // How far from the hole's axis it did something before, and does now (relief: its air gap, and as far as a spoke
         // may be drawn where that is not at the gap's edge).
         const before=pc.unseen?0:kept(P.powerPlane?net:"");let now,word;
-        if(!d||d.style==="none"){now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;word=[now];}
+        if(!d||d.style==="none"){
+          now=kept(net)+(shape.radius-drill.radius);if(now===before)continue;
+          // (An unplated hole that its land's own clearance covers either way.)
+          if(!pc.holeOnly&&!holeReach(drill,Math.max(before,now)-drill.radius,pc,gap(net===P.net?"":net,"th",p,parent,pc.center,pc.core,pc.radius)))continue;
+          word=[now];
+        }
         else if(d.style==="direct"){now=shape.radius+TOUCH;word=[d.style];}
         else{
           now=P.powerPlane||P.fillMode==="hatched"?Math.hypot(shape.w,shape.h)/2+d.airGap+Math.max(d.spokeWidth,d.airGap)+.05:shape.radius+d.airGap;
@@ -8288,7 +8301,8 @@ globalThis.WafflePolygonPour=(()=>{
     const cutouts=boardCutouts(doc),split=splitBoard(doc),beside=/** @type {any} */(basis).beside=new Set(),ends=/** @type {any} */(basis).ends=new Map(),holed=/** @type {any} */(basis).holed=new Set();
     const noteEnds=(p,s,area)=>{
       if(cutoutBeside(doc,s,cutouts))beside.add(p.id);if(split)ends.set(p.id,signedEnds(layerEnds(doc,defs,s)));
-      if(keepsHoleCell(s,reach)&&[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area))))holed.add(p.id);
+      // (With this much board clearance an earlier build signed holes that it did not look far enough to cut around.)
+      if(keepsHoleCell(s,reach)&&(s.boardClearance+s.arcApproximation>=1||[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area)))))holed.add(p.id);
     };
     if(version>4)return yield* sumBasisSteps({version,doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
@@ -8418,7 +8432,7 @@ globalThis.WafflePolygonPour=(()=>{
     return basis;
     function* sign(p){
       const own=settings(p),s=edged(own,p,doc,defs,options),area=signatureArea(own,reach);
-      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&replacingClearance(s)==null);
+      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&(replacingClearance(s)==null||keepsHoleCell(s,reach)));
       const h=fastHasher(true,null,version<6);
       h.mix(version);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&replacingClearance(s)==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
@@ -8571,7 +8585,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
       // A pour used to keep no board clearance from a cutout outside the box it works in.
       if(here&&stored?.length&&basis.beside.has(p.id))h.value("clearance from cutouts beside the pour");
-      // A pour's own clearance used to replace a rule's hole cell at a hole without a land.
+      // A pour's own clearance used to replace a rule's hole cell at an unplated or bare hole, and at one far outside.
       if(here&&stored?.length&&basis.holed.has(p.id))h.value("hole cell beside own clearance");
       // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
       const ends=basis.ends.get(p.id);
@@ -12398,7 +12412,7 @@ globalThis.WafflePolygonPour=(()=>{
   function fadePatches(out,doc,shown,staged){
     const M=globalThis.WaffleMotion;if(!M?.animate||M.level?.()==="off")return;
     tiles.fade?.cancel?.(true);
-    if(M.level?.()!=="full"||(globalThis.WaffleCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||pourVertices(doc)>DRAG_DRAW_MAX){
+    if(M.level?.()!=="full"||(globalThis.WaffleCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||large(doc)){
       // A journal edit already owns a geometry redraw. Let that frame show its
       // tile if the worker won the race, or show it on the next redraw.
       if(!shown&&!staged)holdPatches();
@@ -12533,10 +12547,12 @@ globalThis.WafflePolygonPour=(()=>{
     if(n===undefined){n=0;for(const r of pours)n+=Math.max(0,(WafflePCBPours.dataLength(r)*3/4-4*(r.count||1))/16);vertexCount.set(pours,n);}
     return n;
   }
+  // Whether a board has so much stored copper that work which reads it all is kept for a pause (also insights-ui.js).
+  const large=doc=>pourVertices(doc)>DRAG_DRAW_MAX;
   // What the vertex cap allows this board. kept: its tile sessions, which show the copper of an edit until
   // the exact refill lands and weigh more than the copper they redraw; drag: they also follow a drag, where
   // the preference asks for it.
-  function tileUse(doc){const p=tilePref(),kept=p==="always"||pourVertices(doc)<=DRAG_DRAW_MAX;return {kept,drag:kept&&(p==="always"||p==="live")};}
+  function tileUse(doc){const p=tilePref(),kept=p==="always"||!large(doc);return {kept,drag:kept&&(p==="always"||p==="live")};}
   // A lost worker and a rule that cannot be asked are not faults of the tiles (the pour itself says which rule).
   function tileFault(e){if(!(e instanceof RuleError)&&!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e);}
   // Start (or restart) the sessions for the host's board.
@@ -12955,7 +12971,7 @@ globalThis.WafflePolygonPour=(()=>{
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v)forgetTilePreview();},reset:tileReset}),
-    displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
+    displayPours,large,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},

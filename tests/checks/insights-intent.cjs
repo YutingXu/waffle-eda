@@ -4,7 +4,7 @@
 // edit that clears the insight; the checks join the one check registry as schematic.hint.* / layout.hint.*.
 // Run: node tests/checks/insights-intent.cjs   (or scripts/test-jsc.sh insights-intent)
 const assert = require("node:assert/strict");
-for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-intent", "drc-findings", "erc-findings", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-intent", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, I = WaffleInsights, X = WaffleNetIntentIndex;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };

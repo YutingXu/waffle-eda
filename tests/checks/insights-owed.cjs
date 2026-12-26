@@ -23,7 +23,7 @@ globalThis.WaffleNavHost = {project: () => project, doc: () => board, panes: () 
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store",
-  "insights", "insights-pcb", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "checks"]) require(P.appFile(m + ".js"));
+  "insights", "insights-pcb", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks"]) require(P.appFile(m + ".js"));
 const U = WaffleUndoStore, I = WaffleInsights;
 // A heavy check of its own: tracks thinner than .15 mm.
 I.register({id: "testHeavyOwed", kind: "pcb", severity: "tip", title: "Thin", why: "test", scope: "net", heavy: true,
@@ -73,4 +73,31 @@ for (const [id, t] of [...timers]) if (t.delay === 8000) { timers.delete(id); t.
 settle();
 assert.deepEqual(owed(), [], "the delayed heavy pass ran the owed check");
 assert.equal(timers.size + jobs.size, 0, "and left no timer armed");
+// A large board's pass waits for a pause in editing, counted from the last edit: a refill that lands does not lengthen it.
+{
+  efficient = false; power(); settle();
+  const real = WafflePolygonPour, clock = globalThis.performance;
+  let at = 1e6;
+  globalThis.performance = {now: () => at};
+  const change = source => { for (const f of listeners.get("change")) f({source}); };
+  const waits = () => [...timers.values()].map(t => t.delay).filter(Boolean); // (0: a plan of the scheduler, where there is no MessageChannel)
+  const widen = () => { board.items[0].width += .01; U.touch(project); U.sync(project); };
+  try {
+    widen(); change("edit");
+    assert.deepEqual(waits(), [400], "a small board's pass starts soon");
+    settle();
+    globalThis.WafflePolygonPour = {...real, large: () => true};
+    widen(); change("edit");
+    assert.deepEqual(waits(), [3000]);
+    at += 1000; widen(); change("pours");
+    assert.deepEqual(waits(), [2000], "a refill keeps the end of the pause");
+    at += 1000; widen(); change("edit");
+    assert.deepEqual(waits(), [3000], "an edit starts it again");
+    settle(); at += 9000; widen(); change("pours");
+    assert.deepEqual(waits(), [400], "a refill after the pause waits as before");
+    settle(); emit("document");
+    assert.ok(waits().every(ms => ms !== 3000), "opening a board does not wait");
+    settle();
+  } finally { globalThis.WafflePolygonPour = real; globalThis.performance = clock; }
+}
 console.log("PASS insights-owed: heavy checks owed across an Efficiency replan run, and nothing stays armed");

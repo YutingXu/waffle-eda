@@ -1624,9 +1624,12 @@ globalThis.WaffleDRCView = (() => {
       // While something is held the click places it, also where the preview shows a violation.
       const p = paneOf(e.target), v = p && !host.drag?.() && markerAt(p, e.clientX, e.clientY);
       if (!v || host.tool() !== "select") { if (host.tool() === "select") M()?.clickedEmpty?.(host); return; }
-      if (p.active === false && !host.activatePane?.(p)) return;
-      focused = v; M()?.lightShort?.(host, v); host.invalidate();
-      if (M()?.clicked?.(host, v)) { e.preventDefault(); e.stopPropagation(); }
+      const open = () => {
+        if (p.active === false && !host.activatePane?.(p)) return;
+        focused = v; M()?.lightShort?.(host, v); host.invalidate();
+        M()?.clicked?.(host, v);
+      };
+      if (globalThis.WaffleProblemMarks.press(host, e, open)) { e.preventDefault(); e.stopPropagation(); } else M()?.clickedEmpty?.(host);
     }, true);
   }
   C?.ready(attach);

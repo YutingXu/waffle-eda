@@ -151,6 +151,12 @@ try{
       assert.deepEqual([...fs.readFileSync(out,"utf8").matchAll(/%ADD\d+C,([\d.]+)\*%/g)].map(m=>+m[1]).sort(),[1,1.5],"KiCad opens both, no other");
     }
   }
+  { // Filled copper too. A net's own fill is a KiCad zone, which has no opening: that is drawn on the mask.
+    const area=(x,o)=>({kind:"graphic",layer:"Top",fill:true,closed:true,width:0,points:[[x,5],[x+2,5],[x+2,7],[x,7]],...o});
+    const r=probe([area(5,{maskExpansion:.1}),area(10,{net:"A",maskExpansion:.1}),area(15,{net:"A"}),area(20,{net:"A",maskExpansion:-1000})]);
+    const drawn=r.all("gr_poly").map(v=>[one(v,"layers")?.slice(1).join(" ")??one(v,"layer")[1],one(v,"solder_mask_margin")?.[1],Math.round(Math.min(...one(v,"pts").slice(1).map(q=>+q[1])))]);
+    assert.deepEqual(drawn,[["F.Cu F.Mask","0.1",5],["F.Mask",undefined,10]]);
+  }
   { // An edge of the outline too short for KiCad joins its neighbours; the outline stays closed.
     const S=WaffleBoardShape,ring=[[0,0],[60,0],[60,40],[59.999998,40.000001],[0,40]],line=(a,i)=>({kind:"line",a,b:ring[(i+1)%5]});
     const d={outline:[...ring,ring[0]]};d.boardShape={version:1,contour:ring.map(line),cutouts:[],sig:S.signature(d.outline)};

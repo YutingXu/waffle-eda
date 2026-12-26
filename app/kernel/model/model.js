@@ -462,6 +462,18 @@ globalThis.Waffle = (() => {
     const t = Math.max(0, Math.min(1, ((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy || 1)));
     return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);
   }
+  // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
+  // shrink inverts it. Used for mask and paste expansion of custom polygon pads, by region-limits.js, and for the openings of filled copper.
+  function offsetPoly(pts, e) {
+    const n = pts.length;
+    if (n < 3) return null;
+    const area = q => { let s = 0; for (let i = 0; i < n; i++) { const a = q[i], b = q[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
+    const a0 = area(pts), sign = a0 > 0 ? 1 : -1, normals = [];
+    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; normals.push([sign * dy / l, -sign * dx / l]); }
+    const out = pts.map((p, i) => { const n1 = normals[(i + n - 1) % n], n2 = normals[i], k = Math.max(.2, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [p[0] + (n1[0] + n2[0]) * e / k, p[1] + (n1[1] + n2[1]) * e / k]; });
+    const a1 = area(out);
+    return Math.sign(a1) === Math.sign(a0) && Math.abs(a1) > 1e-9 ? out : null;
+  }
   // A land centred on the origin (a w by h rectangle, or a circle across its short side) lies within
   // a simple outline when the origin does and no edge of the outline enters the land. Touching counts
   // as within. Testing the land's corners alone misses a notch cut into it between them.
@@ -1621,9 +1633,10 @@ globalThis.Waffle = (() => {
     if (entry) return entry.names ??= globalThis.Waffle.connectivity(doc, defs);
     return globalThis.Waffle.connectivity(doc, defs);
   }
-  // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five.
+  // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five. An aperture in a plane
+  // (planeVoid) only opens the plane's copper, unless it states restrictions: a via, a pad or a track may cross it.
   const keepoutBits=Object.freeze({via:1,track:2,copper:4,smdPad:8,throughPad:16});
-  const keepoutBlocks=(item,kind)=>item.keepoutRestrictions==null||!!(item.keepoutRestrictions&keepoutBits[kind]);
+  const keepoutBlocks=(item,kind)=>item.keepoutRestrictions==null?!item.planeVoid||kind==="copper":!!(item.keepoutRestrictions&keepoutBits[kind]);
   // An absolute drag reuses the geometry captured at its mark.
   // An image markup has no x/y: it sits in its image's own coordinates and moves with the image.
   function moveItem(item,dx,dy,src=item) {
@@ -2533,7 +2546,10 @@ globalThis.Waffle = (() => {
       if(v.fabTestpoint!=null&&!TP_SIDES.has(v.fabTestpoint))invalid();
       if(v.assyTestpoint!=null&&!TP_SIDES.has(v.assyTestpoint))invalid();
       if(v.sourceDrillTool!=null&&!drillIndex(v.sourceDrillTool))invalid();
+      if([v.maskExpansion,v.pasteExpansion].some(endless))invalid();
+      if(obj(v.padStack))for(const land of Object.values(v.padStack))if(land&&[land.diameter,land.w,land.h,land.x,land.y].some(endless))invalid();
     }
+    const endless=v=>typeof v==="number"&&!Number.isFinite(v);
     function cornerRatio(v){
       if(v!=null&&(!xy(v)||v<0||v>.5))invalid();
     }
@@ -2646,6 +2662,9 @@ globalThis.Waffle = (() => {
       if(d.sourceLockVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLockVersion);}
       if(d.sourceUnionVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceUnionVersion);}
       if(d.sourceFlexVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceFlexVersion);}
+      if(d.sourceLayerVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLayerVersion);}
+      if(d.sourceSheetVersion!=null){if(d.kind!=="schematic")invalid();sourceVersion(d.sourceSheetVersion);}
+      if(d.sourceRecordVersion!=null){if(d.kind!=="pcb")invalid();if(d.sourceRecordVersion!==2)sourceVersion(d.sourceRecordVersion);}
       if(d.sourceMeanderVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceMeanderVersion);}
       if(d.lengthTuning!=null){
         if(d.kind!=="pcb"||!obj(d.lengthTuning))invalid();
@@ -3078,5 +3097,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

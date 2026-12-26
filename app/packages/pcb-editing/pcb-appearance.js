@@ -238,16 +238,33 @@ globalThis.WafflePCBAppearance = (() => {
     const active=opts.layer||"Top";
     return order(flipped?oppositeLayer(layer):layer,flipped?oppositeLayer(active):active,opts.layerMode);
   }
-  // The board stores expansion on the copper path. The editor and plotter both
+  function insetArea(points,by){
+    const closed=points.length>1 && points[0].every((v,k)=>v===points.at(-1)[k]),ring=closed?points.slice(0,-1):points;
+    const inner=Waffle.offsetPoly(ring,-by);
+    // An edge that turned round has gone from the inset.
+    const turned=inner?.some((a,i)=>{
+      const j=(i+1)%ring.length;
+      return (inner[j][0]-a[0])*(ring[j][0]-ring[i][0])+(inner[j][1]-a[1])*(ring[j][1]-ring[i][1])<0;
+    });
+    return inner && !turned ? inner : null;
+  }
+  // The board stores expansion on the copper. The editor and plotter both
   // derive openings from its current geometry, including after a routing edit.
   function traceOpenings(shape,layer){
     if(!Number.isFinite(shape.maskExpansion) && !Number.isFinite(shape.pasteExpansion))return empty;
-    if((layer!=="Top" && layer!=="Bottom") || !shape.points?.length || shape.fill || shape.keepout || !(shape.width>0))return empty;
-    const openings=[];
+    if((layer!=="Top" && layer!=="Bottom") || !shape.points?.length || shape.keepout || !shape.fill && !(shape.width>0))return empty;
+    const openings=[],stroke=!shape.fill || shape.strokeOutline ? shape.width||0 : 0;
     for(const [field,film] of [["maskExpansion"," mask"],["pasteExpansion"," paste"]]){
       if(!Number.isFinite(shape[field]))continue;
-      const width=shape.width+2*shape[field];
-      if(width>0)openings.push({...globalThis.WafflePackedBoard.plain(shape),kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""});
+      const width=stroke+2*shape[field],opening={...globalThis.WafflePackedBoard.plain(shape),kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""};
+      if(!shape.fill){if(width>0)openings.push(opening);continue;}
+      // An area grows by a stroke along its outline, and shrinks to its inset. One too thin for the inset, or with holes, stays covered.
+      opening.strokeOutline=width>0;
+      if(width<0){
+        opening.points=shape.regionShape?.cutouts?.length?null:insetArea(shape.points,-width/2);opening.width=0;delete opening.regionShape;
+        if(!opening.points)continue;
+      }
+      openings.push(opening);
     }
     return openings;
   }
@@ -605,14 +622,16 @@ globalThis.WafflePCBAppearance = (() => {
   const KEEPOUT_RESTRICTIONS=Object.freeze([
     ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
   ]);
-  const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
+  // What a keep-out without stated restrictions holds: everything, or the plane's copper for an aperture in a plane.
+  const unstatedMask=item=>item?.planeVoid?Waffle.keepoutBits.copper:31;
+  const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:unstatedMask(item);};
   function toggleKeepoutBit(items,key,on){
     const bit=Waffle.keepoutBits[key];
     if(!bit)return;
     const list=Array.isArray(items)?items:items?[items]:[];
     for(const it of list){
       const cur=keepoutMask(it),next=on?(cur|bit):(cur&~bit);
-      if(next===31)delete it.keepoutRestrictions;
+      if(next===unstatedMask(it))delete it.keepoutRestrictions;
       else it.keepoutRestrictions=next;
     }
   }

@@ -3010,16 +3010,18 @@ globalThis.WaffleLength = (() => {
       const a = rows.find(x => x.member.nets[0] === p.positive), b = rows.find(x => x.member.nets[0] === p.negative);
       if (a && b) { const sk = a.r.length - b.r.length; pairSkew.set(p.positive, sk); pairSkew.set(p.negative, -sk); }
     }
+    // What a length may miss before it is told (rules.js judgement); the target and the limits stated stay as they are.
+    const {least = v => v, most = v => v} = globalThis.WaffleRules?.kit?.judgement(board) || {}, slack = 1e-6, over = most(g.tolerance, slack) + slack;
     let fails = 0;
     const members = rows.map(({member, r}) => {
       const delta = Math.abs(r.length - target) < 5e-7 ? 0 : r.length - target, lr = member.kind === "net" ? lengthRule(board, member.nets[0]) : null;
       let status = "pass", note = "";
       if (r.unrouted) { status = "unrouted"; note = r.reason || "Not fully routed"; }
-      else if (lr && (r.length < lr.min - 1e-6 || lr.max != null && r.length > lr.max + 1e-6)) { status = "length"; note = "Length rule " + lr.min.toFixed(2) + "–" + (lr.max ?? "∞") + " mm"; }
-      else if (delta < -g.tolerance - 1e-6) { status = "short"; note = (-delta).toFixed(3) + " mm short"; }
-      else if (delta > g.tolerance + 1e-6) { status = "long"; note = delta.toFixed(3) + " mm long"; }
+      else if (lr && (r.length < least(lr.min, slack) - slack || lr.max != null && r.length > most(lr.max, slack) + slack)) { status = "length"; note = "Length rule " + lr.min.toFixed(2) + "–" + (lr.max ?? "∞") + " mm"; }
+      else if (delta < -over) { status = "short"; note = (-delta).toFixed(3) + " mm short"; }
+      else if (delta > over) { status = "long"; note = delta.toFixed(3) + " mm long"; }
       const skew = pairSkew.get(member.nets[0]);
-      if (status === "pass" && skew != null && Math.abs(skew) > (g.pairTolerance ?? 0.127) + 1e-6) { status = "skew"; note = "Pair skew " + skew.toFixed(3) + " mm"; }
+      if (status === "pass" && skew != null && Math.abs(skew) > most(g.pairTolerance ?? 0.127, slack) + slack) { status = "skew"; note = "Pair skew " + skew.toFixed(3) + " mm"; }
       if (status !== "pass") fails++;
       return {name: member.name, kind: member.kind, nets: member.nets, pair: member.pair, length: r.length, delta, delay: r.delay || 0,
         vias: r.vias ?? 0, transitions: r.transitions ?? 0, layers: r.layers || {}, mode: r.mode || "xsignal", status, note, skew, id: r.id, at: r.at, unrouted: !!r.unrouted};

@@ -40,6 +40,48 @@ const show = process.argv.includes("--show");
         "the last one": "a:Down", "the container": "container", "a field": "a:Name", selection: [2, 4], "one that the rebuild chose": "b:Down", "a focus elsewhere": ":Other"});
     });
 
+    const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
+    // Properties: a value given with Tab builds the panel again a frame later, and the next field keeps the keyboard and what
+    // is typed in it meanwhile. The pause before Tab lets the field read its value: it then gives it while the keyboard moves.
+    await test("Properties", async () => {
+      const lost = [];
+      for (const [kind, shape] of [["via", {diameter: .6, drill: .3, layer: "Multi", net: ""}], ["label", {text: "T", size: 1, layer: "Silk", angle: 0}]]) for (const [pause, delay] of [[0, 0], [0, 25], [150, 0]]) {
+        await page.evaluate(async ([kind, shape]) => {
+          const p = Waffle.project("Tab", []), b = p.documents.find(d => d.kind === "pcb"); b.outline = [[0, 0], [40, 0], [40, 40], [0, 40]]; b.items.push({id: "one", kind, x: 5, y: 5, ...shape});
+          await WaffleLazy.need("WaffleNumericFields"); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(b.id); WaffleNavHost.select(["one"]); WaffleNavHost.flushChrome();
+        }, [kind, shape]);
+        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Locked"] : ["Text height (mm)", "Stroke width (mm)", "top left"];
+        await page.locator('#inspector input[aria-label="' + names[0] + '"]').click();
+        for (const [at, value] of [[1, "7.25"], [2, "3.125"]]) {
+          await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.type(value, {delay}); await page.waitForTimeout(pause); await page.keyboard.press("Tab");
+          if (pause) { await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); if (await field() !== names[at]) lost.push(kind + ": after " + names[at - 1] + " the keyboard is on " + await field()); }
+        }
+        await page.waitForTimeout(100);
+        const got = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; });
+        if (got.join() !== "7.25,3.125") lost.push(kind + ": typed 7.25 and 3.125, got " + got.join(" and "));
+      }
+      assert.deepEqual(lost, []);
+    });
+
+    // Only a field that Tab moved on to keeps the keyboard: after Enter, a click or Space the keys are the drawing's, and Undo
+    // reaches the design from the field Tab went to, until something is typed there.
+    await test("Properties keys", async () => {
+      const board = () => page.evaluate(async () => {
+        const p = Waffle.project("Keys", []), b = p.documents.find(d => d.kind === "pcb"); b.outline = [[0, 0], [40, 0], [40, 40], [0, 40]]; b.items.push({id: "one", kind: "via", x: 5, y: 5, diameter: .6, drill: .3, layer: "Multi", net: ""});
+        await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(b.id); WaffleNavHost.select(["one"]); WaffleNavHost.flushChrome();
+      });
+      const x = page.locator('#inspector input[aria-label="X (mm)"]'), locked = page.locator('#inspector input[aria-label="Locked"]'), undo = async () => { await page.keyboard.press("ControlOrMeta+Z"); await page.waitForTimeout(80); };
+      const via = () => page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return i ? [i.x, !!i.locked] : null; }), type = async key => { await x.click(); await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.type("7"); await page.waitForTimeout(120); await page.keyboard.press(key); await page.waitForTimeout(120); };
+      const got = {};
+      for (const key of ["Enter", "Tab"]) { await board(); await type(key); const on = await field(); await undo(); got[key] = [on, ...await via()]; }
+      await page.keyboard.type("6"); await undo(); got["typed after Tab"] = await via();
+      await board(); await locked.click(); await page.waitForTimeout(80); await undo(); got["Locked, Undo"] = await via();
+      await locked.click(); await locked.click(); await page.waitForTimeout(80); await page.keyboard.press("Delete"); await page.waitForTimeout(80); got["Locked, Delete"] = await via();
+      await board(); await page.waitForTimeout(80); await page.evaluate(() => { if (document.querySelector("#selection-filter").closest("[inert]")) [...document.querySelectorAll("#inspector button")].find(b => /Selection filter/.test(b.textContent)).click(); }); await page.waitForTimeout(80); await page.locator("#selection-filter button", {hasText: "Vias"}).focus(); await page.keyboard.press("Space"); await page.waitForTimeout(80); got["filter chip"] = await page.evaluate(() => [document.activeElement.textContent.slice(0, 20), WaffleNavHost.selection().length]);
+      await page.evaluate(() => document.querySelector("#inspector [data-selection-kind=all]").click());
+      assert.deepEqual(got, {Enter: ["body", 5, false], Tab: ["Y (mm)", 5, false], "typed after Tab": [5, false], "Locked, Undo": [5, false], "Locked, Delete": null, "filter chip": ["Vias", 0]});
+    });
+
     // A board with rules of its own, a net class, two parts that are too close, and a spacing rule for two nets.
     await page.evaluate(async () => {
       await WaffleLazy.need(["WaffleRulesEditor", "WaffleConstraintsView", "WaffleKeymapEditor", "WaffleDFA", "WaffleERC"].filter(n => WaffleLazy.modules().includes(n)));

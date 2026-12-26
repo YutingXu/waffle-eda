@@ -286,7 +286,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 // The keys are those of a KiCad board: User.1 is Mechanical 32, User.11 and up Mechanical 20 and up, adhesive and Margin 17 to 19.
 {
   const project = A.project("Mechanical layers"), board = project.documents.find(d => d.kind === "pcb");
-  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32], key = n => "Mechanical " + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
+  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32, 46], key = n => (n > 32 ? "MECHANICAL" : "Mechanical ") + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
   board.items.push(...numbers.flatMap(n => [
     {id: "line" + n, kind: "graphic", layer: key(n), width: .1, points: [[1, n], [4, n]]},
     {id: "text" + n, kind: "label", layer: key(n), text: "On " + n, x: 6, y: n, size: 1, width: .1, angle: 0},
@@ -306,8 +306,10 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.match(out.content, /\|RECORD=Track\|LAYER=MECHANICAL16\|LAYER_V7=MECHANICAL32\|/);
   assert.match(out.content, /\|LAYERV7_15LAYERID=16908320\|LAYERV7_15NAME=F\.Stiffener\|LAYERV7_15MECHENABLED=TRUE/);
   assert.ok(doc.notes.some(n => /MECHANICAL20 "Fold lines".*MECHANICAL32 "F\.Stiffener"/.test(n)), "the import reads the names");
-  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener": written on the same layers/.test(n)), "the notes name the layers");
+  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener", Mechanical 46: written on the same layers/.test(n)), "the notes name the layers");
   assert.ok(!out.diagnostics.some(n => /omitted/.test(n)), out.diagnostics.join("\n"));
+  // One above 32 comes only from an Altium board, and has its row in the same table.
+  assert.match(out.content, /\|LAYERV7_16LAYERID=16908334\|LAYERV7_16NAME=Mechanical 46\|LAYERV7_16MECHENABLED=TRUE/);
   // What came from Altium goes back on the same layer.
   const again = X.exportBoard(back, doc);
   assert.deepEqual(new Set(again.content.match(/LAYER_V7=MECHANICAL\d+/g)), new Set(out.content.match(/LAYER_V7=MECHANICAL\d+/g)));
@@ -320,6 +322,20 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   // Binary footprint library: a track's layer byte and its V7 layer ID.
   const track = R => { const bytes = WaffleAltiumRecords.trackRecord([0, 0], [1, 0], WaffleAltiumRecords.pcbLayerToByte(R), .1); return [bytes[5], new DataView(bytes.buffer, bytes.byteOffset).getUint32(5 + 41, true)]; };
   assert.deepEqual([track("Mechanical 16"), track("Mechanical 32"), track("MECHANICAL20")], [[72, 0x01020010], [72, 0x01020020], [72, 0x01020014]]);
+}
+
+// A slot and a land off its hole are written under Altium's own keys, and read back.
+{
+  const project = A.project("Slots"), board = project.documents.find(d => d.kind === "pcb"), land = {w: 2, h: 1, shape: "rect", x: 1, y: .25};
+  project.library.push({id: "s", name: "S", prefix: "J", footprint: {name: "S", shapes: [], pads: [
+    {number: "1", x: 1, y: 0, w: 2, h: 1, shape: "rect", drill: .5, slotLength: 1.2, slotAngle: 0, angle: 90, layer: "Multi", stackMode: "tmb", padStack: {Top: land, Mid: land, Bottom: {...land, y: 0}}}]}});
+  board.items.push({id: "j1", kind: "part", def: "s", ref: "J1", x: 20, y: 20, angle: 30, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes), pad = back.library.find(d => d.footprint?.pads?.length).footprint.pads[0];
+  assert.match(out.content, /\|HOLETYPE=2\|HOLEWIDTH=/); assert.doesNotMatch(out.content, /HOLELENGTH/);
+  assert.match(out.content, /\|PADYOFFSET30=/); assert.doesNotMatch(out.content, /PAD[XY]OFFSET31=/);
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-4, a + " is not " + b));
+  near([pad.slotLength, pad.drill, pad.x, pad.y], [1.2, .5, 1, 0]);
+  near(["Top", "Mid", "Bottom"].flatMap(k => [pad.padStack[k].x, pad.padStack[k].y]), [1, .25, 1, .25, 1, 0]);
 }
 
 // An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
@@ -541,6 +557,32 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     " pads, " + b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours, " + rules.length + " rules (" + out.files.map(f => f.name + " " + f.bytes.length + " B").join(", ") + ")");
 }
 
+// A disabled source rule of any kind arrives disabled from both file forms and stays so in an export. It is no rule of its
+// kind for the checks: they stay off, and the user is told.
+{
+  const made=A.project("Kinds"),sheet=made.documents.find(d=>d.kind==="pcb");
+  R.store(sheet,made,{...R.create(),list:Object.keys(R.types).map((type,i)=>({...R.make(type,"Source "+type),id:"k"+i}))});
+  const kinds=new Set(),ascii=X.exportBoard(made,sheet).content.replace(/^\|RECORD=(DXPRule|Rule)\|.*$/gm,line=>line.replace(/ENABLED=TRUE/,"ENABLED=FALSE"));
+  const lines=WafflePCB.asciiRuleRecords(ascii),frames=lines.map(line=>{const body=Buffer.from("|"+line+"\0","latin1"),head=Buffer.alloc(6);head.writeUInt32LE(body.length,2);return Buffer.concat([head,body]);});
+  const forms={ascii:WaffleIO.read("Kinds.PcbDoc",new TextEncoder().encode(ascii)).documents[0].sourceRules,binary:WaffleAltiumRules.binary(new Uint8Array(Buffer.concat(frames)))};
+  for(const [form,sourceRules] of Object.entries(forms)){
+    const p=A.project("Off"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=sourceRules;
+    assert.ok(sourceRules.length>25&&sourceRules.every(l=>!WaffleAltiumRules.describe(l).enabled),form);
+    const done=WaffleImportRules.apply(board,p),origin=new Set(p.rules.list.filter(r=>r.origin?.kind==="import").map(r=>r.id)),rules=R.stored(board,p).list.filter(r=>origin.has(r.id));
+    assert.equal(rules.length,done.converted);for(const r of rules){kinds.add(r.type);assert.equal(r.enabled,false,form+" "+r.type);}
+    const back=WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe);
+    assert.deepEqual(back.map(r=>[r.kind,r.name,r.enabled]),sourceRules.map(WaffleAltiumRules.describe).map(r=>[r.kind,r.name,false]),form);
+    for(const type of ["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"]){
+      assert.ok(["batch","online"].every(m=>board.ruleCheckSelection[m].includes(type+"Defaults")),form+" "+type);
+      assert.ok(done.unchecked.includes(R.types[type].title+" (disabled in the source)"),form+" "+type);
+    }
+  }
+  assert.ok(kinds.size>20,"kinds that convert: "+kinds.size);
+  // Altium's own ASCII file repeats a rule with an expression scope as a disabled Protel rule. That record says nothing.
+  const twice=enabled=>WafflePCB.asciiRuleRecords(["DXPRule|INDEXFORSAVE=1","Rule|INDEXFORSAVE=1"].map((r,i)=>"|RECORD="+r+"|RULEKIND=SilkToSolderMaskClearance|NAME=Silk|ENABLED="+[enabled,"FALSE"][i]+"|PRIORITY=1|SCOPE1EXPRESSION=IsPad|SCOPE2EXPRESSION=All|MINSILKSCREENTOMASKGAP=4mil").join("\r\n")).map(l=>WaffleAltiumRuleConversion.fromAltium(l).rule.enabled);
+  assert.deepEqual([twice("TRUE"),twice("FALSE")],[[true],[false]]);
+}
+
 // Mixed source generations: keep sparse source priorities, then upgrade an
 // adopted Protel rule to modern scope syntax only when its scope is edited.
 {
@@ -572,6 +614,127 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   });
   assert.deepEqual(read().map(x=>x.name),["Edited old width","Legacy room"]);
   assert.deepEqual(board.appliedSourceRuleRecords,[1,2]);
+}
+
+// A board keeps the priorities of the rules it took, also when an import today would take more of its records.
+{
+  const p=A.project("Earlier import"),board=p.documents.find(d=>d.kind==="pcb");
+  const width=(name,priority,scope)=>"RULEKIND=Width|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|MINLIMIT=6mil|PREFEREDWIDTH=10mil|MAXLIMIT=20mil|NAME="+name+"|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All";
+  board.sourceRules=[width("Pair of nets",1,"InNet('A','B')"),width("Supply",2,"InNet('VCC')"),width("General",3,"All")];
+  const written=()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.first,r.fields.MINLIMIT]);
+  assert.equal(WaffleImportRules.apply(board,p).converted,3);
+  const original=written();
+  // As an import that kept the first record as a source rule left it.
+  board.appliedSourceRuleRecords=[2,3];
+  p.rules.list=p.rules.list.filter(r=>r.origin?.record!==1);
+  for(const r of p.rules.list)if(r.origin?.record)r.priority=r.origin.record-1;
+  assert.deepEqual(written(),original);
+}
+
+// Lengths taken from a record in delay units by an earlier import: the rule stays the board's, and its record is written as it was.
+{
+  const p=A.project("Earlier delays"),board=p.documents.find(d=>d.kind==="pcb");
+  const record=units=>"RULEKIND=Length|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|MINLIMIT=0mil|MAXLIMIT=100000mil|MAXDELAY=150.0|USEDELAYUNITS="+units+"|NAME=Delay|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All";
+  board.sourceRules=[record("FALSE")];assert.equal(WaffleImportRules.apply(board,p).converted,1);
+  board.sourceRules=[record("TRUE")];
+  const file=X.exportBoard(p,board);
+  assert.deepEqual(WafflePCB.asciiRuleRecords(file.content).map(line=>WaffleAltiumRules.describe(line).fields),board.sourceRules.map(line=>WaffleAltiumRules.describe(line).fields));
+  assert.ok(!file.diagnostics.some(d=>/“Delay”/.test(JSON.stringify(d))));
+}
+
+// Rules scoped to a layer follow it when the stack-up gives it another name: they are written with the name the file gives
+// the layer, and an edit of one is written too.
+{
+  const p=A.project("Renamed layer"),board=p.documents.find(d=>d.kind==="pcb"),copper=(key,name)=>({key,type:"Signal",name,material:"Copper",thickness:.035}),core=name=>({type:"Dielectric",name,dielectric:"Core",material:"FR-4",thickness:.5,dk:4.3});
+  board.stackup={version:1,source:"Altium",layers:[copper("Top","L1"),core("Core 1"),copper("Inner 1","L2"),core("Core 2"),copper("Inner 2","L3's"),core("Core 3"),copper("Bottom","L4")],drillPairs:[]};
+  const gap=(name,priority,scope)=>"RULEKIND=Clearance|NAME="+name+"|ENABLED=TRUE|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|GAP=5mil|GENERICCLEARANCE=5mil";
+  board.sourceRules=[gap("One",1,"InNet('GND') And OnLayer('L2')"),gap("Two",2,"OnLayer('L1', 'L3''s')"),gap("Net",3,"InNet('L2')"),gap("All",4,"All")];
+  assert.equal(WaffleImportRules.apply(board,p).converted,4);
+  const written=()=>{const file=X.exportBoard(p,board);assert.ok(!file.diagnostics.some(d=>/retained/.test(JSON.stringify(d))));return WafflePCB.asciiRuleRecords(file.content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.first,r.fields.GAP]);};
+  const before=written();assert.deepEqual(before.map(r=>r[2]),["InNet('GND') And OnLayer('L2')","OnLayer('L1', 'L3''s')","InNet('L2')","All"]);
+  board.stackup.layers.find(l=>l.key==="Inner 1").name="Ground";board.stackup.layers.find(l=>l.key==="Inner 2").name="Power";
+  const after=before.map(r=>r.slice());after[0][2]="InNet('GND') And OnLayer('Ground')";after[1][2]="OnLayer('L1', 'Power')";
+  assert.deepEqual(written(),after);
+  WaffleProjectRules.edit(p,b=>{b.list.find(r=>r.name==="One").gap=.254;});after[0][3]="10mil";
+  assert.deepEqual(written(),after);
+  // A net the file gives another name, as it differs from one only in capitals, is followed in the same scope.
+  board.items=["GND","gnd"].map((net,k)=>({id:"case"+k,kind:"track",layer:"Top",net,width:.2,points:[[1,1+k],[5,1+k]]}));
+  after[0][2]="(InNet('GND') Or InNet('gnd_2')) And OnLayer('Ground')";
+  assert.deepEqual(written(),after);
+}
+
+// The Clearance rule an import adds for what its converted rules leave open is Waffle's and not the file's: an export has the
+// records as they were until the user changes it. A rule held to less than its record, for the same reason, keeps its record.
+{
+  const odd="TouchesRoom('R')",gap=(name,priority,scope,mil)=>"RULEKIND=Clearance|NAME="+name+"|ENABLED=TRUE|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|GAP="+mil+"mil|GENERICCLEARANCE="+mil+"mil";
+  const open=records=>{
+    const p=A.project("Clearance left open"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=records;WaffleImportRules.apply(board,p);
+    return {p,board,rule:n=>R.stored(board,p).list.find(r=>r.type==="clearance"&&r.name===n),written:()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.fields.GAP,r.fields.GENERICCLEARANCE])};
+  };
+  const own=["Own","1","10mil","10mil"],narrow=["Odd","2","4mil","4mil"],records=[gap("Own",1,"InNet('A')",10),gap("Odd",2,odd,4)];
+  const left=open(records);assert.equal(left.rule("Clearance").gap,.1016);assert.deepEqual(left.written(),[own,narrow]);
+  WaffleProjectRules.edit(left.p,b=>{b.list.find(r=>r.id===left.rule("Clearance").id).gap=.127;});
+  assert.deepEqual(left.written(),[own,narrow,["Clearance","3","5mil","5mil"]]);
+  const less=open([...records,gap("General",3,"All",8)]);assert.equal(less.rule("General").gap,.1016);
+  assert.deepEqual(less.written(),[own,narrow,["General","3","8mil","8mil"]]);
+  WaffleProjectRules.edit(less.p,b=>{b.list.find(r=>r.id===less.rule("General").id).gap=.127;});
+  assert.deepEqual(less.written(),[own,narrow,["General","3","5mil","5mil"]]);
+  // A board imported before such a rule was added, and one on Waffle's default: neither gets a record from it.
+  const before=open(records);WaffleProjectRules.edit(before.p,b=>{b.list=b.list.filter(r=>r.id!==before.rule("Clearance").id);});
+  assert.deepEqual(before.written(),[own,narrow]);
+  const stock=open(records),id=stock.rule("Clearance").id;WaffleProjectRules.edit(stock.p,b=>{const r=b.list.find(x=>x.id===id),{gap,comment}=R.make("clearance","Clearance");Object.assign(r,{gap,comment});});
+  assert.deepEqual(stock.written(),[own,narrow]);
+}
+
+// An edited rule is written in the fields Altium keeps its values in, and an unedited one as it was. Raw fields are compared:
+// a reader of both spellings hides a value written beside the one Altium uses.
+{
+  const head=(kind,name,scope="All",net="AnyNet")=>"RULEKIND="+kind+"|NAME="+name+"|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE="+net+"|LAYERKIND=SameLayer|";
+  const widths=(min,layers=["TOPLAYER","MIDLAYER1","MIDLAYER7","BOTTOMLAYER"])=>layers.flatMap(l=>[l,l+"_{6F13}"].map(x=>x+"_MINWIDTH="+min+"mil|"+x+"_MAXWIDTH=9mil|"+x+"_PREFWIDTH=6mil")).join("|");
+  const records=[head("DiffPairsRouting","Pairs")+"MINLIMIT=5mil|MOSTFREQGAP=6mil|MAXLIMIT=8mil|MAXUNCOUPLEDLENGTH=500mil|"+widths(4),
+    head("Clearance","Gap","All","DifferentNets")+"GAP=5mil|GENERICCLEARANCE=5mil",head("BoardOutlineClearance","Edge","All","DifferentNets")+"GAP=10mil|GENERICCLEARANCE=10mil",
+    head("AcuteAngle","Acid")+"MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=TRUE",head("RoutingCorners","Corners")+"CORNERSTYLE=45-Degree|MINSETBACK=10mil|MAXSETBACK=20mil",
+    head("RoutingTopology","Topology")+"TOPOLOGY=Shortest"];
+  const open=()=>{
+    const p=A.project("Edited rules"),board=p.documents.find(d=>d.kind==="pcb");
+    const copper=(key,name)=>({key,type:"Signal",name,material:"Copper",thickness:.035}),core=name=>({type:"Dielectric",name,dielectric:"Core",material:"FR-4",thickness:.5,dk:4.3});
+    board.stackup={version:1,layers:[copper("Top","Top Layer"),core("Core 1"),copper("Inner 1","Power"),core("Core 2"),copper("Bottom","Bottom Layer")],drillPairs:[]};
+    board.sourceRules=records.slice();
+    assert.deepEqual(WaffleAltiumRuleConversion.sourceReport(records,board).map(r=>r.reason).filter(r=>r&&!/outline and cutouts/.test(r)),[]);
+    assert.equal(WaffleImportRules.apply(board,p).converted,records.length);
+    return {p,board,edit:fn=>WaffleProjectRules.edit(p,b=>fn(type=>b.list.find(r=>r.type===type&&r.origin?.record),b))};
+  };
+  const fields=line=>({...WaffleAltiumRules.describe(line).fields}),raw=({p,board})=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(fields);
+  const before=records.map(fields),kept=open();
+  assert.deepEqual(raw(kept),before,"unedited");
+  const edited=open();
+  edited.edit(rule=>{
+    Object.assign(rule("diffPairsRouting"),{gapMin:.1016,widthMin:.127});rule("clearance").gap=.1524;rule("boardOutlineClearance").gap=.381;
+    rule("acuteAngle").minAngle=75;rule("routingCorners").style="90";rule("routingTopology").topology="daisyChainMidDriven";
+  });
+  const each=(suffix,value)=>Object.fromEntries(["TOPLAYER","MIDLAYER1","BOTTOMLAYER"].flatMap(l=>[l,l+"_{6F13}"]).map(l=>[l+"_"+suffix,value]));
+  const changes=[{MINLIMIT:"4mil",...each("MINWIDTH","5mil")},{GAP:"6mil",GENERICCLEARANCE:"6mil"},{GAP:"15mil",GENERICCLEARANCE:"15mil"},
+    {MINIMUM:"7.50000000000000E+0001"},{CORNERSTYLE:"90-Degree"},{TOPOLOGY:"Daisy_MidDriven"}];
+  assert.deepEqual(raw(edited),before.map((f,i)=>({...f,...changes[i]})));
+  // A layer row of the rule goes to that layer. A new rule has all of Altium's fields, and names a layer as the board does.
+  const added=open();
+  added.edit((rule,b)=>{
+    rule("diffPairsRouting").layers={"Inner 1":{widthMin:.0762}};
+    b.list.push({...rule("diffPairsRouting"),id:"new-pairs",name:"New pairs",priority:2,origin:undefined,scope:WaffleDesignQueryRecord.create('object on layer "Inner 1"')});
+  });
+  const [row,fresh]=[raw(added)[0],raw(added).at(-1)];
+  assert.deepEqual([row.TOPLAYER_MINWIDTH,row.MIDLAYER1_MINWIDTH,row["MIDLAYER1_{6F13}_MINWIDTH"],row.BOTTOMLAYER_MINWIDTH],["4mil","3mil","3mil","4mil"]);
+  assert.equal(fresh.SCOPE1EXPRESSION,"OnLayer('Power')");
+  assert.deepEqual([fresh.MINLIMIT,fresh.MOSTFREQGAP,fresh.MAXLIMIT,fresh.TOPLAYER_MINWIDTH,fresh.MIDLAYER1_MINWIDTH,fresh.BOTTOMLAYER_MAXWIDTH,fresh.MINGAP,fresh.MINWIDTH],
+    ["5mil","6mil","8mil","4mil","3mil","9mil",undefined,undefined]);
+  // A record with the names an earlier Waffle wrote is read as before, and an edit leaves none of them.
+  const older=open();
+  older.board.sourceRules[0]=head("DiffPairsRouting","Pairs")+"MINWIDTH=4mil|PREFEREDWIDTH=6mil|MAXWIDTH=9mil|MINGAP=5mil|PREFEREDGAP=6mil|MAXGAP=8mil|MAXUNCOUPLEDLENGTH=500mil";
+  assert.deepEqual(raw(older)[0],fields(older.board.sourceRules[0]));
+  older.edit(rule=>{rule("diffPairsRouting").gapMin=.1016;});
+  const renewed=raw(older)[0];
+  assert.deepEqual(Object.keys(renewed).filter(k=>/^(MIN|MAX|PREF\w*)(WIDTH|GAP)$/.test(k)),[]);
+  assert.deepEqual([renewed.MINLIMIT,renewed.MAXLIMIT,renewed.TOPLAYER_MINWIDTH,renewed.BOTTOMLAYER_MAXWIDTH],["4mil","8mil","4mil","9mil"]);
 }
 
 // An editable layer width table writes Altium's corresponding dimensions in the ASCII file.
@@ -613,6 +776,22 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.doesNotMatch(width,/MIDLAYER1_|9mil/);
   assert.match(layers,/\|MID LAYER 2_V5=FALSE\|BOTTOM/);
   assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleAltiumRuleConversion.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
+}
+
+// The board's layer fields hold one dielectric between two copper layers and one solder mask a side. Several
+// dielectrics become one as Altium writes them, an adhesive counted, and the notes name them. A mask stays on its side.
+{
+  const p=A.project("Stack"),board=p.documents.find(d=>d.kind==="pcb"),copper=key=>({key,type:"Signal",name:key,material:"Copper",thickness:.035});
+  const diel=(name,thickness,dk,dielectric,material="FR-4")=>({type:"Dielectric",name,material,thickness,dielectric,dk}),mask={type:"Solder Mask",name:"Mask",material:"Green",thickness:.03,dk:3.8};
+  const write=layers=>{board.stackup={version:1,drillPairs:[],layers};const out=X.exportBoard(p,board);
+    return {notes:out.diagnostics,layers:WaffleIO.read(out.name,out.bytes).documents[0].stackup.layers.filter(l=>l.type!=="Overlay").map(l=>[l.type,l.material,l.dielectric,+l.thickness.toFixed(4),l.dk&&+l.dk.toFixed(3)])};};
+  const several=write([copper("Top"),diel("P1",.1,3,"Prepreg"),diel("C1",.4,4.6,"Core"),copper("Inner 1"),diel("P2",.1,4,"Prepreg"),{type:"Adhesive",name:"Bond",material:"Acrylic",thickness:.05,dk:3},copper("Bottom"),mask]);
+  assert.deepEqual(several.layers,[["Solder Mask","Solder Resist",undefined,0,3.5],["Signal","Copper",undefined,.035,undefined],["Dielectric","FR-4","Core",.5,4.157],["Signal","Copper",undefined,.035,undefined],
+    ["Dielectric","Composite dielectric","Core",.15,3.6],["Signal","Copper",undefined,.035,undefined],["Solder Mask","Green",undefined,.03,3.8]]);
+  assert.ok(several.notes.includes("The 2 dielectrics between Top and Inner 1 are written as one of the same height and capacitance (P1 0.1 mm, Dk 3; C1 0.4 mm, Dk 4.6 as 0.5 mm, Dk 4.157)."),several.notes.join("\n"));
+  const plain=write([mask,copper("Top"),diel("P",.2,4.2,"Prepreg"),copper("Bottom"),mask]);
+  assert.deepEqual(plain.layers.map(l=>l.slice(3)),[[.03,3.8],[.035,undefined],[.2,4.2],[.035,undefined],[.03,3.8]]);
+  assert.ok(!plain.notes.some(n=>/dielectric/i.test(n)));
 }
 
 // Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
@@ -905,4 +1084,159 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(current(part.ref), [["DF40", true]], "a board footprint named after the designator is not a footprint");
   assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
   assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
+}
+// Styles, long wires, entry offsets, harnesses and changed text of a new sheet file.
+{
+  require("../../app/packages/schematic-authoring/sch-harness.js");
+  const sheet = items => { const p = A.project("Styles"); p.documents[0].items = items; return p; };
+  const write = p => X.exportSchematic(p, p.documents[0]);
+  const read = out => WaffleSCH.read("Styles.SchDoc", null, out.content).documents[0].items;
+  const lines = (out, type) => out.content.split("\r\n").filter(l => l.startsWith("|RECORD=" + type + "|"));
+  const line = o => "|" + Object.entries(o).map(([k, v]) => k + "=" + v).join("|");
+  const styled = WaffleSCH.read("Styles.SchDoc", null, [
+    {RECORD:31, FONTIDCOUNT:2, SIZE1:10, FONTNAME1:"Arial", SIZE2:14, FONTNAME2:"Courier New", BOLD2:"T"},
+    {RECORD:27, LOCATIONCOUNT:2, X1:100, Y1:500, X2:200, Y2:500, LINEWIDTH:2, COLOR:255},
+    {RECORD:25, "LOCATION.X":150, "LOCATION.Y":500, TEXT:"N", COLOR:255, JUSTIFICATION:2, ORIENTATION:3, FONTID:2},
+    {RECORD:4, "LOCATION.X":10, "LOCATION.Y":10, FONTID:2, TEXT:"T", COLOR:255, JUSTIFICATION:5, ORIENTATION:1},
+    {RECORD:14, "LOCATION.X":10, "LOCATION.Y":10, "CORNER.X":50, "CORNER.Y":50, COLOR:255, AREACOLOR:65280, ISSOLID:"T", LINEWIDTH:2},
+    {RECORD:18, STYLE:3, WIDTH:50, HEIGHT:10, "LOCATION.X":300, "LOCATION.Y":500, NAME:"P", IOTYPE:1, ALIGNMENT:2, COLOR:255, AREACOLOR:65280, TEXTCOLOR:16711680, FONTID:1}
+  ].map(line).join("\r\n"));
+  const look = i => [i.kind, i.angle, i.fill, i.schPaint], items = styled.documents[0].items;
+  assert.deepEqual(read(write(sheet(items))).map(look), items.map(look), "colours, line widths, fonts, turns and alignment are written back");
+
+  const points = Array.from({length:60}, (_, k) => [2.54 * k, (k & 1) * 2.54]), long = write(sheet([{id:"w", kind:"wire", points}]));
+  assert.match(lines(long, 27)[0], /\|LOCATIONCOUNT=50\|.*\|EXTRALOCATIONCOUNT=10\|EX51=\d+\|/);
+  assert.match(lines(long, 27)[1], /\|IGNOREONLOAD=T\|LOCATIONCOUNT=11\|/);
+  assert.deepEqual(read(long).map(i => i.points.length), [60]);
+
+  // 250 mil is 2 and 500000. An import from before sourceSheetVersion read it ten times too long, and keeps what its file said.
+  const block = {id:"s", kind:"sheetsymbol", name:"S", file:"C.SchDoc", x:0, y:0, w:20, h:30, entries:[{id:"e", name:"E", side:"left", offset:6.35}]};
+  const fraction = o => { const q = sheet([block]); Object.assign(q.documents[0], o); return /\|DISTANCEFROMTOP=2\|DISTANCEFROMTOP_FRAC1=(\d+)/.exec(lines(write(q), 16)[0])[1]; };
+  assert.deepEqual([{}, {sourceName:"S.SchDoc", sourceSheetVersion:1}, {sourceName:"S.SchDoc"}].map(fraction), ["500000", "500000", "50000"]);
+  // Written as Altium writes an entry; in the older way it has the mark by which the reader knows it. Each item tells
+  // which it is, as a merge can bring items of two imports to one sheet.
+  for (const [schSource, frac, mark] of [[undefined, "500000", false], [{record:1, role:"sheetsymbol", entries:1}, "500000", false], [{record:1, role:"sheetsymbol"}, "50000", true]]) {
+    const q = sheet([{...block, ...(schSource ? {schSource} : {})}]); Object.assign(q.documents[0], {sourceName:"S.SchDoc", sourceSheetVersion:1});
+    const out = write(q), [entry] = lines(out, 16);
+    assert.deepEqual([/FRAC1=(\d+)/.exec(entry)[1], /\|ISNOTACCESIBLE=T/.test(entry), /\|TEXTFONTID=1(\||$)/.test(entry), /\|TEXTSTYLE=Full/.test(entry)], [frac, mark, true, !mark]);
+    assert.ok(Math.abs(read(out)[0].entries[0].offset - 6.35) < 1e-6, "either way the entry stays in its place");
+  }
+
+  const harness = write(sheet([{id:"h", kind:"harnessconnector", x:25.4, y:-50.8, w:15.24, h:15.24, side:"left", offset:7.62, harnessType:"I2C", entries:[{id:"a", name:"SDA", side:"right", offset:2.54}]},
+    {id:"l", kind:"signalharness", points:[[0, -43.18], [25.4, -43.18]]}]));
+  const [box, end] = read(harness);
+  assert.deepEqual([box.kind, box.side, box.offset, box.harnessType, box.entries.map(e => [e.name, e.side, e.offset]), end.kind],
+    ["harnessconnector", "left", 7.62, "I2C", [["SDA", "right", 2.54]], "signalharness"]);
+  assert.ok(nearP(end.points[1], [box.x, box.y + 7.62]), "the harness line still meets the connector");
+  assert.match(harness.diagnostics.join(" "), /Signal harnesses are written/);
+  // A connector without an offset of its own connects where Waffle draws its point.
+  const plain = {id:"h", kind:"harnessconnector", x:25.4, y:-50.8, w:15.24, h:12.7, side:"left", harnessType:"I2C", entries:[]}, [back] = read(write(sheet([plain])));
+  assert.equal(back.offset, WaffleSchHarness.pinOffset(plain));
+
+  const note = /line break, a tab or a \| was changed/;
+  assert.match(write(sheet([{id:"t", kind:"label", text:"A|B", x:0, y:0}])).diagnostics.join(" "), note);
+  assert.doesNotMatch(write(sheet([{id:"t", kind:"label", text:"A=B", x:0, y:0}])).diagnostics.join(" "), note);
+  console.log("PASS Altium schematic export writes back styles, long wires, entry offsets and harnesses, and says when it changed text");
+}
+
+// A text board's component parameters (ParamItem records) are read as a binary board's are.
+{
+  const rows = ["RECORD=Board|KIND=Protel_Advanced_PCB|VERSION=5.00", "RECORD=Component|ID=3|LAYER=TOP|X=100mil|Y=100mil|PATTERN=R|SOURCEDESIGNATOR=R1",
+    "RECORD=ParamItem|PRIMITIVEINDEX=Component#3|NAME=Tolerance|VALUE=1%|ISIMPORTED=TRUE", "RECORD=ParamItem|PRIMITIVEINDEX=Component#9|NAME=Lost|VALUE=1|ISIMPORTED=TRUE"];
+  const read = WafflePCB.read("Parameters.PcbDoc", null, rows.map(r => "|" + r).join("\r\n"));
+  assert.deepEqual({...read.library[0].parameters}, {Tolerance: "1%"});
+  assert.ok(read.notes.some(n => /Omitted paramitem/.test(n)), "a parameter without its component is noted");
+}
+// The writer keeps a part's parameters and layer, and two nets that differ only in what the format cannot hold stay two.
+{
+  const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb");
+  project.library.push({id: "r", name: "R", prefix: "R", value: "", parameters: {Tolerance: "1%", Empty: ""}, footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
+  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}},
+    ...["A|B", "A\u00a6B", " A\u00a6B"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]})));
+  R.store(board, project, {...R.create(), netClasses: {Pair: ["A|B", "A\u00a6B"]}});
+  const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes), doc = back.documents[0], part = doc.items.find(i => i.kind === "part");
+  assert.deepEqual({...back.library[0].parameters}, {Tolerance: "1%", Empty: ""});
+  assert.equal(part.layer, "Mechanical 5");
+  const nets = doc.items.filter(i => i.kind === "track").map(i => i.net);
+  assert.deepEqual(nets, ["A\u00a6B_3", "A\u00a6B", "A\u00a6B_2"]);
+  assert.equal(part.pinNets["1"], nets[0]);
+  const pair = file.content.split(/\r?\n/).find(l => /RECORD=Class\|NAME=Pair\|/.test(l));
+  assert.ok(pair.includes("|M0=" + nets[0] + "|M1=" + nets[1] + "|"), pair);
+  assert.ok(file.diagnostics.some(n => n.includes('"A|B" as "' + nets[0] + '"')));
+}
+
+// Altium does not tell capital from small letters in net names. Two nets that differ only there stay two in a new file:
+// one gets another name, the same on the sheets and the board. Names that must stay as they are are named in the notes.
+{
+  const p = A.project("Case"), [top, board] = p.documents, child = {...structuredClone(top), id: "child", name: "Child", items: []};
+  const pin = (id, x, y, ref) => ({id, kind: "part", def: "tp", ref, x, y, angle: 0});
+  p.library = [{id: "tp", name: "TP", prefix: "TP", symbol: {shapes: [], pins: [{x: 0, y: 0, name: "1", number: "1"}]}}];
+  const wire = (id, y, text, extra = {}) => [{id: id + "w", kind: "wire", points: [[0, y], [20, y]]}, {id: id + "n", kind: "netlabel", x: 5, y, text, ...extra}, pin(id + "p", 0, y, id)];
+  top.items = [...wire("TP1", 0, "RST"), ...wire("TP2", 10, "rst"), ...wire("TP3", 20, "Clk"), ...wire("TP4", 30, "Clk"),
+    {id: "s", kind: "sheetsymbol", name: "S", file: "Child.SchDoc", x: 20, y: 0, w: 20, h: 30, entries: [{id: "e", name: "rst", side: "left", offset: 10}]}];
+  child.items = [...wire("TP5", 0, "rst", {kind: "port", io: "input"}), ...wire("TP6", 10, "Local")];
+  board.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  board.items = ["RST", "rst", "Clk"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]}));
+  p.documents = [top, child, board];
+  const rules = R.create(), rule = (name, scope) => ({...rules.list.find(r => r.type === "width"), id: name, name, priority: 1, scope});
+  rules.netClasses = {Reset: ["RST", "rst"]};
+  rules.list.push(rule("One", WaffleDesignQueryRecord.selector("net", "rst")));
+  R.store(board, p, rules);
+  p.rules.list.push({id: "scope", type: "ercNetScope", scope: {languageVersion: 1, source: "object"}, netScope: "hierarchical"});
+  board.sourceRules = ["RECORD=Rule|RULEKIND=PlaneClearance|NAME=Kept|SCOPE1EXPRESSION=InNet('rst')|SCOPE2EXPRESSION=All|PRIORITY=1"];
+  const before = JSON.stringify(p), lines = (f, type) => f.content.split("\r\n").filter(l => l.startsWith("|RECORD=" + type + "|")), value = (l, key) => new RegExp("\\|" + key + "=([^|]*)").exec(l)?.[1];
+  const files = X.exportProject(p), [, sheet, sub, pcb] = files.files, names = (f, type, key = "TEXT") => lines(f, type).map(l => value(l, key));
+  assert.equal(JSON.stringify(p), before, "the project keeps its names");
+  assert.deepEqual([names(sheet, 25), names(sheet, 16, "NAME"), names(sub, 18, "NAME"), names(sub, 25)], [["RST", "rst_2", "Clk", "Clk"], ["rst_2"], ["rst_2"], ["Local"]]);
+  assert.deepEqual(names(pcb, "Net", "NAME"), ["Clk", "RST", "rst_2"]);
+  assert.match(pcb.content, /RECORD=Class\|NAME=Reset\|[^\r]*\|M0=RST\|M1=rst_2\|/);
+  // A rule keeps the nets it named. Altium's own rule named both.
+  const scope = name => value(lines(pcb, "DXPRule").find(l => value(l, "NAME") === name), "SCOPE1EXPRESSION");
+  assert.deepEqual(["One", "Kept"].map(scope), ["InNet('rst_2')", "(InNet('RST') Or InNet('rst_2'))"]);
+  for (const d of p.documents) assert.ok(files.diagnostics.some(n => n.startsWith(d.name + ": ") && n.includes('"rst" as "rst_2"')), files.diagnostics.join("\n"));
+  // A sheet or a board alone gets the names it has in the whole project.
+  assert.deepEqual([X.exportSchematic(p, child).content, X.exportBoard(p, board).content], [sub.content, pcb.content]);
+
+  // The members of a bus keep their names, so the other net gets one; two buses cannot be told apart.
+  top.items = [...wire("TP1", 0, "D0"), ...wire("TP2", 10, "d0"), {id: "b", kind: "bus", points: [[0, 40], [20, 40]]}, {id: "bn", kind: "netlabel", x: 5, y: 40, text: "d[0..1]"}];
+  p.documents = [top];
+  let out = X.exportSchematic(p, top);
+  assert.deepEqual(names(out, 25), ["D0_2", "d0", "d[0..1]"]);
+  top.items.push({id: "c", kind: "bus", points: [[0, 50], [20, 50]]}, {id: "cn", kind: "netlabel", x: 5, y: 50, text: "D[0..1]"});
+  out = X.exportSchematic(p, top);
+  assert.deepEqual(names(out, 25), ["D0", "d0", "d[0..1]", "D[0..1]"]);
+  assert.ok(out.diagnostics.some(n => /joins/.test(n) && n.includes("D0 and d0")), out.diagnostics.join("\n"));
+  top.items.push(...wire("TP3", 60, "RST"), ...wire("TP4", 70, "rst"));
+  out = X.exportSchematic(p, top);
+  assert.ok(names(out, 25).includes("rst_2") && out.diagnostics.some(n => /joins/.test(n) && n.includes("D0 and d0")), "a pair that stays is named beside one that does not");
+
+  // The nets of a differential pair keep their ends and get one number, also where only one of them needs it.
+  top.items = ["USB_P", "USB_N", "usb_P", "usb_N", "usb_2_N", "CK+", "ck+", "ck-"].flatMap((net, k) => wire("TP" + (k + 1), 10 * k, net));
+  assert.deepEqual(names(X.exportSchematic(p, top), 25), ["USB_P", "USB_N", "usb_3_P", "usb_3_N", "usb_2_N", "CK+", "ck_2+", "ck_2-"]);
+  // A bus holds one net of the pair, so the other pair gets the number.
+  top.items = ["USB_P", "USB_N", "usb_P", "usb_N"].flatMap((net, k) => wire("TP" + (k + 1), 10 * k, net))
+    .concat({id: "hc", kind: "harnessconnector", x: 90, y: 0, w: 10, h: 10, side: "left", harnessType: "H", entries: [{id: "he", name: "usb_N", side: "left", offset: 5}]});
+  assert.deepEqual(names(X.exportSchematic(p, top), 25), ["USB_2_P", "USB_2_N", "usb_P", "usb_N"]);
+
+  // Altium's own rules name nets in several forms. One that cannot be written for certain is named in the notes.
+  const source = (name, scope) => "RECORD=Rule|RULEKIND=PlaneClearance|NAME=" + name + "|PRIORITY=1|" + scope, both = "(InNet('RST') Or InNet('rst_2'))";
+  const legacy = (kind, value) => "SCOPE1COUNT=1|SCOPE1_0_KIND=" + kind + "|SCOPE1_0_VALUE=" + value + "|SCOPE2COUNT=1|SCOPE2_0_KIND=Board|SCOPE2_0_VALUE=Board";
+  board.sourceRules = [source("Forms", "SCOPE1EXPRESSION=InNet( rst ) And Net = 'RST' Or Net=rst Or Net <> 'rst' And InComponent('InNet(x)')|SCOPE2EXPRESSION=InNet(Clk)"),
+    source("Like", "SCOPE1EXPRESSION=Net Like 'r?t'|SCOPE2EXPRESSION=All"), source("Wild", "SCOPE1EXPRESSION=InNet('rst*')|SCOPE2EXPRESSION=All"),
+    source("Version 4", legacy("Net", "rst")), source("Other", legacy("NetClass", "Reset")), source("Unknown", legacy("Custom", "rst"))];
+  p.documents = [board];
+  board.items = ["RST", "rst", "Clk"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]}));
+  out = X.exportBoard(p, board);
+  const kept = name => out.content.split("\r\n").find(l => l.includes("|NAME=" + name + "|")), scopes = name => [value(kept(name), "SCOPE1EXPRESSION"), value(kept(name), "SCOPE2EXPRESSION")];
+  assert.deepEqual(scopes("Forms"), [both + " And " + both + " Or " + both + " Or Not (" + both + ") And InComponent('InNet(x)')", "InNet(Clk)"]);
+  assert.deepEqual([scopes("Like")[0], scopes("Wild")[0], scopes("Version 4")], ["Net Like 'r?t'", "InNet('rst*')", [both, "All"]]);
+  assert.doesNotMatch(kept("Version 4"), /SCOPE1COUNT|SCOPE1_0/);
+  assert.ok(kept("Other").includes(legacy("NetClass", "Reset")) && kept("Unknown").includes(legacy("Custom", "rst")));
+  assert.match(out.diagnostics.join("\n"), /former name[^\n]*: “Like”, “Unknown”\. Check/);
+  board.items = board.items.slice(1);
+  assert.doesNotMatch(X.exportBoard(p, board).diagnostics.join("\n"), /former name/);
+  // Names of one net, and of nets that Altium keeps apart too, stay as they are.
+  top.items = [...wire("TP1", 0, "RST"), {id: "x", kind: "netlabel", x: 10, y: 0, text: "rst"}]; child.items = wire("TP2", 0, "Rst");
+  p.documents = [top, child];
+  assert.deepEqual([X.exportSchematic(p, top), X.exportSchematic(p, child)].map(f => [names(f, 25), f.diagnostics.filter(n => /capital/.test(n))]), [[["RST", "rst"], []], [["Rst"], []]]);
 }

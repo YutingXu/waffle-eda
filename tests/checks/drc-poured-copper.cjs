@@ -70,6 +70,15 @@ test("two pours of different nets are compared: apart, too near, overlapping and
   assert.deepEqual(seen(shelved), [], "a shelved pour has no copper");
 });
 
+test("on a board from an Altium file two pours, and a pour and the edge, may miss their distance by 50 nm", () => {
+  const seen = (miss, fields) => poured(board([pour("a", "A", [.3 - miss, 2, 12, 12]), pour("b", "B", [12.2 - miss, 2, 20, 12])],
+    [region("A", [.3 - miss, 2, 12, 12], {polygon: "a"}), region("B", [12.2 - miss, 2, 20, 12], {polygon: "b"})], [edge(.3)], fields)).map(v => v.type).sort();
+  const both = ["boardOutlineClearance", "pourClearance"], altium = {sourceArcVersion: 1};
+  assert.deepEqual([seen(0), seen(0, altium), seen(4e-5, altium)], [[], [], []]);
+  assert.deepEqual([seen(4e-5), seen(8e-5, altium)], [both, both]);
+  assert.deepEqual(seen(.2, altium), [...both, "short"], "copper that touches");
+});
+
 test("copper of no net that joins nets is one short that names them all, also through more copper of no net", () => {
   const tracks = [track("a", "A", [[5, 1], [5, 5]]), track("b", "B", [[10, 1], [10, 5]]), track("c", "C", [[25, 1], [25, 5]])];
   const joined = [region("", [4, 4, 16, 6]), region("", [15, 5, 30, 8])];

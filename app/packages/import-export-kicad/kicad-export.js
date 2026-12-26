@@ -436,7 +436,7 @@ globalThis.WaffleKiCad = (() => {
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
     const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
-    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>o.maskExpansion!==undefined&&opening(o,standardLayer(o.layer))!==undefined));
+    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>o.maskExpansion!==undefined&&!(o.fill&&o.net)&&opening(o,standardLayer(o.layer))!==undefined));
     target.modern=openVias||stacks||openLines||users.size>0;
     if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing",users.size&&"drawings on User.10 or above"].filter(Boolean).join(", ")+".");
     function segments(points,width,layer,net,key,locked="",source,open){
@@ -592,6 +592,11 @@ globalThis.WaffleKiCad = (() => {
       boardObjects.push(zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
         minThickness:.01,outline:pts,holes,fills:[[l,fracture([pts,...holes])]],fill:{island:1}}));
       if(o.strokeOutline&&o.width>0)segments([...pts,pts[0]],o.width,l,o.net,key+"/outline",lock(o));
+      // A zone has no opening of its own: it is drawn on the mask layer.
+      for(const film of WafflePCBAppearance.traceOpenings(o,o.layer))if(/ mask$/.test(film.layer)){
+        const {regionShape,maskExpansion,pasteExpansion,...drawn}=film;
+        boardObjects.push(...graphic({...drawn,points:place(film.points)},null,key+"/mask"));
+      }else addNote("Solder paste openings over tracks and drawings were left out.");
       counts.zones++;counts.zoneFills++;
       if(teardrop){counts.teardrops++;addNote("Teardrops became small solid zones with their exact copper. KiCad 7+ can regenerate native teardrops (Edit › Edit Teardrops).");}
       else addNote("Net-assigned copper fills and regions became solid zones with their exact copper.");

@@ -86,7 +86,6 @@
   "packages/datasheets/datasheet-reader.js|dependency": 16,
   "packages/datasheets/datasheets.js|.catch": 2,
   "packages/datasheets/datasheets.js|catch": 3,
-  "packages/dfm-dfa/dfm.js|.catch": 1,
   "packages/dfm-dfa/dfm.js|catch": 4,
   "packages/drawings/drawing-fab.js|catch": 1,
   "packages/drawings/drawing-templates.js|catch": 6,

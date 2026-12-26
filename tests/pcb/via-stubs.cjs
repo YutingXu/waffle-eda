@@ -27,6 +27,9 @@ close(row("v2").stubBottom, z("Bottom").z + z("Bottom").t - (z("Inner 1").z + z(
 assert.equal(row("v2").stubTop, 0);
 assert.equal(row("v2").status, "over");
 assert.deepEqual(row("v2").recommend, {from: "bottom", toLayer: "Inner 1"});
+// On a board from an Altium file the report judges as the rule check does (rules.js judgement).
+for (const [from, over, status] of [[{}, 13e-6, "over"], [{sourceArcVersion: 1}, 13e-6, "ok"], [{sourceArcVersion: 1}, 60e-6, "over"]])
+  assert.equal(VS.report({...doc, ...from}, defs, {max: row("v2").residual - over}).rows.find(r => r.id === "v2").status, status, JSON.stringify(from) + " " + over);
 assert.equal(row("v3").status, "backdrilled");
 close(row("v3").residual, .1, "a back-drill leaves its stub limit");
 assert.equal(row("v4").status, "severed", "a back-drill through a used layer is flagged");

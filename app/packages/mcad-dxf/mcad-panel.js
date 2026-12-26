@@ -18,7 +18,7 @@ globalThis.WaffleMCADPanel = (() => {
   const G = globalThis, MC = () => G.WaffleMCAD, ST = () => G.WaffleMCADStep;
   const t = G.WaffleI18n?.define({ "mcad.export.closed_outline": "Define a closed board outline before exporting to MCAD." }); // i18n-ignore: explicit key
   const MAX_XML = 64 * 1048576, MAX_STEP = 32 * 1048576, EMBED = 2 * 1048576;
-  let host = null, panel = null, ui = null, hover = null, paintTimer = 0;
+  let host = null, panel = null, ui = null, hover = null, paintTimer = 0, read = null;
   const hasDOM = () => !!G.document?.createElement;
   G.WaffleI18n?.scope?.(".panel-mcad", ["mcad"]); // scripts/i18n-extract.py extracts this file's literals under "mcad"
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
@@ -335,11 +335,11 @@ globalThis.WaffleMCADPanel = (() => {
     return true;
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
-  function row(x, live) {
-    const current = ui.current;
-    const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "");
+  function row(x, live, stale) {
+    const current = ui.current, edited = stale?.has(x.id) ? "Changed here since the import" : live && x.unsent ? "Changed here since the last export" : "";
+    const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
     const text = el("span", "mcad-text");
-    text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
+    text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
     r.append(el("span", "mcad-dot"), text);
     if (live) {
       function choose(ok) {
@@ -418,6 +418,14 @@ globalThis.WaffleMCADPanel = (() => {
       box.append(row2);
     }
   }
+  // The exchange status and the proposals under a later edit, measured over the whole board: once for each revision of it.
+  function measured(d) {
+    if (read?.current()) return read;
+    read = {current: capture()};
+    try { read.stale = MC().changedHere(host.project(), d); read.status = MC().status(host.project(), d); }
+    catch (e) { read.problem = e.message; }
+    return read;
+  }
   function paint() {
     clearTimeout(paintTimer); paintTimer = 0;
     if (!panel || panel.hidden || !host) return;
@@ -430,13 +438,11 @@ globalThis.WaffleMCADPanel = (() => {
       return;
     }
     ui.current = capture(false);
-    try {
-      const s = MC().status(host.project(), d), ch = s.changes_since_baseline;
-      ui.status.textContent = (s.baseline ? "Baseline " + s.baseline.sequence + (s.baseline.at ? " · " + s.baseline.at.replace("T", " ") : "") + (ch ? " · " + (ch.added + ch.changed + ch.removed) + " changed since" : "") : "No IDX baseline yet") +
-        " · " + plural(s.inbox.pending, "pending proposal");
-    } catch (e) { ui.status.textContent = e.message; }
+    const {stale, status: s, problem} = measured(d), ch = s?.changes_since_baseline;
+    ui.status.textContent = problem || (s.baseline ? "Baseline " + s.baseline.sequence + (s.baseline.at ? " · " + s.baseline.at.replace("T", " ") : "") + (ch ? " · " + (ch.added + ch.changed + ch.removed) + " changed since" : "") : "No IDX baseline yet") +
+      " · " + plural(s.inbox.pending, "pending proposal");
     const inbox = MC().peek(d)?.inbox || [], live = inbox.filter(x => x.status === "pending"), done = inbox.filter(x => x.status !== "pending").slice(-200).reverse();
-    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true)) : [el("p", "mcad-note", "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure.")]));
+    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true, stale)) : [el("p", "mcad-note", "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure.")]));
     ui.bulk.hidden = !live.length;
     ui.decided.hidden = !done.length;
     ui.decided.querySelector("summary").textContent = "Decided and notes (" + done.length + ")";

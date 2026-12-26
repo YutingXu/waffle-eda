@@ -244,4 +244,12 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
   assert.equal(refs.length, 4, "two different parts added as R7 are both kept");
   if (two.renumbered) assert.deepEqual(refs, ["R1", "R7", "R8", "R9"], "theirs is renumbered to R8");
 }
+// Many objects that are alike are numbered in order, without each one passing over all those before it.
+{
+  const ids = WaffleAltiumIds.scope("Alike.PcbDoc"), via = {kind: "via", x: 1, y: 1}, began = performance.now(), out = [];
+  assert.equal(ids.content("via", {...via, x: 2}).endsWith("-2"), false);
+  for (let i = 0; i < 16000; i++) out.push(ids.content("via", via));
+  assert.deepEqual([out[1], out[15999], new Set(out).size], [out[0] + "-2", out[0] + "-16000", 16000]);
+  assert.ok(performance.now() - began < 15000, "16,000 alike took " + Math.round(performance.now() - began) + " ms");
+}
 console.log("altium-ids: ok");

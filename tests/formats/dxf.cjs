@@ -322,4 +322,92 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   assert.deepEqual(X.read(tiny).warnings,[]);
 }
 
+// What the drawing does not show is not board geometry: paper space and invisible entities are left out and named;
+// layers that are off or frozen are marked.
+{
+  const said = [], line = (layer, ...extra) => [[0,"LINE"],[8,layer],...extra,[10,0],[20,0],[11,5],[21,0]];
+  const r = X.read(dxf(header(4), sec("TABLES",[[0,"TABLE"],[2,"LAYER"],[0,"LAYER"],[2,"Frozen"],[70,1],[62,3],[0,"LAYER"],[2,"Off"],[70,0],[62,-3],[0,"ENDTAB"]]),
+    sec("ENTITIES", line("Model"), line("Sheet",[67,1]), line("Ghost",[60,1]), line("Frozen"), line("Off"))), {entityResult: (...a) => said.push(a)});
+  assert.deepEqual(r.entities.map(e => e.layer), ["Model","Frozen","Off"]);
+  for (const words of [/^Paper space/, /^Invisible/, /off or frozen in the drawing: Frozen, Off$/]) assert.ok(r.warnings.some(w => words.test(w)), String(words));
+  assert.deepEqual(said.filter(a => a[2] === "dropped").map(a => [a[3], !!a[4]]), [["Sheet",true],["Ghost",true]]);
+  assert.deepEqual(r.layers.filter(l => l.off || l.frozen).map(l => [l.name, !!l.off, !!l.frozen]).sort(), [["Frozen",false,true],["Off",true,false]]);
+}
+// Hostile numbers end at once: an ellipse ending at -1e17 rad, a spline of degree 3000, and nested arrays of undefined blocks.
+{
+  const started = performance.now();
+  const e = X.read(dxf(header(4), sec("ENTITIES",[[0,"ELLIPSE"],[8,"0"],[10,0],[20,0],[11,10],[21,0],[40,.5],[41,0],[42,"-1e17"]])));
+  assert.equal(e.entities.length, 1);
+  const p = 3000, knots = Array.from({length: 2 * p + 3}, (_, i) => [40, i]), ctrl = Array.from({length: p + 2}, (_, i) => [[10, i], [20, i % 7]]).flat();
+  const s = X.read(dxf(header(4), sec("ENTITIES",[[0,"SPLINE"],[8,"0"],[70,8],[71,p],...knots,...ctrl])));
+  assert.ok(s.warnings.some(w => /degree above 32/.test(w)));
+  const none = Array.from({length: 5000}, () => [[0,"INSERT"],[8,"0"],[2,"NONE"]]).flat();
+  assert.throws(() => X.read(dxf(header(4), sec("BLOCKS",[[0,"BLOCK"],[8,"0"],[2,"A"],[10,0],[20,0],...none,[0,"ENDBLK"]]), sec("ENTITIES",[[0,"INSERT"],[8,"0"],[2,"A"],[10,0],[20,0],[70,1000],[71,100]]))), /400,000 block placements/);
+  assert.ok(performance.now() - started < 5000);
+  // A negative end parameter still means the arc on from the start: from 0 to -90 degrees is three quarters of a turn.
+  const q = X.read(dxf(header(4), sec("ENTITIES",[[0,"ELLIPSE"],[8,"0"],[10,0],[20,0],[11,10],[21,0],[40,1],[41,0],[42,-Math.PI / 2]]))).entities[0].segs[0];
+  close(q.end - q.start + (q.end < q.start ? 360 : 0), 270, 1e-6, "sweep");
+}
+// Text in the drawing's own code page and \U+XXXX escapes; the units of a US survey drawing; a cut array; a fit-point spline.
+{
+  const latin = s => Uint8Array.from(s, c => c.charCodeAt(0)), layers = r => r.entities.map(e => e.layer);
+  const page = name => sec("HEADER",[[9,"$ACADVER"],[1,"AC1018"],[9,"$DWGCODEPAGE"],[3,name],[9,"$INSUNITS"],[70,21]]);
+  const line = l => sec("ENTITIES",[[0,"LINE"],[8,l],[10,0],[20,0],[11,5],[21,0]]);
+  assert.deepEqual(layers(X.read(latin(dxf(page("ANSI_1252"), line("M\xe4"))))), ["Mä"]);
+  let cyrillic = true;
+  try { new TextDecoder("windows-1251"); } catch { cyrillic = false; } // the JavaScriptCore shim has no such table
+  if (cyrillic) assert.deepEqual(layers(X.read(latin(dxf(page("ANSI_1251"), line("\xcf"))))), ["П"]);
+  assert.deepEqual(layers(X.read(new TextEncoder().encode(dxf(page("ANSI_1252"), line("Mä"))))), ["Mä"], "UTF-8 is read as UTF-8 whatever the header says");
+  const r = X.read(dxf(page("ANSI_1252"), line("\\U+5916\\U+5F62")));
+  assert.deepEqual(layers(r), ["外形"]);
+  close(r.units.mm, 304.8006096, 1e-6, "US survey foot"); assert.equal(r.units.assumed, false);
+  const array = X.read(dxf(header(4), sec("BLOCKS",[[0,"BLOCK"],[8,"0"],[2,"B"],[10,0],[20,0],[0,"LINE"],[8,"0"],[10,0],[20,0],[11,1],[21,0],[0,"ENDBLK"]]), sec("ENTITIES",[[0,"INSERT"],[8,"0"],[2,"B"],[10,0],[20,0],[44,2],[70,1500]])));
+  assert.ok(array.warnings.some(w => /more than 1000 columns/.test(w)));
+  const fit = X.read(dxf(header(4), sec("ENTITIES",[[0,"SPLINE"],[8,"A"],[70,0],[71,3],[11,0],[21,0],[11,4],[21,1],[11,8],[21,0]])));
+  assert.deepEqual(fit.warnings, ["Splines given only by fit points were drawn as straight lines between them"]);
+}
+// Layers whose R12 names would coincide stay apart, and what the export leaves out of a chosen layer is reported.
+{
+  const names = ["Mechanical 1","Mechanical_1","外形","尺寸"], seg = [S.line([0,0],[10,0])];
+  const back = X.read(X.write(names.map(layer => ({layer, segs: seg, closed: false}))));
+  assert.equal(new Set(back.entities.map(e => e.layer)).size, 4, back.entities.map(e => e.layer).join());
+  const prj = A.project("Left out", []), doc = prj.documents.find(d => d.kind === "pcb"), said = [];
+  doc.items.push({id:"t", kind:"label", layer:"Silk", text:"REV A", x:5, y:5, size:1}, {id:"p", kind:"pad", number:"1", layer:"Top", x:8, y:8, w:1, h:1, shape:"rect", net:""});
+  X.exportBoard(doc, new Map(), {layers:["Silk","Top"], sourceEntity: (kind, id, status, reason) => said.push([id, status, !!reason])});
+  assert.deepEqual(said.filter(x => ["t","p"].includes(x[0])), [["t","dropped",true],["p","dropped",true]]);
+}
+// A drawing with nothing in model space is its paper space; beside a model, whichever comes first, the sheet is left out.
+{
+  const line = (layer, x, ...extra) => [[0,"LINE"],[8,layer],...extra,[10,x],[20,0],[11,x + 5],[21,0]], read = (...e) => { const said = [], r = X.read(dxf(header(4), sec("ENTITIES", ...e)), {entityResult: (...a) => said.push(a[2])}); return {layers: r.entities.map(e => e.layer), warnings: r.warnings.join("|"), said}; };
+  const only = read(line("A", 0, [67,1]), line("B", 9, [67,1]));
+  assert.deepEqual([only.layers, only.said], [["A","B"], ["kept","kept"]]);
+  assert.match(only.warnings, /^Model space is empty, so the paper space \(layout\) was read/);
+  for (const both of [read(line("A", 0, [67,1]), line("M", 9)), read(line("M", 9), line("A", 0, [67,1]))]) {
+    assert.deepEqual([both.layers, both.said.sort()], [["M"], ["dropped","kept"]]);
+    assert.match(both.warnings, /^Paper space \(layout\) entities were skipped$/);
+  }
+  // A model whose objects can't be read is not empty: its sheet frame is not the drawing.
+  for (const model of [[[0,"TEXT"],[8,"M"],[10,1],[20,1],[1,"note"]], line("M", 9, [60,1]), [[0,"INSERT"],[8,"M"],[2,"GONE"],[10,0],[20,0]]]) for (const order of [[model, line("A", 0, [67,1])], [line("A", 0, [67,1]), model]]) {
+    const none = read(...order);
+    assert.deepEqual([none.layers, none.said], [[], ["dropped","dropped"]]);
+    assert.match(none.warnings, /Nothing in model space could be read/);
+    assert.doesNotMatch(none.warnings, /is empty/);
+  }
+}
+// Lines too coarse for an arc leave as the lines they are, on a layer, in a footprint and as the board; the points of a true arc leave as one.
+{
+  const turn = (n, r, sweep) => Array.from({length: n + (sweep < 360)}, (_, i) => i * sweep / n * Math.PI / 180).map(t => [r * Math.cos(t), r * Math.sin(t)]);
+  for (const mode of ["polyline", "primitives"]) for (const [name, points, closed, arcs] of [["18-gon", turn(18, 20, 360), true, 0], ["fan", [...turn(5, 5, 90), [0, 0]], true, 0], ["circle", turn(100, 5, 360), true, 2], ["bend", turn(40, 5, 90), false, 1]]) {
+    const doc = A.sheet("pcb", name), path = {layer: "Silk", width: .1, points, closed};
+    doc.items.push({id: "g", kind: "graphic", ...path}, {id: "u", kind: "part", def: "f", ref: "F1", x: 0, y: 0, angle: 0});
+    if (closed) S.apply(doc, {contour: S.polySegments(points, true), cutouts: [S.polySegments(turn(18, 1, 360).map(([x, y]) => [x + 1.5, y + 1.5]), true)]});
+    const defs = new Map([["f", {id: "f", name: "F", prefix: "F", footprint: {pads: [], shapes: [{kind: "path", ...path}]}}]]), layers = X.layersOf(doc, defs).map(l => l.name);
+    const read = o => X.segments(X.read(X.exportBoard(doc, defs, {mode, ...o}).text)), drawn = read({layers, outline: false}).map(s => s.seg);
+    assert.equal(drawn.filter(g => g.kind === "arc").length, 2 * arcs, name + " " + mode);
+    for (const p of drawn.flatMap(g => S.ends(g))) assert.ok(points.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3), name + " " + mode);
+    if (!closed) continue;
+    const {contour, cutouts} = S.fromSegments(read({})).shape;
+    assert.deepEqual([contour.length, cutouts.map(c => c.length), S.area({contour, cutouts}).toFixed(4)], [points.length, [18], S.area(doc.boardShape).toFixed(4)], name + " " + mode);
+  }
+}
 console.log("dxf tests passed");
