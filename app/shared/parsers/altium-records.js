@@ -458,6 +458,16 @@ globalThis.WaffleAltiumRecords = (() => {
       [[key + "EXPANSIONMODE", "Manual"], [key + "EXPANSION_MANUAL", mil(o[field])]] : []);
   }
 
+  // The drawn edge of a filled shape (artworkInk, strokeOutline) as open lines and arcs of its width: a fill or a
+  // region of Altium's has no edge of its own.
+  function edgeStrokes(s) {
+    if (!s.fill || s.cutout || !s.strokeOutline || !(s.width > 0) || !(s.points?.length >= 3)) return [];
+    const {fill, fillRect, strokeOutline, regionShape, arc, ...edge} = s, contour = globalThis.WaffleBoardShape?.regionOf?.(s)?.contour;
+    if (!contour?.some(e => e.kind === "arc")) return [{...edge, closed: true}];
+    return contour.map(e => e.kind === "arc" ? {...edge, closed: false, arc: e, points: [globalThis.Waffle.arcPoint(e, e.start), globalThis.Waffle.arcPoint(e, e.end)]} :
+      {...edge, closed: false, points: [e.a, e.b]});
+  }
+
   // MODEL.3D.ROTZ of a 3D body turned by `turn` degrees in the board plane. Altium keeps that turn here and leaves
   // MODEL.2D.ROTATION at 0. The model of a body on the bottom is turned over, so there it runs the other way. The
   // outline of an extruded body is drawn already turned.
@@ -511,7 +521,7 @@ globalThis.WaffleAltiumRecords = (() => {
     dv.setInt32(17, u(-a[1]), true);
     dv.setInt32(21, u(b[0]), true);
     dv.setInt32(25, u(-b[1]), true);
-    dv.setInt32(29, Math.max(1, u(width)), true);
+    dv.setInt32(29, Math.max(width > 0 ? 1 : 0, u(width)), true);
     setV7(dv, 41, layerByte);
     if (mask != null) geom[45] = mask;
     return typedRecord(4, geom);
@@ -523,7 +533,7 @@ globalThis.WaffleAltiumRecords = (() => {
     dv.setInt32(21, Math.max(1, u(r)), true);
     dv.setFloat64(25, startDeg, true);
     dv.setFloat64(33, endDeg, true);
-    dv.setInt32(41, Math.max(1, u(width)), true);
+    dv.setInt32(41, Math.max(width > 0 ? 1 : 0, u(width)), true);
     setV7(dv, 52, layerByte);
     if (mask != null) geom[56] = mask;
     return typedRecord(1, geom);
@@ -557,11 +567,11 @@ globalThis.WaffleAltiumRecords = (() => {
     for (let i = 0; i < 32; i++) dv.setInt32(75 + i * 4, dia, true);
     return typedRecord(3, geom);
   }
-  // Rounded-rectangle corner as Altium's percentage of the short side's half.
-  function padCornerPercent(pad, row) {
-    const ratio = globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad);
-    return Math.min(100, Math.max(0, Math.round(ratio * 200)));
-  }
+  // Rounded-rectangle corner as Altium's percentage of the short side's half, which binary files hold as a whole number.
+  const cornerPercent = (pad, row) => globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad) * 200;
+  const padCornerPercent = (pad, row) => Math.min(100, Math.max(0, Math.round(cornerPercent(pad, row))));
+  const wholeCornerPercent = (pad, row) => Math.abs(cornerPercent(pad, row) - padCornerPercent(pad, row)) < .005;
+  const CORNER_NOTE = "Rounded pad corners are written as a whole percent, as Altium keeps them.";
   const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
   // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is
   // round there, with its shape and corner in the details block (532 + layer, 564 + layer).
@@ -621,23 +631,41 @@ globalThis.WaffleAltiumRecords = (() => {
     return typedRecord(2, shortStringBytes(o.number ?? ""), none, shortStringBytes("|&|0"), none, geom, details);
   }
   const TEXT_JUSTIFICATIONS = ["top-left", "middle-left", "bottom-left", "top-center", "center", "bottom-center", "top-right", "middle-right", "bottom-right"];
+  // How Altium holds a text: `code` is its justification about [o.x, o.y] (1 to 9, 0 for none) and `at` the lower-left
+  // point where its writing starts. `box` is the source's own text box while it still belongs to this text, `ink` the
+  // width and height of a justified text laid out here.
+  function textPlacement(o, bottom, shown = o.text) {
+    const mirrored = o.mirrored ?? bottom, saved = o.sourceTextBox, T = globalThis.WafflePCBText;
+    const justify = o.justify || (o.align === "center" ? "bottom-center" : o.align === "right" ? "bottom-right" : undefined);
+    const style = saved && (o.font === "truetype" ? saved.font !== "stroke" && saved.family === (o.family || "Arial") && !!saved.bold === !!o.bold && !!saved.italic === !!o.italic :
+      saved.font === "stroke" && saved.strokeFont === (o.strokeFont || "default") && saved.strokeWidth === (o.width || 0));
+    const box = style && saved.text === shown && saved.size === (o.size > 0 ? o.size : 1) ? saved : null, code = TEXT_JUSTIFICATIONS.indexOf(justify) + 1;
+    let offset = null, ink = null;
+    if (code && box?.sourceJustify === justify && Array.isArray(box.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) offset = box.writingOffset;
+    else if (code && T) {
+      // Changed lettering and earlier projects have no matching saved pen offset.
+      // Align their actual ink to the same box in the native lower-left writing frame.
+      const item = {...o, text: shown, mirrored: false, justify}, placed = T.layoutItem(item).box;
+      const writing = T.layoutItem({...item, justify: "bottom-left", sourceTextBox: saved ? {...saved, mode: "baseline"} : undefined}).box;
+      if (placed && writing) {
+        offset = [placed[0] - writing[0], placed[1] - writing[1]];
+        ink = {width: placed[2] - placed[0], height: placed[3] - placed[1]};
+      }
+    }
+    const v = offset ? globalThis.Waffle.rotate([mirrored ? -offset[0] : offset[0], offset[1]], o.angle || 0) : [0, 0];
+    return {mirrored, code, box, ink, at: [o.x + v[0], o.y + v[1]]};
+  }
   // A text; `role` "designator" or "comment" marks a component's own strings.
   function textRecord(o, layerByte, wideIdx, role = null, head = {}, u = ticks) {
     const size = o.size > 0 ? o.size : 1, width = o.width > 0 ? o.width : Math.min(.25, size / 8);
-    const ttf = o.font === "truetype", mirrored = !!o.mirrored, angle = o.angle || 0;
+    const ttf = o.font === "truetype", angle = o.angle || 0;
+    const {mirrored, code, box, ink, at: [bx, by]} = textPlacement(o, /^Bottom/.test(LAYER_BY_BYTE[layerByte]));
     const geom = new Uint8Array(252), dv = primitiveHeader(geom, layerByte, head);
-    let bx = o.x, by = o.y;
-    const justify = o.justify ? TEXT_JUSTIFICATIONS.indexOf(o.justify) : -1, box = o.sourceTextBox;
-    if (justify >= 0) {
-      geom[132] = justify + 1;
+    if (code) {
+      geom[132] = code;
       geom[240] = 1;
       dv.setInt32(244, u(o.x), true);
       dv.setInt32(248, u(-o.y), true);
-      if (Array.isArray(box?.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) {
-        const v = globalThis.Waffle.rotate([mirrored ? -box.writingOffset[0] : box.writingOffset[0], box.writingOffset[1]], angle);
-        bx = o.x + v[0];
-        by = o.y + v[1];
-      }
     }
     dv.setInt32(13, u(bx), true);
     dv.setInt32(17, u(-by), true);
@@ -660,11 +688,12 @@ globalThis.WaffleAltiumRecords = (() => {
       }
     }
     dv.setUint32(115, wideIdx >>> 0, true);
-    if (box && box.width > 0 && box.height > 0) {
-      const pen = ttf ? 0 : (o.width || 0);
-      dv.setInt32(124, u(box.width + pen), true);
-      dv.setInt32(128, u(box.height + pen), true);
-      if (box.mode === "frame") {
+    const extent = box || ink;
+    if (extent && extent.width > 0 && extent.height > 0) {
+      const pen = ttf ? 0 : (box ? o.width || 0 : width);
+      dv.setInt32(124, u(extent.width + pen), true);
+      dv.setInt32(128, u(extent.height + pen), true);
+      if (box?.mode === "frame") {
         geom[230] = 1;
         if (box.margin > 0) {
           geom[231] = 1;
@@ -899,8 +928,8 @@ globalThis.WaffleAltiumRecords = (() => {
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
-    inscribedPadSize, resolveStepModel, expansionFields, bodyRotZ,
-    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, legacyPadShape, isRoundRectShape, textRecord, contourRecord
+    inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

@@ -483,6 +483,40 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   console.log("PASS PcbLib primitive records use Altium's layouts and read back identically through the independent reader");
 }
 
+// A shape's drawn edge is copper of its own: a library and a board hold it as lines and arcs on the shape. Lines of no
+// width, justified and bottom-side text, and the copper of a drilled custom pad on inner layers stay as they are.
+{
+  const S = WaffleBoardShape, contour = [{kind: "line", a: [0, 0], b: [4, 0]}, {kind: "arc", c: [2, 0], r: 2, start: 0, end: 180, ccw: true}], round = S.flattenContour(contour);
+  const edge = {kind: "path", layer: "Top", width: .4, fill: true, closed: true, strokeOutline: true};
+  const footprint = {name: "EDGES", pads: [{number: "1", x: 0, y: 20, w: 2, h: 2, drill: .5, layer: "Multi", shape: "custom", poly: [[-1, -1], [1, -1], [0, 1]]},
+    {number: "2", x: 5, y: 20, w: 2, h: 1, layer: "Top", shape: "roundrect", roundrectRadiusRatio: .123}, {number: "3", x: 9, y: 20, w: 2, h: 1, layer: "Top", shape: "trapezoid"}], shapes: [
+    {...edge, points: round, regionShape: {version: 1, contour, cutouts: [], sig: S.signature(round)}},
+    {...edge, points: [[10, 0], [14, 0], [12, 3]]},
+    {kind: "circle", layer: "Top", x: 20, y: 0, r: 1, width: .2, fill: true},
+    {kind: "path", layer: "Silk", width: 0, points: [[0, 5], [2, 5]]},
+    {kind: "text", layer: "Bottom silk", text: "BOT", x: 0, y: 8, size: 1, width: .1},
+    {kind: "text", layer: "Silk", text: "RIGHT", x: 0, y: 10, size: 1, width: .1, align: "right"}
+  ]};
+  const project = A.project("Edges"), board = project.documents.find(d => d.kind === "pcb"), copper = ["Top", "Inner 1", "Inner 2", "Bottom"];
+  board.stackup = {version: 1, drillPairs: [], layers: copper.flatMap((key, k) => [...k ? [{type: "Dielectric", name: "D", material: "FR-4", thickness: .3, dielectric: "Core", dk: 4.5}] : [], {key, type: "Signal", name: key, material: "Copper", thickness: .035}])};
+  project.library.push({id: "edges", name: "EDGES", prefix: "U", value: "", footprint});
+  board.items.push({id: "u1", kind: "part", def: "edges", ref: "U1", value: "E", x: 30, y: 30, angle: 0, layer: "Top", pinNets: {}});
+  const lib = X.exportPcbLib(project.library, {name: "Edges", project}), read = WaffleIO.read(lib.name, lib.bytes).library[0].footprint;
+  const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes).library[0].footprint;
+  const drawn = fp => fp.shapes.filter(s => s.layer === "Top" && !s.fill && s.points && s.r == null).map(s => (s.arc ? "arc " : "line ") + s.width.toFixed(2)).sort();
+  assert.deepEqual(drawn(read), ["arc 0.40", ...Array(4).fill("line 0.40")]);
+  assert.deepEqual(drawn(back).filter(s => s.endsWith("0.40")), drawn(read));
+  assert.deepEqual(A.bounds(read.shapes.find(s => s.fill && A.bounds(s.points)[0] > 18).points).map(v => +v.toFixed(3)), [18.9, -1.1, 21.1, 1.1]);
+  for (const fp of [read, back]) {
+    assert.equal(fp.shapes.find(s => s.layer === "Silk" && s.points).width, 0);
+    const [bottom, right] = ["BOT", "RIGHT"].map(t => fp.shapes.find(s => s.text === t));
+    assert.deepEqual([bottom.mirrored, right.justify, Math.abs(+right.x.toFixed(3))], [true, "bottom-right", 0]);
+  }
+  const regions = Buffer.concat([...oracle.compoundFile(lib.bytes)].map(([, bytes]) => Buffer.from(bytes))).toString("latin1");
+  assert.deepEqual([...regions.matchAll(/V7_LAYER=(\w+)[^\0]*?WAFFLE\.CUSTOMPAD=/g)].map(m => m[1]), ["TOP", "MID1", "MID2", "BOTTOM"]);
+  for (const note of [/whole percent/, /Custom-shaped pads export as rectangles/]) assert.ok(lib.diagnostics.some(n => note.test(n)), String(note));
+}
+
 // ------------------------------------------------------------------ 2c. Library parameters, footprint descriptions and dots
 // A symbol keeps its Comment, its Value and an empty parameter, and each footprint link its
 // description; a footprint keeps a dot (a stroke that starts and ends on one spot, a zero-length

@@ -563,6 +563,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     else if (o.stackMode === "tmb" && ["Top", "Mid", "Bottom"].every(k => stack?.[k])) rows = {top: stack.Top, mid: stack.Mid, bottom: stack.Bottom, tmb: true};
     else if (o.stackMode === "full" && stack?.Top && stack?.Bottom) rows = {top: stack.Top, mid: Object.entries(stack).find(([k]) => /^Inner /.test(k))?.[1] || stack.Top, bottom: stack.Bottom, tmb: true};
     else rows = {top: {w: o.holeOnly ? 0 : o.w, h: o.holeOnly ? 0 : o.h, shape: String(o.shape || "round").toLowerCase()}};
+    if (anchor == null) {
+      if (Object.values(rows).some(r => r.shape && !AR.PAD_SHAPE_TO_BYTE[String(r.shape).toLowerCase()])) report?.("Custom-shaped pads export as rectangles of their extent; redraw them in Altium.");
+      if (Object.values(rows).some(r => AR.isRoundRectShape(r.shape) && !AR.wholeCornerPercent(o, r))) report?.(AR.CORNER_NOTE);
+    }
     if (anchor == null && o.stackMode === "full") report?.("Full per-layer pad stacks export as Top/Middle/Bottom stacks in binary .PcbLib.");
     return AR.padRecord(o, rows, layerByte);
   }
@@ -639,6 +643,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       } catch (e) { report("Embedded STEP model omitted: " + e.message); return null; }
     }
 
+    // A drilled custom pad has its copper on every signal layer of the project's boards.
+    const S = globalThis.WaffleStackup, boards = S ? (project?.documents || []).filter(d => d.kind === "pcb") : [], library = new Map(boards.length ? project.library.map(d => [d.id, d]) : []);
+    const mids = Math.min(30, Math.max(0, ...boards.map(d => S.copperOf(S.get(d, library)).filter(l => l.type === "Signal" && /^Inner /.test(l.key)).length)));
+    const drilledLayers = ["Top", ...Array.from({length: mids}, (_, k) => "Inner " + (k + 1)), "Bottom"];
     const fpStreams = [], tocLines = [];
     entries.forEach(({def, fp, pattern, extra, primary}, idx) => {
       const key = keys[idx], primitives = [], wideStrings = [];
@@ -651,7 +659,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       let customPadSeq = 0;
 
       // Footprint graphics
-      for (const s of fp.shapes || []) {
+      for (const s of (fp.shapes || []).flatMap(s => [s, ...AR.edgeStrokes(s)])) {
         const isKeepoutLayer = /^keep-?out/i.test(s.layer || "");
         const keep = s.keepout === true || isKeepoutLayer;
         const raw = s.layer || (s.style === "package" ? "Mechanical 13" : "Silk");
@@ -668,10 +676,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         }
         if (s.kind === "circle") {
           if (s.fill && s.r > 0) {
-            const ring = [];
+            const ring = [], r = s.r + (s.width > 0 ? s.width / 2 : 0);
             for (let k = 0; k < 32; k++) {
               const a = (k / 32) * Math.PI * 2;
-              ring.push([s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a)]);
+              ring.push([s.x + r * Math.cos(a), s.y + r * Math.sin(a)]);
             }
             const rec = regionRecord(11, layerByte, [ring], [
               ["V7_LAYER", layerName], ["KIND", 0], ["SUBPOLYINDEX", -1],
@@ -681,7 +689,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
             ], report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
           } else {
-            primitives.push(AR.arcRecord([s.x, s.y], s.r, 0, 360, layerByte, s.width || .12, keepOpts));
+            primitives.push(AR.arcRecord([s.x, s.y], s.r, 0, 360, layerByte, s.width ?? .12, keepOpts));
             counts.arcs++;
           }
           continue;
@@ -691,7 +699,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const start = mod(arc.ccw ? arc.start : arc.end, 360);
           const full = Math.abs(Atr.arcSweep(arc)) === 360;
           const end = full ? start + 360 : mod(arc.ccw ? arc.end : arc.start, 360);
-          primitives.push(AR.arcRecord(arc.c, arc.r, start, end, layerByte, s.width > 0 ? s.width : .1, keepOpts));
+          primitives.push(AR.arcRecord(arc.c, arc.r, start, end, layerByte, s.width ?? .1, keepOpts));
           counts.arcs++;
           continue;
         }
@@ -734,7 +742,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         // A two-point stroke on one spot is a dot (a zero-length track, as Altium draws one).
         for (let k = 1; k < closed.length; k++) {
           if (closed.length > 2 && Atr.same(closed[k - 1], closed[k])) continue;
-          primitives.push(AR.trackRecord(closed[k - 1], closed[k], layerByte, s.width > 0 ? s.width : .1, keepOpts));
+          primitives.push(AR.trackRecord(closed[k - 1], closed[k], layerByte, s.width ?? .1, keepOpts));
           counts.tracks++;
         }
       }
@@ -781,7 +789,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const tag = "fpcp" + (++customPadSeq);
           const padFrame = {x: p.x, y: p.y, angle: p.angle || 0};
           const ring = customPoly.map(q => Atr.world(q, padFrame));
-          const targetLayers = drill > 0 ? ["Top", "Bottom"] : [p.layer || "Top"];
+          if (drill > 0 && !boards.length) report("Drilled custom pads have their shape on the top and bottom layers only: no board says how many inner layers there are.");
+          const targetLayers = drill > 0 ? drilledLayers : [p.layer || "Top"];
           for (const tl of targetLayers) {
             const lb = pcbLayerByte(tl), ln = pcbLayerName(tl);
             const rec = regionRecord(11, lb, [ring], [

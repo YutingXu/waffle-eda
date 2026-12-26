@@ -976,36 +976,13 @@ globalThis.WaffleAltiumExport = (() => {
     const shapeAPI = globalThis.WaffleBoardShape, boardShape = shapeAPI?.fresh(doc);
     for (const [i, contour] of (boardShape?.cutouts || []).entries())
       regionRecord([], shapeAPI.cutoutRegion(boardShape,i) || {contour}, "MULTILAYER", "", null, "board cutout");
-    const justifications=["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"];
     function textRecord(o, layer, owner, extra = [], source) {
       const size=o.size>0?o.size:1, width=o.width>0?o.width:Math.min(.25,size/8);
-      const mirror=o.mirrored ?? /^BOTTOM/i.test(layer), ttf=o.font==="truetype", box=o.sourceTextBox;
-      const justify=o.justify || (o.align==="center"?"bottom-center":o.align==="right"?"bottom-right":undefined);
-      const code=justifications.indexOf(justify)+1, anchor=[o.x,o.y], angle=o.angle||0;
-      let baseline=anchor;
-      const style=box && (ttf ? box.font!=="stroke" && box.family===(o.family||"Arial") && !!box.bold===!!o.bold && !!box.italic===!!o.italic :
-        box.font==="stroke" && box.strokeFont===(o.strokeFont||"default") && box.strokeWidth===(o.width||0));
+      const ttf=o.font==="truetype", angle=o.angle||0, fields=[];
       // Part text (.Designator) is laid out as the part shows it; TEXT keeps the special string.
-      const shown=o.shown ?? o.text, matches=style && box.text===shown && box.size===size, fields=[];
-      if(code){
-        let offset=null;
-        if(matches && box.sourceJustify===justify && Array.isArray(box.writingOffset) && box.writingOffset.length===2 && box.writingOffset.every(Number.isFinite))
-          offset=box.writingOffset;
-        else if(globalThis.WafflePCBText){
-          // Changed lettering and earlier projects have no matching saved pen offset.
-          // Align their actual ink to the same box in the native lower-left writing frame.
-          const T=globalThis.WafflePCBText, item={...o,text:shown,mirrored:false,justify};
-          const placed=T.layoutItem(item,layer).box;
-          const writing=T.layoutItem({...item,justify:"bottom-left",sourceTextBox:box?{...box,mode:"baseline"}:undefined},layer).box;
-          offset=[placed[0]-writing[0],placed[1]-writing[1]];
-        }
-        if(offset){
-          const v=Atr.rotate([mirror?-offset[0]:offset[0],offset[1]],angle);
-          baseline=[anchor[0]+v[0],anchor[1]+v[1]];
-        }
-        fields.push(["TTFINVERTEDTEXTJUSTIFY",code],["ADVANCESNAPPING","TRUE"],...XY("JUSTIFICATIONCENETERX","JUSTIFICATIONCENETERY",anchor));
-      }
-      if(matches && box.width>0 && box.height>0){
+      const {mirrored:mirror,code,box,at:baseline}=AR.textPlacement(o, /^BOTTOM/i.test(layer), o.shown ?? o.text);
+      if(code)fields.push(["TTFINVERTEDTEXTJUSTIFY",code],["ADVANCESNAPPING","TRUE"],...XY("JUSTIFICATIONCENETERX","JUSTIFICATIONCENETERY",[o.x,o.y]));
+      if(box && box.width>0 && box.height>0){
         const pen=ttf?0:width;
         fields.push(["INVRECTWIDTH",mil(box.width+pen)],["INVRECTHEIGHT",mil(box.height+pen)],["USEINVERTEDRECTANGLE",TRUE(box.mode==="frame")]);
       }
@@ -1089,7 +1066,7 @@ globalThis.WaffleAltiumExport = (() => {
         return;
       }
       if (o.kind === "circle") {
-        arcRecord({kind:"arc", c:world([o.x,o.y]), r:o.r, start:0, end:360, ccw:true}, layer, o.width || .12, o.net, owner, extra);
+        arcRecord({kind:"arc", c:world([o.x,o.y]), r:o.r, start:0, end:360, ccw:true}, layer, o.width ?? .12, o.net, owner, extra);
         if (o.fill) report("Filled circles export as their outline."); return;
       }
       const arc = Atr.pathArc(o);
@@ -1097,6 +1074,7 @@ globalThis.WaffleAltiumExport = (() => {
       const pts = (o.points || []).map(world);
       if (pts.length < 2) return;
       if ((o.fill || o.cutout) && pts.length >= 3) {
+        for (const edge of AR.edgeStrokes(o)) graphic(edge, owner, world, angle, partLayer, mirror);
         let shape = shapeAPI?.regionOf(o);
         if (!shape && !o.cutout && (o.fillRect || o.width !== 0) && filled(pts, layer, o.net, owner, extra)) return;
         if (shape && owner != null) {
