@@ -1043,19 +1043,21 @@ void main(){
       if (!coll.on || !visible()) return;
       const C = globalThis.WaffleCollision3D, d = docOf(), project = projectOf();
       if (!C || !d) return;
-      const rules = collisionRules(d, project), r = rules[0];
+      const rules = collisionRules(d, project);
       let res;
-      try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, t: fold.t, gap: r ? r.gap : 0, vertical: r ? r.vertical : 0, mode: r?.mode, skipMissingBody: r?.skipMissingBody, board: r ? r.board !== false : true}); }
+      try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, t: fold.t}); }
       catch (e) { coll.text = "Collision check failed: " + e.message; hudText(); return; }
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
       const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
       const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
-      const what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
+      const gaps = [...new Set(rules.map(r => r.gap + " / " + r.vertical))], unread = res.stats.unassessedComponents;
+      const what = gaps.length > 1 ? "closer than their rules allow" : gaps.length ? "closer than " + gaps[0] + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
-      coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
-        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
-        : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
+      const found = " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "");
+      coll.text = res.stats.modes === 0 ? "Collisions not checked: no Component Clearance rule covers the " + (res.folded ? "folded" : "flat") + " board"
+        : (n ? n + " " + noun + found + ": " + res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
+          : "No collisions" + found) + (unread ? " · Parts without an exact 3D body, not checked: " + unread : "") + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
     function setCollisions(on) {

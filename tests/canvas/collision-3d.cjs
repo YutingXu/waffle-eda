@@ -29,6 +29,23 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
   ({doc,defs}=flat([{def:"disc",x:10,y:10},{def:"b4",x:14.1,y:12.1}],[box("b4",4,2,1),disc]));
   assert.equal(C.check(doc,defs,{gap:.25,vertical:.25}).findings.length,0,"round body clear");assert.equal(C.check(doc,defs,{gap:.25,vertical:.25,mode:"boxes"}).findings.length,1,"its box is not");
 }
+// A pair is judged by the first rule that scopes it and holds in the board's state, in that rule's mode, whatever the others' modes.
+{
+  const L={id:"L",name:"L",prefix:"U",footprint:{name:"L",pads:[{number:"1",x:-3,y:-3,w:.5,h:.5}],shapes:[{kind:"path",layer:"Mechanical 13",closed:true,points:[[-4,-4],[4,-4],[4,-2],[-2,-2],[-2,4],[-4,4]]}],height:1}};
+  const {doc,defs,project}=flat([{def:"L",x:10,y:10},{def:"b2",x:12,y:12},{def:"L",x:40,y:10},{def:"b2",x:42,y:12}],[L,box("b2",2,2,1)]);
+  const rule=(id,refs,mode,more)=>({id,m1:o=>refs.includes(o.component),gap:.25,vertical:.25,mode,...more});
+  const by=(rules,o)=>C.check(doc,defs,{project,rules,...o}).findings.map(f=>f.a.ref+"-"+f.b.ref+":"+f.rule.id);
+  const boxed=rule("boxed",["U1","U2"],"boxes"),rest=rule("rest",["U1","U2","U3","U4"],"bodies");
+  assert.deepEqual(by([boxed,rest]),["U1-U2:boxed"],"the boxes of U1 and U2 meet; U3 and U4 have a rule for bodies");
+  assert.deepEqual(by([rest,boxed]),[],"the bodies stand clear, and the later rule is not asked");
+  assert.equal(C.check(doc,defs,{project,rules:[boxed,rest]}).stats.modes,2);
+  // A board that never folds is held to every rule; one that folds, to those of its state.
+  const folded=rule("folded",["U1","U2"],"boxes",{fold:"folded"}),level=rule("level",["U1","U2"],"boxes",{fold:"flat"});
+  assert.deepEqual(by([folded]),["U1-U2:folded"]);
+  RF.addBend(doc,{name:"B",a:[55,0],b:[55,40],angle:90,radius:2});
+  assert.deepEqual([by([folded,boxed]),by([level],{t:1}),by([level,folded],{t:1}),by([level],{t:0})],[["U1-U2:boxed"],[],["U1-U2:folded"],["U1-U2:level"]]);
+  assert.equal(C.check(doc,defs,{project,rules:[folded]}).stats.modes,0,"and says that nothing was checked");
+}
 // More than 30 Component Clearance rules: each still scopes its bodies (rules past the 30th were ignored).
 {
   const {doc,defs}=flat([{def:"b4",x:10,y:10},{def:"b4",x:14.1,y:10},{def:"b4",x:30,y:10},{def:"b4",x:34.1,y:10},{def:"b4",x:10,y:30},{def:"b4",x:14.1,y:30}]);

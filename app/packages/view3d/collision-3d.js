@@ -1470,8 +1470,25 @@ globalThis.WaffleCollision3D = (() => {
 
   // ---------------------------------------------------------------- check
   // opts: {t, gap, vertical, mode, board (bodies vs folded board), enclosure, enclosureGap,
-  //        enclosureBoard, rules (compiled, with m1/m2), project, variant}.
+  //        enclosureBoard, rules (compiled, with m1/m2, in priority order), project, variant}.
+  // A pair is judged by the first rule that scopes it and holds in this state of the board, flat or folded, and in
+  // that rule's own mode. Each mode has bodies of its own, so there is a run for each. stats.modes: how many were run.
+  const modeOf = r => r.mode === "boxes" || r.mode === "authored" ? r.mode : "bodies";
   function check(doc, defs, opts = {}) {
+    if (!opts.rules?.length) return checkMode(doc, defs, opts);
+    const bends = !!globalThis.WaffleFlexFold?.hasBends?.(doc), folded = opts.t > 0 && bends;
+    const rules = opts.rules.filter(r => folded ? r.fold !== "flat" : r.fold !== "folded" || !bends);
+    const runs = [...new Set(rules.map(modeOf))].map(mode => checkMode(doc, defs, {...opts, rules, mode}));
+    /** @type {any} */
+    const all = runs[0] || {findings: [], stats: {bodies: 0, pairs: 0, ms: 0}, folded, t: folded ? Math.min(1, opts.t) : 0};
+    all.stats.modes = runs.length;
+    for (const {findings, stats} of runs.slice(1)) {
+      all.findings.push(...findings);
+      for (const [k, v] of Object.entries(stats)) if (k !== "bodies") all.stats[k] = typeof v === "number" ? (all.stats[k] || 0) + v : v;
+    }
+    return all;
+  }
+  function checkMode(doc, defs, opts) {
     const t0 = now(), B = bodies(doc, defs, opts), list = B.list, findings = [], builds = meshBuilds;
     const stats = {bodies: list.length, pairs: 0, exact: 0, mesh: 0, hull: 0, board: 0, enclosure: 0, buildMs: B.ms};
     const {least = v => v} = opts, rules = opts.rules?.length ? opts.rules : null, unassessed = new Set();
@@ -1496,6 +1513,7 @@ globalThis.WaffleCollision3D = (() => {
       }
       return undefined;
     };
+    const mine = r => !r || modeOf(r) === opts.mode; // else its rule judges it in the run of another mode
     const scopes = (b, k) => ((b.m1[k >> 5] | b.m2[k >> 5]) >> (k & 31) & 1) === 1;
     const horizontalReach = rules ? Math.max(...rules.map(H)) : H(null), verticalReach = rules ? Math.max(...rules.map(V)) : V(null);
     const reach = B.folded ? Math.max(horizontalReach, verticalReach) : horizontalReach;
@@ -1506,7 +1524,7 @@ globalThis.WaffleCollision3D = (() => {
     stats.pairs = pairs(scoped, reach + EPS, B.folded, (a, b) => {
       if (a.id === b.id) return;
       const r = ruleOf(a, b);
-      if (r === undefined || a.id === b.id) return;
+      if (r === undefined || !mine(r)) return;
       const effMode = r?.mode ?? opts.mode;
       if (effMode === "authored" && (!a.component || !b.component)) return;
       if ((r?.skipMissingBody ?? opts.skipMissingBody) && (a.source === "generated" || b.source === "generated")) return;
@@ -1604,7 +1622,7 @@ globalThis.WaffleCollision3D = (() => {
       if (bBvh.count) {
         for (const b of scoped) {
           const r = rules ? rules.find((x, k) => scopes(b, k) && x.board !== false && x.fold !== "flat") : null;
-          if (rules && !r) continue;
+          if (rules && !r || !mine(r)) continue;
           if (boxBoxDistSq(b.box, bBvh.box) > EPS * EPS) continue;
           const bodyBvh = bvhOf(b, true);
           if (!bodyBvh?.count) continue;
@@ -1624,7 +1642,7 @@ globalThis.WaffleCollision3D = (() => {
     // The folded board against itself (flex-fold.js), told first.
     if (B.folded && opts.board !== false) {
       const F = globalThis.WaffleFlexFold, r = rules ? rules.find(x => x.board !== false && x.fold !== "flat") : null;
-      if (!rules || r) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t).reverse()) {
+      if ((!rules || r) && mine(r)) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t).reverse()) {
         const [a, b] = names.map((ref, k) => ({id: null, ref, side: "Board", board: true, xy: at[k]}));
         findings.unshift({a, b, rule: r, board: true, kind: "self", actual: 0, required: 0, penetration: 0, at: at[0], otherAt: at[1], at3d: p, otherAt3d: p, folded: true, foldProgress: B.t, geometry: "board"});
       }
@@ -1636,11 +1654,11 @@ globalThis.WaffleCollision3D = (() => {
       const wantEnc = !rules || rules.some(r => r.enclosure !== false && (!B.folded ? r.fold !== "folded" : r.fold !== "flat"));
       if (wantEnc) {
         const encGapFor = r => enclosureGapOf(opts.enclosureGap ?? r?.enclosureGap, doc, enc, r ? H(r) : (opts.gap ?? DEFAULT_ENCLOSURE_GAP));
-        const encRuleFor = b => rules ? rules.find((x, k) => scopes(b, k) && x.enclosure !== false) : null;
+        const encRuleFor = b => { const r = rules?.find((x, k) => scopes(b, k) && x.enclosure !== false); return mine(r) ? r : null; };
         const boardRule = rules ? rules.find(x => x.enclosure !== false && x.board !== false) : null;
         const checkBoard = opts.enclosureBoard === false ? false
           : opts.enclosureBoard === true ? "full"
-          : (rules && !boardRule) ? false
+          : (rules && !boardRule) || !mine(boardRule) ? false
           : B.folded ? "full" : "collision";
         const encRes = runEnclosurePass(doc, B, scoped, enc, {
           least, useRules: !!rules, ruleOf: encRuleFor, gapOf: encGapFor, boardRule, checkBoard, boardBvh: bBvh
@@ -1722,7 +1740,6 @@ globalThis.WaffleCollision3D = (() => {
     const passes = [{t: 0, rules: rules.filter(r => r.fold !== "folded" || !hasBends)}];
     if (hasBends) passes.push({t: foldedT, rules: rules.filter(r => r.fold !== "flat")});
     const seen = new Map();
-    const modeOf = r => r.mode === "boxes" ? "boxes" : r.mode === "authored" ? "authored" : "bodies";
     let models = 0, missingEnc = null;
     for (const pass of passes) {
       if (!pass.rules.length) continue;
