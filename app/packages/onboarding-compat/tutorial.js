@@ -265,7 +265,7 @@ globalThis.WaffleTutorial = (() => {
     {id: "eco", kind: "schematic", action: "eco", done: f => f.synced,
       skip: async (c, f, {check}) => { const E = await c.need("WaffleECO"); check();
         let r = null;
-        c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); }, everything(c.host, () => r.library ?? true));
+        c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || WaffleI18n.plural(r.failed, "change") + " failed"); }, everything(c.host, () => r.library ?? true));
         c.view(f.pcb.id, "fit-document"); }},
     {id: "shape", kind: "pcb", action: "board-wizard", done: f => !!f.outline,
       skip: (c, f) => { c.edit(p => c.author().setBoardOutline(p, {board: f.pcb.id, rect: [0, 0, 30, 20]}), board(f)); c.view(f.pcb.id, "fit-document"); }},
@@ -301,7 +301,7 @@ globalThis.WaffleTutorial = (() => {
       skip: async (c, f, {check, replay}) => { const F = await c.need("WaffleFabOutputs"); check(); const p = c.host.project();
         const result = F.build(p, f.pcb.id, {fileStem: F.defaultStem ? F.defaultStem(p, f.pcb) : f.pcb.name});
         if (!result.files.length) throw Error("No files were generated.");
-        if (!replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; check(); c.host.info?.("Exported " + result.name + " (" + result.files.length + " files)"); }
+        if (!replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; check(); c.host.info?.("Exported " + result.name + " (" + WaffleI18n.plural(result.files.length, "file") + ")"); }
         c.ran.fab = {files: result.files.length, name: result.name}; }}
   ];
   const TRACKS = ["standard", "altium", "kicad"];
