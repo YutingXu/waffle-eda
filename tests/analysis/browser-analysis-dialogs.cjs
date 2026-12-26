@@ -171,7 +171,7 @@ module.exports = async function analysisDialogs(browser) {
         track("gl", "GND", 4, [[10, 16], [5, 16], [5, 28], [10, 28]]), track("gr", "GND", 4, [[60, 16], [65, 16], [65, 28], [60, 28]]), track("g", "GND", 1, [[10, 16], [60, 16]])];
       const pdn = WafflePDN.normalize({minPitch: .25, nets: [["5V", 5, "J1", "U1"], ["3V3", 3.3, "J2", "U2"]].map(([net, voltage, ref, load]) => ({net, voltage, source: {ref}, loads: [{ref: load, current: 1.5}], returnNet: "GND"}))});
       const board = {kind: "pcb", id: "two-rails", name: "Two rails", grid: .25, outline: [[0, 0], [70, 0], [70, 35], [0, 35]], notes: [], items, stackup: {version: 1, layers: WaffleStackup.build(["Signal", "Signal"]).layers}, pdn};
-      H.edit(() => { H.project().library.push({id: "two-pads", name: "two-pads", footprint: {pads: [0, 6].map((y, i) => ({number: String(i + 1), x: 0, y, w: 2, h: 2, shape: "rect"})), shapes: []}}); H.project().documents.push(board); }, "Board", H.touchedAll);
+      H.edit(() => { H.project().library.push({id: "two-pads", name: "two-pads", footprint: {pads: [[0, 0], [0, 6], [6, 0]].map(([x, y], i) => ({number: String(i + 1), x, y, w: 2, h: 2, shape: "rect"})), shapes: []}}); H.project().documents.push(board); }, "Board", H.touchedAll);
       await H.selectDocument(board.id);
       window.held = null; window.ended = 0; // held: the solves asked for, while it is a list
       Worker = class extends window.realWorker { postMessage(m, t) { const go = () => super.postMessage(m, t); if (window.held && m?.type === "solve") window.held.push(go); else go(); } terminate() { window.ended++; super.terminate(); } };
@@ -183,6 +183,12 @@ module.exports = async function analysisDialogs(browser) {
     const returnTo = net => page.evaluate(net => { const H = WaffleNavHost, doc = H.doc(), saved = WafflePDN.read(doc); saved.nets[1].returnNet = net; H.edit(() => { WafflePDN.write(doc, saved); }, "PDN setup", H.touchedAll); }, net);
     await returnTo("GNDX"); await capacity.click(); await status.getByText(/^1 return net not solved: GNDX · Checked/).waitFor(); assert.equal(await status.getAttribute("data-tone"), "warning");
     assert.ok((await messages("Current Capacity")).includes("Warning: 1 return net not solved: GNDX. J2 has no pin on GNDX. None of its current is counted.")); await returnTo("GND");
+    // J2 makes 3V3 from 5V, and J1 has no pin on GND: GND is checked for 3V3 alone, and the words say so.
+    await page.evaluate(() => { const H = WaffleNavHost, part = ref => H.doc().items.find(i => i.ref === ref); window.pins = structuredClone([part("J1").pinNets, part("J2").pinNets]);
+      H.edit(() => { delete part("J1").pinNets[2]; part("J2").pinNets[3] = "5V"; H.doc().items.push({id: "in", kind: "track", net: "5V", layer: "Top", width: 1, points: [[16, 22], [16, 10]]}); }, "Regulator", H.touchedAll); });
+    await capacity.click(); await status.getByText(/^1 return net not checked for all rails together: GND · Checked/).waitFor();
+    assert.ok((await messages("Current Capacity")).includes("Warning: 1 return net not checked for all rails together: GND. No root source pin carries copper of shared return net GND. Checked for single rails only: 3V3."));
+    await page.evaluate(() => { const H = WaffleNavHost; H.edit(() => { const items = H.doc().items; items.pop(); ["J1", "J2"].forEach((ref, k) => { items.find(i => i.ref === ref).pinNets = window.pins[k]; }); }, "Two supplies", H.touchedAll); });
 
     // An edit during a run is said with its answer; a run that ends when the user is on another board says whose it is; closing the panel ends the run.
     const release = () => page.evaluate(() => { const waiting = window.held; window.held = null; for (const go of waiting) go(); });

@@ -40,12 +40,16 @@ globalThis.WaffleThermalView = (() => {
     ui.status.querySelector(".ui-status-text").textContent = t;
     if (TONE[kind]) ui.status.dataset.tone = TONE[kind]; else delete ui.status.dataset.tone;
   };
-  // The rails, and the return nets, whose current an analysis had to leave out: [["1 rail not solved: 3V3", reasons]].
-  const leftOut = s => [s.railsNotSolved && [WaffleI18n.plural(s.railsNotSolved.length, "rail"), s.railsNotSolved], s.returnsNotSolved && [WaffleI18n.plural(s.returnsNotSolved.length, "return net"), s.returnsNotSolved]].filter(Boolean)
-    .map(([count, list]) => [count + " not solved: " + list.map(r => r.net).join(", "), [...new Set(list.map(r => r.reason))].join(" ")]);
+  // The rails, and the return nets, whose current an analysis had to leave out: [["1 rail not solved: 3V3", why and what counts]].
+  const leftOut = s => {
+    const rails = s.railsNotSolved || [], returns = (s.returnsNotSolved || []).filter(r => !r.alone), partly = (s.returnsNotSolved || []).filter(r => r.alone);
+    return [[rails, () => WaffleI18n.plural(rails.length, "rail") + " not solved"], [returns, () => WaffleI18n.plural(returns.length, "return net") + " not solved"],
+      [partly, () => WaffleI18n.plural(partly.length, "return net") + " not checked for all rails together"]].filter(([list]) => list.length).map(([list, words]) => [words() + ": " + list.map(r => r.net).join(", "),
+      [...new Set(list.map(r => r.reason))].join(" ") + (list === partly ? " Checked for single rails only: " + [...new Set(list.flatMap(r => r.alone))].join(", ") + "." : " None of its current is counted.")]);
+  };
   // For the status line, before the rest; "" when none was.
   const notSolved = s => leftOut(s).map(([words]) => words + " · ").join("");
-  const notSolvedMessage = (s, source, name, documentId) => leftOut(s).map(([words, reasons]) => ({class: "Warning", source, document: name, documentId, text: words + ". " + reasons + " None of its current is counted."}));
+  const notSolvedMessage = (s, source, name, documentId) => leftOut(s).map(([words, reasons]) => ({class: "Warning", source, document: name, documentId, text: words + ". " + reasons}));
   // The user may have gone to another board meanwhile: then a run's words name their own.
   const ofBoard = doc => doc.id === docId ? "" : doc.name + ": ";
   // Is the PCB canvas dark? (the ramp runs dark → light on dark canvases, light → dark on light ones)

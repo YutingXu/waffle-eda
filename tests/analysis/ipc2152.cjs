@@ -277,7 +277,20 @@ const rules = (props, extra = {}) => {
     if (returns !== null) assert.deepEqual([r.summary.returnsNotSolved, r.summary.railsNotSolved?.map(x => x.reason)], [returns, railsLost], label);
   }
   const back = run(rails(false), 4).value; // the second return, refused by the solver
-  assert.deepEqual([back.summary.returnsNotSolved, back.summary.railsNotSolved, back.rows.some(r => r.together)], [[{net: "GND", reason: "Too many cells."}], undefined, false]); assert.ok(back.notes.includes("Return net GND not analysed: Too many cells."));
+  assert.deepEqual([back.summary.returnsNotSolved, back.summary.railsNotSolved, back.rows.some(r => r.together)], [[{net: "GND", reason: "Too many cells.", alone: ["5V"]}], undefined, false]); assert.ok(back.notes.includes("Return net GND checked for single rails only (5V), not for all rails together: Too many cells."));
+  // J1 has no pin on GND, so GND has no sum; J2 makes 3V3 and takes its 3 A back over g. That rail alone is over in g, and is judged. Without gl its return cannot reach J2, and that is said.
+  const sumless = rails(true); delete sumless.items.find(i => i.ref === "J1").pinNets[2]; sumless.pdn.nets[1].loads[0].current = 3;
+  const lone = checked(sumless), over = lone.by.g; near(over.current, 3, .02, "a rail alone, where the net has no sum"); assert.deepEqual([over.ok, over.together, lone.summary.returnsNotSolved], [false, false, [{net: "GND", reason: none, alone: ["3V3"]}]]);
+  assert.ok(lone.notes.includes("Return net GND checked for single rails only (3V3), not for all rails together: " + none));
+  assert.ok(R.drc(sumless, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("net", "GND")}), {types: ["currentCapacity"]}).violations.some(v => v.id === "g"), "and by the design rule");
+  sumless.items = sumless.items.filter(i => i.id !== "gl"); const cutOff = checked(sumless); assert.deepEqual(cutOff.summary.returnsNotSolved, [{net: "GND", reason: none}]); assert.ok(cutOff.notes.some(n => /^3V3: part of the return current has no copper path on GND/.test(n)));
+  // J2 is a header that supplies 5V, beside J1, and 3V3: it does not make 3V3 from 5V. Without its 5V setup that is assumed, and said once.
+  const header = rails(true); header.pdn.nets.push({...header.pdn.nets[0], id: "b", source: {ref: "J2", pins: []}, loads: [{ref: "U1", current: .1}]});
+  const linked = d => P.detectTree(d, defs3, P.read(d)).map(n => n.upstream?.net || null); assert.deepEqual([linked(header), linked(rails(true))], [[null, null, null], [null, "5V"]]);
+  near(checked(header).by.s1.current, 1.6, .06, "no input current of a regulator that is not there");
+  const allRails = d => P.headless({multi_stage: true}, {project: () => ({documents: [d], library: []}), board: p => p.documents[0], defsOf: () => defs3}).results.flatMap(r => r.notes), assumed = "No upstream net is chosen for 3V3. Its source J2 also has a pin on 5V, so J2 is assumed to make 3V3 from 5V, and its input current is counted in 5V.";
+  const chosen = rails(true); chosen.pdn = P.normalize({...chosen.pdn, nets: chosen.pdn.nets.map((n, i) => i ? {...n, upstream: {net: "5V", ref: "J2", topology: "buck", efficiency: .88}} : n)});
+  for (const [d, times] of [[rails(true), 1], [chosen, 0], [header, 0]]) for (const [k, list] of [...everywhere(d).map(r => r.notes), heat(d, true).report.notes, allRails(d)].entries()) assert.equal(list.filter(n => n === assumed).length, times, k + ": the assumed link is said " + times + " times");
   // A load's return pad 0.1 mm from its supply's, so on one node of the grid. By hand: the tracks between the pads, with the signed current in each.
   {
     const x = 12.1, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [place("J1", 60, 10, {1: "5V", 2: "GND"}), place("U1", 30, 10, {1: "5V", 2: "GND"}), place("J2", 10, 10, {1: "3V3", 2: "GND"}), place("U2", x, 10, {1: "3V3", 2: "GND"}), place("U3", 45, 30, {1: "3V3", 2: "GND"}),

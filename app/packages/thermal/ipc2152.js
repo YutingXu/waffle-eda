@@ -252,7 +252,7 @@ globalThis.WaffleIPC2152 = (() => {
       if (!s) return [];
       const alone = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } };
       const flow = r?.flows?.find(f => f.rails.includes(s.setup));
-      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (feeds || flow?.rails.length !== 1 ? r.error || alone("return") : flow.job)]}];
+      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (feeds || flow?.rails.length !== 1 ? alone("return") : flow.job)]}];
     });
     const jobs = [...rails.map(r => r.jobs), all.jobs.filter(j => !rails.some(r => r.jobs.includes(j)))];
     const fp = stamp ? null : fingerprint([saved, out.failed, jobs]);
@@ -306,20 +306,26 @@ globalThis.WaffleIPC2152 = (() => {
       res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net, ...set}); });
     };
     let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
-    const together = new Set(all.jobs);
+    const together = new Set(all.jobs), single = new Map(); // return net -> the rails whose own return in it was solved: [{rail, whole}]
     for (const {rail, jobs: list} of [...rails, {jobs: jobs.at(-1)}]) {
       if (!rail && refused) break;
       for (const [k, j] of list.entries()) {
         const res = yield* solve(j), ok = !!res && typeof res !== "string";
         if (rail && !k && !ok) { lost(rail, res); refused = true; break; }
         if (ok && rail) read(res);
+        if (ok && rail && k) single.set(j.meta.net, [...single.get(j.meta.net) || [], {rail, whole: !res.unreached.length}]);
         const field = together.has(j) ? all.add(j, ok ? res : null, out.notes, res) : null;
         if (field && (field !== res || !rail)) read(field, {together: true});
       }
     }
     if (!refused) out.notes.push(...all.notes);
-    out.left = all.left;
-    out.notes.push(...all.left.map(x => "Return net " + x.net + " not analysed: " + x.reason));
+    // A return net without a sum is still checked for each rail that can be solved alone (alone: their nets).
+    for (const {net, reason} of all.left) {
+      const rails = single.get(net) || [], alone = [...new Set(rails.filter(x => x.whole).map(x => x.rail.net))];
+      out.left.push({net, reason, ...(alone.length ? {alone} : {})});
+      out.notes.push(alone.length ? "Return net " + net + " checked for single rails only (" + alone.join(", ") + "), not for all rails together: " + reason : P.returnNote(net, reason));
+      out.notes.push(...rails.filter(x => !x.whole).map(x => P.cutNote([x.rail], net)));
+    }
     pdnCache.set(doc, entry);
     return out;
   }
