@@ -178,7 +178,8 @@ module.exports = async function analysisDialogs(browser) {
     });
     const capacity = thermal.getByRole("button", {name: "Analyse current capacity", exact: true}), over = thermal.locator(".thm-res-body tbody tr").first();
     await thermal.getByRole("tab", {name: /Current capacity/}).click(); await capacity.click(); await status.getByText(/^Checked 5 conductors/).waitFor();
-    assert.deepEqual(await over.evaluate(tr => [tr.cells[3].textContent, tr.lastChild.textContent, tr.lastChild.getBoundingClientRect().right <= tr.closest(".thm-res-body").getBoundingClientRect().right]), ["3.00 A all", "Over", true]);
+    assert.deepEqual(await over.evaluate(tr => { const verdict = document.createRange(); verdict.selectNodeContents(tr.lastChild); // (the text: with Linux's wider fonts the cell's padding may stick out)
+      return [tr.cells[3].textContent, tr.lastChild.textContent, verdict.getBoundingClientRect().right <= tr.closest(".thm-res-body").getBoundingClientRect().right]; }), ["3.00 A all", "Over", true]);
     await over.locator("td").nth(3).hover(); await page.locator(".ui-tooltip").getByText("PDN, all rails together", {exact: true}).waitFor(); await page.mouse.move(0, 0);
     const returnTo = net => page.evaluate(net => { const H = WaffleNavHost, doc = H.doc(), saved = WafflePDN.read(doc); saved.nets[1].returnNet = net; H.edit(() => { WafflePDN.write(doc, saved); }, "PDN setup", H.touchedAll); }, net);
     await returnTo("GNDX"); await capacity.click(); await status.getByText(/^1 return net not solved: GNDX · Checked/).waitFor(); assert.equal(await status.getAttribute("data-tone"), "warning");

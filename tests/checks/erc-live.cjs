@@ -85,17 +85,16 @@ async function workerTopology() {
   U.record(project);
   const fresh = E.run(project);
   const N = WaffleNetsPanel, compile = H.compileCached, summary = N.summary;
-  let builds = 0, summaries = 0, wire;
+  let builds = 0, summaries = 0;
   H.compileCached = (...args) => { builds++; return compile(...args); };
   N.summary = (...args) => { summaries++; return summary(...args); };
   try {
-    const context = {project, generation:1, progress:row => {wire = row.hierarchy;},
+    const context = {project, generation:1,
       store:{documentIndex:id => project.documents.findIndex(doc => doc.id === id)}};
     const reply = await worker.run("schematic-live", {check:true, calculationSnapshot:null}, context);
-    assert.ok(wire, "one check sends its hierarchy before finishing checks");
-    assert.equal(reply.hierarchy, null);
-    const separate = await worker.run("schematic-live", {}, context);
-    assert.equal(separate.hierarchy, wire, "a later navigation request reuses the same hierarchy payload");
+    assert.deepEqual(Object.keys(reply), ["result"], "a check sends its findings, not the hierarchy");
+    const {hierarchy:wire} = await worker.run("schematic-live", {}, context);
+    assert.equal((await worker.run("schematic-live", {}, context)).hierarchy, wire, "a later navigation request reuses the same hierarchy payload");
     await worker.run("schematic-connections", {}, context);
     const nets = await worker.run("schematic-nets", {docId:root.id}, context);
     const sorted = await worker.run("schematic-nets", {docId:root.id, filter:{sort:"name", dir:-1}}, context);
@@ -143,10 +142,11 @@ async function changedFindings() {
   G.WafflePref = {get:(k, d) => prefs[k] ?? d};
   G.WafflePrefs = {registerPage() {}, on:(keys, f) => { if (keys === "checks.") changed = f; }};
   G.WafflePower = {visible:() => true, efficient:() => false};
-  G.WaffleDesignWorker = {run: async (_, operation, args, {onProgress}) => {
+  G.WaffleDesignWorker = {run: async (_, operation, args) => {
     const store = {documentIndex:id => project.documents.findIndex(doc => doc.id === id)};
-    const reply = await WaffleSchematicWorker.run(operation, {...copy(args), ...(restarted && {from:-1})}, {project, generation:revision, store, progress:v => onProgress?.(copy(v))});
+    const reply = await WaffleSchematicWorker.run(operation, {...copy(args), ...(restarted && {from:-1})}, {project, generation:revision, store});
     if (lost) { lost = false; throw Object.assign(Error("superseded"), {name:"AbortError"}); }
+    if (!args.check) return reply;
     replies.push(copy(reply.result));
     return copy(reply);
   }};
@@ -165,6 +165,10 @@ async function changedFindings() {
     U.reset(); U.touch(project); U.sync(project); K.scheduler.reset(); K.clear();
     WaffleNavCommon.hostReady(host);
     assert.ok((await settle("first")).messages, "the first pass sends every finding");
+    assert.ok(!WaffleLiveSchematic.peek(host), "a check alone brings no compiled project");
+    const {hierarchy} = await WaffleLiveSchematic.request(host), names = h => Array.from(h.nets, n => n.name);
+    assert.deepEqual(names(hierarchy), names(E.run(project).hierarchy), "a click that asks gets it");
+    assert.equal(WaffleLiveSchematic.peek(host).hierarchy, hierarchy);
     const before = shown(), objects = new Set(before);
     edit(0, "X1");
     const rows = (await settle("after an edit")).changes.filter(row => !Array.isArray(row));

@@ -2969,7 +2969,7 @@ class Automation:
 
     def release_modules(self):
         from board_runner import MODULES
-        return ("release", "drc-waivers") + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
+        return ("release",) + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
 
     def tool_release(self, a):
         if "definition" in a and not self.allow_write:
