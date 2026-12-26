@@ -194,9 +194,10 @@ module.exports = async function outputDialogs(browser) {
     await editWhile("export-altium");
     d = top();
     await foot(d).locator("button:not([disabled])", {hasText: "Export…"}).click();
-    await d.getByText("The project changed. Open Export Altium Project again.").waitFor();
+    await d.getByText("The project changed. Review the files again.").waitFor();
     assert.deepEqual((await written()).exports, []);
-    await page.keyboard.press("Escape"); await closed();
+    await foot(d).locator("button:not([disabled])", {hasText: "Export…"}).click(); await closed();
+    assert.equal((await written()).exports.length, 1, "the renewed review is written");
     await editWhile("export", () => top().getByRole("combobox", {name: "Format"}).selectOption("kicad-project"));
     d = top();
     await d.getByText("The design changed during export. Select the format again.").waitFor();
