@@ -197,7 +197,7 @@ MODULES = ModuleTable({
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
     "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
-    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "flex-transfer", "rigid-flex", "board-shape", "pcb-draw", "designator-place", "rules", "altium-rule-conversion", "rooms", "component-classes", "zip", "sch-objects"),
+    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "net-case", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "flex-transfer", "rigid-flex", "board-shape", "pcb-draw", "designator-place", "rules", "altium-rule-conversion", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
@@ -300,7 +300,8 @@ MODULES = ModuleTable({
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
     "release-preview": _app("shell/project-io-staging/release-preview"),
     "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
-    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records", "hierarchy"),
+    "net-case": _app("packages/import-export-altium/net-case", "model", "sch-objects", "hierarchy"),
+    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records", "net-case"),
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
     "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "sch-harness", "import-link"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.

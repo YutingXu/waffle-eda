@@ -395,9 +395,9 @@ globalThis.WaffleQueryExchange = (() => {
       return p || unsupported(node,"Altium has no verified single-object predicate for "+k+".");
     }
     function named(family,name,node) {
-      if (family === "net" || family === "component") return (family === "net" ? "InNet(" : "InComponent(")+altiumText(name)+")";
       const expansion=options.expand?.(family,name);
       if (typeof expansion==="string" && expansion) return expansion;
+      if (family === "net" || family === "component") return (family === "net" ? "InNet(" : "InComponent(")+altiumText(name)+")";
       const fn=Object.keys(relations).find(k=>sourceRelations.has(k) && relations[k][0]===family);
       if (!fn) unsupported(node,"Altium has no verified membership for "+family+".");
       return fn+"("+altiumText(family === "layer" ? options.layer?.(name) || name : name)+")";
