@@ -334,7 +334,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const variants = globalThis.WaffleVariants;
     const altDef = variants?.modelDef(project, item, defs, variant);
     const display = variants?.displayItem(project, doc, item, defs, variant) || item;
-    return {altDef, item: altDef && item.model3d ? Object.create(display, {model3d: {value: null}}) : display};
+    return {altDef, item: altDef && item.model3d ? Object.create(globalThis.WafflePackedBoard.plain(display), {model3d: {value: null}}) : display};
   }
   function paramHeight(item, def) {
     const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;

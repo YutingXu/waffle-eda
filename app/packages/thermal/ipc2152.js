@@ -361,18 +361,20 @@ globalThis.WaffleIPC2152 = (() => {
     };
     // Tracks: per segment, the worst one is the row.
     for (const it of doc.items || []) {
-      if (it.kind !== "track" || it.fill || !it.net || !(+it.width > 0) || !Array.isArray(it.points) || it.points.length < 2 || it.keepout) continue;
+      if (it.kind !== "track" || it.fill || !it.net || !(+it.width > 0) || it.keepout) continue;
+      const {points} = it;
+      if (!Array.isArray(points) || points.length < 2) continue;
       const key = it.layer || "Top", L = layers.get(key);
       if (!L) continue;
-      const o = {id:it.id, item:it, kind:it.arc ? "arc" : "track", net:it.net, layer:key, span:spanOf(key), at:it.points[0]};
+      const o = {id:it.id, item:it, kind:it.arc ? "arc" : "track", net:it.net, layer:key, span:spanOf(key), at:points[0]};
       const r = ruleFor(o);
       if (!r) continue;
       const {id, net} = it, width = +it.width, wire = {thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method};
-      const points = r.source === "rule" ? it.points : it.points.map(p => [p[0], p[1]]);
+      const line = r.source === "rule" ? points : points.map(p => [p[0], p[1]]);
       add(r, net, "track", id, c => {
         const res = solve({width, rise: r.maxRise, ...wire}), rise = solve({width, current: c.current, ...wire}).rise;
         let at = c.at;
-        if (!at) { let bi = 1, bl = -1; for (let s = 1; s < points.length; s++) { const a = points[s - 1], b = points[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = points[bi - 1], b = points[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
+        if (!at) { let bi = 1, bl = -1; for (let s = 1; s < line.length; s++) { const a = line[s - 1], b = line[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = line[bi - 1], b = line[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
         return {kind: "track", id, net, layer: key, label: "Track (" + layerName(key) + ") " + net, width, thickness: L.t, internal: L.internal,
           current: c.current, basis: c.basis, together: c.together, allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
       });
