@@ -86,7 +86,7 @@ const gives = async (page, within, field) => { const alone = await type(page, wi
 // Types in each field of what `within` shows, and lists what each kind of update loses. open() shows it (again). given:
 // whether Enter is to give the value. done: the fields checked already, by the group.
 async function check(page, within, surface, faults, {open = async () => {}, given = true, done = new Set(), most = 40, updates = ["held", "refreshed"]} = {}) {
-  await open();
+  await open(); await settle(page); // (a dialog that is still fading in shows no field yet)
   for (const field of (await page.evaluate(within => Typed.fields(within), within)).filter(f => !done.has(f)).slice(0, most)) {
     done.add(field);
     const fault = text => { faults.push(`${surface} / ${field.split("|")[1] || field}: ${text}`); if (show) console.log("  " + faults.at(-1)); };
