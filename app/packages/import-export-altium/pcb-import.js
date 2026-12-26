@@ -515,13 +515,14 @@ globalThis.WafflePCB = (() => {
   }
   // One region whose two records round its corners, or place its arcs, further apart than twins allows: the same row of both
   // streams, the same properties and holes, and the same extent and area within the resolution its arcs were divided at.
-  // A board cutout has its own rule, above.
+  // A board cutout has its own rule, above. Altium divides arcs at half a mil; a file may not ask for much more.
+  const twinResolution=.0254;
   function rowTwins(flat,shape){
     const keys=Object.keys(flat.p);
     if(flat.meta!==shape.meta||keys.length!==Object.keys(shape.p).length||!keys.every(k=>flat.p[k]===shape.p[k])||
        regionKind(flat.p,flat.layer,flat.keep)==="board cutout")return false;
     try{
-      const slack=Math.max(mm(flat.p.ARCRESOLUTION),0)+4*unit,area=ring=>Math.abs(WaffleBoardShape.polyArea(ring));
+      const slack=Math.min(Math.max(mm(flat.p.ARCRESOLUTION),0),twinResolution)+4*unit,area=ring=>Math.abs(WaffleBoardShape.polyArea(ring));
       const [a,b]=[flat,shape].map(r=>regionGeometry(r.bytes,r.start,r.end,r.holes,r.extended).rings);
       return a.every((ring,i)=>{
         const box=A.bounds(ring),other=A.bounds(b[i]);
@@ -564,7 +565,7 @@ globalThis.WafflePCB = (() => {
     return "unsupported kind "+p.KIND;
   }
   const knownKeepoutMask=mask=>Number.isInteger(mask)&&mask>=0&&mask<=0x1f;
-  function regionItem(kind,layer,{rings,contour},p={}){
+  function regionItem(kind,layer,{rings,contour},p={},report=undefined){
     const points=bridgeHoles(rings[0],rings.slice(1));
     if(!points)throw Error("Region hole lies outside the outline.");
     const obj=kind==="polygon cutout"?{kind:"polygon",points,layer,closed:true,cutout:true,width:0}
@@ -579,7 +580,7 @@ globalThis.WafflePCB = (() => {
       obj.regionShape={version:1,contour:contour||linesOf(rings[0]),cutouts:rings.slice(1).map(linesOf)};
       if(globalThis.WaffleBoardShape)obj.regionShape.sig=WaffleBoardShape.signature(points);
     }
-    Object.assign(obj,manualMaskFields(p));
+    Object.assign(obj,manualMaskFields(p,report));
     return obj;
   }
   // One ring from an outline and its holes: each hole, rightmost first, joins
@@ -1068,7 +1069,8 @@ globalThis.WafflePCB = (() => {
     }
     // A source mid-layer number can now identify a different physical layer or an internal plane.
     Object.assign(ruleLayers,keys);
-    return {stackup:{version:1,source:"Altium",layers,drillPairs,...(backdrillPairs.length?{backdrillPairs}:{})},keys,planes,pullback,ruleLayers,mids:chain.filter(id=>id>1&&id<32).map(id=>id-1)};
+    return {stackup:{version:1,source:"Altium",layers,drillPairs,...(backdrillPairs.length?{backdrillPairs}:{})},keys,planes,pullback,ruleLayers,mids:chain.filter(id=>id>1&&id<32).map(id=>id-1),
+      order:chain.map(id=>layer(id))};
   }
   function renumber(doc,library,keys,negative){
     if(!Object.keys(keys).length)return;
@@ -1171,14 +1173,23 @@ globalThis.WafflePCB = (() => {
     if(inner.every(r=>JSON.stringify(r)===first))return {stackMode:"tmb",padStack:{Top:rowAt(0),Mid:inner[0]||rowAt(1),Bottom:rowAt(31)}};
     return {stackMode:"full",padStack:Object.fromEntries([0,...mids,31].map(k=>[stackKey(k),rowAt(k)]))};
   }
-  // A via's diameters by layer (0: no land there), within its span from and to (layer numbers 0 to 31). diameter is the
-  // largest of them, as the readers that know one diameter expect, or the via's own where no layer has a land.
-  function viaLands(diameter,diameterAt,from,to,mids){
-    const all=[0,...mids,31],ends=[all.indexOf(from),all.indexOf(to)].sort((a,b)=>a-b);
-    const span=ends[0]<0?all:all.slice(ends[0],ends[1]+1),sizes=span.map(diameterAt),largest=Math.max(...sizes);
+  // Until pours, checks and connectivity know a plated hole without a land as copper, a layer whose land the file states
+  // as 0 gets the object's normal land, as it always had here, and the import says so. The file's record keeps its 0.
+  const noLandNote=what=>what+" without a land on some layers got their normal land there. Import the board again when Waffle supports holes without a land";
+  // A via's diameters by layer (0: no land there), within its span. diameter is the largest of them, as the readers that
+  // know one diameter expect, or the via's own where no layer has a land. stack: the board's, whose order also has the
+  // internal planes: a via can end on one, and Altium gives no diameter for it.
+  function viaLands({diameter,fromLayer,toLayer},stated,stack,report){
+    const mids=stack?.mids||allMids,order=stack?.order||[0,...allMids,31].map(stackKey),signal=[0,...mids,31];
+    const place=name=>order.indexOf(String(name).replace(/^plane(\d+)$/i,(_,n)=>layer(38+Number(n))));
+    const ends=[place(fromLayer),place(toLayer)].sort((a,b)=>a-b),through=ends[0]===0&&ends[1]===order.length-1;
+    const inside=ends[0]<0?order:order.slice(ends[0],ends[1]+1),span=signal.filter(k=>inside.includes(stackKey(k)));
+    const normal=diameter>0?diameter:Math.max(...span.map(stated)),diameterAt=k=>stated(k)||normal;
+    if(span.some(k=>stated(k)===0))report(noLandNote("Vias"));
+    const sizes=span.map(diameterAt),largest=Math.max(...sizes);
     if(largest>0&&sizes.every(d=>d===largest))return {diameter:largest};
     const row=k=>({diameter:diameterAt(k)});
-    return {diameter:largest>0?largest:diameter,...(span.length===all.length?stackRows(row,mids):
+    return {diameter:largest>0?largest:diameter,...(through?stackRows(row,mids):
       {stackMode:"full",padStack:Object.fromEntries(span.map(k=>[stackKey(k),row(k)]))})};
   }
   // Copper off the hole: offsetAt gives a layer's offset in the pad's own turned axes. A surface pad is where its land is.
@@ -1211,7 +1222,7 @@ globalThis.WafflePCB = (() => {
     if(number>16){const own="MECHANICAL"+number;if(WaffleAltiumRecords.highMechanical(own))return own;}
     return layer(geom[0]);
   }
-  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null,{highLayers=true,fullRecords=true,mids=null}={}) {
+  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null,{highLayers=true,fullRecords=true,stack:layers=null}={}) {
     const type=bytes[c.i++], b=block(bytes,c);
     let geom=b,number="",padDetails;
     if(type===2){
@@ -1230,7 +1241,7 @@ globalThis.WafflePCB = (() => {
         try{g=regionGeometry(b,r.start,b.length,r.holes,false);}
         catch{g=regionGeometry(b,r.start,b.length,r.holes,true);}
         if(truth(r.p.ISSHAPEBASED)&&!g.contour)report("Shape-based footprint regions retained as stored outlines");
-        const out={obj:regionItem(kind,r.layer,g,r.p),owner:r.owner,net:r.net,locked:r.locked};
+        const out={obj:regionItem(kind,r.layer,g,r.p,report),owner:r.owner,net:r.net,locked:r.locked};
         if(r.p["WAFFLE.CUSTOMPAD"] && r.p["WAFFLE.CUSTOMPADINDEX"]!=null){
           out.customPad={index:Number(r.p["WAFFLE.CUSTOMPADINDEX"]),
             w:r.p["WAFFLE.CUSTOMPADW"]!=null?mm(r.p["WAFFLE.CUSTOMPADW"]):null,
@@ -1268,10 +1279,12 @@ globalThis.WafflePCB = (() => {
       const shaped=(row,base,k)=>{const r=[1,2,9].includes(base)?alt(k):null;return r==null?row:{...row,shape:"roundrect",roundrectRadiusRatio:r};};
       const stackRow=(offset,shape,k)=>shaped({w:L(offset),h:L(offset+4),shape:padShape(geom[shape])},geom[shape],k);
       // A full stack has mid layer 1 where the other modes have every mid layer, and the 29 below it in the extended block.
-      const full=fullRecords&&geom[62]===2&&drill>0&&!!detail;
+      // (One without a top land is read as a hole alone, as it always was.)
+      const full=fullRecords&&geom[62]===2&&drill>0&&!!detail&&(w!==0||h!==0),bare=k=>{const r=rowAt(k);return r.w===0&&r.h===0;};
       const midRow=k=>shaped({w:tickMM(detail.getInt32(4*(k-2),true)),h:tickMM(detail.getInt32(116+4*(k-2),true)),shape:padShape(padDetails[230+k])},padDetails[230+k],k);
       const rowAt=k=>k===0?stackRow(21,49,0):k===31?stackRow(37,51,31):full&&k>1?midRow(k):stackRow(29,50,k);
-      const stack=full?stackRows(rowAt,mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
+      if(full&&[...layers?.mids||allMids,31].some(bare))report(noLandNote("Pads"));
+      const stack=full?stackRows(k=>rowAt(bare(k)?0:k),layers?.mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
       const land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
       if(!land){report("Pads without top geometry");return null;}
       obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L)};
@@ -1291,7 +1304,7 @@ globalThis.WafflePCB = (() => {
       obj={kind:"via",x,y,diameter:L(21),drill:L(25),layer:"Multi",fromLayer:layer(geom[29]),toLayer:layer(geom[30]),...binaryMask(geom,type,L)};
       // The stack mode, and a diameter for each signal layer.
       if(fullRecords&&geom.length>=203&&(geom[74]===1||geom[74]===2)){
-        const number=byte=>byte===32?31:byte-1,lands=viaLands(obj.diameter,k=>Math.max(0,L(75+4*k)),number(geom[29]),number(geom[30]),mids||allMids);
+        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers,report);
         if("padStack" in lands||lands.diameter!==obj.diameter){Object.assign(obj,lands);recovered=true;}
       }
     } else if(type===4){
@@ -1460,17 +1473,28 @@ globalThis.WafflePCB = (() => {
     if(partial)notes.push("Only the supported global internal plane settings were applied. Review the original Plane Clearance and Plane Connect Style rules for scoped overrides or missing values.");
   }
   function unitPoint(p,x="X",y="Y"){return [mm(p[x]),-mm(p[y])];}
-  function manualMaskFields(p){
+  // A length a board can hold (mm), or null and a note: Altium's boards are at most 2540 mm wide.
+  function boardLength(text,report){
+    const v=mm(text);
+    if(Math.abs(v)<=2540)return v;
+    report("Lengths no board can hold left out");return null;
+  }
+  // kind: the object's, where the fields are read for a pad or via. An opening shrunk by a metre is how Altium covers one.
+  function manualMaskFields(p,report,kind){
     const fields={};
     for(const [key,field,cache] of [["SOLDERMASK","maskExpansion","CSE"],["PASTEMASK","pasteExpansion","CPE"]]){
       const mode=p[key+"EXPANSIONMODE"]||p[key+"EXPANSION_MODE"];
       // An ASCII pad also has the expansion in use, as a binary one has; 2 marks a manual one. Its _MANUAL can be 0 beside it.
       const value=p[cache+"V"]?.trim()==="2"&&p[cache]?p[cache]:p[key+"EXPANSION_MANUAL"];
-      if(/^manual$/i.test(mode||"") && value!=null && value!=="")fields[field]=mm(value);
+      if(!/^manual$/i.test(mode||"")||value==null||value==="")continue;
+      const by=mm(value);
+      if(!(Math.abs(by)<=2540)||by>100)report?.("Unusable manual mask and paste expansions left to the rules");
+      else if(field==="maskExpansion"&&by<-900&&(kind==="pad"||kind==="via"))fields.tent={top:true,bottom:true};
+      else fields[field]=by;
     }
     return fields;
   }
-  function asciiObject(p,report,mids=null) {
+  function asciiObject(p,report,stack=null) {
     const type=p.RECORD.toLowerCase(),l=layer(p.LAYER),[x,y]=unitPoint(p);
     let obj,offsetAt;
     if(type==="track")obj=path([unitPoint(p,"X1","Y1"),unitPoint(p,"X2","Y2")],l,mm(p.WIDTH));
@@ -1519,7 +1543,7 @@ globalThis.WafflePCB = (() => {
         if(row.shape==="roundrect"&&percent!=null&&+percent>=0&&+percent<=100)row.roundrectRadiusRatio=+percent/200;
       }
       if(land.holeOnly && p.PLATED!=null)obj.plated=yes(p.PLATED);
-      offsetAt=k=>[mm(p["PADXOFFSET"+k]),-mm(p["PADYOFFSET"+k])];
+      offsetAt=k=>[boardLength(p["PADXOFFSET"+k],report)||0,-boardLength(p["PADYOFFSET"+k],report)||0];
     } else if(type==="via"){
       const diameter=mm(p.DIAMETER||p.SIZE);if(diameter<=0){report("Vias without diameter");return null;}
       obj={kind:"via",x,y,diameter,drill:mm(p.HOLESIZE),layer:"Multi",fromLayer:layer(p.STARTLAYER),toLayer:layer(p.ENDLAYER)};
@@ -1546,8 +1570,8 @@ globalThis.WafflePCB = (() => {
         if(Object.keys(padStack).length){obj.stackMode="full";obj.padStack=padStack;}
       }else if(!modeText&&/^[12]$/.test(p.PADMODE?.trim()||"")){
         // Designer's own keys for the same.
-        const size=k=>p[k===0?"TOPLAYERSIZE":k===31?"BOTTOMLAYERSIZE":"MIDLAYER"+k+"SIZE"],number=l=>l==="Top"?0:l==="Bottom"?31:Number(/^Inner (\d+)$/.exec(l||"")?.[1]??-1);
-        Object.assign(obj,viaLands(diameter,k=>size(k)!=null?Math.max(0,mm(size(k))):diameter,number(obj.fromLayer),number(obj.toLayer),mids||allMids));
+        const size=k=>p[k===0?"TOPLAYERSIZE":k===31?"BOTTOMLAYERSIZE":"MIDLAYER"+k+"SIZE"];
+        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack,report));
       }
       if(p.IPC4761 && /^(I|II|III|IV|V|VI|VII)$/.test(p.IPC4761)){
         obj.ipc4761=p.IPC4761;
@@ -1643,7 +1667,7 @@ globalThis.WafflePCB = (() => {
       if(top||bottom)obj.fabTestpoint=top&&bottom?"Both":top?"Top":"Bottom";
       if(type==="pad"&&/^(?:false|f|0)$/i.test(p.PLATED||""))obj.plated=false;
     }
-    if(["pad","via","track","arc","fill"].includes(type))Object.assign(obj,manualMaskFields(p));
+    if(["pad","via","track","arc","fill"].includes(type))Object.assign(obj,manualMaskFields(p,report,type));
     if(/^(true|t)$/i.test(p.KEEPOUT||"")&&["track","arc","fill"].includes(type)){
       const mask=/^\d+$/.test(p.KEEPOUTRESTRICTIONS?.trim())?Number(p.KEEPOUTRESTRICTIONS):undefined;
       obj=keepoutObject(obj,mask);
@@ -2176,7 +2200,7 @@ globalThis.WafflePCB = (() => {
             continue;
           }
           const target=primitive(t[0].toUpperCase()+t.slice(1),at(p),warn=>{
-            const row=asciiObject(p,warn,stack?.mids);
+            const row=asciiObject(p,warn,stack);
             if(row){row.uid=p.UNIQUEID;if(zone){row.pourId=zone.id;row.pourNet=zone.net;}}
             return row;
           },null,null);
@@ -2232,7 +2256,7 @@ globalThis.WafflePCB = (() => {
             }else{
               let target;
               if(kind==="board cutout")addBoardCutout(doc,g);
-              else target=put({obj:regionItem(kind,l,g,p),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED),union:unionIndex(p)},null,null,at(p));
+              else target=put({obj:regionItem(kind,l,g,p,report),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED),union:unionIndex(p)},null,null,at(p));
               evidence?.("Region",at(p),"kept",target);
             }
           }catch(error){
@@ -2385,7 +2409,7 @@ globalThis.WafflePCB = (() => {
         for(const p of eachRecord(get("extendedprimitiveinformation"))){
           const key=String(p.PRIMITIVEOBJECTID).toLowerCase()+"s";
           if(!Object.hasOwn(traceMasks,key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX))continue;
-          const fields=manualMaskFields(p);
+          const fields=manualMaskFields(p,report);
           if(Object.keys(fields).length)traceMasks[key].set(+p.PRIMITIVEINDEX,fields);
         }
       }catch(error){notes.push("Extended track mask settings unavailable. "+error.message);}
@@ -2402,7 +2426,7 @@ globalThis.WafflePCB = (() => {
           if(bytes[c.i]!==type)throw Error("Unexpected record in "+key+" at byte "+c.i);
           const src=dataPath(key)+"#"+index;
           const warnings=[];
-          const row=binaryObject(bytes,c,evidence?why=>{warnings.push(why);report(why);}:report,appearance&&textPlacement,legacyArcPaths,preserveText,keepoutExtension,wideStrings,{highLayers,fullRecords,mids:stack?.mids});
+          const row=binaryObject(bytes,c,evidence?why=>{warnings.push(why);report(why);}:report,appearance&&textPlacement,legacyArcPaths,preserveText,keepoutExtension,wideStrings,{highLayers,fullRecords,stack});
           if(highLayers&&WaffleAltiumRecords.highMechanical(row?.obj.layer))doc.sourceLayerVersion=1;
           const missingBefore=missingFontOutlines;
           const mask=traceMasks[key]?.get(index);
@@ -2503,7 +2527,7 @@ globalThis.WafflePCB = (() => {
                 continue;
               }
             }
-            const obj=regionItem(kind,r.layer,g,p),mask=kind==="region"&&traceMasks.regions?.get((shape||flat).index);
+            const obj=regionItem(kind,r.layer,g,p,report),mask=kind==="region"&&traceMasks.regions?.get((shape||flat).index);
             if(mask)Object.assign(obj,mask);
             const target=put({obj,owner,net,recovered:!!mask,locked:r.locked,union:unionIndex(p)},null,ref);
             // Altium marks its teardrops by bit 4 of the header's second byte. The file does not name their tracks, so

@@ -593,6 +593,9 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     assert.equal(drawn(streams(rect(1,1,2,3.1))),2,"another extent");
     assert.equal(drawn(streams([...pts.slice(0,2),[2,2.5],...pts.slice(2)])),2,"another shape of that extent");
     assert.equal(drawn(streams(off,{layer:32})),2,"another layer");
+    // The file's own arc resolution does not let regions that differ be taken for one.
+    const coarse=text=>{const s=streams(rect(1,1,2,3.1));s.set("regions6/data",raw(rect(1,1,2,3.1),[],{resolution:text}));s.set("shapebasedregions6/data",raw(pts,[],{shape:true,resolution:text}));return s;};
+    for(const text of ["50mm","1e999mil"])assert.equal(drawn(coarse(text)),2,text);
   }
   // Coverlay outlines have no Waffle counterpart, and are named.
   {
