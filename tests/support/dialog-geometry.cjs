@@ -838,6 +838,18 @@ async function fit(page, session, scope) {
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
+// Gives the window another size, and waits until the page has heard of it and placed its surfaces again: Playwright returns
+// before the resize event, and what is sized by an observer follows it a frame later.
+async function resizeWindow(page, size) {
+  const now = page.viewportSize();
+  if (now.width === size.width && now.height === size.height) return;
+  await page.evaluate(() => { globalThis.windowResized = new Promise(resolve => addEventListener("resize", resolve, {once:true})); });
+  await page.setViewportSize(size);
+  await page.evaluate(() => globalThis.windowResized);
+  await settle(page);
+  await settle(page);
+}
+
 // Both walks measure every surface in the small windows as well, after opening it in their own, so a surface that
 // keeps the size or the place it had there fails too. That holds for popovers and menus as well: they are placed again
 // with the window (WaffleLayer.placed), and stand where they opened once it has its size back, wherever the pointer
@@ -853,16 +865,14 @@ async function fitMinimum(page, session, scope) {
   const opened = await place();
   try {
     for (const small of SMALL_WINDOWS) {
-      await page.setViewportSize(small);
-      await settle(page);
+      await resizeWindow(page, small);
       if (await scope.isVisible()) result.push(...(await measure()).filter(metric => small.width < 1024 || metric.kind !== "scrolls sideways by a sliver")
         .map(metric => ({...metric, window:small.width})));
     }
     // The hand on the window's corner.
     if ("left" in opened) await page.mouse.move(MINIMUM_WINDOW.width - 2, MINIMUM_WINDOW.height - 2);
   } finally {
-    await page.setViewportSize(size);
-    await settle(page);
+    await resizeWindow(page, size);
   }
   if (await scope.isVisible()) for (const [edge, actual] of Object.entries(await place()))
     result.push({kind:"surface not back in its place", label:await scope.getAttribute("class"), edge, actual, expected:opened[edge], tolerance:1});
@@ -937,4 +947,4 @@ module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldText
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
   sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
-  fitMinimum, inMinimumWindow};
+  fitMinimum, inMinimumWindow, resizeWindow};

@@ -15,6 +15,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {resizeWindow} = require("../support/dialog-geometry.cjs");
 const {pathToFileURL} = require("node:url");
 
 async function dockBeta(browser) {
@@ -120,8 +121,8 @@ async function dockBeta(browser) {
     const exportAt = () => page.locator(".msg-export-items").evaluate(menu => { const r = menu.getBoundingClientRect(); return [r.left, r.top].map(Math.round); });
     const exportOpened = await exportAt();
     const size = page.viewportSize();
-    await page.setViewportSize({width: 770, height: 500}); await frames(3);
-    await page.setViewportSize(size); await frames(3);
+    await resizeWindow(page, {width: 770, height: 500});
+    await resizeWindow(page, size);
     assert.deepEqual(await exportAt(), exportOpened, "the Export menu comes back beside its button");
     await exportSummary.click();
     // Columns: drag a divider, double-click to fit, hide and show from the header's context menu; kept per user.

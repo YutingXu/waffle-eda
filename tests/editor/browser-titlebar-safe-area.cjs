@@ -26,6 +26,7 @@
 // Run: node tests/editor/browser-titlebar-safe-area.cjs [--windows] [--only action,action] [--viewport 770x500 [--touch]] [--verbose]
 // (NODE_PATH for Playwright Core, CHROME for a Chromium binary).
 const assert = require("node:assert/strict");
+const {resizeWindow} = require("../support/dialog-geometry.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -339,11 +340,9 @@ async function sweepChrome(page, problems, report) {
     for (const f of await page.evaluate(() => __titlebar.check())) problems.add(`${what}: ${f}`);
     report.ran++;
     if (size.width === SMALLEST.width || !await page.evaluate(() => !!globalThis.WaffleContextMenu.isOpen() || !!document.querySelector(".work-menu[open]"))) return;
-    await page.setViewportSize(SMALLEST);
-    await page.evaluate(() => __titlebar.frames());
+    await resizeWindow(page, SMALLEST);
     for (const f of await page.evaluate(() => [...__titlebar.outside(), ...__titlebar.check()])) problems.add(`${what}, window made smaller: ${f}`);
-    await page.setViewportSize(size);
-    await page.evaluate(() => __titlebar.frames());
+    await resizeWindow(page, size);
   };
   await page.evaluate(() => { __titlebar.settle(); return __titlebar.selectEditor("pcb"); });
   const menus = await page.locator(".menubar .work-menu > summary:visible").count();
