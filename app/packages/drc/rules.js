@@ -658,7 +658,7 @@ globalThis.WaffleRules = (() => {
   // The same of a Clearance rule below source rules that were not converted: they lower it only as the import made it.
   function clearanceLimits(r){
     const mm=v=>Math.round(v*1e6)/1e6;
-    return JSON.stringify([r.enabled!==false,r.scope?.source,r.scope2?.source,mm(r.gap),r.ignoreFootprintPadPairs===true,...Object.keys(r.objects||{}).sort().map(k=>[k,mm(r.objects[k])])]);
+    return JSON.stringify([r.enabled!==false,r.scope?.source,r.scope2?.source,mm(r.gap),r.ignoreFootprintPadPairs===true,...[...CLEAR_PAIR_SET].filter(k=>own(r.objects||{},k)).map(k=>[k,mm(r.objects[k])])]);
   }
   function store(board,project,set,extras,options){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
     if(!P||!p)throw Error("Open the design in a project to change its rules.");
