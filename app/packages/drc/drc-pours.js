@@ -464,7 +464,7 @@ globalThis.WaffleDRCPours = (() => {
   const around = recs => recs.reduce((b, {box}) => [Math.min(b[0], box[0]), Math.min(b[1], box[1]), Math.max(b[2], box[2]), Math.max(b[3], box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
   // The item of an object's ref (records()).
   const itemOf = ref => ref.slice(0, ref.lastIndexOf("#"));
-  const polygonsOf = doc => new Map(doc.items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
+  const polygonsOf = doc => new Map(G.WafflePackedBoard.ofKind(doc.items, "polygon").map(i => [i.id, i]));
   // The objects of items (default: the board's) that poured copper is measured against, by item: {id, ref, seq, f, net,
   // span, box, unplated?}, a record for each copper feature and hole, and for each keep-out (f.keepout). net is null
   // where every net's copper counts. A record holds what places it, and the feature until its run ends. ref names an object by its
@@ -936,7 +936,7 @@ globalThis.WaffleDRCPours = (() => {
       // (A polygon's copperBasis, the record of the copper a refill made, which Repour All writes, is no
       // input of the check: the regions it records are compared below.)
       const polySig = keepPolygons && st.read.polygons === polygons ? st.polySig :
-        JSON.stringify([...polygons.values()], (k, v) => k === "copperBasis" ? undefined : v);
+        JSON.stringify([...polygons.values()].map(G.WafflePackedBoard.plain), (k, v) => k === "copperBasis" ? undefined : v);
       const changes = env ? S && {ids: S.ids, items: S.items} : o.changes, ids = changes?.ids;
       // The objects, beyond the changed ones, that a rule may now treat differently. The
       // table is asked on every run, so an answer covers the edits since the run before.

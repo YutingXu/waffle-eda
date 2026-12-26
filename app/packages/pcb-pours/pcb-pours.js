@@ -1464,7 +1464,7 @@ globalThis.WafflePCBPours=(()=>{
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
   // Where a pour comes in the order they are filled, and every pour of a board in it, shelved ones too.
   const pourIndexOf=p=>Number.isFinite(+p.pourIndex)?+p.pourIndex:Number.isFinite(+p.priority)?+p.priority:0;
-  const pourOrder=doc=>(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
+  const pourOrder=doc=>globalThis.WafflePackedBoard.ofKind(doc.items||[],"polygon").filter(i=>!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
   const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,pourIndexOf,pourOrder,
     table,runsOf,ringBoxes,eachRing,holdsAny,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};

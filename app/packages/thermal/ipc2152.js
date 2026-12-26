@@ -316,10 +316,12 @@ globalThis.WaffleIPC2152 = (() => {
     };
     // Tracks: per segment, the worst one is the row.
     for (const it of doc.items || []) {
-      if (it.kind !== "track" || it.fill || !it.net || !(+it.width > 0) || !Array.isArray(it.points) || it.points.length < 2 || it.keepout) continue;
+      if (it.kind !== "track" || it.fill || !it.net || !(+it.width > 0) || it.keepout) continue;
+      const {points} = it;
+      if (!Array.isArray(points) || points.length < 2) continue;
       const key = it.layer || "Top", L = layers.get(key);
       if (!L) continue;
-      const o = {id:it.id, item:it, kind:it.arc ? "arc" : "track", net:it.net, layer:key, span:spanOf(key), at:it.points[0]};
+      const o = {id:it.id, item:it, kind:it.arc ? "arc" : "track", net:it.net, layer:key, span:spanOf(key), at:points[0]};
       const r = ruleFor(o);
       if (!r) continue;
       const c = currentFor(r, it.net, "track", it.id);
@@ -327,7 +329,7 @@ globalThis.WaffleIPC2152 = (() => {
       const res = solve({width: +it.width, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
       const rise = c.current > 0 ? solve({width: +it.width, current: c.current, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise : 0;
       let at = c.at;
-      if (!at) { let bi = 1, bl = -1; for (let s = 1; s < it.points.length; s++) { const a = it.points[s - 1], b = it.points[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = it.points[bi - 1], b = it.points[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
+      if (!at) { let bi = 1, bl = -1; for (let s = 1; s < points.length; s++) { const a = points[s - 1], b = points[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = points[bi - 1], b = points[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
       rows.push({kind: "track", id: it.id, net: it.net, layer: key, label: "Track (" + layerName(key) + ") " + it.net, width: +it.width, thickness: L.t, internal: L.internal,
         current: c.current, basis: c.basis, allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)});
     }
