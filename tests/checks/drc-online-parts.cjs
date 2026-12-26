@@ -229,9 +229,12 @@ test("a rule that holds less for some objects follows edits", () => {
   d.items = [T("a", "A", 0), T("b", "B", 1), T("c", "C", 5), T("e", "E", 6), T("p", "D_P", 10), T("n", "D_N", 11), T("q", "Q", 15)];
   const set = R.migrate(R.stored(d, p)), clearance = set.list.find(r => r.type === "clearance");
   set.diffPairs = [{name: "D", positive: "D_P", negative: "D_N"}]; clearance.gap = .2;
+  // (What the rule itself leaves alone stays so.)
+  assert.deepEqual(R.leastClearance([{gap: .2, objects: {"track-via": 0}}, {gap: .1}]), {gap: .1, objects: {"track-via": 0}, ignoreFootprintPadPairs: false});
+  assert.deepEqual(R.leastClearance([{gap: 0}, {gap: .1, objects: {"track-via": .15}}]), {gap: 0, objects: null, ignoreFootprintPadPairs: false});
   const held = {gap: .1, objects: {}, ignoreFootprintPadPairs: false}, above = [{...held, scope: S.selector("net", "A"), scope2: all}, {...held, scope: all, scope2: all, pairs: "same"},
     {gap: .01, scope: null, scope2: all}, {gap: "0", scope: all, scope2: all}]; // (the last two are not read)
-  R.store(d, p, set, new Map([[clearance.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id, record: 1, above}}]]));
+  R.store(d, p, set, new Map([[clearance.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id, record: 1, limits: R.clearanceLimits(clearance), above}}]]));
   for (const stored of [false, true]) {
     let at = 1; const o = V.online(), rules = R.stored(d, p), list = r => r.violations.filter(v => v.type === "clearance").map(v => [v.id, v.otherId, v.required, v.ruleId].join()).sort();
     o.update(d, defs, rules, {project: p, from: null, to: at, ids: null, items: null, outer: "a", pours: 0});

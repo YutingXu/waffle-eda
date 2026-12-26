@@ -41,6 +41,7 @@ const batch = b => WaffleDRC.batch(b.d, b.defs, rulesOf(b), {limit: Infinity, pr
 const online = b => { const u = WaffleDRCOnline.create().update(b.d, b.defs, rulesOf(b), {project: b.p}); return u.violations || u.result.violations; };
 const said = list => list.map(v => [v.type, v.what, v.actual?.toFixed(4), v.required].join(" ")).sort();
 const inCopper = b => WaffleDRCPours.verify(b.d, b.defs, rulesOf(b), {project: b.p}).violations;
+const session = b => { const it = WaffleDRCPours.session().steps(b.d, b.defs, rulesOf(b), {key: "board", seq: 0, project: b.p, changes: {ids: new Set(), items: new Map()}}); let step = it.next(); while (!step.done) step = it.next(); return step.value.violations; };
 const joined = b => { const c = WaffleConnectivity.inspectFull(b.d, b.defs, {project: b.p}); return {nets: c.nets.map(x => [x.name, x.islands, x.pads]), airwires: c.airwires.length, shorts: c.shorts.length}; };
 const tell = b => ({copper: copper(b), rules: said(batch(b)), online: said(online(b)), pours: said(inCopper(b)), joined: joined(b)});
 
@@ -78,6 +79,19 @@ ok("a pour on another layer keeps clear of the hole and joins no land");
   for (const plated of [true, false]) {
     const [top, removed] = ["top", "removed"].map(form => { const b = board(form, [pour("B", "Bottom")], {plated, rules: holeRules("poly", .5)}); PP.apply(b.d, b.defs, {project: b.p}); return b; });
     near(edge(top), .9, "the Poly-Hole gap from the wall"); assert.deepEqual(tell(top), tell(removed));
+  }
+  // A pad whose land is not there is still a through-hole pad: the greater of the two gaps, as the fills of Altium boards have it.
+  for (const [hole, th, want] of [[.2, .4, .4], [.4, .2, .4]]) for (const part of [false, true]) for (const plated of [true, false]) {
+    const rules = holeRules("poly", hole), cells = rules.list.find(r => r.type === "clearance").objects; cells[R.kit.clearKey("poly", "th")] = th;
+    const [top, removed] = ["top", "removed"].map(form => { const b = board(form, [pour("B", "Bottom")], {part, plated, rules}); PP.apply(b.d, b.defs, {project: b.p}); return b; });
+    near(edge(top), .4 + want, "the greater of Poly-Hole and Poly-TH Pad from the wall"); assert.deepEqual(tell(top), tell(removed));
+    assert.deepEqual(said(inCopper(top)), [], "what was poured keeps the rule");
+    // Copper poured with the hole's gap alone is a finding in every check.
+    const less = structuredClone(rules); delete less.list.find(r => r.type === "clearance").objects[R.kit.clearKey("poly", "th")];
+    if (th > hole) for (const form of ["top", "removed"]) {
+      const b = board(form, [pour("B", "Bottom")], {part, plated, rules: less}); PP.apply(b.d, b.defs, {project: b.p}); R.store(b.d, b.p, rules);
+      for (const [mode, list] of [["batch", batch(b)], ["alone", inCopper(b)], ["online", session(b)]]) assert.deepEqual(list.filter(v => v.type === "pourClearance").map(v => [v.what, +v.actual.toFixed(2), v.required]), [["Hole clearance", hole, want]], mode);
+    }
   }
   // A rule for what is on the layer the hole comes out at.
   const rules = R.migrate(R.defaults()), own = rules.list.find(r => r.type === "clearance");
@@ -201,11 +215,12 @@ ok("an unplated pad on one layer is an optional terminal, as one on Multi is");
 }
 
 // ---------------------------------------------------------------- stored copper from before
-// What an earlier build does: to it the hole was on the land's layer alone.
+// What an earlier build does: to it the hole was on the land's layer alone, and had no gap but its own.
 function earlier(f) {
   const now = globalThis.WaffleLayers;
   globalThis.WaffleLayers = {...now, holeSpan: () => null};
-  try { return f(); } finally { globalThis.WaffleLayers = now; }
+  globalThis.WaffleRules = {...R, kit: {...R.kit, landlessGap: r => R.kit.clearanceGap(r, "poly", "hole")}};
+  try { return f(); } finally { globalThis.WaffleLayers = now; globalThis.WaffleRules = R; }
 }
 // The board as that build poured and signed it.
 const before = b => { earlier(() => PP.apply(b.d, b.defs, {project: b.p, reuse: false})); return H.reopen(b.p); };
@@ -235,6 +250,14 @@ function queryRules(source, gap) {
     assert.deepEqual(stale(old), [], `a board without such a pad keeps its copper (${form}, ${layer})`);
     const q = H.boardOf(old); PP.apply(q, H.defsOf(old), {project: old, reuse: false});
     assert.ok(is(q) === was, "and is poured and signed as it was");
+  }
+  // Where the pad itself has the greater gap, copper that kept the hole's alone needs a fill, once. Copper of a file does not.
+  for (const part of [false, true]) for (const plated of [true, false]) for (const [th, source] of [[.4, null], [.4, "altium"], [.1, null]]) {
+    const rules = holeRules("poly", .2); rules.list.find(r => r.type === "clearance").objects[R.kit.clearKey("poly", "th")] = th;
+    const b = board("removed", [pour("B", "Bottom"), {...pour("B", "Top"), id: "OWN"}], {part, plated, rules});
+    earlier(() => { PP.apply(b.d, b.defs, {project: b.p, reuse: false}); if (source) for (const g of b.d.pcbDrawing.pours) g.source = source; }); near(edge(b), .6, "the hole's gap");
+    const old = H.reopen(b.p); assert.deepEqual(stale(old), th > .2 && !source ? ["POUR"] : [], `Poly-TH Pad ${th}, ${source}`);
+    if (!source) { const now = H.mcp(old, "pour", {action: "repour_stale"}).project; assert.deepEqual(stale(H.reopen(now)), []); }
   }
   // A pour out of the pad's reach does not read it.
   assert.deepEqual(stale(before(board("top", [pour("B", "Bottom", {points: rect(1, 1, 4, 4)})]))), []);

@@ -740,4 +740,23 @@ assert.ok(ms<8000,"dense board took "+ms+" ms");assert.ok(out.total>0);
   set.list.find(r=>r.name==="sig").priority=3;
   assert.equal(R.compiled(board([]),{rules:set,defs}).directed("returnPathVia",{kind:"net",name:"SIG",net:"SIG"},()=>true).name,"wide","priority, not list order");
 }
+// The table of the Clearance rules of a list of objects gives each pair the rule clearanceRule gives it, and no rule asks more
+// of a pair than the reach of either object.
+{
+  let n=11,pairsSeen=0;const next=k=>(n=(n*16807)%2147483647)%k,pick=l=>l[next(l.length)],nets=["A","B","USB_P","USB_N",""];
+  const scopes=["object where net.name = 'A'","object where paired","track on layer 'Top'","via","object where width > 0.15","object where not (net.name = 'B')"].map(source=>({languageVersion:1,source}));
+  const any=()=>next(3)?pick(scopes):scope("all"),cells=()=>({[R.kit.clearKey(pick(["track","via","smd"]),pick(["track","via","smd","hole"]))]:pick([0,.1,.5])});
+  for(let round=0;round<40;round++){
+    const items=[...Array(24)].map((_,i)=>[track("t"+i,pick(nets),[[i,0],[i,3]],pick([.1,.2]),pick(["Top","Bottom"])),via("v"+i,pick(nets),i,5),pad("p"+i,pick(nets),i,8)][next(3)]);
+    const set=withRules(c=>{c.diffPairs=[{name:"USB",positive:"USB_P",negative:"USB_N"}];c.list=c.list.filter(r=>r.type!=="clearance");
+      for(let k=0;k<4;k++)c.list.push(rule("clearance","c"+k,{priority:k+1,gap:pick([0,.1,.2,.4]),scope:any(),scope2:any(),...(next(2)&&{objects:cells()})}));});
+    const doc=board(items),C=R.compiled(doc,{rules:set,defs}),list=R.kit.extract(doc,defs).copper,table=C.clearanceTable(list),reach=table.reaches(R.kit.clearanceGap);
+    for(let i=0;i<list.length;i++)for(let j=0;j<list.length;j++)if(i!==j){
+      const first=table.first(i,j),got=first&&table.least(first,i,j),want=C.clearanceRule(list[i],list[j]);
+      assert.equal(got?.id,want?.id);pairsSeen++;
+      if(want)assert.ok(R.kit.clearanceGap(want,list[i].ck,list[j].ck)<=Math.max(reach[i],reach[j]));
+    }
+  }
+  assert.ok(pairsSeen>20000);
+}
 console.log("PASS DRC width, via style, holes, annular ring, routing layers, clearance shapes, shorts, un-routed nets, silk, differential pairs, lengths, matched lengths, limits and report ("+ms+" ms for 25k objects, "+out.stats.candidates+" candidate pairs)");
