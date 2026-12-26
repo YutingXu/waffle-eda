@@ -3751,20 +3751,27 @@ globalThis.WafflePolygonPour=(()=>{
   function ruleReach(doc,rules,options={}){
     let minimum=0;
     for(const p of doc.items||[])if(p.kind==="polygon"&&p.clearanceMode==="minimum"&&p.clearance>minimum)minimum=p.clearance;
-    let gap=Math.max(.2,rules?.defaults?.clearance||0),relief=0;
+    let gap=Math.max(.2,rules?.defaults?.clearance||0),relief=0,hole=0;
     for(const r of Object.values(rules?.nets||{}))gap=Math.max(gap,r?.clearance||0);
     for(const r of activeCopperRules(rules)){
       if(r.type==="clearance"){
         gap=Math.max(gap,r.gap||0);
-        for(const [key,value] of Object.entries(r.objects||{}))if(key.split("-").includes("poly"))gap=Math.max(gap,value);
+        for(const [key,value] of Object.entries(r.objects||{})){
+          const kinds=key.split("-");
+          if(kinds.includes("poly")){gap=Math.max(gap,value);if(kinds.includes("hole"))hole=Math.max(hole,value);}
+        }
       }else if(r.type==="polygonConnect"){
         for(const g of [r,...Object.values(r.kinds||{})])relief=Math.max(relief,(g.airGap||0)+(g.conductorWidth||0));
       }
     }
-    return {gap:typeof options.clearanceFor==="function"?Infinity:gap,override:finite(options.clearance)?options.clearance:null,relief,minimum};
+    return {gap:typeof options.clearanceFor==="function"?Infinity:gap,override:finite(options.clearance)?options.clearance:null,relief,minimum,hole};
   }
-  // How far a pour with settings s can keep from copper. Two minimum clearances: the larger counts for both pours.
-  const clearanceReach=(s,reach)=>reach.override??replacingClearance(s)??(s.clearanceMode?Math.max(reach.minimum,reach.gap):reach.gap);
+  // How far a pour with settings s can keep from copper or a hole. Its own clearance does not replace a rule's hole
+  // cell (clearanceFor). Two minimum clearances: the larger counts for both pours.
+  function clearanceReach(s,reach){
+    const own=replacingClearance(s);
+    return reach.override??(own!=null?Math.max(own,reach.hole):s.clearanceMode?Math.max(reach.minimum,reach.gap):reach.gap);
+  }
   function reliefReach(p,reach){
     let m=Math.max(reach.relief,p.reliefAirGap+p.reliefConductorWidth);
     for(const g of Object.values(p.powerPlane||{}))if(g&&typeof g==="object")

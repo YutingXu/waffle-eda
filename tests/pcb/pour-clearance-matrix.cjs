@@ -204,6 +204,24 @@ function scopedBoard(source){
   p.clearanceMode = "minimum";
   assert.equal(WafflePourManager.setField(doc, p.id, "clearance", .45).clearanceMode, "minimum", "an edited clearance keeps the field");
 }
+// 6b. A pour's own clearance leaves the rule's hole cell standing, also for a hole farther from the outline than that
+//     clearance: it cuts the pour, and moving it makes the pour stale.
+{
+  const p = PP.make(rect(20, 5, 50, 35), {net:"GND", layer:"Top", clearance:.3, removeDeadCopper:false}), v = via(16, 20, "SIG");
+  const doc = {id:"far", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":6}), items:[v, p]};
+  const edge = x => {
+    const regs = doc.pcbDrawing.pours, at = x + .15 + 6;
+    assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the hole cell from a via at " + x);
+    assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
+  };
+  PP.apply(doc, null);
+  edge(16);
+  assert.deepEqual(PP.stale(doc, null), []);
+  v.x = 15;
+  assert.deepEqual(PP.stale(doc, null), [p.id], "a hole that moved within its cell");
+  PP.apply(doc, null);
+  edge(15);
+}
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
 {
   const Q = WaffleDesignQueryRecord, all = Q.selector("all"), net = n => Q.selector("net", n), cls = n => Q.create('object where net.class = "' + n + '"');
