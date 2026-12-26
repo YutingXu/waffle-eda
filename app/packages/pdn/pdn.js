@@ -80,8 +80,9 @@ function WafflePDNCore(cu) {
     const start = now(), last = kept;
     kept = null;
     const solve = last && sameCopper(last.job, job) ? last.solve : meshed(job, progress);
-    if (job.again) kept = {job, solve};
-    return solve(job, progress, start);
+    const result = solve(job, progress, start);
+    if (job.again) kept = {job, solve}; // (not after a solve that fails: another may not follow)
+    return result;
   }
   // Whether a mesh made for a fits b: all a mesh is made of is the same, by value. Terms are not in it.
   const TERMS = new Set(["terms", "term", "again"]);
