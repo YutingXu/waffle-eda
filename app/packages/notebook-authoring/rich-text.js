@@ -24,12 +24,12 @@ globalThis.WaffleRichText = (() => {
     host.edit(()=>{block.checked=!block.checked;item.text=N.bodyText(item.richText,null,null,{},true).text;},"Toggle checklist item",[item]);
     return true;
   }
-  function followLink(target) {
+  function followLink(host,target) {
     const url=N.safeURL(target?.r?.href);if(!url) return false;
     if (url.startsWith("waffle://")) {
       if (globalThis.WafflePrefs?.get("butter.links") !== true) return false;
-      globalThis.WaffleLazy?.need("WaffleLinksDesktop").then(links => links.receive(url));
-    } else if(globalThis.WaffleHost?.openURL) globalThis.WaffleHost.openURL(url);
+      globalThis.WaffleLazy?.need("WaffleLinksDesktop").then(links => links.receive(url)).catch(e => host.info(e.message));
+    } else if(globalThis.WaffleHost?.openURL) Promise.resolve(globalThis.WaffleHost.openURL(url)).catch(e => host.info(e.message));
     else globalThis.open?.(url,"_blank","noopener");
     return true;
   }
@@ -41,7 +41,7 @@ globalThis.WaffleRichText = (() => {
     const target=hit(host.project(),host.doc(),item,pt);
     if(target?.check!=null && e.type==="click") toggle(host,item,target.check);
     else if((e.ctrlKey || e.metaKey) && target?.field) Fields.follow(host,target.field);
-    else if(!(e.ctrlKey || e.metaKey) || !followLink(target)) return;
+    else if(!(e.ctrlKey || e.metaKey) || !followLink(host,target)) return;
     e.preventDefault();e.stopImmediatePropagation();
   }
   function tap(detail) {
@@ -50,7 +50,7 @@ globalThis.WaffleRichText = (() => {
     const t=hit(h.project(),h.doc(),i,detail.world || detail.point);
     if(t?.check!=null)return toggle(h,i,t.check);
     if(t?.field) return Fields.follow(h,t.field);
-    return followLink(t);
+    return followLink(h,t);
   }
   globalThis.document?.addEventListener?.("waffle-canvas-tap",e=>{if(tap(e.detail))e.preventDefault();});
   globalThis.document?.addEventListener?.("click",input,true);

@@ -939,6 +939,7 @@ globalThis.WaffleVSCode = (() => {
       {label:"Undo", role:"utility", run() { try { Th.set(before); status("Restored the previous appearance."); } catch (e) { status(e.message, true); } return false; }},
       {label:"Close", role:"dismiss"},
       {label:"Apply", role:"primary", default:false, run() {
+        if (!area.value.trim()) { status("Paste or open a theme first.", true); return false; }
         if (!current) { preview(); if (!current) return false; }
         importAsTheme(area.value, {canvas:canvasBox.checked}).then(r => status("Saved and applied " + r.report.name + " as one of your themes (View › Theme › Colour theme… lists it; Customise theme… edits it)."),
           e => status(e.message, true));
@@ -987,6 +988,7 @@ globalThis.WaffleVSCode = (() => {
     const d = WaffleShell.dialog({scope:"app", title:"Import VS Code keybindings", size:"large", frame:"banded", initialFocus:area,
       body:[intro, K.section("Keybindings", {quiet:true, actions:[K.button("Open file…", {variant:"quiet", size:"sm", run:() => file.click()}), file]}, area, skip.parentElement), previewSection],
       actions:[{label:"Close", role:"dismiss"}, {label:"Import", role:"primary", default:false, run() {
+        if (!area.value.trim()) { status("Paste your keybindings.json or open the file first.", true); return false; }
         if (!plan) { preview(); if (!plan) return false; }
         try {
           const r = applyKeybindings(plan, {skipConflicts:skip.checked});

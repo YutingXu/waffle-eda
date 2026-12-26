@@ -1,7 +1,7 @@
 "use strict";
 // A damaged, an empty and a "null" file given to every import of a Waffle JSON file is refused in Waffle's words, never
 // in the JavaScript engine's, and never without a word (Waffle.readJSON):
-//   1. through the dialogs and panels that choose the file themselves;
+//   1. through the dialogs and panels that choose the file themselves, which also report a file that cannot be opened;
 //   2. through the reader an import dialog shows the message of.
 // Run: node tests/formats/browser-damaged-json.cjs (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict");
@@ -9,8 +9,10 @@ const S = require("../support/docs-family-ui.cjs");
 
 const TEXTS = ['{"format": oops', "", "null"];
 const ENGINE = /Unexpected|JSON at position|Cannot (?:read|destructure)|is not (?:a function|an object|iterable|defined)|undefined|\[object|SyntaxError|TypeError/;
-// [the command, the buttons to press in its dialog or panel]
-const DIALOGS = [["blocks", "Import block…"], ["rules", "Import rules…"], ["eco", "ECO file", "Open ECO…"], ["mcp", "Review proposal…"], ["fabProfiles", "Import…"]];
+const REFUSED = "The file could not be opened.";
+// [the command, the buttons and tabs to press in its dialog or panel]
+const DIALOGS = [["blocks", "Import block…"], ["rules", "Import rules…"], ["eco", "ECO file", "Open ECO…"], ["mcp", "Review proposal…"], ["fabProfiles", "Import…"],
+  ["bom", "Optimise", "Import CSV…"]];
 // [the module's global, the reader, the module to load when it has another name]
 const READERS = {
   "via templates":["WaffleViaStack", (m, text) => m.readLibrary(text)],
@@ -33,14 +35,17 @@ module.exports = async function damagedJSON(browser) {
   const page = await S.editor(browser), bad = [];
   const judge = (name, text, said) => { if (!said || ENGINE.test(said)) bad.push(name + " " + JSON.stringify(text) + ": " + JSON.stringify(said)); };
   try {
-    await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "pcb").id));
-    for (const [action, ...presses] of DIALOGS) for (const text of TEXTS) {
-      await page.evaluate(({action, text}) => {
+    await page.evaluate(async () => {
+      WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "pcb").id);
+      await WaffleLazy.need("WaffleBOM"); WaffleBOMOptimiser.changeSettings(s => { s.providers["jlc-library"] = {enabled:true}; });
+    });
+    for (const [action, ...presses] of DIALOGS) for (const text of [...TEXTS, REFUSED]) {
+      await page.evaluate(({action, text, refused}) => {
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-        WaffleIO.pickFile = async () => new File([text], "damaged.json");
+        WaffleIO.pickFile = async () => { if (text === refused) throw Error(refused); return new File([text], "damaged.json"); };
         WaffleNavHost.act(action);
-      }, {action, text});
-      const button = name => page.getByRole("button", {name, exact:true}).or(page.getByRole("menuitem", {name, exact:true})).filter({visible:true}).last();
+      }, {action, text, refused:REFUSED});
+      const button = name => page.getByRole("button", {name, exact:true}).or(page.getByRole("menuitem", {name, exact:true})).or(page.getByRole("tab", {name, exact:true})).filter({visible:true}).last();
       for (const name of presses.slice(0, -1)) await button(name).click();
       await button(presses.at(-1)).waitFor();
       const read = () => page.evaluate(() => [document.querySelector("#status").textContent, ...[...document.querySelectorAll(".ui-status-text,[role=status],[role=alert]")].filter(e => e.checkVisibility()).map(e => e.textContent)]);

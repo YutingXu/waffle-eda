@@ -235,7 +235,11 @@ globalThis.WaffleShell = (() => {
     return key === "Backspace" && !event.altKey || event.altKey && !mac && (key === "ArrowLeft" || key === "ArrowRight");
   }
 
-  // Links: an external http(s) link opens in the system browser; the window never navigates.
+  // Links: an external http(s) link opens in the system browser; the window never navigates. A refusal is reported.
+  function openURL(href, win = G) {
+    if (G.WaffleHost?.openURL) Promise.resolve(G.WaffleHost.openURL(href)).catch(e => G.WaffleNavHost.info(e.message));
+    else if (!G.WaffleHost) win.open?.(href, "_blank", "noopener,noreferrer");
+  }
   function openExternal(event) {
     const link = event.target?.closest?.("a[href]");
     if (!link || event.defaultPrevented || event.type === "auxclick" && event.button !== 1) return;
@@ -244,8 +248,7 @@ globalThis.WaffleShell = (() => {
     if (!/^https?:$/.test(url.protocol)) return;
     event.preventDefault();
     if (url.username || url.password) return;
-    if (G.WaffleHost?.openURL) G.WaffleHost.openURL(url.href)?.catch?.(e => G.WaffleNavHost.info(e.message));
-    else if (!G.WaffleHost) (winOf(link)?.open || G.open)?.(url.href, "_blank", "noopener,noreferrer");
+    openURL(url.href, winOf(link));
   }
 
   const docCleanups = new WeakMap();
@@ -418,6 +421,6 @@ globalThis.WaffleShell = (() => {
     return Promise.all([L.need("WaffleDock"), L.need("WaffleToolSurface")]).then(([, T]) => T.open({focusMoved, ...spec}));
   }
 
-  return { decorateInspector, dialog, confirm, adoptDialog, openDialog, openTool, focusEditor, opener, browserShortcut };
+  return { decorateInspector, dialog, confirm, openURL, adoptDialog, openDialog, openTool, focusEditor, opener, browserShortcut };
   } catch (error) { globalThis.console?.warn?.("Waffle shell enhancements unavailable", error); return {}; }
 })();

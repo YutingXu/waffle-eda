@@ -845,6 +845,7 @@ const groups={
     "./pcb/browser-live-tools.cjs",
     "./editor/browser-live-commands.cjs",
     "./editor/browser-catalogue-commands.cjs",
+    "./editor/browser-silent-press.cjs",
     "./editor/browser-command-edits.cjs",
     "./editor/browser-panel-edits.cjs",
     "./pcb/browser-board-cutouts.cjs",
