@@ -1,14 +1,16 @@
 "use strict";
 // A refill re-runs only the checks that read poured copper (app/packages/drc/drc-view.js online): with a Polygon Connect rule in the rule set, a pour-only change used to
 // make online DRC re-run every check on the board (its copper dependency is the whole pours list). Now
-// only Polygon Connect, Return Path and Creepage Distance run again, and the result equals a full check.
+// only the types run again that rules.js says read where it lies (rulesReadingPours: Polygon Connect, Return Path,
+// Creepage Distance and others), and the result equals a full check. A check that reads the board's copper says so.
 // A check near an edit reads the poured copper of the whole board, also of a pour far from the edit.
 // A pour's delete or shelve is such an edit, though its copper goes with it.
 // Run: scripts/test-jsc.sh drc-pour-scope   (or node tests/checks/drc-pour-scope.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "undo-store", "ipc2152", "via-fence", "si", "return-path", "board-edit", "edit-selection"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "net-intent-index", "signals",
+  "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "undo-store", "via-fence", "si", "return-path", "impedance-checks", "ipc2152", "rigid-flex",
+  "z-clearance", "creepage", "more-rules", "same-net-clearance", "dfa", "via-stubs", "board-edit", "edit-selection"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const V = WaffleDRCView, PP = WafflePolygonPour, R = WaffleRules;
 const defs = new Map(WaffleParts.catalogue.map(p => [p.id, p]));
@@ -36,11 +38,13 @@ try {
   calls.length = 0;
   r = E.update(doc, defs, rules, {from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o", pours: 2});
   assert.equal(r.mode, "copper", "a refill re-runs the copper checks only");
-  // The whole board's Creepage and Return Path, then Polygon Connect for the polygon whose regions were replaced
-  // (once the copper is verified: until then the pass reads only its state).
-  const copper = ["creepage", "returnPath"].filter(t => types.includes(t)).join(",");
-  assert.ok((!copper || calls[0] === copper) && calls.slice(copper ? 1 : 0).every(c => c === "polygonConnect") && calls.length <= (copper ? 2 : 1),
-    "no Clearance, Width or other check runs: " + JSON.stringify(calls));
+  // The types that read where poured copper lies on the whole board, then Polygon Connect for the polygon whose regions
+  // were replaced (once the copper is verified: until then the pass reads only its state). The layers that have copper
+  // are the same, so the types that read only those have nothing new to read, and the board has no regions for the one that
+  // reads each pour's copper alone.
+  const copper = [...R.rulesReadingPours(rules.list, types)].filter(([t, reads]) => t !== "polygonConnect" && reads !== "layers" && reads !== "pours").map(([t]) => t).sort(), ran = calls.flatMap(c => c.split(","));
+  assert.deepEqual(ran.filter(t => t !== "polygonConnect").sort(), copper, "no Clearance, Width or other check runs");
+  assert.ok(ran.length <= copper.length + 1, "each once: " + ran);
   const full = drc0(doc, defs, rules, {types, limit: 5000}).violations, key = v => JSON.stringify([v.type, v.ruleId, v.id, v.otherId, v.title]);
   assert.deepEqual(r.violations.map(key).sort(), full.map(key).sort(), "the result equals a full check");
   assert.ok(r.violations.some(v => v.type === "clearance"), "other checks' results are kept");
@@ -48,8 +52,29 @@ try {
   calls.length = 0;
   r = E.update(doc, defs, rules, {from: 2, to: 3, ids: new Set(), items: new Map(), outer: "o", pours: 2});
   assert.equal(r.mode, "none"); assert.deepEqual(calls, []);
-  console.log("ok - a refill re-runs only Polygon Connect, Return Path and Creepage Distance, and equals a full check");
+  console.log("ok - a refill re-runs only the checks that read poured copper, and equals a full check");
 } finally { R.drc = drc0; }
+
+// Each check of the online engine alone, on a board that tells when its poured copper is read.
+{
+  const pours = doc.pcbDrawing.pours, board = {...doc, stackup: WaffleStackup.get(doc, defs), items: [...doc.items, {id: "v1", kind: "via", net: "SIG", x: 11, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    {id: "t3", kind: "track", layer: "Bottom", width: .25, net: "SIG", points: [[11, 10], [3, 10]]}, {id: "v2", kind: "via", net: "GND", x: 15, y: 15, diameter: .6, drill: .3, layer: "Multi"}]};
+  let read = false;
+  Object.defineProperty(board, "pcbDrawing", {enumerable: true, value: Object.defineProperty({}, "pours", {enumerable: true, get() { read = true; return pours; }})});
+  const scope = {languageVersion: 1, source: "object"}, readers = [];
+  for (const [type, t] of Object.entries(R.types)) {
+    if (R.NET_WIDE.has(type) || t.pourCheck) continue;
+    const rule = {id: type, type, name: type, enabled: true, priority: 1, scope, ...(t.two && {scope2: scope}),
+      ...Object.fromEntries((t.fields || []).filter(f => (f.default ?? f.def) !== undefined).map(f => [f.key, f.default ?? f.def])), ...(type === "zClearance" && {pours: true})};
+    read = false;
+    R.drc(board, defs, {...R.create(), list: [rule]}, {types: [type]});
+    if (read) readers.push(type);
+    assert.ok(!read || R.rulesReadingPours([rule]).has(type), type + " reads poured copper: rules.js has to say so (poured)");
+  }
+  assert.ok(readers.length >= 5, "read by " + readers);
+  assert.deepEqual([...R.rulesReadingPours([{type: "zClearance"}, {type: "width"}, {type: "width", impedanceProfile: "p"}, {type: "creepage", enabled: false}])], [["width", "features"]]);
+  console.log("ok - the checks that read poured copper are those rules.js names: " + readers.join(", "));
+}
 
 // The check after an edit runs on the objects near it. What it reads of the copper (the layers that are planes, the
 // return copper of a via or a track) is the board's: it equals a full check with a pour far from the edit.
@@ -93,6 +118,33 @@ try {
     {id: "t", kind: "track", net: "A", layer: "Top", width: .2, points: [[5, 20], [10, 20]]}, {id: "u", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[10, 20], [10, 30]]}];
   online("Return Path Via", "returnPathVia", "Inner 1", via, {distance: 2}, v => { v.y = 20.01; }, 0);
   console.log("ok - a check near an edit reads the copper of a pour far from it");
+}
+
+// Flex Copper Hatching reads of the copper only which pours were filled solid for want of hatch openings: it runs once on
+// the whole board after a refill that changes that, and not after another refill.
+{
+  const RF = WaffleRigidFlex, S = WaffleStackup, board = Waffle.sheet("pcb", "Flex"), lib = new Map();
+  const {derived, ...stack} = S.preset(4), copper = stack.layers.filter(S.isCopper);
+  board.outline = rect(0, 0, 60, 20);
+  board.stackup = {...stack, substacks: [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Top", "Bottom"], copper)}]};
+  S.assignStack(board, RF.regions(board).find(g => RF.geometry.inside([30, 10], g.points)).id, "flex");
+  board.items = [{id: "hatched", kind: "polygon", layer: "Top", net: "GND", points: rect(22, 1, 38, 4), closed: true, fillMode: "hatched"}];
+  const filled = (right, solid) => { board.pcbDrawing = {pours: [WafflePCBPours.region([rect(22, 1, right, 4)], "Top", "GND", {polygon: "hatched", ...(solid && {hatchSkipped: true})})]}; };
+  const E = V.online(), rules = R.create(), ran = [];
+  let seq = 0;
+  const refill = (right, solid) => {
+    filled(right, solid); seq++; ran.length = 0;
+    return E.update(board, lib, rules, {from: seq > 1 ? seq - 1 : null, to: seq, ids: seq > 1 ? new Set() : null, items: seq > 1 ? new Map() : null, outer: "o", pours: seq})
+      .violations.filter(v => v.type === "flexCopper").map(v => v.id);
+  };
+  R.drc = (d, f, r, o) => { ran.push(...(o?.types ?? [])); return drc0(d, f, r, o); };
+  try {
+    assert.deepEqual(refill(38, false), []);
+    assert.deepEqual([refill(37, true), ran.filter(t => t === "flexCopper").length], [["hatched"], 1], "filled solid");
+    assert.deepEqual([refill(36, true), ran.filter(t => t === "flexCopper").length], [["hatched"], 0], "other copper, solid as before");
+    assert.deepEqual([refill(36, false), ran.filter(t => t === "flexCopper").length], [[], 1], "hatched again");
+  } finally { R.drc = drc0; }
+  console.log("ok - a pour that a refill fills solid is checked for flex hatching once");
 }
 
 // Deleting or shelving a pour takes its copper off the board with the edit (board-edit.js settle). To the journal that

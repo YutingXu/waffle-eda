@@ -1,7 +1,7 @@
 "use strict";
-// Online DRC: poured copper under a keep-out. A pour polygon resolves no geometry rows of its own, so a
-// keep-out moved over its copper must still pick it, and a refill must re-check the copper it moves.
-// Each step compares the persistent incremental engine with a fresh engine's full check.
+// Online DRC: poured copper under a keep-out. A keep-out moved over the copper of a pour is checked against it
+// (drc-pours.js session()), and a refill re-checks the copper it moves. After each step the engine and the pour
+// session that have followed the edits equal a new engine's and a batch's findings.
 const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
 const root = resolve(__dirname, "../..");
@@ -44,8 +44,17 @@ function hint(engine) {
 }
 const keepouts = list => list.filter(v => v.what === "Keep-out").map(v => [v.id, v.otherId, v.at.join(",")].join(" ")).sort();
 const polygons = new Set(["top", "second", "bottom"]);
-const persistent = V.online({budget: 30});
-persistent.update(doc, defs, rules(), hint(persistent));
+// A board's keep-out findings after an edit, as the editor has them: its engine's and its pour session's.
+const following = (doc, defs, project, rules, hint) => {
+  const engine = V.online({budget: 30}), session = WaffleDRCPours.session();
+  const poured = () => { const it = session.steps(doc, defs, rules(), {project, journal: U, key: "board", seq: U.recordedChanges(doc)?.seq}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  engine.update(doc, defs, rules(), hint(engine)); poured(); poured();
+  return () => {
+    const online = engine.update(doc, defs, rules(), hint(engine)), pours = poured(), fresh = V.online({budget: 30}), full = fresh.update(doc, defs, rules(), hint(fresh));
+    return {modes: [online.mode, pours.mode, pours.why], online: online.violations.concat(pours.violations), full: full.violations.concat(WaffleDRCPours.verify(doc, defs, rules(), {project}).violations)};
+  };
+};
+const follow = following(doc, defs, p, rules, hint);
 const keepout = doc.items.find(i => i.id === "ko0");
 let poured = 0;
 // Moves the keep-out over the copper, refills (the copper leaves it), and moves again.
@@ -53,12 +62,10 @@ for (const step of ["move", "refill", "move", "refill", "move"]) {
   if (step === "move") keepout.points = keepout.points.map(q => [q[0] + 3, q[1]]);
   else P.apply(doc, defs, {project: p, reuse: false});
   U.touch(p); U.sync(p);
-  const online = persistent.update(doc, defs, rules(), hint(persistent));
-  const fresh = V.online({budget: 30}), full = fresh.update(doc, defs, rules(), hint(fresh));
-  assert.equal(full.mode, "full");
-  assert.notEqual(online.mode, "full", step + ": the persistent engine stays incremental");
-  assert.deepEqual(keepouts(online.violations), keepouts(full.violations), step + ": keep-out findings match a full check");
-  poured += full.violations.filter(v => v.what === "Keep-out" && polygons.has(v.id)).length;
+  const {modes, online, full} = follow();
+  assert.ok(!modes.includes("full"), step + ": both stay incremental: " + modes);
+  assert.deepEqual(keepouts(online), keepouts(full), step + ": keep-out findings match a full check");
+  poured += full.filter(v => v.what === "Keep-out" && polygons.has(v.id)).length;
 }
 assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
 
@@ -147,15 +154,14 @@ assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
       library: v.library, pours: v.pours, floor: v.floor, project: p3, journal: U, geometry: WaffleResolvedGeometry.read({kind: "editor", project: p3, root: d3})};
   };
   const ids = list => list.filter(v => v.what === "Keep-out").map(v => v.id + " " + v.otherId).sort();
-  const engine = V.online({budget: 30});
-  engine.update(d3, defs3, rules3(), hint3(engine));
+  const follow = following(d3, defs3, p3, rules3, hint3);
   const poly = d3.items.find(i => i.id === "top"), seen = [];
   for (const step of ["move the part over the copper", "refill", "shrink the polygon", "refill"]) {
     if (step === "move the part over the copper") part.x = 12; else if (step === "shrink the polygon") poly.points = rect(1, 1, 8, 29); else P.apply(d3, defs3, {project: p3, reuse: false});
     U.touch(p3); U.sync(p3);
-    const online = engine.update(d3, defs3, rules3(), hint3(engine)), fresh = V.online({budget: 30}), full = fresh.update(d3, defs3, rules3(), hint3(fresh));
-    assert.deepEqual(ids(online.violations), ids(full.violations), step + ": alternate-footprint keep-out findings match a full check");
-    seen.push(ids(full.violations).length);
+    const {online, full} = follow();
+    assert.deepEqual(ids(online), ids(full), step + ": alternate-footprint keep-out findings match a full check");
+    seen.push(ids(full).length);
   }
   assert.deepEqual(seen, [1, 1, 1, 0], "the poured copper enters the alternate footprint's keep-out and leaves it after the last refill");
 }

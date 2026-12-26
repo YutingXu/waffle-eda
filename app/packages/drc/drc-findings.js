@@ -20,7 +20,8 @@ globalThis.WaffleDRCFindings = (() => {
   const CHECKS = [
     ...DRC_TYPES.map(type => ({id: "layout." + type, ...(NET_WIDE.has(type) && {netWide: true}), ...(SPOTS[type] ? {spot: SPOTS[type]} : {})})),
     ...["netAntennae", "courtyard", "obsoletePart"].map(id => ({id: "layout." + id})),
-    // Poured copper against the Clearance rules (drc-pours.js): after a refill, in idle slices, and before outputs.
+    // The Clearance findings of the poured copper check (drc-pours.js), which runs after a refill, in idle slices, and
+    // before outputs. Its shorts, keep-out and board edge findings are under their own types above.
     {id: "layout.pourClearance", title: "Pour Clearance"}];
 
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
@@ -53,11 +54,14 @@ globalThis.WaffleDRCFindings = (() => {
       x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : x.within ? "in:" + x.within : "");
     // (within: which pads or shapes of its footprints it is about, Waffle.about.)
     const rule = x.ruleName || "";
-    const key = NET_KEYED.has(x.type) && net ? F.keyRaw(check, rule, "", "net:" + net) : F.keyRaw(check, rule, idStr, sig);
+    const key = NET_KEYED.has(x.type) && net ? F.keyRaw(check, rule, "", "net:" + net) : F.keyRaw(check, rule, idStr, x.copper ? sig + "|" + x.copper : sig);
+    // Copper without a polygon has no id: what names it (x.copper, drc-pours.js) is in the key, and was not before (when
+    // two regions, x.regions, had no finding). Before that no key said which pads it was about.
     // Legacy component-wide waivers retain their original scope. New waivers use the pad key.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
-    const keys = pad ? F.padKeys(check, rule, idStr, subject) : shortNets ? [subject.island ? F.keyOf(check, rule, subject.island) : F.keyRaw(check, rule, idStr)] : x.within ? [F.keyRaw(check, rule, idStr)] : null;
+    const keys = pad ? F.padKeys(check, rule, idStr, subject) : shortNets ? [subject.island ? F.keyOf(check, rule, subject.island) : F.keyRaw(check, rule, idStr)] :
+      x.copper && !x.regions ? [...new Set([sig, ""])].map(was => F.keyRaw(check, rule, idStr, was)) : x.within ? [F.keyRaw(check, rule, idStr)] : null;
     // Earlier versions kept no check or place of a flex finding, so several on one object shared this key.
     const shared = flex ? F.keyRaw(check, rule, idStr) : null;
     return {key, keys, shared};
@@ -103,7 +107,7 @@ globalThis.WaffleDRCFindings = (() => {
     if (present(x.detail)) v.detail = x.detail;
     if (x.waived) v.waiver = {id: x.waived.id, state: "holds"};
     // Other keys the same finding had (a waiver made under one of them still finds it).
-    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets) || x.within) Object.defineProperty(v, "keys", A.keys);
+    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets) || x.within || x.copper && !x.regions) Object.defineProperty(v, "keys", A.keys);
     if (x.check) Object.defineProperty(v, "shared", A.shared);
     Object.defineProperty(v, "raw", {value: x, enumerable: false});
     return v;

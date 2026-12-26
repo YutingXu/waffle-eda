@@ -47,6 +47,7 @@ for test_path in $test_paths; do
     copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
+    drc-hosts) reason="runs each host in its own Node vm context and child process (the Node inventory runs it)" ;;
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
     module-closure|silent-fallbacks|guarded-edits|code-size|headless-code) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;

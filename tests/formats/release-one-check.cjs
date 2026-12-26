@@ -11,12 +11,15 @@ for (const m of ["model", "rules", "connectivity", "drc", "messages", "erc", "pa
   "variants", "bom", "sch-objects", "hierarchy", "project-session", "waivers", "drc-waivers", "output-jobs", "release", "sch-appearance"]) require(appFile(m));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12));
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
-const check = WaffleDRC.run;
-let runs = 0;
-WaffleDRC.run = (...a) => { runs++; return check(...a); };
+// The check of poured copper is the last part of every whole check (rules.js checkBoard): counted here, with what `during`
+// adds to its findings.
+const check = WaffleRules.checkBoard, pours = WaffleDRCPours;
+let runs = 0, during = () => {};
+globalThis.WaffleDRCPours = {...pours, verify: (doc, defs, rules, o) => { runs++; during(o); return pours.verify(doc, defs, rules, o); }};
 const counted = async make => { runs = 0; const result = await make(); return {result, runs}; };
 const bytes = out => JSON.stringify([out.record, out.files.map(f => [f.name, J.sha256(f.data)])]);
 const force = {date, force: true};
+const modified = {id: "mod", type: "modifiedPolygon", name: "Modified Polygon", comment: "", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), allowModified: false, allowShelved: false};
 const job = (options = {}, extra = {}) => ({name: "Checks", outputs: [{id: "drc", kind: "drc", options}], ...extra});
 
 // More findings of one rule than the gate lists, waived on both sides of its limit.
@@ -27,6 +30,13 @@ function flawed() {
   const thin = all.violations.filter(v => v.type === "width");
   assert.ok(thin.length > 250);
   for (const k of [0, 199, 200, 230]) WaffleDRCWaivers.add(board, thin[k], {note: "Accepted " + k});
+  return p;
+}
+// Imported copper that shorts more nets than the gate lists, over the tracks of flawed().
+function shorted() {
+  const p = flawed(), board = boardOf(p);
+  board.items.forEach(i => { if (/^thin/.test(i.id)) i.net = "N" + i.id; });
+  board.pcbDrawing = {...board.pcbDrawing, pours: [WafflePCBPours.region([[[-1, 1.9], [21, 1.9], [21, 29], [-1, 29]]], "Top", "GND")]};
   return p;
 }
 // The editor with this project open.
@@ -45,9 +55,10 @@ const unshared = async (p, set, opts) => {
 require("../support/async-suite.cjs")(async () => {
   const host = globalThis.WaffleNavHost;
   // Each reader gets the list its own limit gives, with the waivers matched against that list.
-  {
-    const p = flawed(), board = boardOf(p), raw = WaffleRules.reportInput(board, {project: p, limit: 200, keep: 2000}).raw;
+  for (const p of [flawed(), shorted()]) {
+    const board = boardOf(p), raw = WaffleRules.reportInput(board, {project: p, limit: 200, keep: 2000}).raw;
     assert.equal(raw.limit, 2000);
+    if (board.pcbDrawing?.pours) assert.ok(raw.all.violations.filter(v => v.poured && v.type === "short").length > 250);
     for (const limit of [1, 200, 230, 2000]) {
       const alone = WaffleRules.reportInput(board, {project: p, limit}), {result: shared, runs: made} = await counted(() => WaffleRules.reportInput(board, {project: p, limit, kept: raw}));
       assert.equal(made, 0);
@@ -104,17 +115,20 @@ require("../support/async-suite.cjs")(async () => {
   // What the checks read besides the design. When it changes, Board revisions checks again, so a finding the checks shown
   // did not have stops the release, and File > Release refuses. Neither records a gate its own DRC report contradicts.
   {
-    const p = flawed(), board = boardOf(p), set = job({format: "json"}, {gates: {erc: false, bom: false, git: false}}), run = WaffleDRC.run, RealDate = Date;
+    const p = WaffleParts.example(), board = boardOf(p), set = job({format: "json"}, {gates: {erc: false, bom: false, git: false}}), RealDate = Date;
     board.pcbDrawing = {...board.pcbDrawing, sourceFill: true};
+    // Its Modified Polygon rule waits for the copper of this pour.
+    board.items.push({id: "pour", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [5, 0], [5, 5]]});
+    WaffleRules.store(board, p, {format: "atrium-rules", version: 2, units: "mm", list: [...WaffleRules.create().list.filter(r => r.type === "clearance"), modified]});
     open(p);
-    let found = false, pending, copper = "pending", models = 0, enclosure = null, language = "en";
+    let found = false, pending, copper = "current", models = 0, enclosure = null, language = "en";
     const saved = Object.fromEntries(["WaffleSTEPImport", "WaffleMCADStep", "WafflePolygonPour", "WaffleI18n"].map(k => [k, globalThis[k]]));
     globalThis.WaffleSTEPImport = {...saved.WaffleSTEPImport, assetsLoaded: () => models};
     globalThis.WaffleMCADStep = {...saved.WaffleMCADStep, current: () => enclosure};
     globalThis.WafflePolygonPour = {...saved.WafflePolygonPour, inspectCopper: () => ({state: copper, stale: [], owners: {}})};
     globalThis.WaffleI18n = {...saved.WaffleI18n, locale: () => language};
-    WaffleDRC.run = () => { runs++; const violations = found ? [{ruleId: "r", ruleName: "Rule", type: "width", title: "Found now", id: "thin1"}] : [];
-      return {total: violations.length, violations, rules: [], notes: [], stats: {candidates: 0, ...(pending && {copperPending: copper})}}; };
+    const [clearance] = WaffleRules.stored(board, p).list;
+    during = o => { if (found) o.onViolation({ruleId: clearance.id, ruleName: "Clearance", type: "clearance", title: "Found now", id: "pour"}); };
     const absent = WaffleRules.readModules.find(name => !globalThis[name] && /Topology|ViaFence|ParallelSegment/.test(name));
     const kinds = {
       "a rule module loads": [() => { globalThis[absent] = {}; }, () => { delete globalThis[absent]; }],
@@ -126,12 +140,12 @@ require("../support/async-suite.cjs")(async () => {
       "the day changes": [() => { globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + 864e5])); } }; }, () => { globalThis.Date = RealDate; }],
       "the language changes": [() => { language = "de"; }],
       "the negation preference changes": [() => { WaffleSchAppearance.singleNegation(false, true); }, () => { WaffleSchAppearance.singleNegation(true, true); }],
-      "waiting copper is verified": [() => { copper = "current"; pending = false; }],
+      "waiting copper is verified": [() => { copper = "current"; }],
     };
     const opts = {date};
     try {
       for (const [kind, [change, undo]] of Object.entries(kinds)) {
-        found = false; copper = "pending"; pending = /copper is verified/.test(kind);
+        found = false; pending = /copper is verified/.test(kind); copper = pending ? "pending" : "current";
         const review = () => R.preflightAsync(frozen(p), set, {date});
         const same = await counted(async () => made(frozen(p), set, {...opts, preflight: await review(), recheck: true}));
         assert.equal(same.runs, pending ? 3 : 1, kind + ": nothing changed yet");
@@ -160,14 +174,13 @@ require("../support/async-suite.cjs")(async () => {
           assert.throws(() => R.releaseSync(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind);
         } finally { undo?.(); }
       }
-    } finally { WaffleDRC.run = run; globalThis.Date = RealDate; for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v; globalThis.WaffleNavHost = host; }
+    } finally { during = () => {}; globalThis.Date = RealDate; for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v; globalThis.WaffleNavHost = host; }
   }
 
   // The check says when poured copper waits for its verification, and in which state.
   {
     const p = flawed(), board = boardOf(p), pour = globalThis.WafflePolygonPour;
-    WaffleRules.store(board, p, {format: "atrium-rules", version: 2, units: "mm", list: [{id: "mod", type: "modifiedPolygon", name: "Modified Polygon", comment: "", enabled: true, priority: 1,
-      scope: WaffleDesignQueryRecord.selector("all"), allowModified: false, allowShelved: false}]});
+    WaffleRules.store(board, p, {format: "atrium-rules", version: 2, units: "mm", list: [modified]});
     const thermal = flawed(), poured = boardOf(thermal), outline = [[0, 0], [5, 0], [5, 5]];
     WaffleRules.store(poured, thermal, {format: "atrium-rules", version: 2, units: "mm", list: WaffleRules.create().list.filter(r => r.type === "polygonConnect")});
     for (const b of [board, poured]) b.items.push({id: "pour", kind: "polygon", layer: "Top", net: "GND", points: outline});
