@@ -247,8 +247,9 @@ require("../support/async-suite.cjs")(async () => {
       const r = await page.evaluate(() => { const p = WaffleNavHost.project(), e = p.revisions[0]; return {status: e.status, checks: e.checks.length, release: p.releases.at(-1).id === e.release, saved: K.saved, open: WaffleTrace.openSpans().length}; });
       assert.deepEqual([r.status, r.checks > 3, r.release, r.saved.length, r.open], ["released", true, true, 1, 0]);
     }
-    // Pours that are due when a release starts: it fills them, which is no edit of the user's, and goes on. In both dialogs,
-    // each on a board that was never poured; then a release soon after an edit.
+    // Pours that are due when a release starts, on a board that was never poured, in both dialogs. The release fills them,
+    // which is no edit of the user's, and goes on. Any other edit meanwhile refuses it.
+    // Last, a release soon after an edit.
     for (const which of ["File > Release", "Board revisions"]) {
       const due = path.join(tmp, which.replace(/\W/g, "")); fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), due, {recursive: true}); host.pick(path.join(due, "Board.waffle"));
       const {page, errors} = await host.session(); await page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
@@ -256,19 +257,38 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(async () => { const H = WaffleNavHost; await H.requireProjectClosure({purpose: "release"}); H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);
         await WaffleLazy.need("WaffleRules"); const lazy = new Set(WaffleLazy.modules()); for (const name of WaffleRules.readModules) if (lazy.has(name)) await WaffleLazy.need(name); });   // one that loads after the checks makes them old
       await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.pendingSave(WaffleNavHost.doc()) === null, null, {timeout: 30000});
+      await page.evaluate(async () => { // the page's side: a track, and fills that take their time
+        const H = WaffleNavHost, b = H.doc(), T = globalThis.D = {b, slow: 0, poured: () => !!b.pcbDrawing?.pours?.length}, post = Worker.prototype.postMessage, own = new WeakSet();
+        const [x, y] = b.items.find(i => i.kind === "polygon").points[0];
+        T.track = () => { const id = crypto.randomUUID(); H.edit(() => { b.items.push({id, kind: "track", layer: "Top", net: "", width: .2, points: [[x + 2, y + 2], [x + 4, y + 2]]}); }, "Track", [{doc: b, items: [id]}]); };
+        Worker.prototype.postMessage = function (...m) { if (m[0]?.type === "init") own.add(this); if (T.slow && !own.has(this)) setTimeout(() => post.apply(this, m), T.slow); else post.apply(this, m); };
+      });
       const stamp = () => page.evaluate(() => WaffleNavHost.authoredRevision()), dialog = page.locator("dialog[open]"), status = dialog.locator(".ui-split-foot .ui-status-text");
       if (which === "Board revisions") {
         await page.evaluate(async () => { const R = await WaffleLazy.need("WaffleRevisions"), H = WaffleNavHost; H.edit(() => R.start(H.project(), {letter: "A"}), "Start", [{fields: ["revision", "revisions", "releases"]}]); H.act("revision-release"); });
-        await dialog.getByRole("button", {name: "Run checks again"}).waitFor({timeout: 60000});
-        for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
       } else {
         await page.evaluate(async () => { await WaffleLazy.need("WaffleOutputJobs"); await WaffleLazy.need("WaffleReleaseUI"); WaffleReleaseUI.open({project: WaffleNavHost.project(), currentProject: () => WaffleNavHost.project(), edit: (...a) => WaffleNavHost.edit(...a), info() {}, exportFile: async () => true}, {tab: "preflight"}); });
-        await dialog.getByText(/Fix or give a reason|Pre-flight passed/).first().waitFor({timeout: 60000});
-        while (await dialog.getByRole("button", {name: "Override…"}).count()) { await dialog.getByRole("button", {name: "Override…"}).first().click(); await dialog.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await dialog.getByRole("button", {name: "Override", exact: true}).click(); }
       }
-      const before = await stamp(); await press(dialog, which === "Board revisions" ? "Release Rev A" : "Release");
-      await status.getByText(/^Released |changed|again/).waitFor({timeout: 60000});
-      const said = await status.textContent(); assert.match(said, /^Released /, which + " with pours that are due: " + said);
+      const go = which === "Board revisions" ? "Release Rev A" : "Release";
+      const checked = async again => { // the checks, and a reason for each that failed
+        if (again) await footer(dialog).getByRole("button", {name: /^Run checks/}).click();
+        await status.getByText(/Fix or give a reason|passed/).waitFor({timeout: 60000});
+        for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
+        while (await dialog.getByRole("button", {name: "Override…"}).count()) { await dialog.getByRole("button", {name: "Override…"}).first().click(); await dialog.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await dialog.getByRole("button", {name: "Override", exact: true}).click(); }
+      };
+      const outcome = async () => { await status.getByText(/^Released |changed|again/).waitFor({timeout: 60000}); return status.textContent(); };
+      for (const [i, [what, act, answer]] of [["an edit", () => D.track(), /^The design changed/], ["an undo", () => WaffleNavHost.act("undo"), /^The design changed/]].entries()) {
+        if (what === "an undo") await page.evaluate(() => D.track());
+        await checked(i > 0); assert.equal(await page.evaluate(() => D.poured()), false);
+        await page.evaluate(() => { D.slow = 1000; }); await press(dialog, go); await status.getByText(/^Filling copper pours/).waitFor({timeout: 30000});
+        await page.evaluate(act);
+        const said = await outcome(); assert.match(said, answer, which + ", " + what + " while the pours fill: " + said);
+        assert.deepEqual(await page.evaluate(() => { D.slow = 0; const p = WaffleNavHost.project(); return [p.revisions?.length ?? 0, p.releases?.length ?? 0]; }), [0, 0]);
+        assert.equal(await page.evaluate(() => { for (let n = 0; n < 4 && D.poured(); n++) WaffleNavHost.act("undo"); return D.poured(); }), false, "never poured again");
+      }
+      await checked(true);
+      const before = await stamp(); await press(dialog, go);
+      const said = await outcome(); assert.match(said, /^Released /, which + " with pours that are due: " + said);
       assert.ok(await stamp() > before + 1, which + ": the pours were due, and were filled as an edit");
       if (which === "File > Release") { // The checks, and a release without copper, wait for a refill that is due: no worker gets a design whose copper is about to change.
         const r = await page.evaluate(async () => {

@@ -163,6 +163,17 @@ globalThis.WaffleProjectSession = (() => {
       (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
   }
 
+  // The design as a run began with it: current() until anything else edits it. own(edit): an edit that the run itself
+  // makes moves the mark along, unless another came before it.
+  function mark(host) {
+    let unmoved = capture(host, {revision: true});
+    return {current: () => unmoved(), own(edit) {
+      const held = unmoved(), out = edit();
+      if (held) unmoved = capture(host, {revision: true});
+      return out;
+    }};
+  }
+
   // Whether the project and draft in front now are in front still, through edits and Undo.
   function inFront(host) {
     const held = holdDraft(host);
@@ -304,5 +315,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, command, whenLeft, authoredRevision, holdRevision, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
 })();

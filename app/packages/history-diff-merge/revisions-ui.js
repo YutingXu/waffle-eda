@@ -76,10 +76,10 @@ globalThis.WaffleRevisionsUI = (() => {
     const project = host.project(), owner = G.WaffleProjectSession.capture(host, {draft: false});
     const current = () => owner() && live() === project;
     const guard = () => {
-      const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
-      return () => {
-        if (!current() || !unchanged()) throw Error("The design changed. Reopen Board revisions and try again.");
-      };
+      const mark = G.WaffleProjectSession.mark(host);
+      return Object.assign(() => {
+        if (!current() || !mark.current()) throw Error("The design changed. Reopen Board revisions and try again.");
+      }, {own: mark.own});
     };
     const info = m => (ctx?.info || host?.info)?.(m);
     // One undo step, allowed through the read-only gate (these are the revision operations).
@@ -446,8 +446,7 @@ globalThis.WaffleRevisionsUI = (() => {
         report(T("revisions.checks_stale"), true); paint(); return;
       }
       rel.busy = releasing = true; report(); paint();
-      const {checks, preflight, settings} = review;
-      let {unchanged} = review;
+      const {checks, preflight, settings, unchanged} = review;
       const check = () => {
         settings();
         unchanged();
@@ -465,7 +464,7 @@ globalThis.WaffleRevisionsUI = (() => {
         // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand, and writes the design's
         // native files, reusing the saved bytes of unchanged documents.
         const files = async () => { await host?.requireRevisions?.(); check(); const kept = await snapshotReady(p, check); check(); return kept; };
-        const res = await follow(session.release(released(p, letter, date), job, {preflight, recheck: true, settled: () => { unchanged = c.guard(); }, date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false},
+        const res = await follow(session.release(released(p, letter, date), job, {preflight, recheck: true, landing: unchanged.own, date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false},
           outputs, archive: {folder}, freeze: {project: p, options: {date, letter, checks, overrides, outputs: outputs ? folder + "/" : undefined}, files}}));
         check();
         const entry = c.edit(q => {

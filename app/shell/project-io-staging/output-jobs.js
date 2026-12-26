@@ -1010,7 +1010,7 @@ globalThis.WaffleOutputJobs = (() => {
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     let result = null;
     for (const board of sourceBoards) {
-      result = await P.settle(board, defs, {project, signal: opts.signal, dueOnly: !plots || !!opts.dueOnly,
+      result = await P.settle(board, defs, {project, signal: opts.signal, dueOnly: !plots || !!opts.dueOnly, landing: opts.landing,
         onProgress: p => progress?.({phase: "pours", done: p.done, total: p.total, label: "Copper pours"})});
     }
     return result;

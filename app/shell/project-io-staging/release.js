@@ -595,20 +595,16 @@ globalThis.WaffleRelease = (() => {
         archive: p.files.length === 1 && /\.zip$/.test(p.files[0].name) ? p.files[0] : null, bom: p.bom}))};
     return {name, ok: record.ok, packages, files: opts.files === false ? files.map(f => ({name: f.name})) : files, record};
   }
-  // The open design with its pours settled, and what refuses the run when the design moves after that. A refill that was
-  // due is no edit of the user's, though it can be a step of Undo: the design is marked once it has landed (opts.settled hears it).
+  // The open design with its pours settled, and what refuses the run when the design moves from the start on. Only the
+  // refill that this run asks for may move it, by its own edit (opts.landing(edit) makes it, for a caller with a mark too).
   async function settled(source, ref, opts, changed) {
     const set = J().resolve(source, ref, opts), selected = select(source, set, opts), host = openIn(source), active = source.activeVariant;
     if (!host) fail(changed);
-    const capture = revision => {
-      const valid = WaffleProjectSession.capture(host, {revision});
-      return () => { opts.signal?.throwIfAborted(); if (!valid() || source.activeVariant !== active) fail(changed); };
-    };
-    const sameProject = capture(false);
-    await J().settle?.(source, set, opts, opts.progress);
-    sameProject();
-    opts.settled?.();
-    return {set, selected, unchanged: capture(true)};
+    const mark = WaffleProjectSession.mark(host);
+    const unchanged = () => { opts.signal?.throwIfAborted(); if (!mark.current() || source.activeVariant !== active) fail(changed); };
+    await J().settle?.(source, set, {...opts, landing: edit => mark.own(() => opts.landing ? opts.landing(edit) : edit())}, opts.progress);
+    unchanged();
+    return {set, selected, unchanged};
   }
   const ercInputs = async (project, set, opts) => set.outputs.some(o => o.enabled && o.kind === "erc") ? await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal}) : null;
   /** The editor's release: the page prepares and judges, its worker (opts.pack, opts.examine: release-jobs.js) checks and

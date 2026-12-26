@@ -11610,7 +11610,8 @@ globalThis.WafflePolygonPour=(()=>{
   // waiting for the live repour or a Repour All in flight, else starting Repour All itself (its progress
   // display on the board; one undo step). options: project, signal (an abort stops a Repour All this call
   // started, commits nothing and rejects with an AbortError), onProgress({done, total}), dueOnly (wait
-  // for the live repour that is due or in flight and start no Repour All). Resolves
+  // for the live repour that is due or in flight and start no Repour All), landing(edit) (makes the edit of a
+  // Repour All this call started). Resolves
   // outputCopper(..., {solve: false}). Away from the editor (no live host showing `doc`) it resolves at
   // once and outputCopper fills on a copy.
   const SETTLE={wake:new Set(),progress:new Set()};
@@ -11664,7 +11665,8 @@ globalThis.WafflePolygonPour=(()=>{
         if(options.dueOnly)return out;
         started=true;
         waits();
-        await repour(doc,d,{...o,signal},fn=>H.edit(fn,undefined,()=>repourHint(doc,o.only)),m=>H.info?.(m));
+        const land=options.landing||(edit=>edit());
+        await repour(doc,d,{...o,signal},fn=>land(()=>H.edit(fn,undefined,()=>repourHint(doc,o.only))),m=>H.info?.(m));
       }
     }finally{SETTLE.progress.delete(progress);}
   }

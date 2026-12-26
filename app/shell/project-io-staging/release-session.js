@@ -109,7 +109,7 @@ globalThis.WaffleReleaseSession = (() => {
       job.subscribe(({detail}) => { if (detail && share(detail) >= most) { most = share(detail); show(detail); } });
       return job;
     }
-    const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, settled, provenance, preflight, freeze, ...options}) =>
+    const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, landing, provenance, preflight, freeze, ...options}) =>
       use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
