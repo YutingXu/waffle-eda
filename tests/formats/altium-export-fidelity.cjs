@@ -852,8 +852,16 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok(pcb5Streams.has("sectionkeys"), "non-CP1252 footprint name registers ASCII storage key in SectionKeys");
   for (const k of pcb5Streams.keys()) if (k !== "\u0001sh33tj5") assert.ok(/^[\x20-\x7e/]+$/.test(k), "CFB stream path is pure ASCII: " + k);
   const pcb5Back = WaffleIO.read(pcb5File.name, pcb5File.bytes);
-  const cjkBack = pcb5Back.library.find(d => d.footprint.name === "基板_Ω_テスト");
+  // The library's own list holds Windows-1252 only, and readers look the footprint up by that name (KiCad gives up
+  // the whole library when it differs), so one spelling of it stands everywhere and the notes name the change.
+  const cjkName = "U+57FAU+677F_U+03A9_U+30C6U+30B9U+30C8";
+  const cjkBack = pcb5Back.library.find(d => d.footprint.name === cjkName);
   assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad survive round-trip");
+  for (const [k, v] of pcb5Streams) if (/^(library\/|sectionkeys|[^/]*\/(parameters|data)$)/.test(k)) assert.ok(!Buffer.from(v).includes("%UTF8%PATTERN"), k);
+  assert.ok(Buffer.from(pcb5Streams.get("library/data")).includes(cjkName));
+  assert.ok(pcb5Exp.report.notes.some(n => n.includes("\"基板_Ω_テスト\" is named \"" + cjkName + "\"")), "the notes name the new spelling");
+  const sch5 = X.exportSchLib([{...p5.library[0], symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []}}], {name: "Sync"});
+  assert.equal(WaffleIO.read(sch5.name, sch5.bytes).library[0].footprintName, cjkName, "the symbol library links to the footprint by the same name");
   const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
   assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
   const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");

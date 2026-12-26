@@ -223,6 +223,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return byDef;
   }
+  // The library's list holds a pattern name in Windows-1252 only, and a reader finds the footprint by that
+  // name: every other place writes the same one, with any other character as its code point.
+  const patternName = name => Array.from(clean(name), ch => AR.isCp1252Char(ch.codePointAt(0)) ? ch :
+    "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")).join("").trim();
   function deduplicateFootprints(defs, project, report) {
     const boardExtras = collectBoardFootprintExtras(project);
     const byBase = new Map(); // baseLower -> [{pattern, sig}]
@@ -252,7 +256,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const bodyModels = bodies.length ? new Map([...(useExtra?.bodyModels?.entries() || []), ...(fp.bodyModels || []).map(a => [a.id, a])]) : null;
         const m3 = (primary ? def.model3d : null) || fp.model3d || useExtra?.model3d || null;
         const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(useExtra?.height) || 0;
-        const base = clean(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim() || "Footprint_" + (idx + 1);
+        const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
+        const base = patternName(name) || "Footprint_" + (idx + 1);
         const baseKey = base.toLowerCase();
         const m3Digest = m3 ? (
           m3.sha256 || m3.model?.sha256 ||
@@ -279,6 +284,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         let pattern = base, n = 1;
         while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
         if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
+        if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\". The library stores names in Windows-1252 characters.");
         usedPatterns.add(pattern.toLowerCase());
         const rec = {def, fp, pattern, sig, extra: useExtra, primary};
         entries.push(rec);
@@ -306,7 +312,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     let patternMap = options.patternMap || null;
     if (!patternMap) {
       const fpDefs = extractDefs(project || input, "footprint");
-      if (fpDefs.length) patternMap = deduplicateFootprints(fpDefs, project).defToPattern;
+      if (fpDefs.length) patternMap = deduplicateFootprints(fpDefs, project, report).defToPattern;
     }
 
     const usedNames = new Set();
