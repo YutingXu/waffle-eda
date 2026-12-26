@@ -209,6 +209,7 @@
     "../app/packages/pcb-stackup/stackup.js",
     "../app/packages/pcb-stackup/stackup-ui.js",
     "../app/packages/mcad-dxf/step-import.js",
+    "../app/packages/mcad-dxf/step-triangulation.js",
     "../app/shared/geometry-graphics/stroke-font.js",
     "../app/packages/library/symbol-editor.js",
     "../app/packages/library/symbols.js",

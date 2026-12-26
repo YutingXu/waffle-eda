@@ -33,253 +33,14 @@
 // result: {parts:[{color:[r,g,b], positions, normals, indices}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
 //          stats:{entities, solids, faces, planar, cylindrical, faceted, approximated, skipped, triangles, ms},
 //          notes:[...], ours: whether Waffle wrote the file, also when another tool has saved it again}
-globalThis.WaffleSTEPImport = (() => {
+if (!globalThis.WaffleSTEPTriangulation && typeof require === "function") require("./step-triangulation.js");
+globalThis.WaffleSTEPImport = (triangulation => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
-  function STEPCore() {
+  function STEPCore({triangulate, TriangulationError}) {
     // A 32 MB file of real records (40 to 60 bytes each) holds up to about 800000 entities; each costs about 0.6 kB here.
     const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000, visits: 10000000};
     const TAU = Math.PI * 2;
     class Limit extends Error {}
-
-    // ---------------------------------------------------------------------------
-    // Polygon-with-holes triangulation: y-monotone decomposition (sweep line),
-    // then the stack algorithm per monotone piece. O(n log n), no Steiner points.
-    // rings: arrays of [x0,y0,x1,y1,...] with the interior on the left of every
-    // ring (outer counter-clockwise, holes clockwise). Returns a Uint32Array of
-    // counter-clockwise triangles indexing the concatenated ring points.
-    // Rings may meet: at a corner, along an edge, or with a corner on an edge. A caller that makes a solid of the
-    // region wants none of that: touching = false leaves such rings to the plain sweep, which can refuse them.
-    class TriangulationError extends Error {}
-    function triangulate(rings, verify = false, touching = true) {
-      let N = 0;
-      for (const r of rings) N += r.length >> 1;
-      const X = new Float64Array(N), Y = new Float64Array(N), prev = new Int32Array(N), next = new Int32Array(N);
-      let k = 0;
-      for (const r of rings) {
-        const n = r.length >> 1, s = k;
-        for (let i = 0; i < n; i++, k++) { X[k] = r[2 * i]; Y[k] = r[2 * i + 1]; prev[k] = s + (i + n - 1) % n; next[k] = s + (i + 1) % n; }
-      }
-      let out = null, failed = null;
-      try { out = sweep(X, Y, prev, next); } catch (e) { if (!touching || !(e instanceof TriangulationError)) throw e; failed = e; }
-      // The sweep cannot always tell rings that meet apart. Where they are within MEET, the sliver between them may be lost.
-      if (touching && (failed || !covers(out, MEET))) {
-        const apart = partRings(X, Y, next);
-        if (apart) try {
-          const parted = sweep(apart.X, apart.Y, apart.prev, apart.next).map(i => apart.id[i]);
-          if (covers(parted, MEET)) return Uint32Array.from(parted);
-        } catch (e) { if (!(e instanceof TriangulationError)) throw e; }
-        if (failed) throw failed;
-      }
-      if (verify && !covers(out, 0)) throw new TriangulationError("The triangles do not cover the region and its holes.");
-      return Uint32Array.from(out);
-
-      function covers(out, sliver) {
-        const cross = (a, b, c) => (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
-        let expected = 0, actual = 0, begin = 0;
-        for (const r of rings) {
-          const end = begin + (r.length >> 1);
-          for (let i = begin + 1; i + 1 < end; i++) expected += cross(begin, i, i + 1);
-          begin = end;
-        }
-        for (let i = 0; i < out.length; i += 3) actual += cross(out[i], out[i + 1], out[i + 2]);
-        const off = Math.abs(expected - actual) - 1e-10 * Math.max(1, expected);
-        return expected > 0 && actual > 0 && (off <= 0 || sliver > 0 && off <= sliver * X.reduce((sum, x, i) => sum + Math.hypot(X[next[i]] - x, Y[next[i]] - Y[i]), 0));
-      }
-    }
-    // The same region for the sweep, with its rings a hair apart where they meet. Points within MEET are one point and a
-    // point on an edge splits it. An edge run both ways encloses nothing and goes. At a point several corners share, each
-    // edge in is joined to the edge out across its own piece of the interior, and that corner moves into the piece.
-    // id: the ring point of each corner. Null when nothing meets, when the rings cross, or when the search takes too long.
-    const MEET = 1e-6;
-    function partRings(X, Y, next) {
-      const N = X.length, one = new Int32Array(N), side = Math.ceil(Math.sqrt(N));
-      let met = false, left = 1e4 + 64 * N, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (let v = 0; v < N; v++) { x0 = Math.min(x0, X[v]); x1 = Math.max(x1, X[v]); y0 = Math.min(y0, Y[v]); y1 = Math.max(y1, Y[v]); }
-      // A grid over the rings, with a list of points and one of edges to each cell. An entry leads to the one before it.
-      const wide = side / (x1 - x0 || 1), high = side / (y1 - y0 || 1), cell = (d, per) => Math.max(0, Math.min(side - 1, Math.floor(d * per)));
-      const points = new Int32Array(side * side).fill(-1), before = new Int32Array(N), edges = new Int32Array(side * side).fill(-1);
-      let entries = new Int32Array(16 * N), filled = 0;
-      for (let v = 0; v < N; v++) {
-        const x = X[v] - x0, y = Y[v] - y0;
-        one[v] = v;
-        for (let i = cell(x - MEET, wide), to = cell(x + MEET, wide); i <= to; i++) for (let j = cell(y - MEET, high), up = cell(y + MEET, high); j <= up; j++) for (let a = points[i * side + j]; a >= 0; a = before[a]) {
-          if (--left < 0) return null;
-          if (one[v] === v && Math.hypot(X[a] - X[v], Y[a] - Y[v]) < MEET) one[v] = a;
-        }
-        if (one[v] === v) { const k = cell(x, wide) * side + cell(y, high); before[v] = points[k]; points[k] = v; } else met = true;
-      }
-      for (let e = 0; e < N; e++) {
-        const a = Y[e] < Y[next[e]] ? e : next[e], b = a === e ? next[e] : e, ax = X[a] - x0, ay = Y[a] - y0, slope = (X[b] - X[a]) / (Y[b] - Y[a]), end = Y[b] - y0;
-        for (let j = cell(ay - MEET, high), up = cell(end + MEET, high); j <= up; j++) {
-          // The part of the edge in this row.
-          const p = Number.isFinite(slope) ? ax + slope * Math.max(0, j / high - MEET - ay) : ax, q = Number.isFinite(slope) ? ax + slope * Math.max(0, Math.min(end, (j + 1) / high + MEET) - ay) : X[b] - x0;
-          const from = cell(Math.min(p, q) - MEET, wide), to = cell(Math.max(p, q) + MEET, wide);
-          if ((left -= to - from + 1) < 0) return null;
-          if (filled + 2 * (to - from + 1) > entries.length) { const more = new Int32Array(2 * entries.length + 2 * side); more.set(entries); entries = more; }
-          for (let k = from * side + j; k <= to * side + j; k += side) { entries[filled] = e; entries[filled + 1] = edges[k]; edges[k] = filled; filled += 2; }
-        }
-      }
-      const cuts = new Map(), runs = new Map();
-      for (let v = 0; v < N; v++) if (one[v] === v) for (let k = edges[cell(X[v] - x0, wide) * side + cell(Y[v] - y0, high)]; k >= 0; k = entries[k + 1]) {
-        if (--left < 0) return null;
-        const e = entries[k], a = one[e], b = one[next[e]], dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy), x = X[v] - X[a], y = Y[v] - Y[a], t = x * dx + y * dy;
-        if (v === a || v === b || !(t > 0 && t < l * l) || Math.abs(x * dy - y * dx) >= MEET * l) continue;
-        if (!cuts.has(e)) cuts.set(e, []);
-        cuts.get(e).push([t, v]); met = true;
-      }
-      const run = (a, b) => { const back = b * N + a, n = runs.get(back); if (n) { met = true; if (n > 1) runs.set(back, n - 1); else runs.delete(back); } else if (a !== b) runs.set(a * N + b, (runs.get(a * N + b) || 0) + 1); };
-      for (let e = 0; e < N; e++) {
-        let a = one[e];
-        for (const [, v] of (cuts.get(e) || []).sort((p, q) => p[0] - q[0])) { run(a, v); a = v; }
-        run(a, one[next[e]]);
-      }
-      if (!met) return null;
-      const id = [...runs.keys()].map(k => Math.floor(k / N)), ends = [...runs.keys()].map(k => k % N), n = id.length;
-      const PX = id.map(v => X[v]), PY = id.map(v => Y[v]), P = new Int32Array(n), Q = new Int32Array(n), corners = new Map();
-      if ([...runs.values()].some(c => c > 1)) return null;
-      for (let e = 0; e < n; e++) for (const out of [true, false]) {
-        const v = out ? id[e] : ends[e], w = out ? ends[e] : id[e];
-        if (!corners.has(v)) corners.set(v, []);
-        corners.get(v).push({e, out, angle: Math.atan2(Y[w] - Y[v], X[w] - X[v]), reach: Math.hypot(X[w] - X[v], Y[w] - Y[v])});
-      }
-      for (const list of corners.values()) {
-        list.sort((a, b) => a.angle - b.angle);
-        for (let i = 0; i < list.length; i++) {
-          const a = list[i], b = list[(i + 1) % list.length];
-          if (a.out === b.out) return null;
-          if (!a.out) continue;
-          Q[b.e] = a.e; P[a.e] = b.e;
-          if (list.length === 2) continue;
-          const width = i + 1 < list.length ? b.angle - a.angle : b.angle - a.angle + TAU, to = a.angle + width / 2, by = Math.min(1e-7, 1e-3 * a.reach, 1e-3 * b.reach);
-          PX[a.e] += by * Math.cos(to); PY[a.e] += by * Math.sin(to);
-        }
-      }
-      return {X: PX, Y: PY, prev: P, next: Q, id};
-    }
-    function sweep(X, Y, prev, next) {
-      const N = X.length;
-      // A shear makes equal heights distinct without changing connectivity or orientation.
-      const SH = 1.3712e-7, YS = new Float64Array(N);
-      for (let i = 0; i < N; i++) YS[i] = Y[i] + SH * X[i];
-      const above = (a, b) => YS[a] > YS[b] || (YS[a] === YS[b] && X[a] < X[b]);
-      const order = new Int32Array(N);
-      for (let i = 0; i < N; i++) order[i] = i;
-      order.sort((a, b) => YS[b] - YS[a] || X[a] - X[b]);
-      const xAt = (e, y) => { const a = e, b = next[e], ya = YS[a], yb = YS[b]; if (ya === yb) return Math.max(X[a], X[b]); return X[a] + (X[b] - X[a]) * (y - ya) / (yb - ya); };
-      const T = [], helper = new Int32Array(N).fill(-1), isMerge = new Uint8Array(N);
-      const diag = [];
-      const leftOf = v => { // index in T of the edge directly left of v
-        const y = YS[v], x = X[v];
-        let lo = 0, hi = T.length - 1, best = -1;
-        while (lo <= hi) { const m = (lo + hi) >> 1; if (xAt(T[m], y) < x) { best = m; lo = m + 1; } else hi = m - 1; }
-        return best;
-      };
-      const insert = (e, v) => { const y = YS[v], x = X[v]; let lo = 0, hi = T.length; while (lo < hi) { const m = (lo + hi) >> 1; if (xAt(T[m], y) < x) lo = m + 1; else hi = m; } T.splice(lo, 0, e); };
-      const remove = e => { const i = T.lastIndexOf(e); if (i >= 0) T.splice(i, 1); };
-      for (let oi = 0; oi < N; oi++) {
-        const v = order[oi], p = prev[v], n = next[v];
-        const pa = above(p, v), na = above(n, v);
-        const cross = (X[v] - X[p]) * (YS[n] - YS[v]) - (YS[v] - YS[p]) * (X[n] - X[v]);
-        if (!pa && !na) {
-          if (cross > 0) { insert(v, v); helper[v] = v; } // start
-          else { // split
-            const j = leftOf(v);
-            if (j >= 0) { const e = T[j]; diag.push(v, helper[e]); helper[e] = v; }
-            insert(v, v); helper[v] = v;
-          }
-        } else if (pa && na) {
-          if (helper[p] >= 0 && isMerge[helper[p]]) diag.push(v, helper[p]);
-          remove(p);
-          if (cross <= 0) { // merge
-            isMerge[v] = 1;
-            const j = leftOf(v);
-            if (j >= 0) { const e = T[j]; if (isMerge[helper[e]]) diag.push(v, helper[e]); helper[e] = v; }
-          }
-        } else if (pa) { // regular, interior to the right
-          if (helper[p] >= 0 && isMerge[helper[p]]) diag.push(v, helper[p]);
-          remove(p); insert(v, v); helper[v] = v;
-        } else { // regular, interior to the left
-          const j = leftOf(v);
-          if (j >= 0) { const e = T[j]; if (isMerge[helper[e]]) diag.push(v, helper[e]); helper[e] = v; }
-        }
-      }
-      // Half-edge faces. Each vertex has its boundary edge plus diagonals.
-      const out = [];
-      const extra = new Map();
-      for (let i = 0; i < diag.length; i += 2) {
-        const a = diag[i], b = diag[i + 1];
-        if (a === b) continue;
-        (extra.get(a) || extra.set(a, []).get(a)).push(b);
-        (extra.get(b) || extra.set(b, []).get(b)).push(a);
-      }
-      const usedBoundary = new Uint8Array(N), usedDiag = new Set();
-      const nextOf = (u, w) => { // next vertex after half-edge u->w on the face to its left
-        const ex = extra.get(w);
-        if (!ex) return next[w];
-        const rx = X[u] - X[w], ry = YS[u] - YS[w];
-        let best = next[w], bestA = Infinity;
-        for (const x of [next[w], ...ex]) {
-          if (x === u && x !== next[w]) continue;
-          const dx = X[x] - X[w], dy = YS[x] - YS[w];
-          let a = Math.atan2(dx * ry - dy * rx, dx * rx + dy * ry); // clockwise angle from (u - w)
-          if (a <= 0) a += TAU;
-          if (a < bestA) { bestA = a; best = x; }
-        }
-        return best;
-      };
-      const markUsed = (u, w) => { if (next[u] === w && !usedBoundary[u]) usedBoundary[u] = 1; else usedDiag.add(u * N + w); };
-      const face = [];
-      const walk = (u, w) => {
-        face.length = 0;
-        let a = u, b = w, guard = 0;
-        do {
-          face.push(a); markUsed(a, b);
-          const c = nextOf(a, b); a = b; b = c;
-          if (++guard > N + diag.length + 4) throw new TriangulationError("Triangulation failed to close a face.");
-        } while (!(a === u && b === w));
-        monotone(face, out);
-      };
-      for (let u = 0; u < N; u++) if (!usedBoundary[u]) walk(u, next[u]);
-      for (const [a, list] of extra) for (const b of list) if (!usedDiag.has(a * N + b)) walk(a, b);
-      return out;
-
-      function monotone(f, out) {
-        const n = f.length;
-        if (n < 3) return;
-        if (n === 3) { emit(f[0], f[1], f[2]); return; }
-        let top = 0, bot = 0;
-        for (let i = 1; i < n; i++) { if (above(f[i], f[top])) top = i; if (above(f[bot], f[i])) bot = i; }
-        const left = new Map();
-        for (let i = top; i !== bot; i = (i + 1) % n) left.set(f[i], true);
-        for (let i = bot; i !== top; i = (i + 1) % n) left.set(f[i], false);
-        // Merge the two chains in sweep order.
-        const s = [];
-        { let i = top, j = top; s.push(f[top]); i = (top + 1) % n; j = (top + n - 1) % n;
-          while (s.length < n) { if (i === bot && j === bot) { s.push(f[bot]); break; } if (j === bot || (i !== bot && above(f[i], f[j]))) { s.push(f[i]); i = (i + 1) % n; } else { s.push(f[j]); j = (j + n - 1) % n; } } }
-        const st = [s[0], s[1]];
-        for (let j = 2; j < n - 1; j++) {
-          const u = s[j];
-          if (left.get(u) !== left.get(st[st.length - 1])) {
-            while (st.length > 1) { const a = st.pop(); emit(u, a, st[st.length - 1]); }
-            st.pop(); st.push(s[j - 1], u);
-          } else {
-            let last = st.pop();
-            while (st.length) {
-              const t = st[st.length - 1];
-              const c = (X[last] - X[u]) * (YS[t] - YS[u]) - (YS[last] - YS[u]) * (X[t] - X[u]);
-              if (left.get(u) ? c < 0 : c > 0) { emit(u, last, t); last = st.pop(); } else break;
-            }
-            st.push(last, u);
-          }
-        }
-        const u = s[n - 1];
-        while (st.length > 1) { const a = st.pop(); emit(u, a, st[st.length - 1]); }
-      }
-      function emit(a, b, c) {
-        const cr = (X[b] - X[a]) * (YS[c] - YS[a]) - (YS[b] - YS[a]) * (X[c] - X[a]);
-        if (cr >= 0) out.push(a, b, c); else out.push(a, c, b);
-      }
-    }
 
     // ------------------------------------------------------------ reader
     // Import reads a compact map for tessellation. The writer also needs ordered
@@ -535,9 +296,10 @@ globalThis.WaffleSTEPImport = (() => {
       const stats = {entities: E.size, solids: 0, faces: 0, planar: 0, cylindrical: 0, spherical: 0, faceted: 0, approximated: 0, skipped: 0, triangles: 0, ms: 0};
       const get = r => r && r.r != null ? E.get(r.r) : null;
       // A small file can place a shape in a shape many times over, level upon level: count the work, in boundary
-      // points read. Placing a shape costs about as much as 20 of them. The largest real model needs under 400000.
+      // points read. Placing a shape costs about as much as 20 of them, and a region that cannot be triangulated 8 for each
+      // of its points, as no triangle counts it. The largest real model needs under 400000.
       let visits = 0;
-      const PLACING = 20, visit = n => { if ((visits += n) > L.visits) throw new Limit("The STEP model repeats its parts too often to be read."); return true; };
+      const PLACING = 20, FAILED = 8, visit = n => { if ((visits += n) > L.visits) throw new Limit("The STEP model repeats its parts too often to be read."); return true; };
       const args = (e, type) => !e ? null : e.t === type ? e.a : e.t === "" ? e.parts[type] || null : null;
       const isA = (e, type) => !!e && (e.t === type || e.t === "" && !!e.parts[type]);
       // A single STEP assembly can mix mm and inch representations. Points,
@@ -840,10 +602,8 @@ globalThis.WaffleSTEPImport = (() => {
           return ring.flatMap(([x, y, id]) => { ids.push(id); return [x, y]; });
         });
         try { return triangulate(coords, true, touching).map(i => ids[i]); }
-        catch (e) { failed(e, ids.length); return new Uint32Array(); }
+        catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return new Uint32Array(); }
       };
-      // A region that cannot be triangulated costs more than one that can, and no triangle counts it.
-      const failed = (e, points) => { if (!(e instanceof TriangulationError)) throw e; visit(8 * points); };
       // Lawson flips toward Delaunay on 2D coordinates UV (indexed by vertex id); boundary edges stay. bend, how far an edge
       // is from the surface, comes first.
       function flip(T, UV, bend = (a, b) => 0) {
@@ -955,7 +715,7 @@ globalThis.WaffleSTEPImport = (() => {
         const x = (x0 + x1) / 2, up = y1 - y0 > x1 - x0 && Math.hypot(...sub(scaled(add(at(x, y0), at(x, y1), 1), 0.5), at(x, (y0 + y1) / 2))) > tol;
         const ids = [], coords = rings.map(ring => ring.flatMap(q => { ids.push(vert(q)); return up ? [q[0], q[1]] : [-q[1], q[0]]; }));
         let T;
-        try { T = Array.from(triangulate(coords, true), i => ids[i]); } catch (e) { failed(e, ids.length); return null; }
+        try { T = Array.from(triangulate(coords, true), i => ids[i]); } catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return null; }
         return halve(T, XY, vert, at);
       }
       // The region between two loops that go round, less the others, cut along a line of one x: rings that no longer go
@@ -1483,7 +1243,9 @@ globalThis.WaffleSTEPImport = (() => {
     return {LIMITS, tessellate, read: readImport, readWriter, topShapes, Limit, triangulate, TriangulationError};
   }
 
-  const core = STEPCore();
+  const newCore = () => STEPCore(triangulation), core = newCore();
+  // The core as an expression, for the script of a worker.
+  const coreSource = "(" + STEPCore + ")(" + triangulation.source + ")";
   const cache = new Map(), inflight = new Map();
   let worker = null, workerStarted = false, unavailable = false, seq = 0;
   const waiters = new Map();
@@ -1508,7 +1270,7 @@ globalThis.WaffleSTEPImport = (() => {
   function makeWorker() {
     if (unavailable || typeof Worker !== "function" || typeof Blob !== "function" || typeof globalThis.URL?.createObjectURL !== "function") return null;
     try {
-      const src = '"use strict";const C=(' + STEPCore.toString() + ')();\n' +
+      const src = '"use strict";const C=' + coreSource + ';\n' +
         'onmessage=e=>{const {id,text,opts}=e.data;try{const r=C.tessellate(text,opts),tr=[];for(const p of r.parts)tr.push(p.positions.buffer,p.normals.buffer,p.indices.buffer);postMessage({id,result:r},tr);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
       // The pool keeps the script URL alive while WebKit is still loading it.
       const w = (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src));
@@ -1623,7 +1385,7 @@ globalThis.WaffleSTEPImport = (() => {
   function assetWorker() {
     try {
       if (typeof Worker !== "function" || typeof DecompressionStream !== "function" || !globalThis.URL?.createObjectURL) return null;
-      const src = '"use strict";onmessage=(' + assetReader.toString() + ')((' + STEPCore.toString() + ')(),' + decodeAsset.toString() + ');';
+      const src = '"use strict";onmessage=(' + assetReader.toString() + ')(' + coreSource + ',' + decodeAsset.toString() + ');';
       return (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src)) || null;
     } catch { return null; }
   }
@@ -1713,5 +1475,5 @@ globalThis.WaffleSTEPImport = (() => {
     return s.faces + " faces (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
-  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, load, cached, remember, ensure, loadAsset, readAssets, cachedAsset, assetsLoaded, decodeAsset, summary, core: STEPCore});
-})();
+  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, load, cached, remember, ensure, loadAsset, readAssets, cachedAsset, assetsLoaded, decodeAsset, summary, core: newCore, coreSource});
+})(globalThis.WaffleSTEPTriangulation);
