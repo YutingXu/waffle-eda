@@ -1104,11 +1104,13 @@ globalThis.WaffleUIKit = (() => {
     const next = !late && (rowNow && near(here, inRow) || near(controls(container), inAll)) || container;
     if (next === container && !container.hasAttribute("tabindex")) container.tabIndex = -1;
     next.focus(late ? {preventScroll: true} : undefined);
-    if (late) {
-      const added = new MutationObserver(() => { if (d.activeElement !== container || again()) added.disconnect(); });
-      added.observe(container, {childList: true, subtree: true}); setTimeout(() => added.disconnect(), 3000);
-    }
+    if (late) arriving(container, () => d.activeElement !== container || again());
     return out;
+  }
+  // Asks done() as each part of a container that is drawn late arrives, until it says so (or nothing more is awaited).
+  function arriving(container, done) {
+    const added = new MutationObserver(() => { if (done()) added.disconnect(); });
+    added.observe(container, {childList: true, subtree: true}); setTimeout(() => added.disconnect(), 3000);
   }
 
   // The hold of redraw() on a container: the field with text not given yet, a press or a composition in progress, what was
@@ -1182,7 +1184,12 @@ globalThis.WaffleUIKit = (() => {
     const [name, ...now] = subject(); s.shown = [name, ...now.map(note)];
     s.scrolled.clear();
     for (const [cls, at, top, left] of inner) { const n = container.getElementsByClassName(cls)[at]; if (n) { n.scrollTop = top; n.scrollLeft = left; s.scrolled.add(n); } }
-    for (const [n, top] of outer) if (n.scrollTop !== top) n.scrollTop = top;
+    for (const [n, top] of outer) if (n.scrollTop !== top) {
+      n.scrollTop = top;
+      // (As far down as it goes until the last section is in, unless it is scrolled meanwhile.)
+      let at = n.scrollTop;
+      if (late && at < top) arriving(container, () => { if (n.scrollTop !== at) return true; n.scrollTop = top; at = n.scrollTop; return at >= top; });
+    }
     return true;
   }
   /** Make a list's rows reorderable (approved 2026-11-27): Alt+↑/↓ moves the focused row, ↑/↓ move
