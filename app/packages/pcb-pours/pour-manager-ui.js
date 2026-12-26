@@ -50,7 +50,7 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.state.shelved": "Shelved",
     "pours.state.unpoured": "Not Poured",
     "pours.state.cutout": "Cutout",
-    "pours.islands": "{n} islands",
+    "pours.islands_one": "{n} island", "pours.islands": "{n} islands",
     "pours.dead": "{n} dead",
     "pours.no_copper": "no copper (every island removed)",
     "pours.refilled": "refilled {time} ({ms})",
@@ -92,10 +92,10 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.properties": "Properties…",
     "pours.said.changed": "{name}: {field} changed. It repours with the live pours, or use Repour.",
     "pours.said.order": "Pour order changed. Repour to apply it.",
-    "pours.said.repoured": "Repoured {n} pours in {ms} ms.",
+    "pours.said.repoured_one": "Repoured {n} pour in {ms} ms.", "pours.said.repoured": "Repoured {n} pours in {ms} ms.",
     "pours.said.nothing": "Select pours to repour.",
-    "pours.said.shelved": "Shelved {n} pours.",
-    "pours.said.restored": "Restored and repoured {n} pours."
+    "pours.said.shelved_one": "Shelved {n} pour.", "pours.said.shelved": "Shelved {n} pours.",
+    "pours.said.restored_one": "Restored and repoured {n} pour.", "pours.said.restored": "Restored and repoured {n} pours."
   });
   let host = null, panel = null, ui = null, timer = 0, busy = false, lastClick = null;
   const selected = new Set();
@@ -142,7 +142,7 @@ globalThis.WafflePourManagerUI = (() => {
     try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
   // said: what to say once the pours are filled; kept: what the command left alone.
-  async function doRepour(ids, said = (n, ms) => t("pours.said.repoured", {n, ms}), kept = "") {
+  async function doRepour(ids, said = (n, ms) => t(n === 1 ? "pours.said.repoured_one" : "pours.said.repoured", {n, ms}), kept = "") {
     if (busy) return;
     if (ids && !ids.length) { say(t("pours.said.nothing"), true); return; }
     busy = true;
@@ -165,8 +165,8 @@ globalThis.WafflePourManagerUI = (() => {
     }
     const done = change("", (doc, touched) => shelve(doc, ids, on, touched));
     if (!done) return; // refused: change() said why
-    if (on) { say(t("pours.said.shelved", {n: done.length}) + kept); return; }
-    if (done.length) await doRepour(done, () => t("pours.said.restored", {n: done.length}), kept);
+    if (on) { say(t(done.length === 1 ? "pours.said.shelved_one" : "pours.said.shelved", {n: done.length}) + kept); return; }
+    if (done.length) await doRepour(done, () => t(done.length === 1 ? "pours.said.restored_one" : "pours.said.restored", {n: done.length}), kept);
     else if (kept) say(kept.trim());
   }
   function select(ids, zoom) {
@@ -194,7 +194,7 @@ globalThis.WafflePourManagerUI = (() => {
     const meta = el("div", null, "pm-meta");
     const bits = [r.cutout ? t("pours.state.cutout") : (r.net || t("pours.no_net")), layerLabel(r)];
     if (!r.regions && r.fill !== "outline" && (r.state === "poured" || r.state === "stale")) bits.push(t("pours.no_copper"));
-    if (r.regions) bits.push(U() && unit() === "mil" ? (r.area / 645.16).toFixed(3) + " in²" : r.area.toFixed(2) + " mm²", t("pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
+    if (r.regions) bits.push(U() && unit() === "mil" ? (r.area / 645.16).toFixed(3) + " in²" : r.area.toFixed(2) + " mm²", t(r.islands === 1 ? "pours.islands_one" : "pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
     if (!r.cutout && r.enabled) bits.push(r.refill ? t("pours.refilled", {time: ago(r.refill.at), ms: Math.round(r.refill.ms) + " ms"}) : t("pours.never"));
     meta.textContent = bits.join(" · ");
     // A library list row: the pour's line and meta stack in the row's text column.
