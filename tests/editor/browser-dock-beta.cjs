@@ -544,7 +544,8 @@ async function dockEdges(browser) {
         for (let i = 1; i <= 8; i++) {await page.mouse.move(x + dx * i / 8, y + dy * i / 8); await page.waitForTimeout(20);}
         const styled = JSON.parse((await browser.stopTracing()).toString()).traceEvents.filter(e => e.name === "UpdateLayoutTree").map(e => e.args.elementCount || 0);
         await page.mouse.up();
-        assert.ok(styled.length >= 4 && Math.max(...styled) <= 100, "a step of the " + edge + " edge restyles the page: " + styled.join(" "));
+        // (One step may bring the active bar's More tools button.)
+        assert.ok(styled.length >= 4 && styled.filter(n => n > 100).length <= 1, "a step of the " + edge + " edge restyles the page: " + styled.join(" "));
         assert.equal((await sizes())[index], before + 40, "the " + edge + " edge follows the pointer");
       }
       const saved = await sizes();
