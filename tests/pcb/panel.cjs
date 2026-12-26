@@ -379,7 +379,7 @@ for(const name of ["main","Main"]){
   const cplRefs=new Set(cpl.split("\r\n").slice(1).filter(Boolean).map(l=>l.split(",")[0].replace(/"/g,"")));
   const bomRefs=new Set();for(const line of bom.split("\r\n").slice(1).filter(Boolean)){const m=/^[^,]*,"?([^"]*)"?,/.exec(line);for(const r of m[1].split(/\s*,\s*/))bomRefs.add(r);}
   assert.deepEqual([...bomRefs].sort(),[...cplRefs].sort(),"BOM and CPL designators agree");
-  assert.ok(bomRefs.has("C1_4"));assert.deepEqual(P.expandRefs("R1-R3, C2"),["R1","R2","R3","C2"]);
+  assert.ok(bomRefs.has("C1_4"));
 }
 // Slots follow the same placement as the round drill hits on each board.
 {
@@ -595,6 +595,31 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   for(const ref of ["U1_1","U1_2"])assert.equal(step.split("PRODUCT('"+ref+"'").length,2,ref);
   assert.ok(!step.includes("PRODUCT('U1'"));
   assert.ok(P.flatten(p,d).doc.items.some(i=>i.ref==="U1"));
+}
+// ---- the BOM, its cost and the order notes cover every board of the panel ----
+{
+  const {p,b,d}=withPanel({rows:1,cols:3});
+  const other=JSON.parse(JSON.stringify(b));other.id="b2";other.name="Second";for(const i of other.items)i.id="b2-"+i.id;
+  other.items.find(i=>i.ref==="R1").value="1 MΩ";other.items.push({id:"thin",kind:"track",layer:"Top",net:"GND",points:[[5,2],[8,2]],width:.08});
+  p.documents.push(other);d.panel.cells={"0,1":{board:"b2",mirror:true}};
+  const run=(kind,options={},extra={})=>J.run(p,{name:"o",panel:d.id,...extra,outputs:[{kind,options}]},{date});
+  const refsIn=t=>new Set(t.match(/\b[A-Z]+\d+_\d+\b/g)),bom=run("bom"),pnp=run("pnp"),table=text(bom.files[0].data);
+  const placed=refsIn(text(pnp.files.find(f=>/Pick Place/.test(f.name)).data));
+  assert.ok(placed.has("R1_2"));assert.deepEqual([...refsIn(table)].sort(),[...placed].sort(),"BOM and pick and place name the same parts");
+  assert.ok(!bom.report.warnings.some(w=>/covers .* only/.test(w)));
+  assert.match(table.split("\n").find(l=>l.includes("1 MΩ")),/R1_2/);assert.match(table,new RegExp("Total parts,"+placed.size+"\\r?\\n"));
+  const kinds=text(run("bom",{format:"csv"}).files[0].data);assert.doesNotMatch(kinds,/Duplicate/);
+  const cost=text(run("bomcost",{format:"csv"}).files[0].data).split("\r\n"),head=cost[0].split(",");
+  assert.ok(head.includes("Per panel"));
+  assert.equal(cost.slice(1,-2).reduce((n,l)=>n+ +l.split(",").at(-3),0),placed.size,"the cost counts every instance");
+  assert.ok(run("kicad",{sheets:false}).report.outputs[0].warnings.some(w=>/not the panel/.test(w)));
+  const notes=P.orderNotes(p,d,{date}),one=P.orderNotes(p,d,{date,board:b.id});
+  assert.equal(notes.facts.minTrack,.08);assert.ok(one.facts.minTrack>.08);assert.equal(notes.facts.parts,placed.size);
+  assert.match(notes.text,/^Order notes: Sensor board panel/);assert.match(notes.text,/Boards: +Sensor board \(2\), Second \(1\)/);
+  assert.match(notes.text,/Assembly sides: +top and bottom/,"a flipped board has parts at the bottom");
+  assert.match(one.text,/Also on the panel: +Second/);
+  assert.match(text(run("notes").files[0].data),/^Order notes: Sensor board panel/);
+  assert.match(text(run("notes",{},{board:b.id}).files[0].data),/^Order notes: Sensor board\b(?! panel)/);
 }
 // ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
 {

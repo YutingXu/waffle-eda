@@ -139,7 +139,7 @@ globalThis.WaffleOutputJobs = (() => {
     notes: {label: "Order notes", folder: "", needs: "WafflePanel", fields: [
       ["vendor", "Fab", "select", [["", "From the fab profile"], ["JLCPCB", "JLCPCB"], ["PCBWay", "PCBWay"]]], ["name", "File name", "text", "", "Template; empty uses {stem}-Order-Notes.txt"]]},
     bomcost: {label: "BOM cost", folder: "Reports", fields: [
-      ["boards", "Boards built", "count", 1, "Quantity the cost is worked out for"], ["format", "Format", "select", [["html", "HTML"], ["csv", "CSV"]]],
+      ["boards", "Boards built", "count", 1, "Quantity the cost is worked out for; of a panel, the number of panels"], ["format", "Format", "select", [["html", "HTML"], ["csv", "CSV"]]],
       ["currency", "Currency", "text", "", "Shown beside prices, e.g. USD"]]},
     readme: {label: "README and checksums", folder: "", fields: [["sums", "SHA256SUMS file", "bool", true]]}
   });
@@ -408,6 +408,12 @@ globalThis.WaffleOutputJobs = (() => {
     if (project !== ctx.project || options.source !== "pcb" || (options.board ?? options.pair) !== ctx.board?.id) return B.collect(project, options);
     return ctx.pcbBOM ??= B.collect(project, options);
   }
+  // The parts a BOM lists. A panel has those of each of its boards, from the board layouts unless a view says otherwise.
+  function listedBOM(ctx, options) {
+    if (ctx.panel) options.source ??= "pcb";
+    if (!ctx.panel || ctx.sourceBoards.length < 2) return collectBOM(ctx, ctx.project, options);
+    return WaffleBOM.combine(ctx.sourceBoards.map(b => collectBOM(ctx, ctx.project, {...options, board: b.id})));
+  }
   // The documents and parts a job covers: its named board's (Waffle.coverage), else the whole project's.
   const covered = ctx => ctx.covered ??= Waffle.coverage(ctx.project, ctx.namedBoard ? ctx.board : null);
   const documentsOf = (ctx, kind) => ctx.project.documents.filter(d => d.kind === kind && covered(ctx).hasDocument(d));
@@ -424,8 +430,7 @@ globalThis.WaffleOutputJobs = (() => {
       pcbway: [["designator", "Designator"], ["quantity", "Qty"], ["manufacturer", "Manufacturer"], ["mpn", "Mfg Part #"], ["comment", "Description / Value"], ["footprint", "Package/Footprint"]]}[style];
     if (layout) { settings.columns = layout.map(c => c[0]); settings.titleBlock = false; settings.showDnp = false; }
     const merged = WaffleBOM.viewSettings(ctx.project, settings);
-    if (ctx.panel) merged.source ??= "pcb";
-    const collected = collectBOM(ctx, ctx.project, merged);
+    const collected = listedBOM(ctx, merged);
     // The optional supplier column also participates in a saved view's text filter.
     if (style === "jlc" && collected.params?.includes("JLC PART TYPE")) {
       merged.columns = [...merged.columns, "p:JLC PART TYPE"];
@@ -433,7 +438,12 @@ globalThis.WaffleOutputJobs = (() => {
     }
     if (ctx.date) merged.now = ctx.date.toISOString();
     const {rows, report} = WaffleBOM.prepareReport(ctx.project, merged, collected);
-    const warnings = ctx.panel ? WafflePanel.panelBom(ctx.project, ctx.panel, report, ctx.board, rows) : [];
+    let warnings = [];
+    if (ctx.panel) {
+      const panel = WafflePanel.panelBom(ctx.project, ctx.panel, report, rows, ctx.board);
+      warnings = panel.warnings;
+      report.totalParts = collected.parts.reduce((n, p) => n + (panel.boards.get(p.scope || ctx.board.id)?.length || 0), 0);
+    }
     return {style, layout, collected, rows, report, warnings};
   }
   // Check each enabled BOM, including output-specific population and view overrides.
@@ -456,14 +466,14 @@ globalThis.WaffleOutputJobs = (() => {
   // Keep the compact release record tied to the exact rows that were rendered.
   function bomSnapshot(rows) {
     const result = [];
-    for (const {refs, parts, dnp} of rows) {
+    for (const {refs, partRefs, parts, dnp} of rows) {
       // A saved view can group different parts by footprint alone. Never assign
-      // the first MPN to its neighbours. Panel refs are consecutive per part.
-      const first = parts[0], copies = refs.length / parts.length;
+      // the first MPN to its neighbours.
+      const first = parts[0];
       const record = (part, ids) => [ids.join(","), part.comment, part.footprint, part.mpn || "", dnp ? 1 : 0];
       if (parts.every(p => p.comment === first.comment && p.footprint === first.footprint && p.mpn === first.mpn))
         result.push(record(first, refs));
-      else parts.forEach((part, i) => result.push(record(part, refs.slice(i * copies, (i + 1) * copies))));
+      else parts.forEach((part, i) => result.push(record(part, partRefs?.[i] ?? [refs[i]])));
       if (result.length > 2000) return null;
     }
     return result;
@@ -617,7 +627,7 @@ globalThis.WaffleOutputJobs = (() => {
       return {files: [{name: r.name, data: r.data}], warnings: r.notes || [], summary: (o.format === "glb" ? "glTF" : "STEP") + ", " + count(r.stats?.parts ?? 0, "component")};
     }),
     kicad: translatedBy("kicad", (ctx, opt) => {
-      const files = [], warnings = [], sheets = opt.sheets === false ? [] : documentsOf(ctx, "schematic");
+      const files = [], warnings = ctx.panel ? ["The KiCad files hold the board " + ctx.board.name + ", not the panel " + ctx.panel.name + "."] : [], sheets = opt.sheets === false ? [] : documentsOf(ctx, "schematic");
       if (ctx.translate) {
         const docs = [ctx.board, ...sheets];
         // Output jobs publish the primary board and sheet documents with their established names.
@@ -719,7 +729,7 @@ globalThis.WaffleOutputJobs = (() => {
     },
     notes(ctx, opt) {
       const PN = need("WafflePanel", "Order notes (panel.js)"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
-      const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {board: ctx.board.id, date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
+      const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {board: ctx.namedBoard ? ctx.board.id : undefined, date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
       const name = expand(opt.name || layout(vendor)?.orderNotes || "{stem}-Order-Notes.txt", ctx.vars);
       return {files: [{name, data: r.text}], warnings: [], summary: count(r.facts.layers, "layer") + ", min track " + (r.facts.minTrack ?? "n/a") + " mm" + (ctx.panel ? ", panel " + ctx.panel.name : "")};
     },
@@ -747,17 +757,18 @@ globalThis.WaffleOutputJobs = (() => {
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
     const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
-    const collected = B.collect(ctx.project, {source: opt.source || undefined, ...bomBoard(ctx)}), rows = B.build(collected, {}).filter(r => !r.dnp);
+    const rows = B.build(listedBOM(ctx, {source: opt.source || undefined, ...bomBoard(ctx)}), {}).filter(r => !r.dnp), what = ctx.panel ? "panel" : "board";
+    if (ctx.panel) need("WafflePanel", "Panelization (panel.js)").panelRows(ctx.project, ctx.panel, rows, ctx.board);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
     const lines = rows.map(r => {
-      const unit = r.parts.map(priceOf).find(v => v != null) ?? null, qty = r.parts.length * boards, ext = unit == null ? null : unit * qty;
+      const unit = r.parts.map(priceOf).find(v => v != null) ?? null, qty = r.refs.length * boards, ext = unit == null ? null : unit * qty;
       if (ext != null) { total += ext; priced++; }
-      return [r.refs.join(" "), r.values.comment ?? "", r.parts.find(p => p.mpn)?.mpn || "", r.parts.length, qty, money(unit), money(ext)];
+      return [r.refs.join(" "), r.values.comment ?? "", r.parts.find(p => p.mpn)?.mpn || "", r.refs.length, qty, money(unit), money(ext)];
     });
     const missing = rows.length - priced, warnings = missing ? [missing + " of " + rows.length + " BOM line" + (rows.length === 1 ? "" : "s") + " have no unit price (add a \"Unit Price\" parameter, or use BOM › Optimise)."] : [];
-    const head = ["Designators", "Comment", "MPN", "Per board", "Quantity", "Unit price" + (cur ? " (" + cur + ")" : ""), "Extended" + (cur ? " (" + cur + ")" : "")];
-    const summary = (priced ? "total " + money(total) + (cur ? " " + cur : "") + " for " + count(boards, "board") : "no prices") + ", " + priced + "/" + count(rows.length, "line") + " priced";
+    const head = ["Designators", "Comment", "MPN", "Per " + what, "Quantity", "Unit price" + (cur ? " (" + cur + ")" : ""), "Extended" + (cur ? " (" + cur + ")" : "")];
+    const summary = (priced ? "total " + money(total) + (cur ? " " + cur : "") + " for " + count(boards, what) : "no prices") + ", " + priced + "/" + count(rows.length, "line") + " priced";
     const name = safe(ctx.project.name) + " BOM cost." + (opt.format === "csv" ? "csv" : "html");
     const data = opt.format === "csv" ? [head, ...lines, ["Total", "", "", "", "", "", money(total)]].map(r => r.map(c => B.csvCell ? B.csvCell(c) : String(c)).join(",")).join("\r\n") + "\r\n"
       : htmlReport("BOM cost", ctx, summary, head, [...lines, ["Total", "", "", "", "", "", money(total)]]);

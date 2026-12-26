@@ -1425,8 +1425,18 @@ globalThis.WafflePanel = (() => {
     } catch { imp = false; }
     f.impedance = imp; f.impedanceProfiles = profiles;
     f.bottomParts = model.parts.some(p => p.side === "Bottom");
+    f.topParts = model.parts.some(p => p.side !== "Bottom");
     f.parts = WafflePickAndPlace.fittedPlacements(model).length;
     return f;
+  }
+  // The panel's facts from those of each of its boards: the tightest value of any, and the parts of every instance.
+  function panelFacts(G, own) {
+    const all = [...own.values()], least = key => { const v = all.map(f => f[key]).filter(x => x != null); return v.length ? Math.min(...v) : null; };
+    const sum = key => all.reduce((n, f) => n + f[key], 0), placed = G.instances.map(i => ({mirror: i.mirror, ...own.get(i.board)}));
+    return {...all[0], minTrack: least("minTrack"), minSpace: least("minSpace"), touching: sum("touching"), minHole: least("minHole"), minViaDrill: least("minViaDrill"),
+      castellated: sum("castellated"), impedance: all.some(f => f.impedance), impedanceProfiles: sum("impedanceProfiles"),
+      bottomParts: placed.some(f => f.mirror ? f.topParts : f.bottomParts), topParts: placed.some(f => f.mirror ? f.bottomParts : f.topParts),
+      parts: placed.reduce((n, f) => n + f.parts, 0)};
   }
   // With the name the fab asks for the layer, where it has names (fab-profiles.js) and makes that thickness.
   const stiffenerName = (s, made) => {
@@ -1451,27 +1461,36 @@ globalThis.WafflePanel = (() => {
     const Fo = F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.");
     const doc = ref == null ? A().boardSelection(project, {}).board : A().findDocument(project, ref);
     if (!doc) fail(plain(ref) ? "Choose a document in this project." : "The project has no document " + ref + ".");
-    let panel = null, board = doc;
+    let panel = null, board = doc, boards = [doc];
     if (doc.kind === "panel") {
       panel = doc;
       const selected = A().boardSelection(project, {panel: doc.id}, sourceBoards);
       board = options.board == null ? selected.board : selectBoard(project, options.board);
-      if (!selected.sourceBoards.includes(board)) fail(board.name + " is not on the panel.");
+      boards = selected.sourceBoards;
+      if (!boards.includes(board)) fail(board.name + " is not on the panel.");
     }
     if (board.kind !== "pcb") fail("Choose a board layout or a panel.");
-    const model = Fo.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined), f = facts(project, board, model);
+    // The notes are on the whole panel, or on the one board of it that is asked for.
+    const whole = panel && options.board == null, others = boards.filter(b => b !== board), names = list => list.map(b => b.name).join(", ");
+    const modelOf = b => Fo.analyse(project, b.id, options.variant !== undefined ? {variant: options.variant} : undefined);
+    const model = modelOf(board), G = panel && layout(project, panel, model.defs, options), own = new Map([[board, facts(project, board, model)]]);
+    if (whole) for (const b of others) own.set(b, facts(project, b, modelOf(b)));
+    const f = whole ? panelFacts(G, own) : own.get(board);
     const R = model.flex?.resolved, flex = !!R?.flexBoard;
     const FP = globalThis.WaffleFabProfiles, vendor = options.vendor || FP?.get?.(options.fabProfile || board.fabProfile?.id || "")?.vendor || "";
     // The fab profiles describe rigid boards. A flex board is compared with its own fab preset.
     let prof = null; if (!flex) try { prof = FP?.get?.(options.fabProfile || board.fabProfile?.id || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
     const mm = v => v == null ? "n/a" : r4(v).toFixed(3) + " mm";
-    const L = ["Order notes: " + board.name + (vendor ? " (" + vendor + ")" : ""), "Derived from the design by Waffle" + (options.date instanceof Date ? " on " + options.date.toISOString().slice(0, 10) : "") + ". Approximate: check every value against the order form.", ""];
+    const L = ["Order notes: " + (whole && others.length ? panel : board).name + (vendor ? " (" + vendor + ")" : ""), "Derived from the design by Waffle" + (options.date instanceof Date ? " on " + options.date.toISOString().slice(0, 10) : "") + ". Approximate: check every value against the order form.", ""];
     const named = FP?.outputLayout?.(vendor)?.stiffeners;
+    if (whole && others.length) L.push("Boards:              " + boards.map(b => b.name + " (" + G.instances.filter(i => i.board === b).length + ")").join(", ") + ". The values are the tightest of any of them.");
+    else if (others.length) L.push("Also on the panel:   " + names(others) + ". These notes are on " + board.name + " only.");
+    if (flex && whole && others.length) L.push("Flex data:           of " + board.name);
     if (flex) L.push(...flexFacts(R, model, named));
     L.push("Layers:              " + f.layers);
-    L.push("Board size:          " + f.size[0] + " x " + f.size[1] + " mm");
+    for (const [b, {size}] of own) L.push("Board size:          " + size[0] + " x " + size[1] + " mm" + (own.size > 1 ? " (" + b.name + ")" : ""));
     if (panel) {
-      const G = layout(project, panel, model.defs, options), P = G.params;
+      const P = G.params;
       L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and " + tabText(P) : !G.routed ? "V-score" : tabText(P)) +
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
       if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + (P.tabs.hole > 0 ? " (tabs with mouse bites)" : " (tabs without holes)"));
@@ -1485,7 +1504,7 @@ globalThis.WafflePanel = (() => {
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
     L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + " plated holes on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));
-    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + " placements" : "none"));
+    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + " placements" + (whole ? " on the panel" : "") : "none"));
     const compare = prof => {
       const issues = [];
       if (f.minTrack != null && f.minTrack < prof.track - 1e-6) issues.push("min track below " + prof.track + " mm");
@@ -1517,34 +1536,28 @@ globalThis.WafflePanel = (() => {
   // We chose this over board designators plus an instance column because no fab we checked
   // documents such a column; unique designators are accepted everywhere. Rewrites `report` (bom.js
   // report shape) in place; returns warnings.
-  function expandRefs(text) {
-    const out = [];
-    for (const tok of String(text ?? "").split(/\s*,\s*/).filter(Boolean)) {
-      // Match the BOM range compressor: leading zeros belong to the prefix.
-      const m = /^(.*?)(0|[1-9]\d*)-(.*?)(0|[1-9]\d*)$/.exec(tok);
-      if (m && m[1] === m[3] && +m[4] >= +m[2] && +m[4] - +m[2] < 10000) for (let n = +m[2]; n <= +m[4]; n++) out.push(m[1] + n);
-      else out.push(tok);
-    }
-    return out;
-  }
-  function panelBom(project, ref, report, board, sourceRows) {
-    const doc = panelOf(project, ref), G = layout(project, doc), warnings = [];
-    requireSources(G.errors);
-    const mine = G.instances.filter(i => i.board.id === board.id).map(i => i.index);
-    const others = [...new Set(G.instances.filter(i => i.board.id !== board.id).map(i => i.board.name))];
-    if (others.length) warnings.push("The BOM covers " + board.name + " only; the panel also holds " + others.join(", ") + ".");
+  function panelBom(project, ref, report, rows, board) {
+    const boards = panelRows(project, ref, rows, board), warnings = [];
     const dc = report.columns.findIndex(c => c.key === "designator"), qc = report.columns.findIndex(c => c.key === "quantity");
     if (dc < 0) warnings.push("The BOM has no Designator column, so it cannot be matched to the panel pick and place file.");
     for (const [i, row] of report.rows.entries()) {
-      const source = sourceRows?.[i], original = source?.refs || expandRefs(row[dc]);
-      const refs = original.flatMap(r => mine.map(k => r + "_" + k));
-      if (dc >= 0) row[dc] = refs.join(", ");
-      if (source) source.refs = refs;
-      if (qc >= 0 && Number.isFinite(+row[qc]) && String(row[qc]).trim() !== "") row[qc] = +row[qc] * mine.length;
+      if (dc >= 0) row[dc] = rows[i].refs.join(", ");
+      if (qc >= 0) row[qc] = rows[i].refs.length;
     }
-    report.totalParts = (report.totalParts || 0) * mine.length;
-    if (dc >= 0) warnings.push("Panel BOM: designators carry the instance suffix (_1 … _" + Math.max(...mine, 0) + ") to match the panel pick and place file.");
-    return warnings;
+    if (dc >= 0) warnings.push("Panel BOM: designators carry the instance suffix (_1 … _" + Math.max(0, ...[...boards.values()].flat()) + ") to match the panel pick and place file.");
+    return {warnings, boards};
+  }
+  // The rows of a BOM (bom.js build) for the panel: `refs` gets one designator per instance of the board a part is on,
+  // and `partRefs` those of each of its parts. Returns the instances of each board, by its id.
+  function panelRows(project, ref, rows, board) {
+    const G = layout(project, panelOf(project, ref)), boards = new Map();
+    requireSources(G.errors);
+    for (const i of G.instances) boards.set(i.board.id, [...boards.get(i.board.id) || [], i.index]);
+    for (const row of rows) {
+      row.partRefs = row.parts.map(p => (boards.get(p.scope || board.id) || []).map(k => p.ref + refSuffix(k)));
+      row.refs = row.partRefs.flat();
+    }
+    return boards;
   }
 
   // ------------------------------------------------------------------ UI (panel-ui.js, loaded on first use)
@@ -1585,6 +1598,6 @@ globalThis.WafflePanel = (() => {
   }
   if (hasDOM()) install();
 
-  return Object.freeze({requireCells, VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
-    check, orderNotes, facts, profileFor, open, inspect, panelOf, sourceBoards, boardEdges, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
+  return Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, requireCells, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
+    check, orderNotes, facts, profileFor, open, inspect, panelOf, sourceBoards, boardEdges, panelBoards: boardsOf, panelBom, panelRows, routed, boardProblems});
 })();
