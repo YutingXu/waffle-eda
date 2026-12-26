@@ -21,7 +21,7 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
 3. **File › Import › MCAD changes (IDX)…** reads it (IDF `.emn` files are accepted here too). The MCAD panel then lists one proposal per change:
    - Bends, regions and stiffeners that MCAD changed, added or removed are listed as notes. Edit them in Waffle.
    - What Waffle does not apply is listed as a note too: another board thickness, component height or keep-out layer, and the components, pin holes and vias a complete file no longer has.
-   - A complete file (a baseline) replaces the waiting proposals of earlier IDX files. A change file replaces only those for the objects it mentions, and a response replaces none. A new hole without an identifier counts as mentioned when the file has one that overlaps it. A new keep-out without an identifier counts when the file has the same shape.
+   - A complete file (a baseline) replaces the waiting proposals of earlier IDX files. A change file replaces only those for the objects it mentions, and a response replaces none. A new hole without an identifier counts as mentioned when the file repeats it, or has a new hole that overlaps it and is not closer to another hole of the same earlier file. A new keep-out without an identifier counts when the file has the same shape.
    - **Accept** applies it as one undo step. **Reject** leaves the board as it is.
    - A proposal says "Changed here since the import" when you edited its object after importing the file. Accepting it still applies the file's state over your edit.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there.

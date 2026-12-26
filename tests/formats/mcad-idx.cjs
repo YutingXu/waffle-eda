@@ -640,13 +640,46 @@ let saved;
   assert.deepEqual(waiting(), ["place", "hole-add", "keepout-add", "hole-add"], "another hole leaves the first waiting");
   send({parts: [{ident: null, ref: "R1", x: 10, y: 10, angle: 0, side: "Top"}], holes: [], keepouts: []});
   assert.deepEqual(waiting(), ["hole-add", "keepout-add", "hole-add"], "the part is back in place");
-  // One moved or resized still overlaps the hole it was, which no second hole could.
+  // One moved or resized still overlaps the hole it was.
   const hole = (x, y, d = 2) => ({parts: [], keepouts: [], holes: [{ident: null, x, y, d, plated: false}]});
   send(hole(30.5, 5)); send(hole(30.5, 9, 3));
   assert.deepEqual(MC.pending(d).filter(x => x.kind === "hole-add").map(x => [x.after.x, x.after.y, x.after.d]), [[30.5, 5, 2], [30.5, 9, 3]]);
   // An outline put back takes its proposal along, with or without an identifier.
   const board = {...I.read(I.baseline(p, d, {date: DATE, record: false}).text).board, ident: null}, offered = b => { send({parts: [], holes: [], keepouts: [], board: b}); return waiting().includes("outline"); };
   assert.deepEqual([offered({...board, outline: board.outline.map(([x, y]) => [x, y > 39 ? 42 : y]), contour: null}), offered(board)], [true, false]);
+}
+// ---- new holes without identifiers replace waiting ones one to one, the closest first -------------------
+{
+  const H = (x, d, o) => ({ident: null, x, y: 5, d, plated: false, ...o}), slot = H(32.5, 2, {slot: [[31, 5], [34, 5]]}), named = (h, number) => ({...h, ident: {scope: "MCAD", number}});
+  const after = (files, between = () => {}) => {
+    const p = mcadBoard(), d = p.documents[0];
+    files.forEach((holes, i) => { if (i) between(p, d); MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [], keepouts: [], holes}); });
+    return MC.pending(d).map(x => (x.after.slot ? "slot " : "") + x.after.x + "/" + x.after.d).sort();
+  };
+  for (const [name, files, left] of [
+    ["a keyhole, its round repeated", [[H(30, 4), slot], [H(30, 4)]], ["30/4", "slot 32.5/2"]],
+    ["a keyhole, its round moved", [[H(30, 4), slot], [H(30.5, 4)]], ["30.5/4", "slot 32.5/2"]],
+    ["a keyhole, its round repeated twice", [[H(30, 4), slot], [H(30, 4)], [H(30, 4)]], ["30/4", "slot 32.5/2"]],
+    ["a keyhole, its round under an identifier", [[named(H(30, 4), "7"), slot], [named(H(30, 4), "7")]], ["30/4", "slot 32.5/2"]],
+    ["a hole inside another", [[H(30, 6), H(31, 3)], [H(31, 3)]], ["30/6", "31/3"]],
+    ["the outer hole resized", [[H(30, 6), H(31, 3)], [H(30, 6.5), H(31, 3)]], ["30/6.5", "31/3"]],
+    ["two that touch", [[H(30, 2), H(32, 2)], [H(32, 2)]], ["30/2", "32/2"]],
+    ["one that touches", [[H(30, 2)], [H(32, 2)]], ["30/2", "32/2"]],
+    ["two equal ones", [[H(30, 2), H(30, 2)], [H(30, 2), H(30, 2)]], ["30/2", "30/2"]]
+  ]) for (const order of [files, files.map(f => [...f].reverse())]) assert.deepEqual(after(order), left, name);
+  const reject = (p, d) => MC.reject(p, d, MC.pending(d).find(x => !x.after.slot).id);
+  assert.deepEqual(after([[H(30, 4), slot], [H(30, 4)]], reject), ["30/4", "slot 32.5/2"], "a rejected hole, stated again, is no other");
+}
+// ---- thousands of holes in one place are one search ----------------------------------------------------
+{
+  const N = 2000, p = mcadBoard(), d = p.documents[0], hypot = Math.hypot, holes = Array.from({length: N}, () => ({ident: null, x: 30, y: 5, d: 1, plated: false}));
+  d.items = holes.map((h, i) => ({id: "h" + i, kind: "pad", number: "", x: h.x, y: h.y, w: 1, h: 1, drill: h.d, shape: "round", layer: "Multi", net: "", plated: false}));
+  let calls = 0;
+  Math.hypot = (...a) => { calls++; return hypot(...a); };
+  const out = MC.compare(p, d, {source: "idx", kind: "changes", full: false, parts: [], holes});
+  Math.hypot = hypot;
+  assert.deepEqual(out.filter(x => x.kind !== "info"), []);
+  assert.ok(calls < 60 * N, "distance checks: " + calls);
 }
 // ---- thousands of new objects without identifiers, read again ------------------------------------------
 {
