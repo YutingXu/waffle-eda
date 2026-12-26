@@ -318,6 +318,11 @@ test("a field shown on copper is refused without the modules that read it, and r
   }
   U.reset();
 });
+test("a short field whose value reaches a pour far from it is cleared there", () => {
+  const b = board([label("long", 12, 20, "{C1.Value}", {size: 1}), part("cap", 50, 35, {ref: "C1", value: "W".repeat(40)})], [chip]);
+  fill(b);clears(b, "long");
+  assert.ok(ink(b, "long", "Top").some(([p, q]) => Math.max(p[0], q[0]) > 47), "the ink reaches the pour beside");
+});
 test("what a field shows of a part in the hand is not kept: the drag is given up", () => {
   const b = board([label("place", 4, 10, "{C1.X}"), part("cap", 50, 20, {ref: "C1"})], [chip]), cap = find(b, "cap"), shown = () => T.projectItem(find(b, "place"), b.project, null, b.doc).text;
   U.reset();U.mark(b.project);

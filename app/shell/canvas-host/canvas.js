@@ -95,7 +95,7 @@ globalThis.WaffleCanvas = (() => {
       const [from,to]=WaffleLayers.copperInterval(item.fromLayer,item.toLayer);
       return from>=0 && active>=from && active<=to;
     }
-    if(item.drill>0 && (item.plated===false || item.drill>=Math.min(item.w,item.h)))return false;
+    if(item.drill>0 && (item.plated===false || WaffleResolvedLand.taken(item,item)))return false;
     return declared===opts.layer || (declared==="Multi" && item.drill>0);
   }
   function filteredFootprint(item,g,opts){

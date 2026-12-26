@@ -248,6 +248,10 @@ interface PolygonItem extends ItemCommon {
   closed?: boolean;
   name?: string;
   pourIndex?: number;
+  /** Clearance of its own, mm, in place of the clearance rules' gaps. */
+  clearance?: number;
+  /** "minimum": `clearance` is the least the pour keeps, and a larger rule gap wins (a KiCad zone). */
+  clearanceMode?: "minimum";
   connectStyle?: string;
   viaConnectStyle?: string;
   pourOverSameNet?: boolean;

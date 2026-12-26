@@ -682,7 +682,7 @@ globalThis.WaffleRelease = (() => {
     if (head.includes(0) && !/^%PDF/.test(latin1(b.subarray(0, 5)))) return J().sha256(b);
     return J().sha256(latin1(b).replace(DATES, "#"));
   }
-  // Stored (uncompressed) entries only. ZIP limits as WaffleSexpr.unzip (sexpr.js): at most 10000
+  // Stored (uncompressed) entries only. ZIP limits as WaffleImportFormats.unzip (sexpr.js): at most 10000
   // entries and 512 MB in all (entries may overlap, so the sum is capped), each inside the file.
   function storedEntries(b) {
     const v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [], floor = Math.max(0, b.length - 65557);

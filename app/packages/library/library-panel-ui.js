@@ -4,7 +4,7 @@
 // The library core is library-panel.js (WaffleLibrary), which loads first; the MCP server and workers load only the core.
 globalThis.WaffleLibraryPanelUI = (() => {
   const A = globalThis.Waffle;
-  const {r6, SOURCES, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addFromLibrary, libraryStatus,
+  const {r6, SOURCES, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus,
     diffDefs, cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search, replaceDef, saveToLibrary} = globalThis.WaffleLibrary;
   // ------------------------------------------------------------------ UI kit
   const mono = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
@@ -290,7 +290,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function panelApi() {
     return {
       SOURCES, STATE_MARK, STATE_TONE, ui, sourceStore,
-      sameLibrary, sourceEntry, linksEntry, addFromLibrary, libraryStatus, stateText, stateLabel, diffDefs,
+      sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus, stateText, stateLabel, diffDefs,
       cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search,
       togglePanel, openLibraryFile, manageLibraries, checkLibrary, saveToLibraryDialog, addAlternateFootprintDialog, replaceDef,
       openSymbolEditor, openFootprintEditor, openWizard, chooseCopies, groupUI, folderUI, restoreGroups
