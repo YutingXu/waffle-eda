@@ -355,7 +355,7 @@ globalThis.WaffleViaStack = (() => {
       if (!t.viaInPad) say("warning", "via-in-pad", "Via-in-pad should be filled and capped (IPC-4761 Type VII) so solder does not wick into the hole.");
       if (profile && !profile.viaInPad) say("error", "capability", (profile.name || "The fab profile") + " does not offer via-in-pad.");
     }
-    if (t.sided && t.covered && drill > 0.5 + EPS) say("warning", "tent-size", "Tenting holes above 0.5 mm is unreliable; consider plugging or filling.");
+    if (t.sided && t.covered && drill > 0.5 + EPS) say("warning", "tent-size", ["Tenting holes above ", .5, " is unreliable; consider plugging or filling."]);
     const rawBds = [];
     if (via?.backdrill != null) {
       const bd = via.backdrill;

@@ -20,7 +20,7 @@
 //   WaffleFabPresets.define(data)              register a vendor file (the loaders call this)
 //   WaffleFabPresets.load(vendor) -> Promise    lazy-load a vendor file in the app
 //   WaffleFabPresets.list() / get(id)           resolved presets (extends applied)
-//   WaffleFabPresets.plan(project, doc, id, {defs})   what applying would change (nothing is changed)
+//   WaffleFabPresets.plan(project, doc, id, {defs, unit})   what applying would change (nothing is changed)
 //   WaffleFabPresets.apply(project, doc, id, {defs})  apply inside the caller's undoable edit; idempotent
 //   WaffleFabPresets.update(doc)               the recorded preset against the current data (diff)
 //   WaffleFabPresets.limits(doc | id)          numeric DFM limits for WaffleDFM
@@ -207,8 +207,8 @@ globalThis.WaffleFabPresets = (() => {
       layers: Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, {...r, ...(pr.gap ? {gap: pr.gap} : {})}]))}));
   }
   const STACK_KEYS = ["type", "name", "material", "thickness", "dielectric", "dk", "df"];
-  const layerText = l => l.name + " · " + l.type + (l.dielectric ? " (" + l.dielectric + ")" : "") + " · " + round(l.thickness) + " mm" + (l.dk ? " · Dk " + l.dk : "");
-  function stackPlan(project, doc, defs, p) {
+  function stackPlan(project, doc, defs, p, unit) {
+    const layerText = l => l.name + " · " + l.type + (l.dielectric ? " (" + l.dielectric + ")" : "") + " · " + Waffle.units.format(l.thickness, unit, Waffle.units.normal(unit) === "mm" ? 6 : 3) + (l.dk ? " · Dk " + l.dk : "");
     const S = ST(), before = S.get(doc, defs), oldKeys = S.copperLayers(doc, defs);
     if (before.substacks?.length || before.regions?.length > 1)
       return {ok: false, skipped: true, problems: [flexible(p)
@@ -279,7 +279,7 @@ globalThis.WaffleFabPresets = (() => {
   const boardWide = r => globalThis.WaffleDesignQueryRecord.isAll(r.scope) && (!r.scope2 || globalThis.WaffleDesignQueryRecord.isAll(r.scope2));
   // Rules in a rule set other than Default (rules.js, format 1.3) belong to that set: a preset never replaces them.
   const otherSet = r => typeof r.set === "string" && r.set.toLowerCase() !== "default";
-  function rulesPlan(project, doc, p) {
+  function rulesPlan(project, doc, p, unit) {
     const rules = R(), key = rules.presetRuleKey;
     const current = rules.migrate(rules.stored(doc, project)), records = ruleRecords(p), own = new Set(records.map(r => r.type));
     // A type only the last preset covered (the flex rules) goes back to Waffle's default rule.
@@ -320,11 +320,11 @@ globalThis.WaffleFabPresets = (() => {
     for (const r of next.list.filter(r => added.has(r.id))) {
       const old = was.get(sig(r));
       was.delete(sig(r));
-      if (!old) { rows.push({kind: "added", type: r.type, name: r.name, text: R().describe(r, "mm")}); continue; }
+      if (!old) { rows.push({kind: "added", type: r.type, name: r.name, text: rules.describe(r, unit)}); continue; }
       const diff = FIELDS(r).filter(k => JSON.stringify(old[k] ?? null) !== JSON.stringify(r[k] ?? null)).map(k => ({field: k, from: old[k] ?? null, to: r[k] ?? null}));
-      rows.push({kind: diff.length || old.name !== r.name ? "changed" : "unchanged", type: r.type, name: r.name, from: old.name, diff, text: R().describe(r, "mm")});
+      rows.push({kind: diff.length || old.name !== r.name ? "changed" : "unchanged", type: r.type, name: r.name, from: old.name, diff, text: rules.describe(r, unit)});
     }
-    for (const r of [...was.values(), ...removedToo]) rows.push({kind: "removed", type: r.type, name: r.name, text: R().describe(r, "mm")});
+    for (const r of [...was.values(), ...removedToo]) rows.push({kind: "removed", type: r.type, name: r.name, text: rules.describe(r, unit)});
     const same = JSON.stringify(canon(current)) === JSON.stringify(canon(next));
     return {rules: next, rows, same, kept: kept.length};
   }
@@ -333,14 +333,16 @@ globalThis.WaffleFabPresets = (() => {
   function recordOf(p) {
     return {format: FORMAT, version: VERSION, vendor: p.vendor, id: p.id, name: p.name, dataVersion: p.dataVersion, hash: p.hash};
   }
-  function boardChecks(doc, p, stack) {
+  // Sizes as "100 × 80 mm".
+  const sizeText = (v, unit) => Waffle.units.sentence([v].flat().flatMap((mm, i, all) => i < all.length - 1 ? [Waffle.units.length(mm, undefined, "#"), " × "] : [mm]), unit);
+  function boardChecks(doc, p, stack, unit) {
     const out = [], L = limits(p), ol = Array.isArray(doc?.outline) ? doc.outline : [];
     if (ol.length >= 3) {
       const xs = ol.map(q => q[0]), ys = ol.map(q => q[1]), w = round(Math.max(...xs) - Math.min(...xs)), h = round(Math.max(...ys) - Math.min(...ys));
       const [a, b] = [Math.max(w, h), Math.min(w, h)];
-      if (L.maxSize && (a > Math.max(...L.maxSize) || b > Math.min(...L.maxSize))) out.push({level: "error", text: "The board (" + w + " × " + h + " mm) is larger than " + L.maxSize.join(" × ") + " mm."});
-      if (L.minSize && (a < Math.max(...L.minSize) || b < Math.min(...L.minSize))) out.push({level: "warning", text: "The board (" + w + " × " + h + " mm) is smaller than " + L.minSize.join(" × ") + " mm."});
-    } else out.push({level: "info", text: "The board has no outline yet: size limits are " + (L.minSize || []).join(" × ") + " to " + (L.maxSize || []).join(" × ") + " mm."});
+      if (L.maxSize && (a > Math.max(...L.maxSize) || b > Math.min(...L.maxSize))) out.push({level: "error", text: "The board (" + sizeText([w, h], unit) + ") is larger than " + sizeText(L.maxSize, unit) + "."});
+      if (L.minSize && (a < Math.max(...L.minSize) || b < Math.min(...L.minSize))) out.push({level: "warning", text: "The board (" + sizeText([w, h], unit) + ") is smaller than " + sizeText(L.minSize, unit) + "."});
+    } else out.push({level: "info", text: "The board has no outline yet: size limits are " + sizeText(L.minSize || [], unit) + " to " + sizeText(L.maxSize || [], unit) + "."});
     if (stack?.turned === "rigid") {
       const st = ST().get(doc), n = st.bends?.length || 0;
       out.push({level: "warning", text: "This preset turns the flexible board rigid." + (n ? " Its " + (n === 1 ? "bend line stays" : n + " bend lines stay") + ", but a rigid board cannot bend." : "")});
@@ -350,9 +352,9 @@ globalThis.WaffleFabPresets = (() => {
   // Profile and preset previews are local to the project and board they read.
   // Keep that identity out of the serializable report.
   const plans = new WeakMap();
-  function bindPlan(project, doc, result) {
+  function bindPlan(project, doc, result, unit) {
     if (!project || Waffle.findDocument(project, doc, "pcb") !== doc) fail("Choose a board layout in this project.");
-    plans.set(result, {project, doc, id:doc.id, rules:R().stored(doc, project),
+    plans.set(result, {project, doc, unit, id:doc.id, rules:R().stored(doc, project),
       stack:result.stack && ST().revision(doc), record:doc.fabPreset});
     return result;
   }
@@ -369,11 +371,11 @@ globalThis.WaffleFabPresets = (() => {
     if (!p) fail("Unknown fab preset " + id + ".");
     if (!project || doc?.kind !== "pcb") fail("Choose a board layout in this project.");
     const defs = o.defs || definitions(project);
-    const rules = rulesPlan(project, doc, p), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p);
+    const rules = rulesPlan(project, doc, p, o.unit), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p, o.unit);
     const record = recordOf(p), recordSame = JSON.stringify(doc.fabPreset || null) === JSON.stringify(record);
     const noop = rules.same && (!stack || !stack.ok || stack.same) && recordSame;
-    return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p, stack), unverified: unverified(p), noop,
-      summary: summaryOf(rules, stack, recordSame)});
+    return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p, stack, o.unit), unverified: unverified(p), noop,
+      summary: summaryOf(rules, stack, recordSame)}, o.unit);
   }
   // noun: what the dialog calls a preset ("profile"); headless results keep "preset".
   function summaryOf(rules, stack, recordSame, noun = "preset") {
@@ -398,7 +400,7 @@ globalThis.WaffleFabPresets = (() => {
       checkPlan(project, doc, pl);
       if (pl.stack) {
         // Tracks, placed footprints and shared definitions can change without a stack revision.
-        const stack = stackPlan(project, doc, defs, pl.preset);
+        const stack = stackPlan(project, doc, defs, pl.preset, plans.get(pl).unit);
         if (stack.ok !== pl.stack.ok || stack.same !== pl.stack.same ||
             JSON.stringify(stack.changes) !== JSON.stringify(pl.stack.changes) ||
             JSON.stringify(stack.problems) !== JSON.stringify(pl.stack.problems))
@@ -504,7 +506,6 @@ globalThis.WaffleFabPresets = (() => {
 
   // ---------------------------------------------------------------- dialog (Design › Apply fab profile…)
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const fmtMM = v => v == null ? "—" : Array.isArray(v) ? v.join(" × ") + " mm" : typeof v === "number" ? round(v) + " mm" : String(v);
   const LIMIT_ROWS = [["track", "Min track"], ["space", "Min spacing"], ["viaDrill", "Min via drill"], ["viaDiameter", "Min via diameter"], ["pthRing", "Min PTH annular ring"],
     ["minHole", "Min hole"], ["npthMin", "Min NPTH"], ["npthSlotMin", "Min unplated slot"], ["pthSlotMin", "Min plated slot"], ["holeToHolePad", "Pad hole to hole"],
     ["edgeClearance", "Copper to routed edge"], ["vScoreClearance", "Copper to V-score"], ["maskWeb", "Min solder mask web"], ["silkWidth", "Min silkscreen line"],
@@ -565,16 +566,19 @@ globalThis.WaffleFabPresets = (() => {
     const rows = () => presets.map(p => ({id: p.id, group: p.vendor + " · " + p.layers + " layers", title: p.variant ? p.variant : p.name,
       detail: tier(p) + (p.stackup?.name ? " · " + p.stackup.name : ""), meta: ctx.doc.fabPreset?.id === p.id ? K.badge("Applied") : null}));
     let pl = null;
+    const unit = () => ctx.project?.units, len = v => sizeText(v, unit());
+    // A rule's value: a length in the project's unit, any other as it is.
+    const fieldText = (type, key, v) => v == null ? "—" : R().types[type].fields.find(f => f.key === key).kind === "length" ? len(v) : String(v);
     function paintMain() {
       const p = get(current), uv = unverified(p);
       const outdated = up?.outdated && up.recorded.id === p.id ? " The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it." : "";
       main.replaceChildren(K.section(p.name, {quiet: true, note: p.summary || ""}, K.notice({tone: "warning", title: "Read from " + p.vendor + "'s pages on " + p.retrieved + ".",
         text: uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering." + outdated})));
-      try { pl = plan(ctx.project, ctx.doc, p, {defs: ctx.defs}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
+      try { pl = plan(ctx.project, ctx.doc, p, {defs: ctx.defs, unit: unit()}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
       // Rule changes: the kind as a badge, changed fields as before → after; the whole rule as the row's tooltip.
       const rules = table(["Rule", "Kind", "Change"], pl.rules.rows.map(r => {
         const what = r.kind !== "changed" ? r.text : el("span");
-        if (r.kind === "changed") r.diff.forEach((x, i) => what.append(i ? ", " : "", fieldName(x.field) + " ", K.diff(fmtMM(x.from), fmtMM(x.to))));
+        if (r.kind === "changed") r.diff.forEach((x, i) => what.append(i ? ", " : "", fieldName(x.field) + " ", K.diff(fieldText(r.type, x.field, x.from), fieldText(r.type, x.field, x.to))));
         return [r.name, K.badge(...KIND[r.kind]), what];
       }));
       pl.rules.rows.forEach((r, i) => { rules.tBodies[0].rows[i].title = r.text; });
@@ -591,7 +595,7 @@ globalThis.WaffleFabPresets = (() => {
         main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
       }
       // Limits with their sources.
-      const limits = LIMIT_ROWS.filter(([k]) => p.limits[k] != null).map(([k, label, format = fmtMM]) => {
+      const limits = LIMIT_ROWS.filter(([k]) => p.limits[k] != null).map(([k, label, format = len]) => {
         const x = p.limits[k], s = sourceOf(p, x), v = val(x), source = el("span");
         if (s?.unverified) source.textContent = "Unverified: " + s.note;
         else if (s) source.append(s.quote ? "“" + s.quote + "” " : "", el("span", s.title + ", " + s.retrieved, "fps-src", {title: s.url}), s.note ? " " + s.note : "");
@@ -614,7 +618,7 @@ globalThis.WaffleFabPresets = (() => {
       if (!pl || pl.noop) return false;
       try {
         // The changes are worked out again on the board as it is now; what was not on show is shown first.
-        const shown = JSON.stringify(pl), next = plan(ctx.project, ctx.doc, pl.preset, {defs: ctx.defs});
+        const shown = JSON.stringify(pl), next = plan(ctx.project, ctx.doc, pl.preset, {defs: ctx.defs, unit: unit()});
         if (JSON.stringify(next) !== shown) { pick(current); throw Error("The board changed. Review the changes again."); }
         pl = next;
         let out;
