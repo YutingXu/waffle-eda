@@ -922,3 +922,12 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
   assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
 }
+
+// A text board's component parameters (ParamItem records) are read as a binary board's are.
+{
+  const rows = ["RECORD=Board|KIND=Protel_Advanced_PCB|VERSION=5.00", "RECORD=Component|ID=3|LAYER=TOP|X=100mil|Y=100mil|PATTERN=R|SOURCEDESIGNATOR=R1",
+    "RECORD=ParamItem|PRIMITIVEINDEX=Component#3|NAME=Tolerance|VALUE=1%|ISIMPORTED=TRUE", "RECORD=ParamItem|PRIMITIVEINDEX=Component#9|NAME=Lost|VALUE=1|ISIMPORTED=TRUE"];
+  const read = WafflePCB.read("Parameters.PcbDoc", null, rows.map(r => "|" + r).join("\r\n"));
+  assert.deepEqual({...read.library[0].parameters}, {Tolerance: "1%"});
+  assert.ok(read.notes.some(n => /Omitted paramitem/.test(n)), "a parameter without its component is noted");
+}

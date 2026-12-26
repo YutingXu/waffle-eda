@@ -2065,7 +2065,14 @@ globalThis.WafflePCB = (() => {
       }
       const customPads=new Map();
       for(const p of data){
-        const t=p.RECORD?.toLowerCase();if(!t||["board","component","net","library","rule","dxprule","class","differentialpair","polygon","componentbody"].includes(t))continue;
+        const t=p.RECORD?.toLowerCase(),part=t==="paramitem"&&!isLib&&parts.get(+/^Component#(\d+)$/i.exec(p.PRIMITIVEINDEX||"")?.[1]);
+        if(part&&p.NAME){
+          // A parameter of a component, kept where the binary board's are (componentParameters).
+          (part.def.parameters??={})[p.NAME]=p.VALUE??"";
+          evidence?.("Component parameter",at(p),"kept");
+          continue;
+        }
+        if(!t||["board","component","net","library","rule","dxprule","class","differentialpair","polygon","componentbody"].includes(t))continue;
         const owned=p.POLYGON!=null&&+p.POLYGON!==noOwner&&+p.POLYGON!==-1;
         const zone=owned?asciiZones.get(+p.POLYGON):null;
         if(["pad","arc","track","fill","text","via","dimension"].includes(t)){
