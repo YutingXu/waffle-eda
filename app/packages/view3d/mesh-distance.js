@@ -314,17 +314,43 @@ globalThis.WaffleMeshDistance = (() => {
     return {tris, triBox, order, nodes, box: nodes[0].b, count: N};
   }
 
-  // Watertight 3-axis (+X, +Y, +Z) closed-solid containment test accelerated by BVH.
-  // Uses top-left half-open edge tie-breaking and distinct irrational ray perturbations
-  // with 2-of-3 majority vote (short-circuiting when +X and +Y agree).
+  // The closed mesh T drawn in by `by` along its faces: what only touches T does not touch the result.
+  function inset(T, by) {
+    const at = new Map(), out = Float64Array.from(T), key = i => Math.round(T[i] * 1e4) + "," + Math.round(T[i + 1] * 1e4) + "," + Math.round(T[i + 2] * 1e4);
+    for (let i = 0; i < T.length; i += 9) {
+      const p = [T[i], T[i + 1], T[i + 2]], n = cross(sub([T[i + 3], T[i + 4], T[i + 5]], p), sub([T[i + 6], T[i + 7], T[i + 8]], p)), l = Math.hypot(...n);
+      if (!(l > 1e-12)) continue;
+      const unit = n.map(v => v / l);
+      for (let k = i; k < i + 9; k += 3) {
+        const id = key(k), faces = at.get(id);
+        if (!faces) at.set(id, [unit]); else if (!faces.some(f => dot(f, unit) > 1 - 1e-9)) faces.push(unit);
+      }
+    }
+    // The move that takes a corner in by that much from every face it is on, one face after another until all hold.
+    const moves = new Map([...at].map(([id, faces]) => {
+      let d = [0, 0, 0];
+      for (let turn = 0, off = 1; turn < 64 && off > 1e-6; turn++) {
+        off = 0;
+        for (const n of faces) { const e = dot(d, n) + by; if (Math.abs(e) > off) off = Math.abs(e); d = addS(d, n, -e); }
+      }
+      return [id, d];
+    }));
+    for (let i = 0; i < T.length; i += 3) moves.get(key(i))?.forEach((v, k) => { out[i + k] += v; });
+    return out;
+  }
+
+  // Watertight 3-axis (+X, +Y, +Z) closed-solid containment test accelerated by BVH: a ray to the point counts the
+  // faces it goes in by and those it leaves by. Where they do not cancel, the point is in a solid, or in several that
+  // overlap; in the cavity of one they do. Uses top-left half-open edge tie-breaking and distinct irrational ray
+  // perturbations with 2-of-3 majority vote (short-circuiting when +X and +Y agree).
   function pointInsideBVH(bvh, p) {
     if (!bvh.count || bvh.open) return false;
     const b0 = bvh.box;
     if (p[0] <= b0[0] || p[0] >= b0[3] || p[1] <= b0[1] || p[1] >= b0[4] || p[2] <= b0[2] || p[2] >= b0[5]) return false;
     const T = bvh.tris, nodes = bvh.nodes, order = bvh.order;
-    function rayOdd(a0, c0, c1, c2) {
+    function rayInside(a0, c0, c1, c2) {
       const a1 = (a0 + 1) % 3, a2 = (a0 + 2) % 3;
-      let crossings = 0;
+      let winding = 0;
       const stack = [0];
       while (stack.length) {
         const nd = nodes[stack.pop()], bb = nd.b;
@@ -356,18 +382,18 @@ globalThis.WaffleMeshDistance = (() => {
             if (e1 === 0 && !(cv > bv || (cv === bv && cu < bu))) continue;
             if (e2 === 0 && !(av > cv || (av === cv && au < cu))) continue;
             const w = (e1 * aw + e2 * bw + e0 * cw) / absDet;
-            if (w > c0) crossings++;
+            if (w > c0) winding += det < 0 ? -1 : 1;
           }
         } else {
           stack.push(nd.left, nd.right);
         }
       }
-      return (crossings & 1) === 1;
+      return winding !== 0;
     }
-    const r0 = rayOdd(0, p[0], p[1] + 1.41421356e-9, p[2] + 3.14159265e-9);
-    const r1 = rayOdd(1, p[1], p[2] + 1.73205081e-9, p[0] + 2.71828183e-9);
+    const r0 = rayInside(0, p[0], p[1] + 1.41421356e-9, p[2] + 3.14159265e-9);
+    const r1 = rayInside(1, p[1], p[2] + 1.73205081e-9, p[0] + 2.71828183e-9);
     if (r0 === r1) return r0;
-    return rayOdd(2, p[2], p[0] + 1.61803399e-9, p[1] + 2.23606798e-9);
+    return rayInside(2, p[2], p[0] + 1.61803399e-9, p[1] + 2.23606798e-9);
   }
 
   // Collect triangle indices of `bvh` whose triBox overlaps `box` (O(log N + k)).
@@ -895,6 +921,6 @@ globalThis.WaffleMeshDistance = (() => {
   }
 
   return Object.freeze({
-    EPS, dot, cross, norm, sub, boxBoxDistSq, buildBVH, pointInsideBVH, bvhMeshDistance, bvhMeshDistanceAniso, triTriDistance, polyDist, gjk
+    EPS, dot, cross, norm, sub, boxBoxDistSq, buildBVH, inset, pointInsideBVH, bvhMeshDistance, bvhMeshDistanceAniso, triTriDistance, polyDist, gjk
   });
 })();
