@@ -16,7 +16,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "pcb-appearance", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io",
   "library-panel", "wire-edit", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "sch-appearance", "altium-rule-conversion", "altium-export",
-  "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "generic-parts", "connector-gen", "board-edit"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, GP = WaffleGenericParts, CG = WaffleConnectorGen, DS = WaffleDynamicSymbol, B = WaffleBOM, F = WaffleFabOutputs;
 {
   const d = GP.make({family: "connector", type: "jst", rows: 2, cols: 3, pitch: 2, orientation: "right-angle", mount: "smd"});
@@ -402,7 +402,7 @@ function board() {
     const {part} = GP.place(p, sch, [0, 0], {family: "resistor", value: "1k"});
     const {part: other} = GP.place(p, sch, [20, 0], {family: "resistor", value: "1k"});
     part.link = other.link = undefined;
-    brd.items.push({...JSON.parse(JSON.stringify(part)), id: "copy", link: "L1", layer: "Top", x: 5, y: 5}); part.link = "L1";
+    brd.items.push({...JSON.parse(JSON.stringify(part)), id: "copy", link: "L1", layer: "Top", x: 5, y: 5, height: 7}); part.link = "L1";
     for (let k = 0; k < extra; k++) brd.items.push({id: "v" + k, kind: "via", x: k, y: 0, diameter: .6, drill: .3, layer: "Multi"});
     const clone = JSON.parse(JSON.stringify(p)), at = q => q.documents[0].items.find(i => i.id === part.id);
     const scanned = GP.edit(clone, at(clone), {package: "0805", value: "4k7"});
@@ -415,6 +415,7 @@ function board() {
     assert.equal(JSON.stringify(p), JSON.stringify(clone), "the same project as a pass over every document gives (" + extra + ")");
     assert.deepEqual(report.library.map(d => d.id), scanned.library.map(d => d.id));
     assert.equal(brd.items.find(i => i.id === "copy").value, "4.7 kΩ", "the board copy follows");
+    assert.equal(brd.items.find(i => i.id === "copy").height, undefined, "the height of the old size goes with it");
     assert.equal(other.value, "1 kΩ", "another part of the old definition keeps its own");
     U.reset();
   }

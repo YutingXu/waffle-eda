@@ -124,10 +124,17 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   const p=fresh(),[sch,pcb]=p.documents;
   p.library.push({id:"diode",name:"Diode",prefix:"D",value:"1N4148",symbol:clone(p.library[0].symbol),
     footprint:{name:"D_0603",shapes:[],pads:[{number:"A",x:-.8,y:0,w:.9,h:.95,drill:0,shape:"rect",angle:0},{number:"K",x:.8,y:0,w:.9,h:.95,drill:0,shape:"rect",angle:0}]}});
+  // The bodies and height an import gave the part itself belong to its old package.
+  const own={bodies3d:[{type:"extruded",side:"Top",points:[[-2,-2],[2,-2],[2,2],[-2,2]],minZ:0,maxZ:7}],height:7,model3d:{offset:[0,0,1],rotation:[0,0,0]}};
+  Object.assign(byRef(pcb,"R1"),clone(own));
+  const same=clone(p),std=same.library.find(d=>d.id===byRef(pcb,"R1").def);
+  same.library.push({...clone(std),id:"same",name:"Same package"});
+  S.apply(same,S.planLibrary(same.documents[1],defsOf(same),"b-R1","same",{project:same}));
+  assert.deepEqual([byRef(same.documents[1],"R1").def,byRef(same.documents[1],"R1").bodies3d],["same",own.bodies3d],"the same footprint without a body of its own leaves the part its body");
   const defs=defsOf(p),r1=clone(byRef(pcb,"R1"));
   assert.ok(S.libraryCandidates(pcb,defs,"b-R1").some(c=>c.id==="diode"));assert.ok(!S.libraryCandidates(pcb,defs,"b-R1").some(c=>c.id==="std-opamp"));
   S.apply(p,S.planLibrary(pcb,defs,"b-R1","diode",{project:p}));
-  const r=byRef(pcb,"R1");assert.equal(r.def,"diode");assert.equal(r.x,r1.x);assert.equal(r.value,"1N4148");
+  const r=byRef(pcb,"R1");assert.equal(r.def,"diode");for(const key of Object.keys(own))assert.equal(r[key],undefined,key+" of the old package");assert.equal(r.x,r1.x);assert.equal(r.value,"1N4148");
   assert.deepEqual(r.pinNets,{A:r1.pinNets["1"],K:r1.pinNets["2"]},"nets follow pad order when numbers differ");
   assert.equal(byRef(sch,"R1").def,"diode","the linked schematic part is replaced too");
   const before=A.connectivity(fresh().documents[0],defsOf(fresh())).byPin.get("s-R1/1");

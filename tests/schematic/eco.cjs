@@ -123,7 +123,7 @@ function scratch(){
   const sR=sch.items.find(i=>i.ref==="R1"),bR=parts(pcb).find(i=>i.ref==="R1");
   sR.ref="R7";sR.value="4k7";sR.parameters={TOLERANCE:"1%"};
   const big={...A.clone(p.library.find(d=>d.id==="std-r")),id:"r-1206",name:"Resistor 1206"};big.footprint.name="R_1206";big.footprint.pads.forEach(q=>q.x*=2);p.library.push(big);
-  sR.def="r-1206";
+  sR.def="r-1206";bR.height=7;
   for(const l of sch.items)if(l.kind==="netlabel"&&l.text==="VOUT")l.text="SENSE";
   pcb.items.push({id:"t1",kind:"track",points:[[1,1],[2,1]],width:.25,layer:"Top",net:"VOUT"});
   pcb.items.push({id:"x1",kind:"part",def:"std-tp",ref:"TP9",value:"",link:"zz",x:5,y:5,angle:0,pinNets:{"1":"OLD"}});
@@ -141,7 +141,7 @@ function scratch(){
   assert.ok(plan.issues.some(i=>/Net OLD/.test(i)&&/kept/.test(i)));
   assert.equal(E.plan(p,{board:pcb.id,removeExtras:true}).changes.find(x=>x.action==="removeComponent").selected,true);
   const r=E.execute(p,plan);assert.equal(r.failed,0,JSON.stringify(r.rows.filter(x=>x.state==="failed")));
-  assert.equal(bR.ref,"R7");assert.equal(bR.def,"r-1206");assert.equal(bR.parameters.TOLERANCE,"1%");assert.equal(bR.pinNets["2"],"SENSE");
+  assert.equal(bR.ref,"R7");assert.equal(bR.def,"r-1206");assert.equal(bR.height,undefined,"the height of the old package goes with it");assert.equal(bR.parameters.TOLERANCE,"1%");assert.equal(bR.pinNets["2"],"SENSE");
   assert.equal(pcb.items.find(i=>i.id==="t1").net,"SENSE","routed copper follows a renamed net");
   assert.ok(pcb.items.some(i=>i.id==="x1"),"unticked removal keeps the footprint");
   assert.ok(pcb.items.some(i=>i.id==="x2"));

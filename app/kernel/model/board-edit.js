@@ -79,6 +79,18 @@ globalThis.WaffleBoardEdit = (() => {
     else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
     return fresh;
   }
+  /**
+   * A part that has got another definition or footprint (before: {def, footprintName} as it was) leaves the 3D bodies,
+   * the model's pose and the height it had of its own: an import keeps those of the old package on the part, before
+   * anything its definition says. The same footprint again without any body or height leaves the part the ones it has.
+   * In Altium too a footprint brings its bodies and its height, and another one replaces them.
+   */
+  function leaveBody(part, before, def) {
+    const was = A().resolveFootprint(before.def, before), fp = A().resolveFootprint(def, part), text = JSON.stringify;
+    const stands = (d, f) => text([f?.bodies3d, d?.model3d || f?.model3d, f?.height ?? d?.height]), drawn = f => text([f?.pads, f?.shapes]);
+    const brings = stands(def, fp) !== stands(null, null) && stands(def, fp) !== stands(before.def, was);
+    if (brings || drawn(was) !== drawn(fp)) for (const key of ["bodies3d", "height", "model3d"]) delete part[key];
+  }
   // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
   // what the library gained or changed.
   function definitionOn(doc, project, def, side, library = []) {
@@ -545,7 +557,7 @@ globalThis.WaffleBoardEdit = (() => {
 
   return Object.freeze({
     // the definition a part uses on the other side
-    innerCount, counterpart, definitionOn, refreshMirrors, mirrorsStale,
+    innerCount, counterpart, definitionOn, leaveBody, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
     keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)

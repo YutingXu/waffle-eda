@@ -343,11 +343,13 @@ globalThis.WaffleSwap = (() => {
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
-      if(set.def&&docs.get(op.doc)?.kind==="pcb"){
+      const pcb=docs.get(op.doc)?.kind==="pcb",left=pcb&&("def" in set||"footprintName" in set)&&{def:project.library.find(d=>d.id===item.def),footprintName:item.footprintName};
+      if(set.def&&pcb){
         const library=[],def=B().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
         set={...set,def:def.id};if(library.length)touched?.push({library});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
+      if(left)B().leaveBody(item,left,project.library.find(d=>d.id===item.def));
     }
     A().locks.automatic("attached",plan.wires||[]);
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}

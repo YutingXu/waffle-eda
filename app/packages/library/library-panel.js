@@ -769,6 +769,7 @@ globalThis.WaffleLibrary = (() => {
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
         const before = mirrored || item.def === def.id ? oldDef : defsById().get(item.def);
         if (!mirrored && item.def !== def.id) { item.def = def.id; report.retargeted++; }
+        if (d.kind === "pcb") WaffleBoardEdit.leaveBody(item, {def: before, footprintName: item.footprintName}, def);
         report.parts++; touched.add(item.id); changed.push(item);
         if (d.kind === "schematic" && before?.symbol && def.symbol) {
           const pins = A.pins(item, def, "schematic");
@@ -852,7 +853,7 @@ globalThis.WaffleLibrary = (() => {
       }
     }
     // Mirrored bottom-side copies regenerate from the edited footprint.
-    if (!o.schematicPreview && globalThis.WaffleBoardEdit && mirror) {
+    if (!o.schematicPreview && mirror) {
       const library = [];
       WaffleBoardEdit.counterpart(project, def, null, {library});
       o.touched?.push({library});
@@ -1542,7 +1543,7 @@ globalThis.WaffleLibrary = (() => {
 
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, addComponent, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
-    pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
+    pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, leaveBody: (...change) => WaffleBoardEdit.leaveBody(...change), replaceDef, similar, search, facts, uniqueName,
     // The Library panel's dialogs (library-panel-ui.js) read these too.
     r6, SOURCES, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
 })();

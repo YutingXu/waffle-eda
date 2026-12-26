@@ -2,7 +2,7 @@
 // Library management phase 0: content hashes, readable revisions,
 // library health checks, the per-component record layer (sync seam) and the visual update review.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-panel-ui", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
+for (const m of ["model", "parts", "component-families", "library-store", "board-edit","library-panel", "library-panel-ui", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, L = WaffleLibrary, S = WaffleLibraryStore, D = WaffleLibraryDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 

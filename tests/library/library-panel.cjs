@@ -2,7 +2,7 @@
 // Library core: pin tables, symbol quick-create, validation, footprint checks, pad arrays,
 // renumbering, usage guards, search and "Update parts from library".
 const assert=require("node:assert/strict");
-for(const m of ["model","parts","library-store","library-panel","footprint-wizard","footprint-editor","symbol-editor"])require(require("../support/app-source-paths.cjs").appFile(m));
+for(const m of ["model","board-edit","parts","library-store","library-panel","footprint-wizard","footprint-editor","symbol-editor"])require(require("../support/app-source-paths.cjs").appFile(m));
 const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
 {
   // The wizard's preview and the editor selection read the real land, including outside the rectangle.
@@ -174,9 +174,13 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
   const report=L.replaceDef(p,edited);assert.equal(report.parts,1);assert.equal(report.rewired,1);assert.equal(report.values,1);
   const w=sch.items.find(i=>i.id==="w1"),tip=A.pins(part,edited,"schematic")[1].at;assert.ok(A.same(w.points[0],tip));assert.equal(part.value,"22 kΩ");
   // An older copy's parts are retargeted, stale pin nets dropped.
-  const old=L.duplicate(p,edited);old.name="Resistor";old.sourceName=edited.sourceName="Resistor.SchLib";const q=A.instantiate(p,old,[30,10]);q.pinNets={"1":"A","9":"B"};p.documents[1].items.push({...q,id:"b1",x:5,y:5});
+  const old=L.duplicate(p,edited);old.name="Resistor";old.sourceName=edited.sourceName="Resistor.SchLib";const q=A.instantiate(p,old,[30,10]);q.pinNets={"1":"A","9":"B"};p.documents[1].items.push({...q,id:"b1",x:5,y:5,height:7},{...q,id:"b2",ref:"R99",x:15,y:5,def:edited.id,height:7});
   const sim=L.similar(p,edited);assert.deepEqual(sim.map(d=>d.id),[old.id]);
   const rr=L.updateParts(p,edited,{sources:[old.id]});assert.equal(rr.retargeted,1);assert.equal(rr.dropped,1);assert.equal(p.documents[1].items.find(i=>i.id==="b1").def,edited.id);
+  // The height an import gave the part itself stays while the footprint does, and goes with another one.
+  const heights=()=>p.documents[1].items.filter(i=>/^b[12]$/.test(i.id)).map(i=>i.height),taller=JSON.parse(JSON.stringify(edited));
+  assert.deepEqual(heights(),[7,7]);
+  taller.footprint.height=2;L.replaceDef(p,taller);assert.deepEqual(heights(),[undefined,undefined]);
   assert.deepEqual(A.validate(JSON.parse(JSON.stringify(p))),JSON.parse(JSON.stringify(p)));
   // Search syntax.
   const names=q=>L.search(p.library,q).map(d=>d.id).sort();
