@@ -391,8 +391,8 @@ globalThis.WaffleStress = (() => {
     function say(text) { message = text; paintStatus(); }
     function paintStatus() {
       const c = rep?.counts;
-      statusText.textContent = message || (rep ? rep.stats.checked + " checks on " + rep.stats.parts + " parts · " + c.fail + " over rating · " + c.warn + " over derated limit · " + c.missing + " missing ratings · " + c.unknown + " not computable" +
-        (rep.variant ? " · variant " + rep.variant.name : "") + (spice ? " · SPICE .op: " + Object.keys(spice.nodes).length + " nodes" : "") + (rep.notes.length ? " · " + rep.notes.join(" ") : "") : "");
+      statusText.textContent = message || (rep ? rep.stats.checked + (rep.stats.checked === 1 ? " check" : " checks") + " on " + rep.stats.parts + (rep.stats.parts === 1 ? " part" : " parts") + " · " + c.fail + " over rating · " + c.warn + " over derated limit · " + c.missing + (c.missing === 1 ? " missing rating" : " missing ratings") + " · " + c.unknown + " not computable" +
+        (rep.variant ? " · variant " + rep.variant.name : "") + (spice ? " · SPICE .op: " + Object.keys(spice.nodes).length + (Object.keys(spice.nodes).length === 1 ? " node" : " nodes") : "") + (rep.notes.length ? " · " + rep.notes.join(" ") : "") : "");
     }
     function locate(r) {
       try {
