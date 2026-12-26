@@ -125,7 +125,7 @@
 
   function parseLibBlocks(text, libText, userModels, userModelTypes, userSubckts, warnings) {
     if (!text?.trim()) return;
-    const rep = vendor().importText(text.replace(/\r\n?/g, "\n"), {hash: false});
+    const rep = vendor().importText(text.replace(/\r\n?/g, "\n"));
     if (!rep.ok) { warnings?.push("Skipped SPICE model library: " + (rep.error || "rejected by sanitizer")); return; }
     if (rep.text && !libText.includes(rep.text)) libText.push(rep.text);
     for (const m of rep.models) { const u = m.name.toUpperCase(); userModels.add(u); userModelTypes.set(u, m.type.toUpperCase()); }

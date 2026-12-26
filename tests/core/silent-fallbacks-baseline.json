@@ -509,7 +509,7 @@
   "packages/spice/sim-menu.js|dependency": 3,
   "packages/spice/spice-import-ui.js|.catch": 1,
   "packages/spice/spice-import-ui.js|catch": 2,
-  "packages/spice/spice-import-ui.js|dependency": 9,
+  "packages/spice/spice-import-ui.js|dependency": 3,
   "packages/stress/stress.js|catch": 8,
   "packages/tables/table-editor.js|.catch": 2,
   "packages/tables/table-editor.js|catch": 9,
