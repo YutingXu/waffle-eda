@@ -131,7 +131,7 @@ globalThis.WafflePCBPatch = (() => {
     for(const row of [rows.top,rows.mid||top,rows.bottom||top])legacyPadShapeByte(row.shape,label);
     return R.padRecord(o,rows,layerByte,{net:netIdx,owner,locked:o.locked===true},(v,positive)=>units(v,label,positive));
   }
-  function patchPadFrame(sourceBytes,row,before,after,fields,resolveNet,label){
+  function patchPadFrame(sourceBytes,row,before,after,fields,resolveNet,label,shift){
     const origGeom=sourceBytes.subarray(row.geom.start,row.geom.end);
     const origDetails=sourceBytes.subarray(row.padDetails.start,row.padDetails.end);
     const geom=new Uint8Array(origGeom),dv=new DataView(geom.buffer);
@@ -145,8 +145,8 @@ globalThis.WafflePCBPatch = (() => {
     };
     const fieldSet=new Set(fields);
     if(fieldSet.has("locked"))writeLock(geom,0,after.locked===true);
-    if(fieldSet.has("x"))dv.setInt32(13,units(after.x,label),true);
-    if(fieldSet.has("y"))dv.setInt32(17,units(-after.y,label),true);
+    if(fieldSet.has("x"))dv.setInt32(13,units(after.x-shift[0],label),true);
+    if(fieldSet.has("y"))dv.setInt32(17,units(shift[1]-after.y,label),true);
     if(fieldSet.has("angle"))dv.setFloat64(52,R.mod(-(after.angle||0),360),true);
     if(fieldSet.has("plated")){
       if(geom.length<=60)fail(label,"This pad record is too short for the plated flag.");
@@ -286,7 +286,19 @@ globalThis.WafflePCBPatch = (() => {
     }
     return byLayer;
   }
-  function standalone(streams,edits){
+  // How far a surface pad's copper, which its x and y give, is from its record's place, in mm (pcb-import.js offsetLands).
+  // Only edits that leave the copper there can be written. A component's drilled pad has its hole there, and its lands stay behind.
+  function landShift(bytes,row,fields,label){
+    const {geom,padDetails:d}=row,v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    if(!(d?.size>=531))return [0,0];
+    const drilled=v.getInt32(geom.start+45,true)>0,x=v.getInt32(d.start+275,true),y=v.getInt32(d.start+403,true);
+    if(drilled?v.getUint16(geom.start+7,true)===NONE||bytes.subarray(d.start+275,d.start+531).every(b=>!b):!x&&!y)return [0,0];
+    if(fields.some(k=>!SHIFTED_EDITS.has(k)||drilled&&(k==="x"||k==="y")))fail(label,"Moving, turning or reshaping a pad with its copper off its centre requires editing in Altium.");
+    return drilled?[0,0]:Waffle.rotate([x*UNIT,-y*UNIT],-v.getFloat64(geom.start+52,true));
+  }
+  const SHIFTED_EDITS=new Set(["x","y","locked","net","number","maskExpansion","pasteExpansion","tent","fabTestpoint"]);
+  // fullRecords: the import that is edited read each layer's lands and offsets (sourceRecordVersion).
+  function standalone(streams,edits,fullRecords=false){
     const replacements=new Map(),changes=[],groups=new Map(),seen=new Set();
     const names=WafflePCB.netNames(streams),nets=indexes(names);
     let resolveNet=null;
@@ -325,9 +337,10 @@ globalThis.WafflePCBPatch = (() => {
       if(pad&&shaped.length){
         if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle project.");
         const oldNet=short(3);requireSame((before.net||"")===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
-        requireSame(units(before.x,label)===int(13)&&units(-before.y,label)===int(17));
+        const shift=fullRecords?landShift(g.source,row,fields,label):[0,0];
+        requireSame(units(before.x-shift[0],label)===int(13)&&units(shift[1]-before.y,label)===int(17));
         if(fields.includes("locked"))requireSame(WafflePCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
-        const patched=patchPadFrame(g.source,row,before,after,fields,netResolver(),label);
+        const patched=patchPadFrame(g.source,row,before,after,fields,netResolver(),label,shift);
         if(patched.changed){
           g.rebuilt.set(row.at,{end:row.end,record:patched.bytes});
           if(!g.touched.includes(index))g.touched.push(index);
@@ -340,7 +353,7 @@ globalThis.WafflePCBPatch = (() => {
         writeLock(g.bytes,pos,after.locked===true);
         // One region is stored twice, as its tessellation and as its shape: both carry the lock.
         if(type===11){
-          twins??=WafflePCB.regionTwins(streams);
+          twins??=WafflePCB.regionTwins(streams,fullRecords);
           const flat=section==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===index);
           if(!pair)fail(label,"The paired region records are ambiguous.");
           const other=flat?pair.shape:pair.flat;
@@ -397,7 +410,7 @@ globalThis.WafflePCBPatch = (() => {
           d.setUint8(pos,next);
         }
       }else{
-        requireSame(units(before.x,label)===int(13)&&units(-before.y,label)===int(17)&&units(before.diameter,label,true)===int(21)&&units(before.drill,label,true)===int(25));
+        requireSame(units(before.x,label)===int(13)&&units(-before.y,label)===int(17)&&(units(before.diameter,label,true)===int(21)||fullRecords&&length>=203&&byte(74)!==0)&&units(before.drill,label,true)===int(25));
         const diameter=units(after.diameter,label,true),drill=units(after.drill,label,true);
         if(diameter<=drill)fail(label,"Via copper diameter must exceed the finished drill diameter.");
         if(fields.includes("x"))setInt(13,units(after.x,label));
@@ -878,8 +891,18 @@ globalThis.WafflePCBPatch = (() => {
                 swapBytes(written,padDetails.start+564,padDetails.start+564+31,1);
               }else if(padDetails&&padDetails.size>532)fail(key,"This pad uses an unfamiliar extended pad stack.");
             }
+            if(padDetails?.size>=531){
+              // The mirrored pad is turned the other way: X reverses in its own axes, and top and bottom change places.
+              const x=k=>padDetails.start+275+4*k,y=k=>x(k+32),of=k=>[output.getInt32(x(k),true),output.getInt32(y(k),true)];
+              const lands=Array.from({length:32},(_,k)=>of(k));
+              if(lands.some(q=>q[0]||q[1])){
+                if([1,2].includes(written[padDetails.start+262]))fail(key,"Flipping a pad with per-layer hole offsets requires editing in Altium.");
+                if(lands.slice(2,31).some(q=>!same(q,lands[1])))fail(key,"Flipping a pad with a full per-layer pad stack requires editing in Altium.");
+                [lands[0],lands[31]]=[lands[31],lands[0]];
+                lands.forEach((q,k)=>{output.setInt32(x(k),-q[0],true);output.setInt32(y(k),q[1],true);});
+              }
+            }
             if(padDetails&&padDetails.size>=275&&(written[padDetails.start+262]===1||written[padDetails.start+262]===2)){
-              if(padDetails.size>=531)for(let k=275;k<531;k++)if(written[padDetails.start+k]!==0)fail(key,"Flipping a pad with per-layer hole offsets requires editing in Altium.");
               const holeRot=output.getFloat64(padDetails.start+267,true);
               const sizeY=output.getInt32(geom.start+45,true),sizeX=output.getInt32(padDetails.start+263,true);
               const nextRot=written[padDetails.start+262]===2&&sizeY>sizeX?180-holeRot:(holeRot?-holeRot:0);
@@ -1148,7 +1171,7 @@ globalThis.WafflePCBPatch = (() => {
         if(!row||!origBytes)fail(label,"The matching source record is missing.");
         // Write the new object's own fields over a lone copy of the template, through the edit code.
         const single=new Map(streams);single.set(path,origBytes.slice(row.at,row.end));
-        const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}]);
+        const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}],context.afterDoc?.sourceRecordVersion===1);
         const record=edit.replacements.get(path)||single.get(path),index=pieces.length;
         pieces.push(record);
         appended.set(item.id,path+"#"+index);records.push(path+"#"+index);
@@ -1177,13 +1200,8 @@ globalThis.WafflePCBPatch = (() => {
   function renumberWideStrings(streams,replacements,rows,source,gone,map){
     const wsPath="widestrings6/data",wsBytes=replacements.get(wsPath)||streams.get(wsPath);
     if(!wsBytes?.length)return;
-    const v=new DataView(wsBytes.buffer,wsBytes.byteOffset,wsBytes.byteLength),entries=[];
-    for(let pos=0,idx=0;pos<wsBytes.length;idx++){
-      if(pos+8>wsBytes.length)fail(wsPath,"Truncated WideStrings6 entry.");
-      const id=v.getUint32(pos,true),len=v.getUint32(pos+4,true);pos+=8;
-      if(id!==idx||pos+len>wsBytes.length||(len&1))fail(wsPath,"Unfamiliar WideStrings6 record framing.");
-      entries.push(wsBytes.subarray(pos,pos+len));pos+=len;
-    }
+    const entries=R.wideStringRows(wsBytes);
+    if(!entries)fail(wsPath,"Unfamiliar WideStrings6 record framing.");
     const sv=new DataView(source.buffer,source.byteOffset,source.byteLength);
     const used=new Set(),keepWs=new Map();
     for(let i=0;i<rows.length;i++){
@@ -1199,16 +1217,16 @@ globalThis.WafflePCBPatch = (() => {
     const outTexts=new Uint8Array(replacements.get("texts6/data")),tv=new DataView(outTexts.buffer);
     const pieces=[];let total=0;
     keptTexts.forEach((oldTextIdx,newWsIdx)=>{
-      const raw=entries[keepWs.get(oldTextIdx)];
-      pieces.push({newWsIdx,raw});total+=8+raw.length;
+      const {pos,size,length}=entries[keepWs.get(oldTextIdx)];
+      pieces.push({newWsIdx,size,raw:wsBytes.subarray(pos,pos+length)});total+=8+length;
     });
     const outFrames=primitiveFrames(outTexts,5,"texts6/data");
     if(outFrames.length!==keptTexts.length)fail("texts6/data","Texts6 count mismatch during WideStrings6 renumbering.");
     outFrames.forEach((f,i)=>tv.setUint32(f.geom.start+115,i,true));
     replacements.set("texts6/data",outTexts);
     const outWs=new Uint8Array(total),wv=new DataView(outWs.buffer);let pos=0;
-    for(const {newWsIdx,raw} of pieces){
-      wv.setUint32(pos,newWsIdx,true);wv.setUint32(pos+4,raw.length,true);pos+=8;
+    for(const {newWsIdx,size,raw} of pieces){
+      wv.setUint32(pos,newWsIdx,true);wv.setUint32(pos+4,size,true);pos+=8;
       outWs.set(raw,pos);pos+=raw.length;
     }
     replacements.set(wsPath,outWs);
@@ -1476,7 +1494,7 @@ globalThis.WafflePCBPatch = (() => {
         const g=binGroup(path,types[sec]),off=sec==="tracks6"?36:48;
         g.data.setUint32(g.rows[idx].geom.start+off,nextN,true);g.touched=true;
       }else{
-        twins??=WafflePCB.regionTwins(streams);
+        twins??=WafflePCB.regionTwins(streams,context.afterDoc.sourceRecordVersion===1);
         const flat=sec==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===idx);
         if(!pair)fail(label,"The paired region records are ambiguous.");
         setRegionUnion(path,idx,nextN);
@@ -1584,10 +1602,10 @@ globalThis.WafflePCBPatch = (() => {
       });
     }
     if(!byPadIndex.size)return {replacements,records,changes};
-    const rebuilt=new Map();
+    const rebuilt=new Map(),fullRecords=context.afterDoc?.sourceRecordVersion===1;
     for(const [idx,{before,after,fields,label}] of [...byPadIndex.entries()].sort((a,b)=>a[0]-b[0])){
       const row=padRows[idx];
-      const patched=patchPadFrame(padSrc,row,before,after,fields,resolveNet,label);
+      const patched=patchPadFrame(padSrc,row,before,after,fields,resolveNet,label,fullRecords?landShift(padSrc,row,fields,label):[0,0]);
       if(patched.changed){
         rebuilt.set(row.at,{end:row.end,record:patched.bytes});
         records.push(padPath+"#"+idx);
@@ -1841,10 +1859,11 @@ globalThis.WafflePCBPatch = (() => {
   const buildBinaryVia=(o,pos,owner,netIdx,label)=>R.viaRecord(o,pos,{net:netIdx,owner},unitsOf(label));
   const buildBinaryText=(o,layerByte,owner,wideIdx,role,label)=>R.textRecord(o,layerByte,wideIdx,role,{owner},unitsOf(label));
   function buildWideStringEntry(idx,text){
-    const str=String(text??""),enc=new Uint8Array((str.length+1)*2),ev=new DataView(enc.buffer);
+    // An empty text is a length alone (R.wideStringRows).
+    const str=String(text??""),size=(str.length+1)*2,enc=new Uint8Array(str?size:0),ev=new DataView(enc.buffer);
     for(let i=0;i<str.length;i++)ev.setUint16(i*2,str.charCodeAt(i),true);
     const out=new Uint8Array(8+enc.length),ov=new DataView(out.buffer);
-    ov.setUint32(0,idx>>>0,true);ov.setUint32(4,enc.length,true);
+    ov.setUint32(0,idx>>>0,true);ov.setUint32(4,size,true);
     out.set(enc,8);
     return out;
   }
@@ -2073,6 +2092,10 @@ globalThis.WafflePCBPatch = (() => {
         }
         if([p,...Object.values(p.padStack||{})].some(row=>R.isRoundRectShape(row?.shape)&&!R.wholeCornerPercent(p,row)))(result.notes||=new Set()).add(R.CORNER_NOTE);
         const padWorld={...p,x:pos[0],y:pos[1],angle:(p.angle||0)+partAngle};
+        if(p.padStack)padWorld.padStack=Object.fromEntries(Object.entries(p.padStack).map(([k,land])=>{
+          if(land?.x==null)return [k,land];
+          const [x,y]=place([land.x,land.y]);return [k,{...land,x,y}];
+        }));
         const pIdx=pushPrim("pads6",buildBinaryPad(padWorld,owner,netIdx,label));
         noteGuid("pads6",pIdx,"pad/"+item.id+"/"+(padSeq++));
         notePadUid(pIdx,item.id+"/"+padSeq);
@@ -2272,7 +2295,7 @@ globalThis.WafflePCBPatch = (() => {
       if(edit.before.kind==="part")partEdits.push(edit);else if(edit.before.kind==="polygon")polygonEdits.push(edit);else copperEdits.push(edit);
     }
     const afterUnions=new Map(streams);for(const [path,bytes] of unionResult.replacements)afterUnions.set(path,bytes);
-    const result=standalone(afterUnions,copperEdits);
+    const result=standalone(afterUnions,copperEdits,context.afterDoc?.sourceRecordVersion===1);
     for(const [path,bytes] of unionResult.replacements)if(!result.replacements.has(path))result.replacements.set(path,bytes);
     result.records.unshift(...unionResult.records);result.changes.unshift(...unionResult.changes);
     result.appended=new Map();result.renamed=new Map();result.unions=unionResult.newUnions;

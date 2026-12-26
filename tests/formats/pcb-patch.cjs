@@ -381,6 +381,14 @@ function check(streams,real=false){
       assert.ok(Buffer.from(dOut.get('waivedviolations/data')).toString('latin1').includes('PRIM1KIND=Component|PRIM1INDEX=0|PRIM2KIND=Pad|PRIM2INDEX=0'));
       assert.equal(Buffer.from(dOut.get('primitiveguids/header')).readUInt32LE(0),3);
       assert.equal(dp.renamed.get('components6/data#1'),'components6/data#0');
+      // The row of an empty text is its length alone, with no bytes: here the text of the part that stays.
+      {
+        const empty=count(1),length=count(2),dmEmpty=new Map(dm);
+        dmEmpty.set('texts6/data',Buffer.concat([mkText(0,0,'U1'),mkText(1,1,'')]));dmEmpty.set('widestrings6/data',Buffer.concat([ws(0,'U1'),empty,length]));
+        const eDoc=read(dmEmpty),e1=eDoc.items.find(i=>i.kind==='part'&&i.ref==='U1');
+        const plan=WafflePCBPatch.plan(dmEmpty,[],{beforeDoc:eDoc,afterDoc:{...eDoc,items:eDoc.items.filter(i=>i!==e1)},removals:[e1]});
+        assert.deepEqual(Buffer.from(plan.replacements.get('widestrings6/data')),Buffer.concat([count(0),length]));
+      }
       const dmDim=new Map(dm);dmDim.set('widestrings6/data',Buffer.concat([ws(0,'U1'),ws(1,'U2'),ws(2,'DIM')]));dmDim.set('widestrings6/header',count(3));
       assert.throws(()=>WafflePCBPatch.plan(dmDim,[],{beforeDoc:dDoc,afterDoc:dDoc,removals:[u1]}),/WideStrings6 contains entries referenced outside Texts6/);
       const dmLinks=new Map(dm);dmLinks.set('padviacachelibrarylinkssection/data',Buffer.alloc(10,0));dmLinks.set('padviacachelibrarylinkssection/header',count(1));

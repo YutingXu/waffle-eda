@@ -1145,6 +1145,13 @@ globalThis.WaffleAltiumExport = (() => {
         if (midRow) stack.push(["MIDXSIZE", mil(midRow.w)], ["MIDYSIZE", mil(midRow.h)], ["MIDSHAPE", SHAPES[midRow.shape] || shape || "RECTANGLE"]);
         if (botRow) stack.push(["BOTXSIZE", mil(botRow.w)], ["BOTYSIZE", mil(botRow.h)], ["BOTSHAPE", SHAPES[botRow.shape] || shape || "RECTANGLE"]);
       }
+      // Where a component pad's land is off its hole, in the pad's own turned axes: mid layers 1 to 30 alike in a tmb stack.
+      if (!customPoly && owner != null) for (const [k, row] of Object.entries(o.padStack || {})) {
+        if (!Number.isFinite(row?.x) || !Number.isFinite(row.y)) continue;
+        const [dx, dy] = Atr.rotate([row.x - o.x, row.y - o.y], -(o.angle || 0)), first = k === "Mid" ? 1 : altiumCopperIndex(k);
+        if (first >= 0 && Math.hypot(dx, dy) > 1e-6) for (let n = first; n <= (k === "Mid" ? 30 : first); n++)
+          stack.push(["PADXOFFSET" + n, mil(dx)], ["PADYOFFSET" + n, mil(-dy)]);
+      }
       const customTag = customPoly ? "cp" + (++customPadSeq) : null;
       const anchorSize = customPoly ? AR.inscribedPadSize(customPoly, w, h, drill) : null;
       const padW = o.holeOnly ? 0 : (customPoly ? anchorSize : w);
@@ -1152,7 +1159,7 @@ globalThis.WaffleAltiumExport = (() => {
       push([["RECORD", "Pad"], ...ownerField(owner), ...netField(net), ["NAME", text(o.number ?? "")], ["LAYER", layer], ...XY("X", "Y", at),
         ["XSIZE", mil(padW)], ["YSIZE", mil(padH)], ...stack, ...maskFields(o),
         ["SHAPE", shape || "RECTANGLE"], ...(shape === "ROUNDEDRECTANGLE" && o.roundrectRadiusRatio != null ? [["CRPERCENTAGE", +((A().padCornerRatio(o) * 200).toFixed(6))]] : []),
-        ["HOLESIZE", mil(drill)], ...(o.slotLength > drill ? [["HOLETYPE", "Slot"], ["HOLELENGTH", mil(o.slotLength)], ["HOLEROTATION", observer?.precision?.angle(source, "slotAngle") ?? rot(o.slotAngle || 0)]] : []),
+        ["HOLESIZE", mil(drill)], ...(o.slotLength > drill ? [["HOLETYPE", 2], ["HOLEWIDTH", mil(o.slotLength)], ["HOLEROTATION", observer?.precision?.angle(source, "slotAngle") ?? rot(o.slotAngle || 0)]] : []),
         ["ROTATION", observer?.precision?.angle(source) ?? rot((o.angle || 0) + angle)], ["PLATED", TRUE(o.plated !== false)], ...testpointFields(o), ["DAISYCHAIN", "Load"],
         ...(customTag ? [["WAFFLE.CUSTOMPAD", customTag], ["WAFFLE.CUSTOMPADW", mil(w)], ["WAFFLE.CUSTOMPADH", mil(h)]] : [])]);
       counts.pads++;
@@ -1595,10 +1602,10 @@ globalThis.WaffleAltiumExport = (() => {
     if (highLayers.size) {
       // Altium's table of these layers, Mechanical 17 first, with the names the designer gave them.
       const named = k => doc.layerNames?.["Mechanical " + k] || doc.layerNames?.["MECHANICAL" + k];
-      for (let k = 17; k <= 32; k++) board.push(["LAYERV7_" + (k - 17) + "LAYERID", AR.v7LayerId(AR.pcbLayerToByte("Mechanical " + k))],
-        ["LAYERV7_" + (k - 17) + "NAME", text(named(k) || "Mechanical " + k)], ["LAYERV7_" + (k - 17) + "MECHENABLED", TRUE(highLayers.has("MECHANICAL" + k))]);
-      lines[boardLine] = record(board, report);
       const used = [...highLayers.keys()].map(AR.highMechanical).sort((a, b) => a - b);
+      for (const [n, k] of [...Array.from({length: 16}, (_, i) => i + 17), ...used.filter(k => k > 32)].entries()) board.push(["LAYERV7_" + n + "LAYERID", AR.v7LayerId(AR.pcbLayerToByte("Mechanical " + k))],
+        ["LAYERV7_" + n + "NAME", text(named(k) || "Mechanical " + k)], ["LAYERV7_" + n + "MECHENABLED", TRUE(highLayers.has("MECHANICAL" + k))]);
+      lines[boardLine] = record(board, report);
       report(used.map(k => "Mechanical " + k + (named(k) ? " \"" + named(k) + "\"" : "")).join(", ") +
         ": written on the same layers in Altium. A program that knows only 16 mechanical layers shows them on Mechanical 16.");
       for (const [name, keys] of highLayers) if (keys.size > 1) report([...keys].join(" and ") + " are one layer in Altium, " + name + ".");

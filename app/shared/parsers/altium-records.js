@@ -193,6 +193,33 @@ globalThis.WaffleAltiumRecords = (() => {
     for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i);
     return out.join(",");
   }
+  // WideStrings6: the exact text of each Texts6 row that names its number. A row is its number (its own place in the stream),
+  // its length in bytes with the closing zero, and the UTF-16 text; an empty text has the length 2 and no bytes.
+  // Where each text is, or null for another framing.
+  function wideStringRows(bytes) {
+    const rows = [];
+    if (!bytes?.length) return null;
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let pos = 0; pos < bytes.length;) {
+      if (pos + 8 > bytes.length || v.getUint32(pos, true) !== rows.length) return null;
+      const size = v.getUint32(pos + 4, true), length = size > 2 ? size : 0;
+      pos += 8;
+      if (size & 1 || pos + length > bytes.length) return null;
+      rows.push({pos, size, length});
+      pos += length;
+    }
+    return rows;
+  }
+  function wideStrings(bytes) {
+    const rows = wideStringRows(bytes), v = rows && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return rows && new Map(rows.map(({pos, length}, i) => {
+      const codes = Array.from({length: length / 2}, (_, k) => v.getUint16(pos + 2 * k, true)), end = codes.indexOf(0);
+      if (end >= 0) codes.length = end;
+      let text = "";
+      for (let k = 0; k < codes.length; k += 8192) text += String.fromCharCode(...codes.slice(k, k + 8192));
+      return [i, text];
+    }));
+  }
   function decodeWideText(raw) {
     if (!raw || !/^(?:\d{1,5},)*\d{1,5}$/.test(raw)) return null;
     const codes = raw.split(",").map(Number);
@@ -606,7 +633,7 @@ globalThis.WaffleAltiumRecords = (() => {
     const b = PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] || 2;
     return b === 9 ? 1 : b;
   };
-  // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}); `tmb` sets Top-Middle-Bottom mode.
+  // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}, and x and y for a land off its hole); `tmb` sets Top-Middle-Bottom mode.
   function padRecord(o, {top, mid = top, bottom = top, tmb = false}, layerByte, head = {}, u = ticks) {
     const drill = o.drill > 0 ? o.drill : 0, geom = new Uint8Array(120), dv = primitiveHeader(geom, layerByte, {...head, ...testHead(o)});
     dv.setInt32(13, u(o.x), true);
@@ -634,8 +661,13 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     setV7(dv, 114, layerByte);
     const slot = drill > 0 && Number.isFinite(o.slotLength) && o.slotLength > drill, rounded = [top, mid, bottom].some(r => isRoundRectShape(r.shape));
+    // Offsets are in the pad's own turned axes, for each of the 32 signal layers.
+    const offset = r => {
+      const [x, y] = Number.isFinite(r.x) && Number.isFinite(r.y) ? globalThis.Waffle.rotate([r.x - o.x, r.y - o.y], -(o.angle || 0)) : [0, 0];
+      return [u(x), u(-y)];
+    }, offsets = [offset(top), ...Array(30).fill(offset(mid)), offset(bottom)], shifted = offsets.some(q => q[0] || q[1]);
     let details = new Uint8Array(0);
-    if (slot || rounded) {
+    if (slot || rounded || shifted) {
       details = new Uint8Array(596);
       const ddv = new DataView(details.buffer);
       if (slot) {
@@ -649,6 +681,7 @@ globalThis.WaffleAltiumRecords = (() => {
           details[564 + k] = padCornerPercent(o, row);
         }
       };
+      offsets.forEach(([x, y], k) => { ddv.setInt32(275 + 4 * k, x, true); ddv.setInt32(403 + 4 * k, y, true); });
       corner(0, top);
       for (let k = 1; k <= 30; k++) corner(k, mid);
       corner(31, bottom);
@@ -786,12 +819,13 @@ globalThis.WaffleAltiumRecords = (() => {
     if (/^MECHANICAL([2-9]|1[0-6])$/.test(s)) return "Mechanical " + /\d+/.exec(s)[0];
     return n || "Unknown";
   }
-  // The number of a mechanical layer above 16, else 0. Waffle's own key is "Mechanical 20"; an Altium import keeps
+  // The number of a mechanical layer above 16, else 0. Altium sets no limit to them; its layer ID counts them in 16 bits,
+  // whose upper half names other layers (the coverlays). Waffle's own key is "Mechanical 20"; an Altium import keeps
   // MECHANICAL20. The one-byte layer ends at Mechanical 16, so Altium writes such an object there and names its
   // own layer beside it: LAYER_V7 in a text record, the V7 layer ID in a binary one.
   function highMechanical(l) {
-    const m = /^(?:Mechanical |MECHANICAL)(1[7-9]|2\d|3[0-2])$/.exec(l || "");
-    return m ? Number(m[1]) : 0;
+    const m = /^(?:Mechanical |MECHANICAL)([1-9]\d{1,4})$/.exec(l || ""), n = m ? Number(m[1]) : 0;
+    return n > 16 && n <= 32767 ? n : 0;
   }
   function pcbLayerToName(l) {
     if (LAYER_TO_NAME[l]) return LAYER_TO_NAME[l];
@@ -946,7 +980,7 @@ globalThis.WaffleAltiumRecords = (() => {
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field, pcbRecord, plainText, plainName, nameFirst, fullName,
     mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
-    cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
+    cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
     uniqueId, guid,

@@ -1152,7 +1152,11 @@ void main(){
         };
         if (i.fill) fill(l.tri, fillRing(i), false, 0, net, id);
         if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
-        for (const opening of PCB.traceOpenings(i, layer)) stroke(L(S, opening.layer).seg, opening.width, 0, 0);
+        for (const opening of PCB.traceOpenings(i, layer)) {
+          const film = L(S, opening.layer);
+          if (opening.fill) fill(film.tri, fillRing(opening), false, 0, 0, id);
+          if (opening.width > 0) stroke(film.seg, opening.width, 0, 0);
+        }
       }
     } else if (i.kind === "via" || i.kind === "pad") {
       if (fault("smallVias") && i.kind === "via" && (i.diameter || 0) < .7) return out;
