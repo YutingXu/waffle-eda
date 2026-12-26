@@ -521,7 +521,8 @@ globalThis.WaffleProjectWindowClient = (() => {
     await applyNative(record.current, identity.window);
     checkWriter(session);
     G.focus?.();
-    // What is in the way here is named in both windows: this one is in front now.
+    // What is in the way here is named in both windows: this one is in front now. (The Start page makes way.)
+    G.WaffleStartPage?.close?.();
     const modal = G.document.querySelector("dialog:modal"), title = modal && (modal.getAttribute("aria-label") || modal.querySelector("h1,h2")?.textContent.trim());
     const why = modal ? "Close " + (title ? "“" + title + "”" : "the open dialog") + " in the main window first." : editor.showing() && editor.refusal(action);
     if (why) { editor.info(why); throw Error(why); }
@@ -533,8 +534,9 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (editor.currentId() !== document) throw Error("The selected project tab is unavailable.");
         editor.select(selection);
       }
-      // (Its own dialogs and messages are here: what it returns can wait for them.)
-      editor.act(action);
+      // (Its own dialogs and messages are here: what it returns can wait for them. A panel already open comes to the
+      // front: its command, a switch, would close it.)
+      if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
       return true;
     });
   }
@@ -582,14 +584,17 @@ globalThis.WaffleProjectWindowClient = (() => {
     });
   }
 
+  // In the main window: the documents that other windows hold.
+  const detachedTabs = () => new Set(enabled() && identity?.writer === true && host().folderProject() === ownerSession ?
+    record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs) : []);
+
   function visibleTabs(tabs) {
     if (isMirror()) {
       // replaceProject renders the tab strip before its promise settles.
       const tab = applying ? host().currentId() : viewed?.tab;
       return tabs.filter(row => row.id === tab);
     }
-    if (!enabled() || identity?.writer !== true || host().folderProject() !== ownerSession) return tabs;
-    const detached = new Set(record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs));
+    const detached = detachedTabs();
     // (A command can show a detached window's document here: it has its tab while it is in front.)
     return tabs.filter(row => !detached.has(row.id) || row.id === host().currentId());
   }
@@ -656,6 +661,10 @@ globalThis.WaffleProjectWindowClient = (() => {
     });
   }
 
+  // A detached window closes once the main window has every edit made in it: one that is refused keeps it open.
+  G.WaffleLeaveProject?.register("window-edits", {order:"project", ask:t => t.sameProject || !pendingEdits.size ||
+    Promise.all(pendingEdits).then(() => true)});
+
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
@@ -686,7 +695,7 @@ globalThis.WaffleProjectWindowClient = (() => {
     G.WaffleLazy.need("WaffleWindowsUI").then(ui => ui.installTabs(), diagnostic);
   }
 
-  return Object.freeze({receive, serve, isMirror, visibleTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
+  return Object.freeze({receive, serve, isMirror, visibleTabs, detachedTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
     openAuxiliary, presenter:()=>auxiliarySnapshot && copy(auxiliarySnapshot), layouts, returnTabs, discardPending,
     status:() => ({...status, loading:[...status.loading], window:identity?.window ?? null, writerWindow:identity?.writer === true}),
     run:(command, args, context) => inWorkspace(() => layoutCommand(command, args, context.mode), context.isCurrent)});

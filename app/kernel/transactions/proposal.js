@@ -222,6 +222,7 @@ globalThis.WaffleProposal = (() => {
     return view;
   }
   const unannotated = ref => typeof ref !== "string" || !ref.trim() || ref.includes("?");
+  const designator = i => i?.kind !== "part" || unannotated(i.ref) ? null : i.ref.trim().toUpperCase();
   const gateCount = def => globalThis.Waffle?.unitCount?.(def) || (Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1);
   const gateOf = i => globalThis.Waffle?.unitOf?.(i) ?? (i.unit == null && i.part == null ? 1 : (i.unit ?? i.part)); // as Waffle.gate reads it
   const inRange = (u, n) => Number.isInteger(u) && u >= 1 && u <= n;
@@ -231,7 +232,7 @@ globalThis.WaffleProposal = (() => {
   // never compared. Gates of one multi-gate symbol share a designator when they are different
   // gates in its range and resolve to the same footprint (equal links when both are set).
   // Only parts the proposal adds, or whose designator, gate or kind it changes, are checked
-  // against the others, so a proposal is never refused for a duplicate it does not touch.
+  // against the others, and only for a duplicate that was not there before it.
   // f: {edits: Map(owner, [set op]), items: Map(document, [added item]), docs: [added document],
   //     lib: [added library entry], gone: Set("target\0id" removed)}
   // elsewhere: only a designator another document has is refused.
@@ -254,11 +255,11 @@ globalThis.WaffleProposal = (() => {
       const ops = isNew ? null : edits.get(i), iv = finalView(i, ops, PART_KEYS);
       if (iv?.kind !== "part") return;
       const defChanged = libTouched.has(iv.def);
-      const entry = {i: iv, d, sch, touched: isNew || moved || defChanged || !!ops?.some(op => PART_KEYS.has(op.path[0])),
+      const entry = {i: iv, was: isNew || moved ? null : i, d, sch, touched: isNew || moved || defChanged || !!ops?.some(op => PART_KEYS.has(op.path[0])),
         gate: isNew || moved || defChanged || !!ops?.some(op => GATE_KEYS.has(op.path[0])), key: null};
       if (entry.touched) parts.push(entry);
-      if (unannotated(iv.ref)) return;
-      entry.key = group + "\0" + iv.ref.trim().toUpperCase();
+      if (designator(iv) === null) return;
+      entry.key = group + "\0" + designator(iv);
       const same = byKey.get(entry.key);
       if (same) same.push(entry); else byKey.set(entry.key, [entry]);
     };
@@ -270,17 +271,19 @@ globalThis.WaffleProposal = (() => {
     };
     for (const d of p.documents) if (!gone.has("document\0" + d.id)) visit(d, false);
     for (const d of f.docs || []) visit(d, true);
-    const share = (a, b) => {
-      if (!a.sch || !b.sch || a.i.def !== b.i.def) return false;
-      const n = gateCount(defOf(a.i.def)), ua = gateOf(a.i), ub = gateOf(b.i);
-      return n > 1 && inRange(ua, n) && inRange(ub, n) && ua !== ub && (!a.i.link || !b.i.link || a.i.link === b.i.link);
+    const gates = (a, b, def) => {
+      if (a.def !== b.def) return false;
+      const n = gateCount(def(a.def)), ua = gateOf(a), ub = gateOf(b);
+      return n > 1 && inRange(ua, n) && inRange(ub, n) && ua !== ub && (!a.link || !b.link || a.link === b.link);
     };
+    const share = (a, b) => a.sch && b.sch && gates(a.i, b.i, defOf);
+    const before = (a, b) => designator(a.was) !== null && designator(a.was) === designator(b.was) && !(a.sch && b.sch && gates(a.was, b.was, id => live.get(id)));
     for (const a of parts) {
       if (a.sch && a.gate && !elsewhere) {
         const n = gateCount(defOf(a.i.def)), u = gateOf(a.i);
         if (!inRange(u, n)) fail((unannotated(a.i.ref) ? "A part" : a.i.ref.trim()) + " is gate " + u + ", but its symbol has " + n + " gate" + (n === 1 ? "" : "s") + ".");
       }
-      const clash = a.key && byKey.get(a.key).find(b => b !== a && !(elsewhere && b.d === a.d) && !share(a, b));
+      const clash = a.key && byKey.get(a.key).find(b => b !== a && !(elsewhere && b.d === a.d) && !share(a, b) && !before(a, b));
       if (clash) fail("Designator " + a.i.ref.trim() + " is already used on " + clash.d.name + ".");
     }
   }

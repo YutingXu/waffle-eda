@@ -125,10 +125,13 @@ globalThis.WaffleDocTabs = (() => {
   }
   // Where a keyboard close applies: the active pane while split, else the document strip.
   function activePane() { const g = split(); if (!g) return null; const k = (host.panes() || []).findIndex(p => p.active); return k < 0 ? 0 : k; }
+  // The documents that detached windows hold: a tab of one here is there while the main window shows it.
+  const detached = () => globalThis.WaffleProjectWindowClient?.detachedTabs() ?? new Set();
   // Documents that stay open somewhere after these leave strip `pane`.
   function stillOpen(ids, pane) {
-    const g = split(); if (!g || pane == null) return new Set();
-    const other = new Set(g[1 - pane] || []), shown = host.panes()[1 - pane]?.docId; if (shown) other.add(shown);
+    const other = detached(), g = pane == null ? null : split(), shown = g && host.panes()[1 - pane]?.docId;
+    for (const id of g?.[1 - pane] || []) other.add(id);
+    if (shown) other.add(shown);
     return new Set(ids.filter(id => other.has(id)));
   }
 
@@ -234,12 +237,23 @@ globalThis.WaffleDocTabs = (() => {
     L.need("WaffleStartPage").then(S => { if (!active()) return; const d = S.open(); if (d?.addEventListener) d.addEventListener("close", back, {once: true}); else back(); }, back);
   }
   function closeIn(pane, ids) {
-    const session = host.folderProject?.();
-    if (session) session.setView({openTabs:(session.localState.openTabs || []).filter(id => !ids.includes(id))});
+    const session = host.folderProject?.(), held = detached();
+    if (session) session.setView({openTabs:(session.localState.openTabs || []).filter(id => held.has(id) || !ids.includes(id))});
     if (pane == null) { hideMain(ids); return; }
     const T = ST(), shown = host.panes()[pane]?.docId;
     // The shown tab last, so the pane moves to a remaining tab once.
     for (const id of [...ids.filter(x => x !== shown), ...ids.filter(x => x === shown)]) T.closeTab(pane, id);
+  }
+  // A detached window closes with its tab, which goes back to the main window: the document has nothing to ask. What is
+  // typed is kept, and an editor open there asks, as when the window is closed.
+  async function closeWindow(windows, tab) {
+    if (await host.commitFields() === false) return false;
+    const leave = globalThis.WaffleLeaveProject.begin(host, {reason: "close", settled: true});
+    try {
+      if (!await leave.ready()) return false;
+      await windows.returnTabs({tab});
+      return true;
+    } finally { leave.cancel(); }
   }
   let busy = false;
   async function run(h, cmd, o = {}) {
@@ -249,11 +263,10 @@ globalThis.WaffleDocTabs = (() => {
     const id = o.id || host.currentId(), list = strip(pane);
     const kindOf = x => host.docById(x)?.kind || "", ids = pick(cmd, id, list, kindOf, x => !modified(x));
     if (!ids.length) { if (cmd === "saved") host.info(t("tabs.none_saved")); return true; }
-    // A detached window closes with its tab, which goes back to the main window: nothing is left there, so nothing asks.
-    const windows = globalThis.WaffleProjectWindowClient;
-    if (windows?.isMirror?.()) { await windows.returnTabs({tab: ids[0]}); return true; }
     busy = true;
     try {
+      const windows = globalThis.WaffleProjectWindowClient;
+      if (windows?.isMirror?.()) return await closeWindow(windows, ids[0]);
       const open = stillOpen(ids, pane), ask = ids.filter(x => !open.has(x) && modified(x));
       if (ask.length) {
         const session = WaffleProjectSession.capture(host);

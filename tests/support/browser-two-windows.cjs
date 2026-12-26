@@ -6,6 +6,7 @@
 //   t.main                         the main window's page
 //   const w = await t.detach(id)   moves that document's tab to a new window: {page, tab, errors}
 //   t.log                          what crossed: {from, operation, kind, action, focused: the window it brought forward}
+//   await t.ran(action)            what the main window answered to that command of a detached window
 //   await t.said(page)             the messages a window showed since the last call
 //   t.windows()                    the detached windows open now      ·      await t.stop()
 const crypto = require("node:crypto"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
@@ -49,8 +50,9 @@ async function twoWindows(browser, {example, prepare, viewport = {width: 1400, h
   }
   async function perform(id, request) {
     const w = windows.get(id), {operation, value} = request;
-    log.push({from: id === main ? "main" : "detached", operation, kind: value?.kind ?? value?.type, action: value?.data?.action,
-      ...(operation === "apply-layout" && {focused: request.focused === main ? "main" : "detached"})});
+    const row = {from: id === main ? "main" : "detached", operation, kind: value?.kind ?? value?.type, action: value?.data?.action,
+      ...(operation === "apply-layout" && {focused: request.focused === main ? "main" : "detached"})};
+    log.push(row);
     if (operation === "describe") {
       project ??= request.project;
       return {project, window: id, writer: id === main, ...(id === main ? {frames: []} : {tab: w.tab})};
@@ -73,7 +75,7 @@ async function twoWindows(browser, {example, prepare, viewport = {width: 1400, h
       return true;
     }
     if (operation !== "snapshot" && operation !== "command") throw Error("Unexpected workspace operation " + operation);
-    try { return await windows.get(main).page.evaluate(packet => WaffleProjectWindowClient.serve(packet), {operation, from: id, value: value ?? null}); }
+    try { return row.answer = await windows.get(main).page.evaluate(packet => WaffleProjectWindowClient.serve(packet), {operation, from: id, value: value ?? null}); }
     catch (error) { throw Error(String(error.message).replace(/^page\.evaluate: (?:Error: )?/, "").split("\n")[0]); }
   }
 
@@ -99,7 +101,13 @@ async function twoWindows(browser, {example, prepare, viewport = {width: 1400, h
   }
   // (The status line is emptied, so that the same words are heard again.)
   const said = page => page.evaluate(async () => { WaffleNavHost.info(""); await null; return window.__said.splice(0).filter(Boolean); });
-  return {main: session.page, mainErrors: session.errors, detach, said, log, dir,
+  async function ran(action) {
+    for (const until = Date.now() + 15000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 20))) {
+      const row = log.find(row => row.action === action);
+      if (row && "answer" in row) return row.answer;
+    }
+  }
+  return {main: session.page, mainErrors: session.errors, detach, said, ran, log, dir,
     windows: () => [...windows.values()].filter(w => w.id !== main),
     async stop() { await context.close(); server.close(); fs.rmSync(temporary, {recursive: true, force: true}); }};
 }

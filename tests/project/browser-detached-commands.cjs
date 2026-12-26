@@ -3,22 +3,25 @@
 // two boards:
 //   1. every command about the whole project (keymap.js PROJECT_COMMANDS) goes to the main window, which comes to the
 //      front with the document and the selection it was started on, after the edits made before it;
-//   2. what stands in the main window's way there is named in both windows;
+//   2. what stands in the main window's way there is named in both windows, a panel already open there stays, and closing
+//      the document there leaves it as it is in its own window;
 //   3. every change that belongs to the window's document is taken, and both windows show it; any other is refused;
 //   4. nothing placed there takes a designator that another sheet has;
-//   5. the window keeps its project, and Close document gives its tab back.
+//   5. the window keeps its project; Close document and the host's close review keep what was typed and ask about an
+//      open editor, and Close document gives the tab back.
 // Run: node tests/project/browser-detached-commands.cjs (NODE_PATH for Playwright Core).
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), path = require("node:path");
 const {twoWindows} = require("../support/browser-two-windows.cjs");
 
 // what: names the wait when it fails, with what the window said.
 const later = (page, test, arg, what = String(test)) => page.waitForFunction(test, arg, {timeout: 15000})
   .catch(async error => { throw Error(what + "\nsaid: " + JSON.stringify(await page.evaluate(() => window.__said)), {cause: error}); });
-// The two windows hold the same document, library and project records.
+// The two windows hold the same document, library and project records, and know the same designators on every document.
 async function agree(t, w, what) {
   const show = p => p.evaluate(id => {
     const h = WaffleNavHost, {documents, ...rest} = h.project(), sorted = (_, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v;
-    return JSON.stringify({...rest, units: h.units(), document: documents.find(d => d.id === id)}, sorted);
+    const refs = Waffle.everyDocument(h.project()).flatMap(d => d.items.filter(i => i.kind === "part").map(i => d.id + " " + i.ref)).sort();
+    return JSON.stringify({...rest, refs, units: h.units(), document: documents.find(d => d.id === id)}, sorted);
   }, w.tab);
   const until = Date.now() + 15000;
   let main, own;
@@ -102,6 +105,28 @@ async function blocked(t, w) {
   assert.ok((await t.said(t.main)).includes(reason), "the main window says it too");
   assert.equal(await t.main.evaluate(() => document.querySelectorAll("dialog[open]").length), 1, "nothing opens behind the dialog");
   await clear(t.main);
+  // The Start page is not in the way, and a panel that is open stays when it is asked for again.
+  await t.main.evaluate(() => WafflePrefs.openStartPage());
+  const panels = await w.page.evaluate(() => [...document.querySelectorAll(".menu-items [data-checkable]")].map(b => b.dataset.action).filter(a => WaffleKeymap.wholeProject(a, "main")));
+  assert.ok(panels.length);
+  for (const action of panels) for (const time of ["first", "second"]) {
+    t.log.length = 0;
+    await w.page.evaluate(action => WaffleNavHost.act(action), action);
+    assert.ok(await t.ran(action), action + " runs in the main window, the " + time + " time");
+    await later(t.main, action => !WaffleStartPage.isOpen() && document.querySelector('[data-action="' + action + '"][data-checkable]').dataset.checked === "true", action, action + " shows its panel, the " + time + " time");
+  }
+  await t.main.evaluate(panels => { for (const action of panels) WaffleNavHost.act(action); }, panels);
+}
+// 2: a command brought the document to the main window, where it has a tab for as long as it is in front.
+async function closedThere(t, w, own) {
+  await w.page.evaluate(() => { const h = WaffleNavHost, label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -25.4, text: "UNSAVED"}; h.edit(() => h.doc().items.push(label), "Add label", [label]); h.act("sheet-overview"); });
+  await later(t.main, id => WaffleNavHost.currentId() === id && WaffleDocTabs.modified(id) && WaffleNavHost.doc().items.some(i => i.text === "UNSAVED"), w.tab, "the main window shows the changed document");
+  await t.main.evaluate(() => { WaffleNavHost.act("close-document"); });
+  await later(t.main, id => WaffleNavHost.currentId() !== id && !document.querySelector('#document-tabs [data-tab="' + id + '"]:not([hidden])'), w.tab, "the main window shows another document, without that tab and without a question");
+  assert.ok(t.windows().includes(w));
+  await agree(t, w, "after its tab closed in the main window");
+  assert.ok(await w.page.evaluate(() => WaffleNavHost.doc().items.some(i => i.text === "UNSAVED")), "its window keeps the changes");
+  await t.main.evaluate(id => WaffleNavHost.selectDocument(id), own);
 }
 
 // 3: the project's records of the work on a document are the window's to change, on a sheet and on a board. The project's
@@ -171,12 +196,29 @@ async function placing(t, w) {
   }, null, "a sheet symbol with a new sheet");
   assert.equal(await t.main.evaluate(() => WaffleNavHost.project().documents.length), sheets + 1);
   assert.ok(await t.main.evaluate(id => { const p = WaffleNavHost.project(), d = p.documents.find(d => d.id === id); return d.items.filter(i => i.kind === "sheetsymbol").every(i => p.documents.some(d => d.id === i.sheet)); }, w.tab), "its sheet is in the project");
+  // What the sheet reads of its child is what the main window reads: the sheet's name and ports.
+  await t.main.evaluate(id => { const h = WaffleNavHost, p = h.project(), symbol = p.documents.find(d => d.id === id).items.find(i => i.kind === "sheetsymbol"), doc = p.documents.find(d => d.id === symbol.sheet), port = WaffleSchObjects.make("port", [0, 0], {text: "SENSE", io: "input"}); h.edit(() => doc.items.push(port), "Add port", [{doc, items: [port]}]); }, w.tab);
+  await later(w.page, () => { const h = WaffleNavHost, child = Waffle.childSheet(h.project(), h.doc(), h.doc().items.find(i => i.kind === "sheetsymbol")); return child?.name && WaffleSchObjects.portsOf(child).some(p => p.name === "SENSE" && p.io === "input"); }, null, "the child sheet's name and ports");
   // An edit that takes a designator of another sheet is refused as a whole.
   const taken = await t.main.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "part").ref), parts = await w.page.evaluate(() => WaffleNavHost.doc().items.length);
   await w.page.evaluate(ref => { const h = WaffleNavHost, part = {...Waffle.clone(h.doc().items.find(i => i.kind === "part")), id: Waffle.id(), ref}; h.edit(() => h.doc().items.push(part), "Place", [part]); }, taken);
   await later(w.page, taken => window.__said.some(text => text.includes(taken)), taken);
   assert.equal(await w.page.evaluate(() => WaffleNavHost.doc().items.length), parts, "the refused part is taken back");
   assert.deepEqual(await repeated(t.main), []);
+  // Two sheets can hold one designator already, as an import leaves them: such a part still takes every other change.
+  const twin = await t.main.evaluate(id => { const h = WaffleNavHost, d = h.project().documents.find(d => d.id === id), part = {...Waffle.clone(h.doc().items.find(i => i.kind === "part")), id: Waffle.id()}; delete part.link; h.edit(() => d.items.push(part), "Import", [{doc: d, items: [part]}]); return part.id; }, w.tab);
+  await later(w.page, id => WaffleNavHost.doc().items.some(i => i.id === id), twin);
+  // (Two at once: the second is sent for the design the first one leaves. Then one by itself.)
+  for (const first of [true, false]) {
+    const def = await w.page.evaluate(([id, first]) => {
+      const h = WaffleNavHost, part = h.doc().items.find(i => i.id === id), def = h.project().library.find(d => d.id !== part.def).id;
+      if (first) h.edit(() => { h.doc().items.find(i => i.id === id).value = "twin"; }, "Edit value", [part]);
+      h.edit(() => { h.doc().items.find(i => i.id === id).def = def; }, "Replace", [part]);
+      return def;
+    }, [twin, first]);
+    await later(t.main, ([id, twin, def]) => WaffleNavHost.project().documents.find(d => d.id === id).items.find(i => i.id === twin).def === def, [w.tab, twin, def], "a part whose designator another sheet has takes a new definition");
+    await agree(t, w, "after a part whose designator another sheet has changed");
+  }
 }
 
 // 5: nothing replaces the project of a detached window; closing its document gives the tab back.
@@ -188,10 +230,46 @@ async function keeps(t, w) {
     assert.deepEqual(await w.page.evaluate(() => [WaffleProjectWindowClient.isMirror(), WaffleNavHost.project().id !== "another", WaffleNavHost.currentId()]), [true, true, w.tab], "the window keeps its project: " + what);
     assert.ok((await t.said(w.page)).includes("Open, create and close projects in the main window."), what + " says where");
   }
+}
+
+// An editor open in a detached board, with changes, when the host closes the window (native/bridge.js) or the person does.
+async function reviewed(t, w) {
+  await w.page.evaluate(() => { window.__host = WaffleHost; window.webkit = {messageHandlers: {atriumHost: {postMessage() {}}}}; });
+  await w.page.addScriptTag({path: path.resolve(__dirname, "../../native/bridge.js")});
+  // (An edit takes its time on the way: a window that closed before its answer would lose it.)
+  await w.page.evaluate(() => {
+    const send = window.__host.workspaceWindow;
+    window.WaffleHost = window.__host;
+    WaffleHost.workspaceWindow = async request => { if (request.value?.kind === "edit") await new Promise(resolve => setTimeout(resolve, 500)); return send(request); };
+  });
+  const rules = () => t.main.evaluate(() => JSON.stringify(WaffleNavHost.project().rules));
+  const close = async (how, name) => {
+    if (!await w.page.evaluate(() => WaffleLeaveProject.unsaved(WaffleNavHost, {reason: "close", settled: true}))) {
+      await w.page.evaluate(() => WaffleNavHost.act("rules"));
+      await w.page.locator(".rules-editor input[type=checkbox]:not([disabled])").first().click();
+    }
+    await w.page.evaluate(how);
+    const prompt = w.page.locator("dialog.doc-tabs-dialog[open]");
+    assert.match(await prompt.innerText(), /Save changes to “Rules and constraints” before closing/);
+    await prompt.getByRole("button", {name, exact: true}).click();
+    await prompt.waitFor({state: "detached"});
+    return w.page.evaluate(() => window.__closing);
+  };
+  const review = () => { window.__closing = __waffleReviewClose("", false); }, command = () => { window.__closing = WaffleDocTabs.run(WaffleNavHost, "close", {}); };
+  const held = await rules();
+  for (const how of [review, command]) assert.equal(await close(how, "Cancel"), false, "Cancel keeps the window");
+  assert.equal(await close(review, "Save"), true, "Save lets it close");
+  assert.notEqual(await rules(), held, "the main window has the saved rules before the window closes");
+}
+// Close document: the value typed and not entered yet goes with it, and the tab goes back.
+async function closes(t, w) {
+  const part = await w.page.evaluate(() => { const h = WaffleNavHost, part = h.doc().items.find(i => i.kind === "part"); h.select([part.id], part.id); h.act("tool-properties"); return part.id; });
+  await w.page.locator("#inspector").getByLabel(/^(Comment|Value)/).first().fill("99k");
   const closed = w.page.waitForEvent("close");
   await w.page.evaluate(() => { WaffleNavHost.act("close-document"); });
   await closed;
   assert.ok(!t.windows().includes(w), "the window is gone");
+  assert.equal(await t.main.evaluate(([id, part]) => WaffleNavHost.project().documents.find(d => d.id === id).items.find(i => i.id === part).value, [w.tab, part]), "99k", "the main window has the value typed before the window closed");
   await t.main.evaluate(id => WaffleNavHost.selectDocument(id), w.tab);
   assert.equal(await t.main.evaluate(() => WaffleNavHost.currentId()), w.tab, "the main window has the document again");
 }
@@ -203,11 +281,12 @@ module.exports = async function detachedCommands(browser) {
     await handedOver(t, sheet);
     await handedOver(t, board);
     await blocked(t, sheet);
+    await closedThere(t, sheet, ids.sheet);
     await records(t, sheet, 4);
     await records(t, board, 4);
     await placing(t, sheet);
-    await keeps(t, sheet);
-    await keeps(t, board);
+    await reviewed(t, board);
+    for (const w of [sheet, board]) { await keeps(t, w); await closes(t, w); }
     assert.deepEqual([...t.mainErrors, ...sheet.errors, ...board.errors], []);
   } finally { await t.stop(); }
   console.log("detached window commands passed");

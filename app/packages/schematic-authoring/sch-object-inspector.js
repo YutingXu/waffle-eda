@@ -244,7 +244,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         len("Width", "w"); len("Height", "h");
         const rep = repeatOf(item);
         if (rep) s.append(el("p", "Repeats " + (Math.abs(rep.to - rep.from) + 1) + " channels: " + rep.name + rep.from + " … " + rep.name + rep.to + ".", "side-note"));
-        const child = sheets.find(d => d.id === item.sheet);
+        const child = A.childSheet(project, c.doc(), item);
         const actions = el("div", null, "inspect-actions");
         if (child) actions.append(button("Open " + child.name, () => descend(item, null, c)), button("Sync entries", () => command("sch-sync-entries", {...c, selected:() => item})));
         else actions.append(button("Create child sheet", () => {

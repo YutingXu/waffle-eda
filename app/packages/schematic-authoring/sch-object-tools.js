@@ -237,7 +237,7 @@ globalThis.WaffleSchObjectTools = (() => {
       }
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;
       case "sheetsymbol": {
-        const project = ctx.project(), child = o.created || A.everyDocument(project).find(d => d.kind === "schematic" && d.id === o.sheet && d !== doc);
+        const project = ctx.project(), child = o.created || A.childSheet(project, doc, o);
         if (!child) {ctx.info("Target sheet is no longer a valid child schematic."); ctx.setTool("select"); break;}
         const item = make("sheetsymbol", p, {name:o.name, sheet:child.id});
         item.entries = layoutEntries(portsOf(child)); fitSymbol(item, {snug:true});

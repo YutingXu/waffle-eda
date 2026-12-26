@@ -61,7 +61,7 @@ globalThis.WaffleSchObjectForms = (() => {
     ], {note:"Use Repeat(CH,1,4) as the designator for a multi-channel symbol. Entries are created from the child sheet's ports."});
     if (!r) return;
     // A new sheet joins the project in the edit that places its symbol.
-    const sheet = others.find(d => d.id === r.sheet), created = sheet ? null : A.projectSheet(project, r.newName || "Sheet", doc), child = sheet || created;
+    const sheet = A.childSheet(project, doc, r), created = sheet ? null : A.projectSheet(project, r.newName || "Sheet", doc), child = sheet || created;
     begin("sheetsymbol", {name:r.name || "U_" + child.name, sheet:child.id, created}, "Click to place the sheet symbol for " + child.name + ".");
   }
   function borderTarget(doc, kind, edgeAt, ctx, p) {

@@ -727,7 +727,7 @@ globalThis.Waffle = (() => {
     return {board, sheets, hasPart:expects, hasDocument, concerns};
   }
   function childSheet(project, doc, symbol) {
-    return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
+    return everyDocument(project).find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
   function project(name, library = []) {
     return {format:"atrium",version:1,formatVersion:"1.5",name,library:clone(library),documents:[sheet("schematic","Schematic"),sheet("pcb","Board layout")],id:id()};

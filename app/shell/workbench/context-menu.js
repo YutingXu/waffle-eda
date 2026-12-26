@@ -767,7 +767,7 @@ globalThis.WaffleContextMenu = (() => {
     try {
       const t = globalThis.WaffleLeaveProject.begin(host, {
         ...(session ? {session} : {}),
-        reason: "close",
+        reason: "close-project",
         async prompt({name}) {
           const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
           if (!t.current()) return false;
