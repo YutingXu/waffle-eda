@@ -474,8 +474,8 @@ void main(){
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
-  const nativeBodyKey = asset => asset?.model && !asset.zlib && !asset.stepText
-    ? [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/") : null;
+  const bodyKey = asset => asset.zlib || asset.stepText || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
+  const BODY_LIMIT = 128 * 1048576;
   function excludedParts(project, doc) {
     const excluded = new Set(), include = globalThis.WaffleVariants?.includer(project);
     if (include) for (const i of doc.items || []) if (i.kind === "part" && !include(i)) excluded.add(i);
@@ -520,8 +520,14 @@ void main(){
   function cachedMesh(project, doc, revision, versions, folder, geometry, build = buildMesh) {
     const c = cache.get(doc);
     if (!c || c.invalid || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
-    if (c.readyModels || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
+    if (c.modelsReady || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
+    // No part names the definition that the active variant fits in its place.
+    if (old?.library !== versions?.library) {
+      const alternates = globalThis.WaffleVariants?.alternates(project, doc);
+      const changed = alternates?.size && globalThis.WaffleUndoStore?.libraryChanges(old?.library, versions?.library);
+      if (changed === null || changed && [...changed].some(id => alternates.has(id))) return null;
+    }
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
     if (c.variants !== globalThis.WaffleVariants || old?.assembly !== versions?.assembly || variantSig !== c.variantSig) {
       const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
@@ -563,17 +569,21 @@ void main(){
     const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i), resolveModel,
       deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
-    const ready = same ? old.readyModels : null;
-    const getModel = text => ready?.get(text) || globalThis.WaffleSTEPImport?.cached(text);
+    // What this board uses stays with it, whatever the importer's shared cache drops.
+    const textModels = new Map(), getModel = text => {
+      const r = same && old.textModels.get(text) || globalThis.WaffleSTEPImport?.cached(text);
+      if (r) textModels.set(text, r);
+      return r;
+    };
     const pendingModels = [...new Set(model.parts.filter(p => p.source === "model" && !p.model.asset && !getModel(p.model.text)).map(p => p.model.text))];
     // A library publication or an edit can rebuild placements without changing the STEP bytes.
     // Keep only still-referenced verified meshes in this board and folder's existing cache.
-    const pendingBodies = new Map(), nativeBodies = new Map();
+    const pendingBodies = new Map(), nativeBodies = new Map(), leftOut = new Map(), bodyWarnings = [];
     let bodyBytes = 0;
     for (const p of model.parts) {
       const a = p.model?.asset;
       if (!a) continue;
-      const key = nativeBodyKey(a), retained = same && old.nativeBodies.get(key);
+      const key = bodyKey(a), retained = same && old.nativeBodies.get(key);
       if (retained) {
         if (!nativeBodies.has(key)) { nativeBodies.set(key, retained); bodyBytes += retained.bytes; }
         continue;
@@ -581,10 +591,16 @@ void main(){
       if (!pendingBodies.has(a)) pendingBodies.set(a, []);
       pendingBodies.get(a).push(p);
     }
+    // A body that did not fit is not read again until there is room for it.
+    for (const a of pendingBodies.keys()) {
+      const key = bodyKey(a), left = same && old.leftOut.get(key);
+      if (!left || bodyBytes + left.bytes <= BODY_LIMIT) continue;
+      pendingBodies.delete(a); leftOut.set(key, left); bodyWarnings.push(left.warning); model.notes.push(left.warning);
+    }
     const sceneModel = update ? {...model, board: update.board ? model.board : {bodies: []},
       parts: model.parts.filter(part => update.parts.has(part.id))} : model;
     const meshed = S.mesh(sceneModel, {tolerance: 0.02, modelMesh: assetOrText => typeof assetOrText === "string" ?
-      getModel(assetOrText) : nativeBodies.get(nativeBodyKey(assetOrText))?.mesh});
+      getModel(assetOrText) : nativeBodies.get(bodyKey(assetOrText))?.mesh});
     if (update) {
       // Regenerate only changed body meshes. Retain array identity for unchanged
       // components and preserve model order so picks and GPU reuse agree.
@@ -604,8 +620,8 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, bodyBytes, bodyRevision: 0, bodyWarnings: [], external, loadingModels: false,
-      readyModels: null, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
       c.layers = old.layers;
@@ -638,16 +654,17 @@ void main(){
         const parts = c.pendingBodies.get(asset);
         c.pendingBodies.delete(asset);
         const bytes = r.parts.reduce((n, g) => n + g.positions.byteLength + g.normals.byteLength + g.indices.byteLength, 0);
-        const key = nativeBodyKey(asset);
-        if (!r.parts.length || c.bodyBytes + bytes > 128 * 1048576) {
+        const key = bodyKey(asset);
+        if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
           const warning = "STEP body " + (asset.file || asset.id) + " was omitted. " + (r.error || (bytes ? "The view exceeds its 128 MB component mesh limit." : "No readable faces."));
           c.model.notes.push(warning);
-          if (key) c.bodyWarnings.push(warning);
+          c.bodyWarnings.push(warning);
+          if (bytes) c.leftOut.set(key, {bytes, warning});
         } else {
           const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
           for (const p of more.parts) c.meshed.parts.push(p);
           c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles; c.bodyBytes += bytes;
-          if (key) c.nativeBodies.set(key, {mesh: r, bytes});
+          c.nativeBodies.set(key, {mesh: r, bytes});
         }
         c.bodyRevision++;
         update?.();
@@ -857,6 +874,8 @@ void main(){
     const session = ctx.folder?.();
     if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({cameras3d: {...session.localState?.cameras3d, [d.id]: cam}})).catch(() => {});
   }
+  // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
+  const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
   const refreshQueue = new Set();
   let refreshTimer = 0;
@@ -874,8 +893,6 @@ void main(){
     if (document.querySelector('link[href$="packages/view3d/view3d.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/view3d/view3d.css"; document.head.append(l);
   }
-  // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
-  const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
   function button(text, title, fn, cls = "v3d-btn") {
     const b = el("button", cls, text); b.type = "button"; if (title) { b.title = title; b.setAttribute("aria-label", title); }
@@ -1339,12 +1356,11 @@ void main(){
         .then(rs => {
           c.loadingModels = false;
           if (cache.get(d) !== c) return;
-          const ready = new Map();
-          rs.forEach((r, n) => { if (r.parts?.length) ready.set(pending[n], r); });
+          rs.forEach((r, n) => c.textModels.set(pending[n], r));
+          c.modelsReady = rs.some(r => r.parts?.length);
           c.pendingModels = pending.slice(rs.length);
           const bad = rs.filter(r => r.error);
-          if (ready.size) c.readyModels = ready;
-          if (ready.size || c.pendingModels.length) {
+          if (c.modelsReady || c.pendingModels.length) {
             for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
           } else if (openingSpan && opt.components && current()) finishFallbackOpening();
           if (bad.length && current()) ctx.info?.(bad.length + " STEP model" + (bad.length === 1 ? "" : "s") + " could not be read and show as boxes: " + bad[0].error);
@@ -1572,6 +1588,7 @@ void main(){
       if (openingSpan && complete) { readyOpening(); endOpening(outcome); }
     }
     function paintFrame() {
+      if (contextLost) return;
       const t = now(), dpr = pixelRatio(), cssSize = size(), [cw, ch] = cssSize;
       const w = Math.max(1, Math.round(cw * dpr)), h = Math.max(1, Math.round(ch * dpr));
       globalThis.WaffleCanvas.resizeBacking(canvas, w, h);
@@ -1672,6 +1689,11 @@ void main(){
       snapCache = {scene, doc: d, revision: rev, sig, targets};
       return targets;
     }
+    // Whether the board stands between the eye and a point: the far side of a thin one is hardly deeper than the near side.
+    function behindBoard(eye, p, c) {
+      const to = sub(p, eye), d = len(to), solid = x => (x.kind === "board" || x.kind === "stiffener") && visibleInst(x);
+      return !!pick(scene, eye, to.map(v => v / d), {visible: solid, surfaces: true, within: d - 0.05, clip: c && {n: c.slice(0, 3), d: c[3]}}).inst;
+    }
     function snapAt(x, y, opts = {}) {
       const h = pickAt(x, y, true), ML = globalThis.WaffleView3DMeasureLayers;
       if (!ML || !scene) return {snapped: false, point: h.point, kind: h.point ? "surface" : "none", label: "", target: null};
@@ -1690,11 +1712,6 @@ void main(){
     }
     function updateHover() {
       hoverPending = false;
-    // Whether the board stands between the eye and a point: the far side of a thin one is hardly deeper than the near side.
-    function behindBoard(eye, p, c) {
-      const to = sub(p, eye), d = len(to), solid = x => (x.kind === "board" || x.kind === "stiffener") && visibleInst(x);
-      return !!pick(scene, eye, to.map(v => v / d), {visible: solid, surfaces: true, within: d - 0.05, clip: c && {n: c.slice(0, 3), d: c[3]}}).inst;
-    }
       if (!scene) return;
       if (measure) {
         measure.hover = pointer && !drag ? snapAt(pointer[0], pointer[1], {freePick: measureAlt}) : null;
