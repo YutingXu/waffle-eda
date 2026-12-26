@@ -13,7 +13,7 @@ const DEF = {id: "r", name: "R", category: "R", prefix: "R", value: "1k", symbol
 const NO_ENTRY = ["rotate"];
 
 (async () => {
-  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"});
+  const browser = await require("../support/playwright.cjs").chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"}), errors = [];
     page.on("pageerror", e => errors.push(e.message));
