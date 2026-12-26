@@ -287,10 +287,9 @@ globalThis.WaffleDrawingUI = (() => {
     H.addLiveTool?.(live);
     setTool(t[0], t[1]);
   }
-  function pointerSheet(e, d) {
-    const c = H.canvas(), v = H.view(), r = c.getBoundingClientRect(), w = v.screenToWorld([e.clientX - r.left, e.clientY - r.top]);
-    const at = locate(d.drawing, w);
-    return at ? {...at, tol: Math.max(.8, 6 / (v.scale() || 1))} : null;
+  function sheetAt(p, d) {
+    const at = locate(d.drawing, p);
+    return at && {...at, tol: Math.max(.8, 6 / (H.view().scale() || 1))};
   }
   function toolClick(at, e) {
     const ctx = ctxNow(), T = state.tool, P = state.pending;
@@ -455,30 +454,25 @@ globalThis.WaffleDrawingUI = (() => {
     const box=origin&&objectBox(ctx,item.kind,item.id)?.map((n,i)=>n+origin[i%2]);
     return {tool,item,box,label:"Drawing "+item.kind,pick(){state.sel={id:item.id,kind:item.kind};refreshInspector();}};
   }
-  function onDown(e) {
-    if (!H || e.button !== 0 || e.target !== H.canvas?.() || H.panHeld?.()) return;
+  function press(p, e) {
     const d = liveDoc();
-    if (!d) return;
-    const at = pointerSheet(e, d);
-    if (state.tool) { e.preventDefault(); e.stopPropagation(); if (at) toolClick(at, e); H.redraw(); return; }
-    if (!at) { if (state.sel) { state.sel = null; refreshInspector(); } return; }
-    const ctx = ctxNow(), hit = hitTest(ctx, at.sheet, at.p, at.tol);
-    if (!hit) { if (state.sel) { state.sel = null; refreshInspector(); } return; }
-    e.preventDefault(); e.stopPropagation();
+    if (!d) return false;
+    const at = sheetAt(p, d);
+    if (state.tool) { if (at) toolClick(at, e); H.redraw(); return true; }
+    const ctx = ctxNow(), hit = at && hitTest(ctx, at.sheet, at.p, at.tol);
+    if (!hit) { if (state.sel) { state.sel = null; refreshInspector(); } return false; }
     const selected = state.sel?.kind === hit.kind && state.sel.id === hit.id;
     state.sel = {kind: hit.kind, id: hit.id};
     const D = ctx.drawing, obj = listOf(D, hit.kind).find(v => v.id === hit.id);
-    state.drag = {hit, pointerId:e.pointerId, start: at.p, sheet: at.sheet.id, orig:obj, box: hit.handle ? V().box(obj, ctx) : null};
-    H.addLiveTool?.(held);
-    try { H.canvas().setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    state.drag = {hit, start: at.p, sheet: at.sheet.id, orig:obj, box: hit.handle ? V().box(obj, ctx) : null};
     if (!selected) refreshInspector();
+    return true;
   }
-  function dragTo(at, e, d) {
-    const g = state.drag;
-    if (!at || at.sheet.id !== g.sheet) return;
+  function dragTo(p, e) {
+    const g = state.drag, d = liveDoc(), at = sheetAt(p, d);
+    if (at?.sheet.id !== g.sheet) return;
     const dx = at.p[0] - g.start[0], dy = at.p[1] - g.start[1];
     if (!g.preview) {
-      if(Math.hypot(dx,dy)<at.tol*.5)return;
       // Drawing views read this transient document. Only release changes the authored geometry.
       const list=drawingLists[g.hit.kind];
       g.preview={...g.orig};
@@ -509,7 +503,6 @@ globalThis.WaffleDrawingUI = (() => {
       else if (m.type === "ordinate") m.offset = r4(g.orig.offset - (m.axis === "y" ? dx : dy));
       else m.offset = r4(g.orig.offset + (m.axis === "aligned" ? Math.hypot(dx, dy) * Math.sign(dy || dx) : dy));
     }
-    H.redraw();
   }
   function endDrag(cancelled=false) {
     const g = state.drag; state.drag = null;
@@ -518,7 +511,7 @@ globalThis.WaffleDrawingUI = (() => {
     if (cancelled || !d?.drawing[list].some(o => o.id === g.hit.id)) { H.redraw(); return; }
     if (!update(list, g.hit.id, g.preview)) H.redraw();
   }
-  const held = {name: "move", drag: true, live: () => !!state.drag, holds: () => liveDoc()?.drawing[drawingLists[state.drag.hit.kind]].find(o => o.id === state.drag.hit.id), cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
+  const held = {name: "move", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => liveDoc()?.drawing[drawingLists[state.drag.hit.kind]].find(o => o.id === state.drag.hit.id)); }, press, move: dragTo, drop() { endDrag(); }, cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
   function removeSelection() {
     const s = state.sel; if (!s) return false;
     state.sel = null;
@@ -910,6 +903,7 @@ globalThis.WaffleDrawingUI = (() => {
     N?.ready?.(host => {
       H = host;
       host.addLiveTool?.(live);
+      host.addLiveTool?.(held);
       host.registerAction("add-drawing", () => addDrawing(host));
       host.registerAction("drawing-view", () => addView(host));
       host.registerAction("drawing-table", () => addView(host, null, true));
@@ -932,18 +926,12 @@ globalThis.WaffleDrawingUI = (() => {
       if (liveDoc()) refreshInspector();
       shell();
     });
-    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointermove", e => {
-      if (!state.drag && !state.tool) return;
-      const d = liveDoc();
-      if (!d) return;
-      if (state.drag) { if(state.drag.pointerId===e.pointerId)dragTo(pointerSheet(e, d), e, d); return; }
-      if (e.target === H.canvas?.()) { hover(pointerSheet(e, d), e); H.redraw(); }
+      const d = state.tool && liveDoc(), c = d && e.target === H.canvas() && e.target;
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      hover(sheetAt(H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]), d), e); H.redraw();
     }, true);
-    document.addEventListener("pointerup", e => { if (state.drag?.pointerId===e.pointerId) { e.stopPropagation(); endDrag(); } }, true);
-    const cancelPointer=e=>{if(state.drag?.pointerId===e.pointerId)endDrag(true);};
-    document.addEventListener("pointercancel",cancelPointer,true);
-    document.addEventListener("lostpointercapture",cancelPointer,true);
     document.addEventListener("dblclick", e => {
       if (e.target !== H?.canvas?.()) return;
       if (state.tool === "ordinate" && state.pending?.points.length > 1) { e.preventDefault(); e.stopPropagation(); state.pending.ready = true; H.info("Click where the ordinate line goes."); }

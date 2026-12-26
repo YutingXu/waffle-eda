@@ -14,6 +14,7 @@ repository scripts, so CI and a local run do exactly the same thing.
 | Rust/WebAssembly kernels (`engine/`, `app/engine-core.js`) | `scripts/build-engine.py --check`; toolchain `engine/rust-toolchain.toml`, `scripts/ci/install-rust.sh` (macOS), `rust` image stage (Linux) |
 | Known test failures (one list for every runner) | `tests/known-failures.txt`, checked by `scripts/ci/check-results.py` |
 | WebKitGTK UI probes (the Linux counterpart of the macOS harness's `ui.sh`) | `native/tests/linux-harness/ui.py` |
+| Mouse thumb buttons in the real Linux host | `native/tests/linux-harness/thumb-buttons.py` |
 | Installed Debian package UI and native bridge probes | `native/tests/linux-harness/package.py` |
 | Registering and removing runners | `scripts/runners/` and its `README.md` |
 
@@ -450,7 +451,7 @@ What the workflows do:
   - has the checkout mounted read-only and prepares the assets in a writable tmpfs copy;
   - has memory and process limits.
   Only the package test runs as root, in its own network-less container.
-- **Clean workspaces.** Each job wipes the workspace before and after it runs. Concurrency groups cancel superseded runs, and every job and step has a timeout.
+- **Clean workspaces.** Each job wipes the workspace before and after it runs. A newer commit on a pull request cancels its run in progress. On `main` the run in progress finishes and only the newest push waits behind it. A manual run cancels the run in progress on its ref, except in Performance, where it cancels nothing. Every job and step has a timeout.
 
 Repository settings to apply:
 

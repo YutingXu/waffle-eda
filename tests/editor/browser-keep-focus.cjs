@@ -7,7 +7,7 @@ const {pathToFileURL} = require("node:url");
 const show = process.argv.includes("--show");
 
 (async () => {
-  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"}), failed = [];
+  const browser = await require("../support/playwright.cjs").chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}), failed = [];
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"}), errors = [];
     page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(8000);
