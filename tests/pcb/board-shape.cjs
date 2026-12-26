@@ -71,6 +71,10 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));
   // Arcs were recognised rather than kept as chords.
   assert.equal(r.shape.contour.filter(g=>g.kind==="arc").length,4,"outer arcs recognised");
   assert.equal(r.shape.cutouts[0].filter(g=>g.kind==="arc").length,4,"slot corner arcs recognised");
+  // Lines that leave their arc by more than two outlines may differ are the shape itself, from selected objects or a board without one.
+  const gon=Array.from({length:18},(_,i)=>[20*Math.cos(i*Math.PI/9),20*Math.sin(i*Math.PI/9)]);
+  for(const s of [S.current({outline:gon},{fitArcs:true}),S.fromItems({items:[{id:"p",kind:"graphic",layer:"Mechanical 1",closed:true,points:gon}]},["p"]).shape])
+    assert.deepEqual(s.contour.map(g=>g.kind),Array(18).fill("line"));
   // Outer is counter-clockwise on screen (negative model area), cutouts clockwise.
   assert.ok(S.signedArea(r.shape.contour)<0);assert.ok(S.signedArea(r.shape.cutouts[0])>0);
   // Remove one straight edge: one gap with a location, no closed outer loop.

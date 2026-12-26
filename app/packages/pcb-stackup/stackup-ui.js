@@ -1888,7 +1888,7 @@ globalThis.WaffleStackupUI = (() => {
 
       const [bt, bendRow] = table("Bend lines", ["Name", "Region", "From", "To", "Angle", "Inside radius", "Zone width", "Fold order", "Dynamic", "Minimum radius", ""]);
       bt.classList.add("stk-bends");
-      const bends = K.section("Bend lines", {}, bt), r = RF.bendRatios(doc, project), xy = p => show(p[0]) + ", " + show(p[1]);
+      const bends = K.section("Bend lines", {}, bt), r = RF.bendRatios(doc, project), {least} = globalThis.WaffleRules.kit.judgement(doc), xy = p => show(p[0]) + ", " + show(p[1]);
       for (const b of res.bends) {
         const [tr, td] = bendRow(b.id), set = k => q => flexEdit(board => {RF.editBend(board, b.id, {[k]:q}, defs);}), own = flex.bends.find(x => x.id === b.id);
         td(txt(b.name, "Bend name", q => set("name")(q || b.name)));
@@ -1902,7 +1902,7 @@ globalThis.WaffleStackupUI = (() => {
         const dyn = K.checkbox("", {checked:b.dynamic, onChange:set("dynamic")}).querySelector("input");
         dyn.setAttribute("aria-label", "Dynamic flexing"); td(dyn);
         const need = b.flex ? RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, r) : null;
-        tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "×)" : b.region ? "Rigid region" : "—", need && Math.min(b.radius, b.zoneRadius) + 1e-6 < need.radius ? "stk-warn" : "",
+        tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "×)" : b.region ? "Rigid region" : "—", need && Math.min(b.radius, b.zoneRadius) + 1e-6 < least(need.radius, 1e-6) ? "stk-warn" : "",
           need ? {title:need.ratio + " times the region's " + show(b.thickness) + " " + unit + " thickness"} : undefined));
         td(removeBtn("bend", b.name, board => {RF.removeBend(board, b.id);}));
         if (b.zoneRadius + 1e-6 < b.radius) bends.append(warn(b.name + ": a " + show(b.width) + " " + unit + " zone bends the board to an inside radius of " + show(round(b.zoneRadius, 3)) + " " + unit + ", not " + show(b.radius) + " " + unit + ". That radius needs a zone of " + show(round(b.arcLength, 3)) + " " + unit + "."));

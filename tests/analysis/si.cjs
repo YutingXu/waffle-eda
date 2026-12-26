@@ -510,6 +510,11 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   close(p.uncoupledP, 8, 1e-6, "P is uncoupled beyond x = 12");
   assert.ok(p.uncoupled > 3 && p.status === "fail", "uncoupled run over Max Uncoupled Length");
   close(p.worstPhase, 3.7, 1e-6, "phase mismatch at the far end equals the detour");
+  // On a board from an Altium file the figure is judged as the rule check judges it (rules.js judgement).
+  for (const [from, over, status] of [[{}, 13e-6, "fail"], [{sourceArcVersion: 1}, 13e-6, "ok"], [{sourceArcVersion: 1}, 60e-6, "fail"]]) {
+    const near = JSON.parse(JSON.stringify(rules)), other = {...doc, ...from}; near.list.find(r => r.id === "dp-1").maxUncoupled = Math.max(p.uncoupledP, p.uncoupledN) - over;
+    assert.equal(SI.analyze(other, defs, {project: projectOf(other, near)}).pairs[0].status, status, JSON.stringify(from) + " " + over);
+  }
   const pn = rep.nets.find(n => n.net === "USB_P"), g = I.geometry(S.get(doc).layers, "Top");
   const coupled = [...pn.results.values()].flat().find(x => x.coupled);
   close(coupled.z, I.solve({...g, w: .15, s: .15}).zdiff, .01, "coupled piece: Zdiff at the actual gap");

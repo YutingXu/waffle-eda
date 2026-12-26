@@ -40,6 +40,33 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.equal(near[0].type, "pourClearance");
 });
 
+test("a pour on a board from an Altium file may miss its clearance by 50 nm", () => {
+  const seen = (from, short) => { const d = pour({...board(.2 - short), ...from}, .1); return P.verify(d, new Map(), rules(.2)).violations.map(v => v.what); };
+  const altium = {sourceArcVersion: 1};
+  assert.ok(["Polygon clearance", "Pour clearance"].every(what => seen({}, 25e-6).includes(what)), "another board");
+  for (const short of [13e-6, 25e-6]) assert.deepEqual(seen(altium, short), []);
+  for (const what of ["Polygon clearance", "Pour clearance"]) assert.ok(seen(altium, 2e-3).includes(what), what);
+  const d = pour(board(), .2);
+  Object.assign(d, altium); d.items.push({id: "over", kind: "track", net: "OTHER", layer: "Top", width: .25, points: [[8, 5], [22, 5]]});
+  assert.ok(P.verify(d, new Map(), rules(.2)).violations.some(v => v.otherId === "over" && v.actual === 0), "copper the pour covers");
+});
+
+test("a pour around an arc track is clean, outside and inside the bend", () => {
+  for (const r of [1.5, 4, 7.3]) for (const outside of [true, false]) {
+    const arc = {kind: "arc", c: [15, 10], r, start: 20, end: 160, ccw: true}, d = board();
+    d.items[1] = {id: "sig", kind: "track", net: "SIG", layer: "Top", width: .25, arc, points: A.arcProjection(arc)};
+    // The pour lies on one side of the arc's middle only.
+    const y = Math.sign(d.items[1].points[d.items[1].points.length >> 1][1] - 10), near = 10 + y * r, far = outside ? 10 + y * 9 : 10;
+    d.items[0].points = [[14, near], [16, near], [16, far], [14, far]];
+    pour(d, .2);
+    assert.ok(d.pcbDrawing.pours.length > 0, "the polygon poured");
+    assert.deepEqual(P.verify(d, new Map(), rules(.2)).violations, [], "radius " + r);
+    assert.ok(P.verify(d, new Map(), rules(.21)).violations.some(v => v.what === "Pour clearance" && v.otherId === "sig"), "the pour comes up to the arc");
+    const all = R.drc(d, new Map(), rules(.2), {types: ["clearance"], limit: Infinity}).violations;
+    assert.deepEqual(all.filter(v => [v.id, v.otherId].includes("pour")), [], "radius " + r);
+  }
+});
+
 test("a refill beside one pad of a part measures the pads near it, not the part's others", () => {
   const D = WaffleDRCOnline, pads = Array.from({length: 23}, (_, k) => ({number: String(k + 1), x: k, y: 0, w: .3, h: .3, shape: "rect", layer: "Top"}));
   const defs = new Map([["j", {id: "j", name: "j", pins: [], footprint: {pads, shapes: []}}]]), doc = board(.2), session = P.session(), book = R.migrate(rules(.2));

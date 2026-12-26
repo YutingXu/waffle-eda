@@ -14,6 +14,7 @@ if (!globalThis.WaffleRegionLimits && typeof require === "function") require("./
 // style), shoves other-net tracks and vias with a bounded budget, and smooths
 // the result with exact clearance checks. Arcs are emitted as polylines.
 globalThis.WaffleRouter = (() => {
+  const CHORD = .001; // an arc track is held as chords up to this far (mm) from it
   const PAD = 2e-4;   // walk this far (mm) outside the exact clearance boundary
   const TOL = 1e-7;   // a gap this much short of the limit is a violation
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
@@ -394,17 +395,19 @@ globalThis.WaffleRouter = (() => {
       if (!finite(v) || v < 0) v = 0.2;
       cache.set(k, v); return v;
     }
-    function trackRule(types, net, layer, at) {
+    function trackSubject(net, layer, at) {
       const item = {kind:"track", net, layer};
-      return ask(types, R?.kit?.copperSubject?.(item, null, "track", at) ?? {...item, ck:"track", at});
+      return R?.kit?.copperSubject?.(item, null, "track", at) ?? {...item, ck:"track", at};
     }
+    const trackRule = (types, net, layer, at) => ask(types, trackSubject(net, layer, at));
     function allowsLayer(net, layer, at) {
       return !trackRule(["routingLayers"], net, layer, at)?.excluded?.includes(layer);
     }
     function width(net, layer, at) {
       const w = user.width;
       if (finite(w)) return {min:w, preferred:w, max:w};
-      const r = trackRule(["width", "trackWidth", "routingWidth"], net, layer, at);
+      // The limits the check holds the track to: a pair's may come from its pair rule.
+      const r = q?.trackWidth ? q.trackWidth(trackSubject(net, layer, at)) ?? undefined : trackRule(["width", "trackWidth", "routingWidth"], net, layer, at);
       let min = pick(r, ["min", "minimum", "minWidth"]), pref = pick(r, ["preferred", "pref", "preferredWidth", "value", "width"]), max = pick(r, ["max", "maximum", "maxWidth"]);
       const ruled = min !== undefined;
       if (min === undefined) min = legacyValue("trackWidth", net);
@@ -1001,10 +1004,10 @@ globalThis.WaffleRouter = (() => {
     if (it.kind === "track" || it.kind === "graphic" || it.kind === "path") {
       const layer = it.layer, li = layerIndex(layer), all = layer === "Keepout", keep = all || it.keepout === true && li >= 0;
       if (it.cutout || li < 0 && !keep) return finish();
-      if (keep && it.keepoutRestrictions != null && it.keepoutRestrictions !== 31) W.restrictedKeepouts = true;
+      if (keep && (it.planeVoid || it.keepoutRestrictions != null && it.keepoutRestrictions !== 31)) W.restrictedKeepouts = true;
       if (!Array.isArray(it.points) || it.points.length < 1) return finish();
       const lo = all ? 0 : li, hi = all ? 127 : li, net = keep ? KEEPOUT : W.nid(netName), r = Math.max(0, (it.width || 0) / 2);
-      const points = WaffleGeometryCurves.pathPoints(it, .001), pts = parent ? points.map(p => Waffle.world(p, parent)) : points;
+      const points = WaffleGeometryCurves.pathPoints(it, CHORD), pts = parent ? points.map(p => Waffle.world(p, parent)) : points;
       rec.net = net; rec.kind = keep ? "keepout" : it.kind === "track" && !parent ? "track" : "graphic";
       rec.movable = rec.kind === "track" && !it.locked;
       if (it.fill && pts.length >= 3) {
@@ -1177,7 +1180,7 @@ globalThis.WaffleRouter = (() => {
         }
         if (TW.r[g] > W.maxR) W.maxR = TW.r[g];
       }
-      if (rec.kind === "keepout" && rec.item.keepoutRestrictions != null && rec.item.keepoutRestrictions !== 31) W.restrictedKeepouts = true;
+      if (rec.kind === "keepout" && (rec.item.planeVoid || rec.item.keepoutRestrictions != null && rec.item.keepoutRestrictions !== 31)) W.restrictedKeepouts = true;
       if (!r.parent && it.id != null) W.ownerById.set(it.id, o);
     }
     W.itemOwners.set(it.id, [first, W.owners.length]);
@@ -1410,7 +1413,7 @@ globalThis.WaffleRouter = (() => {
     S.geometry = o => {
       if (S.mods.has(o)) return S.mods.get(o);
       const rec = W.owners[o], it = rec.item;
-      if (rec.kind === "track") return {kind:"track", points:WaffleGeometryCurves.pathPoints(it,.001), width:it.width, layer:it.layer, net:rec.net};
+      if (rec.kind === "track") return {kind:"track", points:WaffleGeometryCurves.pathPoints(it,CHORD), width:it.width, layer:it.layer, net:rec.net};
       if (rec.kind === "via") return {kind:"via", x:it.x, y:it.y, diameter:finite(it.diameter) ? it.diameter : .6,
         lo:rec.viaSpan?.[0] ?? W.lo[rec.first], hi:rec.viaSpan?.[1] ?? W.hi[rec.first], net:rec.net, shoveRadius:rec.shoveRadius};
       return null;
@@ -1509,6 +1512,10 @@ globalThis.WaffleRouter = (() => {
     }
     return ctx.hw + c;
   };
+  // New copper stays this much farther from feature f: from an arc, as much as its chords can be inside it.
+  const arcMargin = (W, f) => W.owners[W.own[f]]?.item?.arc ? CHORD : 0;
+  // In a shove, copper already moved (sc.mods) is held as the points it was given, no longer as its arc.
+  const shoveMargin = (W, sc, f) => sc.mods.has(W.own[f]) ? 0 : arcMargin(W, f);
   // First colliding feature on segment a-b (exact), or -1. Exempt features are skipped unless `all`.
   function segmentHit(ctx, ax, ay, bx, by, all) {
     const W = ctx.W, skipTrans = !!ctx.ignoreTransient, m = candidates(W, ax, ay, bx, by, ctx.reach, ctx.li, ctx.li, "track", skipTrans), qb = W.qb;
@@ -1522,7 +1529,8 @@ globalThis.WaffleRouter = (() => {
       if (req < 0) continue;
       if (W.x0[f] - req > xb || W.x1[f] + req < xa || W.y0[f] - req > yb || W.y1[f] + req < ya) continue;
       if (!all && (ctx.exempt.size || ctx.endExempt.size) && (ctx.exempt.has(f) || ctx.endExempt.has(f))) continue;
-      if (fdist(W, f, ax, ay, bx, by) >= req - TOL) continue;
+      const gap = fdist(W, f, ax, ay, bx, by) - req + TOL;
+      if (gap >= CHORD || gap >= 0 && gap >= arcMargin(W, f)) continue;
       // Earliest contact along the segment, measured at the closest approach to its start.
       const t = fdist(W, f, ax, ay, ax, ay);
       if (t < bestT) { bestT = t; best = f; }
@@ -1569,7 +1577,7 @@ globalThis.WaffleRouter = (() => {
   function ctxHull(ctx, f) {
     let H = !ctx.rules.spatial && f < ctx.W.nPersist ? ctx.hulls.get(f) : null;
     if (H) return H;
-    H = hullOf(ctx.W, f, required(ctx, f) + PAD, ctx.dirs);
+    H = hullOf(ctx.W, f, required(ctx, f) + PAD + arcMargin(ctx.W, f), ctx.dirs);
     if (!ctx.rules.spatial && f < ctx.W.nPersist) ctx.hulls.set(f, H);
     return H;
   }
@@ -1952,7 +1960,7 @@ globalThis.WaffleRouter = (() => {
           if (o === self || n >= 0 && n === net || o === WALL) continue;
           if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && W.owners[o].net === net) continue;
           if (o >= 0) { const rec = W.owners[o]; if (rec.movable && !sc.mods.has(o) && !locked?.has(rec.id)) continue; }
-          if (fdist(W, f, a[0], a[1], b[0], b[1]) < (inRegion(W, f) ? globalThis.WaffleRegionLimits.CLEAR : hw + clrOf(net, n) - TOL)) return false;
+          if (fdist(W, f, a[0], a[1], b[0], b[1]) < (inRegion(W, f) ? globalThis.WaffleRegionLimits.CLEAR : hw + clrOf(net, n) + shoveMargin(W, sc, f) - TOL)) return false;
         }
       }
       return true;
@@ -2070,7 +2078,7 @@ globalThis.WaffleRouter = (() => {
           if (o >= 0 && W.ostamp[o] === W.ostampV) continue;
           const hitLayer = pSingle ? pLayer : layerName(Math.max(P.lo, W.lo[f]));
           const req = o === WALL ? WALL_REQ : inRegion(W, f) ? (P.lane || 0) + globalThis.WaffleRegionLimits.CLEAR + TOL : P.hw + Math.max(clrOf(P.net, n, hitLayer), P.net2 >= 0 ? clrOf(P.net2, n, hitLayer) : 0, o < 0 && P.owner >= 0 && ctx.net2 >= 0 && n === ctx.net ? clrOf(P.net, ctx.net2, hitLayer) : 0);
-          if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req - TOL) continue;
+          if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req + shoveMargin(W, sc, f) - TOL) continue;
           // Corridor walls stop the route's centreline but not the copper it shoves.
           if (o === WALL) { if (P.owner < 0) return fail("corridor", -1); continue; }
           if (o < 0) { if (P.owner >= 0) return fail("route", -1); continue; }
@@ -2954,7 +2962,7 @@ globalThis.WaffleRouter = (() => {
         if (other.net && other.net === net) continue;
         c = rules.physical(via,other) ?? (n === HOLE ? (W.owners[W.own[f]]?.kind === "hole" ? rules.clearance(net,"",layerName(lo)) : -Infinity) : 0);
       } else c = rules.clearance(net, W.netName(n), layerName(Math.max(lo,W.lo[f])));
-      if (fdist(W, f, q[0], q[1], q[0], q[1]) < r + c - TOL) return false;
+      if (fdist(W, f, q[0], q[1], q[0], q[1]) < r + c + arcMargin(W, f) - TOL) return false;
     }
     return true;
   }

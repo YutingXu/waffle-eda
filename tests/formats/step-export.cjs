@@ -38,6 +38,23 @@ const byType=(E,t)=>[...E.values()].filter(e=>e.type===t);
     assert.ok(Math.abs(s-want)<1e-6*Math.max(1,want),"trial "+trial+": area "+s+" != "+want);
     assert.equal(tri.length/3,N+2*(rings.length-1)-2,"triangle count");
   }
+  // Rings that meet: at a corner, with a corner on an edge, along an edge, and an outline that comes back to a point.
+  {
+    const square=[[0,0],[10,0],[10,10],[0,10]];
+    const cases={
+      "a hole on an outline corner":[square,[[0,0],[2,5],[5,5],[5,2]]],
+      "two holes that share a corner":[square,[[2,2],[2,5],[5,5],[5,2]],[[5,5],[5,8],[8,8],[8,5]]],
+      "a hole corner on an outline edge":[square,[[5,0],[3,3],[7,3]]],
+      "two holes that share an edge":[square,[[2,2],[2,5],[5,5],[5,2]],[[5,2],[5,5],[8,5],[8,2]]],
+      "an outline that touches itself":[[[0,0],[5,5],[10,0],[10,10],[5,5],[0,10]]]
+    };
+    for(const [name,rings] of Object.entries(cases))for(let d=0;d<360;d+=3){
+      const c=Math.cos(d*Math.PI/180),s=Math.sin(d*Math.PI/180);
+      const turned=rings.map(r=>r.flatMap(([x,y])=>[x*c-y*s,x*s+y*c])).map((r,i)=>(ringArea(r)>0)===(i===0)?r:r.reduceRight((o,v,k)=>k%2?o:[...o,v,r[k+1]],[]));
+      const {s:got,neg}=area(turned.flat(),S.triangulate(turned,true)),want=turned.reduce((a,r)=>a+ringArea(r),0);
+      assert.ok(Math.abs(got-want)<1e-4&&neg===0,name+" at "+d+" degrees: "+got+" != "+want);
+    }
+  }
 }
 
 // ---- Sample board --------------------------------------------------------------
@@ -346,6 +363,22 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   }
 }
 
+// A pour that cannot be filled takes nothing else with it, and the note says what is missing.
+{
+  const p=A.project("Failed pour",[]),d=p.documents.find(d=>d.kind==="pcb"),core=WafflePolygonPour._internal.core,solve=core.solve;
+  d.outline=[[0,0],[40,0],[40,30],[0,30]];
+  d.items=[{id:"t",kind:"track",layer:"Bottom",width:.3,points:[[12,10],[30,10]]},{id:"s",kind:"graphic",layer:"Silk",width:.2,points:[[5,5],[15,5]]},
+    {id:"g",kind:"polygon",layer:"Bottom",net:"GND",points:[[2,2],[38,2],[38,28],[2,28]]}];
+  let m,silk;
+  core.solve=()=>{throw Error("injected failure");};
+  try{m=S.model(p,d,{copper:true,silk:true});silk=S.model(p,d,{copper:false,silk:true});}finally{core.solve=solve;}
+  assert.deepEqual(m.layers.map(l=>l.key),["Bottom","Silk"]);
+  assert.equal(m.layers[0].prisms.length,1,"the track, without the pour");
+  const note=m.notes.find(n=>/missing from this file/.test(n));
+  assert.ok(/GND on Bottom.*injected failure/.test(note)&&!/no outputs/i.test(m.notes.join(" ")),m.notes.join(" "));
+  assert.deepEqual(silk.layers.map(l=>l.key),["Silk"]);
+  assert.ok(!silk.notes.some(n=>/pours/.test(n)),"silkscreen alone needs no pour");
+}
 // Read actual AP214 roof loops: add 190 mm², clear 32 mm² and restore 4 mm².
 {
   const p=A.project("Signed STEP",[]), doc=p.documents.find(d=>d.kind==="pcb");

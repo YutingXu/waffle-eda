@@ -296,7 +296,7 @@ function parseOneAltiumSheet(bytesOrText, name) {
       if (t === 32) ss.name = r.TEXT || "";
       else if (t === 33) ss.file = r.TEXT || "";
       else {
-        const side = Number(r.SIDE || 0), off = Number(r.DISTANCEFROMTOP || 0) * 2.54 + Number(r.DISTANCEFROMTOP_FRAC1 || 0) * 0.0000254;
+        const side = Number(r.SIDE || 0), off = Number(r.DISTANCEFROMTOP || 0) * 2.54 + Number(r.DISTANCEFROMTOP_FRAC1 || 0) * 0.00000254;
         const ex = side === 0 ? ss.x : side === 1 ? ss.x + ss.w : ss.x + off;
         const ey = side === 2 ? ss.y : side === 3 ? ss.y + ss.h : ss.y + off;
         ss.entries.push({name:r.NAME || "", x:r4(ex), y:r4(ey)});

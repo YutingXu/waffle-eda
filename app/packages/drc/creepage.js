@@ -729,8 +729,8 @@ globalThis.WaffleCreepage = (() => {
           let kind = null, actual = c.d, req = 0;
           const pd = surface === "inner" ? 1 : Math.min(3, Math.max(1, +q.s.pollution || 2));
           const path = surface === "outer" && q.s.standard !== "ipc2221b" ? surfacePath(f, h, c, slots(pd), K) : c.d;
-          if (path + EPS < q.req.creepage) { kind = "creepage"; req = q.req.creepage; actual = path; }
-          else if (c.d + EPS < q.req.clearance) { kind = "clearance"; req = q.req.clearance; }
+          if (path + EPS < C.least(q.req.creepage, EPS)) { kind = "creepage"; req = q.req.creepage; actual = path; }
+          else if (c.d + EPS < C.least(q.req.clearance, EPS)) { kind = "clearance"; req = q.req.clearance; }
           if (!kind) continue;
           const delta = rank(q.v.get(h.net)) - rank(q.v.get(f.net));
           const swap = delta > 0 || delta === 0 && h.net < f.net, A1 = swap ? h : f, B1 = swap ? f : h;

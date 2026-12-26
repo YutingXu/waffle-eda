@@ -8,7 +8,7 @@
 //    import note removed or one model value changed, and the row fails. Rules that are an unconditional
 //    outside reason (Nets6 LOOPREMOVAL, the impedance formulas, the drill-drawing symbol settings, the
 //    FN/FV tool options, the Teardrops dialog settings, PadViaLibrary and its cache) have nothing to reject.
-// 3. The importer: Mechanical 17-32 keep their layer and their name, a track's and an arc's union word
+// 3. The importer: mechanical layers above 16 keep their layer and their name, a track's and an arc's union word
 //    put them in a union, and a component's Footprint parameter rows are counted in the notes.
 //
 // Fixtures: tests/fixtures/altium/pidp11-io-expander (PiDP-11 I/O Expander, BSD-2-Clause) and pairs-xsignals.
@@ -185,6 +185,31 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
   assert.ok(!doc.layerNames?.["Mechanical 23"] && !doc.layerNames?.MECHANICAL23);
   assert.ok(doc.notes.includes("Objects on Altium mechanical layers above 16 keep their source layer name: MECHANICAL23 \"Rear Fab\" (2). " +
     "Waffle's Mechanical 17 to 19 are other formats' adhesive, margin and glue layers."), doc.notes.join("\n"));
+}
+// In a binary file such an object has layer byte 72 (Mechanical 16) and its own layer in its V7 layer ID. An import made
+// before that ID was read has it on Mechanical 16 and no sourceLayerVersion, and is read again the same way.
+{
+  const R = WaffleAltiumRecords, text = Buffer.from("|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm|LAYER_V8_0NAME=Rear Fab|LAYER_V8_0LAYERID=16908311\0"), size = Buffer.alloc(4);
+  size.writeUInt32LE(text.length);
+  const byte = n => R.pcbLayerToByte("Mechanical " + n), all = f => R.concatBytes([16, 17, 23, 32, 46, 32767].map(n => {
+    const rec = f(byte(Math.min(n, 32)), n);
+    // Above 32 there is no layer byte: the record has Mechanical 16's, and the ID says which.
+    if (n > 32) { const dv = new DataView(rec.buffer, rec.byteOffset), v7 = R.v7LayerId(byte(32)); for (let i = 5; i + 4 <= rec.length; i++) if (dv.getUint32(i, true) === v7) dv.setUint32(i, 0x01020000 + n, true); }
+    return rec;
+  }));
+  const streams = new Map([["board6/data", Buffer.concat([size, text])], ["tracks6/data", all((l, n) => R.trackRecord([1, -n / 2], [3, -n / 2], l, .1))],
+    ["arcs6/data", all((l, n) => R.arcRecord([5, -n / 2], 1, 0, 90, l, .1))], ["fills6/data", all((l, n) => R.fillRecord(7, -n / 2, 8, -n / 2 - .3, 0, l))],
+    ["texts6/data", all((l, n) => R.textRecord({text: "T" + n, x: 10, y: -n / 2, size: 1, width: .1}, l, 0, null))]]);
+  const read = o => WafflePCB.read("m.PcbDoc", streams, null, o).documents[0], layers = d => d.items.map(i => i.layer), doc = read();
+  assert.deepEqual(layers(doc), Array(4).fill(["Mechanical 16", "MECHANICAL17", "MECHANICAL23", "MECHANICAL32", "MECHANICAL46", "MECHANICAL32767"]).flat());
+  assert.equal(doc.sourceLayerVersion, 1);
+  assert.ok(doc.notes.some(n => n.includes("MECHANICAL17 (4), MECHANICAL23 \"Rear Fab\" (4), MECHANICAL32 (4), MECHANICAL46 (4), MECHANICAL32767 (4)")), doc.notes.join("\n"));
+  const older = read({highLayers: false});
+  assert.deepEqual([layers(older), older.sourceLayerVersion], [Array(24).fill("Mechanical 16"), undefined]);
+  assert.ok(!doc.notes.some(n => /unknown/i.test(n)), doc.notes.join("\n"));
+  assert.deepEqual(["MECHANICAL16", "MECHANICAL017", "MECHANICAL32768", "MECHANICAL64532"].map(R.highMechanical), Array(4).fill(R.highMechanical("Top")), "neither a layer with its own name nor a coverlay's ID");
+  streams.set("tracks6/data", R.trackRecord([1, -1], [3, -1], byte(16), .1)); for (const k of ["arcs6", "fills6", "texts6"]) streams.delete(k + "/data");
+  assert.equal(read().sourceLayerVersion, undefined, "a board without such an object is stored as before");
 }
 // The census on PiDP-11 with its 3D bodies moved to MECHANICAL26 (same-length edit of the body records): the bodies' layer is
 // reported by that note, and lost without it.
