@@ -377,10 +377,10 @@ globalThis.WaffleLengthUI = (() => {
   // meander, the second click commits it as one undo step. A placed one has handles while its copper is selected.
   const TOOLS = {"length-tune": {}, "length-tune-pair": {pair: true}, "length-tune-skew": {pair: true, skew: true}, "length-tune-phase": {pair: true, phase: true}};
   const prefs = {style: "accordion"};
-  // session: the pattern being tuned, moved to `at`. handle: the one being dragged. current: the meander last pointed
-  // at, of the several that the selected copper can belong to. still: where the pointer was as a retune began, whose
-  // prompt stays until it moves.
-  let H, session = null, at = null, still = null, handle = null, current = null, asked = null;
+  // session: the pattern being tuned, moved to `at`; one taken up again stays as it is until the pointer leaves there.
+  // handle: the one being dragged. current: the meander last pointed at, of the several that the selected copper can
+  // belong to.
+  let H, session = null, at = null, handle = null, current = null, asked = null;
   const tell = r => { if (r?.gauge?.text) H.info(r.gauge.text); };
   const holds = s => s && (() => s.copper(H.doc()));
   const basis = () => ({revision: H.revision(), project: H.project()});
@@ -421,7 +421,7 @@ globalThis.WaffleLengthUI = (() => {
     try { s = WaffleLength.begin(doc, H.defs(), {meanderId: id, ...TOOLS[tool], ...basis()}); }
     catch (e) { H.info(e.message); return; }
     if (H.setTool(tool) === false) return;
-    H.select(ids); start(s); still = H.pointer();
+    H.select(ids); start(s); at = H.pointer();
     H.info("Move cursor to retune meander; click to commit[, {length-properties} for properties], Escape to cancel.");
   }
   function key(k) {
@@ -488,6 +488,7 @@ globalThis.WaffleLengthUI = (() => {
     cancel() { release(); return H.info("Move cancelled."); }};
 
   function command(a) {
+    if (H.doc().kind !== "pcb") return;
     H.settle();
     const doc = H.doc(), target = WaffleLength.takeContextTarget(), p = target?.at || H.pointer();
     const id = meanderById(doc, target?.id) ? target.id : WaffleLength.meanderOfSelection(doc, H.selection(), p, true) || pointed();
@@ -500,7 +501,7 @@ globalThis.WaffleLengthUI = (() => {
   }
   function render(doc, info) {
     if (!info.active) return null;
-    if (session && H.pointer() !== still) follow();
+    if (session) follow();
     const s = session || handle?.session, ids = !s && doc.lengthTuning?.meanders?.length ? H.selection() : [];
     return s ? {overlay: (ctx, view) => WaffleLength.draw(ctx, s.overlay(), view)}
       : ids.length ? {overlay: (ctx, view) => WaffleLength.drawSelected(ctx, doc, ids, view)} : null;

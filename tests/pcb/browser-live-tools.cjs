@@ -889,6 +889,21 @@ module.exports = async function liveTools(browser) {
     });
     await wait(150); return [from, [from[0], from[1] + Math.sign(from[1] - 30) * 4]];
   }
+  await check("length tuning: a placed meander taken up again keeps its length until the pointer moves", async () => {
+    const tuned = () => page.evaluate(() => WaffleLength.meanders(WaffleNavHost.doc()).map(m => [WaffleLength.netLength(WaffleNavHost.doc(), WaffleNavHost.defs(), "A").length.toFixed(2), m.params.amplitude]));
+    const apply = async () => { await key("Tab", 250); await page.getByRole("dialog", {name:"Length tuning properties"}).getByRole("button", {name:"Apply"}).click(); await wait(100); };
+    for (const command of [false, true]) for (const [how, change, end, amplitude] of [["a key", () => key("."), () => key("Enter"), 1.6], ["the dialog", apply, () => key("Enter"), 1.5],
+      ["a second click", () => {}, async () => { await page.mouse.down(); await page.mouse.up(); await wait(50); }, 1.5]]) {
+      await meanderDrag(); const was = await tuned(); assert.deepEqual(was, [["46.00", 1.5]], "control");
+      await move([16, 30]); if (command) await act("meander-retune"); else { await act("length-tune", 200); await click([16, 30]); }
+      assert.ok(await live(), "control: " + await status()); await change(); await end();
+      assert.equal(await live(), false); assert.deepEqual(await tuned(), [["46.00", amplitude]], (command ? "command, " : "click, ") + how);
+    }
+  });
+  await check("the meander commands leave a wire on a sheet alone", async () => {
+    await OPS.wire.start(true); const before = await held(), depth = await steps(), said = await status();
+    for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) { await act(a); assert.ok(await live(), a); assert.deepEqual([await held(), await steps(), await status()], [before, depth, said], a); }
+  });
   const DRAGS = {"room tab":roomDrag, "meander's handle":meanderDrag, "part group":groupDrag, "panel spacing":panelDrag, "drawing object":sheetDrag,
     "shape's corner":regionDrag([30, 25], [35, 30]), "shape's edge":regionDrag([30, 14], [35, 14]), "bend line":lineDrag, "board corner":boardDrag, "room's corner":cornerDrag};
   await inPage(() => WaffleLazy.need(["WaffleSyncStatus", "WafflePanel", "WafflePanelUI", "WaffleLasso", "WaffleReviewAnnotate", "WaffleDRCInspector", "WaffleDRCView", "WaffleAdaptive", "WaffleAdaptiveSensors", "WaffleUIKit", "WafflePinSwap", "WaffleBusRoute"].filter(n => WaffleLazy.modules().includes(n))));

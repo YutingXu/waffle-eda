@@ -984,7 +984,7 @@
   // lands without it. Any other drag is put back. Returns whether a move was.
   function releaseDrag(){
     const d=drag;
-    if(!d?.finishing){dropDrag();return !!(d?.before||d?.session);}
+    if(!d?.finishing){dropDrag();return !!d?.before;}
     endPan();finalizeDrag(d,false);return false;
   }
   // Ends what is live before the tool, the document or the draft goes, or for an edit the user makes elsewhere.
@@ -3135,7 +3135,6 @@
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
     return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:d.flipLibrary||false,...(d.flipFields?.length&&{fields:d.flipFields})};
   }
-  // The objects a plan changes or removes, by id (a hint takes ids); what it adds is found at the end of the list.
   function sameCopperLayer(term,trackLayer){
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
