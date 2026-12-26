@@ -374,7 +374,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
     const pane = host.panes?.().find(q => q.canvas === e.target);
     if (!pane) return;
     const pin = pinAt(pane, e.clientX, e.clientY);
-    if (!pin) return;
+    if (!pin || WaffleNavCommon.onGrip(host, e)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     focus(pin.id, false);
   }
