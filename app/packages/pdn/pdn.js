@@ -72,10 +72,33 @@ function WafflePDNCore(cu) {
   //   pads:[{layers:[li], ring, x, y, lead, barrel, drill, term, via}],
   //   series?:[{ref, padA, padB, r, kind?, netA?, netB?, at?}],
   //   terms:[{kind:"source"|"sink", i}]}
+  //   again?: the next job has the same copper and other terms, so this one's mesh is kept for it
   // Calls progress({phase, done?, unknowns?}); returns the result. A plain function, not a
   // generator: V8 does not optimise long loops inside generators (no on-stack replacement).
+  let kept = null; // {job, solve}: between two solves of the same copper only
   function compute(job, progress = () => {}) {
-    const T = {start: now()}, notes = [];
+    const start = now(), last = kept;
+    kept = null;
+    const solve = last && sameCopper(last.job, job) ? last.solve : meshed(job, progress);
+    if (job.again) kept = {job, solve};
+    return solve(job, progress, start);
+  }
+  // Whether a mesh made for a fits b: all a mesh is made of is the same, by value. Terms are not in it.
+  const TERMS = new Set(["terms", "term", "again"]);
+  function sameCopper(a, b) {
+    if (a === b || (a !== a && b !== b)) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || a.constructor !== b.constructor) return false;
+    if (Array.isArray(a) || ArrayBuffer.isView(a)) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !sameCopper(a[i], b[i])) return false;
+      return true;
+    }
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!TERMS.has(k) && !sameCopper(a[k], b[k])) return false;
+    return true;
+  }
+  // The copper of a job as a network of conductances (steps 1 to 6), and from it the solve for a job's terms
+  // (steps 7 to 9). The mesh does not depend on the terms.
+  function meshed(job, progress) {
     const rho = job.rho, L = job.layers, nl = L.length;
     if (!(rho > 0) || !nl) throw Error("No copper layers.");
     // Optional spatially varying copper temperature field T(x, y, cuLayer) -> ρ(T) for electro-thermal coupling.
@@ -405,7 +428,7 @@ function WafflePDNCore(cu) {
       seriesEdges.push({index: k, a: nA, b: nB, g: gSer, r: 1 / gSer});
       push(EA, find(nA)); push(EB, find(nB)); push(EG, gSer);
     }
-    // ---- 7. compact numbering, terminals, reachability
+    // Compact numbering.
     const total = nodes, cid = new Int32Array(total).fill(-1);
     let N = 0;
     const used = new Uint8Array(total);
@@ -415,163 +438,171 @@ function WafflePDNCore(cu) {
     (() => { for (let i = 0; i < total; i++) if (used[i] && parent[i] === i) cid[i] = N++; })();
     const ne = EA.n, ea = new Int32Array(ne), eb = new Int32Array(ne), eg = EG.a.subarray(0, ne);
     (() => { for (let i = 0; i < ne; i++) { ea[i] = cid[find(EA.a[i])]; eb[i] = cid[find(EB.a[i])]; } })();
-    const fixed = new Uint8Array(N), sink = new Float64Array(N), termNode = new Int32Array(job.terms.length).fill(-1);
-    for (let k = 0; k < job.pads.length; k++) {
-      const p = job.pads[k];
-      if (p.term == null || p.term < 0) continue;
-      const nd = cid[find(lumpNode[k][p.layers[0]])];
-      termNode[p.term] = nd;
-      const t = job.terms[p.term];
-      if (t.kind === "source") fixed[nd] = 1; else sink[nd] += t.i;
-    }
-    if (!fixed.some(v => v)) throw Error("No source pin carries copper of this net.");
+    // From here on cid holds every node's number, not only a root's. Vertices that hang are marked, for the reading below.
+    (() => { for (let i = 0; i < total; i++) cid[i] = cid[find(i)]; })();
+    const hangs = new Uint8Array(verts);
+    for (const v of hang.keys()) hangs[v] = 1;
     // Full adjacency (CSR, merged duplicates).
     const deg = new Int32Array(N + 1);
     (() => { for (let i = 0; i < ne; i++) if (ea[i] !== eb[i]) { deg[ea[i] + 1]++; deg[eb[i] + 1]++; } })();
     for (let i = 0; i < N; i++) deg[i + 1] += deg[i];
     const ac = new Int32Array(deg[N]), av = new Float64Array(deg[N]), fillp = deg.slice(0, N);
     (() => { for (let i = 0; i < ne; i++) { const a = ea[i], b = eb[i]; if (a === b) continue; ac[fillp[a]] = b; av[fillp[a]++] = eg[i]; ac[fillp[b]] = a; av[fillp[b]++] = eg[i]; } })();
-    // Reachable from a source.
-    const seen = new Uint8Array(N), queue = new Int32Array(N);
-    let qh = 0, qt = 0;
-    for (let i = 0; i < N; i++) if (fixed[i]) { seen[i] = 1; queue[qt++] = i; }
-    while (qh < qt) { const i = queue[qh++]; for (let k = deg[i]; k < deg[i + 1]; k++) { const j = ac[k]; if (!seen[j]) { seen[j] = 1; queue[qt++] = j; } } }
-    const unreached = [];
-    job.terms.forEach((t, k) => { if (t.kind !== "source" && (termNode[k] < 0 || !seen[termNode[k]])) unreached.push(k); });
-    let floating = 0;
-    for (let i = 0; i < N; i++) if (!seen[i]) floating++;
-    // Unknowns: reachable and not fixed.
-    const uid = new Int32Array(N).fill(-1);
-    let n = 0;
-    for (let i = 0; i < N; i++) if (seen[i] && !fixed[i]) uid[i] = n++;
-    const urow = new Int32Array(n + 1), mark = new Int32Array(n).fill(-1);
-    let nnz = 0;
-    (() => { for (let i = 0; i < N; i++) { const u = uid[i]; if (u < 0) continue; let c = 1; for (let k = deg[i]; k < deg[i + 1]; k++) { const v = uid[ac[k]]; if (v >= 0 && mark[v] !== u) { mark[v] = u; c++; } } urow[u + 1] = c; nnz += c; } })();
-    for (let u = 0; u < n; u++) urow[u + 1] += urow[u];
-    const col = new Int32Array(nnz), val = new Float64Array(nnz), dp = new Int32Array(n), b = new Float64Array(n), at = new Int32Array(n).fill(-1);
-    (() => { for (let i = 0; i < N; i++) {
-      const u = uid[i];
-      if (u < 0) continue;
-      let p = urow[u], diag = 0;
-      const s = p; col[p] = u; val[p] = 0; at[u] = p; p++;
-      for (let k = deg[i]; k < deg[i + 1]; k++) {
-        const gk = av[k], v = uid[ac[k]];
-        diag += gk;
-        if (v < 0) continue;
-        if (at[v] >= s && at[v] < p && col[at[v]] === v) val[at[v]] -= gk;
-        else { col[p] = v; val[p] = -gk; at[v] = p; p++; }
+    // ---- 7. terminals, reachability
+    return (job, progress, start) => {
+      const T = {start}, notes = [];
+      const fixed = new Uint8Array(N), sink = new Float64Array(N), termNode = new Int32Array(job.terms.length).fill(-1);
+      for (let k = 0; k < job.pads.length; k++) {
+        const p = job.pads[k];
+        if (p.term == null || p.term < 0) continue;
+        const nd = cid[lumpNode[k][p.layers[0]]];
+        termNode[p.term] = nd;
+        const t = job.terms[p.term];
+        if (t.kind === "source") fixed[nd] = 1; else sink[nd] += t.i;
       }
-      val[s] = diag; b[u] = sink[i];
-      // Sort the row by column (insertion sort; rows are short except big blocks).
-      for (let q = s + 1; q < p; q++) { const cq = col[q], vq = val[q]; let r = q - 1; while (r >= s && col[r] > cq) { col[r + 1] = col[r]; val[r + 1] = val[r]; r--; } col[r + 1] = cq; val[r + 1] = vq; }
-      for (let q = s; q < p; q++) if (col[q] === u) dp[u] = q;
-    } })();
-    T.assembled = now();
-    // ---- 8. MIC(0) factorisation and PCG
-    progress({phase: "factor", unknowns: n});
-    const f = micFactor(n, urow, col, val, dp);
-    T.factored = now();
-    progress({phase: "solve", done: 0, unknowns: n});
-    const tol = job.tol > 0 ? job.tol : 1e-10, maxIter = job.maxIter > 0 ? job.maxIter : 20000;
-    const {x, it, res, bn} = pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress);
-    if (n && bn > 0 && !(res < Math.max(tol, 1e-6))) notes.push("The solver stopped at a relative residual of " + res.toExponential(1) + ".");
-    T.solved = now();
-    progress({phase: "post"});
-    // ---- 9. results. u = V0 − V (a drop, ≥ 0 on a supply net with loads).
-    const U = new Float64Array(N).fill(NaN);
-    for (let i = 0; i < N; i++) if (fixed[i]) U[i] = 0; else if (uid[i] >= 0) U[i] = x[uid[i]];
-    const power = (() => { let s = 0; for (let i = 0; i < copperEdges; i++) { const a = ea[i], c = eb[i]; if (a !== c && U[a] === U[a] && U[c] === U[c]) s += eg[i] * (U[a] - U[c]) ** 2; } return s; })();
-    const seriesOut = [];
-    let seriesPower = 0;
-    for (const se of seriesEdges) {
-      const a = cid[find(se.a)], c = cid[find(se.b)], ua = a >= 0 ? U[a] : NaN, ub = c >= 0 ? U[c] : NaN;
-      const ok = ua === ua && ub === ub, dv = ok ? ub - ua : NaN, cur = ok ? se.g * dv : NaN, pw = ok ? se.g * dv * dv : 0;
-      if (ok) seriesPower += pw;
-      const spec = job.series[se.index];
-      seriesOut.push({ref: spec.ref, kind: spec.kind || "series", netA: spec.netA || "", netB: spec.netB || "", r: se.r, ua, ub, drop: ok ? Math.abs(dv) : NaN, current: cur, power: pw, at: spec.at || null, reached: ok});
-    }
-    // Vertex potentials (hanging vertices interpolated), then per cell: the bilinear field at
-    // the cell centre and its current density vector J = -∇V/ρ = (+∇u)/ρ.
-    const vU = v => { const hg = hang.get(v); if (hg) return vU(hg[0]) * (1 - hg[2]) + vU(hg[1]) * hg[2]; const id = cid[find(v)]; return id >= 0 ? U[id] : NaN; };
-    const layersOut = [];
-    let jMaxAll = 0;
-    (() => { for (let l = 0; l < nl; l++) {
-      const g = grids[l], out = {key: L[l].key, ...(L[l].net ? {net: L[l].net} : {}), ...(L[l].cuLayer != null ? {cuLayer: L[l].cuLayer} : {}), grid: null, jMax: 0, jMaxAt: null, uMin: Infinity, uMax: -Infinity};
-      if (g) {
-        const {nx, cov} = g, v = new Float32Array(g.n).fill(NaN), j = new Float32Array(g.n), jx = new Float32Array(g.n), jy = new Float32Array(g.n), cv = new Uint8Array(g.n), B = blk[l], R = rep[l], vx = g.vx;
-        let bc = -1, b00 = 0, b10 = 0, b01 = 0, b11 = 0;
-        for (let c = 0; c < g.n; c++) {
-          if (cov[c] < COPPER) continue;
-          cv[c] = Math.max(1, Math.round(cov[c] * 255));
-          let s0, t0, size, q00, q10, q01, q11;
-          const r = R[c], k = B[r];
-          if (k) {
-            size = 1 << k;
-            if (r !== bc) { bc = r; const v00 = g.vbase + Math.floor(r / nx) * vx + r % nx; b00 = vU(v00); b10 = vU(v00 + size); b01 = vU(v00 + size * vx); b11 = vU(v00 + size * vx + size); }
-            q00 = b00; q10 = b10; q01 = b01; q11 = b11;
-            s0 = ((c % nx) - (r % nx) + .5) / size; t0 = (Math.floor(c / nx) - Math.floor(r / nx) + .5) / size;
-          } else {
-            size = 1; s0 = .5; t0 = .5;
-            const v00 = corner(g, c, 0);
-            q00 = vU(v00); q10 = vU(v00 + 1); q01 = vU(v00 + vx); q11 = vU(v00 + vx + 1);
-          }
-          if (!(q00 === q00 && q10 === q10 && q01 === q01 && q11 === q11)) continue;     // floating copper: shown, no value
-          const u = q00 * (1 - s0) * (1 - t0) + q10 * s0 * (1 - t0) + q01 * (1 - s0) * t0 + q11 * s0 * t0;
-          const gx = ((q10 - q00) * (1 - t0) + (q11 - q01) * t0) / (size * h), gy = ((q01 - q00) * (1 - s0) + (q11 - q10) * s0) / (size * h);
-          const cx = g.x0 + ((c % nx) + .5) * h, cy = g.y0 + (Math.floor(c / nx) + .5) * h;
-          const rLoc = tf ? localRho(l, cx, cy) : rho;
-          const vxj = gx / rLoc, vyj = gy / rLoc, jj = Math.hypot(vxj, vyj);
-          v[c] = u; j[c] = jj; jx[c] = vxj; jy[c] = vyj;
-          if (u < out.uMin) out.uMin = u;
-          if (u > out.uMax) out.uMax = u;
-          if (jj > out.jMax) { out.jMax = jj; out.jMaxAt = [cx, cy]; }
+      if (!fixed.some(v => v)) throw Error("No source pin carries copper of this net.");
+      // Reachable from a source.
+      const seen = new Uint8Array(N), queue = new Int32Array(N);
+      let qh = 0, qt = 0;
+      for (let i = 0; i < N; i++) if (fixed[i]) { seen[i] = 1; queue[qt++] = i; }
+      while (qh < qt) { const i = queue[qh++]; for (let k = deg[i]; k < deg[i + 1]; k++) { const j = ac[k]; if (!seen[j]) { seen[j] = 1; queue[qt++] = j; } } }
+      const unreached = [];
+      job.terms.forEach((t, k) => { if (t.kind !== "source" && (termNode[k] < 0 || !seen[termNode[k]])) unreached.push(k); });
+      let floating = 0;
+      for (let i = 0; i < N; i++) if (!seen[i]) floating++;
+      // Unknowns: reachable and not fixed.
+      const uid = new Int32Array(N).fill(-1);
+      let n = 0;
+      for (let i = 0; i < N; i++) if (seen[i] && !fixed[i]) uid[i] = n++;
+      const urow = new Int32Array(n + 1), mark = new Int32Array(n).fill(-1);
+      let nnz = 0;
+      (() => { for (let i = 0; i < N; i++) { const u = uid[i]; if (u < 0) continue; let c = 1; for (let k = deg[i]; k < deg[i + 1]; k++) { const v = uid[ac[k]]; if (v >= 0 && mark[v] !== u) { mark[v] = u; c++; } } urow[u + 1] = c; nnz += c; } })();
+      for (let u = 0; u < n; u++) urow[u + 1] += urow[u];
+      const col = new Int32Array(nnz), val = new Float64Array(nnz), dp = new Int32Array(n), b = new Float64Array(n), at = new Int32Array(n).fill(-1);
+      (() => { for (let i = 0; i < N; i++) {
+        const u = uid[i];
+        if (u < 0) continue;
+        let p = urow[u], diag = 0;
+        const s = p; col[p] = u; val[p] = 0; at[u] = p; p++;
+        for (let k = deg[i]; k < deg[i + 1]; k++) {
+          const gk = av[k], v = uid[ac[k]];
+          diag += gk;
+          if (v < 0) continue;
+          if (at[v] >= s && at[v] < p && col[at[v]] === v) val[at[v]] -= gk;
+          else { col[p] = v; val[p] = -gk; at[v] = p; p++; }
         }
-        out.grid = {x0: g.x0, y0: g.y0, nx, ny: g.ny, h, cov: cv, u: v, j, jx, jy};
+        val[s] = diag; b[u] = sink[i];
+        // Sort the row by column (insertion sort; rows are short except big blocks).
+        for (let q = s + 1; q < p; q++) { const cq = col[q], vq = val[q]; let r = q - 1; while (r >= s && col[r] > cq) { col[r + 1] = col[r]; val[r + 1] = val[r]; r--; } col[r + 1] = cq; val[r + 1] = vq; }
+        for (let q = s; q < p; q++) if (col[q] === u) dp[u] = q;
+      } })();
+      T.assembled = now();
+      // ---- 8. MIC(0) factorisation and PCG
+      progress({phase: "factor", unknowns: n});
+      const f = micFactor(n, urow, col, val, dp);
+      T.factored = now();
+      progress({phase: "solve", done: 0, unknowns: n});
+      const tol = job.tol > 0 ? job.tol : 1e-10, maxIter = job.maxIter > 0 ? job.maxIter : 20000;
+      const {x, it, res, bn} = pcg(n, urow, col, val, dp, f, b, tol, maxIter, progress);
+      if (n && bn > 0 && !(res < Math.max(tol, 1e-6))) notes.push("The solver stopped at a relative residual of " + res.toExponential(1) + ".");
+      T.solved = now();
+      progress({phase: "post"});
+      // ---- 9. results. u = V0 − V (a drop, ≥ 0 on a supply net with loads).
+      const U = new Float64Array(N).fill(NaN);
+      for (let i = 0; i < N; i++) if (fixed[i]) U[i] = 0; else if (uid[i] >= 0) U[i] = x[uid[i]];
+      const power = (() => { let s = 0; for (let i = 0; i < copperEdges; i++) { const a = ea[i], c = eb[i]; if (a !== c && U[a] === U[a] && U[c] === U[c]) s += eg[i] * (U[a] - U[c]) ** 2; } return s; })();
+      const seriesOut = [];
+      let seriesPower = 0;
+      for (const se of seriesEdges) {
+        const a = cid[se.a], c = cid[se.b], ua = a >= 0 ? U[a] : NaN, ub = c >= 0 ? U[c] : NaN;
+        const ok = ua === ua && ub === ub, dv = ok ? ub - ua : NaN, cur = ok ? se.g * dv : NaN, pw = ok ? se.g * dv * dv : 0;
+        if (ok) seriesPower += pw;
+        const spec = job.series[se.index];
+        seriesOut.push({ref: spec.ref, kind: spec.kind || "series", netA: spec.netA || "", netB: spec.netB || "", r: se.r, ua, ub, drop: ok ? Math.abs(dv) : NaN, current: cur, power: pw, at: spec.at || null, reached: ok});
       }
-      layersOut.push(out);
-    } })();
-    // Chains: current and density per piece.
-    const nc = CA.n, chain = {n: nc, layer: new Uint8Array(nc), track: new Int32Array(nc), geo: new Float32Array(nc * 4), ua: new Float32Array(nc), ub: new Float32Array(nc), i: new Float32Array(nc), j: new Float32Array(nc)};
-    for (let k = 0; k < nc; k++) {
-      const a = cid[find(CA.a[k])], c = cid[find(CB.a[k])], l = CX.a[5 * k + 4], t = job.tracks[CT.a[k]];
-      chain.layer[k] = l; chain.track[k] = CT.a[k];
-      for (let q2 = 0; q2 < 4; q2++) chain.geo[4 * k + q2] = CX.a[5 * k + q2];
-      chain.ua[k] = U[a]; chain.ub[k] = U[c];
-      const cur = CG.a[k] * (U[a] - U[c]);
-      chain.i[k] = cur === cur ? cur : NaN;
-      chain.j[k] = cur === cur ? Math.abs(cur) / (t.w * L[l].t) : NaN;
-      const out = layersOut[l];
-      for (const u of [U[a], U[c]]) if (u === u) { if (u < out.uMin) out.uMin = u; if (u > out.uMax) out.uMax = u; }
-      if (chain.j[k] > out.jMax) { out.jMax = chain.j[k]; out.jMaxAt = [(CX.a[5 * k] + CX.a[5 * k + 2]) / 2, (CX.a[5 * k + 1] + CX.a[5 * k + 3]) / 2]; }
-    }
-    for (const o of layersOut) if (o.jMax > jMaxAll) jMaxAll = o.jMax;
-    // Pads and vias: potential per layer, barrel currents.
-    const pads = job.pads.map((p, k) => ({u: p.layers.map(l => { const id = lumpNode[k][l] >= 0 ? cid[find(lumpNode[k][l])] : -1; return id >= 0 ? U[id] : NaN; }), i: 0, sections: []}));
-    for (const br of barrels) {
-      const a = cid[find(br.a)], c = cid[find(br.b)], cur = br.g * (U[a] - U[c]);
-      const o = pads[br.pad];
-      o.sections.push({from: br.la, to: br.lb, i: cur === cur ? cur : NaN, power: cur === cur ? cur * cur / br.g : 0});
-      if (Math.abs(cur) > Math.abs(o.i)) o.i = cur;
-    }
-    // Terminals: potential and current (a source's current from its neighbours).
-    const terms = job.terms.map((t, k) => {
-      const nd = termNode[k];
-      if (nd < 0) return {u: NaN, i: 0, reached: false};
-      let cur = t.kind === "source" ? 0 : t.i;
-      if (t.kind === "source") for (let e = deg[nd]; e < deg[nd + 1]; e++) { const u = U[ac[e]]; if (u === u) cur -= av[e] * (0 - u); }
-      return {u: U[nd], i: cur, reached: !!seen[nd]};
-    });
-    // A source node shared by several source pins: split its current equally.
-    const share = new Map();
-    job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) share.set(termNode[k], (share.get(termNode[k]) || 0) + 1); });
-    job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) terms[k].i = terms[k].i / share.get(termNode[k]); });
-    let uMin = Infinity, uMax = -Infinity;
-    for (const o of layersOut) { if (o.uMin < uMin) uMin = o.uMin; if (o.uMax > uMax) uMax = o.uMax; }
-    for (const p of pads) for (const u of p.u) if (u === u) { if (u < uMin) uMin = u; if (u > uMax) uMax = u; }
-    T.done = now();
-    return {ok: true, pitch: h, layers: layersOut, chain, pads, terms, series: seriesOut, unreached, power, seriesPower, totalPower: power + seriesPower, jMax: jMaxAll, uMin: uMin === Infinity ? 0 : uMin, uMax: uMax === -Infinity ? 0 : uMax, notes,
-      stats: {cells, nodes: N, unknowns: n, nnz, edges: ne, gridEdges, chainPieces: nc, barrels: barrels.length, series: seriesOut.length, floating, iterations: it, residual: res,
-        ms: {mesh: T.assembled - T.start, factor: T.factored - T.assembled, solve: T.solved - T.factored, post: T.done - T.solved, total: T.done - T.start}}};
+      // Vertex potentials (hanging vertices interpolated), then per cell: the bilinear field at
+      // the cell centre and its current density vector J = -∇V/ρ = (+∇u)/ρ.
+      const vU = v => { if (hangs[v]) { const hg = hang.get(v); return vU(hg[0]) * (1 - hg[2]) + vU(hg[1]) * hg[2]; } const id = cid[v]; return id >= 0 ? U[id] : NaN; };
+      const layersOut = [];
+      let jMaxAll = 0;
+      (() => { for (let l = 0; l < nl; l++) {
+        const g = grids[l], out = {key: L[l].key, ...(L[l].net ? {net: L[l].net} : {}), ...(L[l].cuLayer != null ? {cuLayer: L[l].cuLayer} : {}), grid: null, jMax: 0, jMaxAt: null, uMin: Infinity, uMax: -Infinity};
+        if (g) {
+          const {nx, cov} = g, v = new Float32Array(g.n).fill(NaN), j = new Float32Array(g.n), jx = new Float32Array(g.n), jy = new Float32Array(g.n), cv = new Uint8Array(g.n), B = blk[l], R = rep[l], vx = g.vx;
+          let bc = -1, b00 = 0, b10 = 0, b01 = 0, b11 = 0;
+          for (let c = 0; c < g.n; c++) {
+            if (cov[c] < COPPER) continue;
+            cv[c] = Math.max(1, Math.round(cov[c] * 255));
+            let s0, t0, size, q00, q10, q01, q11;
+            const r = R[c], k = B[r];
+            if (k) {
+              size = 1 << k;
+              if (r !== bc) { bc = r; const v00 = g.vbase + Math.floor(r / nx) * vx + r % nx; b00 = vU(v00); b10 = vU(v00 + size); b01 = vU(v00 + size * vx); b11 = vU(v00 + size * vx + size); }
+              q00 = b00; q10 = b10; q01 = b01; q11 = b11;
+              s0 = ((c % nx) - (r % nx) + .5) / size; t0 = (Math.floor(c / nx) - Math.floor(r / nx) + .5) / size;
+            } else {
+              size = 1; s0 = .5; t0 = .5;
+              const v00 = corner(g, c, 0);
+              q00 = vU(v00); q10 = vU(v00 + 1); q01 = vU(v00 + vx); q11 = vU(v00 + vx + 1);
+            }
+            if (!(q00 === q00 && q10 === q10 && q01 === q01 && q11 === q11)) continue;     // floating copper: shown, no value
+            const u = q00 * (1 - s0) * (1 - t0) + q10 * s0 * (1 - t0) + q01 * (1 - s0) * t0 + q11 * s0 * t0;
+            const gx = ((q10 - q00) * (1 - t0) + (q11 - q01) * t0) / (size * h), gy = ((q01 - q00) * (1 - s0) + (q11 - q10) * s0) / (size * h);
+            const cx = g.x0 + ((c % nx) + .5) * h, cy = g.y0 + (Math.floor(c / nx) + .5) * h;
+            const rLoc = tf ? localRho(l, cx, cy) : rho;
+            const vxj = gx / rLoc, vyj = gy / rLoc, jj = Math.hypot(vxj, vyj);
+            v[c] = u; j[c] = jj; jx[c] = vxj; jy[c] = vyj;
+            if (u < out.uMin) out.uMin = u;
+            if (u > out.uMax) out.uMax = u;
+            if (jj > out.jMax) { out.jMax = jj; out.jMaxAt = [cx, cy]; }
+          }
+          out.grid = {x0: g.x0, y0: g.y0, nx, ny: g.ny, h, cov: cv, u: v, j, jx, jy};
+        }
+        layersOut.push(out);
+      } })();
+      // Chains: current and density per piece.
+      const nc = CA.n, chain = {n: nc, layer: new Uint8Array(nc), track: new Int32Array(nc), geo: new Float32Array(nc * 4), ua: new Float32Array(nc), ub: new Float32Array(nc), i: new Float32Array(nc), j: new Float32Array(nc)};
+      for (let k = 0; k < nc; k++) {
+        const a = cid[CA.a[k]], c = cid[CB.a[k]], l = CX.a[5 * k + 4], t = job.tracks[CT.a[k]];
+        chain.layer[k] = l; chain.track[k] = CT.a[k];
+        for (let q2 = 0; q2 < 4; q2++) chain.geo[4 * k + q2] = CX.a[5 * k + q2];
+        chain.ua[k] = U[a]; chain.ub[k] = U[c];
+        const cur = CG.a[k] * (U[a] - U[c]);
+        chain.i[k] = cur === cur ? cur : NaN;
+        chain.j[k] = cur === cur ? Math.abs(cur) / (t.w * L[l].t) : NaN;
+        const out = layersOut[l];
+        for (const u of [U[a], U[c]]) if (u === u) { if (u < out.uMin) out.uMin = u; if (u > out.uMax) out.uMax = u; }
+        if (chain.j[k] > out.jMax) { out.jMax = chain.j[k]; out.jMaxAt = [(CX.a[5 * k] + CX.a[5 * k + 2]) / 2, (CX.a[5 * k + 1] + CX.a[5 * k + 3]) / 2]; }
+      }
+      for (const o of layersOut) if (o.jMax > jMaxAll) jMaxAll = o.jMax;
+      // Pads and vias: potential per layer, barrel currents.
+      const pads = job.pads.map((p, k) => ({u: p.layers.map(l => { const id = lumpNode[k][l] >= 0 ? cid[lumpNode[k][l]] : -1; return id >= 0 ? U[id] : NaN; }), i: 0, sections: []}));
+      for (const br of barrels) {
+        const a = cid[br.a], c = cid[br.b], cur = br.g * (U[a] - U[c]);
+        const o = pads[br.pad];
+        o.sections.push({from: br.la, to: br.lb, i: cur === cur ? cur : NaN, power: cur === cur ? cur * cur / br.g : 0});
+        if (Math.abs(cur) > Math.abs(o.i)) o.i = cur;
+      }
+      // Terminals: potential and current (a source's current from its neighbours).
+      const terms = job.terms.map((t, k) => {
+        const nd = termNode[k];
+        if (nd < 0) return {u: NaN, i: 0, reached: false};
+        let cur = t.kind === "source" ? 0 : t.i;
+        if (t.kind === "source") for (let e = deg[nd]; e < deg[nd + 1]; e++) { const u = U[ac[e]]; if (u === u) cur -= av[e] * (0 - u); }
+        return {u: U[nd], i: cur, reached: !!seen[nd]};
+      });
+      // A source node shared by several source pins: split its current equally.
+      const share = new Map();
+      job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) share.set(termNode[k], (share.get(termNode[k]) || 0) + 1); });
+      job.terms.forEach((t, k) => { if (t.kind === "source" && termNode[k] >= 0) terms[k].i = terms[k].i / share.get(termNode[k]); });
+      let uMin = Infinity, uMax = -Infinity;
+      for (const o of layersOut) { if (o.uMin < uMin) uMin = o.uMin; if (o.uMax > uMax) uMax = o.uMax; }
+      for (const p of pads) for (const u of p.u) if (u === u) { if (u < uMin) uMin = u; if (u > uMax) uMax = u; }
+      T.done = now();
+      return {ok: true, pitch: h, layers: layersOut, chain, pads, terms, series: seriesOut, unreached, power, seriesPower, totalPower: power + seriesPower, jMax: jMaxAll, uMin: uMin === Infinity ? 0 : uMin, uMax: uMax === -Infinity ? 0 : uMax, notes,
+        stats: {cells, nodes: N, unknowns: n, nnz, edges: ne, gridEdges, chainPieces: nc, barrels: barrels.length, series: seriesOut.length, floating, iterations: it, residual: res,
+          ms: {mesh: T.assembled - T.start, factor: T.factored - T.assembled, solve: T.solved - T.factored, post: T.done - T.solved, total: T.done - T.start}}};
+    };
   }
   function solve(job) { return compute(job); }
   return {compute, solve, raster, capsuleRing, inside, micFactor, pcg, platedBarrelArea};
@@ -1652,7 +1683,8 @@ globalThis.WafflePDN = (() => {
   // ---------------------------------------------------------------- runs (WaffleJobs)
   // A plan holds every job and all else a run needs of the board, which may be edited while a worker solves. The
   // same plan can be solved again with another temperature field, so each solve gets its own notes.
-  const solvePlanned = (j, tempField) => CS.step("pdn.solve", {...j, ...(tempField ? {tempField} : {}), meta: {...j.meta, notes: [...j.meta.notes]}});
+  // again: the next solve has the same copper, so the solver keeps this one's mesh for it.
+  const solvePlanned = (j, tempField, again) => CS.step("pdn.solve", {...j, ...(tempField ? {tempField} : {}), ...(again ? {again} : {}), meta: {...j.meta, notes: [...j.meta.notes]}});
   // Progress of a run by itself: its solves, counted. A larger run passes its own tell(label).
   const counted = total => { let done = 0; return label => ({progress: {label, done: done++, total}}); };
   const cutNote = (rails, net) => rails.map(n => n.net).join(", ") + ": part of the return current has no copper path on " + net + " to its supply and is not counted.";
@@ -1927,10 +1959,12 @@ globalThis.WafflePDN = (() => {
   // The fields of a plan, solved. With drops, the rails' reports as solveSystem gives them too.
   function* solveCurrents(plan, {tempField, tell, drops}) {
     const sum = currentsOf(plan), fields = [], notes = [...sum.notes], wanted = new Set(sum.jobs), got = new Map();
-    for (const j of drops ? new Set([...sum.jobs, ...plan.returnJobs.flatMap(r => r.job || [])]) : sum.jobs) {
+    // The solves of one net follow each other: they differ in where current enters and leaves, not in the copper.
+    const jobs = [...drops ? new Set([...plan.supplyJobs.values()].map(s => s.job).concat(plan.returnJobs.flatMap(r => [...(r.flows || []).map(f => f.job), ...(r.job ? [r.job] : [])]))) : sum.jobs];
+    for (const [k, j] of jobs.entries()) {
       yield tell(j.meta.net);
       let res = null, error = null;
-      try { res = yield* solvePlanned(j, tempField); }
+      try { res = yield* solvePlanned(j, tempField, k + 1 < jobs.length && copperKey(jobs[k + 1]) === copperKey(j)); }
       catch (e) { if (j.meta.which === "supply") throw e; error = e.message; } // the others' currents include this supply's
       if (drops) got.set(j, res ? {res} : {error});
       const field = wanted.has(j) ? sum.add(j, res, notes, error) : null;
