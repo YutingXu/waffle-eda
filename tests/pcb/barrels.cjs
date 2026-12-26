@@ -107,6 +107,10 @@ test("it is joined by its own rule and leaves a land or another such hole of the
     const text = `${name}, ${mine}, ${first ? "before" : "after"} ${what}, ${its}`, b = fill(make("1")), old = make("1"); earlier(() => fill(old));
     assert.deepEqual(poured(b.d), poured(fill(make("2")).d), text);
     assert.deepEqual(stale(H.reopen(old.p)), json(poured(old.d)) === json(poured(b.d)) ? [] : ["POUR"], text + ": its copper from before");
+    // (the same copper under the signature before this one)
+    const first4 = make("1"), d4 = first4.d; earlier(() => { fill(first4); d4.pcbDrawing.pourSignatures = PP.polygonSignatures(d4, first4.defs, {project: first4.p, signatureVersion: 4}); });
+    d4.pcbDrawing.pourSignatureVersion = 4; for (const i of d4.items) delete i.copperBasis;
+    assert.deepEqual(stale(H.reopen(first4.p)), stale(H.reopen(old.p)), text + ": signed before version 5");
   }
 });
 test("a plane keeps its own style there", () => {
@@ -138,6 +142,12 @@ test("a track of its net that reaches it is joined, another net's is a short", (
     assert.equal(joined(board(hole, [track("B", [[6, 11], [14, 11]])], o)).shorts, 0, name + ", beside the wall");
     const filled = fill(board(hole, [pour("A"), pin("A", "M", 14, 10)], {...o, rules: connect(CONNECT["four spokes"])})); assert.equal(joined(filled).islands, 1, name + ", by a pour");
   });
+  // (a hole in a cutout of the board joins nothing, with a land or without one)
+  const lost = (hole, o) => {
+    const b = board(hole, [pin("A", "M", 16, 10)], o), S = WaffleBoardShape, line = g => S.polySegments(g, true);
+    S.apply(b.d, {contour: line(b.d.outline), cutouts: [line(rect(8, 8, 12, 12))]}, "test"); assert.ok(WaffleBoardShape.inCutout(b.d, [10, 10])); return joined(b);
+  };
+  for (const part of [false, true]) for (const hole of [via, pad]) assert.deepEqual(lost(land(hole, 0), {part}), lost(hole, {part}), `${hole.kind} in a cutout`);
   for (const name of ["a via back-drilled there", "a blind via that ends above"]) assert.equal(joined(board(LANDED[name], [track("B", [[6, 10], [14, 10]])])).shorts, 0, name);
 });
 test("the routers go round it for another net and may end on it for its own", () => {
