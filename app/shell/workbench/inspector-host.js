@@ -128,16 +128,18 @@ globalThis.WaffleInspectorHost = (() => {
       return typingInInspector(panel) || !!N?.draft && [...panel.querySelectorAll("input")].some(i => N.draft(i));
     }
     // Values typed and not yet given to the object: in the field being typed in, or in one just left that is still read.
-    const typing = panel => { const a = document.activeElement; return panel.contains(a) && (typed === a || !!G.WaffleNumericFields?.draft?.(a)); };
-    const unread = panel => [...panel.querySelectorAll("input")].some(i => G.WaffleNumericFields?.draft?.(i) && !i.dataset.numericError);
+    const typing = panel => { const a = document.activeElement; return panel.contains(a) && (typed === a || !!G.WaffleNumericFields?.entering(a)); };
+    const unread = panel => [...panel.querySelectorAll("input")].some(i => G.WaffleNumericFields?.entering(i) && !i.dataset.numericError);
     const release = panel => setTimeout(() => Promise.resolve(G.WaffleLazy?.finishNumericEdits?.(h.navHost())).catch(() => true)
       .then(ok => { if (held && (held === typing || ok !== false) && !held(panel)) { read = true; inspect(); } }), 0);
     function listen(panel) {
       if (heldPanel === panel) return;
       heldPanel = panel;
-      panel.addEventListener("focusin", () => G.WaffleLazy?.need?.("WaffleUIKit").catch(() => {}), {once: true});
+      // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
+      panel.addEventListener("focusin", () => WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
       panel.addEventListener("input", e => { typed = e.target; }, true);
       panel.addEventListener("change", () => { typed = null; }, true);
+      panel.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === "Escape") typed = null; }, true);
       panel.addEventListener("focusout", e => {
         typed = null;
         if (held && (held === typing || !panel.contains(e.relatedTarget))) release(panel);

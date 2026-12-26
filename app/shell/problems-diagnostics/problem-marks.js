@@ -249,7 +249,7 @@ globalThis.WaffleProblemMarks = (() => {
   // the press to the marker. Returns true when the marker takes the press now.
   const CLICK_PX = 4, DOUBLE_MS = 500, answered = new WeakSet();
   let selecting = -Infinity;
-  const isArea = i => i.kind === "polygon" || !!i.points && !!(i.closed || i.fill) || !!globalThis.WaffleSchObjects?.isFrame?.(i);
+  const isArea = i => i.kind === "polygon" || !!i.points && !!(i.closed || i.fill) || WaffleSchObjects.isFrame(i);
   function press(host, e, open) {
     if (e.ctrlKey || e.metaKey || answered.has(e)) return false;
     answered.add(e);

@@ -377,8 +377,9 @@ globalThis.WaffleChecksCross = (() => {
   const badgeScore = b => -(WaffleFindings.RANK[b.severity] ?? 9);
   const badgeReaches = ({screen:[x,y], radius}, [left,top,right,bottom]) =>
     x + radius >= left && x - radius <= right && y + radius >= top && y - radius <= bottom;
+  const marks = () => G.WaffleProblemMarks;
   function boardBadgePlan(d, frame, list) {
-    const P = G.WaffleProblemMarks;
+    const P = marks();
     const cell = P.pcbCell(frame);
     if (!cell || list.length < 2) return null;
     return (planFor ||= P.register())(d, frame, [list], () => {
@@ -421,12 +422,12 @@ globalThis.WaffleChecksCross = (() => {
       const plan = boardBadgePlan(d, a, list);
       const areas = a.damageRects?.length ? a.damageRects : a.area ? [a.area] : null;
       const badges = !plan ? list : !areas ? plan.badges : plan.marks.filter(m => areas.some(box => badgeReaches(m,box))).map(m => m.badge);
-      const M = G.WaffleProblemMarks;
+      const M = marks();
       M.paintBadges(ctx, a, badges, "pcb", M.BOARD);
     };
     if (list.length > 1) overlay.panDamage = (a, dx, dy) => {
       const plan = boardBadgePlan(d, a, list);
-      return plan ? G.WaffleProblemMarks.groupPanDamage(plan.groups, a, plan.center, badgeScore, plan.radius, dx, dy) : [];
+      return plan ? marks().groupPanDamage(plan.groups, a, plan.center, badgeScore, plan.radius, dx, dy) : [];
     };
     return {overlay};
   }
@@ -437,7 +438,7 @@ globalThis.WaffleChecksCross = (() => {
     if (!list.length && d.kind === "schematic") return null;
     const b = pane.canvas.getBoundingClientRect();
     const x = cx - b.left, y = cy - b.top;
-    const P = G.WaffleProblemMarks;
+    const P = marks();
     const plan = d.kind === "pcb" && boardBadgePlan(d, P.paneFrame(pane, b), list);
     if (!plan) return P.badgeUnder(pane, list, d.kind === "pcb" ? "pcb" : "schematic", x, y);
     const hit = P.pick(plan, x, y);
@@ -457,7 +458,7 @@ globalThis.WaffleChecksCross = (() => {
       const pane = paneOf(e.target), b = pane && badgeAt(h, pane, e.clientX, e.clientY);
       if (!b) return;
       // Opened, it cross-probes to the problem in its own document.
-      if (G.WaffleProblemMarks.press(h, e, () => { h.info?.(b.text); K().focus(h, b.problems[0]); })) { e.preventDefault(); e.stopPropagation(); }
+      if (marks().press(h, e, () => { h.info?.(b.text); K().focus(h, b.problems[0]); })) { e.preventDefault(); e.stopPropagation(); }
     }, true);
   }
   // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.
