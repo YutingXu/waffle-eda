@@ -914,8 +914,9 @@
   //                    asks nor leaves anything under way;
   //   cancel()         keeps nothing, and returns the message;
   //   again            what Escape offers next, where the tool stays;
-  //   enter(p)         takes a typed point, or the pointer's by key; false when it cannot. For the module's tool, or
-  //                    while it is live where the editor has no tool of that name.
+  //   enter(p,{middle}) takes a typed point, or the pointer's by key; false when it cannot. middle: there is no pointer,
+  //                    and p is the view's middle. For the module's tool, or while it is live where the editor has no
+  //                    tool of that name.
   //   press(p,e)       a press at board point p with Select or its own tool and nothing in the hand, before the design's
   //                    own objects get it: true when it is this one's. A live mode is asked first, and alone (its
   //                    move(p,e) then also follows the pointer with no button down); then one with a grip there, then
@@ -2012,7 +2013,7 @@
   }
   function clickTool(p,opts){
     panelAct=null;   // a typed point is the tool's own
-    const own=liveTools.find(t=>t.enter&&(t.tool?t.tool===tool:t.live()));if(own)return own.enter(p);
+    const own=liveTools.find(t=>t.enter&&(t.tool?t.tool===tool:t.live()));if(own)return own.enter(p,opts);
     if(tool==="pick-point"){const r=pickResolve;pickResolve=null;setTool("select");r?.(p);return;}
     if(tool==="measure"){
       if(!measureStart || measureEnd){measureStart=p;measureEnd=null;info("Click the second measurement point.");}
@@ -3596,7 +3597,8 @@
         cursorTo(pointerHere().map((v,n)=>v+by[n]*doc().grid));return;}
       case "nudge":nudgeSelection(...boardStep(param).map(v=>v*doc().grid),true);return;
       case "place-at-pointer":{
-        pointer=param??pointerHere();return clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));}
+        const middle=!(param??pointer);
+        pointer=param??pointerHere();return clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer),{middle});}
       case "select-at-pointer":assignSelection(picked(pickAt(pointerHere())));chromeLater("selection");draw();return;
       case "tool-properties":{
         if(!pcb()&&globalThis.WaffleSchPlace?.popover(placeCtx()))return;

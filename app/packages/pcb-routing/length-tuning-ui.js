@@ -393,10 +393,10 @@ globalThis.WaffleLengthUI = (() => {
   }
   function start(s) { session = s; at = null; H.addLiveTool(live); H.redraw(); }
   function drop() { session = null; H.redraw(); return H.info("Length tuning cancelled."); }
-  function click(p) {
+  function click(p, {middle = false} = {}) {
     const doc = H.doc(), tool = H.tool(), point = H.pointer() || p;
     if (session) {
-      follow(point);
+      if (!middle) follow(point);
       const plan = session.commit(), used = session.properties(), changed = new Set([...(plan.remove || []), ...(plan.modify || []).map(m => m.id)]);
       const chosen = H.selection().some(id => changed.has(id));
       session = null;

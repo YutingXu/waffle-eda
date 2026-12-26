@@ -900,6 +900,25 @@ module.exports = async function liveTools(browser) {
       assert.equal(await live(), false); assert.deepEqual(await tuned(), [["46.00", amplitude]], (command ? "command, " : "click, ") + how);
     }
   });
+  await check("length tuning: a meander taken up again stays where it is when Enter finds no pointer on the canvas", async () => {
+    const window = () => inPage(() => { const h = WaffleNavHost, d = h.doc(); return WaffleLength.meanders(d).map(m => { const x = WaffleLength.meanderItems(d, m).flatMap(i => i.points || []).filter(p => Math.abs(p[1] - 30) > .01).map(p => p[0]); return [m.params, Math.min(...x), Math.max(...x)]; }); });
+    const retune = () => page.getByRole("button", {name:"Retune…"}).click(), out = () => page.mouse.move(1430, 500);
+    const apply = submit => async () => {
+      await act("length-tune", 200); await click([18, 30]); await key("Tab", 250); const d = page.getByRole("dialog", {name:"Length tuning properties"});
+      if (submit) { await out(); await d.getByLabel("Target length", {exact:true}).press("Enter"); } else await d.getByRole("button", {name:"Apply"}).click();
+      await d.waitFor({state:"hidden"}); await inPage(() => WaffleNavHost.canvas().focus());
+    };
+    const ROUTES = {"Properties":retune, "the context menu":async () => { await click([18, 30], {button:"right"}); await page.getByRole("menuitem", {name:/^Retune/}).click(); },
+      "Apply with the mouse":apply(false), "Apply with Enter":apply(true), "the command":async () => { await out(); await act("meander-retune"); }};
+    const begin = async (cx, route) => { await meanderDrag(); await inPage(cx => { const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx, cy:30}); WaffleNavHost.redraw(); }, cx); await wait(80); const was = await window(); await route(); assert.ok(await live(), "control: " + await status()); return was; };
+    for (const cx of [15, 10]) for (const [name, route] of Object.entries(ROUTES)) {
+      const was = await begin(cx, route); await out(); await wait(50); assert.equal(await inPage(() => WaffleNavHost.pointer()), null, "control"); await key("Enter");
+      assert.equal(await live(), false, name); assert.deepEqual(await window(), was, name + ", the view's middle at x=" + cx);
+    }
+    const ENDS = {"a click elsewhere":() => click([10, 32]), "the keyboard's cursor":async () => { for (let k = 0; k < 4; k++) await key("ArrowRight", 30); await key("Enter"); }};
+    for (const [name, end] of Object.entries(ENDS)) { const was = await begin(8, ROUTES["the command"]); await end(); assert.equal(await live(), false, name); assert.notDeepEqual(await window(), was, name + " is followed"); }
+    const was = await begin(15, ROUTES["the command"]); await click([10, 32], {button:"right"}); assert.equal(await live(), false); assert.deepEqual(await window(), was, "a right click cancels");
+  });
   await check("the meander commands leave a wire on a sheet alone", async () => {
     await OPS.wire.start(true); const before = await held(), depth = await steps(), said = await status();
     for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) { await act(a); assert.ok(await live(), a); assert.deepEqual([await held(), await steps(), await status()], [before, depth, said], a); }
