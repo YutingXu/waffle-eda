@@ -638,24 +638,25 @@ globalThis.WafflePanel = (() => {
     // (B2_GND, R1_2). boardNets: the name of each on its board, by which the board's rules know it.
     const drills = [], parts = [], dnp = new Set(), boardNets = new Map();
     const ownNames = inst => {
-      const nets = new Map();
-      return {ref: ref => ref + refSuffix(inst.index), net(net) {
-        if (net && !nets.has(net)) { nets.set(net, "B" + inst.index + "_" + net); boardNets.set(nets.get(net), net); }
-        return nets.get(net) ?? net;
-      }};
+      const nets = new Map(), ref = ref => ref + refSuffix(inst.index), net = net => {
+        let own = nets.get(net);
+        if (own === undefined) { nets.set(net, own = net && "B" + inst.index + "_" + net); if (net) boardNets.set(own, net); }
+        return own;
+      };
+      // A placed copy of a feature or drill gets its names.
+      return {ref, net, name(f) { if (f.net) f.net = net(f.net); if (f.ref) f.ref = ref(f.ref); f.instance = inst.index; return f; }};
     };
     let pourRegions = 0;
     for (const inst of G.instances) {
       if (options.odbRepeat && !inst.mirror) continue;
-      const m = modelOf(inst.board), own = ownNames(inst), named = f => ({...(f.net && {net: own.net(f.net)}), ...(f.ref && {ref: own.ref(f.ref)})});
+      const m = modelOf(inst.board), own = ownNames(inst);
       for (const [msg, n] of m.notes) if (!notes.has(msg)) notes.set(msg, n);
       for (const [key, list] of m.layers) {
         const target = layers.get(inst.transform.layer(key));
         if (!target) continue;
         for (const f of list) {
           if (f.text) continue; // labels and notes are written for the panel below
-          const placed = xf(f, inst.transform);
-          Object.assign(placed, named(f), {instance: inst.index});
+          const placed = own.name(xf(f, inst.transform));
           if (inst.mirror && Array.isArray(f.span)) {
             placed.span = [m.stack.length - 1 - f.span[1], m.stack.length - 1 - f.span[0]];
           }
@@ -663,11 +664,11 @@ globalThis.WafflePanel = (() => {
         }
       }
       if (flex) for (const [side, open] of Object.entries(flex.coverOpenings)) for (const f of m.flex.coverOpenings[inSide(inst, side)]) open.push({...xf(f, inst.transform), instance: inst.index});
-      for (const h of m.drills) drills.push({...h, ...named(h), at: inst.T(h.at), instance: inst.index,
+      for (const h of m.drills) drills.push(own.name({...h, at: inst.T(h.at),
         ...(inst.mirror && {span: [m.stack.length - 1 - h.span[1], m.stack.length - 1 - h.span[0]],
           ...(Array.isArray(h.viaSpan) ? {viaSpan: [m.stack.length - 1 - h.viaSpan[1], m.stack.length - 1 - h.viaSpan[0]]} : {}),
           ...(h.backdrill && {backdrill: h.backdrill === "top" ? "bottom" : "top", stop: inst.transform.layer(h.stop)})}),
-        ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {})});
+        ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {})}));
       for (const p of m.parts) {
         const at = inst.T([p.item.x, p.item.y]);
         const item = {...p.item, x: at[0], y: at[1], angle: inst.transform.angle(p.item.angle), ref: own.ref(p.item.ref || "?")};
