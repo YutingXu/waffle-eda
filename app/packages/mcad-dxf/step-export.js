@@ -242,7 +242,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // a cutout nor another hole, so the solid stays valid.
   function screenHoles(holes, rings, bodyOf, notes) {
     const byBody = rings.map(() => []);
-    if (!holes.length) return {holes, byBody};
+    if (!holes.length) return {holes, byBody, omitted: []};
     const edges = [];
     for (const {outline, cutouts} of rings) for (const r of [outline, ...cutouts])
       for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; edges.push([[r[i],r[i+1]],[r[j],r[j+1]]]); }
@@ -259,16 +259,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     for (const i of order) {
       const h = holes[i], r = h.d / 2, gap = 0.001;
       const body = bodyOf(h);
-      if (body < 0) { outside++; continue; }
+      if (body < 0) { outside++; omitted.push({...h, reason: "edge"}); continue; }
       const {x,y} = h;
       if (edgeIndex.query([x-r-gap,y-r-gap,x+r+gap,y+r+gap]).some(([a,b]) => Waffle.nearSegment([x,y],a,b) < r + gap)) {
-        edge++; continue;
+        edge++; omitted.push({...h, reason: "edge"}); continue;
       }
       const k = Math.round(h.x * 1e4) + "," + Math.round(h.y * 1e4);
-      if (seenHole.has(k)) { overlap++; continue; }
+      if (seenHole.has(k)) { overlap++; omitted.push({...h, reason: "overlap"}); continue; }
       const hx = Math.floor(x/hc), hy = Math.floor(y/hc), span = Math.ceil(r/hc) + 2;
       if (admitted.query([hx-span,hy-span,hx+span,hy+span]).some(o => Math.hypot(o.x-x,o.y-y) < r + o.d/2 + gap)) {
-        overlap++; continue;
+        overlap++; omitted.push({...h, reason: "overlap"}); continue;
       }
       admitted.insert(h, i);
       seenHole.add(k); into.set(h, body);
@@ -277,7 +277,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (outside) notes.push(outside + " drill hole" + (outside === 1 ? " lies" : "s lie") + " outside the board or in a cutout and " + (outside === 1 ? "was" : "were") + " omitted.");
     if (edge) notes.push(edge + " drill hole" + (edge === 1 ? " crosses" : "s cross") + " the board edge or a cutout and " + (edge === 1 ? "was" : "were") + " omitted.");
     if (overlap) notes.push(overlap + " overlapping or duplicate drill hole" + (overlap === 1 ? " was" : "s were") + " omitted.");
-    return {holes: kept, byBody};
+    return {holes: kept, byBody, omitted};
   }
   const placesOf = (doc, defs, datum) => WaffleGeometryMaterial.places(globalThis.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
   // Rigid-flex regions (rigid-flex.js): each becomes flat bodies at the height of its own stack (material.places);
@@ -592,7 +592,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       shapes.map(({outer, cutouts}) => ({outline: flattenLoop(outer, .002), cutouts: cutouts.map(c => flattenLoop(c, .002))})) : [];
     const bodyOf = ({x,y}) => rings.findIndex(({outline,cutouts}) => WaffleGeometry.inFlatRing(x,y,outline) &&
       !cutouts.some(c => WaffleGeometry.inFlatRing(x,y,c)));
-    const {holes, byBody} = rings.length ? screenHoles(through, rings, bodyOf, notes) : {holes: [], byBody: shapes.map(() => [])};
+    const {holes, byBody, omitted} = rings.length ? screenHoles(through, rings, bodyOf, notes) : {holes: [], byBody: shapes.map(() => []), omitted: []};
     const bodies = [];
     const contourOf = loop => resolvedArea([loop])[0].outer, drillLoops = hs => hs.map(h => circleLoop([h.x, h.y], h.d / 2, false));
     const addBody = (name, prisms, holes, extra) => prisms.forEach((prism, k) => bodies.push({name: name + (k ? " " + (k + 1) : ""), ...extra, prism, holes: k ? 0 : holes}));
@@ -638,7 +638,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     const name = String(doc.name || project.name || "Board");
     const materialHoles = o.holes !== false && shaped.length ? holes.concat(shaped.filter(h => bodyOf(h) >= 0)) : holes;
-    const board = {name, color: o.boardColor, thickness: t, z0: 0, z1: t, bodies, holes: materialHoles,
+    const board = {name, color: o.boardColor, thickness: t, z0: 0, z1: t, bodies, holes: materialHoles, omitted,
       bores: all, cutouts: profile.cutouts.length, exact};
 
     const parts = [], models = new Map();
