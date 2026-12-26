@@ -4258,6 +4258,122 @@ globalThis.WafflePolygonPour=(()=>{
     if(board){const b=boxOf(board);work=[Math.max(work[0],b[0]),Math.max(work[1],b[1]),Math.min(work[2],b[2]),Math.min(work[3],b[3])];}
     return {poly,board,work};
   }
+  // Rigid-flex: a region whose stack lacks the pour's layer ends the board for that layer, as the
+  // outline and the cutouts end it for every layer. splitBoard: the stored stack may hold such regions.
+  const filled=v=>v!=null&&!(Array.isArray(v)&&!v.length),splitBoard=doc=>filled(doc?.stackup?.substacks)&&filled(doc.stackup.regions);
+  const signedEnds=ends=>ends&&(ends.error||ends.signed);
+  // A region's ring without the edges that run out and back over themselves: no layer ends there. A board split by an
+  // earlier version (0.8.8 and before) holds them where the split line passes a notch, rounded apart when it is slanted.
+  function plainRing(ring){
+    const q=[...ring];
+    for(let i=0,left=q.length;left&&q.length>3;){
+      const n=q.length,[x,y]=q[i],p=q[(i+n-1)%n],w=q[(i+1)%n],ax=p[0]-x,ay=p[1]-y,bx=w[0]-x,by=w[1]-y;
+      if(ax*bx+ay*by>=0&&Math.abs(ax*by-ay*bx)<=SAFE*Math.max(Math.hypot(ax,ay),Math.hypot(bx,by))){q.splice(i,1);left=n-1;i=(i+n-2)%(n-1);}
+      else{left--;i=(i+1)%n;}
+    }
+    return q;
+  }
+  // The answer `asked` (a Map) keeps for these inputs, else read()'s.
+  function answered(asked,inputs,read){
+    const key=termOf(inputs);
+    if(!asked.has(key)){if(asked.size>=1024)asked.clear();asked.set(key,read());}
+    return asked.get(key);
+  }
+  // The regions of a split board: null (one stack), {error} (they cannot be read) or {regions, whole, ends}. lost: a
+  // region of a stack the board does not have. whole: the regions cover the board exactly once, by stacks it has.
+  // ends: what layerEnds said of a pour (a refill of any pour signs them all). Kept by the object regionsResolved gives
+  // for the board's stack and outline.
+  const regionsOf=new WeakMap();
+  function boardRegions(doc,defs){
+    if(!splitBoard(doc))return null;
+    const G=globalThis,st=doc.stackup;
+    let R;
+    try{
+      if(!G.WaffleRigidFlex)throw Error("the rigid-flex module is not loaded");
+      R=G.WaffleRigidFlex.regionsResolved(doc,defs);
+      if(!Array.isArray(st.regions)||R.stacks.length<2)throw Error("the layer stack is not readable");
+    }catch(e){// silent: probe (layerEnds words the error it returns, prepareSteps throws it, and the signature holds it)
+      return {error:e.message};
+    }
+    if(!R.split)return null;
+    const kept=regionsOf.get(R);if(kept)return kept;
+    const unknown=new Set(st.regions.filter(r=>r?.stack!=null&&!R.stacks.includes(r.stack)).map(r=>r.id));
+    const regions=R.regions.filter(r=>r.points.every(p=>finite(p?.[0])&&finite(p?.[1]))).map(r=>({points:plainRing(r.points),layers:new Set(r.copper.map(WaffleLayers.keyed)),lost:unknown.has(r.id)}));
+    const read={regions,whole:Array.isArray(doc.outline)&&doc.outline.length>=3&&R.coverage.ok&&!unknown.size&&regions.length===R.regions.length,ends:new Map()};
+    regionsOf.set(R,read);
+    return read;
+  }
+  const wideIsland=({outline:q})=>Math.abs(ringArea2(q))>SAFE*q.reduce((s,p,i)=>s+Math.hypot(p[0]-q[(i+1)%q.length][0],p[1]-q[(i+1)%q.length][1]),0);
+  const forwards=flat=>signedArea(flat)<0?reversed(flat):flat;
+  // Whether the pour P (settings, and its workBox) loses copper to a ring where the board ends: it runs into it, or
+  // comes nearer to one of its edges than the board clearance (the shapes prepareSteps gives them). Not one it ends at.
+  function meetsEdge(ring,P,{poly,board,work}){
+    const meets=rings=>{
+      const near=rings.filter(f=>f&&areaOverlaps(boxOf(f),work));
+      return near.length>0&&booleanMm([[poly],[board||poly],near],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).some(wideIsland);
+    };
+    return meets([forwards(ring.flat())])||P.boardClearance>0&&
+      meets(ring.map((p,i)=>rounded([p,ring[(i+1)%ring.length]],P.boardClearance+SAFE,P.arcApproximation,"outer")));
+  }
+  // The board's cutouts, kept by the rings WaffleBoardShape.holes gives for its shape: list, each {ring, box} (mm), and
+  // beside, what cutoutBeside said of a pour (a refill of any pour signs them all).
+  const cutoutsOf=new WeakMap(),NO_CUTOUTS={list:[],beside:new Map()};
+  function boardCutouts(doc){
+    let rings;try{rings=globalThis.WaffleBoardShape?.holes?.(doc);}catch{return NO_CUTOUTS;}
+    if(!rings?.length)return NO_CUTOUTS;
+    let kept=cutoutsOf.get(rings);
+    if(!kept)cutoutsOf.set(rings,kept={list:rings.filter(ring=>ring.length>=3).map(ring=>({ring,box:boxOf(ring.flat())})),beside:new Map()});
+    return kept;
+  }
+  // Whether a cutout outside the box the pour P works in lies within its board clearance.
+  function cutoutBeside(doc,P,{list,beside}){
+    if(!(P.boardClearance>0)||!list.length)return false;
+    const W=workBox(doc,P.outline),reach=clipBox(W.work,P.boardClearance+1);
+    const near=list.filter(({box})=>areaOverlaps(box,reach)&&!areaOverlaps(box,W.work));if(!near.length)return false;
+    return answered(beside,[P.outline,W.work,P.boardClearance,P.arcApproximation],()=>near.some(({ring})=>meetsEdge(ring,P,W)));
+  }
+  // layerEnds(doc, defs, P): null where the layer of the pour P (settings) is there all over it, else
+  //   {islands, signed, uncertain}: the areas without the layer that reach the pour ([{outline, holes}], mm), the term
+  //     (termOf) of what they were read from, and whether the regions leave open that the layer is there in one of them;
+  //   {error}: the regions cannot be read, so nobody knows where the layer is.
+  function layerEnds(doc,defs,P){
+    if(P.cutout||P.shelved||!COPPER.test(P.layer))return null;
+    const B=boardRegions(doc,defs);
+    if(!B)return null;
+    if(B.error)return {error:"The board regions cannot be read ("+B.error+"), so the pour cannot tell where "+P.layer+" exists."};
+    const layer=WaffleLayers.keyed(P.layer);
+    return answered(B.ends,[layer,P.outline,P.boardClearance,P.arcApproximation],()=>endsIn(doc,B,P,layer));
+  }
+  function endsIn(doc,B,P,layer){
+    const W=workBox(doc,P.outline),{poly,board,work}=W,c=P.boardClearance;
+    if(!(work[0]<work[2]&&work[1]<work[3]))return null;
+    // Only the regions in reach of the pour: they are what it signs, so one far away must not move a joined corner.
+    const reach=clipBox(work,c+1),regions=B.regions.filter(r=>areaOverlaps(boxOf(r.points.flat()),reach));
+    const has=r=>!r.lost&&r.layers.has(layer),lacking=regions.filter(r=>!has(r));
+    const meets=({outline})=>meetsEdge(outline,P,W);
+    let islands=lacking.map(r=>({outline:r.points,holes:[]})),doubt=[];
+    // Regions that do not tile the board: what none of them covers has no layer either. Each region is
+    // taken SAFE larger, so that two whose shared border was rounded apart leave no slit. The regions
+    // without the layer are joined: where two of them overlap, the edge of one is no end of the layer.
+    if(!B.whole){
+      const [x0,y0,x1,y1]=reach,box=[x0,y0,x1,y0,x1,y1,x0,y1],rings=(rs,d)=>rs.map(r=>offsetRing(forwards(r.points.flat()),d,P.arcApproximation)).filter(Boolean),without=rings(lacking,0);
+      const gaps=booleanMm([[box],[board||box],rings(regions,SAFE)],w=>w[0]!==0&&w[1]!==0&&w[2]===0).filter(wideIsland);
+      islands=[...union(without),...gaps];
+      doubt=[...gaps,...booleanMm([without,rings(regions.filter(has),0),[board||box]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).filter(wideIsland),...regions.filter(r=>r.lost).map(r=>({outline:r.points}))];
+    }
+    islands=islands.filter(meets);
+    if(!islands.length)return null;
+    return {islands,uncertain:doubt.some(meets),signed:termOf(B.whole?islands.map(i=>i.outline):
+      regions.map(r=>[has(r),r.points]),fastHasher(true))};
+  }
+  const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
+    layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
+  // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
+  function regionsWarning(doc,defs,list=polygons(doc)){
+    const B=boardRegions(doc,defs);
+    if(!B||B.error||B.whole)return "";
+    return uncertainText([...new Set(list.map(p=>settings(p)).filter(P=>layerEnds(doc,defs,P)?.uncertain).map(P=>P.layer))]);
+  }
   // Journaled item deltas can also reuse the preparation of unaffected
   // objects in an unchanged integer frame. Scoped clearance rules can read other
   // objects, so those rules always evaluate on the complete board.
@@ -5082,10 +5198,19 @@ globalThis.WafflePolygonPour=(()=>{
       const n=board.length>>1;
       for(let i=0;i<n;i++){const j=(i+1)%n;obstacle([[board[2*i],board[2*i+1]],[board[2*j],board[2*j+1]]],0,P.boardClearance);}
     }
-    // Board cutouts (WaffleBoardShape.holes) are removed from the pour, with the board clearance around them.
-    for(const h of globals?(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||[];}catch{return [];}})():[]){
-      if(h.length<3)continue;const flat=h.flatMap(p=>[+p[0],+p[1]]);if(!near(boxOf(flat)))continue;add(CLS.O,flat);
-      if(P.boardClearance>0)for(let i=0;i<h.length;i++)obstacle([h[i],h[(i+1)%h.length]],0,P.boardClearance);
+    // Board cutouts are removed from the pour, with the board clearance around them, also around one beside the pour.
+    for(const {ring,box} of globals?boardCutouts(doc).list:[]){
+      if(near(box))add(CLS.O,ring.flat());
+      if(P.boardClearance>0&&areaOverlaps(box,clipBox(work,P.boardClearance+1)))ring.forEach((p,i)=>obstacle([p,ring[(i+1)%ring.length]],0,P.boardClearance));
+    }
+    // Where the pour's layer ends inside the board, the pour ends too, with the same clearance.
+    const ends=globals?layerEnds(doc,defs,P):null;
+    if(ends?.error)throw Error(ends.error);
+    if(ends?.uncertain)stats.warning=[stats.warning,uncertainText([P.layer])].filter(Boolean).join(" ");
+    for(const {outline,holes} of ends?.islands||[]){
+      add(CLS.O,outline.flat());
+      for(const h of holes){const flat=h.flat();put({cls:CLS.O,flat:signedArea(flat)>0?reversed(flat):flat,oriented:true});}
+      for(const ring of [outline,...holes])ring.forEach((p,i)=>obstacle([p,ring[(i+1)%ring.length]],0,P.boardClearance));
     }
     // Integer frame: 10 nm resolution unless the geometry is too large
     // for exact 2^24 coordinates.
@@ -8058,6 +8183,9 @@ globalThis.WafflePolygonPour=(()=>{
       else if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
     }
     Object.assign(basis,{version,changed:changedIds,holes,measured:WafflePCBPours.measuredCopper(rules),byRow});
+    const cutouts=boardCutouts(doc);
+    if(cutouts.list.length)/** @type {any} */(basis).beside=new Set(list.filter(p=>cutoutBeside(doc,settings(p),cutouts)).map(p=>p.id));
+    if(splitBoard(doc))/** @type {any} */(basis).ends=new Map(list.map(p=>[p.id,signedEnds(layerEnds(doc,defs,settings(p)))]));
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
     for(const p of list){
@@ -8125,6 +8253,9 @@ globalThis.WafflePolygonPour=(()=>{
     for(let i=0;i<M.length;i++){const x=M[i];a=Math.imul(a^x,16777619);b=Math.imul((b<<5|b>>>27)^x,0x9e3779b1);}
     return rowTerm(a,b);
   }
+  // The term of a value. h.value folds words without turning them, so a change of the top bits of two numbers can
+  // cancel out in it: a ring mirrored about an axis, a line moved from 0 to 2. In a term it does not.
+  function termOf(v,h=fastHasher()){const words=[];h.record(v,words);return wordsTerm(words);}
   const sumOf=()=>({n:0,lo:0,hi:0});
   function sumAdd(S,x,sign){const lo=x%SUM_SPLIT;S.n+=sign;S.lo+=sign*lo;S.hi+=sign*((x-lo)/SUM_SPLIT);}
   function sumMix(h,tag,S){h.mix(tag);h.mix(S.n|0);h.mix(S.lo>>>0);h.mix(Math.floor(S.lo/4294967296)|0);h.mix(S.hi>>>0);h.mix(Math.floor(S.hi/4294967296)|0);}
@@ -8328,11 +8459,15 @@ globalThis.WafflePolygonPour=(()=>{
       // What this engine pours otherwise than an earlier build did says nothing of copper that came with the board
       // (source): it was not poured here, and stays current as it was.
       const stored=byPolygon.get(p.id);
-      if(!stored?.some(r=>r.source!==undefined)){
-        if(necks&&nestedIslands(stored))h.value("necks of nested islands");
-        if(holes&&stored)sumMix(h,0x48,holes);
-        if(ink)sumMix(h,0x49,ink);
-      }
+      const here=!stored?.some(r=>r.source!==undefined);
+      if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
+      // A pour used to keep no board clearance from a cutout outside the box it works in.
+      if(here&&stored?.length&&basis.beside?.has(p.id))h.value("clearance from cutouts beside the pour");
+      // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
+      const ends=basis.ends?.get(p.id);
+      if(ends){h.value("layer ends");h.value(ends);}
+      if(here&&holes&&stored)sumMix(h,0x48,holes);
+      if(here&&ink)sumMix(h,0x49,ink);
       // Copper poured while a measured scope matched nothing signed as the right copper does (its digest says where
       // the scope reaches, not what the pour found in it), so such boards are filled once more.
       if(basis.measured&&regions&&!(stored?.length&&stored.every(r=>r.source!==undefined)))h.value("measured copper scopes");
@@ -8410,6 +8545,7 @@ globalThis.WafflePolygonPour=(()=>{
   function reuseKey(rc,P){
     const h=fastHasher(),{id,...rest}=P;
     h.mix(rc.common[0]);h.mix(rc.common[1]);h.value(rest);
+    if(splitBoard(rc.doc))h.value(signedEnds(layerEnds(rc.doc,rc.defs,P)));
     if(P.net&&rc.connect){
       h.value(rc.connect.power(P.net));h.value(rc.connect.currentOf(P.net));
       try{h.value(globalThis.WaffleStackup?.layerInfo?.(rc.doc,P.layer,rc.defs)?.thickness??null);}catch{h.value("stack?");}
@@ -8962,13 +9098,13 @@ globalThis.WafflePolygonPour=(()=>{
   }
   const failedPour=(p,reason)=>({id:p.id,name:p.name||"",layer:p.layer,net:p.net||"",reason});
   // The editor's message after a run that committed with failed pours (else the given text).
-  function repouredText(result,text){
-    const f=result?.failed||[];
-    if(!f.length)return result?.blocked?.length?"Dependent pours were not filled: an earlier pour needs a refill.":text;
+  function repouredText(result,text,doc,defs){
+    const f=result?.failed||[],warning=doc?regionsWarning(doc,defs):"",more=warning&&" · Warning: "+warning;
+    if(!f.length)return (result?.blocked?.length?"Dependent pours were not filled: an earlier pour needs a refill.":text)+more;
     const name=x=>x.name||((x.net||"no net")+" on "+x.layer),one=f.length===1,regions=new Set((result.regions||[]).map(r=>r.polygon)),had=f.filter(x=>regions.has(x.id)).length;
     return (f.length===1?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
       (!had?(one?" has":" have")+" no copper: ":had<f.length?" were not filled: ":" kept "+(one?"its":"their")+" previous copper and stay"+(one?"s":"")+" stale: ")+f[0].reason+
-      (result.blocked?.length?". Dependent pours were not filled either.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".");
+      (result.blocked?.length?". Dependent pours were not filled either.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".")+more;
   }
   const seconds=ms=>ms>=1000?Math.round(ms/1000)+" s":Math.round(ms)+" ms";
   const failureText=e=>e instanceof RuleError?"a design rule could not be applied ("+e.message.slice(0,160)+")"
@@ -9027,7 +9163,7 @@ globalThis.WafflePolygonPour=(()=>{
     // A moved upstream outline can lose a current dependency while its retained copper still
     // occupies the old site. A result calculated against its intended position is unverified too.
     const deps=pourDependencies(ctx.doc,ctx.defs,ctx.list,ctx.options,ctx.previous);
-    const eligible=evaluatedPours(ctx.doc),selected=ctx.options.only?new Set(ctx.options.only):null,ids=[];
+    const eligible=WaffleCopper.evaluated(ctx.doc),selected=ctx.options.only?new Set(ctx.options.only):null,ids=[];
     forwardMarkPrerequisites(ctx.list,deps,(p,j)=>!ctx.unavailable[j]&&(!selected||eligible.has(p.id)||selected.has(p.id)),i=>ctx.unavailable[i],(p,j)=>{
       ctx.unavailable[j]=1;
       if(stats[p.id]){
@@ -9650,7 +9786,7 @@ globalThis.WafflePolygonPour=(()=>{
         REUSE.last={doc:doc.id,ms,main,commit,restarts,worker:(pool?.stats?.().workerMs||0)-w0,solved:REUSE.stats.solved-s0.solved,
           inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,stage1Hits:REUSE.stats.stage1Hits-s0.stage1Hits,joined:REUSE.stats.joined-s0.joined,at:Date.now()};
         try{A?.end?.(token,{committed:true});}catch{/* display only */}
-        info(repouredText(applied,"Polygon pours repoured"));
+        info(repouredText(applied,"Polygon pours repoured",doc,currentDefs));
         return applied;
       }
     }catch(e){
@@ -9766,7 +9902,7 @@ globalThis.WafflePolygonPour=(()=>{
   // reads "source". Call inside ctx.edit() for undo. options.result: a repourAll result computed
   // earlier for this exact document state (live pours).
   function apply(doc,defs,options={},preparedSource){
-    if(!rulesReadyForEdit(doc,options))throw Error("Load the design rules before repouring polygons.");
+    if(!rulesReadyForEdit(doc,options))throw Error(ruleDependency(doc,options)==="WaffleRigidFlex"?NO_REGIONS:"Load the design rules before repouring polygons.");
     const publication=preparedSource||{keepItemHashes:value=>{publication.itemHashes=value;}};
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false,publication);
     const result=options.result||runSync(repourSteps(doc,defs,options)),previous=doc.pcbDrawing?.pours||[];
@@ -9989,12 +10125,12 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return start();
     }
-    if(current(doc,defs,options))return info("Polygon pours are up to date");
+    if(current(doc,defs,options))return info(repouredText(null,"Polygon pours are up to date",doc,defs));
     specOnChange();
     const t0=now(),s0={...REUSE.stats};let res=null;
     edit(()=>{res=apply(doc,defs,options);});restamp(doc,res?.stats?.reuseSeq);
     const ms=now()-t0;REUSE.last={ms,main:ms,worker:0,solved:REUSE.stats.solved-s0.solved,inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,joined:0,at:Date.now()};
-    info(repouredText(res,"Polygon pours repoured"));
+    info(repouredText(res,"Polygon pours repoured",doc,defs));
     return res;
   }
   // The physical verdict is a read. It never starts a load, adopts source
@@ -10005,12 +10141,14 @@ globalThis.WafflePolygonPour=(()=>{
   // state memo, whenever something the journal does not record may have changed.
   let pageSigning=null;
   const ruleLoads=new Map(),ruleLoadFailures=new Set();
+  const NO_REGIONS="The board's regions have their own layer stacks, and the rigid-flex module that reads them is not loaded.";
   function copperProject(doc,options){
     const G=globalThis,H=live.host,active=H?.doc?.()===doc?H.project?.():G.WaffleNavHost?.project?.();
     return options?.project??G.WaffleSignals?.projectOf?.(doc)??(active?.documents?.includes(doc)?active:undefined);
   }
   function ruleDependency(doc,options){
     const G=globalThis,project=copperProject(doc,options);
+    if(!G.WaffleRigidFlex&&splitBoard(doc))return "WaffleRigidFlex";
     if((!G.WaffleRules?.stored||!G.WaffleProjectRules)&&(project?.rules!=null||options?.rules?.list||doc.rules?.list))
       return "WaffleRules";
     if(G.WaffleDesignQuery)return null;
@@ -10038,25 +10176,25 @@ globalThis.WafflePolygonPour=(()=>{
   function queryPending(doc,options){return !!ruleDependency(doc,options);}
   function loadCommonJSRules(name){
     if(typeof globalThis.WaffleLazy?.need==="function"||typeof module==="undefined"||typeof require!=="function")return false;
-    if(name==="WaffleRules")require("../drc/rules.js");
+    if(name==="WaffleRigidFlex")require("../pcb-stackup/rigid-flex.js");
+    else if(name==="WaffleRules")require("../drc/rules.js");
     else require("../query/design-query.js");
     return !!globalThis[name];
   }
   function rulesReadyForEdit(doc,options){
-    const dependency=ruleDependency(doc,options);
-    if(!dependency)return true;
-    if(!loadCommonJSRules(dependency))return false;
-    const next=ruleDependency(doc,options);
-    return !next||next!==dependency&&loadCommonJSRules(next)&&!queryPending(doc,options);
+    const seen=new Set();
+    for(let name; (name=ruleDependency(doc,options));seen.add(name))
+      if(seen.has(name)||!loadCommonJSRules(name))return false;
+    return true;
   }
   async function queryReady(doc,options){
     const seen=new Set();
     for(let name; (name=ruleDependency(doc,options));){
-      if(seen.has(name))throw Error("The design rules' scope compiler could not be loaded.");
+      if(seen.has(name))throw Error(name==="WaffleRigidFlex"?NO_REGIONS:"The design rules' scope compiler could not be loaded.");
       seen.add(name);
       const load=loadRuleDependency(name);
       if(load)await load;
-      else if(!loadCommonJSRules(name))throw Error("The design rules' scope compiler is unavailable.");
+      else if(!loadCommonJSRules(name))throw Error(name==="WaffleRigidFlex"?NO_REGIONS:"The design rules' scope compiler is unavailable.");
     }
   }
   function sourceMode(doc){
@@ -10099,7 +10237,7 @@ globalThis.WafflePolygonPour=(()=>{
   const copperModules=(H,project,undo)=>{
     const G=globalThis;
     return [H,project,undo,G.WafflePCBText?.lettering(),G.WaffleLazy,G.WafflePCBPours,G.WaffleBoardShape,
-      G.WaffleStackup,G.WaffleRules,G.WaffleProjectRules,G.WaffleSignals,G.WaffleDesignQueryRecord,
+      G.WaffleStackup,G.WaffleRigidFlex,G.WaffleRules,G.WaffleProjectRules,G.WaffleSignals,G.WaffleDesignQueryRecord,
       G.WaffleDesignQuery,G.WaffleQuery,G.WaffleHierarchy,G.WaffleAltiumRules,G.WafflePCBAppearance,
       G.WaffleComponentClasses,G.WaffleRooms,G.WaffleDFA,G.WaffleLength];
   };
@@ -10187,7 +10325,7 @@ globalThis.WafflePolygonPour=(()=>{
 
     if(cachedOnly===true)return null;
     const context=project===options.project?options:{...options,project};
-    const source=sourceMode(doc),evaluated=evaluatedPours(doc);
+    const source=sourceMode(doc),evaluated=WaffleCopper.evaluated(doc);
     const active=polygons(doc);
     const unpoured=active.filter(p=>!evaluated.has(p.id)).map(p=>p.id);
     const owners=Object.create(null);
@@ -10325,7 +10463,7 @@ globalThis.WafflePolygonPour=(()=>{
   // old position of a moved object through the pour signatures.)
   function affected(doc,ids,defs,options={}){
     const reach=ruleReach(doc,pourRules(doc,options),options);
-    const list=polygons(doc),poured=evaluatedPours(doc);
+    const list=polygons(doc),poured=WaffleCopper.evaluated(doc);
     const byId=new Map((doc.items||[]).map(i=>[i.id,i])),hit=new Set();
     const after=p=>{const k=list.indexOf(p);for(const q of list.slice(k))if(q===p||q.layer===p.layer&&poured.has(q.id))hit.add(q.id);};
     for(const id of ids||[]){
@@ -10519,7 +10657,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
 
   function pendingPlanes(doc){
-    const evaluated=evaluatedPours(doc);
+    const evaluated=WaffleCopper.evaluated(doc);
     return polygons(doc).filter(p=>p.powerPlane&&!evaluated.has(p.id)).map(p=>p.id);
   }
 
@@ -10599,13 +10737,7 @@ globalThis.WafflePolygonPour=(()=>{
   const known=new Map();
   function noteKnown(){for(const d of live.host?.project?.()?.documents||[])if(d.kind==="pcb"&&!known.has(d.id))known.set(d.id,new Set((d.items||[]).filter(i=>i.kind==="polygon").map(i=>i.id)));}
   const added=(doc,id)=>{const k=known.get(doc.id);if(!k||k.has(id))return false;const i=(doc.items||[]).find(x=>x.id===id);return !!i&&!i.shelved&&!i.cutout;}; // known pours first: no item scan per pour
-  function evaluatedPours(doc){
-    const d=doc.pcbDrawing,ids=new Set([...Object.keys(d?.pourSignatures||{}),...(WaffleCopper.unverified(d)||[])]);
-    if(d)for(const p of doc.items||[])if(p.kind==="polygon"&&p.copperBasis)ids.add(p.id);
-    for(const r of WaffleCopper.regions(doc))if(r.polygon!=null)ids.add(r.polygon);
-    return ids;
-  }
-  function eligibleStale(doc,staleIds,evaluated=evaluatedPours(doc)){
+  function eligibleStale(doc,staleIds,evaluated=WaffleCopper.evaluated(doc)){
     if(!staleIds.length)return [];
     return staleIds.filter(id=>evaluated.has(id)||added(doc,id));
   }
@@ -10724,7 +10856,7 @@ globalThis.WafflePolygonPour=(()=>{
     // The usual source-adoption path handles those edits with its provenance checks.
     if(drawing?.sourceFill||drawing?.pourSignatureVersion===3||
       (doc.items||[]).some(i=>i.sourcePour!=null))return {unsupported:true};
-    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet}),keep=new Set(known),evaluated=evaluatedPours(doc);
+    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet}),keep=new Set(known),evaluated=WaffleCopper.evaluated(doc);
     const eligible=id=>evaluated.has(id)||!keep.has(id);
     const basis=yield* pauses(polygonBasisSteps(doc,defs,options,SLICE_CHUNK));
     let sigs=yield* pauses(regionSignatureSteps(basis,drawing?.pours||[],SLICE_CHUNK));
@@ -10895,7 +11027,7 @@ globalThis.WafflePolygonPour=(()=>{
   function scheduleShown(){
     const H=live.host,doc=H?.doc?.();
     if(doc?.kind!=="pcb"||doc.pcbDrawing?.sourceFill||!liveEnabled())return;
-    if(inspectCopper(doc,H.defs(),{project:H.project?.()},true)?.state!=="current"&&evaluatedPours(doc).size)schedule();
+    if(inspectCopper(doc,H.defs(),{project:H.project?.()},true)?.state!=="current"&&WaffleCopper.evaluated(doc).size)schedule();
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
@@ -10936,11 +11068,16 @@ globalThis.WafflePolygonPour=(()=>{
     tileSettled(doc,rev);
     return true;
   }
+  // A refill nobody asked for says what the regions leave open once, not after every edit (the Pours panel keeps it).
+  const saidOfRegions=new WeakMap();
   // commit() gives the bases it wrote (replacedBases): the change names those polygons too.
   function publishLiveCopper(host,doc,commit){
     const span=globalThis.WaffleDiagnostics?.performance?.begin("pours","publish"),touched=hintFor(doc);
     try{host.derive(()=>{const bases=commit();touched?.items.push(...bases.keys());},{source:"pours",touched});span?.end("completed");}
     catch(error){span?.end("failed");throw error;}
+    const warning=regionsWarning(doc,host.defs());
+    if(warning&&warning!==saidOfRegions.get(doc))host.info?.(warning);
+    saidOfRegions.set(doc,warning);
   }
   // A DRC pass reads one revision of the stored copper. Let an automatic
   // refill resume its current work after the last reader releases that board.
@@ -11371,7 +11508,7 @@ globalThis.WafflePolygonPour=(()=>{
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
     if(!r)return;
     const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
-    host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+"."));
+    host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".",d,defs));
   }
   function attachLive(host){
     if(!host)return;
@@ -11540,6 +11677,7 @@ globalThis.WafflePolygonPour=(()=>{
   //              `unpoured` the never-poured ones) were filled on a copy, exactly as Repour All
   //              would: the document is unchanged.
   //   "pending"  (solve false) `pending` lists the pours that need the fill; regions is null.
+  //   warning:   what must be said of the copper, filled or stored (regionsWarning).
   //   imported:  regions imported without an editable pour (noneditable artwork). They are always
   //              plotted as stored, never solved: {count, fresh} (fresh false: the board changed since).
   // Output preparation runs on a private drawing. A no-solve probe never
@@ -11553,10 +11691,11 @@ globalThis.WafflePolygonPour=(()=>{
     const known=stateMemo.get(doc)?.report,report=inspectCopper(doc,defs,context);
     const importedOf=regions=>{const count=artworkOf(regions).length;return count?{count,fresh:report.imported?.fresh??false}:null;};
     const imported=importedOf(report.regions);
-    const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported});
+    const warning=regionsWarning(doc,defs),said=warning?{warning}:null;
+    const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported,...said});
     if(!report.source&&!report.stale.length&&!report.unpoured.length&&!report.reason)return ready(report.regions);
     const active=polygons(doc);
-    const evaluated=evaluatedPours(doc);
+    const evaluated=WaffleCopper.evaluated(doc);
     if(options.evaluatedOnly)for(const i of doc.items)if(i.sourcePour!=null)evaluated.add(i.sourcePour);
     const requested=ids=>options.evaluatedOnly?ids.filter(id=>evaluated.has(id)):ids;
     const pending=ids=>({state:"pending",regions:null,filled:[],pending:ids,imported});
@@ -11564,8 +11703,9 @@ globalThis.WafflePolygonPour=(()=>{
       if(options.solve===false)return pending(requested(active.map(p=>p.id)));
       throw Error("The copper rules need unavailable project members. No outputs were made.");
     }
-    if(report.reason==="WaffleRules"||report.reason==="WaffleDesignQuery"){
+    if(report.reason==="WaffleRules"||report.reason==="WaffleDesignQuery"||report.reason==="WaffleRigidFlex"){
       if(options.solve===false)return pending(requested(active.map(p=>p.id)));
+      if(report.reason==="WaffleRigidFlex")throw Error(NO_REGIONS+" No outputs were made.");
       throw Error(report.state==="pending"?"The design rules' scopes are still loading. Try the outputs again in a moment.":
         "The design rules' scopes cannot be verified. No outputs were made.");
     }
@@ -11596,7 +11736,7 @@ globalThis.WafflePolygonPour=(()=>{
     const regions=[...WaffleCopper.regions(view)];
     const order=active.map(p=>p.id).filter(id=>filled.has(id));
     const unpoured=new Set(report.unpoured);
-    return {state:"filled",regions,filled:order,unpoured:order.filter(id=>unpoured.has(id)),pending:[],imported:importedOf(regions)};
+    return {state:"filled",regions,filled:order,unpoured:order.filter(id=>unpoured.has(id)),pending:[],imported:importedOf(regions),...said};
   }
   function importedFresh(doc,defs,context,boardMatch){
     // The board's own stamp, until a repour writes that one again and keeps the artwork's apart (importedStamp).
@@ -11910,7 +12050,7 @@ globalThis.WafflePolygonPour=(()=>{
     h.value(doc.outline||null);
     {const ch=(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||null;}catch{return null;}})();if(ch?.length)h.value(ch);}
     h.value(rules);
-    if(smart)h.value(doc.stackup||null);
+    if(smart||splitBoard(doc))h.value(termOf(doc.stackup||null));
     return h.hex();
   }
   // Build every session from scratch (keyed full prepare in idle slices, then one init).
@@ -12267,7 +12407,7 @@ globalThis.WafflePolygonPour=(()=>{
       return;
     }
     tiles.building=null;tiles.quick=false;tiles.full=false;
-    const evaluated=mirror?evaluatedPours(doc):null;
+    const evaluated=mirror?WaffleCopper.evaluated(doc):null;
     // A mirror preview reads only the edited objects, so it is for boards where an edit changes no
     // other object's rules: no automatic connect styles, and rule scopes the kit can narrow (each
     // preview then asks the table what the edit touched; anything beyond the edited objects and the
@@ -12342,7 +12482,7 @@ globalThis.WafflePolygonPour=(()=>{
       tiles.warm=null;
       if(tiles.state||tiles.building||tiles.busy||!liveEnabled()||tileDragging()||H!==live.host||
           H.doc?.()!==doc||H.project?.()!==project||revisionOf(H)!==rev||!mirrorTileBoard(doc,project))return;
-      const active=polygons(doc),evaluated=evaluatedPours(doc),autoRules=hasConnectRules(pourRules(doc,{project}),"auto");
+      const active=polygons(doc),evaluated=WaffleCopper.evaluated(doc),autoRules=hasConnectRules(pourRules(doc,{project}),"auto");
       if(active.some(p=>!evaluated.has(p.id)||autoConnections(settings(p),autoRules))||!narrowScopes(doc,H.defs(),project))return;
       tileRebuild();
     });
@@ -12635,7 +12775,7 @@ globalThis.WafflePolygonPour=(()=>{
     return best;
   }
 
-  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.waiters.size;},
