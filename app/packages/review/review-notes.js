@@ -30,6 +30,15 @@ globalThis.WaffleReviewNotes=(()=>{
     c.setAttribute("aria-label",title);c.onchange=()=>run(()=>change(type==="checkbox"?c.checked:c.value));
     if(type==="checkbox")l.className="rn-check";l.append(name,c);parent.append(l);return c;
   }
+  // A length: value, limits and change in mm, the field in the project's unit.
+  function length(parent,title,value,min,max,step,change) {
+    const U=G.Waffle.units,unit=host.units();
+    return input(parent,title+" ("+unit+")",U.value(value,unit),v=>{
+      const mm=v===""?NaN:U.toMm(Number(v),unit);
+      if(!(mm>min-1e-6&&mm<max+1e-6))throw Error(title+": enter a length from "+U.format(min,unit)+" to "+U.format(max,unit)+".");
+      change(mm);
+    },{type:"number",min:U.value(min,unit),max:U.value(max,unit),step:unit==="mil"?"any":step});
+  }
   function group(parent,title) {const s=el("fieldset"),legend=el("legend",title);s.append(legend);parent.append(s);return s;}
   function repaint(){const d=host.doc();host.invalidateDocument(d.id);host.redraw(true);}
   function local(fn){
@@ -213,10 +222,7 @@ globalThis.WaffleReviewNotes=(()=>{
     input(s,"Drawing tool",brush,v=>{brush=v;storeBrush();if(!armed)arm();else refresh();},{options:[["pen","Pen"],["highlighter","Highlighter"],["eraser","Whole-stroke eraser"]]});
     if(brush!=="eraser"){
       input(s,"Ink colour",colour,v=>{colour=v;storeBrush();},{options:M.colours.map(c=>[c,pretty(c)])});
-      input(s,"Stroke width (mm)",brush==="highlighter"?highWidth:penWidth,v=>{
-        const n=Number(v);if(!Number.isFinite(n)||n<.1||n>20)throw Error("Choose a width from 0.1 to 20 mm.");
-        if(brush==="highlighter")highWidth=n;else penWidth=n;storeBrush();
-      },{type:"number",min:.1,max:20,step:.05});
+      length(s,"Stroke width",brush==="highlighter"?highWidth:penWidth,.1,20,.05,n=>{if(brush==="highlighter")highWidth=n;else penWidth=n;storeBrush();});
     }
     btn(s,armed?"Finish sketch":"Start sketch",()=>{if(armed){host.setTool("select");release();refresh();}else arm();});
   }
@@ -246,13 +252,10 @@ globalThis.WaffleReviewNotes=(()=>{
       }
       btn(s,"Edit checklist",()=>editChecklist(i));return;
     }
-    if(k==="inkStroke"){s.append(el("span",pretty(i.ink.brush)+" · "+i.ink.width+" mm"));return;}
+    if(k==="inkStroke"){s.append(el("span",pretty(i.ink.brush)+" · "+G.Waffle.units.format(i.ink.width,host.units())));return;}
     btn(s,"Edit note text",()=>editRich(i));
     input(s,"Note colour",i[k].colour,v=>editCurrent(i.id,"Change note colour",live=>{live[k].colour=v;}),{options:M.colours.map(c=>[c,pretty(c)])});
-    for(const [key,title] of [["w","Note width (mm)"],["h","Note height (mm)"]])input(s,title,i[key],v=>{
-      const n=Number(v);if(!Number.isFinite(n)||n<4||n>10000)throw Error("Choose a note size from 4 to 10000 mm.");
-      editCurrent(i.id,"Resize note",live=>{live[key]=n;});
-    },{type:"number",min:4,max:10000,step:.5});
+    for(const [key,title] of [["w","Note width"],["h","Note height"]])length(s,title,i[key],4,10000,.5,n=>editCurrent(i.id,"Resize note",live=>{live[key]=n;}));
     if(k==="sticky") {
       const v=M.localView(d);
       btn(s,v.minimized.has(i.id)?"Restore note":"Minimize note",()=>local(state=>{if(state.minimized.has(i.id))state.minimized.delete(i.id);else state.minimized.add(i.id);}));

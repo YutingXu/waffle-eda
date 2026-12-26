@@ -87,6 +87,14 @@ globalThis.WaffleDiff = (() => {
   const natural = (a, b) => collator ? collator.compare(String(a), String(b)) : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
   const round = (v, d = 4) => num(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v;
   const fmt = (v, d = 4) => num(v) ? String(round(v, d)) : v == null ? "none" : typeof v === "string" ? (v === "" ? "empty" : v) : short(JSON.stringify(v));
+  // The text of a change says its lengths as parts (Waffle.units): `text` is in mm, told(change, "text", unit) in a reader's unit.
+  // A field of a model object, or of a design rule, whose number is a length.
+  const LENGTHS = new Set(["width", "thickness", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y", "clearance", "trackWidth", "viaDiameter", "viaDrill"]);
+  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : LENGTHS.has(k);
+  const said = (k, v, rule) => num(v) && isLength(k, rule) ? Waffle.units.length(v, 4, "#") : fmt(v);
+  const weave = (parts, separator) => parts.flatMap((p, i) => i ? [separator, p] : [p]);
+  const fromTo = (k, a, b, rule) => [k + " ", said(k, a[k], rule), " → ", said(k, b[k], rule)];
+  const by = (dx, dy, d) => [" moved by ", Waffle.units.point([dx, dy], d ?? 4, "+")];
   const signed = (v, d = 4) => (v > 0 ? "+" : v < 0 ? "−" : "") + String(Math.abs(round(v, d)));
   const short = (s, n = 60) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
   const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
@@ -1139,7 +1147,8 @@ globalThis.WaffleDiff = (() => {
     const docName = (side, id) => (side === "a" ? IA : IB).docs.get(id)?.name || "";
     function push(c) {
       if (!c.match && c.target.part) c.match = proposed.get(c.target.part) || null;
-      if (c.match?.review) c.text = "Possible change · " + c.text;
+      if (c.match?.review) c.text = ["Possible change · ", c.text];
+      Waffle.units.record(c, "text");
       c.severity = c.severity || "cosmetic";
       c.status = statusOf(c.kind);
       if (c.target.label == null) c.target.label = (typeof c.target.pin === "string" ? c.target.pin : "") || c.target.ref || (c.target.net ? "Net " + c.target.net : "") || c.target.name || c.target.docName || "";
@@ -1422,10 +1431,10 @@ globalThis.WaffleDiff = (() => {
         const motion = M.motions.get(a.id);
         if (!motion && !sameRing(a.outline || [], b.outline || [], o)) {
           const ba = boundsOf(a.outline || []), bb = boundsOf(b.outline || []);
-          const size = x => x ? round(x[2] - x[0], 3) + " × " + round(x[3] - x[1], 3) + " mm" : "none";
+          const size = x => x ? [Waffle.units.length(x[2] - x[0], 3, "#"), " × ", Waffle.units.length(x[3] - x[1], 3)] : "none";
           const aa = (a.outline || []).length > 2 ? polyArea(a.outline) : 0, ab = (b.outline || []).length > 2 ? polyArea(b.outline) : 0;
           push({kind: "board.outline", category: "pcb", severity: "mechanical", target: {type: "outline", id: b.id, beforeId: a.id, afterId: b.id, doc: b.id, docName: b.name},
-            before: a.outline || [], after: b.outline || [], text: "Board outline of " + b.name + " changed: " + size(ba) + " → " + size(bb) + (Math.abs(ab - aa) > o.areaTolerance ? " (area " + signed(ab - aa, 2) + " mm²)" : ""),
+            before: a.outline || [], after: b.outline || [], text: ["Board outline of " + b.name + " changed: ", size(ba), " → ", size(bb), Math.abs(ab - aa) > o.areaTolerance ? [" (area ", Waffle.units.area(ab - aa, 2, "+"), ")"] : ""],
             geometry: {doc: b.id, box: unionBox(ba, bb), before: ba ? {box: ba, path: a.outline, closed: true, width: 0, round: false} : null, after: bb ? {box: bb, path: b.outline, closed: true, width: 0, round: false} : null},
             match: m, fields: ["outline"], areaDelta: round(ab - aa, 3)});
         }
@@ -1544,9 +1553,9 @@ globalThis.WaffleDiff = (() => {
       return "cosmetic";
     }
     function extraAdded(i, d) {
-      if (i.kind === "track" && Array.isArray(i.points)) return ", " + round(pathLength(i.points), 3) + " mm";
-      if (i.kind === "polygon" && Array.isArray(i.points)) return ", " + round(polyArea(i.points), 2) + " mm²";
-      if (i.kind === "via" || i.kind === "pad" || i.kind === "junction") return " at (" + fmt(i.x, 3) + ", " + fmt(i.y, 3) + ")";
+      if (i.kind === "track" && Array.isArray(i.points)) return [", ", Waffle.units.length(pathLength(i.points), 3)];
+      if (i.kind === "polygon" && Array.isArray(i.points)) return [", ", Waffle.units.area(polyArea(i.points))];
+      if (i.kind === "via" || i.kind === "pad" || i.kind === "junction") return [" at ", Waffle.units.point([i.x, i.y], 3, "#")];
       return "";
     }
     // The nets of an added or removed part's pins, from that side's netlist (what is really connected).
@@ -1576,7 +1585,7 @@ globalThis.WaffleDiff = (() => {
       const i = eb.item, d = eb.doc, sev = severityAdd(i, d);
       if (!sev) return;
       push({kind: typeOf(i) + ".added", category: areaOf(d), severity: sev, target: {...target(typeOf(i), null, i, null, d), label: i.kind === "part" ? i.ref || "Component" : describe(IB, i, d)}, before: null, after: i,
-        text: "Added " + describe(IB, i, d) + extraAdded(i, d) + " on " + d.name + partNets("b", i, d), geometry: geometry(d.kind, d.id, null, i, null, geom(IB, i, d.kind)), match: null, fields: []});
+        text: ["Added " + describe(IB, i, d), extraAdded(i, d), " on " + d.name + partNets("b", i, d)], geometry: geometry(d.kind, d.id, null, i, null, geom(IB, i, d.kind)), match: null, fields: []});
     }
     function removed(ea) {
       if(notebook && IA.notes.has(ea.item.id)) {noteDiff(ea,null);return;}
@@ -1584,7 +1593,7 @@ globalThis.WaffleDiff = (() => {
       if (!sev) return;
       const docB = IB.docs.get(M.docs.get(d.id));
       push({kind: typeOf(i) + ".removed", category: areaOf(d), severity: sev, target: {...target(typeOf(i), i, null, d, null), label: i.kind === "part" ? i.ref || "Component" : describe(IA, i, d), ...(docB ? {doc: docB.id, docName: docB.name} : {})}, before: i, after: null,
-        text: "Removed " + describe(IA, i, d) + extraAdded(i, d) + " from " + d.name + partNets("a", i, d), geometry: (() => { const g = geometry(d.kind, docB?.id ?? d.id, i, null, geom(IA, i, d.kind), null); return g; })(),
+        text: ["Removed " + describe(IA, i, d), extraAdded(i, d), " from " + d.name + partNets("a", i, d)], geometry: (() => { const g = geometry(d.kind, docB?.id ?? d.id, i, null, geom(IA, i, d.kind), null); return g; })(),
         match: null, fields: []});
     }
     function pairDiff(ea, eb) {
@@ -1628,7 +1637,7 @@ globalThis.WaffleDiff = (() => {
         if (!same(a.ref, b.ref, o)) emit("part.reannotated", "cosmetic", (a.ref || "?") + " re-annotated as " + (b.ref || "?"), a.ref, b.ref, ["ref"]);
         const dx = (b.x || 0) - (placed.x || 0), dy = (b.y || 0) - (placed.y || 0);
         const posSev = kind === "pcb" ? "mechanical" : "cosmetic";
-        if (Math.abs(dx) > o.tolerance || Math.abs(dy) > o.tolerance) emit("part.moved", posSev, b.ref + " moved by (" + signed(dx) + ", " + signed(dy) + ") mm" + (motion ? " relative to the board" : "") + " to (" + fmt(b.x) + ", " + fmt(b.y) + ")", {x: a.x, y: a.y}, {x: b.x, y: b.y}, ["x", "y"]);
+        if (Math.abs(dx) > o.tolerance || Math.abs(dy) > o.tolerance) emit("part.moved", posSev, [b.ref, by(dx, dy), (motion ? " relative to the board" : "") + " to ", Waffle.units.point([b.x || 0, b.y || 0], 4, "#")], {x: a.x, y: a.y}, {x: b.x, y: b.y}, ["x", "y"]);
         if (!same(a.angle, b.angle, o, "angle")) emit("part.rotated", posSev, b.ref + " rotated " + fmt(angleOf(a.angle)) + "° → " + fmt(angleOf(b.angle)) + "°", angleOf(a.angle), angleOf(b.angle), ["angle"]);
         if (!same(a.mirror, b.mirror, o) || !same(a.mirrored, b.mirrored, o)) emit("part.mirrored", posSev, b.ref + (b.mirror || b.mirrored ? " mirrored" : " no longer mirrored"), !!(a.mirror || a.mirrored), !!(b.mirror || b.mirrored), ["mirror"]);
         if (kind === "pcb" && !same(a.layer || "Top", b.layer || "Top", o)) emit("part.flipped", "mechanical", b.ref + " flipped to " + (b.layer || "Top"), a.layer || "Top", b.layer || "Top", ["layer"]);
@@ -1661,7 +1670,7 @@ globalThis.WaffleDiff = (() => {
         const rest = fieldDiff(a, b, o, handled);
         if (rest.length) {
           const sev = rest.some(f => PART_ELECTRICAL.has(f)) ? "electrical" : "cosmetic";
-          emit("part.property", sev, b.ref + " " + rest.map(f => f + " " + fmt(a[f]) + " → " + fmt(b[f])).join("; "), pick(a, rest), pick(b, rest), rest);
+          emit("part.property", sev, [b.ref + " ", weave(rest.map(f => fromTo(f, a, b)), "; ")], pick(a, rest), pick(b, rest), rest);
         }
         return;
       }
@@ -1687,16 +1696,16 @@ globalThis.WaffleDiff = (() => {
         if (!equal) {
           const tr = translation(placed.points || [], b.points || [], o);
           let text;
-          if (tr) text = name + where + " moved by (" + signed(tr[0]) + ", " + signed(tr[1]) + ") mm" + (motion ? " relative to the board" : "");
-          else if (b.kind === "polygon") { const da = polyArea(a.points || []), db = polyArea(b.points || []); text = name + where + " outline changed: area " + round(da, 2) + " → " + round(db, 2) + " mm² (" + signed(db - da, 2) + ")"; }
-          else if (b.kind === "track" || b.kind === "wire" || b.kind === "bus") { const la = pathLength(a.points || []), lb = pathLength(b.points || []); text = name + where + " re-routed: " + round(la, 3) + " → " + round(lb, 3) + " mm (" + signed(lb - la, 3) + ")"; }
+          if (tr) text = [name + where, by(...tr), motion ? " relative to the board" : ""];
+          else if (b.kind === "polygon") { const da = polyArea(a.points || []), db = polyArea(b.points || []); text = [name + where + " outline changed: area ", Waffle.units.area(da, 2, "#"), " → ", Waffle.units.area(db), " (", Waffle.units.area(db - da, 2, "+#"), ")"]; }
+          else if (b.kind === "track" || b.kind === "wire" || b.kind === "bus") { const la = pathLength(a.points || []), lb = pathLength(b.points || []); text = [name + where + " re-routed: ", Waffle.units.length(la, 3, "#"), " → ", Waffle.units.length(lb, 3), " (", Waffle.units.length(lb - la, 3, "+#"), ")"]; }
           else text = name + where + " shape changed";
           emit(type + (tr ? ".moved" : ".reshaped"), geoSev, text, a.points ?? null, b.points ?? null, ["points"]);
         }
       } else if (num(a.x) || num(b.x)) {
         handled.add("x").add("y");
         const dx = (b.x || 0) - (placed.x || 0), dy = (b.y || 0) - (placed.y || 0);
-        if (Math.abs(dx) > o.tolerance || Math.abs(dy) > o.tolerance) emit(type + ".moved", geoSev, name + where + " moved by (" + signed(dx) + ", " + signed(dy) + ") mm" + (motion ? " relative to the board" : ""), {x: a.x, y: a.y}, {x: b.x, y: b.y}, ["x", "y"]);
+        if (Math.abs(dx) > o.tolerance || Math.abs(dy) > o.tolerance) emit(type + ".moved", geoSev, [name + where, by(dx, dy), motion ? " relative to the board" : ""], {x: a.x, y: a.y}, {x: b.x, y: b.y}, ["x", "y"]);
       }
       if (b.kind === "polygon" && o.ignorePourFill) for (const f of ["fill", "fills", "islands", "poured", "pourIndex"]) { if (!same(a[f], b[f], o, f)) suppressed.pourFill++; handled.add(f); }
       if (b.kind === "sheetsymbol") {
@@ -1709,7 +1718,7 @@ globalThis.WaffleDiff = (() => {
       const rest = fieldDiff(a, b, o, handled);
       if (rest.length) {
         const sev = copper && rest.some(f => ["width", "diameter", "drill", "w", "h", "shape", "clearance", "fromLayer", "toLayer"].includes(f)) ? "mechanical" : SCH_DRAWN.has(b.kind) || COSMETIC_KINDS.has(b.kind) ? "cosmetic" : geoSev;
-        const text = name + where + " " + rest.map(f => (f === "w" ? "width" : f === "h" ? "height" : f) + " " + fmt(a[f]) + " → " + fmt(b[f])).join("; ");
+        const text = [name + where + " ", weave(rest.map(f => [(f === "w" ? "width" : f === "h" ? "height" : f) + " ", said(f, a[f]), " → ", said(f, b[f])]), "; ")];
         emit(type + ".property", sev, text, pick(a, rest), pick(b, rest), rest);
       }
     }
@@ -1722,7 +1731,7 @@ globalThis.WaffleDiff = (() => {
         target:{type:"board", id:b.id, beforeId:a.id, afterId:b.id, doc:b.id, docName:b.name},
         before:{x:oldShape.box[0],y:oldShape.box[1]}, after:{x:newShape.box[0],y:newShape.box[1]},
         fields:["x","y"], translation:{dx:round(motion.dx,6),dy:round(motion.dy,6),anchors:motion.anchors,objects:motion.members.length,byKind:motion.kinds},
-        text:"Board translated by (" + signed(motion.dx,6) + ", " + signed(motion.dy,6) + ") mm with " + plural(motion.members.length,"object"),
+        text:["Board translated by ",Waffle.units.point([motion.dx,motion.dy],6,"+")," with " + plural(motion.members.length,"object")],
         geometry:{doc:b.id,box:unionBox(oldShape.box,newShape.box),before:oldShape,after:newShape},match:null});
     }
     phase("objects");
@@ -1854,17 +1863,17 @@ globalThis.WaffleDiff = (() => {
           const la = x.layers.get(l) || {length: 0, area: 0, tracks: 0}, lb = y.layers.get(l) || {length: 0, area: 0, tracks: 0};
           const d1 = lb.length - la.length, d2 = lb.area - la.area;
           perLayer[l] = {lengthBefore: round(la.length, 4), lengthAfter: round(lb.length, 4), areaBefore: round(la.area, 3), areaAfter: round(lb.area, 3)};
-          if (Math.abs(d1) > o.lengthTolerance) per.push(l + " " + signed(d1, 3));
+          if (Math.abs(d1) > o.lengthTolerance) per.push([l + " ", Waffle.units.length(d1, 3, "+#")]);
         }
         const bits = [];
-        if (Math.abs(dl) > o.lengthTolerance || dt) bits.push("track " + signed(dl, 3) + " mm" + (per.length ? " (" + per.join(", ") + ")" : "") + (dt ? ", segments " + x.tracks + " → " + y.tracks : ""));
+        if (Math.abs(dl) > o.lengthTolerance || dt) bits.push(["track ", Waffle.units.length(dl, 3, "+"), per.length ? [" (", weave(per, ", "), ")"] : "", dt ? ", segments " + x.tracks + " → " + y.tracks : ""]);
         if (dv) bits.push("vias " + x.vias + " → " + y.vias);
-        if (Math.abs(da) > o.areaTolerance) bits.push("pour area " + signed(da, 2) + " mm²");
+        if (Math.abs(da) > o.areaTolerance) bits.push(["pour area ", Waffle.units.area(da, 2, "+")]);
         const box = unionBox(x.box, y.box);
         const c = push({kind: "routing.changed", category: "pcb", severity: "mechanical", target: {type: "net", id: null, net: n, domain: "pcb:" + id, doc: id, docName: B.doc.name},
           before: {length: round(x.length, 4), tracks: x.tracks, arcs: x.arcs, vias: x.vias, pours: x.pours, area: round(x.area, 3)},
           after: {length: round(y.length, 4), tracks: y.tracks, arcs: y.arcs, vias: y.vias, pours: y.pours, area: round(y.area, 3)}, idSuffix: id,
-          text: n + " routing on " + B.doc.name + ": " + bits.join(", "), geometry: box ? {doc: id, box, before: null, after: {box, path: null, closed: false, width: 0, round: false}} : null,
+          text: [n + " routing on " + B.doc.name + ": ", weave(bits, ", ")], geometry: box ? {doc: id, box, before: null, after: {box, path: null, closed: false, width: 0, round: false}} : null,
           match: null, fields: [], lengthDelta: round(dl, 4), viaDelta: dv, areaDelta: round(da, 3), layers: perLayer});
         const e = netEntry(n);
         e.boards[id] = {...(e.boards[id] || {}), routing: {before: c.before, after: c.after, lengthDelta: c.lengthDelta, viaDelta: dv, areaDelta: c.areaDelta, layers: perLayer}};
@@ -2005,7 +2014,7 @@ globalThis.WaffleDiff = (() => {
         for (const [k, vs] of cb) for (const v of vs.slice((ca.get(k) || []).length)) {
           const s = shapeFor(IB, v.id, "pcb");
           push({kind: "drc.new", category: "drc", severity: "electrical", target: {type: "violation", id: v.id, afterId: v.id, otherId: v.otherId ?? null, rule: v.rule, doc: id, docName: B.doc.name},
-            before: null, after: {actual: v.actual, required: v.required}, idSuffix: k, text: "New DRC violation on " + B.doc.name + ": " + (v.title || v.rule) + " (" + round(v.actual, 4) + " mm, required " + round(v.required, 4) + " mm)",
+            before: null, after: {actual: v.actual, required: v.required}, idSuffix: k, text: ["New DRC violation on " + B.doc.name + ": ", v.said?.title || v.title || v.rule, " (", Waffle.units.length(v.actual, 4), ", required ", Waffle.units.length(v.required, 4), ")"],
             geometry: s ? {doc: id, box: s.box, before: null, after: s} : null, match: null, fields: []});
         }
         for (const [k, vs] of ca) for (const v of vs.slice((cb.get(k) || []).length)) {
@@ -2110,7 +2119,7 @@ globalThis.WaffleDiff = (() => {
       if (!p) push({kind: type + ".added", category, severity, target: t(r, null, r), before: null, after: r, text: label + " " + (r.name || r.id || k) + " added", geometry: null, match: null, fields: [], idSuffix: k});
       else if (!same(p, r, o)) {
         const fields = fieldDiff(p, r, o);
-        let detail = fields.map(f => typeof r[f] === "object" && r[f] !== null ? f : f + " " + fmt(p[f]) + " → " + fmt(r[f])).join("; ");
+        let detail = weave(fields.map(f => typeof r[f] === "object" && r[f] !== null ? f : fromTo(f, p, r, type === "rule" ? r : null)), "; ");
         if (Array.isArray(p.members) && Array.isArray(r.members)) {
           const was = new Set(p.members.map(String)), now = new Set(r.members.map(String));
           const gained = [...now].filter(x => !was.has(x)).sort(natural), lost = [...was].filter(x => !now.has(x)).sort(natural);
@@ -2121,7 +2130,7 @@ globalThis.WaffleDiff = (() => {
           const keys = [...new Set([...Object.keys(p.parts), ...Object.keys(r.parts)])].filter(x => !same(p.parts[x], r.parts[x], o)).sort(natural);
           if (keys.length) detail = plural(keys.length, "part entry", "part entries") + " changed (" + list(keys, 5) + ")";
         }
-        push({kind: type + ".changed", category, severity, target: t(r, p, r), before: p, after: r, text: label + " " + (r.name || r.id || k) + ": " + detail, geometry: null, match: null, fields, idSuffix: k});
+        push({kind: type + ".changed", category, severity, target: t(r, p, r), before: p, after: r, text: [label + " " + (r.name || r.id || k) + ": ", detail], geometry: null, match: null, fields, idSuffix: k});
       }
     }
     for (const [k, r] of ma) if (!mb.has(k)) push({kind: type + ".removed", category, severity, target: t(r, r, null), before: r, after: null, text: label + " " + (r.name || r.id || k) + " removed", geometry: null, match: null, fields: [], idSuffix: k});
@@ -2137,7 +2146,7 @@ globalThis.WaffleDiff = (() => {
         before: a ?? null, after: b ?? null, text: (doc ? "Board rules" + where : "Project rules") + (a ? " removed" : " added"), geometry: null, match: null, fields: ["rules"], idSuffix: doc?.id || "project"});
       return;
     }
-    keyedDiff(ra.list, rb.list, "rule", "Rule" + where, "rules", "mechanical", doc, (c) => { c.idSuffix = (doc?.id || "p") + ":" + c.idSuffix; c.text = c.text.replace(/^Rule \(([^)]*)\) /, "Rule "); push(c); }, o);
+    keyedDiff(ra.list, rb.list, "rule", "Rule", "rules", "mechanical", doc, (c) => { c.idSuffix = (doc?.id || "p") + ":" + c.idSuffix; push(c); }, o);
     if (!signals) keyedDiff(ra.netClasses, rb.netClasses, "netClass", "Net class" + where, "rules", "electrical", doc, (c) => { c.idSuffix = (doc?.id || "p") + ":" + c.idSuffix; push(c); }, o);
     if (!signals) keyedDiff(ra.diffPairs, rb.diffPairs, "diffPair", "Differential pair" + where, "rules", "electrical", doc, (c) => { c.idSuffix = (doc?.id || "p") + ":" + c.idSuffix; push(c); }, o);
     if (!signals) keyedDiff(ra.diffPairClasses, rb.diffPairClasses, "diffPairClass", "Differential pair class" + where, "rules", "electrical", doc, (c) => { c.idSuffix = (doc?.id || "p") + ":" + c.idSuffix; push(c); }, o);
@@ -2147,7 +2156,7 @@ globalThis.WaffleDiff = (() => {
     for (const k of [...new Set([...Object.keys(fa), ...Object.keys(fb)])].sort(natural)) {
       if (same(fa[k], fb[k], o, k.split(".").pop())) continue;
       push({kind: "rules.setting", category: "rules", severity: /net|class|pair/i.test(k) ? "electrical" : "mechanical", target: {type: "rules", id: doc?.id ?? null, field: k, doc: doc?.id ?? null, docName: doc?.name ?? ""},
-        before: fa[k] ?? null, after: fb[k] ?? null, idSuffix: (doc?.id || "project") + ":" + k, text: (doc ? "Board rule " : "Rule ") + k + where + " " + fmt(fa[k]) + " → " + fmt(fb[k]), geometry: null, match: null, fields: ["rules"]});
+        before: fa[k] ?? null, after: fb[k] ?? null, idSuffix: (doc?.id || "project") + ":" + k, text: [(doc ? "Board rule " : "Rule ") + k + where + " ", said(k, fa[k]), " → ", said(k, fb[k])], geometry: null, match: null, fields: ["rules"]});
     }
   }
   // Signals and tags (signals.js, format 1.4): the two sides' signal models are compared, never the raw
@@ -2240,23 +2249,24 @@ globalThis.WaffleDiff = (() => {
     if (la.length !== lb.length) bits.push(la.length + " → " + plural(lb.length, "layer"));
     if (copper(la) !== copper(lb)) bits.push(copper(la) + " → " + copper(lb) + " copper layers");
     const thick = l => l.reduce((s, x) => s + (num(x.thickness) ? x.thickness : 0), 0);
-    if (Math.abs(thick(la) - thick(lb)) > o.tolerance) bits.push("thickness " + round(thick(la), 4) + " → " + round(thick(lb), 4) + " mm");
+    if (Math.abs(thick(la) - thick(lb)) > o.tolerance) bits.push(["thickness ", Waffle.units.length(thick(la), 4, "#"), " → ", Waffle.units.length(thick(lb))]);
     if (!bits.length) {
       const n = Math.max(la.length, lb.length);
       for (let i = 0; i < n; i++) if (!same(la[i], lb[i], o)) bits.push((lb[i]?.name || la[i]?.name || "layer " + (i + 1)) + " " + fieldDiff(la[i], lb[i], o).join("/"));
     }
     return bits;
   }
+  const layerList = (bits, max = 4) => [weave(bits.slice(0, max), ", "), bits.length > max ? " and " + (bits.length - max) + " more" : ""];
   // The rows of a rigid-flex stack that are changes of their own: [list, type, label, outline of a row].
   /** @type {Array<[string, string, string, ((r:any) => any)?]>} */
   const FLEX = [["substacks", "substack", "Substack"], ["regions", "boardRegion", "Board region", r => r.points], ["bends", "bend", "Bend line", r => [r.a, r.b]], ["stiffeners", "stiffener", "Stiffener", r => r.points]];
   const FLEX_WORD = {radius: "inside radius", width: "zone width", order: "fold order", stack: "substack"};
   function flexDetail(p, r, fields, o) {
-    const mm = v => num(v) ? round(v, 4) + " mm" : "none", value = {angle: v => fmt(v) + "°", radius: mm, thickness: mm, width: v => v > 0 ? mm(v) : "automatic", order: v => v ?? "first"};
+    const mm = v => num(v) ? Waffle.units.length(v) : "none", value = {angle: v => fmt(v) + "°", radius: mm, thickness: mm, width: v => v > 0 ? mm(v) : "automatic", order: v => String(v ?? "first")};
     const bits = fields.map(f => f === "name" ? "renamed from " + p.name : f === "points" ? "new outline" : f === "a" || f === "b" ? "moved"
-      : f === "layers" ? list(layerBits(records(p.layers), records(r.layers), o), 4) : f === "dynamic" ? r.dynamic ? "dynamic" : "static" : f === "flex" ? r.flex ? "flexible" : "rigid"
-      : f === "fixed" ? r.fixed ? "stays flat" : "no longer stays flat" : (FLEX_WORD[f] || f) + " " + (value[f] || fmt)(p[f]) + " → " + (value[f] || fmt)(r[f]));
-    return [...new Set(bits)].join("; ");
+      : f === "layers" ? layerList(layerBits(records(p.layers), records(r.layers), o)) : f === "dynamic" ? r.dynamic ? "dynamic" : "static" : f === "flex" ? r.flex ? "flexible" : "rigid"
+      : f === "fixed" ? r.fixed ? "stays flat" : "no longer stays flat" : [(FLEX_WORD[f] || f) + " ", (value[f] || fmt)(p[f]), " → ", (value[f] || fmt)(r[f])]);
+    return weave([...new Set(bits)], "; ");
   }
   // One row for the board's own stack, and one for each substack, board region, bend line and stiffener.
   function stackupDiff(a, b, o, push, m) {
@@ -2272,7 +2282,7 @@ globalThis.WaffleDiff = (() => {
         if (!same(sa?.[k], sb?.[k], o, k)) bits.push(word);
       rows++;
       push({kind: "board.stackup", category: "pcb", severity: "mechanical", target, before: x, after: y,
-        text: "Stack-up of " + b.name + " changed" + (bits.length ? ": " + list(bits, 4) : ""), geometry: null, match: m, fields: ["stackup"]});
+        text: ["Stack-up of " + b.name + " changed", bits.length ? [": ", layerList(bits)] : ""], geometry: null, match: m, fields: ["stackup"]});
     };
     if (!flex.length || !same(own(sa), own(sb), o)) board();
     // A region names its substack by id; the change shows the name.
@@ -2283,7 +2293,7 @@ globalThis.WaffleDiff = (() => {
         return box && {box, path, closed: type !== "bend", width: 0, round: false};
       }, before = shape(x), after = shape(y);
       rows++;
-      push({...c, before: x, after: y, idSuffix: b.id + ":" + c.idSuffix, match: m, ...(x && y && {text: label + " " + (y.name || y.id) + ": " + flexDetail(x, y, c.fields, o)}),
+      push({...c, before: x, after: y, idSuffix: b.id + ":" + c.idSuffix, match: m, ...(x && y && {text: [label + " " + (y.name || y.id) + ": ", flexDetail(x, y, c.fields, o)]}),
         geometry: before || after ? {doc: b.id, box: unionBox(before?.box, after?.box), before, after} : null});
     }, o);
     if (!rows) board();
@@ -2548,7 +2558,7 @@ globalThis.WaffleDiff = (() => {
       "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + plural(r.stats.matched.total, "object") + " · " + r.stats.ms + " ms</p></main></body></html>\n";
   }
 
-  return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, sourceLabel, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
+  return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, sourceLabel, isLength, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
     toMarkdown, toJSON, toHTML, filter: filterChanges, shapeOf, isMove, fieldDiff, same: (a, b, o) => same(a, b, o?.ignore ? o : options(o)), escapeMarkdown: mdEsc, escapeHTML: htmlEsc});
 })();
 if (typeof module === "object" && module && module.exports) module.exports = globalThis.WaffleDiff;

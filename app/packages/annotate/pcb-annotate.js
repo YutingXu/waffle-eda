@@ -270,10 +270,10 @@ globalThis.WafflePCBAnnotate = (() => {
       const f = K.field({type: "number", ...opts}), inp = opts.unit ? f.firstElementChild : f;
       inp.min = String(min); inp.step = String(step); inp.onchange = () => onChange(inp); return f;
     };
-    const suffixIn = K.field({type: "text", value: "", label: "Designator suffix"}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
+    const unit = Waffle.units.normal(ctx.project?.units), suffixIn = K.field({type: "text", value: "", label: "Designator suffix"}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
     suffixIn.onchange = () => { suffixIn.value = suffixIn.value.replace(/[\s?]/g, ""); state.suffix = suffixIn.value; refresh(); };
     optRows.push(
-      K.propRow("Row/col band", numIn({value: state.band, unit: "mm", label: "Row or column band tolerance (mm)"}, 0, 0.5, i => { state.band = Math.max(0, Number(i.value) || 0); refresh(); })),
+      K.propRow("Row/col band", numIn({value: Waffle.units.value(state.band, unit), unit, label: "Row or column band tolerance (" + unit + ")"}, 0, unit === "mil" ? "any" : 0.5, i => { state.band = Math.max(0, Waffle.units.toMm(Number(i.value), unit) || 0); refresh(); })),
       K.propRow("Start index", numIn({value: 1, label: "Start index"}, 1, 1, i => { state.startIndex = Math.max(1, Math.floor(Number(i.value) || 1)); i.value = String(state.startIndex); refresh(); })),
       K.propRow("Bottom start", numIn({value: "", placeholder: "Continue", label: "Bottom start index"}, 1, 1, i => { const n = Math.floor(Number(i.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); })),
       K.propRow("Suffix", suffixIn),
