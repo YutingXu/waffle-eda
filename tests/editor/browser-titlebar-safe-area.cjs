@@ -9,7 +9,8 @@
 // (docs/headless-parity.json) plus every runtime menu, palette and keymap action, in the
 // schematic and the board editor; every menu-bar menu and submenu; the canvas, object, project
 // and document-tab context menus; the command bar; a toast; and the app-bar tooltips. It runs in a
-// roomy window and in the smallest one the macOS host allows, where popovers run out of room, and in a touch profile
+// roomy window (each menu then stays open while the window shrinks to the smallest one and must end inside it)
+// and in the smallest one the macOS host allows, where popovers run out of room, and in a touch profile
 // (Insert at pointer shows only on touch), with a panel document as well as a sheet and a board. After each one it checks that
 //   - no visible element outside a title-bar row (the app bar, a full-window surface's
 //     .ui-fullwindow-bar, or the caption Waffle draws on Windows) has a box inside the caption band, and
@@ -169,6 +170,14 @@ function install() {
     return out;
   }
 
+  // The open menus that a window made smaller has left outside it.
+  function outside() {
+    return [...document.querySelectorAll(".menu-items, .nav-menu")].filter(n => n.checkVisibility() && !n.inert).filter(n => {
+      const r = n.getBoundingClientRect();
+      return r.width && (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight);
+    }).map(n => name(n) + " ends outside the smallest window");
+  }
+
   const frame = () => new Promise(r => requestAnimationFrame(r));
   const frames = () => frame().then(frame);
   let pickers = [];
@@ -248,7 +257,7 @@ function install() {
     for (const a of globalThis.WaffleLazy?.actions?.() || []) out.add(a);
     return [...out].filter(a => typeof a === "string" && a);
   }
-  globalThis.__titlebar = {check, reach, run, step, settle, selectEditor, actions, frames, allowed:() => [...allowedHits]};
+  globalThis.__titlebar = {check, outside, reach, run, step, settle, selectEditor, actions, frames, allowed:() => [...allowedHits]};
 }
 
 async function openApp(browser, {touch, ...viewport}, platform) {
@@ -325,9 +334,16 @@ async function sweepActions(page, problems, report, only) {
 
 // Every menu-bar menu and submenu, the context menus, the command bar, a toast and the tooltips.
 async function sweepChrome(page, problems, report) {
+  const size = page.viewportSize();
   const check = async what => {
     for (const f of await page.evaluate(() => __titlebar.check())) problems.add(`${what}: ${f}`);
     report.ran++;
+    if (size.width === SMALLEST.width || !await page.evaluate(() => !!globalThis.WaffleContextMenu.isOpen() || !!document.querySelector(".work-menu[open]"))) return;
+    await page.setViewportSize(SMALLEST);
+    await page.evaluate(() => __titlebar.frames());
+    for (const f of await page.evaluate(() => [...__titlebar.outside(), ...__titlebar.check()])) problems.add(`${what}, window made smaller: ${f}`);
+    await page.setViewportSize(size);
+    await page.evaluate(() => __titlebar.frames());
   };
   await page.evaluate(() => { __titlebar.settle(); return __titlebar.selectEditor("pcb"); });
   const menus = await page.locator(".menubar .work-menu > summary:visible").count();
@@ -400,7 +416,8 @@ async function sweepChrome(page, problems, report) {
 
 // A roomy window and the smallest one the macOS host allows (window.minSize), where the app bar
 // collapses and menus and popovers run out of room; and a touch screen.
-const VIEWPORTS = [{width:1440, height:900}, {width:770, height:500}, {width:1280, height:800, touch:true}];
+const SMALLEST = {width:770, height:500};
+const VIEWPORTS = [{width:1440, height:900}, SMALLEST, {width:1280, height:800, touch:true}];
 
 async function titlebarSafeArea(browser, options = {}) {
   const problems = [];

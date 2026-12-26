@@ -838,16 +838,15 @@ async function fit(page, session, scope) {
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 // Both walks measure every surface in the small windows as well, after opening it in their own, so a surface that
-// keeps the size or the place it had there fails too. A popover or menu belongs to the control it opened from and is
-// measured where it opened: open it in the smallest window (inMinimumWindow) to have it measured there.
+// keeps the size or the place it had there fails too. That holds for popovers and menus as well: they are placed again
+// with the window (WaffleLayer.placed). One that closes with a resize (an option list) is measured where it opened.
 async function fitMinimum(page, session, scope) {
   const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW, result = [];
   // A dialog or tool (not a panel's content, which its dock scrolls) also lies inside the window itself.
   const own = await scope.evaluate(node => node.hasAttribute("data-geometry-surface"));
   const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope)].map(metric => ({...metric, smallest:true}));
   if (size.width < width) return [];
-  if (size.width === width && size.height === height ||
-    await scope.evaluate(node => !!node.closest(".ui-popover,.work-menu,.clip-picker,[popover]"))) return measure();
+  if (size.width === width && size.height === height) return measure();
   try {
     for (const small of SMALL_WINDOWS) {
       await page.setViewportSize(small);

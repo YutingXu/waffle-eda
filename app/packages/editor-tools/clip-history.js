@@ -832,7 +832,7 @@ globalThis.WaffleClipHistory = (() => {
     });
     pickSel = currentId && find(currentId) ? currentId : entries[0]?.id || null;
     paintPicker();
-    place();
+    globalThis.WaffleLayer.placed(opened, place);
     return true;
   }
   function place() {

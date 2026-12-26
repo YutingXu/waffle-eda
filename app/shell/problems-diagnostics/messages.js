@@ -449,9 +449,12 @@ globalThis.WaffleMessages = (() => {
     const exportSummary = el("summary", "Export");
     exportMenu.append(exportSummary, exportItems);
     exportMenu.addEventListener("toggle", () => {
-      if (!exportMenu.open) return;
+      if (exportMenu.open) globalThis.WaffleLayer.placed(exportItems, placeExport);
+    });
+    function placeExport() {
       // Fixed positioning needs the summary's own coordinates when the dock header has scrolled.
       const anchor = exportSummary.getBoundingClientRect(), viewport = document.documentElement, gap = 4;
+      exportItems.style.maxHeight = "";
       const width = exportItems.offsetWidth, height = exportItems.offsetHeight;
       const left = Math.max(gap, Math.min(anchor.left, viewport.clientWidth - width - gap));
       const below = anchor.bottom + gap;
@@ -463,7 +466,7 @@ globalThis.WaffleMessages = (() => {
       else globalThis.WaffleLazy?.need("WaffleContextMenu").then(menu => {
         if (exportMenu.open) menu.fitMenu(exportItems);
       }, error => state.ctx?.info?.(error.message));
-    });
+    }
     exportItems.append(button("Print…", () => {exportMenu.open = false; printReport("print");}), button("Export PDF…", () => {exportMenu.open = false; printReport("pdf");}),
       button("Report (.html)", () => {exportMenu.open = false; save("html");}), button("Spreadsheet (.csv)", () => {exportMenu.open = false; save("csv");}));
     const clearButton = button("Clear", () => clear(), null, "Remove all messages");

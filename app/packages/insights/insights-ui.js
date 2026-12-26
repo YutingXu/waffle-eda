@@ -506,7 +506,7 @@ globalThis.WaffleInsightsUI = (() => {
     cardFor = ins; pinned = pin; cardCanvas = pane?.canvas || host.canvas?.(); cardPane = pane || null;
     fillCard(ins);
     card.hidden = false;
-    place(ins, pane);
+    globalThis.WaffleLayer.placed(card, () => place(cardFor, cardPane));
     globalThis.WaffleSurfaceMotion?.popover(card, true);
     if (focus) (card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
     host.invalidate?.();

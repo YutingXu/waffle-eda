@@ -154,8 +154,11 @@ globalThis.WaffleDRCFixesUI = (() => {
       });
       popTrigger = trigger;
       document.body.append(pop);
-      const r = pop.getBoundingClientRect(), x = at?.x ?? innerWidth / 2, y = at?.y ?? innerHeight / 2;
-      pop.style.left = Math.max(6, Math.min(x + 12, innerWidth - r.width - 6)) + "px"; pop.style.top = Math.max(6 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(y + 12, innerHeight - r.height - 6)) + "px"; // below the title bar
+      const placing = pop;
+      globalThis.WaffleLayer.placed(placing, () => {
+        const r = placing.getBoundingClientRect(), x = at?.x ?? innerWidth / 2, y = at?.y ?? innerHeight / 2;
+        placing.style.left = Math.max(6, Math.min(x + 12, innerWidth - r.width - 6)) + "px"; placing.style.top = Math.max(6 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(y + 12, innerHeight - r.height - 6)) + "px"; // below the title bar
+      });
       p.show(p.list[0]); choose(rows[0]);
       rows[0].focus({preventScroll: true});
       document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc, true);

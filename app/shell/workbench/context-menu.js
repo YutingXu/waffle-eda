@@ -421,6 +421,7 @@ globalThis.WaffleContextMenu = (() => {
   // level with the row, shifted up to fit. A menu taller than the window scrolls (.menu-scroll shadows).
   // The top edge stays below the macOS title bar (--window-caption-height, docs/ui-library.md).
   const captionTop = (d = document) => (parseFloat((winOf(d)?.getComputedStyle || getComputedStyle)(d.documentElement).getPropertyValue("--window-caption-height")) || 0);
+  const shifted = new WeakMap(); // menu -> [its own left, the left that brought it inside]
   function fitMenu(menu, row) {
     const d = docOf(menu) || document, w = winOf(d);
     const s = menu.style, M = 4, W = w.innerWidth, H = w.innerHeight, T = M + captionTop(d);
@@ -434,7 +435,7 @@ globalThis.WaffleContextMenu = (() => {
         for (const a of n.getAnimations?.() || []) a.finish();
       }
       s.position = "fixed"; s.left = s.top = "0px"; s.right = s.bottom = "auto";
-    } else if (menu.dataset.fitX) s.left = s.right = menu.dataset.fitX = "";
+    } else if (s.left && s.left === shifted.get(menu)?.[1]) {s.left = shifted.get(menu)[0]; s.right = "";}
     // Use the menu's settled dimensions to fit it even while its entrance scales the box.
     const box = menu.getBoundingClientRect(), r = {left:box.left, top:box.top, width:menu.offsetWidth || box.width, height:menu.offsetHeight || box.height};
     r.right = r.left + r.width; r.bottom = r.top + r.height;
@@ -450,10 +451,12 @@ globalThis.WaffleContextMenu = (() => {
       const top = menu.closest(".appbar") ? M : T;
       if (r.top < top || r.bottom > H - M) s.maxHeight = (r.top < top ? r.bottom - top : H - r.top - M) + "px";
       const dx = Math.max(M - r.left, Math.min(0, W - M - r.right));
-      if (dx) {s.left = menu.offsetLeft + dx + "px"; s.right = "auto"; menu.dataset.fitX = "1";}
+      if (dx) {const own = s.left; s.left = menu.offsetLeft + dx + "px"; s.right = "auto"; shifted.set(menu, [own, s.left]);}
     }
     menu.classList.toggle("menu-scroll", menu.scrollHeight > menu.clientHeight + 1);
   }
+  // The menu bar's own menus, which CSS places: fitted now, and again with the window.
+  const keepFitted = (menu, row) => globalThis.WaffleLayer.placed(menu, () => fitMenu(menu, row));
   // `marked`: the row a context menu was opened on (Projects panel, document tabs). It keeps a ring for
   // as long as its menu is open, as in Finder: the menu covers the pointer and takes focus, so neither
   // :hover nor :focus can carry it, and the selection (aria-current) is not changed by a right-click.
@@ -542,7 +545,7 @@ globalThis.WaffleContextMenu = (() => {
     for (const s of wrap.parentElement.querySelectorAll(":scope > .nav-sub.open")) if (s !== wrap) closeSub(s);
     wrap.classList.add("open"); wrap.firstChild.setAttribute("aria-expanded", "true");
     const inner = wrap.lastChild;
-    fitMenu(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
+    keepFitted(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
     // As a top menu does: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
     if (focus) { const first = items(inner)[0]; if (first) first.focus(); else { inner.tabIndex = -1; inner.focus(); } }
   }
@@ -889,24 +892,26 @@ globalThis.WaffleContextMenu = (() => {
       targetDoc.body.append(portal);
     }
     // Fit the menu to the pointer before the entrance starts.
-    const r = {width:root.offsetWidth, height:root.offsetHeight};
     if (pointer) {x -= POINTER_INSET; y -= POINTER_INSET;}
-    const W = targetWin.innerWidth, H = targetWin.innerHeight;
-    const left = Math.max(4, Math.min(x, W - r.width - 4));
-    const top = Math.max(4 + captionTop(targetDoc), Math.min(above ? y - r.height : y, H - r.height - 4));
-    root.style.left = left + "px";
-    root.style.top = top + "px";
-    const at = root.getBoundingClientRect();
-    if (Math.abs(at.left - left) > .01 || Math.abs(at.top - top) > .01) {
-      root.style.left = Math.round(2 * left - at.left) + "px";
-      root.style.top = Math.round(2 * top - at.top) + "px";
-    }
-    fitMenu(root); // menu-fit: a menu taller than the window scrolls
+    const menu = root;
+    globalThis.WaffleLayer.placed(menu, () => {
+      menu.style.maxHeight = "";
+      const width = menu.offsetWidth, height = menu.offsetHeight;
+      const left = Math.max(4, Math.min(x, targetWin.innerWidth - width - 4));
+      const top = Math.max(4 + captionTop(targetDoc), Math.min(above ? y - height : y, targetWin.innerHeight - height - 4));
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
+      const at = menu.getBoundingClientRect();
+      if (Math.abs(at.left - left) > .01 || Math.abs(at.top - top) > .01) {
+        menu.style.left = Math.round(2 * left - at.left) + "px";
+        menu.style.top = Math.round(2 * top - at.top) + "px";
+      }
+      fitMenu(menu); // menu-fit: a menu taller than the window scrolls
+    });
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = globalThis.WaffleShell.opener(focus);
     lastCtx = ctx;
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.holdDraft(ctx.host, ctx.projectId);
-    const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
     // and only the menu, never the dialog behind it.
@@ -1161,5 +1166,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu});
+  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu, keepFitted});
 })();

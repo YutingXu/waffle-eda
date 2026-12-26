@@ -107,7 +107,24 @@ globalThis.WaffleLayer = (() => {
       st.boxes.observe(owner);
     }
   }
-  onDoc(({type, doc: d}) => {
+  // A menu, popover or picker that its feature puts in the window (under a button, at the pointer). put() runs now, and
+  // again whenever the window itself changes size while node is shown: a window made smaller never leaves it outside,
+  // and one made larger gives it its own place back.
+  const puts = new WeakMap();
+  function placed(node, put) {
+    puts.set(node, put);
+    node.dataset.placed = "";
+    put();
+  }
+  // After everything else that hears the resize: what a popover hangs from may move with it (a floating panel).
+  // (The dock sends a resize event of its own after a sash step; the window is then as large as before.)
+  function sized(e) {
+    if (e.isTrusted) e.currentTarget.requestAnimationFrame(() => {
+      for (const node of this.document.querySelectorAll("[data-placed]")) if (node.checkVisibility() && !node.inert) puts.get(node)?.();
+    });
+  }
+  onDoc(({type, doc: d, win}) => {
+    if (type === "attach") win?.addEventListener?.("resize", sized);
     if (type !== "detach" || !d) return;
     const st = docs.get(d);
     if (!st) return;
@@ -189,5 +206,5 @@ globalThis.WaffleLayer = (() => {
     node.style.clipPath = i.some(n => n > 0) ? `inset(${i.map(n => n + "px").join(" ")})` : "";
     return true;
   }
-  return Object.freeze({stacks, layer, attach, watch, origin, at, visible, clip});
+  return Object.freeze({stacks, layer, attach, watch, placed, origin, at, visible, clip});
 })();
