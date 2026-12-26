@@ -1173,14 +1173,19 @@ globalThis.WafflePCB = (() => {
     if(inner.every(r=>JSON.stringify(r)===first))return {stackMode:"tmb",padStack:{Top:rowAt(0),Mid:inner[0]||rowAt(1),Bottom:rowAt(31)}};
     return {stackMode:"full",padStack:Object.fromEntries([0,...mids,31].map(k=>[stackKey(k),rowAt(k)]))};
   }
+  // Until pours, checks and connectivity know a plated hole without a land as copper, a layer whose land the file states
+  // as 0 gets the object's normal land, as it always had here, and the import says so. The file's record keeps its 0.
+  const noLandNote=what=>what+" without a land on some layers got their normal land there. Import the board again when Waffle supports holes without a land";
   // A via's diameters by layer (0: no land there), within its span. diameter is the largest of them, as the readers that
   // know one diameter expect, or the via's own where no layer has a land. stack: the board's, whose order also has the
   // internal planes: a via can end on one, and Altium gives no diameter for it.
-  function viaLands({diameter,fromLayer,toLayer},diameterAt,stack){
+  function viaLands({diameter,fromLayer,toLayer},stated,stack,report){
     const mids=stack?.mids||allMids,order=stack?.order||[0,...allMids,31].map(stackKey),signal=[0,...mids,31];
     const place=name=>order.indexOf(String(name).replace(/^plane(\d+)$/i,(_,n)=>layer(38+Number(n))));
     const ends=[place(fromLayer),place(toLayer)].sort((a,b)=>a-b),through=ends[0]===0&&ends[1]===order.length-1;
     const inside=ends[0]<0?order:order.slice(ends[0],ends[1]+1),span=signal.filter(k=>inside.includes(stackKey(k)));
+    const normal=diameter>0?diameter:Math.max(...span.map(stated)),diameterAt=k=>stated(k)||normal;
+    if(span.some(k=>stated(k)===0))report(noLandNote("Vias"));
     const sizes=span.map(diameterAt),largest=Math.max(...sizes);
     if(largest>0&&sizes.every(d=>d===largest))return {diameter:largest};
     const row=k=>({diameter:diameterAt(k)});
@@ -1274,10 +1279,12 @@ globalThis.WafflePCB = (() => {
       const shaped=(row,base,k)=>{const r=[1,2,9].includes(base)?alt(k):null;return r==null?row:{...row,shape:"roundrect",roundrectRadiusRatio:r};};
       const stackRow=(offset,shape,k)=>shaped({w:L(offset),h:L(offset+4),shape:padShape(geom[shape])},geom[shape],k);
       // A full stack has mid layer 1 where the other modes have every mid layer, and the 29 below it in the extended block.
-      const full=fullRecords&&geom[62]===2&&drill>0&&!!detail;
+      // (One without a top land is read as a hole alone, as it always was.)
+      const full=fullRecords&&geom[62]===2&&drill>0&&!!detail&&(w!==0||h!==0),bare=k=>{const r=rowAt(k);return r.w===0&&r.h===0;};
       const midRow=k=>shaped({w:tickMM(detail.getInt32(4*(k-2),true)),h:tickMM(detail.getInt32(116+4*(k-2),true)),shape:padShape(padDetails[230+k])},padDetails[230+k],k);
       const rowAt=k=>k===0?stackRow(21,49,0):k===31?stackRow(37,51,31):full&&k>1?midRow(k):stackRow(29,50,k);
-      const stack=full?stackRows(rowAt,layers?.mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
+      if(full&&[...layers?.mids||allMids,31].some(bare))report(noLandNote("Pads"));
+      const stack=full?stackRows(k=>rowAt(bare(k)?0:k),layers?.mids||allMids):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
       const land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
       if(!land){report("Pads without top geometry");return null;}
       obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L)};
@@ -1297,7 +1304,7 @@ globalThis.WafflePCB = (() => {
       obj={kind:"via",x,y,diameter:L(21),drill:L(25),layer:"Multi",fromLayer:layer(geom[29]),toLayer:layer(geom[30]),...binaryMask(geom,type,L)};
       // The stack mode, and a diameter for each signal layer.
       if(fullRecords&&geom.length>=203&&(geom[74]===1||geom[74]===2)){
-        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers);
+        const lands=viaLands(obj,k=>Math.max(0,L(75+4*k)),layers,report);
         if("padStack" in lands||lands.diameter!==obj.diameter){Object.assign(obj,lands);recovered=true;}
       }
     } else if(type===4){
@@ -1560,7 +1567,7 @@ globalThis.WafflePCB = (() => {
       }else if(!modeText&&/^[12]$/.test(p.PADMODE?.trim()||"")){
         // Designer's own keys for the same.
         const size=k=>p[k===0?"TOPLAYERSIZE":k===31?"BOTTOMLAYERSIZE":"MIDLAYER"+k+"SIZE"];
-        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack));
+        Object.assign(obj,viaLands(obj,k=>Math.max(0,(size(k)!=null?boardLength(size(k),report):null)??diameter),stack,report));
       }
       if(p.IPC4761 && /^(I|II|III|IV|V|VI|VII)$/.test(p.IPC4761)){
         obj.ipc4761=p.IPC4761;

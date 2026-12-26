@@ -755,7 +755,7 @@ if(process.argv.includes("--fixtures")){
   assert.deepEqual(of(fresh,"label").map(i=>i.text),["22k\u03a9","PLAIN"]);
   const [three,mixed,plain]=of(fresh,"via");
   assert.deepEqual([three.stackMode,r4(three.diameter),...["Top","Mid","Bottom"].map(k=>r4(three.padStack[k].diameter))],["tmb",.9,.6,.9,.6]);
-  assert.deepEqual([mixed.stackMode,r4(mixed.padStack.Mid.diameter)],["tmb",0],"no land on a layer is kept");
+  assert.deepEqual([mixed.stackMode,r4(mixed.diameter)],[undefined,.6],"no land on a layer: the via's normal one until Waffle supports holes without a land");
   assert.deepEqual([plain.stackMode,r4(plain.diameter)],[undefined,.6],"a simple via has no stack");
   const [surface,full]=of(fresh,"pad");
   assert.deepEqual([r4(surface.x),r4(surface.y)],[13.8,-4],"a surface pad is where its copper is");
@@ -787,6 +787,12 @@ if(process.argv.includes("--fixtures")){
       const again=edit("via",n,moved,["vias6/data#"+n]);
       assert.deepEqual([r4(again.x-item.x),r4(again.y-item.y),again.padStack],[1.27,-1.27,item.padStack]);
     }
+    // The moved via's record still says that its middle layers have no land.
+    {
+      const p=clone(project);moved(of(p,"via")[1]);
+      const row=copy=>{const d=WaffleIO.streams(copy).get("vias6/data"),n=d.length/3,v=new DataView(d.buffer,d.byteOffset+n+5,n-5);return [v.getUint8(74),...[0,1,30,31].map(k=>r4(v.getInt32(75+4*k,true)*2.54e-6))];};
+      assert.deepEqual(row(prepare(p,bytes).bytes),[2,.6,0,0,.6]);
+    }
     const pad=edit("pad",0,moved,["pads6/data#1"]);
     assert.deepEqual([r4(pad.x-surface.x),r4(pad.y-surface.y)],[1.27,-1.27],"the copper moved by as much as the edit");
   }
@@ -816,6 +822,20 @@ if(process.argv.includes("--fixtures")){
   {
     const p=imported(name,bytes),d=p.documents[0];d.items=d.items.filter(i=>i.kind!=="via");
     const copy=prepare(p,bytes);assert.equal(of(imported(name,Buffer.from(copy.bytes)),"via").length,0);
+  }
+  // The import says how many vias and pads have a land that the file does not give them. One without a top land is a hole alone.
+  {
+    const bare=(top,mid,low)=>padAt({number:"4",x:16,y:-16,w:2,h:2,drill:.9,angle:0},(d,g,at)=>{fullStack(d,g,at);
+      for(let k=0;k<29;k++)for(const o of [0,116])d.setInt32(at+o+4*k,ticks(mid),true);
+      [top,top,mid,mid,low,low].forEach((mm,k)=>d.setInt32(g+21+4*k,ticks(mm),true));});
+    const read=pads=>WafflePCB.read(name,new Map([["board6/data",new Uint8Array(props("VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm"))],
+      ["vias6/data",R.concatBytes([via(8,-2,.6,2,all(.6,0,.6)),via(9,-2,.6,2,all(.6,0,.5)),via(10,-2,.6,1,all(.6,.5,.6))])],["pads6/data",R.concatBytes(pads)]]),null);
+    const out=read([bare(2,0,1.5),bare(2,1.2,1.5),bare(0,1.2,1.5)]),said=out.notes.filter(n=>/without a land/.test(n)),[pad,,hole]=out.documents[0].items.filter(i=>i.kind==="pad");
+    assert.equal(said.length,2,out.notes.join("\n"));
+    assert.match(said.find(n=>/^Vias/.test(n)),/Import the board again when Waffle supports holes without a land \(2\)\.$/);assert.match(said.find(n=>/^Pads/.test(n)),/\(1\)\.$/);
+    assert.deepEqual(["Top","Mid","Bottom"].map(k=>r4(pad.padStack[k].w)),[2,2,1.5]);assert.deepEqual([hole.holeOnly,hole.padStack],[true,undefined]);
+    const lands=out.documents[0].items.filter(i=>i.kind==="via").map(v=>["Top","Inner 1","Bottom"].map(l=>r4(WaffleViaStack.padOn(v,l).diameter)));
+    assert.deepEqual(lands,[[.6,.6,.6],[.6,.6,.5],[.6,.5,.6]]);
   }
   // A board with none of them is stored without the stamp.
   assert.equal(imported(name,board(["Tracks6"])).documents[0].sourceRecordVersion,undefined);
