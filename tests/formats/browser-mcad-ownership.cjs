@@ -1,7 +1,7 @@
 "use strict";
 // Exercise the real panel and STEP dialog handlers with delayed translation, saves and animation.
 const assert = require("node:assert/strict");
-const {open} = require("../support/declared-edits.cjs");
+const {open, step} = require("../support/declared-edits.cjs");
 
 async function ownership(browser) {
   const page = await open(browser);
@@ -189,15 +189,13 @@ async function afterUndo(browser) {
     await page.waitForFunction(() => !WaffleMCAD.unanswered(WaffleNavHost.doc()).length);
     assert.deepEqual(await page.evaluate(() => saved.slice(3).map(f => /-(response-b\d+)/.exec(f.name)[1])), ["response-b1", "response-b2"]);
 
-    // A keep-out of two shapes is one accept, declared in full to the undo store (the page reports an undeclared change), and one undo.
-    const areas = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length);
+    // A keep-out of two shapes is one accept, declared in full to the undo store, and one undo.
     const click = label => page.evaluate(label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click(), label);
     await page.evaluate(() => { const ring = x => [[x, 2], [x + 2, 2], [x + 2, 4]]; WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, keepouts: [{ident: {scope: "SW", number: "RIB", version: 1}, kind: "component", points: ring(2), z0: 0, z1: null, areas: [{points: ring(2), z0: 0, z1: null}, {points: ring(6), z0: 1, z1: 3}]}]}, "rib.idx", "idx"); });
-    await click("Accept All");
-    await page.waitForFunction(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length === 2);
-    await act("undo");
-    await page.waitForFunction(() => !WaffleNavHost.doc().items.some(i => i.mcadKind));
-    assert.equal(await areas(), 0);
+    await step(page, "accept a keep-out of two shapes", async () => {
+      await click("Accept All");
+      await page.waitForFunction(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length === 2);
+    });
     // The .emn and .emp are chosen together, and a click on a row says what the new place touches.
     await page.evaluate(async () => {
       const f = WaffleIDF.write(WaffleNavHost.project(), WaffleNavHost.doc(), {date: "2026-12-26T00:00:00"}), item = WaffleNavHost.doc().items.find(i => i.id === "br");
