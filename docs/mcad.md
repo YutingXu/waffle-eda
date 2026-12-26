@@ -34,14 +34,15 @@ Each file but IDF states this in words, with the step between the two zeros for 
    - **Accept** applies it as one undo step. **Reject** leaves the board as it is.
    - A proposal says "Changed here since the import" when you edited its object after importing the file, and "Changed here since the last export" when you had edited it before the import and MCAD has not been sent that edit. Accepting it still applies the file's state over your edit.
    - "MCAD worked on an older version" means that MCAD started from a version older than the last one you sent: your later change is not in it.
-   - "Made for the board …" means that the file belongs to another board of the project.
-   - What the file has but Waffle can't read, such as a hole without a shape, stays as it is on the board and is named in a note. It is not taken for a removal.
-   - A component that MCAD has in several places gives one proposal for each. Accept the right one on its own: Accept All leaves them.
+   - "Made for the board …" means that the file belongs to another board: one of the project, or one that is not in it.
+   - What the file has but Waffle can't read, such as a hole without a shape, stays as it is on the board and is named in a note. It is not taken for a removal. An area with one unreadable shape stays as it is whole. With an unreadable cutout the board keeps all its cutouts and holes.
+   - A component that MCAD has in several places gives one proposal for each. Accept the right one on its own: Accept All leaves them, also when only one is waiting.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there. For a component or a hole the status line then lists the nets of its pads and the nets whose copper is closer to it there than their Clearance rule allows. Poured copper is not counted, as it is poured again.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
    - **Accept All** and **Reject All** apply or reject everything in one undo step.
 4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed. Each received file with decisions you have not sent yet gets its own response file.
 5. Later Waffle edits go out with **File › Export › IDX changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
+   - When the board's thickness changed, what stands on its top face goes out again too, as its height in the file is another. A change file without a board is read with the thickness MCAD was last sent.
    - Versions go on over a new baseline, and an object that was deleted and restored is a new version.
    - What MCAD refused in a response is named with its reason, and goes out again with the next changes.
    - Undo brings the board back, but not the record of what was sent: a change you undo after sending it goes out as a change back.
