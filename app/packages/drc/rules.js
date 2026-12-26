@@ -655,6 +655,11 @@ globalThis.WaffleRules = (() => {
     return JSON.stringify([r.enabled!==false,r.scope?.source,...limits(r.min,r.preferred,r.max),r.impedanceProfile||null,
       ...Object.keys(r.layers||{}).sort().map(l=>{const v=r.layers[l];return [l,...limits(v.widthMin,v.widthPreferred,v.widthMax)];})]);
   }
+  // The same of a Clearance rule below source rules that were not converted: they lower it only as the import made it.
+  function clearanceLimits(r){
+    const mm=v=>Math.round(v*1e6)/1e6;
+    return JSON.stringify([r.enabled!==false,r.scope?.source,r.scope2?.source,mm(r.gap),r.ignoreFootprintPadPairs===true,...Object.keys(r.objects||{}).sort().map(k=>[k,mm(r.objects[k])])]);
+  }
   function store(board,project,set,extras,options){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
     if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
@@ -1008,7 +1013,8 @@ globalThis.WaffleRules = (() => {
     const heldApart=(a,b)=>!!pair("clearance",a,b);
     // What rules of an Altium source that were not converted can hold of the objects of a Clearance rule below them
     // (origin.above of that rule, altium-rule-conversion.js): rule id -> [{gap, objects, scopes, pairs}]. Waffle cannot tell
-    // whether they do, so the least gap holds there, as a copy of the rule (its base). pairs: only the two nets of one pair ("same"), or of two pairs ("other").
+    // whether they do, so the least gap holds there, as a copy of the rule (its base). A rule changed since the import holds
+    // in full (origin.limits). pairs: only the two nets of one pair ("same"), or of two pairs ("other").
     let aboves=null;
     const lesser=new Map(); // by rule
     function above(){
@@ -1016,7 +1022,7 @@ globalThis.WaffleRules = (() => {
       aboves=new Map();
       const length=v=>Number.isFinite(v)&&v>=0;
       for(const r of byType.clearance){
-        const list=altium().get(r.id)?.above;if(!Array.isArray(list))continue;
+        const origin=altium().get(r.id),list=origin?.above;if(!Array.isArray(list)||origin.limits!==clearanceLimits(r))continue;
         const read=list.filter(x=>plain(x)&&plain(x.scope)&&plain(x.scope2)&&length(x.gap)&&(x.objects==null||plain(x.objects)&&Object.entries(x.objects).every(([k,v])=>CLEAR_PAIR_SET.has(k)&&length(v))))
           .map(x=>({...x,m1:matcher(x.scope),m2:matcher(x.scope2)}));
         if(read.length)aboves.set(r.id,read);
@@ -3919,7 +3925,7 @@ globalThis.WaffleRules = (() => {
   const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,landlessGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
-    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
+    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,clearanceLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,

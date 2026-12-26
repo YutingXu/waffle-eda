@@ -559,6 +559,13 @@ assert.ok(!loadedLib.rules?.list?.some(r=>r.origin?.kind==="import"));
       if(records.length>1)assert.equal(said(x),"Clearance: “Odd” was not converted. “General” asks for 0.1 mm"+(want.length===1?", as “Odd” can apply to the same objects, in place of 0.2 mm.":" where “Odd” can apply, and 0.2 mm elsewhere."),records[0]);
       const again=nativeRoundTrip(x.p);assert.deepEqual(WaffleDRC.batch(again.documents.find(d=>d.id===x.b.id),new Map(),R.stored(again.documents.find(d=>d.id===x.b.id),again),{project:again,types:["clearance"]}).violations.map(v=>[v.id+v.otherId,v.required]),want,"after a save");
     }
+    // A rule changed after the import holds in full, also after a save. Its name, comment and place are no limits.
+    for(const [edit,want] of [[r=>{r.gap=.25;},[["ab",.25],["cd",.25],["ef",.25]]],[r=>{r.objects={"track-track":.25};},[["ab",.25],["cd",.25],["ef",.25]]],[r=>{r.ignoreFootprintPadPairs=true;},all],
+      [r=>{r.scope2={...r.scope2,source:"track"};},all],[r=>{r.name="Mine";r.comment="Own";r.priority=5;},less],[()=>{},less]]){
+      const x=pairs(["A","B"])(open([same,general])),set=R.stored(x.b,x.p);edit(set.list.find(r=>r.name==="General"));R.store(x.b,x.p,set);both(x,want,String(edit));
+      const again=nativeRoundTrip(x.p),b=again.documents.find(d=>d.id===x.b.id);
+      assert.deepEqual(WaffleDRC.batch(b,new Map(),R.stored(b,again),{project:again,types:["clearance"]}).violations.map(v=>[v.id+v.otherId,v.required]),want,String(edit));
+    }
     // Pads of a footprint are exempt only where every rule that can hold them says so.
     const exempt="|IGNOREPADTOPADCLEARANCEINFOOTPRINT=TRUE",ignores=(...records)=>{const x=open(records);return R.stored(x.b,x.p).list.find(r=>r.name==="General").ignoreFootprintPadPairs===true;};
     assert.deepEqual([ignores(gap("Odd",.1,odd,1,exempt),gap("General",.2,"All",2,exempt)),ignores(gap("Odd",.1,odd,1),gap("General",.2,"All",2,exempt)),ignores(gap("Odd",.1,odd,1,exempt),gap("General",.2,"All",2))],[true,false,false]);

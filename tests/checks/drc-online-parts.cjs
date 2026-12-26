@@ -234,7 +234,7 @@ test("a rule that holds less for some objects follows edits", () => {
   assert.deepEqual(R.leastClearance([{gap: 0}, {gap: .1, objects: {"track-via": .15}}]), {gap: 0, objects: null, ignoreFootprintPadPairs: false});
   const held = {gap: .1, objects: {}, ignoreFootprintPadPairs: false}, above = [{...held, scope: S.selector("net", "A"), scope2: all}, {...held, scope: all, scope2: all, pairs: "same"},
     {gap: .01, scope: null, scope2: all}, {gap: "0", scope: all, scope2: all}]; // (the last two are not read)
-  R.store(d, p, set, new Map([[clearance.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id, record: 1, above}}]]));
+  R.store(d, p, set, new Map([[clearance.id, {boards: [d.id], origin: {kind: "import", tool: "Altium", board: d.id, record: 1, limits: R.clearanceLimits(clearance), above}}]]));
   for (const stored of [false, true]) {
     let at = 1; const o = V.online(), rules = R.stored(d, p), list = r => r.violations.filter(v => v.type === "clearance").map(v => [v.id, v.otherId, v.required, v.ruleId].join()).sort();
     o.update(d, defs, rules, {project: p, from: null, to: at, ids: null, items: null, outer: "a", pours: 0});

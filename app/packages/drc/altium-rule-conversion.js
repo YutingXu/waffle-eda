@@ -613,9 +613,9 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     return {set,origins,above,report:reportRows(rows),converted:converted.length,total:rows.length,types:types.size,defaults,...(fallback&&{fallback})};
   }
   // The board and origin the rule book keeps with a rule converted from a record (0 for the Clearance rule an import adds).
-  // A Width rule's tells what the source holds, a Clearance rule's what holds less of it (above).
+  // A Width rule's tells what the source holds (limits), as does that of a Clearance rule of which other rules hold less (above).
   const sourceOrigin=(board,record,rule,above)=>({boards:[board.id],origin:{kind:"import",tool:"Altium",board:board.id,record,
-    ...(rule.type==="width"&&{limits:WaffleRules.widthLimits(rule)}),...(above?.length&&{above})}});
+    ...(rule.type==="width"&&{limits:WaffleRules.widthLimits(rule)}),...(above?.length&&{limits:WaffleRules.clearanceLimits(rule),above})}});
   // The same for the rules replaceWithSource gave: Map of rule id -> {boards, origin}.
   const sourceOrigins=(board,{set,origins,above})=>new Map(set.list.filter(r=>origins.has(r.id)||above.has(r.id)).map(r=>[r.id,sourceOrigin(board,origins.get(r.id)??0,r,above.get(r.id))]));
   // Accepting the complete original rule set preserves previously unedited source copper.
