@@ -1462,15 +1462,17 @@ globalThis.WafflePCB = (() => {
   function unitPoint(p,x="X",y="Y"){return [mm(p[x]),-mm(p[y])];}
   function manualMaskFields(p){
     const fields={};
-    for(const [key,field] of [["SOLDERMASK","maskExpansion"],["PASTEMASK","pasteExpansion"]]){
-      const mode=p[key+"EXPANSIONMODE"]||p[key+"EXPANSION_MODE"],value=p[key+"EXPANSION_MANUAL"];
+    for(const [key,field,cache] of [["SOLDERMASK","maskExpansion","CSE"],["PASTEMASK","pasteExpansion","CPE"]]){
+      const mode=p[key+"EXPANSIONMODE"]||p[key+"EXPANSION_MODE"];
+      // An ASCII pad also has the expansion in use, as a binary one has; 2 marks a manual one. Its _MANUAL can be 0 beside it.
+      const value=p[cache+"V"]?.trim()==="2"&&p[cache]?p[cache]:p[key+"EXPANSION_MANUAL"];
       if(/^manual$/i.test(mode||"") && value!=null && value!=="")fields[field]=mm(value);
     }
     return fields;
   }
-  function asciiObject(p,report) {
+  function asciiObject(p,report,mids=null) {
     const type=p.RECORD.toLowerCase(),l=layer(p.LAYER),[x,y]=unitPoint(p);
-    let obj;
+    let obj,offsetAt;
     if(type==="track")obj=path([unitPoint(p,"X1","Y1"),unitPoint(p,"X2","Y2")],l,mm(p.WIDTH));
     else if(type==="arc"){
       const center=[mm(p["LOCATION.X"]??p.LOCATIONX??p.X),-mm(p["LOCATION.Y"]??p.LOCATIONY??p.Y)];
@@ -1484,7 +1486,8 @@ globalThis.WafflePCB = (() => {
         /^(?:1|rect|rectangle|rectangular|square)$/.test(typeName)?"rectangular":"unknown";
       let length=0;
       if(size>0 && holeType!=="round"){
-        try{length=mm(p.HOLELENGTH);}catch{ /* A malformed secondary dimension leaves the nominal drill. */ }
+        // Altium's key is HOLEWIDTH. Waffle up to 0.8.7 wrote HOLELENGTH.
+        try{length=mm(p.HOLEWIDTH||p.HOLELENGTH);}catch{ /* A malformed secondary dimension leaves the nominal drill. */ }
       }
       const hole=padHole(size,length,Number(p.HOLEROTATION||0),holeType,report);
       const {drill}=hole;
@@ -1512,6 +1515,7 @@ globalThis.WafflePCB = (() => {
       if(obj.shape==="roundrect" && p.CRPERCENTAGE!=null && Number.isFinite(+p.CRPERCENTAGE) && +p.CRPERCENTAGE>=0 && +p.CRPERCENTAGE<=100)
         obj.roundrectRadiusRatio=+p.CRPERCENTAGE/200;
       if(land.holeOnly && p.PLATED!=null)obj.plated=yes(p.PLATED);
+      offsetAt=k=>[mm(p["PADXOFFSET"+k]),-mm(p["PADYOFFSET"+k])];
     } else if(type==="via"){
       const diameter=mm(p.DIAMETER||p.SIZE);if(diameter<=0){report("Vias without diameter");return null;}
       obj={kind:"via",x,y,diameter,drill:mm(p.HOLESIZE),layer:"Multi",fromLayer:layer(p.STARTLAYER),toLayer:layer(p.ENDLAYER)};
@@ -1536,6 +1540,10 @@ globalThis.WafflePCB = (() => {
           padStack[k]={diameter:d,...(s&&s!=="round"?{shape:s}:{})};
         }
         if(Object.keys(padStack).length){obj.stackMode="full";obj.padStack=padStack;}
+      }else if(!modeText&&/^[12]$/.test(p.PADMODE?.trim()||"")){
+        // Designer's own keys for the same.
+        const size=k=>p[k===0?"TOPLAYERSIZE":k===31?"BOTTOMLAYERSIZE":"MIDLAYER"+k+"SIZE"],number=l=>l==="Top"?0:l==="Bottom"?31:Number(/^Inner (\d+)$/.exec(l||"")?.[1]??-1);
+        Object.assign(obj,viaLands(diameter,k=>size(k)!=null?Math.max(0,mm(size(k))):diameter,number(obj.fromLayer),number(obj.toLayer),mids||allMids));
       }
       if(p.IPC4761 && /^(I|II|III|IV|V|VI|VII)$/.test(p.IPC4761)){
         obj.ipc4761=p.IPC4761;
@@ -1636,7 +1644,7 @@ globalThis.WafflePCB = (() => {
       const mask=/^\d+$/.test(p.KEEPOUTRESTRICTIONS?.trim())?Number(p.KEEPOUTRESTRICTIONS):undefined;
       obj=keepoutObject(obj,mask);
     }
-    return {owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,obj,locked:yes(p.LOCKED),mirrored:type==="text"&&!!obj.mirrored,union:unionIndex(p)};
+    return {owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,obj,offsetAt,locked:yes(p.LOCKED),mirrored:type==="text"&&!!obj.mirrored,union:unionIndex(p)};
   }
 
   function newPart(params,index) {
@@ -2149,7 +2157,7 @@ globalThis.WafflePCB = (() => {
             continue;
           }
           const target=primitive(t[0].toUpperCase()+t.slice(1),at(p),warn=>{
-            const row=asciiObject(p,warn);
+            const row=asciiObject(p,warn,stack?.mids);
             if(row){row.uid=p.UNIQUEID;if(zone){row.pourId=zone.id;row.pourNet=zone.net;}}
             return row;
           },null,null);

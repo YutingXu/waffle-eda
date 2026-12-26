@@ -214,9 +214,25 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
 {
   const ascii = "|RECORD=Board|" + outline + "\n" +
     "|RECORD=Pad|NAME=1|LAYER=MULTILAYER|X=10mm|Y=6mm|XSIZE=3mm|YSIZE=3mm|SHAPE=ROUND|" +
-    "HOLETYPE=Slot|HOLESIZE=2.1mm|HOLELENGTH=0.6mm|HOLEROTATION=121|ROTATION=16|PLATED=TRUE";
+    "HOLETYPE=2|HOLESIZE=2.1mm|HOLEWIDTH=0.6mm|HOLEROTATION=121|ROTATION=16|PLATED=TRUE";
   const [pad] = WafflePCB.read("Slot.PcbDoc", null, ascii).documents[0].items;
   assert.deepEqual([pad.drill, pad.slotLength, pad.slotAngle], [.6, 2.1, -31]);
+  // Boards exported by Waffle up to 0.8.7 have the slot's length in HOLELENGTH.
+  const [old] = WafflePCB.read("Slot.PcbDoc", null, ascii.replace("HOLETYPE=2", "HOLETYPE=Slot").replace("HOLEWIDTH", "HOLELENGTH")).documents[0].items;
+  assert.deepEqual([old.drill, old.slotLength, old.slotAngle], [.6, 2.1, -31]);
+}
+
+// Designer's own keys, in the importer: a via's sizes by layer, and the mask expansion in use beside a manual value of 0.
+{
+  const read = row => WafflePCB.read("Keys.PcbDoc", null, ["|RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row].join("\r\n")).documents[0].items[0];
+  const via = "|RECORD=Via|X=5mm|Y=5mm|DIAMETER=0.9mm|HOLESIZE=0.3mm|STARTLAYER=TOP|ENDLAYER=BOTTOM", mid = mm => Array.from({length: 30}, (_, i) => "|MIDLAYER" + (i + 1) + "SIZE=" + mm + "mm").join("");
+  const stacked = read(via + "|PADMODE=1|TOPLAYERSIZE=0.6mm|BOTTOMLAYERSIZE=0.5mm" + mid(.9));
+  assert.deepEqual([stacked.stackMode, stacked.diameter, stacked.padStack.Top.diameter, stacked.padStack.Mid.diameter, stacked.padStack.Bottom.diameter], ["tmb", .9, .6, .9, .5]);
+  assert.equal(read(via + "|PADMODE=0|TOPLAYERSIZE=0.6mm").padStack, undefined);
+  const pad = "|RECORD=Pad|LAYER=TOP|NAME=1|X=5mm|Y=5mm|XSIZE=1mm|YSIZE=1mm|SHAPE=ROUND|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=0mil|PASTEMASKEXPANSIONMODE=Manual|PASTEMASKEXPANSION_MANUAL=0.1mm";
+  const masks = p => [p.maskExpansion, p.pasteExpansion];
+  assert.deepEqual(masks(read(pad)), [0, .1]);
+  assert.deepEqual(masks(read(pad + "|CSEV=2|CSE=0.2mm|CPEV=1|CPE=0.3mm")), [.2, .1], "only a manual one is taken");
 }
 
 console.log("Altium slot axes survive native import, saving, endpoint clearance, flip, and NC, Gerber and ODB++ export.");
