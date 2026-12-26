@@ -218,16 +218,18 @@ module.exports = async function analysisDialogs(browser) {
     const at = p => page.evaluate(p => { const H = WaffleNavHost, box = H.canvas().getBoundingClientRect(), s = H.view().worldToScreen(p); return [box.left + s[0], box.top + s[1]]; }, p);
     const place = () => page.evaluate(() => { const H = WaffleNavHost, i = H.doc().items.find(i => i.id === "U1"); return [i.x, i.y, !!H.drag()]; });
     const plain = value => JSON.parse(JSON.stringify(value, (k, v) => /^(ms|phases|stamp|revision|date)$/.test(k) ? undefined : v));
-    // reader: [what starts it, what it answers]
+    // reader: [what starts it, what it answers] (Check design is given this board alone: going to another one ends the move by itself.)
     const READERS = {
       "the temperature map": [() => WaffleThermalView.solve(), () => WaffleThermalView.state().map],
       "the capacity check": [() => WaffleThermalView.check(), () => WaffleThermalView.state().check],
       "the PDN analyser": [() => WafflePDNView.analyse(), () => WafflePDNView.state().result],
       "signal integrity": [() => WaffleNavHost.act("si-analysis"), () => WaffleSI.state().result],
       "the DFM check": [() => WaffleNavHost.act("dfm-check"), () => WaffleMessages.messages().filter(m => m.group === "DFM").map(m => m.text.replace(/ in \d+ ms/, ""))],
+      "Check design": [() => { const H = WaffleNavHost, alone = Object.assign(Object.create(H.project()), {documents: [H.doc()]}); return WaffleChecks.checkDesign(Object.assign(Object.create(H), {project: () => alone})); }, () => WaffleMessages.messages().filter(m => m.group === "DFM").map(m => m.text.replace(/ in \d+ ms/, ""))],
+      "a comparison": [async () => { await WaffleLazy.need(["WaffleGitPicker"]); window.side = await WaffleGit.readSpec({type: "working"}, WaffleNavHost); }, () => window.side.project.documents.find(d => d.id === "two-rails").items.map(i => [i.id, i.x, i.y])],
       "an export": [() => WaffleNavHost.act("export-ipc356"), () => window.files.at(-1).replace(/ on \d{4}-\S+/, "")]
     };
-    await page.evaluate(() => { WafflePDNView.open(); });
+    await page.evaluate(() => { WafflePDNView.open(); const H = WaffleNavHost; H.edit(() => { H.doc().fabPreset = {id: "jlcpcb-2l"}; }, "Fab preset"); });
     for (const [name, [start, answer]] of Object.entries(READERS)) {
       const run = async () => { const files = await page.evaluate(() => window.files.length); await page.evaluate(start); await page.waitForTimeout(400);
         if (name === "an export") await page.waitForFunction(n => window.files.length > n, files); return plain(await page.evaluate(answer)); };
