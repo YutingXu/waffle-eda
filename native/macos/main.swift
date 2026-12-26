@@ -5,7 +5,9 @@ import PDFKit
 import UniformTypeIdentifiers
 
 private let translators = TranslatorFiles(Bundle.main.resourceURL?.appendingPathComponent("app/translators.json"))
-private let exportTypes = TranslatorFiles.exportTypes(Bundle.main.resourceURL?.appendingPathComponent("app/shell/project-io-staging/export-types.json"))
+// The types page code may save through a save panel, and ask the user to pick (read-only) through an open panel.
+private let exportTypes = TranslatorFiles.sharedTypes(Bundle.main.resourceURL?.appendingPathComponent("app/shell/project-io-staging/export-types.json"))
+private let importTypes = TranslatorFiles.sharedTypes(Bundle.main.resourceURL?.appendingPathComponent("app/shell/project-io-staging/import-types.json"))
 
 /// The editor paints the whole window. Its empty caption space hands hit testing back to
 /// AppKit, which handles system dragging, double-click, and native window controls.
@@ -877,10 +879,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private let collabQueue = DispatchQueue(label: "org.waffle.collab")
     private var openRecentMenu: NSMenu?
     private let sourceTypes = Set(["schdoc", "pcbdoc"])
-    // Files page code may ask the user to pick (read-only, through an open panel).
-    private let exchangeInputs = Set(["waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "waffle", "schdoc", "pcbdoc",
-                                      "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
-                                      "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif"])
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Match the native editor's text-entry rules before the first WKWebView is created.
@@ -3795,7 +3793,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             let chosen: Set<String>
             if picking {
                 chosen = Set((request["extensions"] as? [String] ?? []).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() })
-                if chosen.isEmpty || !chosen.isSubset(of: exchangeInputs) {
+                if chosen.isEmpty || !chosen.isSubset(of: importTypes) {
                     reply(id, error: "Unrecognised exchange file type."); return
                 }
             } else {

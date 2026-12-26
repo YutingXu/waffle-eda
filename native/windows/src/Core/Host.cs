@@ -714,7 +714,7 @@ namespace Waffle.Windows
             }
             request.TryGetValue("extensions", out var requested);
             var types = picking ? Policy.Extensions(requested) : translators.OpenTypes(requested);
-            if (picking && (types == null || types.Count == 0 || !types.TrueForAll(Policy.ExchangeInputs.Contains)))
+            if (picking && (types == null || types.Count == 0 || !types.TrueForAll(Policy.ImportTypes.Contains)))
             { Reply(id, null, "Unrecognised exchange file type."); return; }
             if (types.Count == 0) { Reply(id, null, "The import formats could not be loaded."); return; }
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.

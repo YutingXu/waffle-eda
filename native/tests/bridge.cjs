@@ -19,13 +19,24 @@ const namedElsewhere = {
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
 };
-function exportTypes() {
-  const source = "app/shell/project-io-staging/export-types.json", types = JSON.parse(fs.readFileSync(path.join(root, source), "utf8")), refused = [], callers = [];
-  for (const host of ["macos/main.swift", "windows/Waffle.Windows.csproj", "linux/waffle.py"]) assert.ok(fs.readFileSync(path.join(root, "native", host), "utf8").includes(source), host + " reads the shared list");
-  const written = (from, list) => refused.push(...list.filter(type => !types.includes(type.toLowerCase())).map(type => from + ": " + type));
+const read = file => fs.readFileSync(path.join(root, file), "utf8");
+function sharedTypes(source) {
+  for (const host of ["macos/main.swift", "windows/Waffle.Windows.csproj", "linux/waffle.py"]) assert.ok(read("native/" + host).includes(source), host + " reads " + source);
+  const types = JSON.parse(read(source));
+  assert.deepEqual(types.filter(type => !/^\.[a-z0-9_-]{1,30}$/.test(type)), [], "the hosts read every type of " + source);
+  return types;
+}
+// Every script of the app and its bundled extensions whose code matches.
+function* scripts(pattern) {
   for (const top of ["app/kernel", "app/shell", "app/packages", "extensions"]) for (const name of fs.readdirSync(path.join(root, top), {recursive:true})) {
-    const file = path.join(top, name).replaceAll("\\", "/"), code = file.endsWith(".js") ? fs.readFileSync(path.join(root, file), "utf8") : "";
-    if (!/exportFile\b|files\.export\(/.test(code)) continue;
+    const file = path.join(top, name).replaceAll("\\", "/"), code = file.endsWith(".js") ? read(file) : "";
+    if (pattern.test(code)) yield [file, code];
+  }
+}
+function exportTypes() {
+  const types = sharedTypes("app/shell/project-io-staging/export-types.json"), refused = [], callers = [];
+  const written = (from, list) => refused.push(...list.filter(type => !types.includes(type.toLowerCase())).map(type => from + ": " + type));
+  for (const [file, code] of scripts(/exportFile\b|files\.export\(/)) {
     const listed = Object.keys(namedElsewhere).find(end => file.endsWith("/" + end)), named = namedElsewhere[listed]?.split(" ").filter(Boolean) ?? [];
     const built = Array.from(code.matchAll(/(?:\+|\|\||\bname ?=|(?:exportFile|files\.export|download)\)?(?:\?\.)?\()\s*"[^"\n]*(\.[a-zA-Z][\w-]*)"|[?:] ?"(\.\w+)"/g), m => m[1] || m[2]);
     assert.ok(listed || built.length, file + " saves a file: name its types in namedElsewhere");
@@ -33,20 +44,85 @@ function exportTypes() {
     written(file, [...built, ...named].filter(type => type[0] !== "!" && !named.includes("!" + type)));
   }
   assert.deepEqual(Object.keys(namedElsewhere).filter(end => !callers.includes(end)), [], "each script named here still saves a file");
-  written("translators.json", JSON.parse(fs.readFileSync(path.join(root, "app/translators.json"), "utf8")).filter(row => row.export).flatMap(row => row.extensions));
+  written("translators.json", JSON.parse(read("app/translators.json")).filter(row => row.export).flatMap(row => row.extensions));
   // Copper films, and a numbered film for each mechanical layer, the board regions and a panel's V-cuts.
   require("../../app/kernel/model/layers.js");
   const {keys, copperExtension} = globalThis.WaffleLayers, copper = ["Top", ...Array.from({length:126}, (_, i) => "Inner " + (i + 1)), "Bottom"];
   const numbered = keys([]).filter(key => key.startsWith("Mechanical")).length + 2;
   written("fabrication films", [...copper.map(copperExtension), ...Array.from({length:numbered}, (_, i) => "GM" + (i + 1))].map(type => "." + type));
   assert.deepEqual(refused, [], "the desktop hosts save every type that Waffle writes");
-  assert.deepEqual(types.filter(type => !/^\.[a-z0-9_-]{1,30}$/.test(type)), [], "the hosts read every type of the list");
   assert.deepEqual(types.filter(type => /^\.(?:app|atrium|bash|bat|cjs|cmd|com|command|cpl|deb|desktop|dll|dmg|exe|hta|jar|jse?|lnk|mjs|msi|pif|pkg|ps1|py|reg|rpm|scpt|scr|sh|tool|url|vb[es]?|webloc|wsf|wsh|zsh)$/.test(type)), [], "and none that a system runs");
   console.log("Passed export types: the desktop hosts save what " + callers.length + " scripts write.");
 }
 
+// The other way: a script names the types when it asks a host for one file (pickFile) or for designs (open). The hosts
+// pick the types of import-types.json, no more and no fewer, and open the import formats of translators.json. Listed here
+// is each ask that does not spell its types out, by the argument it gives, with those types (none: a caller's).
+const askedElsewhere = {
+  "runtime/atrium-api.js":{"ext":"", 'accept.length ? accept : [".txt"]':".txt"}, "extension-host/extensions.js":{"accept":""},
+  "project-io-staging/io-browser.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
+  "mcad-dxf/mcad-panel.js":{"exts":""}, "pcb-stackup/viastack-ui.js":{"exts":""},
+  "project-io-staging/folder-project-ui.js":{"[detail.path.match(/\\.[^.]+$/)?.[0]]":".wsch .wpcb .wdraw .wpanel .wlib"}
+};
+// The types argument, as written, of every call in code that asks for a file: of the picker, of a name the script gives
+// it, and of a function of its own that takes the types as exts.
+function asks(code) {
+  const places = {pickFile:0, pickText:0}, found = [];
+  for (const [, alias] of code.matchAll(/\b(\w+) = [^\n(]*\bpickFile;/g)) places[alias] = 0;
+  for (const [, name, before] of code.matchAll(/\bfunction (\w+)\(([^)\n]*)\bexts\b/g)) places[name] = before.split(",").length - 1;
+  const call = new RegExp("(?:(?<!function )\\b(" + Object.keys(places).join("|") + ")\\)?(?:\\?\\.)?|\\)(?=\\(\\[\"\\.))\\(", "g");
+  for (const {index, 0:{length}, 1:name} of code.matchAll(call)) {
+    const given = [""];
+    let end = index + length;
+    for (let depth = 0; end < code.length && (depth || code[end] !== ")"); end++) {
+      depth += "([{".includes(code[end]) ? 1 : ")]}".includes(code[end]) ? -1 : 0;
+      if (!depth && code[end] === ",") given.push(""); else given[given.length - 1] += code[end];
+    }
+    // Not a method's own parameters, nor a call of another function with the same name, which starts with a text.
+    if (!code.startsWith(") {", end) && given[0][0] !== '"') found.push((given[places[name] ?? 0] ?? "").trim());
+  }
+  return found;
+}
+function importTypes() {
+  const types = sharedTypes("app/shell/project-io-staging/import-types.json"), asked = new Map(), callers = [];
+  const literals = text => Array.from(text.matchAll(/"(\.[\w.-]+)"/g), m => m[1].toLowerCase());
+  for (const [file, code] of scripts(/\bpick(?:File|Text)\b/)) {
+    const listed = Object.keys(askedElsewhere).find(end => file.endsWith("/" + end)), named = askedElsewhere[listed] ?? {}, unnamed = [];
+    for (const argument of asks(code)) {
+      const list = /^(?:\{accept: ?)?\[([^\]]*)\](?:,[^\]]*\})?$/.exec(argument)?.[1].split(",").map(literals);
+      if (list?.every(types => types.length)) for (const type of list.flat()) asked.set(type, file); else unnamed.push(argument);
+    }
+    assert.deepEqual(unnamed, Object.keys(named), file + " asks for a file: name the types of each ask in askedElsewhere");
+    callers.push(listed);
+    for (const type of Object.values(named).flatMap(types => types.split(" ").filter(Boolean))) asked.set(type, file);
+  }
+  assert.deepEqual(Object.keys(askedElsewhere).filter(end => !callers.includes(end)), [], "each script named here still asks for a file");
+  assert.deepEqual([...asked].filter(([type]) => !types.includes(type)).map(([type, file]) => file + ": " + type), [], "the desktop hosts pick every type that Waffle asks for");
+  assert.deepEqual(types.filter(type => !asked.has(type)), [], "and none that it never asks for");
+  // Open: every script that names designs to a host, with the list it gives.
+  globalThis.WaffleTranslatorTable = JSON.parse(read("app/translators.json"));
+  for (const file of ["shell/project-io-staging/translator-registry.js", "packages/import-export-altium/altium-bridge.js"]) require("../../app/" + file);
+  const registry = globalThis.WaffleTranslatorRegistry, members = literals(/nativeMemberSuffixes = [^\n]*/.exec(read("app/shell/project-io-staging/editor-files.js"))[0]);
+  const opened = {
+    "workbench/start-page.js":literals(/FOREIGN_EXTS = [^\n]*/.exec(read("app/shell/workbench/start-page.js"))[0]),
+    "import-export-altium/altium-bridge.js":globalThis.WaffleAltiumBridge.EXTENSIONS,
+    "workbench/context-menu.js":[...members, ...registry.list("import").filter(row => row.group === "design").flatMap(row => row.extensions)],
+    "workbench/editor.js":[] // openFilePicker passes its caller's list on.
+  };
+  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\([^)\n]/g;
+  const openers = Array.from(scripts(/openFilePicker|\.open\b/)).flatMap(([file, code]) => Array.from(code.matchAll(opener), () => file.split("/").slice(-2).join("/")));
+  assert.deepEqual(openers.sort(), Object.keys(opened).sort(), "each ask that names designs to open is listed here");
+  const formats = [...members, ...globalThis.WaffleTranslatorTable.filter(row => row.import).flatMap(row => row.extensions)];
+  for (const [file, list] of Object.entries(opened)) {
+    assert.deepEqual(list.filter(type => !formats.includes(type)), [], "the desktop hosts open every format that " + file + " names");
+    assert.ok(list.length <= 64, "a host takes at most 64 types from " + file);
+  }
+  console.log("Passed import types: the desktop hosts take what " + (callers.length + openers.length) + " scripts ask for.");
+}
+
 async function main() {
   exportTypes();
+  importTypes();
   const calls = [];
   const events = [];
   const window = {webkit:{messageHandlers:{atriumHost:{postMessage(s){calls.push(JSON.parse(s));}}}}, dispatchEvent(e){events.push(e);}};
