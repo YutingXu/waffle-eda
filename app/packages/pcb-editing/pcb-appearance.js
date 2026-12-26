@@ -392,6 +392,9 @@ globalThis.WafflePCBAppearance = (() => {
     const land=WaffleLayers.onLayer(padLayer(parent,p),layer,p)?landGeometry(p,layer):null;
     return !land||land.holeOnly;
   }
+  // Whether a via joins the copper of its net on a copper layer: the barrel is there, or, where no drill is stated, a land.
+  const viaOn=(via,layer,board)=>via.drill>0?WaffleLayers.holeOn(via,null,layer,board):
+    WaffleLayers.onLayer("Multi",layer,via)&&landGeometry(via,layer)!==null;
   // The layers of a board's copper (`copper` lists them) where it is bare.
   const bareLayers=(p,parent,copper,board)=>mayBeBare(p)?copper().filter(layer=>bareOn(p,parent,layer,board)):empty;
   const landRadius=g=>g.poly?g.poly.reduce((r,[x,y])=>Math.max(r,Math.hypot(x,y)),0):Math.hypot(g.w,g.h)/2;
@@ -407,7 +410,7 @@ globalThis.WafflePCBAppearance = (() => {
     const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
     return {axis:[core[0],core.at(-1)],r};
   }
-  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,
+  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,viaOn,
     shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
   const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
   const footprintPlacement=part=>Waffle.placement(part,true);

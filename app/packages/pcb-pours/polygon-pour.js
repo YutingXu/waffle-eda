@@ -4714,7 +4714,9 @@ globalThis.WafflePolygonPour=(()=>{
         return job;
       }
     }
-    const decided=new Map();
+    // The decisions by connectKey, which the pads of one number in a part share. A bare barrel has its own, by its slot
+    // too: it does not take over that of a land of its number, nor the land the barrel's.
+    const decided=new Map(),decidedKey=(key,slot,bare)=>bare?key+"\n"+slot:key;
     const targets=items=>{if(connect)connectTargets(doc,defs,P,o=>{
       if(asBefore&&o.bare)return;
       const id=o.parent?o.parent.id:o.id,d=connect.decide(o);
@@ -4724,7 +4726,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!values)sourceDecisions.set(id,values=[]);
         values.push(d.key,d.style,d.spokeWidth,d.entries,d.angle,d.airGap);
       }
-      decided.set(o.key,d);
+      decided.set(decidedKey(o.key,o.slot,o.bare),d);
     },items,options.byLayer?.memo);};
     // Mending (below): the changed rows are prepared again and written over what they gave before.
     // whyFull: why this preparation reads every row (stats.preparedItems.full), for measurements.
@@ -4924,7 +4926,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const isVia=p.kind==="via",kind=wall?"hole":isVia?"via":pc.drill>0?"th":"smd";
       if(samePolygonNet(itemNet)){
-        const key=connectKey(P,p,parent,link[0],index);
+        const key=decidedKey(connectKey(P,p,parent,link[0],index),link[1],wall);
         // A same-net land the outline does not reach (its centre and corners lie outside) can still
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);

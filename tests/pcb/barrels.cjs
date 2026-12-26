@@ -92,6 +92,22 @@ test("its own net's pour joins it by the connect rule, as a land of the hole's s
     }
   });
 });
+test("it is joined by its own rule and leaves a land of the same number in its part to that land's", () => {
+  const scoped = (hole, land) => { // (a rule for drilled pads, before the one for every pad)
+    const s = connect(CONNECT[land]), all = s.list.find(r => r.type === "polygonConnect"); all.priority = 2;
+    s.list.unshift({...structuredClone(all), ...CONNECT[hole], id: "holes", name: "Holes", priority: 1, scope: {languageVersion: 1, source: "pad where drill > 0.1 mm"}}); return s;
+  };
+  for (const [name, hole] of Object.entries(BARE)) if (hole.kind === "pad") for (const [mine, its] of [["none", "direct"], ["direct", "none"], ["four spokes", "direct"], ["direct", "four spokes"]]) for (const first of [true, false]) {
+    // (`number`: the hole's. Under a number of its own nothing is shared.)
+    const make = number => {
+      const b = board({...hole, number}, [pour("A")], {part: true, rules: scoped(mine, its)}), {pads} = b.defs.get("hole").footprint; b.d.items[0].pinNets = {1: "A", 2: "A"};
+      pads[first ? "push" : "unshift"]({number: "1", layer: LAYER, x: 3, y: 0, w: 1.6, h: 1.6, shape: "rect", angle: 0, drill: 0}); return b;
+    };
+    const text = `${name}, ${mine}, ${first ? "before" : "after"} a land, ${its}`, b = fill(make("1")), old = make("1"); earlier(() => fill(old));
+    assert.deepEqual(poured(b.d), poured(fill(make("2")).d), text);
+    assert.deepEqual(stale(H.reopen(old.p)), json(poured(old.d)) === json(poured(b.d)) ? [] : ["POUR"], text + ": its copper from before");
+  }
+});
 test("a plane keeps its own style there", () => {
   const plane = geometry => pour("A", {powerPlane: {sourceLayer: "PLANE1", via: geometry, pad: geometry}, connectStyle: "relief", viaConnectStyle: "relief"});
   each(BARE, (hole, o, name) => {
@@ -153,12 +169,14 @@ test("net length counts a net open where connectivity does", () => {
 });
 test("topology and bus routing ask the same of a via", () => {
   // (a lane on the layer starts at the via wherever its barrel is, as a track there may end on it)
-  for (const [name, hole] of Object.entries({...BARE, ...LANDED})) if (hole.kind === "via") {
+  const {drill, ...undrilled} = via, UNDRILLED = {"a via that states no drill": undrilled, "a via with a drill of 0": {...via, drill: 0}, "a blind via that states no drill": {...undrilled, fromLayer: "Inner 1", toLayer: "Bottom"},
+    "a via that states no drill and ends above": {...undrilled, fromLayer: "Top", toLayer: "Inner 1"}, "a via that states no drill, its land removed": land(undrilled, 0)};
+  for (const [name, hole] of Object.entries({...BARE, ...LANDED, ...UNDRILLED})) if (hole.kind === "via") {
     const b = board(hole, []), starts = WaffleBusRoute.membersNear(b.d, b.defs, ["A"], [10, 10], {layer: LAYER}).length > 0, meets = joined(board(hole, [track("A", [[10, 10], [16, 10]])])).islands === 1;
-    assert.equal(starts, !/above|back-drilled/.test(name), name); assert.equal(starts, meets, name + ": as connectivity has it");
+    assert.equal(starts, !/above|back-drilled|no drill, its/.test(name), name); assert.equal(starts, meets, name + ": as connectivity has it");
   }
   const seen = hole => { const b = board(hole, [track("A", [[10, 10], [16, 10]]), pin("A", "M", 16, 10), {...pin("A", "N", 10, 15), layer: "Top"}, {...track("A", [[10, 10], [10, 15]], "U"), layer: "Top"}]); return WaffleTopology.analyze(b.d, b.defs, "A"); };
-  for (const [name, hole] of Object.entries(BARE)) if (hole.kind === "via") assert.deepEqual([seen(hole).unconnected.length, seen(hole).shape], [seen(via).unconnected.length, seen(via).shape], name);
+  for (const [name, hole] of Object.entries({...BARE, "a via that states no drill": undrilled, "a via with a drill of 0": UNDRILLED["a via with a drill of 0"]})) if (hole.kind === "via") assert.deepEqual([seen(hole).unconnected.length, seen(hole).shape], [seen(via).unconnected.length, seen(via).shape], name);
   assert.equal(seen(via).unconnected.length, 0); assert.ok(seen(LANDED["a blind via that ends above"]).unconnected.length, "a via that ends above does not join the track");
 });
 

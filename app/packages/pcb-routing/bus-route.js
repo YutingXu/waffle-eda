@@ -239,12 +239,12 @@ globalThis.WaffleBusRoute = (() => {
     for (const [net, items] of groups) ends.set(net, endpoints({...board, items}, defs, net));
     return {ends, groups, byId, parts};
   }
-  // Whether a lane on `layer` can start at an end: at a via wherever its barrel is, with a land there or without, as the
-  // router joins it.
+  // Whether a lane on `layer` can start at an end: at a via wherever it joins copper, with a land there or without, as
+  // the router joins it.
   function onLayer(end, layer, board) {
     if (!layer) return true;
     if (end.layer) return end.layer === layer;
-    return !end.via || WaffleLayers.holeOn(end.via, null, layer, board);
+    return !end.via || WaffleResolvedLand.viaOn(end.via, layer, board);
   }
   // X distance bounds Euclidean distance. Walk outwards from the queried X and stop when
   // neither side can improve the best result. Equal distances keep the original board order.
