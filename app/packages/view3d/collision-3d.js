@@ -1735,7 +1735,7 @@ globalThis.WaffleCollision3D = (() => {
         }
         models = Math.max(models, res.stats.bodies);
         if (res.stats.missingEnclosure) missingEnc = res.stats.missingEnclosure;
-        if (res.stats.unassessedComponents) notes?.push?.("Component clearance needs exact source geometry for " + res.stats.unassessedComponents + " nearby components. Their envelope contacts are unassessed.");
+        if (res.stats.unassessedComponents) notes?.push?.("Component clearance needs exact source geometry for " + res.stats.unassessedComponents + (res.stats.unassessedComponents === 1 ? " nearby component. Its" : " nearby components. Their") + " envelope contacts are unassessed.");
         emitFindings(res, pass.t, seen, flag);
       }
     }

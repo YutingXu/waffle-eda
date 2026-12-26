@@ -1096,7 +1096,7 @@ void main(){
         const parts = res.parts.map((g, i) => ({kind: "preview", name: "STEP " + i, color: g.color, matrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), positions: g.positions, normals: g.normals, indices: g.indices}));
         scene = buildScene({parts}); scene.notes = out.notes; scene.thickness = foldSrc?.c.model.board.thickness || 1.6; R.upload(scene); colorsDirty = true;
         const b = res.bbox || [0, 0, 0, 0, 0, 0];
-        preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + " solids · " + (out.stats.entities || 0) + " entities · " + (out.text.length / 1024).toFixed(0) + " KB · " +
+        preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + (res.stats.solids === 1 ? " solid" : " solids") + " · " + (out.stats.entities || 0) + (out.stats.entities === 1 ? " entity" : " entities") + " · " + (out.text.length / 1024).toFixed(0) + " KB · " +
           [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(1)).join(" × ") + " mm · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
         if (editCtrl?.mode?.()) editCtrl.setMode(null);
         editCtrl?.onSceneRebuild?.();
@@ -1231,8 +1231,8 @@ void main(){
     }
     function statsText() {
       const s = stats();
-      return "GPU " + (s.gpuBytes / 1048576).toFixed(2) + " MB · " + Math.round(s.triangles / 1000) + "k triangles · " + s.batches + " bodies · " +
-        s.draws + " draws · " + s.frameMs.toFixed(1) + " ms · WebGL" + s.webgl + (s.samples ? " · MSAA ×" + s.samples : "");
+      return "GPU " + (s.gpuBytes / 1048576).toFixed(2) + " MB · " + Math.round(s.triangles / 1000) + "k triangles · " + s.batches + (s.batches === 1 ? " body" : " bodies") + " · " +
+        s.draws + (s.draws === 1 ? " draw" : " draws") + " · " + s.frameMs.toFixed(1) + " ms · WebGL" + s.webgl + (s.samples ? " · MSAA ×" + s.samples : "");
     }
 
     // ---- scene
@@ -1443,7 +1443,7 @@ void main(){
         editCtrl?.onSceneRebuild?.();
         if (!cam || !same) { cam = initialCamera(c); savedCam = cam; }
         if (clip) clip.pos = Math.max(scene.box[clip.axis === "x" ? 0 : 1], Math.min(scene.box[clip.axis === "x" ? 3 : 4], clip.pos));
-        canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + " components");
+        canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + (scene.parts.length === 1 ? " component" : " components"));
         span?.ready(); span?.end("completed"); span = null;
         if (openingSpan && completeScene()) readyOpening();
         invalidate(); collisionsSoon();
@@ -1718,7 +1718,7 @@ void main(){
       const warnings = (built.mesh?.layers && wantLayers() ? built.mesh.layerWarnings : []).concat(built.mesh?.bodyWarnings || []);
       // What the fold could not do as drawn; the view options list all of it.
       const bends = !preview && fold.t > 0 && foldSrc && foldPlan()?.notes || [], more = bends.length - 1;
-      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + " more shapes could not be displayed." : warnings[0],
+      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + (warnings.length - 1 === 1 ? " more shape" : " more shapes") + " could not be displayed." : warnings[0],
         more > 0 ? bends[0] + " View lists " + more + " more " + (more === 1 ? "note" : "notes") + " on bends." : bends[0]].filter(Boolean).join(" ");
       const busy = !text && showProgress && pendingText();
       if (!busy) { hud.textContent = text; return; }
