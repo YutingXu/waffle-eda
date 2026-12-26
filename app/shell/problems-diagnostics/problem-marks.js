@@ -253,7 +253,8 @@ globalThis.WaffleProblemMarks = (() => {
   function press(host, e, open) {
     if (e.ctrlKey || e.metaKey || answered.has(e)) return false;
     answered.add(e);
-    const under = (host.hit?.(e.target, e.clientX, e.clientY, true) || [])[0], ids = under && !isArea(under) ? host.picked(under) : [];
+    // A finger has no hover to read a marker by: its tap opens it.
+    const under = e.pointerType !== "touch" && (host.hit?.(e.target, e.clientX, e.clientY, true) || [])[0], ids = under && !isArea(under) ? host.picked(under) : [];
     if (!ids.length) { open(); return true; }
     const selected = host.selection();
     if (!ids.every(id => selected.includes(id))) { selecting = e.timeStamp; return false; }
