@@ -233,8 +233,10 @@ for (const [x, land, was] of [[30, 3, "5:d98a7c6f8fe73cef"], [30, 3.4, "5:0f0e9f
   assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the hole cell from an unplated hole at " + x);
   assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
   assert.deepEqual(PP.stale(doc, null), []);
-  doc.pcbDrawing.pourSignatures.p = was;
+  doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
+  for (const r of regs) r.source = "altium";
+  assert.deepEqual(PP.stale(doc, null), [], "copper that came with the board");
 }
 // 6d. A hole cell for one net leaves the holes of the others to the pour's own clearance.
 {
