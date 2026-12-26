@@ -136,6 +136,10 @@
   // the drop commands itself, on what was dropped.
   const actsAlone = (feature, spec) => feature !== "drop" && !B.argumentSchema(spec).required?.length &&
     (spec.kind === "output" || spec.kind === "state" && spec.editorMode === "write");
+  // A command whose result needs a surface runs there: the steps of a stopped recording open in the macro editor.
+  const surfaceRuns = {
+    "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(() => L.need("WaffleMacrosUI")).then(ui => ui.stopRecording())
+  };
   function sync(feature) {
     intelSurfaces(feature);
     if (feature === "slides" || feature === "savedViews") syncViewsPanel();
@@ -156,8 +160,8 @@
         const host = G.WaffleNavHost, say = message => {if (message) host?.info(message);};
         if (!acts) return say(B.argumentSchema(spec).required?.length ? "This command requires arguments."
           : spec.title + " runs from its panel, a macro or an MCP client, not from a key.");
-        B.run(id, {}, {mode:"write", grant:writeGrant}).then(({result, exported}) =>
-          say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported)), error => host?.info(error.message));
+        (surfaceRuns[id]?.() ?? B.run(id, {}, {mode:"write", grant:writeGrant}).then(({result, exported}) =>
+          say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported)))).catch(error => host?.info(error.message));
       }}));
     }
     surfaces(descriptor, handles);
