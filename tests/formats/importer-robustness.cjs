@@ -27,6 +27,10 @@ async function regressions() {
   assert.match((await load(null)).error, /not text/);
   assert.equal(cached(null), null);
   assert.equal(background.started.length, 1, "one worker, kept from model to model");
+  const {ensure} = WaffleSTEPImport, lost = text + "\n", a = load(lost);
+  for (const n of [1, 2]) { while (!background.started[n - 1]?.asked.length) await null; background.started[n - 1].onerror({}); }
+  assert.match((await a).error, /worker stopped twice/); assert.equal((await a).parts.length, 0);
+  assert.strictEqual(ensure(lost), await a, "the failed input stays a reported error in synchronous DRC");
   console.log("IPC references, Excellon tools and STEP cache regressions passed.");
 }
 require("../support/async-suite.cjs")(() => regressions().then(() => {

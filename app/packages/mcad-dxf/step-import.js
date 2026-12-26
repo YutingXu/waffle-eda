@@ -840,10 +840,12 @@ globalThis.WaffleSTEPImport = (() => {
 
   const core = STEPCore();
   const cache = new Map();
-  const failure = message => ({parts: [], bbox: null, stats: {}, notes: [message], error: message});
+  // worker: "worker-silent" or "worker-lost", what became of the worker that read this model. The page does not read it, so
+  // that is not forgotten for another model. A lost one is read again when it is asked for, in a worker only.
+  const failure = (message, worker = "") => ({parts: [], bbox: null, stats: {}, notes: [message], error: message, ...(worker && {worker})});
   function remember(text, result) {
     cache.set(text, result);
-    if (cache.size > 64) cache.delete(cache.keys().next().value);
+    if (cache.size > 64) for (const [other, {worker}] of cache) if (!worker) { cache.delete(other); break; }
     return result;
   }
   function inputError(text) {
@@ -851,8 +853,9 @@ globalThis.WaffleSTEPImport = (() => {
     if (text.length > core.LIMITS.bytes) return "The STEP model is larger than " + Math.round(core.LIMITS.bytes / 1048576) + " MB.";
     return null;
   }
-  const cached = text => cache.get(text) || null;
-  // Synchronous read on this thread, cached (DRC needs the box now); errors come back as a result.
+  const cached = text => { const known = cache.get(text); return known?.worker === "worker-lost" ? null : known || null; };
+  // Synchronous read on this thread, cached (DRC needs the box now); errors come back as a result. A model that a worker
+  // hung on or was lost on is not read here: it would do the same to the page.
   function ensure(text, opts = {}) {
     const invalid = inputError(text);
     if (invalid) return failure(invalid);
@@ -863,8 +866,9 @@ globalThis.WaffleSTEPImport = (() => {
   const assetCache = new Map();
   let assetBytes = 0, assetChanges = 0;
   function rememberAsset(asset, result) {
-    const key = asset.zlib || asset.stepText;
-    if (!key) return result; // Folder geometry is retained by the owning viewer's board cache.
+    // Folder geometry is retained by the owning viewer's board cache, but not the failure to read it.
+    const key = asset.zlib || asset.stepText || result.error && asset.model?.sha256;
+    if (!key) return result;
     assetChanges++;
     const old = assetCache.get(key);
     if (old) { assetBytes -= old.size; assetCache.delete(key); }
@@ -876,10 +880,11 @@ globalThis.WaffleSTEPImport = (() => {
     if (size <= 128 * 1048576) { assetCache.set(key, {result, size}); assetBytes += size; }
     return result;
   }
-  const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText)?.result || null;
+  const cachedAsset = asset => assetCache.get(asset.zlib || asset.stepText || asset.model?.sha256)?.result || null;
   // Moves whenever what cachedAsset answers can have changed.
   const assetsLoaded = () => assetChanges;
   async function decodeAsset(asset, limit) {
+    if (asset?.fault) throw Error(asset.fault);
     if (typeof asset?.stepText === "string" && asset.stepText.length <= limit) return asset.stepText;
     if (asset?.bytes instanceof Uint8Array && asset.bytes.byteLength <= limit) return new TextDecoder().decode(asset.bytes);
     if (typeof asset?.zlib !== "string" || asset.zlib.length > 4 * Math.ceil(limit / 3)) throw Error("Invalid compressed STEP size.");

@@ -85,7 +85,7 @@ if (!isMainThread) {
       }
       terminate(){this.thread?.terminate();}
     }
-    const page = vm.createContext({Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
+    const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
       TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
@@ -389,7 +389,7 @@ if (!isMainThread) {
       assert.notEqual((await writeDrill()).files[0].text,oldDrill.files[0].text,"Changed retained tool symbol changes the drill film");
       // A private variant borrows the authored folder's retained drill tools.
       const folder = {};
-      page.WaffleNavHost = {project:()=>retainedProject,folderProject:()=>folder};
+      page.WaffleNavHost = {afterWorkspaceGesture:copy=>copy(),project:()=>retainedProject,folderProject:()=>folder};
       page.WaffleImportReports = {provenance:()=>drillOptions.provenance};
       const {provenance} = await api.exportOptions("fabrication",retainedProject,{documentId:retainedBoard.id});
       const output = await api.export("fabrication",structuredClone(retainedProject),{...opts,documentId:retainedBoard.id,include:["drillmap"],provenance});

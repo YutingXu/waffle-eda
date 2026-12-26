@@ -1,7 +1,8 @@
 "use strict";
 
 globalThis.WaffleImport = (() => {
-  // Does a request in the background: translator-jobs.js gives it (use). MCP reads old designs with assemble() alone.
+  // Does a request in the background: translator-jobs.js gives it (use), and this is the page's WaffleTranslatorClient from
+  // then on, not before: it could not ask for anything. MCP reads old designs with assemble() alone.
   let ask = null;
   function byteView(input) {
     if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
@@ -19,8 +20,10 @@ globalThis.WaffleImport = (() => {
     return data;
   }
   // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
-  /** @param {string} kind @param {any} payload @param {{signal?: AbortSignal, onProgress?: (detail:any) => void}} [options] */
-  const run = (kind, payload, {signal, onProgress} = {}) => ask(kind, {negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}, {signal, progress: onProgress});
+  /** @param {string} kind @param {any} payload @param {{signal?: AbortSignal, onProgress?: (detail:any) => void}} [options] @param {(job:any) => any} [input] */
+  async function run(kind, payload, {signal, onProgress} = {}, input = job => job) {
+    return ask(kind, input({negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}), {signal, progress: onProgress});
+  }
   function filePayload(files) {
     const limits = globalThis.WaffleTranslatorRegistry?.limits || {files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576};
     if (!Array.isArray(files) || !files.length || files.length > limits.files) throw Error("Choose between one and " + limits.files + " files to translate.");
@@ -33,13 +36,40 @@ globalThis.WaffleImport = (() => {
     return files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), buffer: payloadBuffer(file.bytes)}));
   }
 
+  // A file that the user chose, read, for import(): the bytes are the worker's then, and gone here. If that worker is lost,
+  // again() reads the same file once more. have: its bytes, if they have been read. One that holds its bytes stays as it is.
+  /** @param {any} file @param {Uint8Array | null} [have] */
+  async function open(file, have = null) {
+    if (ArrayBuffer.isView(file.bytes)) return file;
+    const {name, size, lastModified} = file, read = async () => new Uint8Array(await (file.arrayBuffer ? file.arrayBuffer() : file.bytes()));
+    const bytes = have || await read(), length = bytes.byteLength;
+    return {name, bytes, async again() {
+      const now = await read().catch(() => null);   // silent: probe. It is gone, or the browser says that it changed
+      if (now?.byteLength !== length || file.size !== size || file.lastModified !== lastModified)
+        throw Error("The import stopped: its background worker stopped, and " + name + " has changed or is gone, so it could not be read again. Nothing was changed. Choose the files again.");
+      return now;
+    }};
+  }
+  // Files that can be read again are handed over, others are copied. A second ask reads all of them again, or fails:
+  // one import never has files of two times.
+  function importInput(files, job) {
+    if (!files.every?.(file => file.again)) return {...job, files: filePayload(files)};
+    let read = files;
+    return async () => {
+      read ||= await Promise.all(files.map(async file => ({...file, bytes: await file.again()})));
+      const members = filePayload(read);
+      read = null;
+      return {job: {...job, files: members}, transfer: [...new Set(members.map(file => file.buffer))]};
+    };
+  }
+
   // Specialized choosers sometimes need the translator ID before requesting import options.
   // Copy only the same bounded header inspected by the real worker detector.
   async function detect(name, input, options) {
     return run("import", {operation: "detect", name, buffer: payloadBuffer(byteView(input).subarray(0, WaffleTranslatorRegistry.limits.sniffBytes))}, options);
   }
   async function translateImport(files, options = {}) {
-    return run("import", {operation: "translate-import", files: filePayload(files), options: workerOptions(options)}, options);
+    return run("import", {operation: "translate-import", options: workerOptions(options)}, options, job => importInput(files, job));
   }
   const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
@@ -98,8 +128,10 @@ globalThis.WaffleImport = (() => {
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
     if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
-    return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
-      model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, options);
+    // The model is copied when a worker takes it, which can be a while. An edit meanwhile is a new revision, and the
+    // callers compare that.
+    return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings()}, options,
+      job => () => ({job: {...job, model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}}));
   }
 
   // Source verification and the Altium folder chooser need individual records before a
@@ -108,11 +140,11 @@ globalThis.WaffleImport = (() => {
     const [{buffer}] = filePayload([{name, bytes}]);
     return run("import", {operation: "read", name, buffer});
   }
-  async function readSet(files, options) { return run("import", {operation: "foreign-set", files: filePayload(files)}, options); }
+  async function readSet(files, options) { return run("import", {operation: "foreign-set"}, options, job => importInput(files, job)); }
   async function prepareSource(doc, library, bytes, options = {}) {
     const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def)), [{buffer}] = filePayload([{name: doc.sourceName, bytes}]);
     return run("export", {operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
-      ...(options.project ? {project: options.project} : {}), buffer});
+      ...(options.project ? {project: options.project} : {}), buffer}, {}, job => () => ({job}));
   }
   const folderPaths = new WeakMap();
   const pathOf = file => file.altiumPath || folderPaths.get(file) || file.webkitRelativePath?.split("/").slice(1).join("/") || file.name;
@@ -197,27 +229,27 @@ globalThis.WaffleImport = (() => {
     });
   }
 
-  async function inspectMember(file, operation) {
+  async function inspectMember(file, operation, options) {
     const max = globalThis.WaffleTranslatorRegistry?.limits.fileBytes || 256 * 1048576;
     if (file.size > max) throw Error("The project manifest exceeds the translator size limit.");
     const bytes = byteView(await file.arrayBuffer());
     if (bytes.byteLength > max) throw Error("The project manifest exceeds the translator size limit.");
-    return run("import", {operation, name: file.name, buffer: payloadBuffer(bytes)});
+    return run("import", {operation, name: file.name, buffer: payloadBuffer(bytes)}, options);
   }
 
-  async function projectFiles(selection, pick = pickProjectFolder) {
+  async function projectFiles(selection, pick = pickProjectFolder, options = {}) {
     const manifests = selection.filter(f => /\.prjpcb$/i.test(f.name));
     if (manifests.length > 1) throw Error("Choose one Altium project at a time.");
     const project = manifests[0];
     if (!project || selection.length > 1 || project.altiumPath) return selection;
     const chosen = await pick(project.name);
     if (!chosen?.length) return [];
-    const original = await inspectMember(project, "inspect-manifest");
+    const original = await inspectMember(project, "inspect-manifest", options);
     const refs = [...original.manifest.paths, ...(original.manifest.modelPaths || [])];
     if (chosen.some(f => f.webkitRelativePath || f.altiumPath)) {
       const manifest = chosen.find(f => pathKey(f.name) === pathKey(project.name) &&
         (f.altiumPath || f.webkitRelativePath?.split("/").length === 2));
-      const candidate = manifest && (manifest.size == null || manifest.size === original.size) && await inspectMember(manifest, "source-digest");
+      const candidate = manifest && (manifest.size == null || manifest.size === original.size) && await inspectMember(manifest, "source-digest", options);
       if (!candidate || candidate.sha256 !== original.sha256)
         throw Error("Choose the project folder containing the selected " + project.name + ".");
       for (const file of chosen) if (file.webkitRelativePath) folderPaths.set(file, file.webkitRelativePath.split("/").slice(1).join("/"));
@@ -262,8 +294,7 @@ globalThis.WaffleImport = (() => {
     if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
-  return Object.freeze({detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
-    use(way) { ask = way; }});
+  const client = Object.freeze({open, detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
+    use(way) { ask = way; globalThis.WaffleTranslatorClient = client; }});
+  return client;
 })();
-
-globalThis.WaffleTranslatorClient = globalThis.WaffleImport;

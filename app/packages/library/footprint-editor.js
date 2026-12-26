@@ -2445,9 +2445,8 @@ globalThis.WaffleFootprintEditor = (() => {
         const request = ++stepRequest;
         try {
           stepNote.textContent = "Reading " + f.name + "…";
-          const bytes = new Uint8Array(await f.arrayBuffer()), lazy = globalThis.WaffleLazy;
-          const client = await lazy.need("WaffleTranslatorClient");
-          const r = await client.import([{name: f.name, bytes}], {translator: "step"});
+          const lazy = globalThis.WaffleLazy, client = await lazy.need("WaffleTranslatorClient");
+          const r = await client.import([await client.open(f)], {translator: "step"});
           const reader = await lazy.need("WaffleSTEPImport");
           if (!dlg.open || request !== stepRequest) return;
           const text = new TextDecoder().decode(r.provenance.files[0].bytes);

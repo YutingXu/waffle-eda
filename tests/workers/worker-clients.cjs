@@ -5,8 +5,9 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), {deflateSync} = require("node:zlib");
 const threads = require("../support/worker-threads.cjs"), {appFile} = require("../support/app-source-paths.cjs");
 globalThis.WaffleDiagnostics = {performance: null};
+globalThis.WaffleNavHost = {afterWorkspaceGesture: copy => copy()};
 globalThis.WaffleLazy = {need: async () => {}}; // all is loaded
-for (const name of ["model", "parts", "sch-objects", "hierarchy", "source-file", "altium-ids", "altium-rules", "pcb-pours", "pcb-import", "sch-import", "io", "stackup", "board-shape", "rigid-flex", "erc", "netlist",
+for (const name of ["model", "parts", "sch-objects", "hierarchy", "source-file", "altium-ids", "altium-rules", "pcb-pours", "pcb-import", "sch-import", "sexpr", "io", "stackup", "board-shape", "rigid-flex", "erc", "netlist",
   "translator-table", "translator-registry", "sch-appearance", "fab-outputs", "step-export", "step-import", "worker-pool", "jobs", "job-host", "import-worker-client", "translator-jobs", "step-jobs"]) require(appFile(name + ".js"));
 let blocked = false, tried = 0, faults = [];
 const page = threads.install({refuse: () => blocked && ++tried, prepare: text => text + "\n" + (faults.shift() || "")});
@@ -107,11 +108,59 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await c.run(), good, c.id + ": it starts again"); await quiet(c.id);
   }
 
-  // A model that a worker was lost on is not remembered as unreadable.
-  const lost = model();
-  faults = [loss(0), loss(0)];
-  assert.match((await J.load(lost)).error, /stopped twice/); assert.equal(I.cached(lost), null);
-  assert.equal((await J.load(lost)).error, undefined); await quiet("a model read again");
+  // A model that a worker was lost on is asked for again, and one that it was silent on is not: each rebuild of a 3D view
+  // asks. The page's own reads (ensure: clearance checks, an export) read neither, whether it came as a text or as a body.
+  const packed = text => ({id: "m", file: "tray.step", zlib: deflateSync(text).toString("base64")}), folder = {ownerId: "o", model: {sha256: "f".repeat(64)}}, readModel = async () => new TextEncoder().encode(tray);
+  for (const [how, get] of [["a text", text => J.load(text)], ["a body", text => J.loadAsset({stepText: text})], ["a packed body", text => J.loadAsset(packed(text))]]) {
+    const lost = model();
+    faults = [loss(0), loss(0)];
+    assert.match((await get(lost)).error, /stopped twice/); assert.match(I.ensure(lost).error, /stopped twice/, how + ": not read on the page"); assert.equal(I.cached(lost), null);
+    const read = await get(lost);
+    assert.ok(read.parts.length && !read.error, how); assert.equal(I.ensure(lost), read, how + ": read by a worker since"); await quiet(how);
+    const hung = model(), from = page.started.length; faults = [HANG];
+    const first = get(hung); await asked(() => waits().includes(20000)); endWaits();
+    const failed = await first; assert.match(failed.error, /gave no answer for 20 seconds/);
+    assert.deepEqual([await get(hung), await get(hung), I.ensure(hung)], [failed, failed, failed]);
+    assert.equal(starts(from), 1, how + ": a silent read is not tried again"); await quiet(how);
+    for (let n = 0; n < 65; n++) I.remember("other " + n, read);
+    assert.equal(I.ensure(hung), failed, how + ": nor on the page after many other models");
+  }
+  { // a body from a folder file: handed over, read again for a worker that was lost, and silence is remembered too
+    let from = page.started.length, reads = 0; const read = options => J.loadAsset(folder, {readModel: async () => { reads++; return readModel(); }, ...options});
+    faults = [loss(0)]; assert.equal((await read()).error, undefined); assert.deepEqual([reads, starts(from)], [2, 2]);
+    assert.ok(page.started.slice(from).every(w => w.asked.every(m => m.job[0].bytes.byteLength === 0)), "the page holds no copy"); await quiet("a folder body");
+    assert.equal((await read({readModel: async () => { throw Error("The file is missing."); }})).error, "The file is missing."); await quiet("a missing folder body");
+    faults = [HANG]; const first = read(); await asked(() => waits().includes(20000)); endWaits(); assert.match((await first).error, /gave no answer/);
+    from = page.started.length; assert.match((await read()).error, /gave no answer/); assert.equal(starts(from), 0); await quiet("a silent folder body");
+  }
+  { // macOS 13.0 to 13.2 has no DecompressionStream: the page unpacks a body, and says of a damaged one what is wrong
+    const {DecompressionStream} = globalThis; delete globalThis.DecompressionStream;
+    const text = model(), damaged = packed(tray); damaged.zlib = damaged.zlib.slice(0, -12) + "AAAAAAAAAAA=";
+    assert.equal((await J.loadAsset(packed(text))).error, undefined);
+    const {error} = await J.loadAsset(damaged); assert.equal(error, "The compressed data is truncated.");
+    const p = A.clone(boards.p), b = p.documents.find(d => d.kind === "pcb"); Object.assign(p.library.find(d => d.id === "tray1").footprint.model3d, damaged);
+    assert.deepEqual((await J.build(p, b, {deterministic: true})).notes, ["STEP body tray.step was omitted. " + error]);
+    globalThis.DecompressionStream = DecompressionStream; await quiet("no DecompressionStream");
+  }
+  { // chosen files: handed over, and read again for a worker that was lost, all of them or none
+    const files = () => kicad.map(({name, bytes}) => ({name, size: bytes.length, lastModified: 1, reads: 0, async arrayBuffer() { this.reads++; if (this.gone) throw Error("NotReadableError"); return this.now || new Uint8Array(bytes).buffer; }}));
+    const read = async (chosen, before = () => {}) => { const input = []; for (const f of chosen) input.push(await C.open(f)); before(); const r = await ending(C.import(input, {translator: "kicad"}).then(r => measure(r.model))); return {...r, input}; };
+    const whole = files(), good = await read(whole);
+    assert.ok(good.value[0].length); assert.deepEqual([whole.map(f => f.reads), good.input.map(f => f.bytes.byteLength)], [[1, 1], [0, 0]], "read once, and the page holds no copy"); await quiet("chosen files");
+    const twice = files(); faults = [loss(3)]; assert.deepEqual((await read(twice)).value, good.value); assert.deepEqual(twice.map(f => f.reads), [2, 2]); await quiet("chosen files, lost once");
+    for (const change of [f => { f.gone = true; }, f => { f.lastModified = 2; }, f => { f.size++; }, f => { f.now = new ArrayBuffer(9); }]) {
+      const chosen = files(), from = page.started.length; faults = [loss(3)];
+      assert.equal((await read(chosen, () => change(chosen[1]))).error, "The import stopped: its background worker stopped, and demo.kicad_pcb has changed or is gone, so it could not be read again. Nothing was changed. Choose the files again.");
+      assert.equal(page.started.slice(from)[1].asked.length, 0, "no mixture of old and new files is sent"); await quiet("a chosen file that changed");
+    }
+  }
+  { // an export copies the open project when a worker takes it, but not in the middle of a drag
+    const run = async () => (await C.export("netlist-csv", example, {source: "schematic"})).files[0].text, good = await run(), part = example.documents.flatMap(d => d.items).find(i => i.kind === "part" && good.includes(i.ref)), {ref} = part;
+    let drop = null;
+    const now = WaffleNavHost.afterWorkspaceGesture; WaffleNavHost.afterWorkspaceGesture = copy => new Promise(resolve => { drop = () => resolve(copy()); });
+    part.ref = "DRAGGED"; const out = run(); await asked(() => drop); part.ref = ref; drop();
+    assert.equal(await out, good); WaffleNavHost.afterWorkspaceGesture = now; await quiet("an export during a drag");
+  }
   // A worker that answered with an error is not kept for the next request.
   await assert.rejects(C.read("bad.PcbDoc", new Uint8Array([0])), /header/);
   assert.deepEqual([page.alive(), waits()], [0, []]);

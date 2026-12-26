@@ -18,7 +18,10 @@
 // The worker posts {type: "ready"} once it runs, then answers {type: "solve", id, work, job} with {type: "progress",
 // id, value} messages and one {type: "result", id, value} or {type: "error", id, message, code}. It answers each {type: "init",
 // id, part} with {type: "more", id}, so the page has a turn between two parts, or with an error, which ends the job.
-// Anything else is a broken worker. An input is cloned, never transferred: a lost request is asked again with the same input.
+// Anything else is a broken worker. A lost request is asked again, so its input is cloned, and the page keeps its own. For
+// an input that is large and can be had again, give a function() -> {job, transfer}, or a promise of it: it is called for
+// each ask, and what it throws ends the job. The page then holds no copy while the worker works.
+// A job's error has code "worker-not-started", "worker-lost" (twice) or "worker-silent" when that is why it failed.
 globalThis.WaffleJobHost = (() => {
   const J = globalThis.WaffleJobs, T = globalThis.WaffleTrace;
   const SECOND_WAY = 4000, GIVE_UP = 15000; // ms: when to try the packaged file beside a silent start, and when to stop waiting
@@ -104,7 +107,7 @@ globalThis.WaffleJobHost = (() => {
     worker.onerror = event => { event.preventDefault?.(); broken(run, worker); };
   }
   function broken(run, worker) {
-    if (run.ready) { fail(run, stopped(run, "stopped twice")); return; }
+    if (run.ready) { fail(run, stopped(run, "stopped twice"), "worker-lost"); return; }
     run.workers.delete(worker); end(worker);
     startNext(run);
   }
@@ -131,7 +134,7 @@ globalThis.WaffleJobHost = (() => {
   function listen(run) {
     clearTimeout(run.timer);
     const {silenceMs} = run.worker;
-    if (silenceMs) run.timer = setTimeout(() => follow(run, J.fail(run.id, Error(stopped(run, "gave no answer for " + silenceMs / 1000 + " seconds")))), silenceMs);
+    if (silenceMs) run.timer = setTimeout(() => follow(run, J.fail(run.id, Object.assign(Error(stopped(run, "gave no answer for " + silenceMs / 1000 + " seconds")), {code: "worker-silent"}))), silenceMs);
   }
   // Sends the next part of what the session's runs read, then the request itself.
   function feed(run) {
@@ -145,9 +148,19 @@ globalThis.WaffleJobHost = (() => {
     run.took = performance.now() - from;
   }
   function send(run) {
-    const {id, work, input} = run.request;
-    run.waits = true; listen(run);
-    try { run.ready.postMessage({type: "solve", id, work, job: input}); }
+    const {input} = run.request;
+    run.waits = true;
+    if (typeof input === "function") make(run, input); else post(run, {job: input});
+  }
+  async function make(run, input) {
+    const {request, ready} = run, waited = () => run.request === request && run.ready === ready;   // not cancelled or lost meanwhile
+    try { const made = await input(); if (waited()) post(run, made); }
+    catch (error) { if (waited()) follow(run, J.fail(run.id, error)); }
+  }
+  function post(run, {job, transfer = []}) {
+    const {id, work} = run.request;
+    listen(run);
+    try { run.ready.postMessage({type: "solve", id, work, job}, transfer); }
     catch (error) { fail(run, "The " + run.words.name + " could not be sent to its background worker: " + error.message); }
   }
   // Does what the table decided.

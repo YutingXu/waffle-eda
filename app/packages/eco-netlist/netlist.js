@@ -533,6 +533,7 @@ globalThis.WaffleNetlist = (() => {
     checkImportTarget(current);
     const r = await c.import(files,{...options,project:p,documentId:d?.kind === "pcb" ? d.id : undefined,starter,
       provenance:globalThis.WaffleImportReports?.provenance()});
+    options.signal?.throwIfAborted();
     checkImportTarget(current);
     const summary = r.provenance.netlist;
     if (!summary) throw Error("Select a KiCad, Protel or CSV netlist.");
@@ -560,9 +561,9 @@ globalThis.WaffleNetlist = (() => {
       const current = captureTarget();
       const f = await WaffleIO.pickFile([".net",".NET",".csv",".txt",".frp"]);
       if (!f) return;
-      const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
+      const file = await (await client()).open(f);
       checkImportTarget(current);
-      return await importFiles([{name:f.name,bytes}]);
+      return await importFiles([file]);
     } catch (e) { host.info(e.message); }
   }
   function attach(h) {

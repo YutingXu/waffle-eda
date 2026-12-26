@@ -1677,12 +1677,12 @@ globalThis.WaffleFolderProject = (() => {
     // started, of the design this window read), this window reads the folder first (and follows it, as prepareFollow
     // says), and the save is made again from there. So does one of a document with no saved copy in the worker. Returns
     // what to say then. (The written files' own bases are checked by the host as always.)
-    const readsNow = " This window reads it now: save again.";
+    const readsNow = " This window reads it now: save again.", NOT_SAVED = "The project was not saved. ";
     async function movedOn(reader, written) {
       const away = [...written].filter(id => baseless.has(id));
       const skipped = away.map(id => unreadable.get(id)).filter(Boolean);
-      if (skipped.length) return unread(skipped);
-      if (away.length) return away.map(id => member(id)?.name ?? id).join(", ") + " changed on disk, or could not be read, while the project worker restarted." + readsNow;
+      if (skipped.length) return NOT_SAVED + unread(skipped);
+      if (away.length) return someOf(away.map(id => member(id)?.name ?? id)) + " changed on disk, or could not be read, while the project worker restarted." + readsNow;
       const same = (await reader.read([manifestPath]))[0]?.sha256 === manifestHash && !(unsavedHere() && await documentsMoved(reader, new Set(), true));
       return same ? "" : "The project changed on disk since this window read it." + readsNow;
     }
@@ -1906,7 +1906,8 @@ globalThis.WaffleFolderProject = (() => {
         }
       }).catch(error => {
         timing?.end(error?.name === "AbortError" ? "cancelled" : "failed");
-        if (!acknowledgedToEditor) settle(error);
+        // (Without its worker nothing was written, and the error is about the worker.)
+        if (!acknowledgedToEditor) settle(/^worker-/.test(error?.code) ? Object.assign(Error(NOT_SAVED + error.message,{cause:error}),{code:error.code}) : error);
         else {
           readOnly = true;
           notify("diagnostic",{message:"The save is durable. Reopen the folder to continue editing."});
@@ -2161,7 +2162,8 @@ globalThis.WaffleFolderProject = (() => {
     // The changed files a worker was lost on twice, by ID, with why. Only a reload for them or for the whole folder, asked
     // for from outside, tries the same bytes again.
     const unreadable = new Map();
-    const unread = rows => rows.map(row => row.name).join(", ") + " changed on disk, but the new version could not be read. This window still shows the earlier one. " +
+    const someOf = names => names.length > 4 ? names.slice(0,3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ");
+    const unread = rows => someOf(rows.map(row => row.name)) + " changed on disk, or could not be read. This window still shows the earlier version. " +
       "Save your other work, then reopen the project to read " + (rows.length === 1 ? "it" : "them") + " again. " + rows[0].reason;
     async function reload(paths, uncertain, review) {
       if (closed || review?.owed && wholeRead !== "owed") return;

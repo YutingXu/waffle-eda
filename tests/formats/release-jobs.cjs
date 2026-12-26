@@ -13,6 +13,7 @@ for (const name of ALL) require(app + name);
 for (const name of WaffleTranslatorWorkerModules["revision-store"]) require(app + name);
 for (const name of ["shell/loader-workers/worker-pool.js", "packages/library/parts.js"]) require(app + name);
 globalThis.WaffleDiagnostics = {performance: null};
+globalThis.WaffleNavHost = {afterWorkspaceGesture: copy => copy()};
 // What the browser keeps for its user: a leading backslash written as it is, and a fab profile with its own placement file.
 globalThis.WafflePref = {get: (key, fallback) => key === "schematic.singleNegation" ? false : fallback};
 Object.defineProperty(globalThis, "localStorage", {configurable: true, value: {getItem: key => key !== "atrium.fabProfiles.v1" ? null :

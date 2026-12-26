@@ -1,7 +1,7 @@
 "use strict";
 // The page's STEP work in the background (WaffleJobHost): the reader (step-import.js) and the writer (step-export.js)
-// run in a worker made of their own source. A model that a worker was lost on, or was silent on, is an error for its
-// caller alone and is not remembered: it may well read the next time.
+// run in a worker made of their own source. A model that the worker was silent on is remembered as unreadable: it would hang
+// again. One that it was lost on may well read the next time, and is asked for again. The page itself reads neither.
 //   load(text) -> Promise<result>                        a model in the reader's cache
 //   readAssets(assets, {signal, readModel}, receive)     bodies, each given to receive(asset, result) as it is read
 //   loadAsset(asset, {signal}) -> Promise<result>
@@ -45,11 +45,29 @@ globalThis.WaffleSTEPJobs = (() => {
     source: () => '"use strict";globalThis.WaffleGeometryCurves=' + WaffleGeometryCurves.source() + ";const F=" + I.core + ";self.onmessage=(" + writeModel + ")(F," + S.source("F") + "," + I.decodeAsset + ")" + READY,
     most: 1, silenceMs: 90000})});
 
-  const fail = error => I.failure(error.message);   // a model that says why it is not there
+  const key = asset => asset.zlib || asset.stepText || "";
+  // What the worker was lost on: an asset's data -> its text. The page's own reads (WaffleSTEPImport.ensure) go by the
+  // text, and have the failure until a worker has read it.
+  const unread = new Map();
+  function fail(error, asset) {
+    const lost = error.code === "worker-lost", silent = error.code === "worker-silent", result = I.failure(error.message, lost || silent ? error.code : "");
+    const text = (lost || silent) && textOf(asset);
+    if (text) { I.remember(text, result); if (lost) unread.set(key(asset), text); }
+    return silent ? I.rememberAsset(asset, result) : result;
+  }
+  function found(asset, result) {
+    const text = unread.get(key(asset));
+    if (text) { I.remember(text, result); unread.delete(key(asset)); }
+    return I.rememberAsset(asset, result);
+  }
   // WebKit before 16.4 (macOS 13.0 to 13.2) has no DecompressionStream: the page inflates a body there, before it is sent.
   function unpacked(asset) {
     if (!asset.zlib || typeof DecompressionStream === "function") return asset;
-    try { return {stepText: WaffleImportFormats.stepText(asset)}; } catch { return asset; } // silent: probe, the worker refuses it
+    const {zlib, ...rest} = asset;
+    try { return {...rest, stepText: WaffleImportFormats.stepText(asset)}; } catch (error) { return {...rest, fault: error.message}; } // silent: probe, the worker says why of this body
+  }
+  function textOf(asset) {
+    try { return asset.stepText || asset.zlib && WaffleImportFormats.stepText(asset); } catch { return null; } // silent: probe, then the page cannot read it either
   }
   const inflight = new Map();
   function load(text) {
@@ -61,7 +79,7 @@ globalThis.WaffleSTEPJobs = (() => {
   async function read(text) {
     let model = null;
     try { await WaffleJobHost.ask("step.read", [{stepText: text}], {progress({result, error}) { model ||= I.remember(text, result || I.failure(error)); }}); }
-    catch (error) { model ||= fail(error); }
+    catch (error) { model ||= fail(error, {stepText: text}); }
     return model;
   }
   // Completed geometry is shared across views. A few small bodies go to the worker together, so that it reads on while
@@ -69,15 +87,16 @@ globalThis.WaffleSTEPJobs = (() => {
   /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>}} options @param {(asset:any, result:any) => void} receive */
   async function readAssets(assets, {signal, readModel}, receive) {
     const check = () => { if (signal?.aborted) throw Object.assign(Error("STEP loading cancelled."), {name: "AbortError"}); };
-    const key = a => a.zlib || a.stepText || "";
     let at = 0, refused = null;   // refused: why no worker starts. The rest need not try again
     const omit = result => { check(); receive(assets[at++], result); };
     while (at < assets.length) {
       check();
       const a = assets[at], hit = I.cachedAsset(a);
       if (hit) { at++; receive(a, hit); continue; }
-      if (refused) { omit(fail(refused)); continue; }
+      if (refused) { omit(I.failure(refused.message)); continue; }
       const batch = [a];
+      /** @type {any} */
+      let input = null;
       if (key(a) || !a.model) {
         const keys = new Set([key(a)]);
         let size = key(a).length * 2;
@@ -86,25 +105,25 @@ globalThis.WaffleSTEPJobs = (() => {
           if (!k || size > 4 * 1048576 || keys.has(k) || I.cachedAsset(b)) break;
           batch.push(b); keys.add(k);
         }
-      } else {
-        try {
-          if (!readModel) throw Error("The project STEP model reader is unavailable.");
-          batch[0] = {bytes: await readModel(a)};
-        } catch (error) { omit(fail(error)); continue; }
-      }
+        input = batch.map(unpacked);
+      } else input = async () => {
+        if (!readModel) throw Error("The project STEP model reader is unavailable.");
+        const bytes = await readModel(a);
+        return {job: [{bytes}], transfer: [bytes.buffer]};
+      };
       const from = at;
       let fault = null;
       try {
-        await WaffleJobHost.ask("step.read", batch.map(unpacked), {signal, progress({done, result, error}) {
+        await WaffleJobHost.ask("step.read", input, {signal, progress({done, result, error}) {
           if (from + done <= at) return;   // read again by the worker that took over
           const asset = assets[at++];
-          try { receive(asset, I.rememberAsset(asset, result || I.failure(error))); } catch (e) { fault = e; throw e; }
+          try { receive(asset, found(asset, result || I.failure(error))); } catch (e) { fault = e; throw e; }
         }});
       } catch (error) {
         if (fault) throw fault;
         if (error.code === "worker-not-started") refused = error;
         check();
-        if (at < from + batch.length) omit(fail(error));
+        if (at < from + batch.length) omit(fail(error, assets[at]));
       }
     }
   }

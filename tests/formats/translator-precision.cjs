@@ -135,7 +135,7 @@ async function main() {
   const lazy = globalThis.WaffleLazy;
   globalThis.WaffleLazy = {...lazy, need:async name => name === "WaffleProjectArchiveUI" ?
     {originalFiles:binding => S.originalFiles(binding, row => saved.files.get(row.sourcePath))} : lazy.need(name)};
-  globalThis.WaffleNavHost = {folderProject:()=>folder,project:()=>project,fileSession:()=>session,edit:f=>f(),on(){},registerAction(){}};
+  globalThis.WaffleNavHost = {afterWorkspaceGesture:copy=>copy(),folderProject:()=>folder,project:()=>project,fileSession:()=>session,edit:f=>f(),on(){},registerAction(){}};
   R.attach(WaffleNavHost);
 
   async function outputs() {

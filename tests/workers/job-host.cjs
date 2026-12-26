@@ -52,7 +52,7 @@ kind("good", "good"); kind("slow", "slow"); kind("told", "told"); kind("dies twi
 for (const name of ["dies", "rubbish", "empty", "stranger"]) kind(name + " once", () => ONCE.pop() || "good");
 // The packaged file here is the real solver file; its cores answer only their own works, so "add" is an error reply.
 kind("silent", "silent", "packages/thermal/thermal-worker.js"); kind("throws", "throws", "packages/thermal/thermal-worker.js"); kind("silent both ways", "silent", "shared/engineering-constants/electrical-material.js");
-const settled = handle => Promise.race([handle.done.then(({value, revision}) => ({value, revision}), error => ({error: error.message, cancelled: !!error.cancelled})), new Promise(give => wait(give, 10000, "never ended").unref())]);
+const settled = handle => Promise.race([handle.done.then(({value, revision}) => ({value, revision}), error => ({error: error.message, cancelled: !!error.cancelled, ...(error.code === "worker-lost" && {code: error.code})})), new Promise(give => wait(give, 10000, "never ended").unref())]);
 const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing left open"); assert.equal(page.alive(), 0, label + ": no worker left"); };
 
 require("../support/async-suite.cjs")(async () => {
@@ -93,7 +93,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   for (const fault of ["dies", "rubbish"]) {
     const from = page.started.length;
-    assert.deepEqual(await settled(H.run(fault + " twice", [1, 2, 3])), {error: "The analysis stopped: its background worker stopped twice. Nothing was changed. Try again.", cancelled: false}, "a tolerant body cannot finish without the lost part");
+    assert.deepEqual(await settled(H.run(fault + " twice", [1, 2, 3])), {error: "The analysis stopped: its background worker stopped twice. Nothing was changed. Try again.", cancelled: false, code: "worker-lost"}, "a tolerant body cannot finish without the lost part");
     assert.equal(page.started.length - from, 2); quiet(fault + " twice");
   }
   {
@@ -104,6 +104,33 @@ require("../support/async-suite.cjs")(async () => {
     const at = spans.length;
     assert.match((await settled(H.run("told", [() => 0]))).error, /^The release could not be sent to its background worker: /);
     assert.equal(spans[at][0], "manufacturing compute"); quiet("not cloned");
+  }
+  for (const times of [1, 2]) { // an answer that the page cannot receive: its worker is lost
+    const from = page.started.length, a = H.run("slow", [1, 2]);
+    for (let n = 0; n < times; n++) {
+      for (let i = 0; i < 2000 && !page.started[from + n]?.asked.some(m => m.job.x === 2); i++) await new Promise(give => wait(give, 5));
+      page.started[from + n].onmessageerror({});
+    }
+    const out = await settled(a);
+    if (times === 1) assert.deepEqual(out.value, [2, 3], "asked again in a new worker"); else assert.match(out.error, /stopped twice/);
+    assert.equal(page.started.length - from, 2); quiet("an answer that cannot be received");
+  }
+  { // an input that is made for each ask, and handed over
+    J.kind({id: "made", owner: "test", name: "import", record: "import", run: function* (make) { return (yield {work: "add", input: make}).x; }, worker: {source: () => SOURCES[ONCE.pop() || "good"]}});
+    const made = [], give = () => { const bytes = new Uint8Array(8); made.push(bytes); return {job: {x: 2, bytes}, transfer: [bytes.buffer]}; };
+    assert.equal((await settled(H.run("made", give))).value, 3); assert.deepEqual(made.splice(0).map(b => b.byteLength), [0], "the page holds no copy");
+    ONCE.push("dies");
+    assert.equal((await settled(H.run("made", async () => give()))).value, 3); assert.deepEqual(made.splice(0).map(b => b.byteLength), [0, 0], "made again for the second ask");
+    ONCE.push("dies"); let from = page.started.length;
+    assert.equal((await settled(H.run("made", () => { if (made.length) throw Error("The file has changed."); return give(); }))).error, "The file has changed.");
+    assert.equal(page.started.length - from, 2); made.length = 0; quiet("an input that cannot be made again");
+    // Cancelled, or its worker lost, while it is made: what comes late is not sent.
+    const late = [], slow = () => new Promise(resolve => late.push(() => resolve(give()))), asks = async n => { for (let i = 0; i < 2000 && late.length < n; i++) await new Promise(next => wait(next, 5)); };
+    from = page.started.length; const stopped = H.run("made", slow); await asks(1); stopped.cancel(); late.shift()();
+    assert.equal((await settled(stopped)).cancelled, true); assert.equal(page.started[from].asked.length, 0); quiet("cancelled while its input is made");
+    from = page.started.length; const again = H.run("made", slow); await asks(1); page.started[from].onerror({}); await asks(2); late[0](); await new Promise(next => wait(next, 20));
+    assert.deepEqual(page.started.slice(from).map(w => w.asked.length), [0, 0]); late[1]();
+    assert.equal((await settled(again)).value, 3); assert.deepEqual(page.started.slice(from).map(w => w.asked.length), [0, 1]); quiet("lost while its input is made");
   }
   for (const [name, starts] of [["silent", 2], ["throws", 2]]) {
     const from = page.started.length, a = H.run(name, [1, 2]), alive = [];
@@ -173,7 +200,7 @@ require("../support/async-suite.cjs")(async () => {
     // Silence fails a job at once, with no second try, and progress is no silence.
     const hangs = workers().length, seen = [];
     assert.equal(await asks("hang"), "The import stopped: its background worker gave no answer for 12 seconds. Nothing was changed. Try again.");
-    assert.ok(workers().length - hangs <= 1); line.pop();
+    assert.ok(workers().length - hangs <= 1); assert.equal(line.pop().code, "worker-silent");
     assert.equal(await asks("tells", {progress: ({done}) => seen.push(done)}), "tells"); assert.deepEqual(seen, [1, 2, 3, 4, 5, 6]);
     assert.equal(await asks("tells", {progress() { throw Error("No room for it."); }}), "No room for it.", "what the listener throws ends the run"); line.pop();
     // No worker at all: the error says which it is, for one that has more to ask.

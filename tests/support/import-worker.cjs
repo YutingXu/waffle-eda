@@ -38,6 +38,7 @@ module.exports = function installImportWorker({client = false, configureWorker} 
   for (const name of ["jobs", "job-host"]) page(name);
   if (client) {
     for (const name of ["translator-table", "translator-registry", "import-worker-client", "translator-jobs"]) page(name);
+    globalThis.WaffleNavHost ||= {afterWorkspaceGesture: copy => copy()};   // the editor: an export's design is copied between two drags
     if (!globalThis.Waffle) page("model");
     if (!globalThis.WaffleSchAppearance) page("sch-appearance");   // index.html loads both
     const lazy = globalThis.WaffleLazy;
