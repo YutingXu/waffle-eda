@@ -683,7 +683,7 @@ globalThis.WafflePinSwap = (() => {
           const off = new Set(proposal?.list.filter(p => !proposal.checked.has(p)).map(p => p.label)), items = run(routedBox.checked);
           proposal = {list: items, checked: new Set(items.filter(p => !off.has(p.label)))};
           results.replaceChildren(items.length ? K.list(items.map(p => {
-            const gain = "−" + (p.before.length - p.after.length).toFixed(2) + " mm" + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : "");
+            const gain = "−" + Waffle.units.readout(p.before.length - p.after.length, host.units?.(), 2) + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : "");
             const row = K.checkbox((p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, {checked: proposal.checked.has(p), meta: gain,
               onChange: on => { if (on) proposal.checked.add(p); else proposal.checked.delete(p); total(); host.redraw(); }});
             row.onpointerenter = () => host.redraw();
@@ -694,7 +694,7 @@ globalThis.WafflePinSwap = (() => {
         }
         function total() {
           const on = proposal.list.filter(p => proposal.checked.has(p)), g = on.reduce((s, p) => s + p.before.length - p.after.length, 0);
-          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + " swaps · ratsnest −" + g.toFixed(2) + " mm" : "No swaps chosen";
+          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + " swaps · ratsnest −" + Waffle.units.readout(g, host.units?.(), 2) : "No swaps chosen";
           apply.disabled = !on.length;
         }
         const content = K.el("div", "pin-swap-tool"), footer = sctx.doc().createDocumentFragment(), start = K.el("div", "ui-split-foot-start"), end = K.el("div", "ui-split-foot-end");

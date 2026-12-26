@@ -15,7 +15,7 @@ module.exports = async function datasheetsUI(browser) {
   // Dock relayouts (tab switches, reopening a panel) re-apply the dock's saved sizes and drop this test's
   // wide right dock, so put it back and wait for the reader to settle in wide mode.
   const wideDock = () => page.waitForFunction(() => {
-    document.documentElement.style.setProperty("--properties", "480px");
+    document.getElementById("workbench").style.setProperty("--dock-right", "480px");
     return document.querySelector(".panel-datasheet").getBoundingClientRect().width > 400 &&
       !document.querySelector(".panel-datasheet .docs-reader").hasAttribute("data-rail");
   }, null, {polling: 100});
@@ -87,7 +87,7 @@ module.exports = async function datasheetsUI(browser) {
 
     // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More…, rail starts closed.
     for (const width of [null, "256px"]) {
-      if (width) await page.evaluate(w => document.documentElement.style.setProperty("--properties", w), width);
+      if (width) await page.evaluate(w => document.getElementById("workbench").style.setProperty("--dock-right", w), width);
       const fit = await panel.evaluate(() => {
         const p = document.querySelector(".panel-datasheet").getBoundingClientRect();
         const bar = document.querySelector(".panel-datasheet .ui-toolbar");
@@ -96,7 +96,7 @@ module.exports = async function datasheetsUI(browser) {
       });
       assert.deepEqual(fit, {overflow: false, clippedRight: false}, "toolbar fits narrow dock width " + (width || "default"));
     }
-    await page.evaluate(() => document.documentElement.style.removeProperty("--properties"));
+    await page.evaluate(() => document.getElementById("workbench").style.removeProperty("--dock-right"));
 
     // Narrow dock (<= 340px): rail starts closed, #i-left opens .docs-rail.ui-drawer and closes on pick/Escape.
     const railToggle = panel.getByRole("button", {name:"Toggle pages and outline"});
@@ -113,7 +113,7 @@ module.exports = async function datasheetsUI(browser) {
     await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-reader").getAttribute("data-rail") === "closed");
 
     // Widen right dock > 340px: rail opens inline; step with pager/keyboard and outline tree.
-    await page.evaluate(() => { document.documentElement.style.setProperty("--properties", "480px"); });
+    await page.evaluate(() => { document.getElementById("workbench").style.setProperty("--dock-right", "480px"); });
     await page.waitForFunction(() => !document.querySelector(".panel-datasheet .docs-reader").hasAttribute("data-rail"));
 
     await page.emulateMedia({reducedMotion:"no-preference"});

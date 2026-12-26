@@ -183,9 +183,19 @@ module.exports = async function prefsSearch(browser) {
     await search.fill("x"); await search.fill("");
     await page.locator(".prf-nav-item", {hasText: "Keyboard"}).click();
     await page.waitForFunction(() => globalThis.WafflePalettePersonal && document.querySelector('.prf-page [data-search^="snippet"]'));
+    const command = () => page.locator(".prf-page select:has(option[value^='cmd:'])").evaluateAll(n => n.map(x => x.options.length > 100 && !!x.value));
+    assert.deepEqual(await command(), [true], "the shown page lists the commands");
+    await page.evaluate(() => {
+      const list = WaffleKeymap.commands;
+      __prefsWork.lists = 0;
+      WaffleKeymap.commands = () => {__prefsWork.lists++; return list();};
+    });
+    for (const q of ["zz", "zz p", "zz pr"]) await search.fill(q);
+    assert.equal(await page.evaluate(() => __prefsWork.lists), 0, "a search does not list the commands for a page it does not show");
     await search.fill("reusable");
     s = await state();
     assert.equal(s.nav, "Keyboard", "rows a module loaded after the first keystroke are found");
+    assert.deepEqual(await command(), [true], "and its commands are listed once it shows");
     assert.ok(s.rows.some(text => text.includes("reusable")), "and shown: " + s.rows);
     await search.fill("add starter library");
     const added = await page.evaluate(async () => {

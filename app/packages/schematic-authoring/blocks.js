@@ -125,7 +125,7 @@ globalThis.WaffleBlocks = (() => {
     return {items:copies.items,library:newDefs,nets};
   }
 
-  function sizeLabel(size) {return size.map(n=>Number(n.toFixed(2))).join(" × ")+" mm";}
+  function sizeLabel([w,h],unit) {return A.units.value(w,unit,2)+" × "+A.units.format(h,unit,2);}
   function element(tag,text,className) { return WaffleNavCommon.el(tag, text, className); }
   function button(parent,label,fn) {
     const b=element("button",label);b.type="button";b.onclick=fn;parent.append(b);return b;
@@ -213,7 +213,7 @@ globalThis.WaffleBlocks = (() => {
       }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });
     const stored=ctx.project.layoutBlocks||[];
-    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+" objects · "+sizeLabel(block.size),actions:[
+    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+" objects · "+sizeLabel(block.size,ctx.project.units),actions:[
       K.button("Place",{size:"sm",run:()=>{dlg.close();placeDialog(ctx,block);}}),
       K.button("Export…",{size:"sm",run:async()=>{
         try {
@@ -227,7 +227,7 @@ globalThis.WaffleBlocks = (() => {
   }
   function captureDialog(ctx,block) {
     const dlg=dialog("Save layout block");
-    tip(dlg,block.items.length+" PCB objects · "+sizeLabel(block.size));
+    tip(dlg,block.items.length+" PCB objects · "+sizeLabel(block.size,ctx.project.units));
     const field=element("label",null,"work-form"),input=element("input");input.value=block.name;
     field.append(element("span","Block name"),input);dlg.append(field);
     const controls=footer(dlg);

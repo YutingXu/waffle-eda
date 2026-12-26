@@ -527,7 +527,7 @@ globalThis.WaffleRouteFeel = (() => {
     return setSnap(p.slice(), "free", "", "free");
   }
   const same = (a, b) => a && b && Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
-  const fmt = mm => { try { const u = host()?.units?.(); if (u === "mil") return Math.round(mm / .0254 * 100) / 100 + " mil"; } catch {} return +mm.toFixed(4) + " mm"; };
+  const fmt = mm => globalThis.Waffle.units.format(mm, host()?.units?.());
 
   // ---------------------------------------------------------------- route start (editor.js routeStart)
   // Altium starts a route from the pad or track under the cursor, not only an exact pad centre: take that
@@ -1017,7 +1017,7 @@ globalThis.WaffleRouteFeel = (() => {
 
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {
-    return {ids: host.selection(), project: host.project(), revision: host.revision()};
+    return {ids: host.selection(), project: host.project(), unit: host.units?.(), revision: host.revision()};
   }
 
   // Gloss and retrace leave locked copper as it is: how much of the selection that was.
@@ -1028,7 +1028,7 @@ globalThis.WaffleRouteFeel = (() => {
   function retraceTracks(host, ui, text) {
     const input = text.toLowerCase();
     const mode = ["min", "max", "preferred", "current"].find(value => input.startsWith(value));
-    const gap = mode ? undefined : Waffle.units.parse(text, host.units());
+    const gap = mode ? undefined : Waffle.units.parse(text, host.units?.());
     if (!mode && !(gap > 0)) {host.info("Enter min, max, preferred, current or a gap."); return;}
     try {
       const doc = host.doc();

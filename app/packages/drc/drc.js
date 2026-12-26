@@ -78,8 +78,8 @@ globalThis.WaffleDRC = (() => {
   function measure(v,unit){
     const f=x=>R().units.formatValue(x,unit,v.unit,true);
     if(v.required!=null&&v.actual!=null)return (v.what?v.what+" ":"")+f(v.actual)+(v.limit==="max"?" > ":" < ")+f(v.required)+(v.target!=null?" (target "+f(v.target)+")":"");
-    if(v.actual!=null)return (v.detail||"")+" "+f(v.actual);
-    return v.detail||"";
+    if(v.actual!=null)return R().units.detail(v,unit)+" "+f(v.actual);
+    return R().units.detail(v,unit);
   }
   // "Clearance Constraint: (0.15mm < 0.2mm) Between Track (Top Layer) GND ↔ Pad U1-3 (Top Layer) VCC"
   function message(v,unit){

@@ -733,12 +733,12 @@ globalThis.WaffleDock = (() => {
     }
     placeFloats();
   }
-  // Sizes are root CSS variables: index.html sets them before first paint.
+  // Each size is a CSS variable on the one element it sizes: index.html sets the side bars' before first paint.
   function sizes() {
-    const r = D.documentElement.style, s = L.sizes;
-    s.left ? r.setProperty("--sidebar", "min(" + s.left + "px,45vw)") : r.removeProperty("--sidebar");
-    s.right ? r.setProperty("--properties", "min(" + s.right + "px,45vw)") : r.removeProperty("--properties");
-    s.bottom ? r.setProperty("--dock-bottom-h", "min(" + s.bottom + "px,70vh)") : r.removeProperty("--dock-bottom-h");
+    const bench = D.getElementById("workbench"), set = (el, name, px, max) => px ? el.style.setProperty(name, "min(" + px + "px," + max + ")") : el.style.removeProperty(name);
+    set(bench, "--dock-left", L.sizes.left, "45vw");
+    set(bench, "--dock-right", L.sizes.right, "45vw");
+    set(bottomEl(), "--dock-bottom-h", L.sizes.bottom, "70vh");
   }
   function collapse(side, hide) {
     D.body.classList.toggle("hide-" + side, hide);

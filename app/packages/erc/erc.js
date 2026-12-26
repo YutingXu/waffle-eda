@@ -779,7 +779,7 @@ globalThis.WaffleERC = (() => {
       }
     }
     for (const g of graphs) {
-      const doc = g.doc, e = options.entries.get(doc), grid = doc.grid ?? 1.27, physSig = cfgSig + "|" + grid;
+      const doc = g.doc, e = options.entries.get(doc), grid = doc.grid ?? 1.27, physSig = cfgSig + "|" + grid + "|" + project.units;
       if (reusableScopes && e?.phys && e.physSig === physSig) reuse(e.phys);
       else {
       const start = messages.length;
@@ -822,7 +822,7 @@ globalThis.WaffleERC = (() => {
       // Off-grid electrical objects.
       if (grid > 0) {
         const skip = pt => g.suppresses(A.pointKey(pt), "offGrid");
-        const gridLabel = Math.round(grid * 1e4) / 1e4 + " mm";
+        const gridLabel = A.units.format(grid, project.units);
         const flagOff = (msg, i, pt, sig = i.id) => report("offGrid", doc, msg + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + sig});
         const visiblePinsByPart = new Map();
         for (const c of g.contacts) if (!c.pin.hidden) pushMap(visiblePinsByPart, c.i.id, c.pin);

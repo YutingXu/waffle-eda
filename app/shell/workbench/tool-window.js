@@ -14,7 +14,7 @@ globalThis.WaffleToolWindow = (() => {
 
   const EDITABLE = "input,textarea,select,[contenteditable]:not([contenteditable=false])";
   const SKIP_ROOT_ATTRS = new Set(["data-focus-nav", "data-pointer", "data-motion-input", "data-waffle-native-titlebar"]);
-  const SKIP_STYLE_VARS = /^--(sidebar|properties|dock-bottom-h|macos-caption-.*)$/;
+  const SKIP_STYLE_VARS = /^--macos-caption-/;
   const ROOT_ATTR_FILTER = ["data-theme", "data-theme-id", "data-density", "data-ui-font", "data-motion", "data-efficient", "class", "style", "dir", "lang"];
   const BASE_STYLE = [
     "html, body { margin: 0; height: 100%; overflow: hidden; background: var(--panel); color: var(--ink); font-family: var(--font-ui, inherit); }",

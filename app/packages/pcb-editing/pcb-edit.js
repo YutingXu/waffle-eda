@@ -1092,7 +1092,7 @@ globalThis.WafflePCBEdit = (() => {
       return false;
     }
     snapChanged = () => { syncSnapButton(); ctx.syncChecks?.(); properties?.snapChanged(); };
-    filterStore = ctx.shared?.(FILTER_KEY, {read: readFilters, text: () => JSON.stringify(filters), changed: () => { ctx.pruneSelection?.(); ctx.inspectInBackground(); }});
+    filterStore = ctx.shared?.(FILTER_KEY, {read: readFilters, text: () => JSON.stringify(filters), changed: () => { ctx.pruneSelection?.(); ctx.inspect(); }});
     snapStore = ctx.shared?.(SNAP_KEY, {read: readSnap, text: () => JSON.stringify(snapPrefs), changed: snapChanged});
     filterStore?.sync(); snapStore?.sync();
     syncSnapButton();

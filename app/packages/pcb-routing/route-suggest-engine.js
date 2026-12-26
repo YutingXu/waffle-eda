@@ -396,7 +396,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const tFirst = now() - t0;
     // The first ghost goes out at once (the worker posts it); alternatives follow.
     if (best && o.onFirst && !q.length && !q.pair) {
-      best.reasons = explain(best, q, bias, rules, net, cornerRule, widths, layers);
+      best.reasons = explain(best, q, bias, rules, net, cornerRule);
       try { o.onFirst({ok: true, partial: true, alternatives: [best], ms: tFirst, stats: {gridMs: +tGrid.toFixed(2), firstMs: +tFirst.toFixed(2), cells: G.N * G.L, pitch: +pitch.toFixed(4), layers}}); } catch { /* caller */ }
     }
     if (q.pair) {
@@ -459,7 +459,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       if (out.some(b => b.viaCount === a.viaCount && b.layers.join() === a.layers.join() && Math.abs(b.length - a.length) < Math.max(0.2, 0.03 * a.length) && shapeClose(a, b))) continue;
       out.push(a);
     }
-    for (const a of out) a.reasons = explain(a, q, bias, rules, net, cornerRule, widths, layers);
+    for (const a of out) a.reasons = explain(a, q, bias, rules, net, cornerRule);
     const ms = now() - t0;
     return {ok: out.length > 0, alternatives: out, reason: out.length ? null : notes[0] || "No legal route found in the time allowed.", notes,
       ms, stats: {gridMs: +tGrid.toFixed(2), firstMs: +tFirst.toFixed(2), cells: G.N * G.L, pitch: +pitch.toFixed(4), layers}};
@@ -471,15 +471,15 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     return n ? s / n < 0.25 : true;
   }
   const segD2 = (p, a, b) => pointSegmentDistanceSquared(p[0], p[1], a[0], a[1], b[0], b[1]);
-  // Why the suggestion looks the way it does: rules first, then the learned habits that applied.
-  function explain(a, q, bias, rules, net, cornerRule, widths, layers) {
-    const out = [], ev = bias.evidence || {};
+  // Why the suggestion looks the way it does: rules first, then the learned habits that applied. Lengths in q.unit (mm).
+  function explain(a, q, bias, rules, net, cornerRule) {
+    const out = [], ev = bias.evidence || {}, U = globalThis.Waffle.units, len = mm => U.format(mm, q.unit, 3), range = (min, max) => U.value(min, q.unit, 3) + "–" + len(max);
     const main = Object.entries(a.layerLength).sort((x, y) => y[1] - x[1])[0]?.[0];
     if (main && bias.layers && ev.layers && bias.layers[main] >= 0.5) out.push("Prefers " + main + (ev.cls ? " for " + ev.cls : "") + " (learned from " + ev.layers + " route" + (ev.layers === 1 ? "" : "s") + ")");
     if (a.legs.length) {
       const w = a.legs[0].width, r = rules.width(net, a.legs[0].layer, q.from);
-      if (finite(bias.width) && Math.abs(bias.width - w) < 1e-9 && Math.abs(r.preferred - w) > 1e-9) out.push("Width " + fmt(w) + " mm" + (ev.cls ? " for " + ev.cls : "") + ", within the rule's " + fmt(r.min) + "–" + fmt(r.max) + " mm (learned from " + (ev.widths || 0) + " routes)");
-      else out.push("Width " + fmt(w) + " mm from the Width rule");
+      if (finite(bias.width) && Math.abs(bias.width - w) < 1e-9 && Math.abs(r.preferred - w) > 1e-9) out.push("Width " + len(w) + (ev.cls ? " for " + ev.cls : "") + ", within the rule's " + range(r.min, r.max) + " (learned from " + (ev.widths || 0) + " routes)");
+      else out.push("Width " + len(w) + " from the Width rule");
     }
     if (cornerRule.style) out.push(cornerName(cornerRule.style) + " corners from the Routing Corners rule");
     else if (bias.corner && ev.corners) out.push(cornerName(bias.corner) + " corners (learned from " + ev.corners + " corners)");
@@ -488,13 +488,12 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     if (a.kind === "layer") out.push("Moves to " + (a.layers.find(l => !q.bestLayers?.includes(l)) || a.layers[0]));
     if (a.modify?.length) out.push("Pushes " + a.modify.length + " track" + (a.modify.length === 1 ? "" : "s") + " aside (proposal)");
     if (a.tuned) out.push("Meanders added for the length target");
-    if (a.lengthTarget) out.push("Length " + fmt(a.lengthTarget.total) + " mm in " + fmt(a.lengthTarget.min) + "–" + fmt(a.lengthTarget.max) + " mm" + (a.lengthTarget.label ? " (" + a.lengthTarget.label + ")" : ""));
+    if (a.lengthTarget) out.push("Length " + len(a.lengthTarget.total) + " in " + range(a.lengthTarget.min, a.lengthTarget.max) + (a.lengthTarget.label ? " (" + a.lengthTarget.label + ")" : ""));
     if (bias.exitAxis && ev.exit) out.push("Leaves the pad along its long side (learned from " + ev.exit + " routes)");
     if (bias.fanOut && a.viaCount && ev.fan) out.push("Fans out away from the part (learned from " + ev.fan + " vias)");
-    if (q.pair) out.push("Coupled pair, gap " + fmt(q.pair.gap) + " mm");
+    if (q.pair) out.push("Coupled pair, gap " + len(q.pair.gap));
     return out;
   }
-  const fmt = v => (Math.round(v * 1000) / 1000).toString();
   const cornerName = c => ({"45": "45°", "45arc": "45° with arc", "90": "90°", "90arc": "90° with arc", any: "Any-angle"})[c] || c;
 
   // Push-and-shove proposal: the interactive router in push mode along the direct connector,

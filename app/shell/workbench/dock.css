@@ -3,6 +3,7 @@
 
 /* ---- areas and groups */
 .dock-area {display:flex;flex-direction:column;min-height:0;min-width:0}
+@property --dock-bottom-h {syntax:"*";inherits:false}
 #dock-bottom {order:1;flex:none;flex-direction:row;position:relative;z-index:4;height:var(--dock-bottom-h,min(30vh,280px));min-height:90px;max-height:70vh;
   background:var(--panel);box-shadow:var(--chrome-rule-top) var(--divider);
   height:round(nearest,var(--dock-bottom-h,min(30vh,280px)),1px);max-height:round(down,70vh,1px)}

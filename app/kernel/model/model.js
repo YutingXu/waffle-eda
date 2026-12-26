@@ -270,6 +270,11 @@ globalThis.Waffle = (() => {
       else if (number[0] === "-" && Number(number) === 0) number = number.slice(1);
       return number + " " + u;
     }
+    // A length that moves as it is read: `digits` of a millimetre or one fewer of a mil, its zeros kept. reading: the number alone.
+    const readout = (mm, unit, digits = 3) => format(mm, unit, digits - (normal(unit) === "mil" ? 1 : 0), {fixed: true});
+    const reading = (mm, unit, digits) => readout(mm, unit, digits).split(" ")[0];
+    // A sentence with lengths in it, given as text and millimetres by turns.
+    const sentence = (parts, unit) => parts.map(p => typeof p === "number" ? format(p, unit) : p).join("");
     function parse(text, unit = "mm") {
       const m = String(text ?? "").trim().toLowerCase().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|"|µm|μm|um|cm)?$/);
       if (!m) return NaN;
@@ -286,7 +291,7 @@ globalThis.Waffle = (() => {
       const family = kind === "schematic" ? kind : "pcb", display = normal(unit), {min,max} = gridLimits(family);
       return lists[family][display].map(n => toMm(n,display)).filter(n => n >= min && n <= max);
     }
-    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, parse, gridLimits, presets};
+    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, readout, reading, sentence, parse, gridLimits, presets};
   })();
   const rad = a => a * Math.PI / 180;
   function rotate(p, a) {

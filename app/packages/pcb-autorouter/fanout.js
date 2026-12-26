@@ -642,10 +642,10 @@ globalThis.WaffleFanout = (() => {
       K.propRow("BGA via placement", placement), K.propRow("Engine", engine), ...checks.map(row => K.propRow("", row)));
     const rules = AR().rulesFor(doc, ctx.project);
     const fr = rules.query("fanoutControl", {});
-    const summary = el("p", null, "ar-note");
+    const summary = el("p", null, "ar-note"), len = mm => Waffle.units.format(mm, ctx.project?.units);
     summary.textContent = rules.available
       ? "Fanout control: " + (fr ? (fr.ruleName || "rule") + " · " + (STYLES.find(s => s[0] === fr.style)?.[1] || fr.style) + " · " + (DIRECTIONS.find(s => s[0] === fr.direction)?.[1] || fr.direction) : "no rule, Auto and Alternating are used") + ". Vias follow the Routing via style rule; clearances follow the Clearance rules."
-      : "Design rules are unavailable; built-in defaults are used (0.2 mm clearance, 0.6/0.3 mm vias).";
+      : "Design rules are unavailable; built-in defaults are used (" + len(.2) + " clearance, " + len(.6) + " vias with a " + len(.3) + " hole).";
     if (!rules.available || !fr) summary.classList.add("ar-warn");
     const out = el("div", null, "ar-log");
     const PV = () => globalThis.WaffleAutorouterV2?.preview;
@@ -683,7 +683,7 @@ globalThis.WaffleFanout = (() => {
         out.append(el("p", r.fanned + " pad" + (r.fanned === 1 ? "" : "s") + " fanned out with " + r.vias + " via" + (r.vias === 1 ? "" : "s") + " · " + r.skipped.length + " skipped."));
         for (const c of r.components.filter(c => c.fanned || c.escape || c.note)) {
           const line = el("div", null, "ar-line");
-          line.append(el("strong", c.ref), el("span", " " + c.kind.toUpperCase() + " · pitch " + (Number.isFinite(c.pitch) ? c.pitch.toFixed(3) + " mm" : "–") + " · " + c.fanned + " fanned" + (c.topEscape ? " · " + c.topEscape + " escape on " + "Top" : "") + (c.note ? " · " + c.note : "")));
+          line.append(el("strong", c.ref), el("span", " " + c.kind.toUpperCase() + " · pitch " + (Number.isFinite(c.pitch) ? Waffle.units.readout(c.pitch, ctx.project?.units) : "–") + " · " + c.fanned + " fanned" + (c.topEscape ? " · " + c.topEscape + " escape on " + "Top" : "") + (c.note ? " · " + c.note : "")));
           out.append(line);
           if (c.escape) for (const ring of c.escape.rings) out.append(el("div", "Ring " + ring.ring + ": " + ring.balls + " balls → " + ring.layer + (ring.via ? " (via)" : " (no via)"), "ar-sub"));
         }

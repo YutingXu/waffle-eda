@@ -5,7 +5,7 @@
   position:absolute;
   z-index:var(--z-float);
   box-sizing:border-box;
-  inline-size:min(var(--properties),calc(100% - 2 * var(--s-8)));
+  inline-size:min(var(--properties-default),calc(100% - 2 * var(--s-8)));
   max-block-size:calc(100% - 2 * var(--s-8));
   overflow:auto;
   overscroll-behavior:contain;

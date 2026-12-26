@@ -24,7 +24,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const copper = H?.copperLayers?.() || [], hidden = H?.hiddenLayers?.();
     return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
   };
-  const DEBOUNCE = 12, HOVER_PX = 7, IDLE_STOP = 300000;
+  const DEBOUNCE = 12, HOVER_PX = 7, IDLE_STOP = 300000, SEARCH_MS = 90;
   const suppressionGate = () => globalThis.WaffleAdaptiveStats?.SuppressionGate;
   const maxDwellMs = () => { const v = suppressionGate()?.MAX_DWELL_MS; return finite(v) && v > 0 ? v : 360; };
   const velocityThreshold = () => { const v = suppressionGate()?.VELOCITY_THRESHOLD; return finite(v) && v > 0 ? v : 0.45; };
@@ -32,7 +32,7 @@ globalThis.WaffleRouteSuggest = (() => {
   // after partial accepts, and the accept flash.
   const S = {key: "", dismissed: "", query: null, result: null, index: 0, pinned: false, seq: 0, wantSeq: 0, timer: 0, trigger: 0,
     lat: [], firstPaint: new Map(), flash: null, lastPointer: null, aw: null,
-    worker: null, workerState: "none", sentDefs: new Map(), sentStamp: null, pendingSince: 0, installed: false, mainMs: []};
+    worker: null, workerState: "none", sentDefs: new Map(), sentStamp: null, pending: 0, left: 0, leftTimer: 0, installed: false, mainMs: []};
   const enabled = () => pref(PREFS.on, true) !== false;
   const efficient = () => !!globalThis.WafflePower?.efficient?.();
   const onscreen = () => globalThis.WafflePower?.visible?.() !== false;
@@ -81,26 +81,34 @@ globalThis.WaffleRouteSuggest = (() => {
   function stopWorker(preserveRequest = false) {
     const worker = S.worker; S.worker = null;
     if (worker && !preserveRequest) finishTrace("cancelled");
-    clearTimeout(S.idleStop); S.pendingSince = 0; S.sentStamp = null; // the next post sends the board and definitions again
+    clearTimeout(S.idleStop); clearTimeout(S.leftTimer); S.pending = S.left = S.leftTimer = 0; S.sentStamp = null; // the next post sends the board and definitions again
     if (S.workerState !== "broken") S.workerState = "none";
     try { worker?.terminate(); } catch { /* gone */ }
   }
+  // The worker answers every search it is sent, in order; S.pending is the last one sent, until its answer. A search the
+  // pointer left (S.left, the last such) runs on and its answer is dropped, so the next one finds the worker with its scripts
+  // loaded. If it still runs after a search's time, counted once the scripts are loaded, the worker is stopped.
+  function graceLeft() {
+    if (!S.left || S.leftTimer || S.workerState !== "ready") return;
+    S.leftTimer = setTimeout(() => {
+      const newer = S.pending === S.wantSeq;
+      stopWorker(true);
+      if (newer) schedule(true);
+    }, SEARCH_MS);
+  }
+  function answered(id) {
+    clearTimeout(S.leftTimer); S.leftTimer = 0;
+    if (id === S.pending) S.pending = 0;
+    if (id >= S.left) S.left = 0;
+    graceLeft();
+  }
   function onWorker(m) {
     S.lastWorker = {type: m.type, id: m.id, want: S.wantSeq, partial: !!m.partial, stale: !!m.stale, ok: m.result?.ok, reason: m.result?.reason || m.message || null};
-    if (m.type === "ready") { S.workerState = "ready"; return; }
-    if (m.type === "error") {
-      if (m.id === S.wantSeq) {
-        S.pendingSince = 0;
-        if (trace?.id === m.id) finishTrace("failed", true);
-        globalThis.console?.warn?.("Route suggestion failed: " + m.message);
-      }
-      return;
-    }
+    if (m.type === "ready") { S.workerState = "ready"; graceLeft(); return; }
+    if (!m.partial) answered(m.id);
     if (m.id !== S.wantSeq) return;
-    if (m.stale || m.type === "result" && !m.partial) {
-      S.pendingSince = 0;
-      if (trace?.id === m.id) finishTrace(m.stale || m.capped ? "cancelled" : "completed", true);
-    }
+    if (!m.partial && trace?.id === m.id) finishTrace(m.type === "error" ? "failed" : m.stale || m.capped ? "cancelled" : "completed", true);
+    if (m.type === "error") globalThis.console?.warn?.("Route suggestion failed: " + m.message);
     if (m.type !== "result" || m.stale) return;
     show(m.result, m.id, !!m.partial);
   }
@@ -229,7 +237,7 @@ globalThis.WaffleRouteSuggest = (() => {
     clearTimeout(S.timer); S.timer = 0; clearTimeout(S.nextTimer); S.nextTimer = 0; S.refreshJob?.cancel(); S.refreshJob = null;
     finishTrace("cancelled");
     S.wantSeq = ++S.seq; S.firstPaint.clear();
-    if (S.pendingSince || S.workerState === "starting") stopWorker();
+    if (S.pending) { S.left = S.pending; graceLeft(); }
   }
   function clear() {
     const redraw = !!S.result;
@@ -358,8 +366,8 @@ globalThis.WaffleRouteSuggest = (() => {
     const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, defs, q.net, q, project);
-    const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
-      budgetMs: 90, alternatives: true, shove: !q.session, margin: margin - 2};
+    const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), unit: host()?.units?.(), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
+      budgetMs: SEARCH_MS, alternatives: true, shove: !q.session, margin: margin - 2};
     return {board, items, defs, ids, query, project};
   }
   function send(q) {
@@ -377,14 +385,14 @@ globalThis.WaffleRouteSuggest = (() => {
     if (current) current.id = id;
     const w = S.worker || startWorker();
     // A worker with no query for IDLE_STOP ms (a minute in Efficiency mode) is stopped; the next query restarts it.
-    clearTimeout(S.idleStop); if (w) S.idleStop = setTimeout(() => { if (!S.pendingSince && S.worker) stopWorker(); }, efficient() ? 60000 : IDLE_STOP);
+    clearTimeout(S.idleStop); if (w) S.idleStop = setTimeout(() => { if (!S.pending) stopWorker(); }, efficient() ? 60000 : IDLE_STOP);
     const options = {project: b.project ? {name: b.project.name} : null, locked: []};
     if (w) {
       const revised = !sameBoard(S.sentStamp);
       if (revised) { S.sentDefs.clear(); S.sentStamp = boardStamp(); }
       const fresh = [], defIds = [...b.ids];
       for (const id2 of defIds) { const d = b.defs.get(id2); if (d && S.sentDefs.get(id2) !== d) { fresh.push(d); S.sentDefs.set(id2, d); } }
-      if (!S.pendingSince) S.pendingSince = now();
+      S.pending = id;
       if (current) current.attempt = current.recorder.begin("routing", "compute");
       try { (S.worker || w).postMessage({type: "suggest", id, board: revised ? b.board : null, items: b.items, defs: fresh, defIds, query: b.query, options}); recordMainMs("post", now() - t0); return; }
       catch { current?.attempt?.end("failed"); stopWorker(true); S.workerState = "broken"; }
@@ -481,10 +489,11 @@ globalThis.WaffleRouteSuggest = (() => {
   }
   globalThis.WaffleKeymap?.onChange(() => { tipQuery = null; if (visible()) host()?.redrawOverlay?.(); });
 
+  const lengthText = (mm, digits = 2) => globalThis.Waffle.units.readout(mm, host()?.units?.(), digits);
   // Rows for route-feel.js's head tip: "1/3 · 2 vias · 14.2 mm" and why it looks that way.
   function tipRows() {
     const alt = current(); if (!alt || !S.query) return [];
-    const n = S.result.alternatives.length, H = host(), len = H?.len ? H.len(alt.length) : alt.length.toFixed(1) + " mm";
+    const n = S.result.alternatives.length, len = lengthText(alt.length, 1);
     const head = (n > 1 ? S.index + 1 + "/" + n + " · " : "") + (alt.viaCount === 1 ? "1 via" : alt.viaCount + " vias") + " · " + len + (alt.kind !== "best" ? " · " + alt.label : "");
     const shortcut = suggestionKey();
     const rows = [{text: (shortcut ? shortcut + " · " : "") + head, a: 1}];
@@ -584,7 +593,7 @@ globalThis.WaffleRouteSuggest = (() => {
       } catch { /* adaptive optional */ }
     }
     const accLen = part.legs.reduce((a, l) => a + Eg.pathLength(l.points), 0);
-    H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm") + (rest ? ".[ {route-suggest-word} accepts the next segment.][ {route-suggest-accept} accepts the rest.]" : ""));
+    H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") : "Suggestion accepted") + " · " + lengthText(accLen) + (rest ? ".[ {route-suggest-word} accepts the next segment.][ {route-suggest-accept} accepts the rest.]" : ""));
     if (rest && rest.legs.some(l => l.points.length > 1)) {
       rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.reduce((n, v) => n + (v.parts?.length || 1), 0);
       S.result = {...result, alternatives: [rest]}; S.index = 0; S.pinned = true; S.key = "p|" + q0.key;
@@ -615,7 +624,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function cycle(step = 1) {
     if (!current()) return false;
     const n = S.result.alternatives.length; S.index = (S.index + step + n) % n;
-    const a = current(); host()?.info?.("Suggestion " + (S.index + 1) + "/" + n + ": " + a.label + " · " + a.viaCount + " via" + (a.viaCount === 1 ? "" : "s") + " · " + (host()?.len ? host().len(a.length) : a.length.toFixed(2) + " mm"));
+    const a = current(); host()?.info?.("Suggestion " + (S.index + 1) + "/" + n + ": " + a.label + " · " + a.viaCount + " via" + (a.viaCount === 1 ? "" : "s") + " · " + lengthText(a.length));
     host()?.redrawOverlay?.(); return true;
   }
   function dismiss() {

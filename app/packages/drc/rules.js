@@ -59,6 +59,8 @@ globalThis.WaffleRules = (() => {
     }
     return formatLength(value,unit,compact);
   }
+  // A check gives a sentence with lengths in it as parts (Waffle.units.sentence). The finding keeps it in mm as `detail` and its parts as `said`; whoever shows it asks here for the reader's unit.
+  const detailText=(v,unit)=>v.said?A.units.sentence(v.said,unit):v.detail||"";
 
   // ---------------------------------------------------------------- version 1
   const specs=[
@@ -2541,7 +2543,8 @@ globalThis.WaffleRules = (() => {
     function flag(r,v){
       if(netSet&&!hasFilterHit(v))return;
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
-      if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
+      if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v,
+        ...(Array.isArray(v.detail)?{said:v.detail,detail:A.units.sentence(v.detail)}:null)});
     }
     R.measurementIssues.clear();
     let netDoc=null;
@@ -3552,7 +3555,7 @@ globalThis.WaffleRules = (() => {
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
-    units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},
+    units:{parse:parseLength,format:formatLength,formatValue,detail:detailText,value:lengthValue,initial:initialUnit,remember:rememberUnit},
     // The Rules and Constraints Editor (rules-editor.js) reads these too.
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,flexAsked,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn,

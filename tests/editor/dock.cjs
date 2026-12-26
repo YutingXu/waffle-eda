@@ -122,7 +122,7 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   const eager = html.match(/<script>\/\* dock: the saved workspace layout[\s\S]*?<\/script>/);
   assert.ok(eager, "eager snippet before first paint");
   assert.ok(eager[0].length < 1200, "the eager snippet stays tiny: " + eager[0].length);
-  assert.ok(html.indexOf(eager[0]) < html.indexOf('<main id="workbench"'), "it runs before the workbench is parsed");
+  assert.ok(html.includes('<main id="workbench">\n' + eager[0]), "it runs as the workbench opens, before any of it is painted");
   assert.ok(/WaffleLazy\.register\("WaffleDock",\{scripts:\["shell\/workbench\/dock\.js"\],css:\["shell\/workbench\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
   assert.ok(html.includes('id="i-popout"'), "index.html defines #i-popout symbol");
   assert.ok(html.includes('id="i-float"'), "index.html defines #i-float symbol");

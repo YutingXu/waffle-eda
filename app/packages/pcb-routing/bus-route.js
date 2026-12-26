@@ -1713,6 +1713,7 @@ globalThis.WaffleBusRoute = (() => {
     return result;
   }
   function tuneGroup(board, defs, nets, o = {}) {
+    const len = (mm, digits) => Waffle.units.readout(mm, o.unit, digits), exact = mm => Waffle.units.format(mm, o.unit);
     const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength, w0 = C.clock();
     const grp = groupTarget(board, defs, nets, o);
     const before = measureNets(board, defs, nets, {project: o.project, rules: o.rules});
@@ -1774,7 +1775,7 @@ globalThis.WaffleBusRoute = (() => {
           }
           if (best) break;
         }
-        if (!best) { notes.push((sc.h != null ? "hop " + (sc.h + 1) + ": " : "") + (longestRun ? "no clean tuning zone (longest parallel run " + longestRun.toFixed(1) + " mm)" : "no straight parallel run of 1.2 mm or more")); break; }
+        if (!best) { notes.push((sc.h != null ? "hop " + (sc.h + 1) + ": " : "") + (longestRun ? "no clean tuning zone (longest parallel run " + len(longestRun, 1) + ")" : "no straight parallel run of " + exact(1.2) + " or more")); break; }
         const sh = C.shadowBoard(work, work.items.map(i => i.kind === "track" ? {...i} : i), workProject);
         const byId = new Map(sh.board.items.map(i => [i.id, i]));
         for (const m of best.mods) byId.get(m.id).points = m.points;
@@ -1804,7 +1805,7 @@ globalThis.WaffleBusRoute = (() => {
       const store = board.lengthTuning && typeof board.lengthTuning === "object" ? board.lengthTuning : {version: 1, groups: [], targets: {}};
       const lt = {...store, groups: [...(store.groups || []).filter(g => g.name !== name), {name, members: nets.slice(), tolerance: grp.tolerance, target}], targets: {...(store.targets || {}), ["group:" + name]: target}};
       const sh1 = C.shadowBoard(shadow0, shadow0.items, sh0.project, {lengthTuning: lt});
-      const r = Lm.autoTune(sh1.board, defs, {keys: ["group:" + name], tolerance: Math.min(grp.tolerance / 4, 0.02), style: o.style, gap: o.gap, project: sh1.project, rules: o.rules});
+      const r = Lm.autoTune(sh1.board, defs, {unit: o.unit, keys: ["group:" + name], tolerance: Math.min(grp.tolerance / 4, 0.02), style: o.style, gap: o.gap, project: sh1.project, rules: o.rules});
       fixed = r.fixed; failed = r.failed;
       const byMod = new Map(modify.map(m => [m.id, m]));
       for (const m of r.plan.modify) byMod.set(m.id, {id: m.id, points: m.set.points.map(q => [r6(q[0]), r6(q[1])])});
@@ -1817,10 +1818,10 @@ globalThis.WaffleBusRoute = (() => {
     const tgt = grp.target != null ? Math.max(grp.target, ...after.map(x => x.length)) : Math.max(...after.map(x => x.length));
     const within = hopSets ? hopReport.every(h => h.ok) : after.every(x => !x.unrouted && Math.abs(x.length - tgt) <= grp.tolerance + 1e-6);
     // A plain-language report: how many are in tolerance, who is short by how much, and why.
-    const shortOnes = hopSets ? [] : after.filter(x => tgt - x.length > grp.tolerance + 1e-6).map(x => x.net + " " + (tgt - x.length).toFixed(2) + " mm short");
+    const shortOnes = hopSets ? [] : after.filter(x => tgt - x.length > grp.tolerance + 1e-6).map(x => x.net + " " + len(tgt - x.length, 2) + " short");
     const inTol = hopSets ? hopReport.filter(h => h.ok).length : after.length - shortOnes.length;
-    const report = hopSets ? inTol + " of " + hopReport.length + " hops matched within ±" + grp.tolerance + " mm" + (notes.length ? " · " + notes.join("; ") : "")
-      : inTol + " of " + after.length + " within ±" + grp.tolerance + " mm of " + tgt.toFixed(3) + " mm" + (shortOnes.length ? " · " + shortOnes.join(", ") : "") + (notes.length && shortOnes.length ? " · " + notes.join("; ") + ": lengthen a straight run or give the bus room" : "");
+    const report = hopSets ? inTol + " of " + hopReport.length + " hops matched within ±" + exact(grp.tolerance) + (notes.length ? " · " + notes.join("; ") : "")
+      : inTol + " of " + after.length + " within ±" + exact(grp.tolerance) + " of " + len(tgt) + (shortOnes.length ? " · " + shortOnes.join(", ") : "") + (notes.length && shortOnes.length ? " · " + notes.join("; ") + ": lengthen a straight run or give the bus room" : "");
     return {ok: within, target: r6(tgt), tolerance: grp.tolerance, group: grp.name, before, after, hops: hopSets ? hopReport : null, zone: zoneUsed, locked,
       report: report + Waffle.locks.kept(locked), plan: {add: [], remove: [], modify}, fixed, failed, ms: Math.round(now() - t0)};
   }
@@ -2008,7 +2009,8 @@ globalThis.WaffleBusRoute = (() => {
       // The head in CSS pixels from the current world transform, then a panel above and right of it, kept on the canvas.
       const m = ctx.getTransform(), dpr = env.dpr || 1, sx = (m.a * head[0] + m.c * head[1] + m.e) / dpr, sy = (m.b * head[0] + m.d * head[1] + m.f) / dpr;
       ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const header = (r.bus.group ? r.bus.group + " · " : "") + "±" + r.bus.tolerance.toFixed(3) + (r.bus.target != null ? " → " + r.bus.target.toFixed(2) : "") + (r.bus.loads?.length ? " · hop " + r.bus.hop + (r.bus.next ? " → " + r.bus.next : "") : "");
+      const num = (mm, digits) => Waffle.units.reading(mm, host?.units?.(), digits);
+      const header = (r.bus.group ? r.bus.group + " · " : "") + "±" + num(r.bus.tolerance, 3) + (r.bus.target != null ? " → " + num(r.bus.target, 2) : "") + (r.bus.loads?.length ? " · hop " + r.bus.hop + (r.bus.next ? " → " + r.bus.next : "") : "");
       ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
       const headerW = ctx.measureText ? Math.ceil(ctx.measureText(header).width) + 12 : 214;
       const lineH = 14, w = Math.max(214, headerW), h = 18 + lineH * rows.length, cw = ctx.canvas.width / dpr, ch = ctx.canvas.height / dpr;
@@ -2024,8 +2026,8 @@ globalThis.WaffleBusRoute = (() => {
         const yy = y + 16 + i * lineH;
         swatch(ctx, m.band, x + 6, yy, T);
         ctx.fillStyle = T.ink;
-        const deltaStr = ((m.delta >= 0 ? "+" : "") + m.delta.toFixed(2)).padStart(6);
-        ctx.fillText((m.net.length > 9 ? m.net.slice(0, 9) : m.net).padEnd(9) + " " + m.length.toFixed(2).padStart(7) + " " + deltaStr + " " + (m.delay / 1).toFixed(0).padStart(4) + "ps", x + 16, yy);
+        const deltaStr = ((m.delta >= 0 ? "+" : "") + num(m.delta, 2)).padStart(6);
+        ctx.fillText((m.net.length > 9 ? m.net.slice(0, 9) : m.net).padEnd(9) + " " + num(m.length, 2).padStart(7) + " " + deltaStr + " " + (m.delay / 1).toFixed(0).padStart(4) + "ps", x + 16, yy);
       });
       ctx.restore();
     };
@@ -2141,7 +2143,7 @@ globalThis.WaffleBusRoute = (() => {
     for (const pp of PATTERNS) { const op = document.createElement("option"); op.value = pp; op.textContent = PATTERN_NAMES[pp]; op.selected = pp === b.pattern; pat.append(op); }
     pat.onchange = () => { s.setPattern(pat.value); s.refresh(); host.redraw?.(); panelSync(true); host.info(PATTERN_NAMES[pat.value] + " for the next layer change"); };
     withKey(field("Via array", pat), "Via array", busShortcut("via-pattern"));
-    if (b.flyBy) C.appendPropertyRow(sec, "Fly-by", "hop " + b.hop + (b.next ? " → " + b.next : " (last)") + " · stub 0 mm");
+    if (b.flyBy) C.appendPropertyRow(sec, "Fly-by", "hop " + b.hop + (b.next ? " → " + b.next : " (last)") + " · stub " + Waffle.units.format(0, host.units?.()));
     const ol = document.createElement("ol"); ol.className = "bus-route-order ui-dialog-body";
     const order = b.order.slice(), can = s.canReorder(), ordPairs = pairsOf(host.doc?.(), order, {project: host.project?.()});
     order.forEach((n, i) => {
@@ -2416,8 +2418,8 @@ globalThis.WaffleBusRoute = (() => {
     let r;
     const rec = (routes.get(d) || []).slice().reverse().find(x => x.nets.length === nets.length && x.nets.every(n => nets.includes(n)));
     const hops = rec?.hops?.length > 1 ? rec.hops.map(h => h.filter(id => d.items.some(i => i.id === id))) : null;
-    try { r = tuneGroup(d, host.defs(), nets, {project: host.project(), ...(hops ? {hops} : {})}); } catch (e) { host.info(e.message); return; }
-    if (!r.plan.modify.length) { host.info(r.ok ? "Every member is already within ±" + r.tolerance + " mm" + (r.hops ? " on every hop." : " of " + r.target.toFixed(3) + " mm.") : "Nothing to tune: " + r.report + "."); return; }
+    try { r = tuneGroup(d, host.defs(), nets, {project: host.project(), unit: host.units?.(), ...(hops ? {hops} : {})}); } catch (e) { host.info(e.message); return; }
+    if (!r.plan.modify.length) { host.info(r.ok ? "Every member is already within ±" + Waffle.units.format(r.tolerance, host.units?.()) + (r.hops ? " on every hop." : " of " + Waffle.units.readout(r.target, host.units?.()) + ".") : "Nothing to tune: " + r.report + "."); return; }
     if (host.addLiveTool?.(tuneMode) === false || !valid()) return;
     clearTunePreview();
     const byId = new Map(d.items.map(i => [i.id, i]));
