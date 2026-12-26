@@ -493,7 +493,7 @@ globalThis.WaffleDRCCerts = (() => {
         // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);
-        Object.assign(o, Waffle.about(a, b)); o.title = a.label + " ↔ " + b.label; o.actual = d; o.required = GAP[PV.at(p)]; o.limit = "min"; o.at = at; o.otherAt = at;
+        Object.assign(o, Waffle.about(a, b)); o.title = a.label + " ↔ " + b.label; o.actual = d; o.required = GAP[PV.at(p)]; o.limit = "min"; o.at = at; o.otherAt = at; o.subject = X.subjectNets(a, b);
         if (r.objects) o.kinds = [a.ck, b.ck];
         out[n] = o;
       }

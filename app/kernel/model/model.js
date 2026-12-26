@@ -1066,8 +1066,9 @@ globalThis.Waffle = (() => {
     if (p || q || part) v.within = (!b ? p : (a.id === b.id ? p <= q : a.id < b.id) ? p + "|" + q : q + "|" + p) + (part && "|" + part);
     return v;
   }
-  // The objects and pads a finding is about, in any order: the same finding in two checks of a board has the same.
-  const aboutKey = v => [v.id, v.otherId].filter(Boolean).sort().join("|") + (v.within ? "|in:" + v.within : "");
+  // The objects and pads a finding is about, in any order, and poured copper without a polygon (copper: drc-pours.js): the
+  // same finding in two checks of a board has the same.
+  const aboutKey = v => [v.id, v.otherId, v.copper].filter(Boolean).sort().join("|") + (v.within ? "|in:" + v.within : "");
   function terminalGeometry(terminal) {
     if (!terminal || !Object.hasOwn(terminal, "nativeId")) return terminal;
     const {nativeId, nativeIdOwner, ...geometry} = terminal;

@@ -7,12 +7,11 @@ globalThis.WaffleDiffWorker = (() => {
   let loaded = false;
   function load(drc) {
     if (!loaded) { importScripts("../../shared/encoding-crypto/base64.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../schematic-authoring/sch-objects.js", "../schematic-authoring/sch-harness.js", "../../kernel/model/hierarchy.js", "../schematic-authoring/multichannel.js", "../library/component-match.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../../kernel/findings/findings.js", "../../kernel/findings/waivers.js", "../insights/net-intent.js", "../../kernel/model/signals.js", "./diff.js"); loaded = true; }
-    if (drc && !globalThis.WaffleRules) {
-      try {
-        importScripts("../query/design-query-worker-modules.js");
-        importScripts(...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
-          "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/model/net-ties.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js", "../drc/rules.js", "../../kernel/records/project-rules.js", "../../kernel/model/signals.js");
-      } catch { /* DRC delta is skipped */ }
+    if (drc && !globalThis.WaffleDRCPours) {
+      importScripts("../query/design-query-worker-modules.js");
+      importScripts(...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
+        "../../kernel/model/net-ties.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../pcb-editing/rooms.js",
+        "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../schematic-authoring/sch-appearance.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../pcb-pours/pcb-pours.js", "../../kernel/model/spatial.js", "../drc/drc-pours.js", "../../kernel/records/project-rules.js");
     }
   }
   function strip(result) {

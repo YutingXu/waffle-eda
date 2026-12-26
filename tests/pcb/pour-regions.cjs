@@ -156,6 +156,22 @@ for (const [name, core] of cores) withCore(core, () => {
     near(within(of(b, "plane"), flex), 0, 1e-9, name + ": a plane ends with its layer");
     assert.ok(area(of(b, "plane")) > 1190);
   }
+  // ---- a pour that the Board Outline Clearance rule keeps further from the outline keeps that distance where its layer ends
+  {
+    const split = x => [rect(0, 0, x, 40), rect(x, 0, 60, 40)], b = board([pour("top", "Top", {}, rect(1, 1, 14, 39))], {stored: split(15)}), R = WaffleRules;
+    R.store(b.d, b.p, {...R.create(), list: [{type: "boardOutlineClearance", id: "edge", name: "Edge", enabled: true, priority: 1, gap: 2, scope: {languageVersion: 1, source: "object"}}]});
+    fill(b);
+    const right = () => Math.max(...of(b, "top").map(r => r.bounds[2]));
+    near(right(), 13, .001, name + ": 2 mm from the border, as from the outline");
+    assert.deepEqual(stale(b), []);
+    split(15.5).forEach((points, k) => { b.d.stackup.regions[k].points = points; }); S.touch(b.d);
+    assert.deepEqual(stale(b), ["top"], name + ": the border moved within that distance");
+    fill(b); near(right(), 13.5, .001, name + ": the border moved");
+    // Regions that leave a strip open within that distance: the pour ends before it, and that is said.
+    b.d.stackup.regions[0].points = rect(0, 0, 15.2, 40); b.d.stackup.regions[1].points = rect(15.8, 0, 60, 40); S.touch(b.d);
+    fill(b); near(right(), 13.2, .001, name + ": 2 mm from the strip");
+    assert.match(P.regionsWarning(b.d, b.defs, {project: b.p}), /where Top is not certain/);
+  }
   // ---- a one-layer flex is a substack over the whole board: the layers of the main stack it lacks are nowhere
   for (const fields of [{}, {boardClearance: .5}]) {
     const b = board([pour("top", "Top", fields), pour("in", "Inner 1", fields), pour("low", "Bottom", fields)], {lines: [], holds: ["Inner 1"]});

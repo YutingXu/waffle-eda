@@ -926,7 +926,7 @@ globalThis.WaffleRigidFlex = (() => {
     if (!R.flexBoard) return;
     const {geo, paths, active, first, least = v => v, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
     const key = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
-    const label = i => globalThis.WaffleRules?.layerLabel?.(key(i)) || key(i);
+    const {layerLabel, kit: {subjectNets}} = globalThis.WaffleRules, label = i => layerLabel(key(i));
     if (!R.coverage.ok) notes.push(coverageProblem(R));
     if (R.coverage.gone.length) notes.push("Outside the board outline and not checked: board region" + (R.coverage.gone.length === 1 ? " " : "s ") + R.coverage.gone.join(", ") + ".");
     if (R.skipped) notes.push("Saved without a usable shape and not checked: " + R.skipped + ".");
@@ -955,7 +955,7 @@ globalThis.WaffleRigidFlex = (() => {
             const r = first("flexLayers", f);
             if (!r) break;
             absent(last);
-            last = {obj:f.obj, r, in:[g], place:li + "|" + Waffle.inFootprint(f) + "|", v:{id:f.id, check:"copper", title:f.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:f.kind === "pad" ? f.at : hit.core.length === 2 && segInside(...hit.core, g.points) || hit.core[0]}};
+            last = {obj:f.obj, r, in:[g], place:li + "|" + Waffle.inFootprint(f) + "|", v:{id:f.id, check:"copper", title:f.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:f.kind === "pad" ? f.at : hit.core.length === 2 && segInside(...hit.core, g.points) || hit.core[0], subject:subjectNets(f)}};
           }
         }
         absent(last);
@@ -1024,10 +1024,10 @@ globalThis.WaffleRigidFlex = (() => {
       const holeR = Math.max(h.radius || 0, maxBdDia / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
       const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => boxesMeet(h.box, f.box, rad) && meets(h.core, rad, f.points));
-      if (g?.flex && bansVias(R, r)) {flag(r, {id:h.id, check:"inside", also:R.saved([g.id]), place:g.id + "|" + Waffle.inFootprint(h), title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}
+      if (g?.flex && bansVias(R, r)) {flag(r, {id:h.id, check:"inside", also:R.saved([g.id]), place:g.id + "|" + Waffle.inFootprint(h), title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at, subject:subjectNets(h)}); continue;}
       for (const b of R.bends) {
         const d = gap(h.core, b.zone) - holeR;
-        if (d < least(r.bendKeepout, EPS) - EPS) flag(r, {id:h.id, check:"bend", also:[b.id], place:Waffle.inFootprint(h), title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at});
+        if (d < least(r.bendKeepout, EPS) - EPS) flag(r, {id:h.id, check:"bend", also:[b.id], place:Waffle.inFootprint(h), title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at, subject:subjectNets(h)});
       }
     }
     // The pads of each component, and each loose pad.
@@ -1175,7 +1175,7 @@ globalThis.WaffleRigidFlex = (() => {
   // pieces along its length). Artwork in a footprint always opens the coverlay. Artwork drawn on the board does
   // where no region gets a solder mask on that side (`masked`), so the layer has only the coverlay to describe; beside
   // a solder mask it describes that mask, which is often opened over the whole flex to keep it off.
-  // [{poly, at, id, label, region, drawn}]: region is the one with coverlay under its centre, or else one it reaches
+  // [{poly, at, id, label, net, region, drawn}]: region is the one with coverlay under its centre, or else one it reaches
   // into. An opening cuts every coverlay it covers. `options.skipped(id)` hears of the text that is not cut into a
   // coverlay, and `options.kept(id)` of the board's artwork over a coverlay it does not open.
   function coverlayOpenings(doc, defs, side, options = {}) {
@@ -1183,14 +1183,14 @@ globalThis.WaffleRigidFlex = (() => {
     if (!regs.length) return out;
     const grow = options.expansion ?? coverlayGrowth(doc, options.project), L = WaffleResolvedLand, PCB = WafflePCBAppearance, M = WaffleMaskOpenings, film = side + " mask";
     const rules = M.rulesFor(doc, options.project), solder = R.regions.some(g => masked(g, side));
-    const add = (poly, at, id, label, drawn = false, cuts = true) => {
+    const add = (poly, at, id, label, drawn = false, cuts = true, net = "") => {
       const b = box(poly), near = regs.filter(g => boxesMeet(b, g.box)), region = near.find(g => inside(at, g.points)) || near.find(g => areaOverlap(poly, g.points));
-      if (region) if (cuts) out.push({poly, at, id, label, region, drawn}); else options.kept(id);
+      if (region) if (cuts) out.push({poly, at, id, label, net, region, drawn}); else options.kept(id);
     };
-    const addLand = (land, parent, id, label, drawn, cuts) => {
+    const addLand = (land, parent, id, label, net, drawn, cuts) => {
       if (!land || !(land.w > 0 && land.h > 0)) return;
       const {at, angle, mirror} = L.place(land, parent), frame = {x:at[0], y:at[1], angle, mirror};
-      add(WaffleLandContours.outline(land).map(q => Waffle.world(q, frame)), at, id, label, drawn, cuts);
+      add(WaffleLandContours.outline(land).map(q => Waffle.world(q, frame)), at, id, label, drawn, cuts, net);
     };
     const C = WaffleGeometryCurves, addInk = (s, frame, id, label, cuts) => C.artworkInk(s, s.width > 0 ? s.width : frame ? 0.15 : 0.18, ink => {
       // A full turn is cut as two halves: neither has a hole.
@@ -1209,10 +1209,10 @@ globalThis.WaffleRigidFlex = (() => {
       if (s.text == null) addInk(s, frame, id, label, cuts); else if (cuts) options.skipped?.(id);
     };
     const addPad = (p, parent) => {
-      const layer = WaffleLayers.padLayer(parent, p), id = parent?.id || p.id, via = p.kind === "via", label = (via ? "Via " : "Pad ") + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id);
-      if (layer === film && !p.drill) {if (parent || !solder || options.kept) addLand(L.geometry(p), parent, id, label, true, !!parent || !solder); return;}
+      const layer = WaffleLayers.padLayer(parent, p), id = parent?.id || p.id, via = p.kind === "via", label = (via ? "Via " : "Pad ") + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id), net = PCB.padNet(p, parent);
+      if (layer === film && !p.drill) {if (parent || !solder || options.kept) addLand(L.geometry(p), parent, id, label, net, true, !!parent || !solder); return;}
       if (!via && !M.padFaces(layer, p.drill, WaffleLayers.index(layer) >= 0).includes(side)) return;
-      for (const {mask, land} of M.maskSeeds(p, parent, [side], rules)) if ((land.min || p.drill > 0) && !M.decide(mask, M.DEFAULTS).covered) addLand(WaffleLandContours.expand(land, grow), parent, id, label);
+      for (const {mask, land} of M.maskSeeds(p, parent, [side], rules)) if ((land.min || p.drill > 0) && !M.decide(mask, M.DEFAULTS).covered) addLand(WaffleLandContours.expand(land, grow), parent, id, label, net);
     };
     for (const i of doc.items) {
       if (i.kind === "pad" || i.kind === "via") addPad(i, null);

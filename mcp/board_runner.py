@@ -153,7 +153,7 @@ MODULES = ModuleTable({
     # Stored pour islands join copper only while WafflePolygonPour is loaded (connectivity.js contactRegions).
     "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core", "polygon-pour"),
     "revision-review": _app("packages/review/revision-review", "model"),
-    "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "signals", "blocks", "connectivity", "revision-review", "query"), False),
+    "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "drc-pours", "signals", "blocks", "connectivity", "revision-review", "query"), False),
     "variants": _app("packages/editor-tools/variants", "model"),
     "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
@@ -170,8 +170,9 @@ MODULES = ModuleTable({
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
                         "sch-appearance", "fab-profiles"),  # how text is written (pcb-text.js), and a fab profile's placement settings
-    # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
-    "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
+    # Poured copper against other copper, keep-outs and the board edge (drc-pours.js): outputs verify it before they are made.
+    "drc-pours": _app("packages/drc/drc-pours", "rules", "model", "spatial", "board-shape-core", "signals", "net-ties", "pcb-pours", "stackup", "viastack", "rooms",
+                      "component-classes", "pcb-draw", "sch-appearance"),
     "part-choices": _app("packages/bom/part-choices", "model"),
     "query-filter": _app("packages/query/query-filter", "query"),
     "bom": _app("packages/bom/bom", "part-choices", "hierarchy", "zip", "query-filter"),
@@ -351,7 +352,7 @@ MODULES = ModuleTable({
     "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("packages/drc/drc", "rules", "drc-pours", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "findings": _app("kernel/findings/findings", "geometry"),

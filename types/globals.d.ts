@@ -232,7 +232,7 @@ interface WaffleModelAPI {
     placedShape<T extends object>(shape: T): T;
   };
   inFootprint(feature: {parent?: any; item?: any; art?: any; of?: any}): string;
-  aboutKey(finding: {id?: string | null; otherId?: string | null; within?: string}): string;
+  aboutKey(finding: {id?: string | null; otherId?: string | null; within?: string; copper?: string}): string;
   about(a: any, b?: any, part?: string): {id: string | null; otherId?: string | null; within?: string};
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;

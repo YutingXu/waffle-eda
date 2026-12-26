@@ -442,7 +442,7 @@ globalThis.WaffleIPC2152 = (() => {
     if (cap) { cap.collected = collect(doc, defs, {ruleFor, set: ctx.set}); cap.journal = ctx.journal; return 0; }
     const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal});
     const byName = new Map(rules.map(r => [r.name, r]));
-    for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at,
+    for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at, subject: globalThis.WaffleRules.kit.subjectNets(x),
       current: {actual: r4(x.current), allowed: r4(x.allowed), rise: r4(x.rise), maxRise: x.maxRise, basis: x.basis, method: x.method}});
     if (!rows.length) ctx.notes?.push("Current Capacity: no copper of the nets in scope has a required current. Set the rule's current, Net currents or Class currents, or use the PDN analyser currents.");
     for (const n of new Set(notes)) ctx.notes?.push("Current Capacity: " + n);
