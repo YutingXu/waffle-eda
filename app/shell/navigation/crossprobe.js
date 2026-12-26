@@ -540,7 +540,8 @@ globalThis.WaffleCrossProbe = (() => {
   // Pins and nets read the compiled project from the design worker (WaffleLiveSchematic), never a compile on this thread.
   // run(hierarchy, current) goes ahead only while current(): a newer request of its kind, or a change of the project, of
   // document docId, of the active document, of the revision or of the selection drops it. Without need, or headless (no
-  // worker), run(undefined, current) runs now and compiles what it needs. h: the navigation host (split-follow.js passes its own).
+  // worker), run(undefined, current) runs now and compiles what it needs. While objects are carried the worker cannot read
+  // the design: unless it had, run(null, current) goes by the names of the document. h: the navigation host (split-follow.js).
   function withHierarchy(kind, docId, run, need = true, h = host) {
     const request = requests[kind] = {}, p = h.project(), from = h.docById?.(docId), active = h.currentId();
     const revision = h.revision?.(), selection = String(h.selection?.());
@@ -548,7 +549,8 @@ globalThis.WaffleCrossProbe = (() => {
       h.currentId() === active && h.revision?.() === revision && String(h.selection?.()) === selection;
     if (!need || !globalThis.document?.createElement) return run(undefined, current);
     const ask = (api, retries = 0) => api.request(h).then(r => r.hierarchy, error =>
-      error?.name === "AbortError" && current() && retries < 3 ? ask(api, retries + 1) : Promise.reject(error));
+      error?.name !== "AbortError" || !current() ? Promise.reject(error) : h.drag?.()?.before ? null :
+        retries < 3 ? ask(api, retries + 1) : Promise.reject(error));
     Promise.resolve(globalThis.WaffleLiveSchematic || globalThis.WaffleLazy.need("WaffleLiveSchematic"))
       .then(api => current() ? ask(api) : null).then(hierarchy => current() ? run(hierarchy, current) : null)
       .catch(error => {if (current()) h.info(error.message || String(error));});
