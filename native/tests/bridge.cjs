@@ -57,21 +57,44 @@ function exportTypes() {
 
 // The other way: a script names the types when it asks a host for one file (pickFile) or for designs (open). The hosts
 // pick the types of import-types.json, no more and no fewer, and open the import formats of translators.json. Listed here
-// are the types of an ask that does not spell them out (none: a caller's).
+// is each ask that does not spell its types out, by the argument it gives, with those types (none: a caller's).
 const askedElsewhere = {
-  "extension-host/extensions.js":"", "project-io-staging/io-browser.js":"", "eco-netlist/eco-view.js":"", "insights/naming.js":"", "library/library-panel-ui.js":".atrlib .json",
-  "pcb-stackup/viastack-ui.js":"", "project-io-staging/folder-project-ui.js":".wsch .wpcb .wdraw .wpanel .wlib"
+  "runtime/atrium-api.js":{"ext":"", 'accept.length ? accept : [".txt"]':".txt"}, "extension-host/extensions.js":{"accept":""},
+  "project-io-staging/io-browser.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
+  "mcad-dxf/mcad-panel.js":{"exts":""}, "pcb-stackup/viastack-ui.js":{"exts":""},
+  "project-io-staging/folder-project-ui.js":{"[detail.path.match(/\\.[^.]+$/)?.[0]]":".wsch .wpcb .wdraw .wpanel .wlib"}
 };
+// The types argument, as written, of every call in code that asks for a file: of the picker, of a name the script gives
+// it, and of a function of its own that takes the types as exts.
+function asks(code) {
+  const places = {pickFile:0, pickText:0}, found = [];
+  for (const [, alias] of code.matchAll(/\b(\w+) = [^\n(]*\bpickFile;/g)) places[alias] = 0;
+  for (const [, name, before] of code.matchAll(/\bfunction (\w+)\(([^)\n]*)\bexts\b/g)) places[name] = before.split(",").length - 1;
+  const call = new RegExp("(?:(?<!function )\\b(" + Object.keys(places).join("|") + ")\\)?(?:\\?\\.)?|\\)(?=\\(\\[\"\\.))\\(", "g");
+  for (const {index, 0:{length}, 1:name} of code.matchAll(call)) {
+    const given = [""];
+    let end = index + length;
+    for (let depth = 0; end < code.length && (depth || code[end] !== ")"); end++) {
+      depth += "([{".includes(code[end]) ? 1 : ")]}".includes(code[end]) ? -1 : 0;
+      if (!depth && code[end] === ",") given.push(""); else given[given.length - 1] += code[end];
+    }
+    // Not a method's own parameters, nor a call of another function with the same name, which starts with a text.
+    if (!code.startsWith(") {", end) && given[0][0] !== '"') found.push((given[places[name] ?? 0] ?? "").trim());
+  }
+  return found;
+}
 function importTypes() {
   const types = sharedTypes("app/shell/project-io-staging/import-types.json"), asked = new Map(), callers = [];
   const literals = text => Array.from(text.matchAll(/"(\.[\w.-]+)"/g), m => m[1].toLowerCase());
   for (const [file, code] of scripts(/\bpick(?:File|Text)\b/)) {
-    const calls = Array.from(code.matchAll(/(?<!function )\b(pick|pickFile|pickText|readFile|loadText)\)?(?:\?\.)?\(([^\n[]*\[[^\]\n]*\]|)/g), m => ({name:m[1], types:literals(m[2])}));
-    const listed = Object.keys(askedElsewhere).find(end => file.endsWith("/" + end));
-    const unnamed = /\bpick = [^\n]*pickFile/.test(code) ? !calls.some(call => call.types.length) : calls.some(call => /^pick./.test(call.name) && !call.types.length);
-    assert.ok(listed || !unnamed, file + " asks for a file: name its types in askedElsewhere");
+    const listed = Object.keys(askedElsewhere).find(end => file.endsWith("/" + end)), named = askedElsewhere[listed] ?? {}, unnamed = [];
+    for (const argument of asks(code)) {
+      const list = /^(?:\{accept: ?)?\[([^\]]*)\](?:,[^\]]*\})?$/.exec(argument)?.[1].split(",").map(literals);
+      if (list?.every(types => types.length)) for (const type of list.flat()) asked.set(type, file); else unnamed.push(argument);
+    }
+    assert.deepEqual(unnamed, Object.keys(named), file + " asks for a file: name the types of each ask in askedElsewhere");
     callers.push(listed);
-    for (const type of [...calls.flatMap(call => call.types), ...(askedElsewhere[listed]?.split(" ").filter(Boolean) ?? [])]) asked.set(type, file);
+    for (const type of Object.values(named).flatMap(types => types.split(" ").filter(Boolean))) asked.set(type, file);
   }
   assert.deepEqual(Object.keys(askedElsewhere).filter(end => !callers.includes(end)), [], "each script named here still asks for a file");
   assert.deepEqual([...asked].filter(([type]) => !types.includes(type)).map(([type, file]) => file + ": " + type), [], "the desktop hosts pick every type that Waffle asks for");
@@ -86,8 +109,9 @@ function importTypes() {
     "workbench/context-menu.js":[...members, ...registry.list("import").filter(row => row.group === "design").flatMap(row => row.extensions)],
     "workbench/editor.js":[] // openFilePicker passes its caller's list on.
   };
-  const openers = Array.from(scripts(/(?:\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\([^)\n]/), ([file]) => file.split("/").slice(-2).join("/"));
-  assert.deepEqual(openers.sort(), Object.keys(opened).sort(), "each script that names designs to open is listed here");
+  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\([^)\n]/g;
+  const openers = Array.from(scripts(/openFilePicker|\.open\b/)).flatMap(([file, code]) => Array.from(code.matchAll(opener), () => file.split("/").slice(-2).join("/")));
+  assert.deepEqual(openers.sort(), Object.keys(opened).sort(), "each ask that names designs to open is listed here");
   const formats = [...members, ...globalThis.WaffleTranslatorTable.filter(row => row.import).flatMap(row => row.extensions)];
   for (const [file, list] of Object.entries(opened)) {
     assert.deepEqual(list.filter(type => !formats.includes(type)), [], "the desktop hosts open every format that " + file + " names");
