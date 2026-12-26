@@ -706,9 +706,15 @@ globalThis.WaffleDRCOnline = (() => {
       if (changed.has("width")) for (const view of [compiled, state.compiled].filter(Boolean))
         for (const [type, rs] of Object.entries(view.byType)) if (rs.some(r => [r.scopePlan, r.scope2Plan].some(p => p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       for (const t of changed) if (!SELF.has(t)) return null;
+      const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
+      if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
+      // The pair check leaves to Clearance the gap of a pair that no Clearance rule governs.
+      const pairNeed = [compiled, state.compiled].some(c => c && R().pairClearance(c, doc));
+      if (changed.has("clearance") && pairNeed) changed.add("diffPairsRouting");
       const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
+      if (run.has("clearance") && pairNeed) state.certs = store = null;
       if (run.has("clearance") && store && !compiled.diagnostics.some(d => d.type === "clearance")) {
         const s = store.setRules(rules), kept = !s.rebuild && store.relabel(list.filter(v => v.type === "clearance" && !CERTS().isPair(v)));
         if (kept) { fromStore = store.violations().concat(kept); run.delete("clearance"); } else state.certs = store = null;
@@ -1027,6 +1033,7 @@ globalThis.WaffleDRCOnline = (() => {
       const store = state.certs, local = all.filter(t => t !== "polygonConnect" && !(copperChanged && readsPours.has(t)) && !state.capped.has(t) && !(whole && t === "short"));
       const noClear = store ? local.filter(t => t !== "clearance") : local;
       if (store && dirty.size) store.update(dirty, changedItems);
+      const pairNeed = !!store && !!R().pairClearance(state.compiled, doc);
       const time = typeof opts?.timeRemaining === "function" ? opts.timeRemaining : null;
       for (; k < parts.length; k++) {
         const tp = now();
@@ -1036,8 +1043,9 @@ globalThis.WaffleDRCOnline = (() => {
         // Authored checks (for example component height) also have subjects that
         // emit no physical geometry. Include them by id with no spatial neighbours.
         if ([...part].some(id => boxes.has(id) && !boxes.get(id))) items = state.order.pick(new Set([...items.map(i => i.id), ...part]));
-        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
+        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, a pair no Clearance rule governs).
+        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
+          !(pairNeed && violations.some(v => v.what === R().PAIR_CLEARANCE && (part.has(v.id) || part.has(v.otherId))));
         const features = editFeatures(doc, defs, part, id => {
           const o = S.objects?.get?.(id);
           if (o) return [o.was?.item ?? null, o.now?.item ?? null];

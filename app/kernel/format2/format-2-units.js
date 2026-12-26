@@ -105,6 +105,9 @@ globalThis.WaffleFormat2Units = (() => {
   const angle = (value, {signed = false} = {}) => quantize(value, NDEG_PER_DEG, !signed);
   const mm = nm => nm / NM_PER_MM;
   const degrees = nanodegrees => nanodegrees / NDEG_PER_DEG;
+  // An arc's sweep is the difference of two angles of the editor's model. Its fraction is then the rounding error of that
+  // (some 1e-14 degrees), which no design holds.
+  const sweepRounding = (key, {numerator, denominator}) => key === "sweep" && 1000n * abs(BigInt(numerator)) < BigInt(denominator);
   // A number of the editor's model in native units: its physical kind decides the unit and the turn it is stored in.
   const quantity = (value, kind) => kind === "length" ? length(value) : angle(kind === "clockwise" ? -value : value, {signed: kind === "sweep"});
 
@@ -323,6 +326,6 @@ globalThis.WaffleFormat2Units = (() => {
     }
     return {count, items, item};
   }
-  return Object.freeze({NM_PER_MM, NDEG_PER_DEG, pointer, decimal, isDecimal, length, angle, quantity, mm, degrees,
+  return Object.freeze({NM_PER_MM, NDEG_PER_DEG, pointer, decimal, isDecimal, length, angle, quantity, sweepRounding, mm, degrees,
     exactWriter, exactReader, exactCount});
 })();

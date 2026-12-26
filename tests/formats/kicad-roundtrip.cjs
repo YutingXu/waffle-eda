@@ -1010,6 +1010,12 @@ if (at >= 0) {
   const poured = o => WaffleDRCPours.verify(o.doc, defsOf(o.p), null, {project: o.p}).violations.filter(v => v.what === "Hole clearance").map(v => [v.required, +v.actual.toFixed(2)]);
   assert.deepEqual(poured({p, doc}), [], "a fill at the hole clearance passes");
   assert.deepEqual(poured(open({min_hole_clearance: .25}, .2)), [[.25, .2]], "a fill inside it is found");
+  // Waffle's own fill of a zone with no clearance of its own keeps the same gap, not the class's 0.6 mm.
+  require(require("../support/app-source-paths.cjs").appFile("polygon-pour.js"));
+  const own = open({min_hole_clearance: .25}), PP = WafflePolygonPour; delete own.doc.items.find(i => i.kind === "polygon").clearance;
+  PP.apply(own.doc, defsOf(own.p), {project: own.p, reuse: false});
+  const from = Math.min(...own.doc.pcbDrawing.pours.flatMap(r => PP.rings(r).flatMap(g => Array.from({length: g.length / 2}, (_, i) => Math.hypot(g[2 * i] - 10, g[2 * i + 1] - 20)))));
+  assert.ok(Math.abs(from - 1.75) < .02, "the fill stands " + from + " mm from the middle of the hole"); assert.deepEqual(poured(own), []);
   // The export states both board limits, so the next import holds them.
   const saved = K.exportBoard(p, doc), limits = JSON.parse(saved.files.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
   assert.deepEqual([limits.min_track_width, limits.min_hole_clearance], [0, .25]);

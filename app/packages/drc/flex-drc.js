@@ -151,7 +151,7 @@ globalThis.WaffleFlexDRC = (() => {
   // a different layer, within 20° of parallel; runs of the same layers and nets that meet are one stack.
   // Copper inside a footprint is the part's own and not a trace to move, so it is not counted.
   // api.stackNets: a set of nets, to measure the stacks of only those.
-  function stacks(R, {paths, first, flag, pairs, stackNets}) {
+  function stacks(R, {paths, first, most, flag, pairs, stackNets}) {
     const {cuts, boxesMeet, segSegDist} = RF().geometry, regs = R.regions.filter(g => g.flex), segs = [], layers = new Set(), PARALLEL = Math.cos(20 * DEG);
     for (const {of:t, points, width, box} of paths) {
       if (t.parent || t.span[0] !== t.span[1] || !regs.some(g => boxesMeet(box, g.box))) continue;
@@ -210,7 +210,7 @@ globalThis.WaffleFlexDRC = (() => {
     const name = l => globalThis.WaffleRules?.layerLabel?.(layerKey(l)) || layerKey(l);
     const told = [];
     for (const {length, r, runs:list} of found.values()) {
-      if (!(length > r.minStackRun + EPS)) continue;
+      if (!(length > most(r.minStackRun, EPS) + EPS)) continue;
       const {p, q, g, core:[a, b]} = list[list.length >> 1];
       told.push({r, length, p, q, g, a, b, place:[p.layer, q.layer, g.id].join("|")});
     }
@@ -224,7 +224,7 @@ globalThis.WaffleFlexDRC = (() => {
 
   // ---------------------------------------------------------------- flexBuild
   function build(doc, defs, R, api) {
-    const {first, flag, pairs} = api, G = RF().geometry, r = first("flexBuild", {net:"", span:[0, 127]});
+    const {first, least, flag, pairs} = api, G = RF().geometry, r = first("flexBuild", {net:"", span:[0, 127]});
     if (!r) return;
     if (api.coverlayLeft) return coverlay(doc, defs, R, api, r);
     const {bendLabel, nearestSpot} = RF(), rigid = R.regions.filter(g => !g.flex), cutouts = R.bends.length ? RF().cutouts(doc) : [];
@@ -239,13 +239,13 @@ globalThis.WaffleFlexDRC = (() => {
       if (reg.flex && r.transition > 0) for (const g of rigid) {
         if (!G.boxesMeet(G.box(b.zone), g.box, r.transition)) continue;
         const gap = G.gap(b.zone, g.points);
-        if (gap < r.transition - EPS) say("transition", g, {title:bendLabel(b.name) + " near " + g.name, what:"Bend zone to rigid region", actual:Math.max(0, gap), required:r.transition, limit:"min", at:nearestSpot(b.a, b.b, g.points)});
+        if (gap < least(r.transition, EPS) - EPS) say("transition", g, {title:bendLabel(b.name) + " near " + g.name, what:"Bend zone to rigid region", actual:Math.max(0, gap), required:r.transition, limit:"min", at:nearestSpot(b.a, b.b, g.points)});
       }
       // Stiffeners clear of the bend zone.
       for (const g of R.stiffeners) {
         if (!G.boxesMeet(G.box(b.zone), g.box, r.stiffenerGap)) continue;
         const gap = G.gap(b.zone, g.points);
-        if (gap < r.stiffenerGap - EPS && (gap > 0 || G.areaOverlap(b.zone, g.points))) say("stiffener", g, {place:g.id + "|" + g.side, title:bendLabel(b.name) + " near stiffener of " + g.name, what:"Bend zone to stiffener", actual:Math.max(0, gap), required:r.stiffenerGap, limit:"min", at:nearestSpot(b.a, b.b, g.points)});
+        if (gap < least(r.stiffenerGap, EPS) - EPS && (gap > 0 || G.areaOverlap(b.zone, g.points))) say("stiffener", g, {place:g.id + "|" + g.side, title:bendLabel(b.name) + " near stiffener of " + g.name, what:"Bend zone to stiffener", actual:Math.max(0, gap), required:r.stiffenerGap, limit:"min", at:nearestSpot(b.a, b.b, g.points)});
       }
     }
     // Overlapping bend zones.
@@ -279,7 +279,7 @@ globalThis.WaffleFlexDRC = (() => {
   }
   // What the openings leave of the coverlay, and the webs between them.
   function coverlay(doc, defs, R, api, r) {
-    const {flag, pairs} = api, G = RF().geometry, warning = {severity:"warning", warning:true};
+    const {least, flag, pairs} = api, G = RF().geometry, warning = {severity:"warning", warning:true};
     for (const side of ["Top", "Bottom"]) {
       const all = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion});
       if (all.length && api.coverlayLeft !== false) for (const g of R.regions) {
@@ -294,7 +294,7 @@ globalThis.WaffleFlexDRC = (() => {
       pairs(open, r.minWeb, (a, b) => {
         const gap = G.gap(a.poly, b.poly), [p, q] = a.k < b.k ? [a, b] : [b, a];
         // Pads under one drawn opening share it.
-        if (!(gap > EPS && gap < r.minWeb - EPS) || drawn.some(o => covers(o, p) && covers(o, q))) return;
+        if (!(gap > EPS && gap < least(r.minWeb, EPS) - EPS) || drawn.some(o => covers(o, p) && covers(o, q))) return;
         flag(r, {id:p.id, otherId:q.id, check:"web", also:R.saved([p.region.id]), place:[side, p.place, q.place].join("|"), measured:{actual:gap, required:r.minWeb, limit:"min"}, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
           at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], ...warning, subject:globalThis.WaffleRules.kit.subjectNets(p, q)});
       });

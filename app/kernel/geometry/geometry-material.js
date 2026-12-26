@@ -251,7 +251,7 @@ globalThis.WaffleGeometryMaterial = (() => {
   // is merged by the boolean (as subtract does). Loops are board-shape contours or point rings.
   function profile(contour, cutouts = [], builds) {
     const B = G.WaffleBoardShape, W = G.WaffleGeometry, P = pointsOf(contour), H = cutouts.map(pointsOf), box = H.map(bounds), closed = p => [...p, p[0]];
-    const meets = (a, b) => W.polylineDistance(closed(a), closed(b)) <= TOL, inside = (a, b) => W.inRingAt(a[0][0], a[0][1], b);
+    const meets = (a, b) => W.polylineDistance(closed(a), closed(b), 2 * TOL) <= TOL, inside = (a, b) => W.inRingAt(a[0][0], a[0][1], b);
     const apart = H.every((h, i) => inside(h, P) && !meets(h, P) && H.every((g, j) => j <= i ||
       !overlaps(extend(box[i], TOL), box[j]) || !meets(h, g) && !inside(g, h) && !inside(h, g)));
     const loop = c => Array.isArray(c[0]) ? ring(c) : c;

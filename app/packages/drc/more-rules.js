@@ -54,13 +54,14 @@ globalThis.WaffleMoreRules = (() => {
 
   const isOffGrid = (at, grid) => grid > EPS() && (Math.abs(at[0] - Math.round(at[0] / grid) * grid) > 1e-3 || Math.abs(at[1] - Math.round(at[1] / grid) * grid) > 1e-3);
 
-  function sideEligible(cand, side, rule) {
+  // judged: the board's compiled rules, to hold a point to them as the check does; without, to the limits as written.
+  function sideEligible(cand, side, rule, {least, most} = {least: v => v, most: v => v}) {
     if (!cand.sides.includes(side) || (side === "Top" ? cand.tentTop : cand.tentBottom)) return false;
     if (!rule) return true;
     if (rule[side === "Top" ? "allowTop" : "allowBottom"] === false) return false;
     const size = landSizeOnSide(cand, side), eps = EPS();
-    if (size != null && ((rule.minSize != null && size + eps < rule.minSize) || (rule.maxSize != null && size - eps > rule.maxSize))) return false;
-    if ((rule.minHole != null && cand.drill + eps < rule.minHole) || (rule.maxHole != null && cand.drill - eps > rule.maxHole)) return false;
+    if (size != null && ((rule.minSize != null && size + eps < least(rule.minSize)) || (rule.maxSize != null && size - eps > most(rule.maxSize)))) return false;
+    if ((rule.minHole != null && cand.drill + eps < least(rule.minHole)) || (rule.maxHole != null && cand.drill - eps > most(rule.maxHole))) return false;
     return !isOffGrid(cand.at, rule.grid);
   }
 
@@ -177,12 +178,12 @@ globalThis.WaffleMoreRules = (() => {
       if (a.side !== b.side || a.obj === b.obj) return;
       const r = R.either("solderMaskSliver", a, b);
       if (!r || !(r.min > 0) || ((a.isVia || b.isVia) && r.includeVias === false) || boxGapExceeds(a.box, b.box, r.min)) return;
-      const g = K.pieceGap(a, b, r.min);
+      const least = R.least(r.min), g = K.pieceGap(a, b, least);
       const key = (a.side === 0 ? "T:" : "B:") + pairKey(a.obj, b.obj);
       const title = a.label + " ↔ " + b.label + " (" + (a.side === 0 ? "Top" : "Bottom") + " mask)";
       if (g.d <= eps) {
         if (r.flagBridged === true) record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask bridge", actual: 0, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at, detail: "Solder mask openings overlap (gang relief); minimum web is " + r.min + " mm."});
-      } else if (g.d + eps < r.min) {
+      } else if (g.d + eps < least) {
         record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask sliver", actual: g.d, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at});
       }
     });
@@ -311,7 +312,7 @@ globalThis.WaffleMoreRules = (() => {
       if (!hasBend) return;
       const fKey = pad.obj + ":" + s.track.id;
       if (flagged.has(fKey)) return;
-      const low = r.min != null && exitDist + eps < r.min, high = !low && r.max != null && exitDist - eps > r.max;
+      const low = r.min != null && exitDist + eps < R.least(r.min), high = !low && r.max != null && exitDist - eps > R.most(r.max);
       if (low || high) {
         flagged.add(fKey);
         ctx.flag(r, {...Waffle.about(s.track, pad), title: pad.label + " → corner on " + s.track.label, what: "SMD to corner", actual: exitDist, required: low ? r.min : r.max, limit: low ? "min" : "max", at: straightEnd, otherAt: pad.at});
@@ -440,7 +441,7 @@ globalThis.WaffleMoreRules = (() => {
         }
       }
       const actual = Number.isFinite(routedDist) ? routedDist : bestCenterDist, targetVia = reachedVia || bestVia;
-      if (actual - eps > r.max) {
+      if (actual - eps > R.most(r.max)) {
         ctx.flag(r, {...Waffle.about(pad, targetVia), net: pad.net, title: pad.label + " → plane via", what: "SMD to plane", actual, required: r.max, limit: "max", at: pad.at, otherAt: [targetVia.x, targetVia.y]});
       }
     }
@@ -529,8 +530,8 @@ globalThis.WaffleMoreRules = (() => {
         if (!r[side === "Top" ? "allowTop" : "allowBottom"]) ctx.flag(r, {...loc, detail: "Assembly testpoint side " + side + " is disallowed"});
         for (const [what, actual, min, max] of [["Land diameter", landSizeOnSide(c, side), r.minSize, r.maxSize], ["Drill", c.drill, r.minHole, r.maxHole]]) {
           if (!Number.isFinite(actual)) continue;
-          if (min != null && actual + eps < min) ctx.flag(r, {...loc, what, actual, required: min, limit: "min"});
-          else if (max != null && actual - eps > max) ctx.flag(r, {...loc, what, actual, required: max, limit: "max"});
+          if (min != null && actual + eps < R.least(min)) ctx.flag(r, {...loc, what, actual, required: min, limit: "min"});
+          else if (max != null && actual - eps > R.most(max)) ctx.flag(r, {...loc, what, actual, required: max, limit: "max"});
         }
         if (isOffGrid(c.at, r.grid)) ctx.flag(r, {...loc, what: "Testpoint grid", detail: "Assembly testpoint is off the " + r.grid + " mm probe grid"});
       }
@@ -539,7 +540,7 @@ globalThis.WaffleMoreRules = (() => {
       const list = bySide[side];
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
         const a = list[i], b = list[j], req = Math.max(a.r.clearance || 0, b.r.clearance || 0), d = dist2d(a.c.at, b.c.at);
-        if (req > eps && d + eps < req) {
+        if (req > eps && d + eps < R.least(req)) {
           ctx.flag((a.r.clearance || 0) >= (b.r.clearance || 0) ? a.r : b.r, {
             ...Waffle.about(tpSubject(a.c, side), tpSubject(b.c, side)), title: a.c.label + " ↔ " + b.c.label + " (" + side + " probe spacing)",
             what: "Assembly testpoint spacing", actual: d, required: req, limit: "min", at: a.c.at, otherAt: b.c.at

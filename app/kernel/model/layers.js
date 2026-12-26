@@ -21,10 +21,12 @@ globalThis.WaffleLayers = (() => {
   // above and Mechanical 2 to 32 (Mechanical is Mechanical 1).
   const drawn=[...Object.keys(names).filter(k=>index(k)<0),...Array.from({length:31},(_,i)=>"Mechanical "+(i+2))];
   const keys=copper=>[...copper,...drawn];
-  // Altium's MECHANICAL17 to MECHANICAL32, which its import keeps under that source name (pcb-import.js highMechanical):
-  // Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.
+  // Altium's MECHANICAL17 and up, which its import keeps under that source name (pcb-import.js highMechanical):
+  // Mechanical 17 to 19 are other formats' adhesive, margin and glue layers. Above 32 only an import names one: it is a
+  // layer of the boards whose objects are on it (the callers of key and boardKey ask for that), and no unknown name.
   const highMechanical=Array.from({length:16},(_,i)=>"MECHANICAL"+(i+17));
   const known=new Set([...copperIndices.keys(),...drawn,...highMechanical]);
+  const imported=value=>/^MECHANICAL[1-9]\d{1,4}$/.test(value)&&+value.slice(10)>32&&+value.slice(10)<=32767;
   const flat=s=>s.replace(/[\s_.-]/g,"").toLowerCase(),spelled=new Map();
   for(const k of [...copperIndices.keys(),...drawn])for(const s of [k,name(k)])spelled.set(flat(s),k);
   for(const [k,list] of Object.entries({Top:["F.Cu"],Bottom:["B.Cu"],Silk:["Top silk","Silkscreen","Top silkscreen"],"Bottom silk":["Bottom silkscreen"],
@@ -203,7 +205,7 @@ globalThis.WaffleLayers = (() => {
   function unknownNotes(project){
     const notes=[],tell=(owner,lists)=>{
       const names=new Map();
-      for(const list of lists)for(const row of list||[])if(row&&!isKey(row.layer)){const n=JSON.stringify(row.layer);names.set(n,(names.get(n)||0)+1);}
+      for(const list of lists)for(const row of list||[])if(row&&!isKey(row.layer)&&!imported(row.layer)){const n=JSON.stringify(row.layer);names.set(n,(names.get(n)||0)+1);}
       if(names.size)notes.push(owner+" use layer names that Waffle does not have: "+[...names].map(([n,count])=>n+" ("+count+")").join(", ")+
         ". The objects stay on them, and are in no copper, check or fabrication file.");
     };

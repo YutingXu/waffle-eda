@@ -899,8 +899,9 @@ globalThis.WaffleBoardShapeUI = (() => {
             }
             st.name = name;
             const L = st.result.layers.filter(l => l.count);
-            const guess = L.filter(l => /outline|board|edge|profile|border|contour|pcb|dim/i.test(l.name));
-            st.layers = new Set((guess.length ? guess : L.slice(0, 1)).map(l => l.name));
+            // A layer that is off or frozen is hidden in the drawing: it is imported only when ticked.
+            const shown = L.filter(l => !l.off && !l.frozen), guess = shown.filter(l => /outline|board|edge|profile|border|contour|pcb|dim/i.test(l.name));
+            st.layers = new Set((guess.length ? guess : shown.slice(0, 1)).map(l => l.name));
             say("");
             paint();
           }
@@ -928,7 +929,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               c.checked = st.layers.has(l.name); c.disabled = !l.count;
               c.onchange = () => { if (c.checked) st.layers.add(l.name); else st.layers.delete(l.name); draw(); };
               const td = bel("td"); td.append(c);
-              tr.append(td, bel("td", l.name), bel("td", String(l.count), "bsh-numcell"), bel("td", Object.entries(l.types).map(([k, n]) => n + " " + k.toLowerCase()).join(", ")));
+              tr.append(td, bel("td", l.name + (l.frozen ? " · frozen" : l.off ? " · off" : "")), bel("td", String(l.count), "bsh-numcell"), bel("td", Object.entries(l.types).map(([k, n]) => n + " " + k.toLowerCase()).join(", ")));
               tbody.append(tr);
             }
             wrap.append(table); body.append(wrap);

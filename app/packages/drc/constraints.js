@@ -206,6 +206,8 @@ globalThis.WaffleConstraints = (() => {
     const boardDoc = hasBoard ? doc : null;
     if (!hasBoard && !project?.documents?.some(d => d?.kind === "schematic")) fail("Open a schematic or PCB layout to manage constraints.");
     const Rl = R(), set = clone(Rl.effective(boardDoc, project)), q = Rl.resolver(boardDoc, {project, rules: set});
+    // What a value is held to, as the check has it.
+    const {least, most} = Rl.kit.judgement(boardDoc);
     const S = globalThis.WaffleStackup, I = globalThis.WaffleImpedance;
     let idx = null, lengths = null, groups = null, rowsCache = new Map();
     const metrics = new Map();
@@ -219,6 +221,8 @@ globalThis.WaffleConstraints = (() => {
     M.classesOf = n => classMap.get(n) || [];
     M.pairOf = n => pairOf.get(n) || null;
     M.templates = () => templates(set);
+    // The width limits the check holds a net's tracks to on a layer.
+    const heldWidth = (net, layer) => q.trackWidth({net, layer});
     // ---- delay (ps/mm) per layer and width; vias at the outer-layer Dk.
     const factors = new Map();
     function factor(layer, width) {
@@ -317,7 +321,7 @@ globalThis.WaffleConstraints = (() => {
         groups = Rl.matchedGroups(boardDoc, {rules: set, project, ...(hasBoard ? {} : {nets: netNames()})}).map(g => {
           const members = g.nets.map(n => ({name: n, nets: [n], length: hasBoard ? (len.get(n)?.length || 0) : null, delay: 0, unrouted: !hasBoard, status: hasBoard ? "pass" : "unrouted"}));
           const longest = hasBoard ? Math.max(0, ...members.map(m => m.length)) : null;
-          if (hasBoard) for (const m of members) if (longest - m.length > g.tolerance + EPS) m.status = "short";
+          if (hasBoard) for (const m of members) if (longest - m.length > most(g.tolerance, EPS) + EPS) m.status = "short";
           return {key: "rule:" + g.ruleId, kind: "matched", rule: true, name: g.ruleName, tolerance: g.tolerance, pairTolerance: g.pairTolerance, withinPair: g.withinPair,
             members, pairs: g.pairs, target: longest, longest, fails: hasBoard ? members.filter(m => m.status !== "pass").length : 0};
         });
@@ -453,16 +457,16 @@ globalThis.WaffleConstraints = (() => {
       cells.widthActual = fmtRange(a.wmin, a.wmax);
       // Width: every layer the net uses against its own effective rule there.
       for (const [l, v] of a.layers) {
-        const c = l === layer ? w : q("width", {net, layer: l});
+        const c = heldWidth(net, l);
         if (!c) continue;
         checked = true;
-        if (c.min != null && v.wmin + EPS < c.min || c.max != null && v.wmax - EPS > c.max) fails.add("widthActual");
+        if (c.min != null && v.wmin + EPS < least(c.min, EPS) || c.max != null && v.wmax - EPS > most(c.max, EPS)) fails.add("widthActual");
       }
       cells.lengthMin = len?.min ?? null; cells.lengthMax = len?.max ?? null;
       cells.length = a.length; cells.delay = a.delay; cells.vias = a.vias;
       const dl = Rl.types.delay ? q("delay", {net}) : null; cells.delayMin = dl?.min ?? null; cells.delayMax = dl?.max ?? null;
       if (hasBoard && dl && a.length > EPS) { checked = true; if (dl.min != null && a.delay + EPS < dl.min || dl.max != null && a.delay - EPS > dl.max) fails.add("delay"); }
-      if (hasBoard && len) { checked = true; if (a.length + EPS < len.min || len.max != null && a.length - EPS > len.max) fails.add("length"); }
+      if (hasBoard && len) { checked = true; if (a.length + EPS < least(len.min, EPS) || len.max != null && a.length - EPS > most(len.max, EPS)) fails.add("length"); }
       cells.clearance = clr?.gap ?? null;
       if (hasBoard && w?.impedance && a.width) {
         checked = true;
@@ -496,7 +500,7 @@ globalThis.WaffleConstraints = (() => {
       }
       cells.failing = failing; cells.longest = longest; cells.spread = row.nets.length ? longest - shortest : 0;
       if (failing) fails.add("failing");
-      if (ml && row.nets.length && longest - shortest > ml.tolerance + EPS) { fails.add("spread"); checked = true; }
+      if (ml && row.nets.length && longest - shortest > most(ml.tolerance, EPS) + EPS) { fails.add("spread"); checked = true; }
       return finish(cells, fails, checked);
     }
     // Coupled gap (length-weighted mean of near-parallel segment gaps) and uncoupled length (sampled, as DRC).
@@ -513,7 +517,7 @@ globalThis.WaffleConstraints = (() => {
           for (let k = 0; k < steps; k++) {
             const qq = [s.a[0] + (s.b[0] - s.a[0]) * (k + .5) / steps, s.a[1] + (s.b[1] - s.a[1]) * (k + .5) / steps];
             let g = Infinity; for (const o of mates) g = Math.min(g, proj(qq, o.a, o.b) - o.w / 2 - s.w / 2);
-            if (g <= (gapMax ?? .3) + EPS) { gapSum += Math.max(0, g) * len / steps; gapLen += len / steps; } else un += len / steps;
+            if (g <= most(gapMax ?? .3, EPS) + EPS) { gapSum += Math.max(0, g) * len / steps; gapLen += len / steps; } else un += len / steps;
           }
         }
         uncoupled = Math.max(uncoupled, un);
@@ -532,12 +536,12 @@ globalThis.WaffleConstraints = (() => {
       if (!hasBoard) return finish(cells, fails, false);
       cells.lengthP = pos.length; cells.lengthN = neg.length; cells.skew = Math.abs(pos.length - neg.length); cells.delaySkew = Math.abs(pos.delay - neg.delay);
       cells.vias = pos.vias + neg.vias;
-      if (grp) { checked = true; if (cells.skew > grp.pairTolerance + EPS) fails.add("skew"); }
+      if (grp) { checked = true; if (cells.skew > most(grp.pairTolerance, EPS) + EPS) fails.add("skew"); }
       if (dp) {
         checked = true;
         const wmin = Math.min(pos.wmin ?? Infinity, neg.wmin ?? Infinity), wmax = Math.max(pos.wmax ?? -Infinity, neg.wmax ?? -Infinity);
-        if (Number.isFinite(wmin) && wmin + EPS < dp.widthMin) fails.add("widthMin");
-        if (Number.isFinite(wmax) && dp.widthMax != null && wmax - EPS > dp.widthMax) fails.add("widthMax");
+        if (Number.isFinite(wmin) && wmin + EPS < least(dp.widthMin, EPS)) fails.add("widthMin");
+        if (Number.isFinite(wmax) && dp.widthMax != null && wmax - EPS > most(dp.widthMax, EPS)) fails.add("widthMax");
       }
       const out = finish(cells, fails, checked);
       // Coupling and impedance: per painted row.
@@ -547,8 +551,10 @@ globalThis.WaffleConstraints = (() => {
         const c = coupling(e.get(row.positive)?.tracks || [], e.get(row.negative)?.tracks || [], dp?.gapMax);
         cells.gapActual = c.gap; cells.uncoupled = c.uncoupled;
         if (dp) {
-          if (c.gap != null && c.gap + EPS < dp.gapMin) fails.add("gapActual");
-          if (dp.maxUncoupled != null && c.uncoupled - EPS > dp.maxUncoupled) fails.add("uncoupled");
+          // The gap of a pair rule from Altium is a minimum only where no Clearance rule holds the space (see rules.js pairClearance).
+          const need = dp.impedance || !Rl.altiumRules(boardDoc, project).has(dp.ruleId) ? dp.gapMin : q.pairClearance(row.name, layer);
+          if (c.gap != null && need != null && c.gap + EPS < least(need, EPS)) fails.add("gapActual");
+          if (dp.maxUncoupled != null && c.uncoupled - EPS > most(dp.maxUncoupled, EPS)) fails.add("uncoupled");
         }
         const w = pos.width || neg.width;
         cells.z = w && c.gap != null ? impedance(layer, w, c.gap, dp?.impedanceProfile) : null;
@@ -597,14 +603,14 @@ globalThis.WaffleConstraints = (() => {
           if (!inScope(t)) continue;
           n++; lo = Math.min(lo, t.width); hi = Math.max(hi, t.width);
           const key = t.net + "\u0001" + t.layer;
-          let c = wc.get(key); if (c === undefined) wc.set(key, c = q("width", {net: t.net, layer: t.layer}));
-          if (c && (c.min != null && t.width + EPS < c.min || c.max != null && t.width - EPS > c.max)) bad++;
+          let c = wc.get(key); if (c === undefined) wc.set(key, c = heldWidth(t.net, t.layer));
+          if (c && (c.min != null && t.width + EPS < least(c.min, EPS) || c.max != null && t.width - EPS > most(c.max, EPS))) bad++;
         }
         if (row.scope.kind !== "layer") for (const x of all.vias) {
           if (members && !members.has(x.net)) continue;
           vias++;
           let c = vc.get(x.net); if (c === undefined) vc.set(x.net, c = q("viaStyle", {net: x.net}));
-          if (c && (c.holeMin != null && x.drill + EPS < c.holeMin || c.holeMax != null && x.drill - EPS > c.holeMax || c.diameterMin != null && x.diameter + EPS < c.diameterMin || c.diameterMax != null && x.diameter - EPS > c.diameterMax)) bad++;
+          if (c && (c.holeMin != null && x.drill + EPS < least(c.holeMin, EPS) || c.holeMax != null && x.drill - EPS > most(c.holeMax, EPS) || c.diameterMin != null && x.diameter + EPS < least(c.diameterMin, EPS) || c.diameterMax != null && x.diameter - EPS > most(c.diameterMax, EPS))) bad++;
         }
         cells.tracks = n; cells.narrowest = n ? lo : null; cells.widest = n ? hi : null; cells.viaCount = row.scope.kind === "layer" ? null : vias; cells.violations = bad;
         if (bad) { fails.add("violations"); out.status = "fail"; } else if (out.status === "none" && n) out.status = "pass";

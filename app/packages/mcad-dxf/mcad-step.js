@@ -238,6 +238,7 @@ globalThis.WaffleMCADStep = (() => {
   }
 
   // ---------------------------------------------------------------- board outline from a STEP
+  const STACK = 64; // slabs of one board read each way from the first
   // The board is a slab: an upward-facing horizontal level over a downward one of about the same area
   // (through holes and cutouts leave both faces alike). A slab's section takes only the walls within it, and
   // only loops that go through it (found again near each face): a pin through a hole or a part sunk into the
@@ -263,8 +264,14 @@ globalThis.WaffleMCADStep = (() => {
       return {top, bottom, loops, voids: voids(loops)};
     };
     const slabs = o.z != null ? [lv.find(l => Math.abs(l.z - o.z) < 1e-3) || lv[0]] : lv.filter(twin).slice(0, 3);
-    const {top, bottom, loops, voids: inner} = (slabs.length ? slabs : [lv[0]]).map(cut).reduce((a, b) => b.voids.length > a.voids.length ? b : a);
-    const outer = loops[0], design = {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, precision: 0.001, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
+    const board = (slabs.length ? slabs : [lv[0]]).map(cut).reduce((a, b) => b.voids.length > a.voids.length ? b : a), {loops, voids: inner} = board;
+    let {top, bottom} = board;
+    // Holes of several depths make the board a stack of slabs with one outline, face to face: it has the holes of them all.
+    const box = boxOf(loops[0] || []), alike = l => l && boxOf(l).every((v, k) => Math.abs(v - box[k]) <= 0.01), key = l => boxOf(l).map(v => Math.round(v * 100)).join(), had = new Set(inner.map(key));
+    const add = next => { const more = next && cut(next); if (!more || !alike(more.loops[0])) return null; for (const l of more.voids) if (!had.has(key(l))) { had.add(key(l)); inner.push(l); } return more; };
+    for (let n = 0, more; o.z == null && n < STACK && (more = add(lv.find(l => Math.abs(l.z - bottom) < 1e-3 && twin(l)))); n++) bottom = more.bottom;
+    for (let n = 0, more; o.z == null && n < STACK && (more = add(lv.find(l => l.z > top.z + 1e-3 && Math.abs((twin(l)?.z ?? Infinity) - top.z) < 1e-3))); n++) top = more.top;
+    const outer = loops[0], design = {source: "step", kind: "baseline", full: true, ours: !!res.ours, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, precision: 0.001, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
       header: {system: "STEP", creator: "", transaction: "Board top at z = " + top.z}, board: null};
     if (!outer) throw Error("The board top face has no closed outline.");
     const cutouts = [];

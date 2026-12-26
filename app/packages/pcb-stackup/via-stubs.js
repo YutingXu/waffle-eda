@@ -99,7 +99,7 @@ globalThis.WaffleViaStubs = (() => {
     return {...(subject || via), layer: "Multi", span: span.map(index), at};
   }
 
-  function measureVia(v, P, keys, nets, maxFor, defaultMax) {
+  function measureVia(v, P, keys, nets, maxFor, defaultMax, most) {
     const span = spanOf(v), [a, b] = span, inSpan = keys.filter(k => index(k) >= index(a) && index(k) <= index(b));
     const at = [v.x, v.y], r = Math.max(0, +v.diameter || 0) / 2;
     const used = inSpan.filter(k => (nets.get(v.net) || []).some(c => c.layer === k && c.test(at, r)));
@@ -126,7 +126,7 @@ globalThis.WaffleViaStubs = (() => {
     row.backdrill = row.backdrills[0] || null;
     row.residualTop = top2; row.residualBottom = bottom2;
     row.residual = Math.max(top2, bottom2);
-    const max = row.max ?? defaultMax ?? DEFAULT_MAX;
+    const max = most(row.max ?? defaultMax ?? DEFAULT_MAX, EPS);
     if (row.status !== "severed") {
       if (row.residual > max + EPS) {
         row.status = "over";
@@ -146,8 +146,8 @@ globalThis.WaffleViaStubs = (() => {
   function measureBoard(doc, defs, maxFor, defaultMax, visit) {
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout for the via stub report.");
     const P = physical(doc, defs), keys = P.keys?.length ? P.keys.filter(k => COPPER.test(k)) : layerKeys(doc, defs);
-    const nets = copperIndex(doc, defs);
-    for (const v of doc.items || []) if (v.kind === "via" && v.net) visit(v, measureVia(v, P, keys, nets, maxFor, defaultMax));
+    const nets = copperIndex(doc, defs), most = globalThis.WaffleRules?.kit?.judgement(doc).most ?? (v => v);
+    for (const v of doc.items || []) if (v.kind === "via" && v.net) visit(v, measureVia(v, P, keys, nets, maxFor, defaultMax, most));
     return {P, keys};
   }
 
@@ -168,7 +168,7 @@ globalThis.WaffleViaStubs = (() => {
   const counts = rows => ({vias: rows.length, stubs: rows.filter(r => r.stub > EPS).length, over: rows.filter(r => r.status === "over").length,
     backdrilled: rows.filter(r => r.backdrill).length, unused: rows.filter(r => r.status === "unused").length, severed: rows.filter(r => r.status === "severed").length});
   // DRC hook (rules.js): flag(rule, violation) for vias over the Max Via Stub Length rule.
-  function drc(doc, defs, {first, flag, notes} = {}) {
+  function drc(doc, defs, {first, most = v => v, flag, notes} = {}) {
     const rows = [];
     let stack;
     try { stack = measureBoard(doc, defs, null, Infinity, (via, row) => rows.push([via, row])).P; }
@@ -182,7 +182,7 @@ globalThis.WaffleViaStubs = (() => {
         flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ")", what: "Back-drill", detail: "Back-drill to " + stops + " cuts a layer the via connects to (" + row.used.join(", ") + ")", at: row.at});
         continue;
       }
-      if (row.residual > r.max + EPS) flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ", used " + row.used.join(", ") + ")" + (row.backdrills.length ? " back-drilled from " + row.backdrills.map(b => b.side).join(" & ") : ""),
+      if (row.residual > most(r.max, EPS) + EPS) flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ", used " + row.used.join(", ") + ")" + (row.backdrills.length ? " back-drilled from " + row.backdrills.map(b => b.side).join(" & ") : ""),
         what: "Via stub", actual: row.residual, required: r.max, limit: "max", at: row.at});
     }
   }

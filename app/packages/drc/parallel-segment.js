@@ -86,9 +86,9 @@ globalThis.WaffleParallelSegment = (() => {
         const k = r.id + "\u0001" + [h.a.net, h.b.net].sort().join("\u0001") + "\u0001" + h.relation;
         const e = sums.get(k) || {r, a: h.a, b: h.b, length: 0, gap: Infinity, relation: h.relation, at: h.at};
         e.length += h.length; if (h.gap < e.gap) { e.gap = h.gap; e.at = h.at; } sums.set(k, e);
-      } else if (h.length > r.limit + EPS) report(flag, r, h);
+      } else if (h.length > R.most(r.limit, EPS) + EPS) report(flag, r, h);
     }
-    for (const e of sums.values()) if (e.length > e.r.limit + EPS) report(flag, e.r, e, true);
+    for (const e of sums.values()) if (e.length > R.most(e.r.limit, EPS) + EPS) report(flag, e.r, e, true);
     return hits.candidates || 0;
   }
   function report(flag, r, h, sum) {

@@ -96,6 +96,15 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
   assert.deepEqual(file(over, ".GTS").match(/%ADD\d+[^*]*\*%/g), ["%ADD10R,1X1*%", "%ADD11R,1.1X1.1*%"], "override replaces rules, not pad values");
 }
 
+// ---- M1b: the opening of filled copper is a region, with a stroke along it where it grows ----
+{
+  const area = o => { const {p, pcb} = board("M1b"); pcb.items.push({id: "f", kind: "graphic", layer: "Top", net: "A", fill: true, closed: true, width: 0, points: [[10, 5], [12, 5], [12, 7], [10, 7]], ...o}); return F.build(p, pcb, {date}); };
+  const grown = file(area({maskExpansion: .1}), ".GTS"), exact = file(area({maskExpansion: 0}), ".GTS");
+  assert.match(grown, /G36\*/); assert.match(grown, /%ADD\d+C,0\.2\*%/);
+  assert.match(exact, /G36\*/); assert.doesNotMatch(exact, /%ADD/);
+  assert.doesNotMatch(file(area({}), ".GTS") || "", /G36/);
+}
+
 // ---- M2: Gerber format ------------------------------------------------------
 {
   const {p, pcb} = board("M2");

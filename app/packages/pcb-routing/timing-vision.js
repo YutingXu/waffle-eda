@@ -478,7 +478,7 @@ globalThis.WaffleTiming = (() => {
     const key = o.revision ?? null, proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
     const c = statusCache.get(board);
     if (key != null && c && c.key === key && c.project === proj) return c.map;
-    const map = new Map();
+    const map = new Map(), {least = v => v, most = v => v} = Rl()?.kit?.judgement(board) || {};
     const put = (net, rec) => { const prev = map.get(net); if (!prev || prev.state === "ok" && rec.state !== "ok") map.set(net, rec); };
     const E = L();
     const idx = o.routingIndex ?? E?.routingIndex?.(board, defs, {revision: o.revision, project: proj}) ?? null;
@@ -494,7 +494,8 @@ globalThis.WaffleTiming = (() => {
         if (m.unrouted || m.kind !== "net") continue;
         const value = delay ? m.delay : m.length, target = delay ? g.targetDelay : g.target, tol = delay ? g.delayTolerance : g.tolerance;
         const delta = value - target;
-        let state = delta < -tol - EPS ? "short" : delta > tol + EPS ? "long" : "ok";
+        const over = (delay ? tol : most(tol, EPS)) + EPS;
+        let state = delta < -over ? "short" : delta > over ? "long" : "ok";
         if (m.status === "skew") state = (delay ? m.skewDelay : m.skew) > 0 ? "long" : "short";
         put(m.nets[0], {net: m.nets[0], basis: delay ? "delay" : "length", unit: delay ? "ps" : "mm", value, length: m.length, delay: m.delay,
           min: target - tol, max: target + tol, target, tolerance: tol, state, source: g.name, group: g.key, skew: delay ? m.skewDelay : m.skew});
@@ -509,7 +510,7 @@ globalThis.WaffleTiming = (() => {
       if (lr && (num(lr.min) && lr.min > 0 || num(lr.max))) {
         const value = lengths?.get(net)?.length ?? tOf(net).length, lo = lr.min || 0, hi = num(lr.max) ? lr.max : Infinity;
         put(net, {net, basis: "length", unit: "mm", value, min: lo, max: hi, target: hi < Infinity ? (lo + hi) / 2 : lo, tolerance: hi < Infinity ? (hi - lo) / 2 : 0,
-          state: value < lo - EPS ? "short" : value > hi + EPS ? "long" : "ok", source: lr.ruleName || "Length"});
+          state: value < least(lo, EPS) - EPS ? "short" : value > most(hi, EPS) + EPS ? "long" : "ok", source: lr.ruleName || "Length"});
       }
       const dr = query(board, "delay", {net}, proj);
       if (dr && (num(dr.min) && dr.min > 0 || num(dr.max))) {
