@@ -461,6 +461,7 @@ globalThis.WafflePDNView = (() => {
   // Solves in a worker (WaffleJobHost). The answer is of the board as it is now, whatever is edited meanwhile.
   // done(value, common) stores what it brought, with the fields common to every result, and returns the message.
   async function solve(kind, input, done) {
+    H.putMoveBack();
     save(true);
     const doc = board(), t0 = now(), handle = WaffleJobHost.run(kind, {doc, defs: H.defs(), setup: P().normalize(setup), ...input}, {key: "pdn", revision: H.revision()});
     job = handle;

@@ -3936,6 +3936,9 @@
     toolAt(p,scale,e){const mode=e&&pressMode();if(mode)return mode.at?mode.at(p,scale,e):{grip:true};for(const t of liveTools){const hit=!t.mode&&t.at?.(p,scale,e);if(hit)return hit;}return null;},
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
+    // For what reads the design whole, for an analysis or a file: a move in the hand has changed it and is no revision,
+    // so it is put back, as by settle(). What is being laid is not in the design yet, and goes on.
+    putMoveBack(){if(drag?.before&&releaseDrag())noteEnded("Move cancelled.");},
     focusMoved,watchFocus,afterWait,
     // Whether Escape has something to end before it comes to the selection.
     takesEscape:()=>lazyWaiting.size>0||tool!=="select"||held.live()||liveTools.some(t=>t.live()),
