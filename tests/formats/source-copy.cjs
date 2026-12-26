@@ -737,9 +737,10 @@ if(process.argv.includes("--fixtures")){
     add("Tracks6",R.trackRecord([1,-1],[3,-1],top,.2,{locked:true}));
     add("Texts6",R.concatBytes(["22kO","PLAIN"].map((text,i)=>R.textRecord({text,x:2,y:-3-i,size:1,width:.1},silk,i,null))));
     add("WideStrings6",wide(["22k\u03a9","PLAIN",""]));
-    add("Vias6",R.concatBytes([via(6,-2,.9,1,all(.6,.9,.6)),via(8,-2,.6,2,all(.6,0,.6)),via(10,-2,.6,0,all(.6,0,.6))]));
+    add("Vias6",R.concatBytes([via(6,-2,.9,1,all(.6,.9,.6)),via(8,-2,.6,2,all(.6,0,.6)),via(10,-2,.6,0,all(.6,0,.6)),via(12,-2,.6,2,all(.6,.2,.6))]));
     add("Pads6",R.concatBytes([padAt({number:"1",x:10.16,y:-10.16,w:1,h:2,drill:.7,owner:0,angle:0},offset(.15,.2)),
-      padAt({number:"2",x:14,y:-4,w:1.8,h:1.6,angle:-90},offset(0,.2)),padAt({number:"3",x:14,y:-8,w:4,h:4,drill:.9,angle:0},fullStack)]));
+      padAt({number:"2",x:14,y:-4,w:1.8,h:1.6,angle:-90},offset(0,.2)),padAt({number:"3",x:14,y:-8,w:4,h:4,drill:.9,angle:0},fullStack),
+      padAt({number:"5",x:6,y:-16,w:4,h:4,drill:3,owner:0,angle:0},offset(1.5,0))]));
     add("Fills6",R.fillRecord(6,-6,7,-7,0,top));
     add("Regions6",region(3*2.54e-6,false));add("ShapeBasedRegions6",region(0,true));
     add("ExtendedPrimitiveInformation",Buffer.concat([mask("Region",0,.05),mask("Fill",0,.0508)]));
@@ -753,14 +754,18 @@ if(process.argv.includes("--fixtures")){
   const padsOf=p=>p.library.flatMap(d=>d.footprint?.pads||[]);
   assert.equal(fresh.documents[0].sourceRecordVersion,1);
   assert.deepEqual(of(fresh,"label").map(i=>i.text),["22k\u03a9","PLAIN"]);
-  const [three,mixed,plain]=of(fresh,"via");
+  const [three,mixed,plain,small]=of(fresh,"via");
   assert.deepEqual([three.stackMode,r4(three.diameter),...["Top","Mid","Bottom"].map(k=>r4(three.padStack[k].diameter))],["tmb",.9,.6,.9,.6]);
   assert.deepEqual([mixed.stackMode,r4(mixed.diameter)],[undefined,.6],"no land on a layer: the via's normal one until Waffle supports holes without a land");
   assert.deepEqual([plain.stackMode,r4(plain.diameter)],[undefined,.6],"a simple via has no stack");
+  assert.deepEqual([small.stackMode,r4(small.diameter)],[undefined,.6],"a land smaller than the hole is as none");
   const [surface,full]=of(fresh,"pad");
   assert.deepEqual([r4(surface.x),r4(surface.y)],[13.8,-4],"a surface pad is where its copper is");
   assert.deepEqual([full.stackMode,r4(full.padStack.Top.w),r4(full.padStack.Mid.w),r4(full.padStack.Bottom.w)],["tmb",4,1.5,4]);
-  const [owned]=padsOf(fresh);
+  const [owned,off]=padsOf(fresh);
+  // 0.5 mm of the hole's 3 mm would be outside the land.
+  assert.deepEqual([off.number,off.padStack,off.stackMode,r4(off.w),r4(off.drill)],["5",undefined,undefined,4,3]);
+  assert.ok(fresh.documents[0].notes.some(n=>/^Drilled pads with a hole that is not inside their land .* holes without a land \(1\)\.$/.test(n)));
   assert.deepEqual([r4(owned.x),r4(owned.y)],[0,0]);
   for(const land of Object.values(owned.padStack))assert.deepEqual([r4(Math.hypot(land.x,land.y)),r4(land.w),r4(land.h)],[.25,1,2]);
   const filled=of(fresh,"graphic").filter(i=>i.layer==="Top");
@@ -772,8 +777,19 @@ if(process.argv.includes("--fixtures")){
   assert.deepEqual([r4(of(past,"pad")[0].x),r4(of(past,"pad")[0].y)],[14,-4]);
   assert.equal(of(past,"graphic").filter(i=>i.layer==="Top").length,3,"the region was drawn twice");
 
-  // Both copies are the file itself, and take the edit of any other object and of these.
-  for(const project of [fresh,past]){
+  // The reading for the time when a hole without a land is copper everywhere (pcb-import.js recordVersion): each land as the
+  // file states it. A project stamped with the reading before it still compares its copy with that one.
+  const next=clone(fresh);
+  {
+    const r=WafflePCB.read(name,WaffleIO.streams(bytes),null,{fullRecords:2});
+    next.library=r.library;next.documents=r.documents.map(d=>({...d,id:fresh.documents[0].id,sourceSha256:digest(bytes)}));Waffle.validate(next);
+    assert.equal(next.documents[0].sourceRecordVersion,2);
+    assert.deepEqual(of(next,"via").map(v=>r4(v.padStack?.Mid.diameter??v.diameter)),[.9,0,.6,.2]);
+    const {x,y,padStack:{Mid}}=padsOf(next)[1];assert.equal(r4(Math.hypot(Mid.x-x,Mid.y-y)),1.5);
+    assert.ok(!r.notes.some(n=>/without a land/.test(n)));
+  }
+  // All three copies are the file itself, and take the edit of any other object and of these.
+  for(const project of [fresh,past,next]){
     assertNoop(project,bytes);
     const edit=(kind,n,change,records)=>{
       const p=clone(project),item=of(p,kind)[n];change(item);
@@ -787,11 +803,11 @@ if(process.argv.includes("--fixtures")){
       const again=edit("via",n,moved,["vias6/data#"+n]);
       assert.deepEqual([r4(again.x-item.x),r4(again.y-item.y),again.padStack],[1.27,-1.27,item.padStack]);
     }
-    // The moved via's record still says that its middle layers have no land.
-    {
-      const p=clone(project);moved(of(p,"via")[1]);
-      const row=copy=>{const d=WaffleIO.streams(copy).get("vias6/data"),n=d.length/3,v=new DataView(d.buffer,d.byteOffset+n+5,n-5);return [v.getUint8(74),...[0,1,30,31].map(k=>r4(v.getInt32(75+4*k,true)*2.54e-6))];};
-      assert.deepEqual(row(prepare(p,bytes).bytes),[2,.6,0,0,.6]);
+    // The moved via's record still says that its middle layers have no land, or one smaller than the hole.
+    for(const [index,mid] of [[1,0],[3,.2]]){
+      const p=clone(project);moved(of(p,"via")[index]);
+      const row=copy=>{const d=WaffleIO.streams(copy).get("vias6/data"),n=d.length/4,v=new DataView(d.buffer,d.byteOffset+index*n+5,n-5);return [v.getUint8(74),...[0,1,30,31].map(k=>r4(v.getInt32(75+4*k,true)*2.54e-6))];};
+      assert.deepEqual(row(prepare(p,bytes).bytes),[2,.6,mid,mid,.6]);
     }
     const pad=edit("pad",0,moved,["pads6/data#1"]);
     assert.deepEqual([r4(pad.x-surface.x),r4(pad.y-surface.y)],[1.27,-1.27],"the copper moved by as much as the edit");
@@ -810,7 +826,7 @@ if(process.argv.includes("--fixtures")){
   {
     const p=clone(fresh),d=p.documents[0],side=()=>d.items.find(i=>i.kind==="part"),part=side();
     const lands=(project,item)=>{const {item:frame,footprint}=Waffle.pcbMirror.placed(item,project.library.find(q=>q.id===item.def).footprint);
-      return footprint.pads.flatMap(q=>["Top","Bottom"].map(k=>Waffle.world([q.padStack[k].x,q.padStack[k].y],frame).map(r4)));};
+      return footprint.pads.filter(q=>q.padStack).flatMap(q=>["Top","Bottom"].map(k=>Waffle.world([q.padStack[k].x,q.padStack[k].y],frame).map(r4)));};
     const defs=new Map(p.library.map(q=>[q.id,q]));
     WaffleBoardEdit.applyTransform(d,p,WaffleBoardEdit.transformPlan(d,defs,[part.id],{mirror:true}),defs);
     const copy=prepare(p,bytes),again=imported(name,Buffer.from(copy.bytes)),back=again.documents[0].items.find(i=>i.kind==="part");
@@ -828,14 +844,21 @@ if(process.argv.includes("--fixtures")){
     const bare=(top,mid,low)=>padAt({number:"4",x:16,y:-16,w:2,h:2,drill:.9,angle:0},(d,g,at)=>{fullStack(d,g,at);
       for(let k=0;k<29;k++)for(const o of [0,116])d.setInt32(at+o+4*k,ticks(mid),true);
       [top,top,mid,mid,low,low].forEach((mm,k)=>d.setInt32(g+21+4*k,ticks(mm),true));});
-    const read=pads=>WafflePCB.read(name,new Map([["board6/data",new Uint8Array(props("VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm"))],
-      ["vias6/data",R.concatBytes([via(8,-2,.6,2,all(.6,0,.6)),via(9,-2,.6,2,all(.6,0,.5)),via(10,-2,.6,1,all(.6,.5,.6))])],["pads6/data",R.concatBytes(pads)]]),null);
+    const read=(pads,options)=>WafflePCB.read(name,new Map([["board6/data",new Uint8Array(props("VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm"))],
+      ["vias6/data",R.concatBytes([via(8,-2,.6,2,all(.6,0,.6)),via(9,-2,.6,2,all(.6,0,.5)),via(10,-2,.6,1,all(.6,.5,.6))])],["pads6/data",R.concatBytes(pads)]]),null,options);
     const out=read([bare(2,0,1.5),bare(2,1.2,1.5),bare(0,1.2,1.5)]),said=out.notes.filter(n=>/without a land/.test(n)),[pad,,hole]=out.documents[0].items.filter(i=>i.kind==="pad");
     assert.equal(said.length,2,out.notes.join("\n"));
     assert.match(said.find(n=>/^Vias/.test(n)),/Import the board again when Waffle supports holes without a land \(2\)\.$/);assert.match(said.find(n=>/^Pads/.test(n)),/\(1\)\.$/);
     assert.deepEqual(["Top","Mid","Bottom"].map(k=>r4(pad.padStack[k].w)),[2,2,1.5]);assert.deepEqual([hole.holeOnly,hole.padStack],[true,undefined]);
     const lands=out.documents[0].items.filter(i=>i.kind==="via").map(v=>["Top","Inner 1","Bottom"].map(l=>r4(WaffleViaStack.padOn(v,l).diameter)));
     assert.deepEqual(lands,[[.6,.6,.6],[.6,.6,.5],[.6,.5,.6]]);
+    // One size that is 0 or below on one middle layer is no land there, and one the hole does not fit in is as none.
+    const third=(w,h)=>padAt({number:"6",x:16,y:-16,w:2,h:2,drill:.9,angle:0},(d,g,at)=>{fullStack(d,g,at);d.setInt32(at+4,ticks(w),true);d.setInt32(at+116+4,ticks(h),true);});
+    const odd=[[1.5,0],[0,1.5],[-1,1.5],[1.5,-1],[.6,.6],[1.5,.6]],rows=odd.map(q=>third(...q));
+    const kept=read(rows),stated=read(rows,{fullRecords:2}),size=out=>out.documents[0].items.filter(i=>i.kind==="pad").map(p=>[r4(p.drill),...["Inner 2","Inner 3"].map(k=>[p.padStack[k].w,p.padStack[k].h].map(r4).join("x"))].join(" "));
+    assert.deepEqual(size(kept),odd.map(()=>"0.9 1.5x1.5 2x2"));
+    assert.deepEqual(size(stated),["0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0x0","0.9 1.5x1.5 0.6x0.6","0.9 1.5x1.5 1.5x0.6"]);
+    assert.ok(kept.notes.some(n=>/^Pads without a land .*\(6\)\.$/.test(n)),kept.notes.join("\n"));
   }
   // A board with none of them is stored without the stamp.
   assert.equal(imported(name,board(["Tracks6"])).documents[0].sourceRecordVersion,undefined);

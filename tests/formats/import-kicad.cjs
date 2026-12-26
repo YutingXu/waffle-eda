@@ -1184,6 +1184,25 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   for (const n of ["kicad-width-huge.kicad_pcb", "kicad-width-negative.kicad_pcb", "m01988-demo-eagle.brd", "m01313-demo-eagle.sch", "eagle-smd-zero.brd", "eagle-textsize-huge.brd", "eagle-bad-charref.brd"])
     valid(I.readSet([{name: n, bytes: bin(n)}]));
   valid(I.readSet([{name: "altium-ascii-1e308.SchDoc", bytes: bin("altium-ascii-1e308.SchDoc")}]));
+  // A mask, paste or land value that is no usable number is left out, with a note: the pad stays, in every format.
+  {
+    const kicad = pad => [{name: "a.kicad_pcb", bytes: enc.encode('(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net 0 "") (footprint "R" (layer "F.Cu") (at 5 5) ' +
+      '(property "Reference" "R1" (at 0 0 0) (layer "F.SilkS")) (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill ' + pad + ')) )')}];
+    const altium = row => [{name: "a.PcbDoc", bytes: enc.encode("|RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm\r\n" +
+      "|RECORD=Pad|X=5mm|Y=5mm|LAYER=MULTILAYER|HOLESIZE=0.4mm|XSIZE=1mm|YSIZE=1mm|SHAPE=ROUND" + row)}];
+    const full = v => "|PADMODE=2|XSTACK0=1mm|YSTACK0=1mm|XSTACK1=" + v + "mm|YSTACK1=" + v + "mm|XSTACK31=1mm|YSTACK31=1mm";
+    const tmb = "|PADMODE=1|TOPXSIZE=1mm|TOPYSIZE=1mm|MIDXSIZE=1e999mm|MIDYSIZE=1e999mm|BOTXSIZE=1mm|BOTYSIZE=1mm";
+    const easy = [{name: "demo-easyeda-pcb.json", bytes: enc.encode(new TextDecoder().decode(bin("../demo-easyeda-pcb.json"))
+      .replace(/PAD~[^"#]*/g, m => { const f = m.split("~"); f[17] = f[18] = "1e308"; return f.join("~"); }))}];
+    for (const [files, n] of [[kicad('0.5 (offset 1e308 0)) (layers "*.Cu" "*.Mask")'), 3], [kicad('0.5) (layers "*.Cu" "*.Mask") (padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 1 1)) (layer "B.Cu" (shape circle) (size 1 1) (offset 1e308 0)))'), 1],
+      [altium(full("1e999")), 1], [altium(full("-1e999")), 1], [altium(tmb), 1], [easy, 12]]) {
+      const [r] = I.readSet(files); valid([r]);
+      assert.ok(r.documents[0].notes.includes(n + " mask, paste or land value(s) that are no usable number were left out."), files[0].name + " " + r.documents[0].notes.join(" / "));
+      const pads = [...r.documents[0].items, ...r.library.flatMap(d => d.footprint?.pads || [])].filter(p => p.kind === "pad" || p.w > 0);
+      assert.ok(pads.length);
+      for (const p of pads) for (const land of Object.values(p.padStack || {})) assert.deepEqual([land.w, land.h, land.x ?? 0], [p.w, p.h, 0]);
+    }
+  }
 
   // the outline fallback is linear: 20,000 shuffled edges with a gap.
   {
