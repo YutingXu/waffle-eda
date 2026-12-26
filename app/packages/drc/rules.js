@@ -627,10 +627,16 @@ globalThis.WaffleRules = (() => {
     if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
-  // The rules imported from Altium (their ids). The gaps of its pair rules guide routing: as in Altium Designer the check
+  // The rules imported from Altium (their ids, each with its origin). The gaps of its pair rules guide routing: as in Altium Designer the check
   // does not use them as a minimum where a Clearance rule holds the space between the two nets (pairClearance).
   function altiumRules(board,project){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
-    return new Set(P&&p?P.book(p).list.filter(r=>r.origin?.kind==="import"&&r.origin.tool==="Altium").map(r=>r.id):[]);}
+    return new Map(P&&p?P.book(p).list.filter(r=>r.origin?.kind==="import"&&r.origin.tool==="Altium").map(r=>[r.id,r.origin]):[]);}
+  // What a Width rule holds, as text. An import keeps that of a source rule in origin.limits, so that a later change shows.
+  function widthLimits(r){
+    const mm=v=>v==null?null:Math.round(v*1e6)/1e6,limits=(...values)=>values.map(mm);
+    return JSON.stringify([r.enabled!==false,r.scope?.source,...limits(r.min,r.preferred,r.max),r.impedanceProfile||null,
+      ...Object.keys(r.layers||{}).sort().map(l=>{const v=r.layers[l];return [l,...limits(v.widthMin,v.widthPreferred,v.widthMax)];})]);
+  }
   function store(board,project,set,extras,options){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
     if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
@@ -1163,9 +1169,9 @@ globalThis.WaffleRules = (() => {
 
     let stockIds=null;
     const isStock=r=>(stockIds??=new Set(set.list.filter(stockRule).map(x=>x.id))).has(r.id);
-    // The ids of the rules of this set that came from Altium.
+    // The rules of this set that came from Altium: id -> origin.
     let altiumIds=null;
-    const altium=()=>{if(!altiumIds){const ids=cx?.doc?altiumRules(cx.doc,project):new Set();altiumIds=new Set(set.list.filter(r=>ids.has(r.id)).map(r=>r.id));}return altiumIds;};
+    const altium=()=>{if(!altiumIds){const ids=cx?.doc?altiumRules(cx.doc,project):new Map();altiumIds=new Map(set.list.filter(r=>ids.has(r.id)).map(r=>[r.id,ids.get(r.id)]));}return altiumIds;};
     // Whether a pair rule gives the width of its tracks on a layer: one from Altium does, another only by limits that are not
     // Waffle's defaults, which every pair rule has. An impedance profile must have values for the layer.
     function givesWidth(r,layer){
@@ -1174,12 +1180,15 @@ globalThis.WaffleRules = (() => {
       return (widthMin>0||widthMax!=null)&&(altium().has(r.id)||stock.some(f=>f.key==="widthMin"&&f.def!==widthMin||f.key==="widthMax"&&f.def!==(widthMax??null)));
     }
     // The rules that hold the width of a track: {pair, width}, each null for none. On a board with rules from Altium a pair's
-    // track follows the Differential Pairs Routing rule that gives its width (pair) in place of the Width rule. Elsewhere, and
-    // in doubt, Width holds it, beside the pair check. A fabricator's Width rule holds every track: beside a pair rule, width
-    // is its minimum. Every check, the editors and the router ask here, whatever the check selection, so they agree.
+    // track follows the Differential Pairs Routing rule that gives its width (pair) in place of a Width rule that is as the
+    // source has it, or Waffle's default. Any other Width rule holds it too: one made or changed in Waffle, a fabricator's
+    // (also below the one that gives way), one of an import that did not keep the source's limits. Elsewhere Width holds it,
+    // beside the pair check. Every check, the editors and the router ask here, whatever the check selection, so they agree.
     function trackWidth(t){
       const p=altium().size&&(t.width===undefined||t.width>0)&&!(t.points?.length<2)&&pairOfNet.get(t.net),layer=t.layer||"Top",r=p?pairRule({first},p,layer):null;
-      if(!r||!givesWidth(r,layer))return {pair:null,width:first("width",t)};
+      const width=first("width",t);
+      if(!r||!givesWidth(r,layer))return {pair:null,width};
+      if(width&&!isStock(width)&&altium().get(width.id)?.limits!==widthLimits(width))return {pair:r,width};
       return {pair:r,width:byType.width.find(w=>/^(?:fab|fp)-/.test(presetRuleKey(w)??"")&&w.m1(t))??null};
     }
 
@@ -1490,12 +1499,14 @@ globalThis.WaffleRules = (() => {
       }
       return constraint(R.first(type,a),o.layer,o.padKind,board,R.profiles,st);
     };
-    // The width limits a track is held to ({net, layer, at}): its Width rule's, or its pair rule's as {min, preferred, max}.
+    // The width limits a track is held to ({net, layer, at}) as {min, preferred, max}: those of its Width rule and its pair rule.
     resolve.trackWidth=o=>{
       const a=objectFor(R,o),{pair,width}=R.trackWidth(a),layer=o.layer||"Top";
       if(!pair)return resolve("width",o);
-      const c=constraint(pair,layer,null,board,R.profiles);
-      return {...c,min:Math.max(c.widthMin??0,width?.min??0),preferred:c.widthPreferred??c.widthMin,max:c.widthMax??null};
+      const c=constraint(pair,layer,null,board,R.profiles),w=width&&constraint(width,layer,null,board,R.profiles);
+      const min=Math.max(c.widthMin??0,w?.min??0),max=Math.min(c.widthMax??Infinity,w?.max??Infinity);
+      const preferred=c.widthPreferred??c.widthMin??null;
+      return {...c,...(w&&{ruleName:c.ruleName+" and "+w.ruleName}),min,preferred:preferred&&Math.max(min,Math.min(max,preferred)),max:max<Infinity?max:null};
     };
     // The gap that stands in between the two tracks of a pair where no Clearance rule governs them (pairClearance), or null.
     resolve.pairClearance=(name,layer)=>{
@@ -2837,8 +2848,7 @@ globalThis.WaffleRules = (() => {
     const zText=(p,v)=>{const z=IMP?.solve?.({...p.geom,...v});return z?.ok?" · Z "+(v.s!=null?z.zdiff:z.z).toFixed(1)+" Ω (profile "+p.target+" Ω ±"+p.tolerance+" %)":"";};
     if(active("width"))for(const t of geo.tracks){
       if(netSet&&!netSet.has(t.net))continue;
-      const {pair,width:r}=options.legacyLabels?{pair:null,width:R.first("width",t)}:R.trackWidth(t);if(!r||!Number.isFinite(t.width))continue;
-      if(pair){if(t.width+EPS<r.min)flag(r,{id:t.id,title:t.label,actual:t.width,required:r.min,limit:"min",at:t.at});continue;}
+      const r=options.legacyLabels?R.first("width",t):R.trackWidth(t).width;if(!r||!Number.isFinite(t.width))continue;
       // Rigid-flex: each substack the track runs through has its own profile values.
       const parts=r.impedanceProfile&&globalThis.WaffleRigidFlex?.stacksAlong?.(doc,t.points)||[{stack:null}];
       let profiled=false;
@@ -3758,7 +3768,7 @@ globalThis.WaffleRules = (() => {
   const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
-    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
+    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,

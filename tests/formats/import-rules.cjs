@@ -111,6 +111,13 @@ for(const [i,row] of out.report.entries()){
 }
 const saved=nativeReload(p),savedBoard=saved.documents.find(d=>d.id===pcb.id);
 assert.deepEqual(savedBoard.sourceRules,pcb.sourceRules);
+// Its Width rules tell whether they are as the source has them, also after a save.
+{
+  const widths=q=>WaffleProjectRules.book(q).list.filter(r=>r.type==="width"&&r.origin?.kind==="import"),kept=widths(saved),set=R.stored(savedBoard,saved),rule=set.list.find(r=>r.id===kept[0]?.id);
+  assert.ok(kept.length&&kept.every(r=>r.origin.limits===R.widthLimits(r)));
+  rule.min/=2;R.store(savedBoard,saved,set);
+  assert.deepEqual(widths(saved).map(r=>r.origin.limits===R.widthLimits(r)),kept.map(r=>r.id!==rule.id));
+}
 assert.deepEqual(WaffleAltiumRuleConversion.sourceReport(savedBoard.sourceRules,savedBoard),out.report);
 const src=(kind,name,params,scope="All",second="All",priority=1)=>[
   "RULEKIND="+kind,"NAME="+name,"ENABLED=TRUE","PRIORITY="+priority,"SCOPE1EXPRESSION="+scope,"SCOPE2EXPRESSION="+second,params

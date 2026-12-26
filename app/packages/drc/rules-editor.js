@@ -11,7 +11,7 @@ globalThis.WaffleRulesEditor = (() => {
     constraintLabel,sentence,
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
-  const {replaceWithSource,sourceCheckSelection,withoutDefaults,defaultsNote,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
+  const {replaceWithSource,sourceOrigin,sourceCheckSelection,withoutDefaults,defaultsNote,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
   const legacyCandidate={trackWidth:["width","min"],viaDrill:["viaStyle","holeMin"],clearance:["clearance","gap"]};
   // ---------------------------------------------------------------- editor dialog
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
@@ -855,7 +855,7 @@ globalThis.WaffleRulesEditor = (() => {
       tools.append(button("Replace with supported rules",()=>{
         const originalSet=sources===openedSources&&JSON.stringify(normalize(working))===baseline&&JSON.stringify([...extras])===extrasBase;
         const r=replaceWithSource(working,sources,sourceView());
-        for(const [id,record] of r.origins)extras.set(id,{boards:[doc.id],origin:{kind:"import",tool:"Altium",board:doc.id,record}});
+        for(const rule of r.set.list)if(r.origins.has(rule.id))extras.set(rule.id,sourceOrigin(doc,r.origins.get(rule.id),rule));
         if(sources===openedSources){
           checkSel=readCheckSel(withoutDefaults(sourceCheckSelection(sourceView())??normalizeCheckSel(checkSel),r.defaults));
         }
@@ -889,7 +889,7 @@ globalThis.WaffleRulesEditor = (() => {
                 if(prior.priority>converted.priority||prior.priority===converted.priority&&prior.index>i){position=j+1;break;}
                 position=j+2;
               }
-              extras.set(rule.id,{boards:[doc.id],origin:{kind:"import",tool:"Altium",board:doc.id,record:i+1}});place(rule,position);
+              extras.set(rule.id,sourceOrigin(doc,i+1,rule));place(rule,position);
               status.textContent=rule.name+" added at priority "+rule.priority+".";paintTree();paintSources();
             }));
           }else card.append(el("small","Not converted: "+converted.reason,"rules-note"));

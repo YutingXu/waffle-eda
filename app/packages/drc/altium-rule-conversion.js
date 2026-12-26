@@ -9,7 +9,7 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 //   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types, defaults, fallback?: the rule for what no converted Clearance rule holds}
 //   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off for what only Waffle's default rules of the kind govern; defaultsNote(defaults) -> what the user is told
 //   followRenamedLayers(records, lines, board, rules, layerName) -> the board to read records with after a layer got another name
-//   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), adoptSourcePours(doc, project, defs, commit, options)
+//   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), sourceOrigin(board, record, rule), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
   const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, stockRule, WHILE_DEFAULT} = globalThis.WaffleRules;
 
@@ -552,6 +552,9 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     if(fallback){fallback.priority=(priorities.get("clearance")||0)+1;set.list.push(fallback);}
     return {set,origins,report:reportRows(rows),converted:converted.length,total:rows.length,types:types.size,defaults,...(fallback&&{fallback})};
   }
+  // The board and origin the rule book keeps with a rule converted from a record. A Width rule's tells what the source holds.
+  const sourceOrigin=(board,record,rule)=>({boards:[board.id],origin:{kind:"import",tool:"Altium",board:board.id,record,
+    ...(rule.type==="width"&&{limits:WaffleRules.widthLimits(rule)})}});
   // Accepting the complete original rule set preserves previously unedited source copper.
   // Both Messages and the Rules editor perform this within the same native undo step.
   function adoptSourcePours(doc,project,defs,commit,options){
@@ -562,5 +565,5 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     return {kept:0,repoured:0};
   }
 
-  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions, followRenamedLayers, withoutDefaults, defaultsNote});
+  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, sourceOrigin, adoptSourcePours, sourceCheckSelection, sourceConversions, followRenamedLayers, withoutDefaults, defaultsNote});
 })();

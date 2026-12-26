@@ -539,18 +539,21 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
   close(rows[0].at[1],0);
 }
 
-// Width holds the tracks of a pair as it holds any other. Only on a board with rules from Altium does a pair rule take its
-// place, as in Altium Designer, and only one that gives a width: a rule from Altium, or limits that are not Waffle's defaults,
-// which every pair rule has. It depends on nothing else: every mode and choice of checks judges the same tracks by Width.
+// Width holds the tracks of a pair as it holds any other. Only on a board with rules from Altium does a pair rule take the
+// place of a Width rule that is as the source has it, or Waffle's default, as in Altium Designer, and only one that gives a
+// width: a rule from Altium, or limits that are not Waffle's defaults, which every pair rule has. A Width rule made or changed
+// in Waffle counts beside it. It depends on nothing else: every mode and choice of checks judges the same tracks by Width.
 {
   const items=[P(0,10,.16),N(.4,10,.12),track("s","S",[[0,5],[5,5]],.12)],all=["n0.4Top","p0Top","s"],other=["s"];
   const stock=JSON.parse(JSON.stringify(base.list.find(r=>r.type==="diffPairsRouting"))),origin={kind:"import",tool:"Altium",board:"b",record:1};
-  // from: the rules that came from Altium. pair: changes to Waffle's default pair rule; null for none.
-  const check=(from,pair,options={},b={})=>{
+  // from: the rules that came from Altium. pair: changes to Waffle's default pair rule; null for none. edit: changes to the
+  // Width rule after the import.
+  const check=(from,pair,options={},b={},edit=null)=>{
     const d={...board(items,b),id:"b"},project={name:"P",library:[],documents:[d]},rules=pairRules(c=>{
       Object.assign(c.list.find(r=>r.type==="width"),{id:"w",min:.2});c.list=c.list.filter(r=>r.type!=="diffPairsRouting");
       if(pair)c.list.push({...JSON.parse(JSON.stringify(stock)),priority:1,...pair,id:"dp"});});
-    R.store(d,project,rules,new Map(["w","dp"].map(id=>[id,{boards:["b"],...(from.includes(id)&&{origin})}])));
+    const w=rules.list.find(r=>r.id==="w"),limits=R.widthLimits(w);Object.assign(w,edit);
+    R.store(d,project,rules,new Map(["w","dp"].map(id=>[id,{boards:["b"],...(from.includes(id)&&{origin:{...origin,...(id==="w"&&{limits})}})}])));
     const stored=R.stored(d,project),found=R.drc(d,defs,stored,{project,...options}).violations;
     return {width:found.filter(v=>v.type==="width").map(v=>v.id).sort(),pair:found.filter(v=>v.type==="diffPairsRouting").map(v=>[v.what,v.id]),
       route:R.resolver(d,stored,{project}).trackWidth({net:"USB_P",layer:"Top"})};
@@ -564,13 +567,20 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
     for(const pair of [...gives,...none])assert.deepEqual(check([],pair,options,b).width,all,"no rule from Altium: "+at(pair));
     for(const pair of gives)assert.deepEqual(check(["w"],pair,options,b).width,other,"own width limits: "+at(pair));
     for(const pair of none)assert.deepEqual(check(["w"],pair,options,b).width,all,"no width given: "+at(pair));
-    assert.deepEqual(check(["dp"],{},options,b).width,other,"a pair rule from Altium: "+at({}));
-    assert.deepEqual(check(["dp"],{impedanceProfile:"gone"},options,b).width,all,"its profile is gone: "+at({}));
+    assert.deepEqual(check(["w","dp"],{},options,b).width,other,"a pair rule from Altium: "+at({}));
+    assert.deepEqual(check(["w","dp"],{impedanceProfile:"gone"},options,b).width,all,"its profile is gone: "+at({}));
+    assert.deepEqual(check(["dp"],{},options,b,{...JSON.parse(JSON.stringify(base.list.find(r=>r.type==="width"))),id:"w"}).width,other,"Waffle's default Width rule: "+at({}));
+    assert.deepEqual(check(["dp"],{},options,b).width,all,"a Width rule made in Waffle: "+at({}));
+    for(const edit of [{min:.18},{max:5},{layers:{Top:{widthMin:.2}}},{scope:scope("diffpair","USB")}])
+      assert.deepEqual(check(["w","dp"],{},options,b,edit).width,edit.scope?all.slice(0,2):all,"a Width rule changed after the import: "+at(edit));
+    for(const edit of [{name:"Tracks"},{comment:"Own"},{priority:3}])assert.deepEqual(check(["w","dp"],{},options,b,edit).width,other,"its limits are the source's: "+at(edit));
+    assert.deepEqual(check(["dp"],{},options,b,{min:.05,max:.15}).width,["p0Top"],"its maximum too: "+at({}));
   }
   // The pair check itself is the same on every board, and the router and the editors take the limits the check holds.
   for(const from of [[],["w"],["w","dp"]])assert.deepEqual(check(from,{widthMin:.15}).pair,[["Pair width","n0.4Top"]]);
-  const limits=(from,pair)=>{const {min,preferred,max}=check(from,pair).route;return [min,preferred,max];};
+  const limits=(from,pair,edit)=>{const {min,preferred,max}=check(from,pair,{},{},edit).route;return [min,preferred,max];};
   assert.deepEqual([limits([],{widthMin:.12}),limits(["w"],{}),limits(["w"],{widthMin:.12})],[[.2,null,null],[.2,null,null],[.12,.15,.3]]);
+  assert.deepEqual([limits(["dp"],{widthMin:.12}),limits(["w","dp"],{widthMin:.12},{min:.14,max:.2}),limits(["dp"],{widthMin:.12},{min:.05,max:.13})],[[.2,.2,.3],[.14,.15,.2],[.12,.13,.13]]);
   // No pair rule judges a track of no width.
   assert.deepEqual(run([P(0,10,0),N(.4)],pairRules()).violations.filter(v=>v.actual===0).map(v=>[v.type,v.id,v.actual]),[["width","p0Top",0]]);
 }

@@ -53,7 +53,7 @@ globalThis.WaffleImportRules = (() => {
     }
     // Rules converted from the source records are marked, so the board is no longer pending.
     const origin = new Map();
-    for (const [id, record] of r.origins) origin.set(id, {boards:[doc.id], origin:{kind:"import", tool:"Altium", board:doc.id, record}});
+    for (const rule of r.set.list) if (r.origins.has(rule.id)) origin.set(rule.id, CC.sourceOrigin(doc, r.origins.get(rule.id), rule));
     const {kept,repoured,failed,blocked,why}=CC.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
