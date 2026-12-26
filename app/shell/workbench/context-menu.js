@@ -341,10 +341,8 @@ globalThis.WaffleContextMenu = (() => {
     ctx.host.act("repour-selected");
   }
   function fixable(v) {
-    const F = fixes(), canFix = globalThis.WaffleDRCFixes?.canFix;
-    if (canFix) return !!canFix(v);
-    if (F) return !!(F.fix || F.apply || F.open);
-    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
+    const F = globalThis.WaffleDRCFixes;
+    return F ? !!F.canFix(v) : !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
   }
   async function convertFrame(ctx) {
     const project = ctx.host.project();
@@ -1001,9 +999,9 @@ globalThis.WaffleContextMenu = (() => {
     const current = canvasTarget(host);
     if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI")) await WaffleLazy.need("WaffleDRCFixesUI");
     if (!current()) return;
-    const F = fixes(), fn = F && (F.fix || F.apply || F.open);
-    if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
-    return fn.call(F, host, v);
+    const F = fixes();
+    if (!F) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
+    return F.fix(host, v);
   }
   async function drcExplain(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to explain it."); return;}

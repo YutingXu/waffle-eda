@@ -347,7 +347,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       if (!K) { WaffleLazy.need("WaffleUIKit").then(() => snapPopover(anchor), e => ctx.info(e.message)); return; }
       const old = document.querySelector(".pcb-edit-snap-pop");
       old?.dispatchEvent(new Event("dismiss-snap"));
-      const check = (key, label, meta) => K.checkbox(label, {checked: snapPrefs[key], meta, onChange: on => { changeSnap(key, on); if (key === "grid") ctx.setGridSnap?.(on); }});
+      const check = (key, label, meta) => K.checkbox(label, {checked: snapPrefs[key], meta, onChange: on => changeSnap(key, on)});
       const Keys = globalThis.WaffleKeymap, key = Keys?.hintKey("snap-object", "pcb");
       const hint = key ? WaffleShortcut.render(key, {variant: "inline-keycap"}) : null;
       hint?.setAttribute("aria-hidden", "true");

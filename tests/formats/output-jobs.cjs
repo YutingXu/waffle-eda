@@ -433,7 +433,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(rows.map(({component,operation,counts})=>[component,operation,counts.completed,counts.cancelled,counts.failed]),
       [["manufacturing","build",1,1,1]]);
   } finally {recording.stop();}
-  globalThis.WafflePDF = {build: async (proj, o) => ({name: proj.name + ".pdf", data: new Uint8Array([37, 80, 68, 70, 45]), board: o.board})};
+  const print = async (proj, o) => ({name: proj.name + ".pdf", data: new Uint8Array([37, 80, 68, 70, 45]), board: o.board});
+  globalThis.WafflePrint = {exportPDF: print, preparePDF: print};
   try {
     const set = {name: "Review", folder: "{job}", outputs: [{kind: "pdf"}, {kind: "assembly"}, {kind: "readme"}]};
     const sync = J.run(p, set, {date}).report.outputs[0];
@@ -443,7 +444,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(out.report.ok, true);
     assert.deepEqual(out.files.map(f => f.name), ["Review/PDF/Sensor interface.pdf", "Review/Assembly/Sensor-interface-Assembly-Top.svg", "Review/README.txt", "Review/SHA256SUMS"]);
     assert.ok(text(out.files[3].data).includes(J.sha256(new Uint8Array([37, 80, 68, 70, 45])) + "  PDF/Sensor interface.pdf"));
-  } finally { delete globalThis.WafflePDF; }
+  } finally { delete globalThis.WafflePrint; }
   // Consecutive requests share only the matching panel geometry, even within a variant.
   const panels = project(), board = panels.documents.find(d => d.kind === "pcb");
   const first = WafflePanel.create(panels,{board:board.id,rows:1,cols:1});

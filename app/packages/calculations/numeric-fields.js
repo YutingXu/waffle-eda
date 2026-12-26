@@ -97,7 +97,7 @@ globalThis.WaffleNumericFields = (() => {
     return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisionRecord.locked(project) &&
       !doc.readOnly && !doc.locked && !owner.readOnly &&
       !(owner.locked && (target?.scope !== "item" || Waffle.locks.holds(target.path[0]))) &&
-      host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
+      host?.folderProject?.()?.canEdit?.(doc.id) !== false &&
       !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);
   }
   function localInputs(project, options, prior) {

@@ -710,7 +710,7 @@ globalThis.WaffleSearchIndex = (() => {
     }
     const blocks=Array.isArray(item.richText?.blocks) ? item.richText.blocks : [];
     const runs=blocks.map(block=>Array.isArray(block?.runs) ? block.runs.map(run=>run?.text || run?.expression || run?.tex || "").join("") : "").join("\n").trim();
-    const text=String(globalThis.WaffleNotebook?.searchText?.(item) ?? (runs || item.text || item.source || widget?.fallback?.text || widget?.fallback?.alt || "")).trim();
+    const text=String(runs || item.text || item.source || widget?.fallback?.text || widget?.fallback?.alt || "").trim();
     if (!text) return null;
     const calculation=item.kind==="calculation" ? item : item.calculation;
     const label=String(calculation?.name || item.title || text.split(/[\r\n]/,1)[0]).slice(0,140);
