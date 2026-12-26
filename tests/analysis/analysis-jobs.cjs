@@ -14,6 +14,8 @@ globalThis.WaffleDiagnostics = {performance: null}; // as in the page: the recor
 require("../../app/shell/loader-workers/worker-pool.js"); require("../../app/shell/loader-workers/job-host.js");
 const P = WafflePDN, S = WaffleStackup, T = WaffleTrace, H = WaffleJobHost;
 
+for (const id of ["pdn.rail", "pdn.system", "thermal.currents", "thermal.capacity", "thermal.map"])
+  assert.deepEqual(WaffleJobs.wordsOf(id), {name: "analysis", record: "analysis"}, id);
 // Three rails: 5V and 3V3 share GND; 1V8 returns over AGND, whose source pad has no copper, so that return is a note.
 const rect = (n, x, y, w, h, extra) => ({number: String(n), x, y, w, h, shape: "rect", ...extra});
 const def = (id, pads, parameters) => ({id, name: id, footprint: {pads, shapes: []}, ...(parameters ? {parameters} : {})});

@@ -316,8 +316,7 @@ globalThis.WaffleDRCView = (() => {
         if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
       }
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
-      const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
-      const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
+      const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
         {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);

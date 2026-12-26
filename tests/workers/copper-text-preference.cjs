@@ -1,7 +1,7 @@
 "use strict";
 // Copper is poured round the ink of text on it, and the Single "\" negation preference changes the ink of \RESET with
 // no edit. Every worker that asks whether copper is current letters the text as the editor does: the design rule
-// check, the output worker, the translator worker, and the folder worker that certifies copper on a first save.
+// check, a release's worker, the translator worker, and the folder worker that certifies copper on a first save.
 // Each is the real worker file behind its real client. All but the last run on while the preference changes.
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
@@ -20,15 +20,17 @@ function port(thread) {
 }
 const script = file => port(new Worker(entry, {workerData: {folder: path.dirname(file), source: 'importScripts("' + path.basename(file) + '");'}}));
 G.Worker = function (url) { return script(fileURLToPath(url)); };
-G.WaffleLazy = {release() {}};
+G.WaffleLazy = {release() {}, async need() {}}; // (all is loaded)
 // (a script finds its worker beside itself)
 const from = file => { G.document = {currentScript: {src: pathToFileURL(appFile(file)).href}}; require(appFile(file)); delete G.document; };
 
 require(path.join(app, "translator-worker-modules.js"));
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], ...WaffleTranslatorWorkerModules.ipc2581 || []]) require(path.join(app, file));
-for (const file of ["query-exchange", "parts", "undo-store", "finding-table", "live-pour-client", "zip", "variants", "bom", "fab-outputs", "ipc2581", "panel", "output-jobs", "release-worker-modules",
+for (const file of ["query-exchange", "parts", "undo-store", "finding-table", "live-pour-client", "zip", "variants", "bom", "fab-outputs", "ipc2581", "panel", "output-jobs",
   "translator-table", "translator-registry", "base64", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "link-record", "format-2-model", "folder-project"]) require(appFile(file + ".js"));
 from("release.js"); from("import-worker-client.js");
+G.WaffleDiagnostics = {performance: null};
+for (const file of ["worker-source.js", ...WaffleTranslatorWorkerModules.release, "shell/loader-workers/job-host.js"]) require(path.join(app, file));
 require(path.join(app, "drc-worker-source.js"));
 G.WaffleWorkerPool = {
   script: name => script(name.startsWith("file:") ? fileURLToPath(name) : path.join(app, name)),
@@ -88,31 +90,28 @@ for (const operation of ["batch", "online"]) test("the design rule worker, " + o
 });
 
 const refilled = notes => notes.filter(n => /filled again/.test(n)).length;
-test("the output worker of a release, and its kept outputs", async () => {
-  const b = design(), cache = WaffleRelease.createCache(), pool = WaffleRelease.workerPool(), files = [];
-  const set = {name: "Release", board: b.doc.id, folder: "Out", outputs: [{kind: "ipc2581", enabled: true, options: {}}]};
+test("the worker of a release", async () => {
+  const b = design(), set = {name: "Release", board: b.doc.id, folder: "Out", outputs: [{id: "x", kind: "ipc2581", enabled: true, options: {}}]};
+  const options = {date, revision: "A", force: true, git: {available: false}};
   const make = async () => {
-    const r = await WaffleRelease.generate(b.project, set, {date, worker: pool, cache, revision: "A"});
-    assert.equal(r.stats.workerError ?? null, null);
-    const f = r.files.find(f => /ipc|xml/i.test(f.name));
-    return {r, notes: r.report.outputs[0].warnings, text: typeof f.data === "string" ? f.data : new TextDecoder().decode(f.data)};
+    const host = WaffleJobHost.open({init: () => WaffleReleaseJobs.design(b.project, {files: WaffleTranslatorWorkerModules.release, settings: WaffleTranslatorClient.userSettings()})});
+    try {
+      const {value} = await host.run("release.package", {ref: set, options, given: [], drawn: []}).done, file = value.files.find(f => /ipc.*xml|\.xml/i.test(f.name));
+      return {notes: value.packages[0].report.outputs[0].warnings, text: typeof file.data === "string" ? file.data : new TextDecoder().decode(file.data)};
+    } finally { host.close(); }
   };
   U.reset(); U.mark(b.project);
   prefer(true); b.fill();
   const plain = await make();
-  assert.equal(plain.r.stats.worker, 1); assert.equal(refilled(plain.notes), 0);
-  assert.equal((await make()).r.stats.cached, 1);
+  assert.equal(refilled(plain.notes), 0);
   prefer(false);
-  const older = await make();
-  assert.equal(older.r.stats.cached, 0, "the outputs kept were lettered the other way");
-  assert.equal(older.r.stats.worker, 1); assert.equal(refilled(older.notes), 1, "the pour is out of date here too");
+  assert.equal(refilled((await make()).notes), 1, "the pour is out of date here too");
   b.fill();
   const now = await make();
-  assert.equal(now.r.stats.worker, 1); assert.equal(refilled(now.notes), 0);
+  assert.equal(refilled(now.notes), 0);
   const page = await WaffleOutputJobs.session(b.project, {...set, outputs: []}, {date: date.toISOString(), revision: "A"}).generate(set.outputs[0]);
   assert.equal(now.text, page.files[0].data, "the file the editor makes");
   assert.notEqual(now.text, plain.text);
-  pool.close();
 });
 
 test("the translator worker", async () => {

@@ -5,8 +5,7 @@
 // provenance tracking.
 //
 // Pure geometry/data paths are DOM-free so this module runs in Node, JSC,
-// Release Worker, Translator Worker, and the browser. The interactive
-// overrides/preview dialog loads WaffleUIKit lazily on demand.
+// the import worker, and the browser. The interactive overrides/preview dialog loads WaffleUIKit lazily on demand.
 globalThis.WafflePickAndPlace = (() => {
   const EPS = 1e-9;
   const RAD = Math.PI / 180;

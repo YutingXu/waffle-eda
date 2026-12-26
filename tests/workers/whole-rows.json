@@ -141,6 +141,14 @@
    "count": 12,
    "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
   },
+  "packages/fab-outputs/fab-presets.js": {
+   "count": 8,
+   "why": "Preset data, its limits and hashes, the board's stackup record and the rule book, not rows."
+  },
+  "packages/fab-outputs/fab-profiles.js": {
+   "count": 4,
+   "why": "Profile records and the rule book, not rows."
+  },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 2,
    "why": "Rotation rules, and the parts an export places, which the page makes. The worker places none."
@@ -279,7 +287,7 @@
   },
   "packages/schematic-authoring/sch-appearance.js": {
    "count": 6,
-   "why": "A sheet's fields, text styles and items as drawn, on the page. The board's workers read only its negation marks, for the text on copper."
+   "why": "A size's text, a parameter table, the paints of schematic objects, and displayItem()'s view of one; sheets stay plain. For a board, the workers ask only how a text's backslashes read (negation, singleNegation)."
   },
   "packages/schematic-authoring/sch-objects.js": {
    "count": 7,

@@ -11,7 +11,7 @@
     try {
       const r = await globalThis.atriumWorkerProbe(globalThis.__workerProbeOptions || {});
       for (const [name, w] of Object.entries(r.workers)) P.log(w.ok, "worker starts: " + name, w.supply + " · " + w.state + " · " + w.ms + " ms" + (w.detail ? " · " + w.detail : ""));
-      for (const [job, x] of Object.entries(r.releases)) P.log(!x.error && x.outputs.every(o => o.status !== "error") && (x.page ? x.stats.worker === 0 : x.stats.worker > 0), "release: " + job, x.error || JSON.stringify({stats: x.stats, ms: x.ms, outputs: x.outputs.length, messages: x.messages}));
+      for (const [job, x] of Object.entries(r.releases)) P.log(!x.error && x.outputs.every(o => o.status !== "error") && (x.workers === 0) === x.page, "release: " + job, x.error || JSON.stringify({workers: x.workers, ms: x.ms, outputs: x.outputs.length, messages: x.messages}));
       const text = JSON.stringify(r);
       for (let i = 0, n = 0; i < text.length; i += 3000, n++) await post("note", {text: "WORKERS " + n + " " + text.slice(i, i + 3000)});
       await post("note", {text: "WORKERS end"});

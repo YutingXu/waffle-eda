@@ -105,6 +105,14 @@ globalThis.parsePDF = parse;
 
 // ---- a document: paths, text, alpha, dashes, clip, link, outline, image ----
 const path = d => ({k: "p", d, c: [1, 0, 0, 1], a: 1, clip: null});
+// One long page alone gives the browser turns while it is compressed, and the bytes are those of bytes().
+{
+  const long = Array.from({length: 5000}, (_, i) => path([0, i % 500, i % 311, 1, i % 97, i % 13]));
+  const doc = () => { const d = P.document({title: "Long"}); d.page(500, 500, long); return d; };
+  const work = doc().writing(); let turns = 0, last;
+  while (!(last = work.next()).done) turns++;
+  assert.deepEqual(last.value, doc().bytes()); assert(turns > 4, "turns within one page: " + turns);
+}
 const clip = {d: [0, 10, 10, 1, 100, 10, 1, 100, 100, 3], eo: false, parent: null};
 const list = [
   {...path([0, 10, 10, 1, 50, 10, 1, 50, 50, 3]), fill: 1},
