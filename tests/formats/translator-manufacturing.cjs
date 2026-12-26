@@ -436,6 +436,12 @@ const baselineFile = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/base
 const asSlot = baselineFile.replaceAll('geometryType="KEEPOUT_AREA_COMPONENT"', 'geometryType="HOLE_NON_PLATED"');
 const slots = T.import([file("slotted.idx", asSlot)], {translator:"idx"});
 assert.ok(row(slots, "Drilled hole").references.some(r => r.status === "approximated" && r.source.object && /inscribed diameter/.test(r.reason)));
+// Mechanical tools write other encodings: the declared one, or UTF-16 with its byte order mark; IDF names none.
+const accented = baselineFile.replace(/>R1</g, ">R\xe41<"), latin = s => Uint8Array.from(s, c => c.charCodeAt(0));
+const utf16 = new Uint8Array([0xff, 0xfe, ...new Uint8Array(Uint16Array.from(accented.replace('"UTF-8"', '"UTF-16"'), c => c.charCodeAt(0)).buffer)]);
+for (const bytes of [latin(accented.replace('"UTF-8"', '"ISO-8859-1"')), utf16])
+  assert.ok(T.import([file("other.idx", bytes)], {translator:"idx"}).provenance.mechanical.design.parts.some(p => p.ref === "R\xe41"));
+assert.ok(T.import([file("latin.emn", latin(emn.text.replace(/"R1"/, '"R\xe41"')))], {translator:"idf"}).provenance.mechanical.design.parts.some(p => p.ref === "R\xe41"));
 const base = T.export("idx", mc, {date, captureBaseline:true});
 assert.ok(base.details.baseline.seq === 1 && Object.keys(base.details.baseline.objects).length > 1);
 const placed = structuredClone(mc), boardForChanges = placed.documents.find(d => d.kind === "pcb");
