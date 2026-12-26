@@ -211,9 +211,10 @@ globalThis.WaffleAssembly = (() => {
     const {ref, net, side, at} = pads[0], bare = contact.land === true || contact.terminal === undefined;
     return {found: "yes", pads, end: Object.assign(end, {...(ref !== undefined && {ref}), net, side, at, fitted: bare || pads[0].fitted}), covered: bare && pads.every(p => p.covered)};
   }
+  // designs: the decoded revisions, for another owner that resolves the same children (WaffleRevisions.bom).
   function select(product, children, options) {
     const {selected, missing} = open(product, children, options);
-    return {selected: [...selected.values()], missing};
+    return {selected: [...selected.values()], missing, designs: designsOf(children)};
   }
 
   // ------------------------------------------------------------------ the report

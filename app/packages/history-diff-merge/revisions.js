@@ -7,10 +7,11 @@ globalThis.WaffleRevisions = (() => {
   const {working, list, statusLabel, nextLetter, storeStats, unavailable,
     labelOf, compare, freeze, newFrom, setStatus, isDraft, isWorkingRef} = store;
   const fail = m => { throw Error(m); };
-  // Bill of materials for a variant (and optionally a frozen revision): grouped lines.
-  function bom(p, {variant, revision, children, release} = {}) {
+  // Bill of materials for a variant (and optionally a frozen revision): grouped lines. children, release and designs
+  // are WaffleProjectSelection.resolve's.
+  function bom(p, {variant, revision, children, release, designs} = {}) {
     const B = G.WaffleBOM || fail("The bill of materials needs bom.js.");
-    const selected = G.WaffleProjectSelection.resolve({project: p, revision, variant}, {children, release});
+    const selected = G.WaffleProjectSelection.resolve({project: p, revision, variant}, {children, release, designs});
     const {clean} = G.Waffle.partParameters, natural = B.naturalCompare;
     // Order placements once, so equal designators and their occurrences don't depend on traversal.
     if (children) selected.sort(({path: a}, {path: b}) => {
