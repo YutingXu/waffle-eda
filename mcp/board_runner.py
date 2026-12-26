@@ -291,7 +291,7 @@ MODULES = ModuleTable({
     "sha256": _app("shared/encoding-crypto/sha256"),
     "source-file": _app("kernel/format2/source-file", "sha256"),
     "altium-ids": _app("shared/parsers/altium-ids"),  # stable ids of imported Altium objects
-    "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
+    "sch-import": _app("packages/import-export-altium/sch-import", "model", "spatial", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "pdf-fonts"),
     "altium-stackup": _app("packages/import-export-altium/altium-stackup", "altium-records", "flex-transfer"),
     "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-stackup", "altium-ids"),

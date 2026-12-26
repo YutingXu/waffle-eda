@@ -310,6 +310,13 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function sourceItemProjection(original,saved) {
     if(original.kind==="pad")return sourcePadProjection(original,saved);
+    // Net names spelled as the rest of the project spells them (import-link.js joinSpellings).
+    const spelling=saved?.schSource?.spelling;
+    if(spelling&&typeof spelling==="object"){
+      const shown=(name,now)=>name!==now&&Object.hasOwn(spelling,name)?spelling[name]:name;
+      original={...original,...(typeof original.text==="string"?{text:shown(original.text,saved.text)}:{}),
+        ...(Array.isArray(original.entries)?{entries:original.entries.map((e,n)=>({...e,name:shown(e.name,saved.entries?.[n]?.name)}))}:{})};
+    }
     if(original.kind==="part"){
       let out=original;
       if(out.layer==="Top"&&!Object.hasOwn(saved,"layer"))out=without(out,new Set(["layer"]));
@@ -466,6 +473,7 @@ globalThis.WaffleSourceCopy = (() => {
       smartUnions:doc.sourceMeanderVersion===1,
       rigidFlex:doc.sourceFlexVersion===1,
       highLayers:doc.sourceLayerVersion===1,
+      legacySheet:doc.sourceSheetVersion!==1,
       bodyGeometry:!!doc.bodyModelVersion,
       hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")
     };

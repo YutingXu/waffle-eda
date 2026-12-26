@@ -253,13 +253,15 @@ globalThis.WaffleAltiumRecords = (() => {
       p = end;
       return value;
     }
-    string(); // Optional description precedes all pin geometry.
+    const description = string(); // It precedes all pin geometry, after the four pin symbols.
     if (p + 13 > bytes.length) fail();
     const r = {
       RECORD: "2", OWNERPARTID: d.getInt16(5, true), OWNERPARTDISPLAYMODE: bytes[7],
       ELECTRICAL: bytes[p + 1], PINCONGLOMERATE: bytes[p + 2], PINLENGTH: d.getInt16(p + 3, true),
       "LOCATION.X": d.getInt16(p + 5, true), "LOCATION.Y": d.getInt16(p + 7, true), COLOR: d.getUint32(p + 9, true)
     };
+    ["SYMBOL_INNEREDGE", "SYMBOL_OUTEREDGE", "SYMBOL_INNER", "SYMBOL_OUTER"].forEach((key, k) => { if (bytes[8 + k]) r[key] = bytes[8 + k]; });
+    if (description) r.DESCRIPTION = description;
     p += 13;
     r.NAME = string();
     r.DESIGNATOR = string();

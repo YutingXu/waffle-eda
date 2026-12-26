@@ -2624,6 +2624,7 @@ globalThis.Waffle = (() => {
       if(d.sourceUnionVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceUnionVersion);}
       if(d.sourceFlexVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceFlexVersion);}
       if(d.sourceLayerVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLayerVersion);}
+      if(d.sourceSheetVersion!=null){if(d.kind!=="schematic")invalid();sourceVersion(d.sourceSheetVersion);}
       if(d.sourceMeanderVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceMeanderVersion);}
       if(d.lengthTuning!=null){
         if(d.kind!=="pcb"||!obj(d.lengthTuning))invalid();
