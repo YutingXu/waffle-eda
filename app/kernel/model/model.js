@@ -2510,7 +2510,10 @@ globalThis.Waffle = (() => {
       if(v.fabTestpoint!=null&&!TP_SIDES.has(v.fabTestpoint))invalid();
       if(v.assyTestpoint!=null&&!TP_SIDES.has(v.assyTestpoint))invalid();
       if(v.sourceDrillTool!=null&&!drillIndex(v.sourceDrillTool))invalid();
+      if([v.maskExpansion,v.pasteExpansion].some(endless))invalid();
+      if(obj(v.padStack))for(const land of Object.values(v.padStack))if(land&&[land.diameter,land.w,land.h,land.x,land.y].some(endless))invalid();
     }
+    const endless=v=>typeof v==="number"&&!Number.isFinite(v);
     function cornerRatio(v){
       if(v!=null&&(!xy(v)||v<0||v>.5))invalid();
     }

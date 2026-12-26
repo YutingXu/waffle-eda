@@ -233,6 +233,39 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
   const masks = p => [p.maskExpansion, p.pasteExpansion];
   assert.deepEqual(masks(read(pad)), [0, .1]);
   assert.deepEqual(masks(read(pad + "|CSEV=2|CSE=0.2mm|CPEV=1|CPE=0.3mm")), [.2, .1], "only a manual one is taken");
+  // Altium covers a pad or via with an opening smaller by a metre: Waffle says that both sides are covered.
+  for (const row of [pad.replace("0mil", "-39370.0787mil"), pad + "|CSEV=2|CSE=-39370.0787mil"]) {
+    const p = read(row); assert.deepEqual([p.tent, p.maskExpansion], [{top: true, bottom: true}, undefined]);
+    assert.deepEqual([...WaffleMaskOpenings.maskSeeds(p, null, ["Top", "Bottom"], null)], []);
+  }
+  // Lengths that no board can hold are left out, with a note.
+  const lines = row => WafflePCB.read("Keys.PcbDoc", null, ["|RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row].join("\r\n"));
+  for (const huge of ["1e999mil", "-1e999mm", "1e9mm", "500mm"]) {
+    const out = lines(pad.replace("0mil", huge).replace("0.1mm", huge)); assert.deepEqual(masks(out.documents[0].items[0]), [undefined, undefined], huge);
+    assert.ok(out.notes.some(n => /^Unusable manual mask and paste expansions left to the rules \(2\)/.test(n)), out.notes.join("\n"));
+  }
+  for (const huge of ["1e999mil", "1e9mm"]) {
+    const v = lines(via + "|PADMODE=2|TOPLAYERSIZE=" + huge + "|BOTTOMLAYERSIZE=0.5mm" + mid(.5)), p = lines(pad + "|HOLESIZE=0.3mm|COMPONENT=0|PADXOFFSET0=" + huge);
+    assert.deepEqual([v.documents[0].items[0].diameter, v.documents[0].items[0].padStack.Top.diameter], [.9, .9], "the via's own diameter");
+    for (const out of [v, p]) assert.ok(out.notes.some(n => /^Lengths no board can hold left out/.test(n)), out.notes.join("\n"));
+  }
+  // Neither passes the project's own check.
+  for (const change of [o => { o.maskExpansion = Infinity; }, o => { o.pasteExpansion = NaN; }, o => { o.stackMode = "tmb"; o.padStack = {Top: {diameter: Infinity}}; }]) {
+    const p = Waffle.project("Lengths"), out = lines(via), item = out.documents[0].items[0]; p.documents = out.documents; p.library = out.library; Waffle.validate(p);
+    change(item); assert.throws(() => Waffle.validate(p));
+  }
+}
+
+// A via that ends on an internal plane has the diameters of the layers it reaches.
+{
+  const chain = [[1, 2, "TOP"], [2, 39, "MID1"], [39, 32, "PWR"], [32, 0, "BOT"]].map(([id, next, name]) => `|LAYER${id}NAME=${name}|LAYER${id}NEXT=${next}`).join("");
+  const read = (from, to, mode) => WafflePCB.read("Planes.PcbDoc", null, ["|RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm" + chain,
+    `|RECORD=Via|X=5mm|Y=5mm|DIAMETER=0.8mm|HOLESIZE=0.3mm|STARTLAYER=${from}|ENDLAYER=${to}|PADMODE=${mode}|TOPLAYERSIZE=0.8mm|MIDLAYER1SIZE=0.5mm|BOTTOMLAYERSIZE=0.4mm`].join("\r\n")).documents[0].items.find(i => i.kind === "via");
+  const lands = v => ["Top", "Inner 1", "Inner 2", "Bottom"].map(l => WaffleViaStack.padOn(v, l).diameter);
+  const v = read("TOP", "PLANE1", 2); assert.deepEqual([v.fromLayer, v.toLayer], ["Top", "Inner 2"]);
+  assert.deepEqual(lands(v), [.8, .5, .8, 0], "the plane's end has the via's own diameter, not Bottom's");
+  assert.deepEqual(lands(read("PLANE1", "BOTTOM", 2)), [0, 0, .4, .4]);
+  assert.deepEqual(lands(read("TOP", "BOTTOM", 1)), [.8, .5, .5, .4]);
 }
 
 console.log("Altium slot axes survive native import, saving, endpoint clearance, flip, and NC, Gerber and ODB++ export.");
