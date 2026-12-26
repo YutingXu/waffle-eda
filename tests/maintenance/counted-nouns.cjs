@@ -3,7 +3,9 @@
 //   n + " pins", `${n} pins`, n + (a ? " pins" : " pads") and a message "{count} pins", with n a count by its name,
 //   its .length or .size, a member named like a result (r.placed, s.records), or a number assigned to it in the file
 //   (= 0, = x || 0).
-// Not counted: a statement (or the if around it) that compares the same n with 1 or says it is over a limit,
+// Counted too: a pattern that reads such a text back and knows the plural only (/\d+ pins/, not /\d+ pins?/).
+// Not counted: a statement (or the if around it) that compares the same n with 1 or says it is over a limit
+// (unless the text is in the other branch of a ? :),
 // a message with a _one or .one partner, a constant (MAX_SETS, 12), a name with no such sign of a number, and
 // NEVER_ONE below.
 // Way out: WaffleI18n.plural(n, "pin"), guarded with English beside it where MCP or a worker runs the script without
@@ -69,6 +71,19 @@ function joins(src) {
     if (!I(b) || /^(?:name|letter)$/.test(v) || tok.slice(a, b + 1).some(t => LIMIT.test(t.v))) return null;
     return COUNT.test(v) || b > a && RESULT.test(v) || numbers.has(v) || noun.split(/[ (]/).some(w => w.replace(/s$/, "") === v.replace(/s$/, "")) ? [a, b] : null;
   };
+  // Whether the comparison at that offset in the text of the tokens from a on is the test of a ? : whose : is before k.
+  const otherwise = (a, offset, k) => {
+    let q = a;
+    for (let at = 1; at < offset; q++) at += text(q, q).length + 1;
+    while (q < k && !(tok[q].t === "p" && /^[?:,;)\]}]$/.test(tok[q].v))) q = Math.max(q, match[q]) + 1;
+    if (!P(q, "?")) return false;
+    for (let open = 1; ++q < k;) {
+      if (P(q, "?")) open++;
+      else if (P(q, ":") && !--open) return true;
+      q = Math.max(q, match[q]);
+    }
+    return false;
+  };
   // Whether the statement up to token k, or one around it in the same function, compares the count with 1
   // or says it is over a limit: (r.pins || 0) also as r.pins, and (a - b) as a - b.
   const singular = (k, [a, b]) => {
@@ -76,8 +91,11 @@ function joins(src) {
     for (let j = k - 1, end = j; j >= 0; end = --j) {
       for (; j >= 0 && !bodies.has(j) && (I(j + 1, "else") || !P(j, ";") && !(P(j, "}") && I(j + 1))); j--) if (match[j] >= 0 && match[j] < j) j = match[j];
       const said = " " + text(j + 1, end) + " ";
-      for (let i = said.indexOf(n); i >= 0; i = said.indexOf(n, i + 1))
-        if (/^(?:[!=]==? 1|<= 1|< 2|> (?:[1-9]\d*|[A-Z][A-Z\d_]+|L|\w*[lL]imits?)|>= (?:[2-9]|\d\d+)) /.test(said.slice(i + n.length))) return true;
+      for (let i = said.indexOf(n); i >= 0; i = said.indexOf(n, i + 1)) {
+        const rest = said.slice(i + n.length);
+        if (/^(?:[!=]==? 1|<= 1|< 2) /.test(rest)) return true;
+        if (/^(?:> (?:[1-9]\d*|[A-Z][A-Z\d_]+|L|\w*[lL]imits?)|>= (?:[2-9]|\d\d+)) /.test(rest) && !otherwise(j + 1, i + n.length, k)) return true;
+      }
       if (j >= 0 && !bodies.has(j)) j = up[j];
       if (bodies.has(j)) return false;
     }
@@ -85,6 +103,10 @@ function joins(src) {
   };
   tok.forEach((t, k) => {
     let j = k - 1, said = t.v;
+    if (t.t === "re") for (const m of t.v.matchAll(/\\d\+\)?(?=( [^?|()\\]+)(.?))/g)) {
+      const noun = phrase(m[1]);
+      if (noun && !(noun in NEVER_ONE) && !(m[2] === "?" && m[1].endsWith(noun))) out.push({line: t.line, text: m[0] + " " + noun});
+    }
     if (t.t === "tmpl" && src[t.i] === "}") said = /^[^`$]*/.exec(src.slice(t.i + 1))[0];
     else if (t.t === "str") {
       for (const m of t.v.matchAll(/\{(\w+)\}(?= )/g)) {
@@ -117,6 +139,9 @@ assert.deepEqual(of('say(v.length + " net" + (v.length === 1 ? "" : "s") + ", " 
 assert.deepEqual(of('say((r.pins || 0) + (r.pins === 1 ? " pin" : " pins")); say((a.length - b) + (a.length - b === 1 ? " more" : " more pins")); say((a.nets || 0) + " nets"); if (n > MAX) fail(n + " pins"); if (n > LIMITS.pins) fail(n + " pins"); if (n > min) say(n + " pins");'), ["(a.nets||0) nets", "n pins"]);
 assert.deepEqual(of('say(name + " pins"); say(MAX_SETS + " sets"); say(C.LIMITS.authors + " editors"); say(part.ref + " pins"); say(12 + " pins"); say(n + " of the pins"); say(n + " ms"); say(plural(n, "pin")); say((k + 1) + " pins");'), []);
 
+assert.deepEqual(of('say(v.length > 48 ? v.length + " pins" : v); say(v.length > 48 ? "" : v.length + " nets"); say((v.length > 48 ? a : b) + v.length + " pads");'), ["v.length nets", "v.length pads"]);
+assert.deepEqual(of('a = /^Placed \\d+ pins|(\\d+ nets)/.test(s); b = /^Placed \\d+ pins?|(\\d+ nets?)|\\d+ of the pins/.test(s);'), ["\\d+ pins", "\\d+ nets"]);
+
 const {files, source} = appScripts(), repo = path.join(__dirname, "../.."), found = new Map();
 const listed = dir => fs.readdirSync(path.join(repo, dir), {recursive: true}).map(f => dir + "/" + f.split(path.sep).join("/")).filter(f => /\.c?js$/.test(f)).sort();
 const scripts = [...files.map(f => ["app/" + f, source(f)]),
@@ -127,7 +152,7 @@ for (const [f, src] of scripts) { const cases = joins(src); if (cases.length) fo
 const counts = new Map([...found].map(([f, cases]) => [f, cases.length]));
 const {over, fallen} = settle(path.join(__dirname, "counted-nouns-baseline.json"), counts, process.argv.includes("--update"));
 const problems = over.map(({key, n, known}) => key + ": fixed plurals after a number: " + n + ", baseline " + known + ", at lines " +
-  found.get(key).map(c => c.line + " (" + c.text + ")").join(", ") + ". Use WaffleI18n.plural(n, \"pin\"), or a _one and _other pair of messages.");
+  found.get(key).map(c => c.line + " (" + c.text + ")").join(", ") + ". Use WaffleI18n.plural(n, \"pin\"), or a _one and _other pair of messages; a pattern reads both (pins?).");
 assert.deepEqual(problems, [], "\n" + problems.join("\n"));
 if (fallen.length) assert.fail(lower(fallen, "tests/maintenance/counted-nouns.cjs"));
 console.log("counted nouns: fixed plurals after a number: " + [...counts.values()].reduce((a, n) => a + n, 0) + ", in " + counts.size + " of " + scripts.length + " scripts (baseline)");
