@@ -11,7 +11,7 @@ globalThis.WaffleRulesEditor = (() => {
     constraintLabel,sentence,
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
-  const {replaceWithSource,sourceCheckSelection,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
+  const {replaceWithSource,sourceCheckSelection,withoutDefaults,defaultsNote,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
   const legacyCandidate={trackWidth:["width","min"],viaDrill:["viaStyle","holeMin"],clearance:["clearance","gap"]};
   // ---------------------------------------------------------------- editor dialog
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
@@ -847,11 +847,10 @@ globalThis.WaffleRulesEditor = (() => {
         const r=replaceWithSource(working,sources,sourceView());
         for(const [id,record] of r.origins)extras.set(id,{boards:[doc.id],origin:{kind:"import",tool:"Altium",board:doc.id,record}});
         if(sources===openedSources){
-          const selFromSource=sourceCheckSelection(sourceView());
-          if(selFromSource)checkSel=readCheckSel(selFromSource);
+          checkSel=readCheckSel(withoutDefaults(sourceCheckSelection(sourceView())??normalizeCheckSel(checkSel),r.defaults));
         }
         sourceAdoption=originalSet&&r.converted?{rules:JSON.stringify(normalize(working)),extras:JSON.stringify([...extras])}:null;
-        status.textContent=r.converted+" of "+r.total+" source rules converted. "+r.types+" rule types replaced.";paintTree();paintPane();
+        status.textContent=r.converted+" of "+r.total+" source rules converted. "+r.types+" rule types replaced."+(sources===openedSources&&r.defaults.length?" "+defaultsNote(r.defaults):"");paintTree();paintPane();
       }),button("Export source .RUL",safe(async()=>{await ctx.exportFile((doc.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".RUL",D.write(sources));})));
       const conversions=sourceConversions(sources,sourceView()),search=el("input"),list=el("div",null,"work-list rules-sources");
       search.type="search";search.placeholder="Find by name, kind or scope";search.setAttribute("aria-label","Find Altium rules");search.value=sourceQuery;

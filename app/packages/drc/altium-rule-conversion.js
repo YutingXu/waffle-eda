@@ -6,10 +6,11 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 // without it. Import (import-rules.js), the Altium exporter and the Rules editor's Altium Source Rules load this file.
 //   fromAltium(line, board?)                  -> {rule} or {rule: null, reason}
 //   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
-//   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types}
+//   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, report, converted, total, types, defaults}
+//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off; defaultsNote(defaults) -> what the user is told
 //   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
-  const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule} = globalThis.WaffleRules;
+  const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, migrate} = globalThis.WaffleRules;
 
   // ---------------------------------------------------------------- Altium source records
   function altiumLength(text,signed,upper=MAX_LENGTH){
@@ -402,8 +403,35 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     }));
   }
   const sourceReport=(sources,board)=>reportRows(sourceConversions(sources,board));
+  // Altium makes these checks only where the board has a rule for them. Clearance, short circuits and unrouted nets are
+  // checked in any case.
+  const BY_RULE=["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"];
+  // The kinds of a set that only Waffle's unchanged default rules hold after its source rules are in: {type, record?}, with the
+  // name of the enabled source rule that was not converted. Limits the board was not made to are not its rules.
+  function defaultsLeft(set,rows,types){
+    const canonical=({id,...rule})=>JSON.stringify(Object.keys(rule).sort().map(k=>[k,rule[k]])),stock=new Set(migrate(null).list.map(canonical));
+    return ["clearance",...BY_RULE].flatMap(type=>{
+      const rules=set.list.filter(r=>r.type===type&&r.enabled);
+      if(types.has(type)||!rules.length||!rules.every(r=>stock.has(canonical(r))))return [];
+      const kind=TYPES[type].altium.toLowerCase(),record=rows.filter(r=>r.enabled&&r.kind.toLowerCase()===kind).sort((a,b)=>a.priority-b.priority)[0];
+      return [{type,...(record&&{record:record.name})}];
+    });
+  }
+  function withoutDefaults(selection,defaults){
+    const off=defaults.map(d=>d.type).filter(t=>BY_RULE.includes(t));
+    if(!off.length)return selection;
+    const add=(list,types)=>[...new Set([...(list||[]),...types])].sort();
+    return {batch:add(selection?.batch,off),online:add(selection?.online,off)};
+  }
+  function defaultsNote(defaults){
+    const say=d=>TYPES[d.type].title+" ("+(d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
+    const off=defaults.filter(d=>BY_RULE.includes(d.type)),kept=defaults.filter(d=>!BY_RULE.includes(d.type));
+    return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". Design › Rules › Check Selection turns these checks on.",
+      kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+"."].filter(Boolean).join(" ");
+  }
   function replaceWithSource(set,sources,board,adopted){
     const rows=sourceConversions(sources,board,adopted),converted=rows.filter(x=>x.rule),types=new Set(converted.map(x=>x.rule.type)),origins=new Map(),priorities=new Map();
+    const defaults=converted.length?defaultsLeft(set,rows,types):[];
     set.list=set.list.filter(r=>!types.has(r.type));
     const taken=new Set(set.list.map(r=>r.name.toLowerCase()));
     converted.sort((a,b)=>a.priority-b.priority).forEach(x=>{
@@ -411,7 +439,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       x.rule.name=name;taken.add(name.toLowerCase());x.rule.priority=(priorities.get(x.rule.type)||0)+1;priorities.set(x.rule.type,x.rule.priority);
       set.list.push(x.rule);origins.set(x.rule.id,x.index+1);
     });
-    return {set,origins,report:reportRows(rows),converted:converted.length,total:rows.length,types:types.size};
+    return {set,origins,report:reportRows(rows),converted:converted.length,total:rows.length,types:types.size,defaults};
   }
   // Accepting the complete original rule set preserves previously unedited source copper.
   // Both Messages and the Rules editor perform this within the same native undo step.
@@ -423,5 +451,5 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     return {kept:0,repoured:0};
   }
 
-  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions});
+  return Object.freeze({fromAltium, sourceLayerOf, sourceReport, replaceWithSource, adoptSourcePours, sourceCheckSelection, sourceConversions, withoutDefaults, defaultsNote});
 })();

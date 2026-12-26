@@ -217,7 +217,9 @@ for(const side of [1,2]){
   const adopted=I.apply(b,p);
   assert.deepEqual(adopted.report.map(r=>[r.enabled,r.checks]),[
     [true,{kindId:2,batch:true,online:false}],[false,{kindId:2,batch:true,online:false}],[true,{kindId:0,batch:false,online:true}]]);
-  assert.deepEqual(b.ruleCheckSelection,{batch:["clearance"],online:["width"]});
+  // The board's own selection, and the checks its source has no rule for.
+  const byRule=["annularRing","diffPairsRouting","holeSize","holeToHole","silkToMask","silkToSilk","viaStyle"];
+  assert.deepEqual(b.ruleCheckSelection,{batch:[...byRule,"clearance"].sort(),online:[...byRule,"width"]});
   require("../support/drc-geometry.cjs");
   const check=(p,b,native)=>{
     const first=batch(p,b),byType=r=>[...new Set(r.violations.map(v=>v.type))].sort();
@@ -300,6 +302,31 @@ for(const side of [1,2]){
   // No Altium room is on the board: the report says that such a scope reaches nothing.
   const room=n=>WaffleAltiumRuleConversion.sourceReport([good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=WithinRoom('R1')")],n)[0];
   assert.match(room(board).reason,/names a room/);assert.equal(room({...board,rooms:[{name:"r1"}]}).status,"supported");
+}
+
+// A kind of rule the board does not have, or has in a form that is not converted, is not checked at Waffle's defaults, and the
+// user is told which and why. Clearance stays on. A default the user has changed is the user's rule.
+{
+  const board=edit=>{
+    const p=A.project("Defaults"),b=A.sheet("pcb","Board");p.documents=[b];
+    b.items=[{id:"v",kind:"via",x:0,y:0,net:"A",drill:.3,diameter:.4},{id:"a",kind:"track",layer:"Top",net:"A",width:.1,points:[[0,0],[2,0]]},
+      {id:"b",kind:"track",layer:"Top",net:"B",width:.1,points:[[0,5],[2,5]]}];
+    const refused="HasModel('X')";
+    b.sourceRules=[src("HoleSize","Holes","MINLIMIT=5mil|MAXLIMIT=250mil"),src("Width","Odd width","MINLIMIT=3mil|PREFEREDWIDTH=4mil|MAXLIMIT=9mil",refused),
+      src("Clearance","Odd gap","NETSCOPE=DifferentNets|GAP=4mil",refused)];
+    edit?.(p,b);return {p,b,r:I.apply(b,p)};
+  };
+  const types=({p,b},options={})=>[...new Set(WaffleDRC.batch(b,new Map(),R.stored(b,p),{project:p,...options}).violations.map(v=>v.type))].filter(t=>t!=="unrouted").sort();
+  const plain=board();
+  assert.equal(plain.r.converted,1);
+  assert.deepEqual(plain.b.ruleCheckSelection.batch,["annularRing","diffPairsRouting","holeToHole","silkToMask","silkToSilk","viaStyle","width"]);
+  assert.deepEqual(plain.b.ruleCheckSelection.online,plain.b.ruleCheckSelection.batch);
+  assert.deepEqual(types(plain),[]);assert.deepEqual(types(plain,{checkMode:"all"}),["annularRing","width"]);
+  assert.match(plain.r.unchecked,/^Not checked.*Width \(“Odd width” was not converted\).*Minimum Annular Ring \(no such source rule\).*Checked at Waffle's default: Clearance[^,]* \(“Odd gap” was not converted\)\.$/);
+  const changed=board(p=>WaffleProjectRules.edit(p,book=>{book.list.find(r=>r.type==="annularRing").min=.08;}));
+  assert.ok(!changed.b.ruleCheckSelection.batch.includes("annularRing"));assert.deepEqual(types(changed),["annularRing"]);
+  const none=board((p,b)=>{b.sourceRules.shift();});
+  assert.deepEqual([none.r.converted,none.r.unchecked,none.b.ruleCheckSelection],[0,undefined,undefined],"no rule taken, no default switched off");
 }
 
 // Settings that change what a record's numbers mean are read, or named in the report.
